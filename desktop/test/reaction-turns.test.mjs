@@ -231,6 +231,9 @@ test("bots are told about reactions and about confirming a routine's notificatio
   for (const line of told) assert.doesNotMatch(line, /\p{Extended_Pictographic}/u, line);
   assert.match(text, /\[SILENT\]/);
   assert.match(text, /send brief user-facing progress updates alongside your tool calls/);
+  assert.match(text, /60-90 seconds of work.*natural break/);
+  assert.match(text, /nothing changed.*skip the update/i);
+  assert.match(text, /never .*extra calls.*update/i);
   assert.match(text, /Before routine_create, confirm only what the person hasn't said: cadence and timezone, where results go \(deliver\) and whether it notifies/);
   assert.match(text, /today_routine to keep one panel fresh \(it updates silently and alerts only on failure\)/);
 });

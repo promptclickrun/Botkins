@@ -146,6 +146,8 @@ After a human approves, B waits for an authenticated follow-up for that request 
 
 ### Incremental tool steps (`run-step-deltas-v1`)
 
+A working run can include `lastProgressAt` (epoch milliseconds, initially the start time) and `liveCheck: { at, status }`. A session check reports `connected` or `unknown`. It never advances `lastProgressAt`. New work clears the check. These fields are optional and do not change the meaning of a missing or quiet update. After the history limit, the live run can show the newest thought's rolling preview without adding it to saved history.
+
 A client can add `runSteps: "delta"` alongside `steps: "light"` to its sync or follow request. A host advertising this capability seeds each watched `run:<chatId>` with a complete authorized run. Later it may send the same named part as `{ patch: "steps", run, base, set?, remove?, order?, metadata? }`. `run` is the working run ID. `base` must match the previously applied version of that part. `set` contains changed or new step objects keyed by their existing IDs. Remove the IDs in `remove`, apply the upserts in order (new IDs append), then use the optional `order` as the complete list of remaining IDs. When present, `metadata` replaces every run field except the steps. Advance the part version from the enclosing `v` after applying the update. A mismatched base or run ID requires a fresh snapshot, requested by omitting the acknowledged version. A full run or null always replaces the previous value. The host computes every patch from the same access-filtered light representation it would otherwise send in full. Clients and hosts that omit the option continue to exchange full runs.
 
 ### Incremental run summaries (`run-summary-deltas-v1`)

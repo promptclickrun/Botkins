@@ -40,6 +40,7 @@
 //   history       () => the chat's messages, for backends that keep no session state.
 //   onCacheWarm   Reports cache usage from a completed keep-alive after the turn ends.
 //   handlers      { permission(request), question(request), planExit(request), autoSwitch(request), form(request) }
+//                 Optional liveCheck(status, startedAt) reports a quiet probe ("connected" or "unknown"), not work.
 //
 // Permission requests (handlers.permission)
 //   The adapter describes each request in neutral terms:

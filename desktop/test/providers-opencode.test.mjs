@@ -578,17 +578,22 @@ test("a chat on an OpenCode model runs through the workspace with Botkins' tools
 
 test("an OpenCode turn that is quiet for a long time is not given up on, and ends when OpenCode no longer has its session", async (t) => {
   let hold;
-  const { provider, log, sent } = await setup(t, async (turn) => {
+  const { provider, log, sent, state } = await setup(t, async (turn) => {
     turn.say("Working");
     await new Promise((resolve) => (hold = resolve));
   }, { quietCheckMs: 15 });
-  const session = await provider.openSession(spec());
+  const checks = [];
+  const session = await provider.openSession(spec({ handlers: { liveCheck: (status) => checks.push(status) } }));
   const lookups = () => sent("GET", /^\/api\/session\/ses_\d+$/).length;
   const quiet = watching(session.send({ prompt: "Go" }));
   await until(() => hold, "the turn is quiet");
   const before = lookups();
   // Many quiet spells, each one answered by OpenCode: far more checks than the turn has seen events.
   await until(() => lookups() >= before + 8, "OpenCode is asked whether it still has the session");
+  assert.equal(checks.at(-1), "connected");
+  state.lookupFails = true;
+  await until(() => checks.at(-1) === "unknown", "a failed lookup supersedes the last positive check");
+  state.lookupFails = false;
   assert.equal(quiet.seen.state, "pending", "a quiet turn on a live session is not failed");
   hold();
   await quiet.done;

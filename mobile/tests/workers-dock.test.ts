@@ -190,13 +190,14 @@ const byId = (screen: Awaited<ReturnType<typeof mount>>, id: string) =>
 const textOf = (node: { children: unknown[] }): string =>
   node.children.map((c) => (typeof c === "string" ? c : textOf(c as { children: unknown[] }))).join("");
 
-test("the measured rail trades only the live status for an amber, tappable Brain and restores the clock", async (t) => {
+test("the crowded rail drops counts, then time, then words without losing the Activity target", async (t) => {
   const { mod, rail, ui, pushed } = loadWorkers({
     workers: [row({ id: "one" }), row({ id: "two" })],
     panes: { c1: { panels: [{ id: "screen", kind: "device" }, { id: "other", kind: "screen" }] } },
   });
   const run = { id: "r1", chatId: "c1", status: "Working", time: T0, steps: [] };
   phoneModule("../src/features/chat/LiveSegment", {
+    "react-native": { View: "View" },
     "./ContextRail": rail,
     "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
     "@/ui": { ...ui, BreathDot: "Dot" }, "@/ui/Shimmer": { Shimmer: "Shimmer" },
@@ -211,14 +212,17 @@ test("the measured rail trades only the live status for an amber, tappable Brain
   const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
   const resize = (w: number) => act(() => byId(screen, "worker-dock-slot")[0].props.onLayout(layout(w)));
   const live = () => byId(screen, "rail-live")[0];
-  const buttons = () => byId(screen, "rail-capsule")[0].findAll(n => n.type === "AnimatedView" && n.props.onLayout);
+  const buttons = () => byId(screen, "rail-capsule")[0].findAll(n => n.type === "AnimatedView" && n.props.style.flexShrink === 0);
   assert.match(textOf(live()), /Needs you/, "no Brain flash before the slot is measured");
   await resize(364);
   assert.equal(buttons().length, 3);
-  await act(() => buttons().forEach((button, i) => button.props.onLayout(layout([52, 44, 60][i]))));
   assert.match(textOf(live()), /Needs you.*1:00:42/);
   const spoken = live().props.accessibilityLabel;
   await resize(260);
+  assert.equal(textOf(live()), "Needs you");
+  assert.equal(live().findByType("T").props.ellipsizeMode, "tail");
+  assert.deepEqual(buttons().map(n => n.props.style.width), [44, 44, 44]);
+  await resize(190);
   assert.equal(textOf(live()), "");
   assert.equal(live().findByType("Brain").props.color, COLORS.warning);
   assert.equal(live().props.accessibilityLabel, spoken);

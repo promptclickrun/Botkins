@@ -1,17 +1,17 @@
 // The turn under way, as the first segment of the rail over the message box (direction C of the
-// work display, the owner's pick 2026-12-09): a small dot that breathes, what the bot is doing now
-// ("Running tests", shimmering) and its clock ("0:42"). Anything that moves or floats is glass; the
+// work display, the owner's pick 2026-12-09): the current step, reported progress and elapsed time.
+// Anything that moves or floats is glass; the
 // conversation shows only the bot's newest thought and its reply. A click opens the side pane's
 // Activity on the turn. It replaced the status line over the message box and the activity island.
 // Its words are shared with the phone (`liveRailSegment` in src/shared/contextRail.ts). The clock
 // ticks only while a turn runs and the window shows; with less motion nothing moves (childwork.css).
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { stepHeadline } from "./activityModel";
 import { storySteps } from "./activityStory";
 import { useNow } from "./ChatActivity";
 import { registerRailSegment, type RailChat } from "./ContextRail";
 import { thoughtParts } from "./island";
-import { liveRailSegment } from "./shared/contextRail";
+import { foregroundStep, liveRailSegment, railProgress } from "./shared/contextRail";
 import type { Run, State } from "./types";
 
 /** Whether the window shows: a hidden window's clock doesn't tick. */
@@ -44,7 +44,7 @@ export function liveRunOf(state: State, chat: RailChat["chat"]): Run | undefined
 
 /** What the bot is doing now: its own running step, else (with Work in chat on) its newest thought's heading, else what the computer says. */
 export function liveDoing(run: Run | undefined, said: string, thoughts: boolean): string | undefined {
-  const running = [...(run?.steps ?? [])].reverse().find((step) => step.status === "Running" && !step.agentId && !step.background);
+  const running = foregroundStep(run?.steps);
   if (running) return stepHeadline(running);
   const thought = thoughts ? [...(run?.reasoning ?? [])].reverse().find((entry) => /\S/.test(entry.text)) : undefined;
   const lastStep = run?.steps?.at(-1);
@@ -55,6 +55,7 @@ export function liveDoing(run: Run | undefined, said: string, thoughts: boolean)
 registerRailSegment("live", (chat) => {
   const state = chat?.state;
   const run = state && chat ? liveRunOf(state, chat.chat) : undefined;
+  const progress = useMemo(() => railProgress(run), [run]);
   const live = !!chat && !!state && (!!run || state.streams[chat.chatId] !== undefined);
   // Called on every render, in the same order: it ticks only while a turn runs and the window shows.
   const shows = useSyncExternalStore(onVisibility, windowShows, windowShows);
@@ -64,9 +65,12 @@ registerRailSegment("live", (chat) => {
   const speakerId = state.speakers?.[chat.chatId] ?? chat.chat.botId;
   // What the computer says the bot is doing ("Reading the logs"), else Replying while words come.
   const said = (state.intents[chat.chatId] ?? "").trim() || (state.streams[chat.chatId] ? "Replying" : "");
+  const connection = state.remote?.unified ? state.remote.unifiedHosts?.find(h => h.id === chat.chat.hostId)?.state : state.remote?.using?.state;
   const words = liveRailSegment(
     {
       since: run?.time ?? now,
+      progress,
+      disconnected: connection === "offline" || connection === "connecting",
       steps: run ? storySteps(run.steps ?? [], run).length : 0,
       doing: liveDoing(run, said, state.settings.showThinking !== false),
       waiting,

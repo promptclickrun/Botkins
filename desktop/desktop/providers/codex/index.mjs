@@ -699,7 +699,11 @@ class CodexSession extends ProviderSession {
    * is for a thread that is gone or has gone idle without telling us.
    */
   watch(turn) {
-    return (turn.quiet = watchQuiet({ probe: () => this.alive(turn), onDead: (error) => turn.reject(error) }));
+    return (turn.quiet = watchQuiet({
+      probe: () => this.alive(turn),
+      onCheck: this.spec.handlers?.liveCheck,
+      onDead: (error) => turn.reject(error),
+    }));
   }
   /** Rejects only when Codex no longer runs `turn`; a check that fails or gets no answer is no news. */
   async alive(turn) {
@@ -714,6 +718,7 @@ class CodexSession extends ProviderSession {
       return;
     }
     if (thread?.status?.type === "idle" || thread?.status?.type === "notLoaded") throw Object.assign(new Error("Codex stopped working on this reply without finishing it."), { code: "BOTKINS_SESSION_LOST" });
+    return thread?.id === this.threadId && thread.status?.type === "active";
   }
   /** Asks Codex to stop this session's turn, when one is running. Never starts the CLI. */
   interrupt() {

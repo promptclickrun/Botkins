@@ -626,7 +626,8 @@ test("a ChatGPT turn that is quiet for hours is not given up on; it ends when Co
     if (method === "turn/interrupt") release?.();
     return play(method, params, server);
   });
-  const session = await provider.openSession(spec());
+  const checks = [];
+  const session = await provider.openSession(spec({ handlers: { liveCheck: (status) => checks.push(status) } }));
   const quiet = async (message) => {
     release = undefined;
     const sending = watching(session.send({ prompt: message }));
@@ -639,8 +640,10 @@ test("a ChatGPT turn that is quiet for hours is not given up on; it ends when Co
   const first = await quiet("One");
   assert.equal(first.seen.state, "pending", "three hours of silence did not end the turn");
   assert.ok(sent("thread/read").length > 10, "Codex was asked whether it still runs the turn");
+  assert.equal(checks.at(-1), "unknown");
   state = "active";
   await pass(t, 10 * 60 * 1000);
+  assert.equal(checks.at(-1), "connected");
   assert.equal(first.seen.state, "pending");
   release();
   await first.done;

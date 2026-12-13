@@ -192,7 +192,8 @@ test("Gemini family classification covers Argon, Neon, Carbon, 3.5+, and future 
   assert.match(gem, /limit your response to 100 words or less\./);
   assert.match(gem, /<reduce_aggressive_code_changes>/);
   assert.match(gem, /Prefer explanations over code changes/);
-  assert.match(gem, /Never make more than 8 tool calls in a row/);
+  assert.match(gem, /natural breaks/);
+  assert.doesNotMatch(gem, /\d+ tool calls in a row/);
 });
 
 test("sourcesOnly / non-coding sessions omit coding-only rules while keeping tone, safety, and persistence", () => {

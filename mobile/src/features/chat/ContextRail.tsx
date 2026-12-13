@@ -16,10 +16,10 @@
 // Register at module load (an import with side effects): a rail reads the list once when it
 // mounts, so its hooks run in the same order on every render.
 import { type Href, router } from "expo-router";
-import { AppWindow, Brain, type LucideIcon, Monitor, Users } from "lucide-react-native";
+import { AppWindow, Brain, type LucideIcon, Monitor, Smartphone, Users } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Animated as NativeAnimated, StyleSheet, useWindowDimensions, View } from "react-native";
-import Animated, { FadeIn, FadeOut, LinearTransition, ReduceMotion, useReducedMotion } from "react-native-reanimated";
+import { Animated as NativeAnimated, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import Animated, { FadeIn, ReduceMotion, useReducedMotion } from "react-native-reanimated";
 import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { useApp } from "@/state/store";
@@ -37,7 +37,7 @@ export type RailSegment = RailSegmentWords & {
   /** For a segment that opens something in place (the Agents sheet): whether it is open. */
   expanded?: boolean;
   /** A segment that draws its own inside (the turn under way, LiveSegment.tsx): it takes the place of the icon and words. */
-  content?: ReactNode;
+  content?: (showClock: boolean) => ReactNode;
 };
 
 /** A segment's hook: called on every render of the rail, in the same order. */
@@ -58,7 +58,7 @@ export const RAIL = { height: 44, slotHeight: 48, hitSlop: { top: 0, right: 0, b
 /** The pane's sheet (usePane.ts). Typed routes are made when Metro starts; this one is cast until then. */
 const paneSheet = (chatId: string, panel: string) => ({ pathname: "/chat/pane", params: { chatId, panel } }) as unknown as Href;
 
-const PANE_ICONS: Record<string, LucideIcon> = { screen: Monitor, panel: AppWindow };
+const PANE_ICONS: Record<string, LucideIcon> = { screen: Monitor, device: Smartphone, panel: AppWindow };
 
 /** The side pane's segment: what the pane holds now; a tap opens its sheet on the tab in front. */
 function usePaneSegment(chatId: string): RailSegment | null {
@@ -94,8 +94,6 @@ export function useRailSegments(chatId: string, own: readonly (RailSegment | nul
 }
 
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
-const EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
-const LAYOUT = LinearTransition.duration(240).reduceMotion(ReduceMotion.System);
 const ICONS: Record<string, LucideIcon> = { agents: Users, ...PANE_ICONS };
 
 /** The people icon breathes while work runs, only while the chat is on screen and motion is welcome. Native driver: nothing crosses the bridge. */
@@ -120,17 +118,17 @@ function Breathing({ on, children }: { on: boolean; children: React.ReactNode })
   return <NativeAnimated.View style={{ opacity }}>{children}</NativeAnimated.View>;
 }
 
-function Segment({ segment, first, brain, measure }: { segment: RailSegment; first: boolean; brain: boolean; measure: (key: string, width: number) => void }) {
+function Segment({ segment, first, fit }: { segment: RailSegment; first: boolean; fit: ReturnType<typeof railFit> }) {
   const { colors } = useTheme();
   const reduced = useReducedMotion();
   const Icon = segment.Icon ?? ICONS[segment.icon] ?? AppWindow;
   const tone = segment.tone ?? "muted";
   const own = !!segment.content;
+  const countWidth = fit.counts.get(segment.key);
   const fg = tone === "attention" ? colors.warning : tone === "active" ? colors.info : segment.selected ? colors.ink : colors.ink2;
   return (
-    <Animated.View entering={reduced ? undefined : ENTERING} exiting={reduced ? undefined : EXITING}
-      onLayout={segment.icon === "live" ? undefined : ({ nativeEvent }) => measure(segment.key, nativeEvent.layout.width)}
-      style={{ height: RAIL.height, minWidth: 44, flexShrink: segment.icon === "live" ? 1 : 0 }}>
+    <Animated.View entering={reduced ? undefined : ENTERING}
+      style={{ height: RAIL.height, minWidth: 44, width: own ? undefined : countWidth ?? 44, flexShrink: own ? 1 : 0, overflow: "hidden" }}>
       <Tap
         testID={segment.testID ?? "rail-" + segment.key}
         onPress={segment.onPress}
@@ -148,22 +146,23 @@ function Segment({ segment, first, brain, measure }: { segment: RailSegment; fir
           alignItems: "center",
           justifyContent: "center",
           gap: 5,
-          paddingHorizontal: own ? 10 : 8,
+          paddingHorizontal: 8,
+          overflow: "hidden",
           backgroundColor: tone === "attention" && !own ? colors.warningSoft : segment.selected || segment.expanded ? colors.accentSoft : "transparent",
         }}
       >
         {!first && <View testID="rail-hairline" pointerEvents="none" style={{ position: "absolute", left: 0, top: (RAIL.height - 16) / 2, height: 16, width: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
-        {brain ? (
+        {own && fit.brain ? (
           <Brain size={19} color={fg} strokeWidth={2} />
         ) : own ? (
-          segment.content
+          segment.content?.(fit.showClock)
         ) : (
           <>
             <Breathing on={!!segment.busy}>
               <Icon size={RAIL.iconSize} color={fg} strokeWidth={2.1} />
             </Breathing>
-            {!!segment.text && (
-              <T variant="footnote" weight="600" color={fg} numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
+            {!!countWidth && (
+              <T variant="footnote" weight="600" color={fg} numberOfLines={1} ellipsizeMode="tail" style={{ flexShrink: 1, minWidth: 0, fontVariant: ["tabular-nums"] }}>
                 {segment.text}
               </T>
             )}
@@ -176,36 +175,26 @@ function Segment({ segment, first, brain, measure }: { segment: RailSegment; fir
 
 /**
  * The capsule: Botkins' glass (Apple's Liquid Glass where the phone has it, a matching blur where
- * it doesn't), its segments with a hairline between them, and its width following a segment in or
- * out. With reduced motion nothing animates.
+ * it doesn't). Only scroll when even the bare targets cannot fit side by side.
  */
 export function RailCapsule({ segments, width }: { segments: readonly RailSegment[]; width: number }) {
-  const reduced = useReducedMotion();
-  const [widths, setWidths] = useState<Record<string, number>>({});
   const { fontScale } = useWindowDimensions();
   const { type } = useTheme();
-  const measure = (key: string, w: number) => setWidths(old => old[key] === w ? old : { ...old, [key]: w });
-  const live = segments.find(s => s.icon === "live");
-  const controls = segments.reduce((sum, s) => s === live ? sum : sum + (widths[s.key] ?? 44), 0);
   const em = type.footnote.fontSize * Math.min(fontScale, 1.35);
-  // Tabular clock digits, including the longer hour form. A tick never changes the budget.
-  const fit = railFit(width, controls, (live?.clock?.length ?? 0) * em * 0.65, em);
-  const wrap = width > 0 && (live ? fit.wrap : controls > width);
+  const fit = railFit(width, segments, em);
   if (!segments.length) return null;
+  const buttons = segments.map((segment, index) => <Segment key={segment.key} segment={segment} first={index === 0} fit={fit} />);
   return (
     <Animated.View
       testID="rail-capsule"
       accessibilityRole="toolbar"
       accessibilityLabel="Attached to this chat"
-      layout={reduced ? undefined : LAYOUT}
-      style={{ maxWidth: "100%", height: wrap ? undefined : RAIL.height, flexWrap: wrap ? "wrap" : "nowrap", justifyContent: "center", borderRadius: RAIL.height / 2, flexDirection: "row", alignItems: "center", overflow: "hidden" }}
+      style={{ flexShrink: 1, maxWidth: "100%", height: RAIL.height, borderRadius: RAIL.height / 2, flexDirection: "row", alignItems: "center", overflow: "hidden" }}
     >
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Glass interactive style={{ flex: 1, borderRadius: RAIL.height / 2 }} />
       </View>
-      {segments.map((segment, index) => (
-        <Segment key={segment.key} segment={segment} first={index === 0} brain={segment === live && fit.brain} measure={measure} />
-      ))}
+      {fit.scroll ? <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}>{buttons}</ScrollView> : buttons}
     </Animated.View>
   );
 }

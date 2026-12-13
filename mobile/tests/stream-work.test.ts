@@ -122,7 +122,7 @@ for (const [on, otherWork, relay] of [[true, false, false], [true, true, false],
 }
 
 
-test("the rail's live segment shimmers and ticks only while the turn runs: once it ended, both stop", async (t) => {
+test("the rail's live clock ticks only while the turn runs, without an animation timer", async (t) => {
   const { backend, mine, start, advance, timers } = await setup(t);
   backend.state.streams[mine.id] = "Ready ";
   backend.changed();
@@ -135,7 +135,7 @@ test("the rail's live segment shimmers and ticks only while the turn runs: once 
       view.props.onLayout({ nativeEvent: { layout: { width: 120 } } });
     }
   });
-  assert.ok(timers.snapshot().active.includes("ui/shimmerSteps.ts"), "the words shimmer while the bot is on it");
+  assert.ok(!timers.snapshot().active.includes("ui/shimmerSteps.ts"));
   assert.ok(timers.snapshot().active.includes("features/chat/useElapsedClock.ts"), "and the clock ticks");
   // The reply lands and the turn ends: the segment leaves the rail with its moving parts.
   delete backend.state.streams[mine.id];

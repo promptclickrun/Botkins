@@ -18,6 +18,37 @@ function reasoningSize(run) {
   return (run.reasoning ?? []).reduce((n, r) => n + r.text.length, 0);
 }
 
+// Changing a run field replaces its whole summary on the wire. Sample fast
+// streams at the draft checkpoint cadence, but clear quiet evidence immediately.
+export function recordProgress(task, streaming = false) {
+  const now = Date.now();
+  if (streaming && !task.liveCheck && task.lastProgressAt != null && now - task.lastProgressAt < 2000) return;
+  task.lastProgressAt = now;
+  delete task.liveCheck;
+}
+
+// A final block can replace its deltas. Keep the preview from just before it, not
+// the whole stream: the saved history stops growing but live thinking need not.
+function previewThought(task, id, text, delta) {
+  const previous = task.thinkingBlock;
+  const sameSpeaker = previous?.botId === task.speaker;
+  if (!task.thinking || !sameSpeaker || previous?.id !== id) {
+    task.thinkingBlock = { id, botId: task.speaker, before: sameSpeaker ? task.thinking : "", started: Date.now(), text: "" };
+  }
+  const block = task.thinkingBlock;
+  block.text = reasoningPreview([{ text: delta ? block.text + text : text }]);
+  task.thinking = reasoningPreview([{ text: block.before }, block]);
+}
+
+// Both clients draw the newest structured block when available. Project just the
+// live tail there too, without replacing the saved start of a long thought.
+export function liveReasoning(run, task) {
+  const block = task.thinkingBlock;
+  if (!block?.overflow || !task.thinking || block.botId !== task.speaker) return run.reasoning;
+  const { id, text, botId, started, finished } = block;
+  return [...run.reasoning.filter(r => r.id !== id), { id, text, botId, started, finished }];
+}
+
 /**
  * Records canvas events from a session into the run, the chat and the live task.
  * Returns true when it handled the event.
@@ -27,23 +58,38 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
     case "assistant.reasoning_delta":
     case "assistant.reasoning": {
       if (agentId || !data?.reasoningId) return false;
+      const botId = task?.speaker;
+      // Group members use separate sessions, but share one set of activity keys.
+      const id = botId ? botId + ":" + data.reasoningId : data.reasoningId;
+      const delta = type === "assistant.reasoning_delta";
+      const text = delta ? data.deltaContent : data.content;
+      const hasText = typeof text === "string" && (delta ? text.length > 0 : /\S/.test(text));
+      if (task && hasText) {
+        const before = task.thinking;
+        previewThought(task, id, text, delta);
+        if (delta ? /\S/.test(text) : before !== task.thinking) recordProgress(task, delta);
+      }
       run.reasoning ??= [];
-      let entry = run.reasoning.find((r) => r.id === data.reasoningId);
+      let entry = run.reasoning.find((r) => r.id === id && r.botId === botId);
+      const room = REASONING_CAP - reasoningSize(run);
+      const block = task?.thinkingBlock;
+      if (block && block.id === id) {
+        if (hasText) block.overflow = text.length > room + (delta ? 0 : entry?.text.length ?? 0);
+        if (!delta) block.finished = Date.now();
+      }
       if (!entry) {
         // Close the previous block: a new reasoning id means the model moved on.
         for (const r of run.reasoning) r.finished ??= Date.now();
-        entry = { id: data.reasoningId, text: "", started: Date.now() };
+        if (room <= 0 || !hasText) return true;
+        entry = { id, ...(botId && { botId }), text: "", started: Date.now() };
         run.reasoning.push(entry);
       }
-      const room = REASONING_CAP - (reasoningSize(run) - entry.text.length);
-      if (type === "assistant.reasoning_delta")
-        entry.text = (entry.text + (data.deltaContent || "")).slice(0, Math.max(0, room));
-      else {
-        if (typeof data.content === "string" && data.content.trim())
-          entry.text = data.content.slice(0, Math.max(0, room));
+      if (delta) {
+        if (hasText && room > 0) entry.text += text.slice(0, room);
+      } else {
+        if (hasText) entry.text = text.slice(0, Math.max(0, room + entry.text.length));
         entry.finished = Date.now();
       }
-      if (task) task.thinking = reasoningPreview(run.reasoning);
       return true;
     }
     case "assistant.intent": {

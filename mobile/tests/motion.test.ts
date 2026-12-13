@@ -82,9 +82,8 @@ test("every infinite animation loop under src reads useMotion", () => {
 });
 
 test("the marks shown while a bot works step and rest, with no frame loop or spinner", () => {
-  const uses: Record<string, RegExp> = {
-    // The rail's live segment took the status capsule's place: the same still-stepped dot.
-    "features/chat/LiveSegment.tsx": /<BreathDot /,
+  const uses: Record<string, RegExp | null> = {
+    "features/chat/LiveSegment.tsx": null,
     "features/chat/AgentMessageRail.tsx": /<BreathDot /,
     "features/chat/RequestPanel.tsx": /<BreathDot /,
     "features/chat/TodoList.tsx": /<TurningRing /,
@@ -92,7 +91,8 @@ test("the marks shown while a bot works step and rest, with no frame loop or spi
   };
   for (const [name, mark] of Object.entries(uses)) {
     const text = readFileSync(join(SRC, name), "utf8");
-    assert.match(text, mark, name);
+    if (mark) assert.match(text, mark, name);
+    else assert.doesNotMatch(text, /<BreathDot\b|<Shimmer\b|Animated\.loop\(/, name + " uses a still status mark");
     assert.doesNotMatch(text, /withRepeat\(/, name + " has no frame loop");
     assert.doesNotMatch(text, /ActivityIndicator/, name + " has no spinner");
   }

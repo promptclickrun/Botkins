@@ -432,31 +432,12 @@ function buildRuntimeGuidance({ profile, coding, unattended, autonomous, patch }
     }
   }
 
-  if (!unattended && profile.progressStyle === "claude") {
+  if (!unattended && profile.progressStyle !== "none") {
     blocks.push(
       [
         "<user_progress_updates>",
-        "As you work, keep the user informed with brief progress updates so they can follow what you're doing and why.",
-        "",
-        "- Lead a new task or new tool-call batch with a short update naming what you're about to do and why. Aim for a quick note before each meaningful phase rather than staying silent.",
-        "- Always post an update at meaningful transitions: a new phase, a plan-changing finding, a changed approach, a blocker, or before slow work.",
-        "- After results come back, briefly interpret what you found and what you'll do next, especially on pivots or surprises.",
-        "- Skip narration of routine, same-phase follow-through (e.g., \"Now let me...\", \"Next I'll...\"): fold it into the next substantive update instead of posting a content-free lead-in.",
-        "- Keep each update short and focused on progress or intent; don't restate the full plan or narrate every individual tool call.",
-        "</user_progress_updates>",
-      ].join("\n"),
-    );
-  } else if (!unattended && profile.progressStyle === "gemini") {
-    blocks.push(
-      [
-        "<user_progress_updates>",
-        "As you work, frequently provide brief updates to let the user know what you're doing and why. These updates should be a short message sent alongside tool calls.",
-        "",
-        "- Always start with a brief update after a user's message before calling tools. Acknowledge the user's request and name your next step.",
-        "- Provide updates at meaningful transitions: new phase, plan-changing finding, changed approach, blocker, or slow work.",
-        "- Never make more than 8 tool calls in a row without providing a user-facing update.",
-        "",
-        "These user-facing updates are important to keep the user in the loop while you work.",
+        "Before the first tool call, briefly name your next step. During longer work, share what changed at natural breaks.",
+        "Skip narration of routine, same-phase follow-through. Never add filler or make a tool call just to give an update.",
         "</user_progress_updates>",
       ].join("\n"),
     );

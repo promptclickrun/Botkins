@@ -75,9 +75,13 @@
 /* The rail over the message box (ContextRail.tsx), where the Workers notch was: one glass capsule,
    centred above the composer with a gap, a segment for each thing attached to the chat and a
    hairline between segments. After T3 Code's floating working control (see THIRD-PARTY-NOTICES.txt). */
-.cw-composer-anchor { position: relative; }
+.cw-composer-anchor { position: relative; min-width: 0; max-width: 100%; }
 .cw-rail {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
+  contain: inline-size;
+  font-size: min(17px, calc(12px * var(--text-scale)));
   padding-bottom: 8px;
   display: flex;
   justify-content: center;
@@ -88,8 +92,10 @@
   display: flex;
   align-items: center;
   box-sizing: border-box;
+  min-width: 0;
   max-width: 100%;
-  overflow: hidden;
+  overflow: auto hidden;
+  scrollbar-width: none;
   pointer-events: auto;
   border-radius: 999px;
   background: var(--glass-fill-solid);
@@ -110,12 +116,13 @@
   flex: none;
   height: 44px;
   min-width: 44px;
+  overflow: hidden;
   padding: 0 8px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--ink-2);
-  font-size: calc(12px * var(--text-scale));
+  font-size: inherit;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -147,28 +154,17 @@
   animation: cw-rail-pulse 1.6s ease-in-out infinite;
   animation-play-state: var(--visible-animation-state, paused);
 }
-/* The turn under way (LiveSegment.tsx), first in the rail: a small dot, what the bot is doing in
-   ink-2 (shimmering while it is on it, Shimmer.tsx) and its clock in the quieter colour. Its words
-   are cut short rather than widening the rail past the composer. */
-.cw-rail-seg.live { flex-shrink: 1; gap: 5px; padding: 0 10px; font-weight: 500; }
-.cw-rail-seg.live .cw-rail-dot { flex: none; }
-.cw-rail-seg.live .cw-rail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); max-width: 180px; }
+/* Each line truncates independently inside the same 44px target. */
+.cw-rail-seg.live { flex-shrink: 1; gap: 6px; padding: 0 8px; }
+.cw-rail-words { min-width: 0; max-width: 20em; text-align: start; line-height: 1.2; overflow: hidden; }
+.cw-rail-text, .cw-rail-detail { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-rail-detail { color: var(--muted); font-weight: 400; }
+.cw-rail-seg.live .cw-rail-text { color: var(--ink-2); }
 .cw-rail-seg.live .cw-rail-clock { flex: none; }
-.cw-rail-clock::before { content: "· "; }
-.cw-rail-brain { display: none; }
-.cw-rail.brain .live { width: 44px; }
-.cw-rail.brain .cw-rail-brain { display: block; }
-.cw-rail.brain .live :is(.cw-rail-dot, .cw-rail-text) { display: none; }
-/* Keep the actual clock measurable while the icon is showing. */
-.cw-rail.brain .cw-rail-clock { position: absolute; visibility: hidden; width: max-content; }
-.cw-rail.wrap .cw-rail-capsule { flex-wrap: wrap; justify-content: center; border-radius: 22px; }
 .cw-rail-seg.live.tone-attention .cw-rail-text { color: var(--warning); }
 .cw-rail-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--info); }
 .cw-rail-seg.live.tone-attention .cw-rail-dot { background: var(--warning); }
-.cw-rail-dot.busy {
-  animation: cw-rail-pulse 1.6s ease-in-out infinite;
-  animation-play-state: var(--visible-animation-state, paused);
-}
+.cw-rail-seg.live.tone-muted .cw-rail-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .cw-rail-clock { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 @keyframes cw-rail-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes cw-rail-out { from { opacity: 1; } to { opacity: 0; } }
@@ -176,7 +172,6 @@
 @media (prefers-reduced-motion: reduce) {
   .cw-rail-capsule { transition: none; }
   .cw-rail-seg, .cw-rail-seg.leaving, .cw-rail-icon.busy { animation: none; }
-  .cw-rail-dot.busy { animation: none; }
 }
 
 /* The Agents panel in the side pane (ChildWork.tsx AgentsList): rows after T3 Code's Agents panel. */

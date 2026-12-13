@@ -740,6 +740,8 @@ export type SimulatorInputAction =
   | { kind: "text"; text: string }
   | { kind: "key"; key: "home" | "back" | "lock" | "enter" | "backspace" | "volume_up" | "volume_down" };
 export type Run = {
+  lastProgressAt?: number;
+  liveCheck?: { at: number; status: "connected" | "unknown" };
   forkId?: string;
   /** Botkins Router ("model-router-v1"): what it decided and ran for this turn. */
   router?: RouterRun;
@@ -4598,6 +4600,7 @@ export type ProactiveTraceQuery = {
   limit?: number;
 };
 export type Step = {
+  lastActivity?: number;
   background?: boolean;
   agentId?: string;
   id: string;
