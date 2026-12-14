@@ -3338,7 +3338,7 @@ export class Workflows {
   }
 
   /** Responds to a waiting approval step ("approved" or "rejected") and resumes the run. */
-  respondApproval(runId, nodeId, decision, note = "") {
+  respondApproval(runId, nodeId, decision, note = "", delegate) {
     const run = this.getRun(runId);
     if (run.status !== "waiting_approval") throw new Error("This run is not waiting for approval.");
     const targetNodeId = nodeId || run.pendingApproval?.nodeId;
@@ -3358,6 +3358,7 @@ export class Workflows {
     step.status = "completed";
     step.branch = norm;
     step.decision = norm;
+    if (delegate) step.decidedByBotId = delegate;
     step.note = String(note ?? "").slice(0, 1000);
     step.outputs = outputs;
     step.finishedAt = now;
@@ -3370,7 +3371,7 @@ export class Workflows {
       step.status = "rejected";
       run.status = "cancelled";
       run.finishedAt = now;
-      run.error = note ? `Rejected: ${note}` : "Rejected by person.";
+      run.error = note ? `Rejected: ${note}` : delegate ? "Rejected by project agent." : "Rejected by person.";
       this.markUntakenPendingAsSkipped(wf, run);
       this.ws.save();
       this.dequeueNextWaitingGithubDelivery(run);

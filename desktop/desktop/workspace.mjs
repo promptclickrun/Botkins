@@ -239,6 +239,7 @@ import { createFeedTasteUpkeepPass, createIdeasRetireUpkeepPass, FeedUpkeep } fr
 import { createSkillsReviewUpkeepPass } from "./learned-skills.mjs";
 import { applyWholeContextCap, createDreamUpkeepPass, renderSynthesisContext } from "./dreaming.mjs";
 import { Projects } from "./projects.mjs";
+import { projectInboxTools } from "./project-inbox.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
 import { decisionModelField, routedTrace, writeDecisionLog } from "./decisions.mjs";
@@ -3817,6 +3818,7 @@ export class Workspace {
       ...safe(() => askPersonTool(this, probeBot, probeChat, probeRun, probeTask, () => {})),
       ...safe(() => this.sidepane.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.tasks.tools(probeBot, probeChat, probeRun, probeTask)),
+      ...projectInboxTools(this, probeBot, probeChat, probeRun, probeTask, { catalog: true }),
       ...safe(() => this.teamwork.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...inboxTools(this, probeBot, probeChat, probeRun, probeTask, true),
       ...safe(() => this.subagents.tools(probeBot, probeChat, probeRun, probeTask)),
@@ -4593,6 +4595,7 @@ export class Workspace {
                 // The chat's side pane, in a turn the person is there for.
                 ...this.sidepane.tools(bot, chat, run, task),
                 ...this.tasks.tools(bot, chat, run, task),
+                ...projectInboxTools(this, bot, chat, run, task),
                 ...this.teamwork.tools(bot, chat, run, task),
                 ...inboxTools(this, bot, chat, run, task),
                 ...this.subagents.tools(bot, chat, run, task),

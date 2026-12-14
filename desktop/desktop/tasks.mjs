@@ -34,6 +34,7 @@ import { askToSchedule, scriptInvocation } from "./script-commands.mjs";
 import { shownText } from "./shown-text.mjs";
 import { atLimit, taskLimits } from "./task-limits.mjs";
 import { turnGrants } from "./team-turn.mjs";
+import { SOFTWARE_AUTONOMOUS_PIPELINE_ID } from "./link/task-pipelines.mjs";
 import { canUseProject, projectRefusal } from "./access.mjs";
 import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { scopedChat } from "./scoped-chats.mjs";
@@ -626,6 +627,18 @@ export class Tasks {
     if (mode === "creator" && this.isBotCreator(task.createdBy)) return task.createdBy;
     return null;
   }
+  refreshReviewAssignment(task) {
+    if (!task.gate) return this.resolveOrchestratorBotId(task);
+    if (!task.gate.kind.startsWith("reviewers")) return null;
+    const reviewers = this.ws.pipelines.reviewersOf(task);
+    const { pending, outcome } = evaluateReviewState({ ...task, reviewers, reviewRule: task.gate.kind === "reviewers_any" ? "any" : "all" });
+    if (outcome === "approved") {
+      this.ws.pipelines.pass(task, { note: "No outstanding reviews after reassignment." });
+      return null;
+    }
+    task.gate.waitingOn = pending;
+    return pending.find(r => r.kind === "bot")?.id ?? null;
+  }
   /** All bot reviewers configured on a task (preserving order). */
   resolveBotReviewerIds(task) {
     if (!task) return [];
@@ -1211,7 +1224,7 @@ export class Tasks {
           const epic = this.ancestorEpic(task);
           const proj = (links.projectId ?? task.projectId) ? this.ws.state.projects?.find((p) => p.id === (links.projectId ?? task.projectId)) ?? null : null;
           delete task.reviewers;
-          const derived = taskReviewers(task, { epic, project: proj, isBot: (bId) => this.ws.state.bots.some((b) => b.id === bId) });
+          const derived = taskReviewers({ ...task, reviewerBotId: undefined }, { epic, project: proj, isBot: (bId) => this.ws.state.bots.some((b) => b.id === bId) });
           if (derived.length) task.reviewers = derived;
         }
       }
@@ -1234,7 +1247,7 @@ export class Tasks {
       } else if (task.status === "review" && (orchestratorBotId !== undefined || checkedOrchestrator !== undefined || checkedReviewers !== undefined || review !== undefined)) {
         const keepExt = new Set((task.reviewers ?? []).filter((r) => r.kind === "external").map((r) => r.id));
         this.cancelExternalReviews(task, { exceptPrincipalIds: keepExt });
-        const nextReviewer = this.resolveOrchestratorBotId(task);
+        const nextReviewer = this.refreshReviewAssignment(task);
         if (nextReviewer && nextReviewer !== prevReviewer) {
           task.reviewerBotId = nextReviewer;
           this.recordHistory(task, "review", "review", { by: createdBy, note: "Assigned review to " + (this.botName(nextReviewer) ?? "a bot") + ".", at: now });
@@ -1337,6 +1350,13 @@ export class Tasks {
     // A task under a project or an Epic bound to a pipeline joins it at its first stage ("task-pipelines-v1").
     // An explicit `pipelineId` (null for none) wins over the binding.
     if (effectiveKind !== "epic") this.ws.pipelines?.adopt(task, { explicit: pipelineId });
+    if (task.pipelineId === SOFTWARE_AUTONOMOUS_PIPELINE_ID && checkedReviewers === undefined && review === undefined && !inheritedOrchActor) {
+      const coordinator = this.ws.state.bots.find(b => b.id === resolvedProject?.coordinator?.botId);
+      if (coordinator && canUseProject(this.ws.state, coordinator, resolvedProject)) {
+        task.reviewers = [{ kind: "bot", id: coordinator.id }];
+        task.review = "bot";
+      }
+    }
     // An Inbox assignment must commit its backlink with this new task before any
     // event or dispatch. Only trusted in-process callers can supply this hook.
     if (commitNew) {
@@ -1438,7 +1458,7 @@ export class Tasks {
    * - "approved" marks Done once the rule is satisfied (all reviewers approved, or any one for "any").
    *   When other reviewers are still pending, the task stays in Review with the partial approval recorded.
    */
-  review(id, decision, { actor = { kind: "person", id: "owner" }, note = "" } = {}) {
+  review(id, decision, { actor = { kind: "person", id: "owner" }, note = "", delegate } = {}) {
     const task = this.get(id);
     if (!["approved", "changes_requested"].includes(decision)) {
       throw new Error('Use "approved" or "changes_requested" for decision.');
@@ -1448,7 +1468,7 @@ export class Tasks {
     }
     // A pipeline gate decides it (review stage, approval, or a person's work).
     if (this.ws.pipelines?.owns(task) && task.gate) {
-      return this.ws.pipelines.decide(id, decision === "approved" ? "approve" : "send_back", { actor, note }).then(() => this.get(id));
+      return this.ws.pipelines.decide(id, decision === "approved" ? "approve" : "send_back", { actor, note, delegate }).then(() => this.get(id));
     }
     const reviewer = this.checkActor(actor, "reviewer");
     const cleanNote = noteField(note);
@@ -1468,20 +1488,20 @@ export class Tasks {
       }
     }
     const now = Date.now();
-    const byName = this.actorLabel(reviewer) ?? reviewer.id;
+    const byName = delegate ? this.botName(delegate) : this.actorLabel(reviewer) ?? reviewer.id;
     const from = reviewer.kind === "external" ? externalAttribution(this.ws, reviewer.id) : null;
     const key = actorKey(reviewer);
     task.reviewDecisions = {
       ...(task.reviewDecisions ?? {}),
       [key]: { decision, ...(cleanNote && { note: cleanNote }), at: now, byName, ...(from && { from }) },
     };
-    const byRef = reviewer.kind === "bot"
+    const byRef = delegate ?? (reviewer.kind === "bot"
       ? reviewer.id
       : reviewer.kind === "external"
         ? externalByRef(reviewer.id)
         : reviewer.id === "owner"
           ? "person"
-          : reviewer.id;
+          : reviewer.id);
     if (decision === "changes_requested") {
       this.move(id, "ready", { by: byRef, note: cleanNote || "Changes requested." });
       return this.get(id);
@@ -1875,7 +1895,7 @@ export class Tasks {
         })()
       : "";
     const projectLine = project ? `\nProject: ${project.name}` : "";
-    const roleLabel = task.orchestratorBotId === creator.id || epic?.orchestratorBotId === creator.id ? "orchestrator" : "creator";
+    const roleLabel = task.orchestratorBotId === creator.id || epic?.orchestratorBotId === creator.id ? "orchestrator" : task.createdBy === creator.id ? "creator" : "reviewer";
     const summary = (reply || task.result || task.problem || "(no summary)").slice(0, 3000);
     const prompt = autoAccepted
       ? `[Task completed and auto-accepted]\nTask: ${task.title} (id: ${task.id})${epicLine}${projectLine}\nCompleted by: ${workerName}\nStatus: done (auto-accepted)\n\nResult:\n${summary}`
@@ -3473,12 +3493,17 @@ export class Tasks {
                 else t.review = "person";
               }
             }
+            if (nextReviewers === undefined && (review !== undefined || nextOrchestrator !== undefined) && t.kind !== "epic") {
+              t.reviewers = taskReviewers({ ...t, reviewers: undefined, reviewerBotId: undefined }, {
+                epic: this.ancestorEpic(t), project: this.ws.state.projects?.find(p => p.id === t.projectId), isBot: id => this.isBotCreator(id),
+              });
+            }
             if (reviewRule !== undefined) {
               if (reviewRule === null || reviewRule === "") delete t.reviewRule;
               else if (REVIEW_RULES.includes(reviewRule)) t.reviewRule = reviewRule;
             }
             if (!status && t.status === "review" && (nextOrchestrator !== undefined || nextReviewers !== undefined || review !== undefined)) {
-              const nextReviewer = this.resolveOrchestratorBotId(t);
+              const nextReviewer = this.refreshReviewAssignment(t);
               if (nextReviewer && nextReviewer !== prevReviewer) {
                 t.reviewerBotId = nextReviewer;
                 this.recordHistory(t, "review", "review", { by: bot.id, note: "Assigned review to " + (this.botName(nextReviewer) ?? "a bot") + "." });

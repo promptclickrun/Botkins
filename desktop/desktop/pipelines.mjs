@@ -37,6 +37,7 @@ import {
   BUILTIN_PIPELINES,
   MAX_STAGE_HISTORY,
   PIPELINE_CALLS,
+  SOFTWARE_AUTONOMOUS_PIPELINE_ID,
   TASK_PIPELINES_CAPABILITY,
   findPipeline,
   isPipeline,
@@ -602,6 +603,9 @@ export class Pipelines {
       const verdict = verdictOf(reply);
       if (verdict === "pass") return this.pass(task, { by, note: "Checks passed." });
       if (verdict === "fail") return this.sendBack(task, { by, note: "Checks failed:\n" + reply });
+      if (task.pipelineId === SOFTWARE_AUTONOMOUS_PIPELINE_ID && this.reviewersOf(task).some(r => r.kind === "bot")) {
+        return this.openReview(task, stage, { by });
+      }
       return this.openGate(task, stage, { waitingOn: this.approvers(task), reason: "verdict" });
     }
     if (gate === "reviewers_all" || gate === "reviewers_any") return this.openReview(task, stage, { by });
@@ -1019,7 +1023,7 @@ export class Pipelines {
    * A person's or reviewer's decision on an open gate: "approve" or "send_back" (with a note), or "ship" (Bring in now).
    * `actor` is { kind, id }. Review gates count each reviewer under the stage's rule; other gates pass on one approval.
    */
-  async decide(taskId, decision, { actor = { kind: "person", id: "owner" }, note = "" } = {}) {
+  async decide(taskId, decision, { actor = { kind: "person", id: "owner" }, note = "", delegate } = {}) {
     const task = this.ws.tasks.get(taskId);
     const stage = this.stageOfTask(task);
     if (!stage || !task.gate) throw new Error("This task isn't waiting at a gate.");
@@ -1037,13 +1041,13 @@ export class Pipelines {
     const owner = who.kind === "person" && who.id === "owner";
     const listed = task.gate.waitingOn.some((a) => sameActor(a, who)) || (task.gate.kind.startsWith("reviewers") && this.reviewersOf(task).some((a) => sameActor(a, who)));
     if (!owner && !listed) throw new Error("Only the owner or someone this gate waits on can decide it.");
-    const by = who.kind === "bot"
+    const by = delegate ?? (who.kind === "bot"
       ? who.id
       : who.kind === "external"
         ? externalByRef(who.id)
         : who.id === "owner"
           ? "person"
-          : who.id;
+          : who.id);
     const words = typeof note === "string" ? note.trim().slice(0, NOTE_MAX) : "";
     if (task.gate.reason === "setup") {
       if (decision === "send_back") return this.block(task, words || "The worktree setup wasn't allowed.", by), task;
@@ -1111,7 +1115,8 @@ export class Pipelines {
     if (task.gate.kind === "reviewers_all" || task.gate.kind === "reviewers_any") {
       const key = who.kind + ":" + who.id;
       const from = who.kind === "external" ? externalAttribution(this.ws, who.id) : null;
-      task.reviewDecisions = { ...(task.reviewDecisions ?? {}), [key]: { decision: "approved", ...(words && { note: words }), at: Date.now(), byName: this.ws.tasks.actorLabel(who) ?? who.id, ...(from && { from }) } };
+      const voter = delegate ? { kind: "bot", id: delegate } : who;
+      task.reviewDecisions = { ...(task.reviewDecisions ?? {}), [key]: { decision: "approved", ...(words && { note: words }), at: Date.now(), byName: this.ws.tasks.actorLabel(voter) ?? voter.id, ...(from && { from }) } };
       const state = evaluateReviewState({ ...task, reviewers: this.reviewersOf(task), reviewRule: task.gate.kind === "reviewers_any" ? "any" : "all" });
       if (state.outcome === "approved" || (owner && !listed)) {
         const approvalText = stage.name + " gate approved" + (state.reviewers.length > 1 ? " (" + state.approved.length + "/" + state.reviewers.length + ")" : "") + (words ? ": " + words : ".");
@@ -1122,6 +1127,7 @@ export class Pipelines {
       if (words) {
         void this.ws.tasks.recordUpdate(task, { by, kind: "gate", text: stage.name + " review note (approved): " + words, deliver: false, recordHistory: false });
       }
+      task.gate.waitingOn = state.pending;
       const nextBot = state.pending.find((r) => r.kind === "bot");
       const prev = task.reviewerBotId;
       this.ws.tasks.clearPendingReviews(task.id);

@@ -215,8 +215,8 @@ export function taskNeedsSpecificPerson(task, personId = "owner", opts = {}) {
   if (task.status === "review") {
     // A task pipeline's gate names whom it waits on ("task-pipelines-v1"): an approval, a review, a Bring in.
     if (Array.isArray(task.gate?.waitingOn)) {
-      if (task.gate.waitingOn.some((a) => a?.kind === "person" && a.id === personId)) return true;
-      if (task.gate.kind !== "reviewers_all" && task.gate.kind !== "reviewers_any") return false;
+      if (!task.gate.waitingOn.some((a) => a?.kind === "person" && a.id === personId)) return false;
+      return !task.gate.kind.startsWith("reviewers") || !task.reviewDecisions?.["person:" + personId];
     }
     const state = evaluateReviewState(task, opts);
     const hasPendingPerson = state.pending.some((r) => r.kind === "person" && r.id === personId);

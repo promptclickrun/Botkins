@@ -101,6 +101,13 @@ export function pipelineIdOf(task: PipelineTask | null | undefined, { tasks = []
   const project = task.projectId ? projects.find((p) => p.id === task.projectId) : null;
   return project?.defaultPipelineId ?? null;
 }
+export function draftReviewers(pipeline: string | null, orchestrator: PipelineActor | null, coordinator?: string, inherited?: PipelineActor | null): PipelineActor[] {
+  if (pipeline === SOFTWARE_AUTONOMOUS_PIPELINE_ID) {
+    if (orchestrator) return [orchestrator];
+    if (coordinator) return [{ kind: "bot", id: coordinator }];
+  }
+  return [inherited ?? { kind: "person", id: "owner" }];
+}
 /** The pipeline the Board shows lanes for: an Epic's when one is picked, else the project's. Null keeps the six lanes. */
 export function boardPipelineId({ epic, project }: { epic?: { pipelineId?: string } | null; project?: { defaultPipelineId?: string | null } | null }): string | null {
   return epic?.pipelineId ?? project?.defaultPipelineId ?? null;

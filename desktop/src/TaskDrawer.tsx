@@ -52,7 +52,7 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./shared/taskViews";
-import { canOfferEnableBypassAndRetry, findPipeline, pipelineIdOf } from "./shared/taskPipelines";
+import { canOfferEnableBypassAndRetry, draftReviewers, findPipeline, pipelineIdOf } from "./shared/taskPipelines";
 import { PipelinePicker, TaskPipelinePanel } from "./TaskPipeline";
 
 const api = window.botkins;
@@ -150,7 +150,7 @@ export function TaskDrawer({
   const [parentId, setParentId] = useState("");
   const [assignee, setAssignee] = useState<TaskActor | null>(null);
   const [orchestrator, setOrchestrator] = useState<TaskActor | null>(null);
-  const [reviewers, setReviewers] = useState<TaskActor[]>([]);
+  const [chosenReviewers, setReviewers] = useState<TaskActor[] | null>(null);
   const [reviewRule, setReviewRule] = useState<TaskReviewRule>("all");
   const [targetDate, setTargetDate] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -216,9 +216,8 @@ export function TaskDrawer({
       setParentId(k === "epic" ? "" : (editing.parentId ?? ""));
       const defaultBot = state.bots[0]?.id;
       setAssignee(k === "epic" ? null : (defaultBot ? { kind: "bot", id: defaultBot } : null));
-      const inheritedOrch = parentEpic ? effectiveOrchestrator(parentEpic) : null;
-      setOrchestrator(inheritedOrch);
-      setReviewers(k === "epic" ? [] : (inheritedOrch ? [inheritedOrch] : [{ kind: "person", id: "owner" }]));
+      setOrchestrator(parentEpic ? effectiveOrchestrator(parentEpic) : null);
+      setReviewers(null);
       setReviewRule("all");
       setTargetDate("");
       setAttachments([]);
@@ -276,6 +275,11 @@ export function TaskDrawer({
   );
 
   const selectedProject = useMemo(() => (projectId ? projects.find((p) => p.id === projectId) : undefined), [projectId, projects]);
+  const draftEpic = editing?.parentId ? epicMap.get(editing.parentId) : undefined;
+  const reviewers = chosenReviewers ?? (kind === "epic" ? [] : draftReviewers(
+    pipelineId || pipelineIdOf({ id: "new", status, projectId, parentId }, { tasks: state.tasks, projects }),
+    orchestrator, selectedProject?.coordinator?.botId, draftEpic && effectiveOrchestrator(draftEpic),
+  ));
   const currentProject = useMemo(() => (current?.projectId ? projects.find((p) => p.id === current.projectId) : undefined), [current?.projectId, projects]);
   const showShipMergeRules = useMemo(() => {
     if (kind === "epic") return false;
@@ -366,7 +370,7 @@ export function TaskDrawer({
   const addReviewer = (encoded: string) => {
     const actor = decodeActor(encoded);
     if (!actor) return;
-    setReviewers((prev) => (prev.some((r) => sameActor(r, actor)) ? prev : [...prev, actor]));
+    if (!reviewers.some((r) => sameActor(r, actor))) setReviewers([...reviewers, actor]);
     setReviewerPicker("");
   };
 
@@ -378,7 +382,7 @@ export function TaskDrawer({
       title: `Remove ${reviewerName(target)} as a reviewer?`, confirm: "Remove reviewer", danger: true,
       body: reviewers.length === 1 ? "Saving will turn on auto-accept for this task." : "The change takes effect when you save.",
     })) return;
-    setReviewers((prev) => prev.filter((r) => !sameActor(r, target)));
+    setReviewers(reviewers.filter((r) => !sameActor(r, target)));
   };
 
   async function sendUpdate() {

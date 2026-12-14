@@ -75,7 +75,7 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./taskViews";
-import { canOfferEnableBypassAndRetry, findPipeline, pipelineIdOf } from "./pipelines";
+import { canOfferEnableBypassAndRetry, draftReviewers, findPipeline, pipelineIdOf } from "./pipelines";
 import { PipelineChips, TaskPipelinePanel } from "./TaskPipeline";
 
 const KINDS: { value: TaskKind; label: string }[] = [
@@ -412,12 +412,7 @@ function Editor({
   const [orchestrator, setOrchestrator] = useState<TaskActor | null>(
     task ? effectiveOrchestrator(task) : parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null,
   );
-  const [reviewers, setReviewers] = useState<TaskActor[]>(() => {
-    if (task) return effectiveReviewers(task, currentParentEpic);
-    if (initialKind === "epic") return [];
-    const inherited = parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null;
-    return inherited ? [inherited] : [{ kind: "person", id: "owner" }];
-  });
+  const [chosenReviewers, setReviewers] = useState<TaskActor[] | null>(() => task ? effectiveReviewers(task, currentParentEpic) : null);
   const [reviewRule, setReviewRule] = useState<TaskReviewRule>(task ? effectiveReviewRule(task) : "all");
   const [targetDate, setTargetDate] = useState(task?.targetDate ?? "");
   const [projectId, setProjectId] = useState<string | null>(
@@ -432,9 +427,6 @@ function Editor({
     assignee?.kind === "external" && !external.some((agent) => agent.id === assignee.id)
       ? unavailableExternalActor(assignee.id, externalDirectory)
       : null;
-  const unavailableReviewers = reviewers
-    .filter((r) => r.kind === "external" && !external.some((agent) => agent.id === r.id))
-    .map((r) => unavailableExternalActor(r.id, externalDirectory));
   const displayActor = (actor: TaskActor | null | undefined) => {
     if (actor?.kind === "external") {
       const entry = externalDirectory.find((p) => p.id === actor.id);
@@ -451,6 +443,14 @@ function Editor({
   const [start, setStart] = useState<"later" | "ready">("ready");
   // A new task's own pipeline (null: its Epic's or project's, if any), or an Epic's pipeline for its tasks ("task-pipelines-v1").
   const [pipelineId, setPipelineId] = useState<string | null>(task?.pipelineId ?? null);
+  const selectedProject = useMemo(() => (projectId ? allProjects.find((p) => p.id === projectId) : undefined), [projectId, allProjects]);
+  const reviewers = chosenReviewers ?? (kind === "epic" ? [] : draftReviewers(
+    pipelineId || pipelineIdOf({ id: "new", status: "later", projectId: projectId ?? undefined, parentId: parentId ?? undefined }, { tasks: allTasks, projects }),
+    orchestrator, selectedProject?.coordinator?.botId, parentEpicInit && effectiveOrchestrator(parentEpicInit),
+  ));
+  const unavailableReviewers = reviewers
+    .filter((r) => r.kind === "external" && !external.some((agent) => agent.id === r.id))
+    .map((r) => unavailableExternalActor(r.id, externalDirectory));
   const [shipBypass, setShipBypass] = useState<"inherit" | "bypass" | "require">(
     task?.shipBypassRules === true ? "bypass" : task?.shipBypassRules === false ? "require" : "inherit",
   );
@@ -513,7 +513,6 @@ function Editor({
     [allTasks, task],
   );
   const revState = useMemo(() => (task ? reviewProgress(task, currentParentEpic) : null), [task, currentParentEpic]);
-  const selectedProject = useMemo(() => (projectId ? allProjects.find((p) => p.id === projectId) : undefined), [projectId, allProjects]);
   const taskProject = useMemo(() => (task?.projectId ? allProjects.find((p) => p.id === task.projectId) : undefined), [task?.projectId, allProjects]);
   const showShipMergeRules = useMemo(() => {
     if (isEpic) return false;

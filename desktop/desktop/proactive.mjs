@@ -5,6 +5,7 @@
 // the recipient’s ratings. A delivered alert may offer one thing the bot can do: taking it starts a normal
 // turn in that person's chat. A sweep uses the routine's tool and approval policy.
 import { firstLine, inQuietHours } from "./notify.mjs";
+import { taskNeedsSpecificPerson } from "./link/task-roles.mjs";
 import { dispatch, localZone, SILENT, zonedTime } from "./routines.mjs";
 import { resolveOwnerHostTimeZone } from "./time-location.mjs";
 import { botProactiveField, defaultBotProactive, migrateProactive } from "./proactive-settings.mjs";
@@ -147,7 +148,7 @@ export function signals(state, requests, watch, now, scope, keep = new Set()) {
   }
   if (watch.includes("tasks"))
     for (const task of state.tasks ?? []) {
-      const needsPerson = task.status === "blocked" || (task.status === "review" && !task.reviewerBotId);
+      const needsPerson = task.status === "blocked" || (task.status === "review" && taskNeedsSpecificPerson(task, "owner"));
       if (!needsPerson || now - (task.updatedAt ?? 0) < TASK_WAIT || !scope.task(task)) continue;
       const rawTitle = String(task.title ?? "").slice(0, 100);
       const detail = task.problem ? String(task.problem).slice(0, 200) : "";
