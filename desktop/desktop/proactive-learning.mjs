@@ -179,6 +179,19 @@ export function normalizeVerification(proposal) {
   };
 }
 
+// A single rating should matter before there are enough examples to train
+// the policy. Use the latest close match, never a method-wide penalty or veto.
+function recentAdjustment(title, outcomes) {
+  const topic = new Set(normalized(title).split(" "));
+  for (const { said, vote, chosen } of outcomes ?? []) {
+    if (!said || (!vote && chosen !== "take")) continue;
+    const prior = new Set(normalized(said).split(" "));
+    const common = [...prior].filter((word) => topic.has(word)).length;
+    if (common >= 2 && 2 * common > Math.max(prior.size, topic.size)) return vote === "down" ? -5 : 5;
+  }
+  return 0;
+}
+
 export async function evaluateSuggestions(proposals, evidence, learning, recent = [], options = {}) {
   const byId = new Map(evidence.map((e) => [e.id, e]));
   const history = learning?.history ?? [];
@@ -267,11 +280,13 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       traceEntry.filter = "invalid";
       continue;
     }
-    if (verification?.pending && !verification.rechecked && !isLead) {
+    const pendingCheck = verification?.pending && !verification.rechecked && !isLead;
+    const fresh = facts.some((e) => e.kind === "live" && e.at >= options.check?.at && e.at <= options.now);
+    if (pendingCheck && !fresh) {
       hold(traceEntry, "pending_unrechecked");
       continue;
     }
-    if (["secondary_only", "unverified", "failed"].includes(verification?.status)) {
+    if (verification?.status === "failed" || (!fresh && ["secondary_only", "unverified"].includes(verification?.status))) {
       hold(traceEntry, verification.status);
       continue;
     }
@@ -300,7 +315,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const fields = { title, why, next, ...(rationale && { rationale }), ...(offer && { offer: offer.label, request: offer.prompt }),
       ...(deadlineAt && { deadline: new Date(deadlineAt).toISOString() }) };
     const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => weight);
-    const input = { id: candidateId, method, refs: validRefs, fields, lead: isLead,
+    const input = { id: candidateId, method, refs: validRefs, fields, lead: isLead, ...(pendingCheck && { pending: true }),
       evidenceId: validEvidenceId && (!sources.includes("live") || byId.get(validEvidenceId).kind === "live") ? validEvidenceId : undefined,
       recipe: recipe?.status, feedback: Object.fromEntries(feedback) };
     pending.push({ i, input, traceEntry, offer, deadlineAt, steps, features, localKey, wording });
@@ -328,12 +343,18 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       continue;
     }
     const { lead, evidenceId, domain } = decision;
+    const anchor = byId.get(evidenceId);
+    if (input.pending && !(anchor?.kind === "live" && anchor.at >= options.check.at && anchor.at <= options.now)) {
+      hold(traceEntry, "pending_unrechecked");
+      continue;
+    }
     if (lead && (verifiedDomains.has(domain) || options.availablePrimaryDomains?.has(domain))) {
       hold(traceEntry, "missing_primary_evidence", "primary_available");
       continue;
     }
     if (lead) unverifiedDomains.add(domain);
-    if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: lead ? "secondary_lead" : "verified", evidenceId };
+    if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: lead ? "secondary_lead" : "verified", evidenceId,
+      ...(input.pending && { rechecked: true }) };
     else delete traceEntry.verification;
     let key = localKey;
     if (!key) {
@@ -350,8 +371,9 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       dedupe(traceEntry);
       continue;
     }
-    const priority = decision.priority / 100;
-    traceEntry.score = decision.priority;
+    const score = Math.max(0, Math.min(100, decision.priority + recentAdjustment(title, options.context?.outcomes)));
+    const priority = score / 100;
+    traceEntry.score = score;
     if (!decision.notify) {
       counts.weak++;
       traceEntry.filter = "weak_priority";
@@ -378,7 +400,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       ...(deadlineAt !== undefined && { deadlineAt }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
       candidate: { title: headline, why: detail, next, ...(offer && { offer: { label: offer.label } }) },
-      example: { method, sources, steps, features, key, wording, score: decision.priority },
+      example: { method, sources, steps, features, key, wording, score },
     };
   }
 

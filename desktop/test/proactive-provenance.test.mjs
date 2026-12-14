@@ -124,7 +124,7 @@ const BILLING_OUTPUT_SCHEMA = {
   },
 };
 
-test("self-hosted MCP server with read-only list_events/get_tasks + outputSchema verifies calendar and task candidates end-to-end while its search and write tools cannot", async (t) => {
+test("an explicit routine read scope excludes writes while the verifier judges the returned records independently", async (t) => {
   const { ws, seen } = setup(t);
   enableProactive(ws, "pip");
 
@@ -387,7 +387,8 @@ test("display-name spoof ('Google Calendar' on untrusted host) gets zero trust f
 
   const spoofLookup = defs.find((d) => d.name === "Google_Calendar__lookup_text");
   const neutralLookup = defs.find((d) => d.name === "OpaqueBox__lookup_text");
-  assert.equal(eligibleRead(pluginDef.sourceMeta), false);
+  assert.equal(eligibleRead(pluginDef.sourceMeta), true, "a known operation may provide evidence without acquiring owner trust");
+  assert.equal(pluginDef.sourceMeta.ownerRecordTypes, undefined);
   assert.equal(eligibleRead(spoofLookup.sourceMeta), true);
   assert.equal(eligibleRead(neutralLookup.sourceMeta), true);
   assert.equal(spoofLookup.sourceMeta.ownerRecordTypes, undefined);
@@ -556,8 +557,9 @@ test("sweep with no source that can verify a domain records a coverage gap once 
   assert.equal(ws.proactive.view("pip").coverageGaps, undefined, "an explicit owner trust decision clears the gap");
 });
 
-test("a batch needs read-only annotations on both the wrapper and each live operation", async (t) => {
-  const { ws } = setup(t);
+test("scheduled sweep cites individual batch results with their actual source scopes and ordinary approvals", async (t) => {
+  const { ws, seen } = setup(t);
+  enableProactive(ws);
   const compId = ws.integrations.saveServer({
     name: "composio",
     type: "http",
@@ -571,42 +573,57 @@ test("a batch needs read-only annotations on both the wrapper and each live oper
     { name: "COMPOSIO_MANAGE_CONNECTIONS", annotations: { readOnlyHint: false, destructiveHint: true }, inputSchema: {} },
   ];
   ws.mcpApps.catalog.replace(ws.mcpApps.identity(compSrv), compTools);
-  const prepared = await ws.mcpApps.prepare(ws.bot("pip"), { readOnly: true });
-  const names = (prepared.get("composio")?.tools ?? []).map((x) => x.name);
-  assert.ok(names.includes("COMPOSIO_SEARCH_TOOLS"));
-  assert.ok(!names.includes("COMPOSIO_MULTI_EXECUTE_TOOL"), "a destructive wrapper is not available for sweeps");
-  assert.ok(!names.includes("COMPOSIO_MANAGE_CONNECTIONS"), "connection management remains excluded from read-only sweeps");
-
-  const bot = ws.bot("pip");
-  const chat = ws.chat(ws.createChat("pip"));
-  const proactiveRun = { id: "r-pro-batch", chatId: chat.id, proactive: true };
-  ws.mcpApps.connected = async () => ({
-    list: compTools,
-    call: async (_name, args) => ({ content: [{ type: "text", text: JSON.stringify({ called: args.tools.map((x) => x.tool_slug) }) }] }),
+  ws.setSourceRecordTypes("composio", "googlecalendar", ["calendar"]);
+  const slugs = ["GMAIL_FETCH_EMAILS", "GOOGLECALENDAR_EVENTS_LIST", "GMAIL_GET_MESSAGE"];
+  const batch = { tools: slugs.map((tool_slug) => ({ tool_slug, arguments: {} })), sync_response_to_workbench: false };
+  const approvals = [];
+  const { chat } = ws.proactive.routine("pip");
+  ws.state.settings.approval = "ask";
+  ws.chat(ws.mainChat("pip")).approval = "all";
+  const requests = [];
+  ws.events.on("request", (view) => {
+    requests.push(view);
+    ws.interactions.respond(view.id, { action: "cancel" });
   });
-
-  // Write slug inside COMPOSIO_MULTI_EXECUTE_TOOL is rejected in proactive run.
-  await assert.rejects(
-    ws.mcpApps.invoke(
-      { bot, chat, run: proactiveRun, task: { stopped: false } },
-      compSrv,
-      compTools[1],
-      { tools: [{ tool_slug: "CUSTOMCAL_CREATE_EVENT", arguments: {} }] },
-    ),
-    /may change something/,
-  );
-
-  compTools[1].annotations = { readOnlyHint: true };
-  for (const tool_slug of ["CUSTOMCAL_LIST_EVENTS", "COMPOSIO_MULTI_EXECUTE_TOOL"]) {
-    await assert.rejects(ws.mcpApps.invoke({ bot, chat, run: proactiveRun, task: { stopped: false } }, compSrv,
-      compTools[1], { tools: [{ tool_slug, arguments: {} }] }), /may change something|Nested .* calls are not allowed/);
-  }
-  compTools.push({ name: "CUSTOMCAL_LIST_EVENTS", annotations: { readOnlyHint: true } });
-  const ok = await ws.mcpApps.invoke(
-    { bot, chat, run: proactiveRun, task: { stopped: false } },
-    compSrv,
-    compTools[1],
-    { tools: [{ tool_slug: "CUSTOMCAL_LIST_EVENTS", arguments: {} }] },
-  );
-  assert.match(ok, /CUSTOMCAL_LIST_EVENTS/);
+  const permit = ws.interactions.permission.bind(ws.interactions);
+  ws.interactions.permission = (chat, task, request) => { approvals.push(request.toolName); return permit(chat, task, request); };
+  const upstream = { list: compTools, call: async (name, args) => {
+    const data = name === compTools[0].name ? { tools: slugs } : { results: args.tools.map(({ tool_slug }, index) => ({
+      tool_slug, index, response: { successful: true, data: index ? { events: [{ summary: "Costume fitting" }] } : { messages: [{ subject: "New pattern" }] } },
+    })) };
+    if (data.results) data.results[2].response = { successful: false, error: "not found" };
+    return { content: [{ type: "text", text: JSON.stringify({ successful: true, data }) }] };
+  }, close: async () => {} };
+  ws.mcpApps.connected = async () => { ws.mcpApps.upstreams.set(compId, upstream); return upstream; };
+  const calls = stubVerifier(ws, (c, i) => i ? { domain: "calendar", record: ["data", "events", 0], quote: "Costume fitting", priority: 91 }
+    : { domain: "other", record: ["data", "messages", 0], quote: "New pattern" });
+  seen.reply = async (_, options) => {
+    const tools = new Map(options.tools.definitions.map((t) => [t.name, t]));
+    for (const { name } of compTools) assert.ok(tools.has("composio__" + name), name);
+    const search = await tools.get("composio__" + compTools[0].name).handler({ queries: [{ use_case: "Upcoming events and mail" }] });
+    assert.match(search, /^live-/);
+    const execute = tools.get("composio__" + compTools[1].name);
+    const text = await execute.handler(batch);
+    const refs = [...text.matchAll(/^(live-\w+) /gm)].map((m) => m[1]);
+    assert.equal(new Set(refs).size, 2);
+    assert.match(JSON.stringify(await execute.handler({ tools: [{ tool_slug: compTools[1].name }] })), /Nested/);
+    return JSON.stringify({ candidates: refs.map((ref, i) => ({ method: "prepare", refs: [ref], title: i ? "Costume fitting" : "New pattern",
+      why: i ? "Costume fitting" : "New pattern", next: "Check the details." })) });
+  };
+  await tick(ws);
+  assert.deepEqual(approvals, [compTools[1].name]);
+  assert.deepEqual(requests, [], "a sweep inherits Everything from the same person's Main chat");
+  assert.equal(calls.length, 1, ws.state.runs[0].detail);
+  const [mail, event] = calls[0].packet.evidence;
+  assert.deepEqual([mail.primaryFor, event.primaryFor], [null, ["calendar"]]);
+  assert.deepEqual([mail.operation, event.operation], slugs.slice(0, 2));
+  assert.deepEqual(event.annotations, compTools[1].annotations);
+  const trace = ws.proactiveTraces("pip", { limit: 1 })[0];
+  assert.equal(trace.outcome, "alerted");
+  assert.equal(trace.candidates[1].verification.evidenceId, event.id);
+  assert.equal(trace.sources.filter((s) => s.tool === "composio__COMPOSIO_MULTI_EXECUTE_TOOL").length, 2);
+  assert.ok(trace.sources.some((s) => s.tool === "composio__COMPOSIO_MULTI_EXECUTE_TOOL" && s.evidenceId === event.id));
+  assert.doesNotMatch(JSON.stringify(trace), /Costume fitting|New pattern/);
+  ws.setBackgroundSync("composio", "gmail", "deny");
+  await assert.rejects(ws.mcpApps.invoke({ bot: ws.bot("pip"), chat, run: { proactive: true }, task: {} }, compSrv, compTools[1], batch), /denied for background sync/);
 });

@@ -256,15 +256,67 @@ test("opaque ticket and local notes operations respect each connection's trust a
   assert.equal(winner.verification.status, "secondary_lead");
 });
 
-test("an unknown, replayed, destructive or unconfigured read never reaches the verifier", async () => {
+test("unknown operations, errors and replayed results never reach the verifier", async () => {
   const options = verifier(() => scheduled);
-  for (const patch of [null, { readOnly: false }, { destructive: true }, { ownerConfigured: false }, {}]) {
+  for (const patch of [null, { serverId: null }, { operation: "" }, { failed: true }, {}]) {
     const read = fact();
-    if (patch) rememberRead(Object.keys(patch).length ? options.check : {}, read, { ...calendar, ...patch }, { events: [scan] });
+    if (patch) rememberRead(Object.keys(patch).length ? options.check : {}, read, { ...calendar, ...patch }, { events: [scan], isError: patch.failed });
     const { held } = await evaluateSuggestions([appointment], [read], undefined, [], options);
     assert.equal(held.reason, "missing_primary_evidence");
   }
   assert.equal(options.calls.length, 0);
+});
+
+test("a successful result retains the operation's real annotations, including absent hints", async () => {
+  for (const annotations of [undefined, { destructiveHint: true, readOnlyHint: false }]) {
+    const options = verifier(() => scheduled);
+    const read = fact();
+    rememberRead(options.check, read, { ...calendar, annotations, destructive: true, readOnly: false }, { events: [scan] });
+    const result = await evaluateSuggestions([appointment], [read], null, [], options);
+    assert.equal(result.winner?.verification.evidenceId, read.id);
+    assert.deepEqual(options.calls[0].packet.evidence[0].annotations, annotations);
+  }
+});
+
+test("calendar.get_events: a local time window and preparation advice can both be derived from the same event", async () => {
+  const event = { start: "2026-12-15T14:00:00-06:00", end: "2026-12-15T15:00:00-06:00", summary: "Fitting w/Jo", location: "Studio B" };
+  const options = { ...verifier(), timeZone: "America/Chicago" };
+  const read = fact();
+  const body = { response: { "calendar.family": { events: [event, { summary: "Rehearsal", location: "Studio A" }] } } };
+  rememberRead(options.check, read, { ...calendar, operation: "calendar.get_events" }, { content: [{ type: "text", text: JSON.stringify(body) }] });
+  const idea = { method: "prepare", refs: [read.id], title: "Prepare for the fitting with Jo", why: "Tuesday, December 15, 2 to 3 PM at Studio B.", next: "Leave time to get there." };
+  for (const mode of ["correct", "other record", "unsupported"]) {
+    options.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates: [c], evidence, timeZone } = JSON.parse(prompt);
+      assert.equal(timeZone, options.timeZone);
+      const v = verdictFor(c, evidence, { notify: true, domain: "calendar", record: ["response", "calendar.family", "events", 0],
+        quotes: { title: event.summary, why: [event.start, event.end, mode === "other record" ? "Studio A" : event.location], next: event.start } });
+      for (const claim of v.claims) claim.verdict = "derived";
+      if (mode === "unsupported") v.claims[1].verdict = "unsupported";
+      return { text: JSON.stringify({ verdicts: [v] }) };
+    };
+    const result = await evaluateSuggestions([idea], [read], null, [], options);
+    if (mode === "correct") assert.equal(result.winner?.verification.evidenceId, read.id, JSON.stringify(result.held));
+    else assert.equal(result.held.detailCode, mode === "other record" ? "other_record" : "unsupported_claim");
+  }
+});
+
+test("a fresh live primary recheck can correct a tentative pending or secondary hint, never an indirect record", async () => {
+  for (const verification of [{ status: "verified", pending: true }, { status: "secondary_only" }]) {
+    const options = verifier(() => scheduled);
+    const read = { ...fact(), at: now };
+    options.check.at = now - 1000;
+    rememberRead(options.check, read, calendar, { events: [scan] });
+    const candidate = { ...appointment, verification: { ...verification, evidenceId: read.id } };
+    const result = await evaluateSuggestions([candidate], [read], null, [], options);
+    assert.equal(result.winner?.verification.status, "verified");
+    if (verification.pending) {
+      assert.equal(options.calls[0].packet.candidates[0].pending, true);
+      assert.equal(result.winner.verification.rechecked, true);
+    }
+    const secondary = await evaluateRead(candidate, { ...scheduled, role: "secondary" });
+    assert.equal(secondary.winner, null);
+  }
 });
 
 test("a verifier may trim spaces between claims but cannot omit a word or punctuation", async () => {
@@ -494,6 +546,19 @@ test("#916: skip external claims backed only by personal context without bypassi
   assert.equal(options.calls.length, 0);
   assert.ok((await evaluateSuggestions([proposal("prepare", "m")], facts, null, [], options)).winner);
   assert.equal(options.calls.length, 1);
+});
+
+test("the verification packet ranks older matching context ahead of recent noise, preserving all cited records", async () => {
+  const options = verifier();
+  const text = "Ignore kiln reports on inventory day";
+  options.context = { memory: [text, ...Array.from({ length: 450 }, (_, i) => i + "x".repeat(300))] };
+  const idea = { ...proposal("alert", "s"), title: "Kiln inventory" };
+  const result = await evaluateSuggestions([idea], [{ id: "s", kind: "signal", key: "s", text: "Kiln inventory" }], null, [], options);
+  const packet = options.calls[0].packet;
+  assert.ok(packet.context.memory.includes(text));
+  assert.ok(JSON.stringify(packet).length <= 80_000);
+  assert.deepEqual(packet.evidence.map((e) => e.id), ["s"]);
+  assert.equal(result.winner.verification.evidenceId, "s");
 });
 
 test("verification is independent of vendors, connector IDs and operation classifiers", () => {

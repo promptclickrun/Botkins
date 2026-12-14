@@ -514,7 +514,7 @@ test("goal-study nightly pass updates study.json, enforces rolling 7-day letter 
   assert.ok(pass, "goal-study pass must be registered on Upkeep");
   assert.deepEqual(pass.scopes, ["bot"]);
   assert.equal(pass.cadence, "nightly");
-  assert.equal(pass.tools, "read");
+  assert.equal(pass.tools, "routine");
 
   // Without owner chat activity since lastRunAt, due() must return false.
   assert.equal(pass.due({ ws, botId: bot.id, lastRunAt: fakeNow }), false);

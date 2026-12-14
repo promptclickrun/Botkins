@@ -6,7 +6,7 @@
 //     and a count of the owner's turns per day, with no text, for the denominator;
 //  2. a moment later, runs a free gate: is a retro worth a model turn now?
 //  3. when it is, starts a silent retro for that bot: a disposable session on the bot's own provider
-//     (a cheap model of it when there is one), with only the tools below. Nothing shows in a chat and
+//     (a cheap model of it when there is one), with routine and learning tools. Nothing shows in a chat and
 //     nothing notifies. A retro that applied or reverted something posts one Feed item with undo.
 //
 // Each change is logged in `ledger.jsonl` with how to undo it and a watch pattern, and scored later:
@@ -936,43 +936,28 @@ export class HillClimber {
     const folder = join(this.root, ".session");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const live = () => !ws.closing && this.running.get(botId) === plan.job;
-    const session = await provider.openSession({
-      sessionId: "hill-" + randomUUID(),
-      established: false,
-      hasReplies: false,
-      temporary: true,
-      sourcesOnly: true,
-      unattended: true,
-      folder,
-      coding: false,
-      model: hosted?.model ?? model,
-      ...(hosted && { inference: hosted.inference }),
-      approval: "ask",
-      instructions: this.retroInstructions(bot, plan),
-      context: "",
-      tools: this.tools(bot, null, null, null, { retro: plan, live }),
-      skills: { directories: [], disabled: [] },
-      mcpServers: {},
-      plugins: [],
-      history: () => [],
-      handlers: {
-        permission: () => ({ allow: false }),
-        question: () => {
-          throw new Error("Nobody is watching this review.");
-        },
-        planExit: () => ({ approved: false }),
-        autoSwitch: () => "no",
-        form: () => ({ action: "cancel" }),
-      },
-    });
+    // Keep the provider session disposable while its requests use a real chat.
+    const id = "hill-" + randomUUID();
+    const { chat, run, task, close } = ws.backgroundTurn(botId, id, { hillClimber: true });
+    let session;
     try {
+      const extras = this.tools(bot, chat, run, task, { retro: plan, live });
+      const { deferredPromptLine, ...options } = await ws.backgroundSession(bot, chat, run, task, provider, { extras });
+      if (!live()) return;
+      session = await provider.openSession({
+        sessionId: id, established: false, hasReplies: false, temporary: true, unattended: true,
+        folder, coding: false, model: hosted?.model ?? model, ...(hosted && { inference: hosted.inference }),
+        instructions: [this.retroInstructions(bot, plan), deferredPromptLine].filter(Boolean).join("\n\n"),
+        context: "", mcpServers: {}, history: () => [], ...options,
+      });
       const prompt =
         plan.mode === "quick"
           ? "Quick capture. The person stated this rule in chat " + plan.signal.chat + " (" + new Date(plan.signal.t).toISOString() + "): “" + plan.signal.text + "”. First call hill_score, memory_read, and profile_read for AGENTS.md, USER.md, TOOLS.md and PROACTIVE_PREFERENCES.md. If this rule is already covered in any of them, make no edit and call hill_reviewed. If the single right target file already has an open change being watched, do not spill it into a different file; skip it and call hill_reviewed. Otherwise route it to the single right file by purpose (memory for durable facts and standing decisions, USER.md for who the person is and how they want you to communicate, AGENTS.md for this bot's operating habits, TOOLS.md for notes about this computer and the person's devices, PROACTIVE_PREFERENCES.md for what to tell the person about on their own and what never to bring up), save one small change, log it with hill_log, and call hill_reviewed with through " + new Date(plan.through).toISOString() + "."
           : "Full retro. Why now: " + plan.reasons.join("; ") + ". Start with hill_score, hill_pending, memory_read, and profile_read for AGENTS.md, USER.md, TOOLS.md and PROACTIVE_PREFERENCES.md. Never duplicate a rule across memory and your profile files, and never spill a change into another file because the right target is being watched. When done, call hill_reviewed with through " + new Date(plan.through).toISOString() + ".";
       await session.send({ prompt }, RETRO_TIMEOUT_MS);
     } finally {
-      await session.close({ discard: true }).catch(() => {});
+      close();
+      await session?.close({ discard: true }).catch(() => {});
     }
   }
   retroInstructions(bot, plan) {

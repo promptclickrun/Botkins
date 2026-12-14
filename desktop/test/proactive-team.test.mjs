@@ -86,6 +86,26 @@ const chatOf = (ws, botId, person) => {
 /** What finishing the setup steps saves. */
 const wizard = (people, more = {}) => ({ setUp: true, enabled: true, people: Object.fromEntries(people.map((id) => [id, { on: true, notify: true }])), sweepHours: 0, ...more });
 
+test("managed checks only inherit Main approval for their own bot and recipient", (t) => {
+  const { ws } = setup(t, { team: team() });
+  ws.setPreferences({ proactive: { enabled: true } });
+  ws.proactive.setBot("pip", wizard(["owner", "m_avery"]));
+  ws.state.settings.approval = "ask";
+  const main = ws.chat(ws.mainChat("pip"));
+  const routine = ws.proactive.routine("pip").chat;
+  const other = ws.proactive.routine("pip", "m_avery").chat;
+  main.approval = "all";
+  assert.equal(ws.effectiveApproval(routine), "all");
+  assert.equal(ws.effectiveApproval(other), "ask");
+  assert.equal(ws.effectiveApproval(ws.chat(ws.createChat("pip"))), "ask");
+  ws.chat(ws.mainChat("pip", "m_avery")).approval = "read";
+  assert.equal(ws.effectiveApproval(other), "read");
+  main.approval = "ask";
+  assert.equal(ws.effectiveApproval(routine), "ask");
+  routine.approval = "all";
+  assert.equal(ws.effectiveApproval(routine), "all");
+});
+
 // ── The settings and the earlier shape ──────────────────────────────────────────────────────────
 
 test("the computer's switch starts on, and a bot does nothing until its setup steps are finished", async (t) => {
@@ -500,7 +520,7 @@ test("taking an alert starts a fresh private turn, and Not now brings an alert b
   seen.reply = proposal("Your report failed.", { offer: { label: "Run the report again", prompt: "Run my weekly report again and tell me what failed." } });
   await tick(ws, "pip", "m_avery");
   assert.match(seen.prompts[0], /"offer"/, "the check is asked for one thing the bot can do");
-  assert.match(seen.prompts[0], /Read and draft only/, "the check itself changes nothing");
+  assert.match(seen.prompts[0], /nothing is done until they take the offer/, "proposing an offer is not consent");
   const alert = ws.chat(averysChat).messages.at(-1);
   assert.equal(alert.alert.offer, "Run the report again");
   assert.equal(alert.alert.runId, alert.proactiveRunId);
@@ -532,9 +552,11 @@ test("taking an alert starts a fresh private turn, and Not now brings an alert b
   assert.throws(() => ws.proactive.act("pip", runId, "take", "m_avery"), /already/);
 
   // Not now: the same thing is not raised for 24 hours, then comes back.
+  const decisions = stubVerifier(ws);
   failedRun(ws, "a2", averysChat, "Avery backups");
   seen.reply = proposal("Your backups failed.", { offer: { label: "Check the backups", prompt: "Look at why my backups failed." } });
   await tick(ws, "pip", "m_avery");
+  assert.ok(decisions[0].packet.context.outcomes.some((row) => row.chosen === "take"));
   const delivered = (prefix) => ws.state.chats.flatMap((chat) => chat.messages).find((message) => message.alert && message.text.startsWith(prefix));
   const second = delivered("Your backups failed.");
   assert.match(second.text, /^Your backups failed\./);
