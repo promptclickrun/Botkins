@@ -47,6 +47,7 @@ const RECIPE_TOP_KEYS = new Set([
   "dataSchema",
   "sampleData",
   "components",
+  "studio",
 ]);
 
 const AUTHOR_KEYS = new Set(["id", "name"]);
@@ -90,8 +91,15 @@ const DATA_ACTION_KEYS = new Set([
   "approveAction",
   "rejectAction",
   "completeAction",
+  "submitAction",
+  "dismissAction",
+  "pillAction",
+  "replyAction",
+  "sendAction",
   "functionCall",
 ]);
+
+const ACTION_FIELDS = ["action", "approveAction", "rejectAction", "completeAction", "submitAction", "dismissAction"];
 
 // Components that automatically fetch external media on render are rejected in v1 recipes.
 const FORBIDDEN_MEDIA_COMPONENTS = new Set(["Image", "Video", "AudioPlayer"]);
@@ -136,6 +144,42 @@ function escapePointer(token) {
 function joinPointer(base, segment) {
   const seg = escapePointer(segment);
   return base ? `${base}/${seg}` : `/${seg}`;
+}
+
+// Object callers bypass the strict text parser. Check descriptors before serialization
+// so getters, custom toJSON methods and inherited fields cannot change what was reviewed.
+function checkJsonObject(input, basePath) {
+  let remaining = A2UI_RECIPE_LIMITS.maxRecipeBytes;
+  function walk(value, path, depth) {
+    if (--remaining < 0 || depth > 40) return { path, message: "JSON exceeds size or depth limits." };
+    if (value === null || typeof value === "boolean" || Number.isFinite(value)) return;
+    if (typeof value === "string") {
+      remaining -= value.length;
+      if (remaining < 0) return { path, message: "JSON exceeds recipe bytes limit." };
+      return;
+    }
+    if (typeof value !== "object") return { path, message: "Expected a JSON value." };
+    const array = Array.isArray(value);
+    const proto = Object.getPrototypeOf(value);
+    if (array ? proto !== Array.prototype : proto !== null && proto !== Object.prototype) {
+      return { path, message: "Expected a plain JSON object or array." };
+    }
+    const keys = Reflect.ownKeys(value);
+    if (array && keys.length !== value.length + 1) return { path, message: "Expected a dense JSON array." };
+    for (const key of keys) {
+      if (array && key === "length") continue;
+      const child = joinPointer(path, key);
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (typeof key !== "string" || FORBIDDEN_KEYS.has(key) || !desc.enumerable || !("value" in desc)
+        || (array && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length))) {
+        return { path: child, message: "Forbidden or non-JSON property." };
+      }
+      remaining -= key.length;
+      const error = walk(desc.value, child, depth + 1);
+      if (error) return error;
+    }
+  }
+  return walk(input, basePath, 0);
 }
 
 function utf8ByteLength(str) {
@@ -506,7 +550,7 @@ export function isSafePublicHttpsUrl(raw) {
   if (typeof raw !== "string") return false;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 2048) return false;
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (!/^https:\/\/[^/?#]/i.test(trimmed) || /[\\\u0000-\u001f\u007f]/.test(trimmed)) return false;
   let url;
   try {
     url = new URL(trimmed);
@@ -519,7 +563,7 @@ export function isSafePublicHttpsUrl(raw) {
   const afterScheme = trimmed.slice("https://".length);
   const authority = afterScheme.split(/[/?#]/, 1)[0];
   if (authority.includes("@")) return false;
-  if (isPrivateOrLocalHost(url.hostname)) return false;
+  if (url.hostname.includes("..") || url.hostname.startsWith(".") || isPrivateOrLocalHost(url.hostname)) return false;
   return true;
 }
 
@@ -648,6 +692,8 @@ export function validateRecipeDataSchema(schema, basePath = "/dataSchema") {
 export function validateRecipeData(dataSchema, data, opts = {}) {
   const basePath = typeof opts.basePath === "string" ? opts.basePath : "";
   const errors = [];
+  const objectError = checkJsonObject(data, basePath);
+  if (objectError) return { valid: false, errors: [objectError] };
 
   if (!isPlainObject(data)) {
     return { valid: false, errors: [{ path: basePath || "/", message: "Data model must be a JSON object." }] };
@@ -843,6 +889,30 @@ function collectRecipeChildRefs(c) {
   return refs;
 }
 
+// Keep validation, URL resolution and transition lookup on the same static action slots.
+function eachRecipeAction(comp, visit) {
+  function slot(owner, field, prefix = "") {
+    if (owner?.[field] !== undefined) visit(owner[field], prefix + field);
+  }
+  function rows(list, fn) {
+    if (Array.isArray(list)) list.forEach(fn);
+  }
+  for (const key of ACTION_FIELDS) slot(comp, key);
+  rows(comp.actions, (entry, i) => slot(entry, "action", `actions/${i}/`));
+  if (comp.component === "Checklist") rows(comp.items, (item, i) => {
+    slot(item, "action", `items/${i}/`);
+    slot(item, "pillAction", `items/${i}/`);
+  });
+  if (comp.component === "TriageList") rows(comp.items, (item, i) => {
+    slot(item, "replyAction", `items/${i}/`);
+    slot(item?.reply, "sendAction", `items/${i}/reply/`);
+    rows(item?.actions, (entry, j) => slot(entry, "action", `items/${i}/actions/${j}/`));
+  });
+  if (comp.component === "ControlGrid") {
+    for (const key of ["tiles", "scenes"]) rows(comp[key], (item, i) => slot(item, "action", `${key}/${i}/`));
+  }
+}
+
 function validateComponentSafety(comp, compPath, errors) {
   // Catalog restriction: Basic + Botkins catalogs only.
   if (
@@ -864,34 +934,13 @@ function validateComponentSafety(comp, compPath, errors) {
     });
   }
 
-  // Reject permission flags anywhere on a component.
-  for (const key of Object.keys(comp)) {
-    if (PERMISSION_FLAG_KEYS.has(key)) {
-      errors.push({ path: joinPointer(compPath, key), message: `Permission flag "${key}" is forbidden in recipes.` });
-    }
-  }
-
   // Reject dynamic/data-supplied action descriptors on components.
-  for (const actionKey of ["action", "approveAction", "rejectAction", "completeAction", "submitAction", "dismissAction"]) {
-    if (comp[actionKey] !== undefined) {
-      validateRecipeAction(comp[actionKey], joinPointer(compPath, actionKey), errors);
-    }
-  }
-  if (comp.actions !== undefined) {
-    if (!Array.isArray(comp.actions)) {
-      errors.push({
-        path: joinPointer(compPath, "actions"),
-        message: "Data-supplied actions arrays are forbidden in recipes; declare static action entries instead.",
-      });
-    } else {
-      comp.actions.forEach((entry, idx) => {
-        const ep = joinPointer(joinPointer(compPath, "actions"), idx);
-        if (isPlainObject(entry) && entry.action !== undefined) {
-          validateRecipeAction(entry.action, joinPointer(ep, "action"), errors);
-        }
-      });
-    }
-  }
+  const actionPaths = new Set();
+  eachRecipeAction(comp, (action, field) => {
+    const path = `${compPath}/${field}`;
+    actionPaths.add(path);
+    validateRecipeAction(action, path, errors);
+  });
 
   // Walk all expression trees for forbidden @call functions, RPC payloads, HTML/JS/CSS markup, and permission keys.
   function scanExpressions(val, path, inActionFunctionCall = false) {
@@ -922,16 +971,9 @@ function validateComponentSafety(comp, compPath, errors) {
           message: `Function "${fn}" is not permitted in v1 recipes.`,
         });
       }
-      if (val.args !== undefined) {
-        if (!isPlainObject(val.args)) {
-          errors.push({ path: joinPointer(path, "args"), message: "@call args must be an object." });
-        } else {
-          for (const [ak, av] of Object.entries(val.args)) {
-            scanExpressions(av, joinPointer(joinPointer(path, "args"), ak), false);
-          }
-        }
+      if (val.args !== undefined && !isPlainObject(val.args)) {
+        errors.push({ path: joinPointer(path, "args"), message: "@call args must be an object." });
       }
-      return;
     }
 
     for (const [k, v] of Object.entries(val)) {
@@ -948,26 +990,17 @@ function validateComponentSafety(comp, compPath, errors) {
         errors.push({ path: cp, message: `RPC payload "${k}" is forbidden in recipes.` });
         continue;
       }
-      if (k === "functionCall" && inActionFunctionCall) {
-        scanExpressions(v, cp, true);
-        continue;
+      if (k === "actions" && !Array.isArray(v)) {
+        errors.push({ path: cp, message: "Declare static action entries instead of binding an actions array." });
       }
-      scanExpressions(v, cp, false);
+      if (DATA_ACTION_KEYS.has(k) && k !== "actions" && k !== "functionCall" && !actionPaths.has(cp) && isPlainObject(v)) {
+        errors.push({ path: cp, message: "Unexpected nested action descriptor." });
+      }
+      scanExpressions(v, cp, k === "functionCall" && actionPaths.has(path));
     }
   }
 
-  for (const [k, v] of Object.entries(comp)) {
-    if (k === "action" || k === "approveAction" || k === "rejectAction" || k === "completeAction" || k === "submitAction" || k === "dismissAction") {
-      // Action objects already validated by validateRecipeAction; scan their inner values safely.
-      if (isPlainObject(v) && isPlainObject(v.functionCall)) {
-        scanExpressions(v.functionCall, joinPointer(joinPointer(compPath, k), "functionCall"), true);
-      } else if (isPlainObject(v) && isPlainObject(v.event)) {
-        scanExpressions(v.event, joinPointer(joinPointer(compPath, k), "event"), false);
-      }
-      continue;
-    }
-    scanExpressions(v, joinPointer(compPath, k), false);
-  }
+  scanExpressions(comp, compPath);
 }
 
 function validateRecipeAction(action, path, errors) {
@@ -1002,6 +1035,11 @@ function validateRecipeAction(action, path, errors) {
     }
     if (fn === "openUrl") {
       const urlVal = action.functionCall.args?.url;
+      if (Object.keys(action.functionCall).some(k => !["@call", "catalogId", "args"].includes(k))
+        || !isPlainObject(action.functionCall.args) || Object.keys(action.functionCall.args).length !== 1
+        || !(typeof urlVal === "string" || (isPlainObject(urlVal) && ("@path" in urlVal || "@call" in urlVal)))) {
+        errors.push({ path, message: "openUrl requires a single URL argument." });
+      }
       if (typeof urlVal === "string" && !isSafePublicHttpsUrl(urlVal)) {
         errors.push({
           path: joinPointer(joinPointer(joinPointer(path, "functionCall"), "args"), "url"),
@@ -1015,6 +1053,9 @@ function validateRecipeAction(action, path, errors) {
     if (!isPlainObject(action.event)) {
       errors.push({ path: joinPointer(path, "event"), message: "action.event must be an object." });
       return;
+    }
+    if (Object.keys(action.event).some(key => !["name", "context", "userMessage"].includes(key))) {
+      errors.push({ path: joinPointer(path, "event"), message: "Unknown event property." });
     }
     const name = action.event.name;
     if (typeof name !== "string" || !name.trim()) {
@@ -1083,7 +1124,7 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
       const dataPtr = isPlainObject(urlExpr) && typeof urlExpr["@path"] === "string"
         ? resolvePointerWithScope(urlExpr["@path"], ctx.scopePath)
         : "";
-      const errPath = dataPtr ? `${baseDataPath}${dataPtr}` : joinPointer(compPath, "action/functionCall/args/url");
+      const errPath = dataPtr ? `${baseDataPath}${dataPtr}` : `${compPath}/functionCall/args/url`;
       if (!isSafePublicHttpsUrl(resolvedUrl)) {
         errors.push({
           path: errPath,
@@ -1107,8 +1148,17 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
     }
   }
 
+  // Bound repeated references and nested list templates. Never silently skip an unchecked URL.
+  let visits = 0;
   function visit(id, ctx = { scopePath: "", itemIndex: undefined }, depth = 0) {
-    if (depth > 24) return;
+    if (++visits > 15000) {
+      if (visits === 15001) errors.push({ path: "/components", message: "Too many expanded component references." });
+      return;
+    }
+    if (depth > 24) {
+      errors.push({ path: "/components", message: "Component nesting depth exceeds 24." });
+      return;
+    }
     const comp = byId.get(id);
     if (!comp) return;
     const compPath = `/components/${comp.id}`;
@@ -1119,16 +1169,7 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
     }
 
     // Check resolved openUrl actions.
-    if (comp.action) checkActionResolved(comp.action, compPath, ctx);
-    if (comp.submitAction) checkActionResolved(comp.submitAction, joinPointer(compPath, "submitAction"), ctx);
-    if (comp.dismissAction) checkActionResolved(comp.dismissAction, joinPointer(compPath, "dismissAction"), ctx);
-    if (Array.isArray(comp.actions)) {
-      comp.actions.forEach((entry, idx) => {
-        if (isPlainObject(entry) && entry.action) {
-          checkActionResolved(entry.action, joinPointer(joinPointer(compPath, "actions"), idx), ctx);
-        }
-      });
-    }
+    eachRecipeAction(comp, (action, path) => checkActionResolved(action, `${compPath}/${path}`, ctx));
 
     // Validate resolved Banner stats & segments.
     if (comp.component === "Banner") {
@@ -1282,7 +1323,7 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
       const arr = getDataAtPointer(dataModel, comp.children.path, ctx.scopePath || "");
       if (Array.isArray(arr)) {
         const base = resolvePointerWithScope(comp.children.path, ctx.scopePath).replace(/\/$/, "");
-        arr.slice(0, 100).forEach((_, idx) => {
+        arr.forEach((_, idx) => {
           visit(comp.children.componentId, { scopePath: `${base}/${idx}`, itemIndex: idx }, depth + 1);
         });
       }
@@ -1305,6 +1346,173 @@ export function validateRecipePostResolution(components, dataModel, opts = {}) {
   return { valid: errors.length === 0, errors };
 }
 
+// These are literal display values only. The catalog checks the type and variant
+// for the particular component. In particular, never patch a form's value binding.
+const STUDIO_DISPLAY = new Set([
+  "text", "title", "subtitle", "label", "note", "summary", "delta", "valueLabel", "badge",
+  "badgeTone", "tone", "eyebrow", "meta", "heroValue", "heroSubtitle", "expandedLabel", "emptyText",
+]);
+const STUDIO_EVENT = /^[a-z][a-z0-9_.:-]{0,127}$/;
+
+function validateStudio(studio, components, errors) {
+  const fail = (path, message) => errors.push({ path, message });
+  function record(value, path, allowed) {
+    if (!isPlainObject(value)) {
+      fail(path, "Expected an object.");
+      return false;
+    }
+    for (const key of Object.keys(value)) {
+      if (!allowed.includes(key)) fail(joinPointer(path, key), "Unknown Studio property.");
+    }
+    return true;
+  }
+  if (!record(studio, "/studio", ["states", "transitions", "conditions"])) return;
+  function entries(key, max) {
+    const list = studio[key];
+    if (list === undefined) return [];
+    if (!Array.isArray(list) || list.length > max) {
+      fail(`/studio/${key}`, `Expected an array of at most ${max} entries.`);
+      return [];
+    }
+    return list;
+  }
+  const byId = new Map(components.map((c) => [c.id, c]));
+  const events = new Map();
+  components.forEach((c, index) => {
+    if (FORBIDDEN_KEYS.has(c.id)) fail(`/components/${index}/id`, "Reserved component ID.");
+    const names = new Set();
+    function add(action, field) {
+      if (!action?.event) return;
+      const name = action.event.name;
+      if (!STUDIO_EVENT.test(name) || FORBIDDEN_KEYS.has(name)) {
+        fail(`/components/${index}/${field}/event/name`, "Expected a lowercase event identifier.");
+      }
+      names.add(name);
+    }
+    eachRecipeAction(c, add);
+    events.set(c.id, names);
+  });
+
+  const ids = new Set();
+  entries("states", 32).forEach((state, index) => {
+    const path = `/studio/states/${index}`;
+    if (!record(state, path, ["id", "label", "patch"])) return;
+    if (typeof state.id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(state.id) || FORBIDDEN_KEYS.has(state.id) || ids.has(state.id)) {
+      fail(`${path}/id`, "Expected a unique state identifier (1-64 letters, digits, underscores or hyphens).");
+    } else ids.add(state.id);
+    if (typeof state.label !== "string" || !state.label.trim() || state.label.length > 120 || DANGEROUS_MARKUP_RE.test(state.label)) {
+      fail(`${path}/label`, "Expected a plain state label (1-120 characters).");
+    }
+    if (!isPlainObject(state.patch)) return fail(`${path}/patch`, "Expected a component patch map.");
+    for (const [id, patch] of Object.entries(state.patch)) {
+      const target = byId.get(id);
+      const pp = joinPointer(`${path}/patch`, id);
+      if (!target || !isPlainObject(patch)) {
+        fail(pp, "Expected an object patch for an existing component.");
+        continue;
+      }
+      for (const [key, value] of Object.entries(patch)) {
+        const display = STUDIO_DISPLAY.has(key)
+          || (key === "value" && ["Metric", "Progress", "HeroArtifact"].includes(target.component))
+          || (key === "variant" && ["Text", "Button", "HeroArtifact"].includes(target.component));
+        if (!display || !(typeof value === "string" || Number.isFinite(value))) {
+          fail(joinPointer(pp, key), "Only literal display properties may change in a state.");
+        } else if (typeof value === "string" && DANGEROUS_MARKUP_RE.test(value)) {
+          fail(joinPointer(pp, key), "Unsafe markup in state value.");
+        }
+      }
+      try {
+        validateA2uiComponent({ ...target, ...patch }, index, { surfaceCatalogId: A2UI_BOTKINS_CATALOG_ID });
+      } catch (err) {
+        fail(pp, err.message);
+      }
+    }
+  });
+
+  const pairs = new Set();
+  entries("transitions", 150).forEach((t, index) => {
+    const path = `/studio/transitions/${index}`;
+    if (!record(t, path, ["source", "event", "to"])) return;
+    if (!byId.has(t.source)) fail(`${path}/source`, "Unknown source component.");
+    else if (!events.get(t.source).has(t.event)) fail(`${path}/event`, "Source does not declare this event.");
+    if (!ids.has(t.to)) fail(`${path}/to`, "Unknown target state.");
+    const pair = JSON.stringify([t.source, t.event]);
+    if (pairs.has(pair)) fail(path, "Duplicate source and event transition.");
+    pairs.add(pair);
+  });
+  entries("conditions", 150).forEach((c, index) => {
+    const path = `/studio/conditions/${index}`;
+    if (!record(c, path, ["component", "path", "op", "value"])) return;
+    if (c.component === "root" || !byId.has(c.component)) fail(`${path}/component`, "Expected an existing non-root component.");
+    if (typeof c.path !== "string" || !c.path.startsWith("/") || c.path.length > 512 || /~(?![01])|[\u0000-\u001f]/.test(c.path)
+      || c.path.slice(1).split("/").some((s) => !s || FORBIDDEN_KEYS.has(s))) {
+      fail(`${path}/path`, "Expected a safe absolute JSON pointer.");
+    }
+    if (!["equals", "present", "truthy"].includes(c.op)) fail(`${path}/op`, "Unknown condition operator.");
+    if (c.op === "equals" && c.value === undefined) fail(`${path}/value`, "Equality requires a scalar value.");
+    if (c.value !== undefined && c.value !== null && typeof c.value !== "boolean" && !Number.isFinite(c.value)
+      && (typeof c.value !== "string" || DANGEROUS_MARKUP_RE.test(c.value))) fail(`${path}/value`, "Expected a safe scalar value.");
+  });
+}
+
+/** For an already validated recipe, after the host accepts an event from a visible source. */
+export function recipeStudioTransition(recipe, source, event) {
+  return recipe.studio?.transitions?.find((t) => t.source === source && t.event === event)?.to ?? null;
+}
+
+function resolveValidatedStudio(recipe, data, stateId) {
+  const state = stateId == null || stateId === "" ? null : recipe.studio?.states?.find((s) => s.id === stateId);
+  if (state === undefined) throw new Error("Unknown Studio state.");
+  if (!state && !recipe.studio?.conditions?.length) return recipe.components;
+  const hidden = new Set();
+  for (const c of recipe.studio?.conditions ?? []) {
+    const value = getDataAtPointer(data, c.path);
+    const visible = c.op === "equals" ? value === c.value : c.op === "present" ? value != null : Boolean(value);
+    if (!visible) hidden.add(c.component);
+  }
+  // Work on the validator's private copy. Resolve required edges bottom up, then
+  // walk from root again: a hidden parent can orphan nodes shared by visible parents.
+  const byId = new Map(recipe.components.map((c) => [c.id, c]));
+  const done = new Set();
+  function visible(id) {
+    if (hidden.has(id)) return false;
+    if (done.has(id)) return true;
+    done.add(id);
+    const c = byId.get(id);
+    if (state && Object.hasOwn(state.patch, id)) Object.assign(c, state.patch[id]);
+    if (c.child && !visible(c.child)) {
+      if (["TaskCard", "ApprovalCard"].includes(c.component) || c.children) delete c.child;
+      else hidden.add(id);
+    }
+    if ((c.trigger && !visible(c.trigger)) || (c.content && !visible(c.content))) hidden.add(id);
+    if (Array.isArray(c.children)) c.children = c.children.filter(visible);
+    else if (c.children && !visible(c.children.componentId)) c.children = [];
+    if (c.tabs) {
+      c.tabs = c.tabs.filter((tab) => visible(tab.child));
+      if (!c.tabs.length) hidden.add(id);
+    }
+    if (c.component === "CardDeck" && Array.isArray(c.steps)) {
+      c.steps = c.steps.filter((step) => visible(step.child));
+      if (!c.steps.length) hidden.add(id);
+      else if (typeof c.activeIndex === "number") c.activeIndex = Math.min(c.activeIndex, c.steps.length - 1);
+    }
+    return !hidden.has(id);
+  }
+  if (!visible("root")) return [{ id: "root", component: "Column", children: [] }];
+  const reachable = new Set(["root"]);
+  for (const id of reachable) for (const ref of collectRecipeChildRefs(byId.get(id))) reachable.add(ref);
+  return recipe.components.filter((c) => reachable.has(c.id));
+}
+
+/** Resolve one view from the original envelope. Omit stateId for the base view. */
+export function resolveRecipeStudio(recipe, data, stateId) {
+  const checked = validateRecipe(recipe);
+  if (!checked.valid) throw new Error(`Invalid recipe: ${formatRecipeErrors(checked.errors)}`);
+  const live = validateRecipeLiveData(checked.recipe, data);
+  if (!live.valid) throw new Error(`Invalid data: ${formatRecipeErrors(live.errors)}`);
+  return resolveValidatedStudio(checked.recipe, data, stateId);
+}
+
 /**
  * Validates a canonical `.recipe.json` envelope (from raw JSON string or object).
  * Returns `{ valid, errors, recipe }` where every error has `{ path, message }`.
@@ -1319,6 +1527,9 @@ export function validateRecipe(input, opts = {}) {
       return { valid: false, errors: parsed.errors, recipe: null };
     }
     raw = parsed.value;
+  } else {
+    const objectError = checkJsonObject(raw, "");
+    if (objectError) return { valid: false, errors: [objectError], recipe: null };
   }
 
   if (!isPlainObject(raw)) {
@@ -1327,10 +1538,9 @@ export function validateRecipe(input, opts = {}) {
 
   const recipeBytes = jsonByteLength(raw);
   if (recipeBytes > A2UI_RECIPE_LIMITS.maxRecipeBytes) {
-    errors.push({
-      path: "",
-      message: `Recipe exceeds ${A2UI_RECIPE_LIMITS.maxRecipeBytes} bytes (${recipeBytes} bytes).`,
-    });
+    return { valid: false, recipe: null, errors: [{
+      path: "", message: `Recipe exceeds ${A2UI_RECIPE_LIMITS.maxRecipeBytes} bytes (${recipeBytes} bytes).`,
+    }] };
   }
 
   // Reject unknown top-level keys and prototype-pollution keys.
@@ -1517,6 +1727,7 @@ export function validateRecipe(input, opts = {}) {
     }
   }
 
+  if (!errors.length && raw.studio !== undefined) validateStudio(raw.studio, validatedComponents, errors);
   if (errors.length > 0) {
     return { valid: false, errors, recipe: null };
   }
@@ -1535,6 +1746,7 @@ export function validateRecipe(input, opts = {}) {
     dataSchema: raw.dataSchema,
     sampleData: raw.sampleData,
     components: validatedComponents,
+    ...(raw.studio === undefined ? {} : { studio: raw.studio }),
   });
 
   return { valid: true, errors: [], recipe: cleanRecipe };
@@ -1602,7 +1814,7 @@ export function expandRecipeToA2uiMessages(recipeInput, dataModel, opts = {}) {
       version: A2UI_VERSION,
       updateComponents: {
         surfaceId,
-        components: cloneJson(recipe.components),
+        components: resolveValidatedStudio(recipe, dataModel, opts.stateId),
       },
     },
     {
