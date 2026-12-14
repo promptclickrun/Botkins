@@ -345,6 +345,11 @@ async function pinnedView() {
   await search("Scout");
   await expect(sheet).toContainText("In Main");
   await sheet.getByRole("button", { name: "Close Main chat" }).click();
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").fill("Other chat");
+  await page.locator(".palette").getByText("Other chat", { exact: true }).first().click();
+  await expect(other).toContainText("Not Main");
+  await other.getByRole("button", { name: "Close chat" }).click();
   await recent.click();
   await expect(other).toContainText("Not Main");
   await other.getByRole("button", { name: "Close chat" }).click();

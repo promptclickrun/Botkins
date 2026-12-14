@@ -372,7 +372,9 @@ function App() {
   const [messageTarget, setMessageTarget] = useState<{ chatId: string; index: number } | null>(null);
   const [modal, setModal] = useState<Modal>("");
   // The command palette (⌘K / Ctrl+K): src/CommandPalette.tsx.
-  const [palette, setPalette] = useState<boolean | "inbox">(false);
+  const [palette, setPalette] = useState(false);
+  // Inbox search, sidebar search and the keyboard shortcut share this palette.
+  const inboxSearch = !!inboxVisit && !modal;
   useEffect(() => () => cancelInboxOpen.current?.(), [modal, palette]);
   // A project the New chat dialog opens with (a project's Chats); cleared when the dialog closes.
   const [chatProject, setChatProject] = useState<string>();
@@ -1459,10 +1461,10 @@ function App() {
     : null;
   const pickFromPalette = (item: PaletteItem) => {
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
-      open(item.target, item.messageIndex, palette === "inbox" ? "Inbox" : "Chats");
+      open(item.target, item.messageIndex, inboxSearch ? "Inbox" : "Chats");
     } else if (item.kind === "bot") {
       const b = state.bots.find((x) => x.id === item.target);
-      if (b) botChat(b, palette === "inbox" ? "Inbox" : "Home");
+      if (b) botChat(b, inboxSearch ? "Inbox" : "Home");
     } else if (item.kind === "project") projects({ projectId: item.target });
     else if (item.kind === "place") goPlace(item.target as Place | "All" | "Inbox");
     else if (item.kind === "setting") settings(item.target);
@@ -1470,7 +1472,7 @@ function App() {
   // "@bot prompt" in the palette: a new thread with that bot, the prompt sent at once.
   const paletteThread = (botId: string, prompt: string) =>
     void (async () => {
-      const id = await newThread(botId, palette === "inbox" ? "Inbox" : "Chats");
+      const id = await newThread(botId, inboxSearch ? "Inbox" : "Chats");
       const tz = state?.remote?.using?.member !== true ? detectClientTimeZone() : undefined;
       await api.send(id, prompt, tz ? { tz } : undefined);
     })().catch(fail);
@@ -1718,7 +1720,7 @@ function App() {
             openActivity={work.activity}
             openMain={showInboxMain}
             sheetOpen={sheet}
-            search={() => setPalette("inbox")}
+            search={() => setPalette(true)}
             allBots={canViewAgents && state.bots.length ? () => nav("Bots") : undefined}
             newBot={canCreateBot ? actions.addBot : undefined}
             newChat={inbox?.createWith.length ? () => setModal("chat") : undefined}
@@ -2019,7 +2021,7 @@ function App() {
         )}
       </main>
       {paletteSource && (
-        <CommandPalette open={!!palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
+        <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
       )}
       <dialog
         ref={dialog}
@@ -2116,7 +2118,7 @@ function App() {
               receiveSnapshot(await api.snapshot());
               setModal("");
               if (after?.setUp && proactiveTeam) botPage(id, true);
-              else await mainChat(id);
+              else await mainChat(id, inboxVisit ? "Inbox" : "Home");
             }}
           />
         )}
