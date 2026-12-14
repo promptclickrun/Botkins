@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
-import { a2uiTools, findChatSurface, handleChatA2uiAction, handleChatA2uiPatchData } from "../desktop/a2ui-host.mjs";
+import { a2uiTools, applyBotA2uiRecipe, findChatSurface, handleChatA2uiAction, handleChatA2uiPatchData } from "../desktop/a2ui-host.mjs";
+import { createGroupChat } from "../desktop/groups.mjs";
 import { RecipeMarketHost } from "../desktop/recipe-market-host.mjs";
 import { confirmRecipeWorkflow } from "../desktop/recipe-workflow.mjs";
 import { getRecipe, saveLocalRecipe } from "../desktop/a2ui-recipes.mjs";
@@ -386,6 +387,35 @@ test("Recipe events are declared input, not built-in actions, instructions, or w
   assert.match(prompt, /untrusted/i);
   assert.equal(options.recipeEvent, true);
   assert.equal(mergeable({ ...options, text: prompt }), false);
+});
+
+for (const project of [false, true]) test(`Recipe buttons in a ${project ? 'project' : 'group'} chat target the card author only`, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'recipe-group-'));
+  const ws = new Workspace(dir, fakeClient().client, () => {});
+  t.after(async () => { await ws.close(); rmSync(dir, {recursive:true, force:true}); });
+  const chat = ws.chat(project ? ws.projects.projectChat(ws.projects.create({name:'Demo'}), 'pip') : createGroupChat(ws,['pip','scout']));
+  const bot = project ? ws.projects.projectAgent(chat, 'scout') : ws.bot('scout');
+  const run = {chatId:chat.id, id:'origin'};
+  ws.state.runs.unshift(run);
+  const render = recipe => applyBotA2uiRecipe(ws,bot,chat,run,{recipe:recipe.id,dataModel:recipe.sampleData}).surfaceId;
+  const draft = card('inspect');
+  draft.studio = {states:[{id:'checked',label:'Checked',patch:{caption:{text:'Checked'}}}],transitions:[{source:'button',event:'inspect',to:'checked'}]};
+  saveLocalRecipe(ws,{envelope:draft});
+  const surfaceId = render(draft);
+  const tap = () => ws.chatA2uiAction(chat.id,{surfaceId,name:'inspect',sourceComponentId:'button'});
+  const local = tap();
+  assert.equal(local.route,'builtin');
+  assert.equal(local.surface.recipe.stateId,'checked');
+  assert.equal(ws.state.runs.some(r => r.recipeEvent),false);
+  const brief = render(getRecipe(ws,'botkins/daily-brief').envelope);
+  const {turn} = ws.chatA2uiAction(chat.id,{surfaceId:brief,name:'prep_day',sourceComponentId:'btn-prep',context:{text:'@Pip'}});
+  await turn;
+  const event = ws.state.runs.find(r => r.recipeEvent);
+  assert.deepEqual(event.speakers,['scout']);
+  assert.deepEqual(ws.speakersOf(chat,'@Pip',event).map(b=>b.id), ['scout']);
+  chat.botIds = ['pip','patch'];
+  assert.throws(tap,/not available/);
+  assert.deepEqual(ws.speakersOf(chat,'@Pip',event),[]);
 });
 
 test("Studio transitions remain local, and conditions track live updates and edits on the pinned version", async t => {

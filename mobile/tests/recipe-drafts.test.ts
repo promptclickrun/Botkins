@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { routeUnifiedCall } from "../../desktop/desktop/unified-hosts.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
+import { canonicalRecipeJson } from "../link-host/a2ui-recipe.mjs";
 import { routeMobileCall, scopeId } from "../src/state/unified";
 
 test("Card Studio never routes by usage or sends scoped bot IDs to another computer", () => {
@@ -31,6 +32,8 @@ test("the demo computer can review, install and export a private copy", async ()
   await assert.rejects(demo.call("market.recipeDraftExport", ["botkins/daily-brief"], { principal: { kind: "member", memberId: "m" } }), /owner/i);
   const source = await demo.call("market.recipeDraftExport", ["botkins/daily-brief"], owner);
   assert.equal(demo.demoRecipeTokens.size, 0);
+  const preview = await demo.call("market.recipePreview", ["botkins/daily-brief", {clientCatalogVersion:3}], owner);
+  assert.equal(canonicalRecipeJson(preview.recipe), canonicalRecipeJson(source));
   const review = await demo.call("market.recipeDraftPreview", [JSON.stringify(source)], owner);
   const result = await demo.call("market.recipeDraftInstall", [review.reviewToken, {}], owner);
   assert.equal(result.id, "local/daily-brief");

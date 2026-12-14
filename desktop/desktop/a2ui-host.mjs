@@ -1364,7 +1364,7 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
       : undefined;
   const turn = ws.submit(chat.id, prompt, {
     ...(author ? { author } : {}),
-    ...(surface.recipe && { recipeEvent: true }),
+    ...(surface.recipe && { recipeEvent: true, recipeBotId: surface.ownerBotId }),
     delivery: "queue",
   });
   const res = recordOutcome({
