@@ -10,7 +10,7 @@ import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { watchedTurn } from "./notes.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { isPrivateAddress } from "./linkpreview.mjs";
-import { acpKey, acpQuote } from "./merchant-acp.mjs";
+import { acpKey, acpPayment, acpQuote } from "./merchant-acp.mjs";
 
 const PROFILE = "https://botkins.app/.well-known/ucp"; // Serve merchant-ucp.json here as application/json.
 const VERSION = "2026-08-25";
@@ -72,6 +72,7 @@ async function request(ctx, host, rpc, acp) {
     acp.headers.Authorization = `Bearer ${token}`;
   }
   return new Promise((resolve, reject) => {
+    if (acp?.complete) ctx.beforeSend();
     const req = https.request({
       hostname: host, family: 4, agent: false, lookup: (_h, _o, done) => done(null, address, 4),
       method: body ? "POST" : "GET", path: acp?.path ?? (rpc ? MCP : "/.well-known/ucp"),
@@ -87,7 +88,7 @@ async function request(ctx, host, rpc, acp) {
           throw new MerchantError(Number.isSafeInteger(seconds) && seconds > 0
             ? `Shopify rate limit. Wait at least ${seconds} seconds.` : "Shopify rate limit. Stop and try later.");
         }
-        check(res.statusCode === (acp && body ? 201 : 200) && /^application\/json\s*(?:;|$)/i.test(res.headers["content-type"]), acp ? "The ACP merchant refused the quote. Stop here." : BAD);
+        check(res.statusCode === (acp && body && !acp.complete ? 201 : 200) && /^application\/json\s*(?:;|$)/i.test(res.headers["content-type"]), acp ? "The ACP merchant refused the request. Stop here." : BAD);
         const chunks = [];
         let size = 0;
         for await (const chunk of res) {
@@ -272,7 +273,11 @@ async function quote(ctx, state, args = {}) {
   if (state.protocol === "acp") {
     try {
       const { result, continuation } = await acpQuote(ctx, state, args, request);
-      const url = continuation ? checkoutUrl(continuation, state) : null;
+      let url = null;
+      if (continuation) {
+        try { url = checkoutUrl(continuation, state); }
+        catch (error) { if (!state.purchase) throw error; result.canContinue = false; }
+      }
       state.stopped = false;
       return { result, url };
     } catch {
@@ -360,6 +365,35 @@ export class MerchantTools {
   #sessions = new Map();
   constructor(ws) { this.ws = ws; }
 
+  // Host-only. No tool accepts a payment endpoint, handler, or token.
+  bindPurchase(handle, { bot, chat, run, task }, receiptOnly = false) {
+    const ws = this.ws;
+    const state = this.#sessions.get(handle);
+    const active = () => {
+      check(state?.protocol === "acp" && state.purchase && state.chatId === chat.id && state.botId === bot.id &&
+        !state.revoked && !state.handedOff && (receiptOnly ? state.sent : !state.sent && !state.stopped && state.purchase.expiresAt > Date.now()) &&
+        state.expires > Date.now() && privateOwner(ws, bot, chat, run, task) && turnLive(ws, chat, task),
+      "A current, payment-ready ACP quote in this private chat is required.");
+      for (const [name, family] of [["merchant_quote", "merchant"], [receiptOnly ? "payment_status" : "payment_request", "payments"]]) {
+        if (ws.policyFor) check(["always", "deferred"].includes(ws.policyFor(bot, chat, run, task, name, { family, tool: { name, family } })), DENIED);
+      }
+    };
+    active();
+    check(!state.busy, "Wait for the current merchant action to finish.");
+    const purchase = acpPayment({ ws, active: () => {
+      if (state.sent && !receiptOnly) {
+        check(!state.revoked && privateOwner(ws, bot, chat, run, task) && turnLive(ws, chat, task), DENIED);
+      } else active();
+    } }, state, request);
+    if (receiptOnly) return { receipt: signal => purchase.inspect("receipt", signal) };
+    return { ...purchase, reserve: () => { active(); check(!state.busy, DENIED); state.reserved = true; },
+      complete: (token, key, signal, claim) => purchase.complete(token, key, signal, () => {
+      active();
+      claim();
+      state.sent = state.stopped = true;
+    }) };
+  }
+
   disconnectAcp(host) {
     for (const [handle, state] of this.#sessions) {
       if (state.protocol === "acp" && state.store === host) {
@@ -393,6 +427,7 @@ export class MerchantTools {
             check(s && s.botId === bot.id && s.chatId === chat.id, "Discover this merchant first. Handles expire after 30 minutes.");
             check(!s.busy, "Wait for the current merchant action to finish.");
             check(!s.stopped && !s.handedOff, "This merchant session has stopped. Do not retry or automate the buyer's handoff.");
+            check(!s.reserved, "This checkout is bound to payment review. Use payment_status.");
             state = s;
             check(state.protocol !== "acp" || ["merchant_quote", "merchant_continue"].includes(name), "Use merchant_quote with an ACP handle.");
             state.busy = true;
@@ -416,7 +451,7 @@ export class MerchantTools {
         check(protocol === undefined || protocol === 'acp' || protocol === 'ucp');
         const connected = acpKey(store) && ws.vault?.has(acpKey(store));
         check(protocol !== 'acp' || connected, 'Connect this merchant with payments acp-connect first.');
-        const info = connected && protocol !== 'ucp' ? { shop: store, protocol: 'acp', capabilities: ['quote', 'buyer_handoff'] } : await discover(ctx, store);
+        const info = connected && protocol !== 'ucp' ? { shop: store, protocol: 'acp', capabilities: ['quote', 'payment_request', 'buyer_handoff'] } : await discover(ctx, store);
         for (const [merchant, s] of this.#sessions) {
           if (s.chatId === chat.id && s.botId === bot.id && s.shop === info.shop && s.protocol === info.protocol) return { merchant, ...info, stopped: !!(s.stopped || s.handedOff) };
         }
@@ -432,7 +467,7 @@ export class MerchantTools {
         selected: { type: "array", items: object({ name: string, label: string }) } }, ["merchant", "productId"]), catalog, true),
       tool("merchant_cart", "Get or set this chat's guest cart. Set replaces all lines with absolute quantities. Omit a variant to remove it. Verify the readback. Totals are estimates. Stop on any adjustment.", object({ merchant, action: { type: "string", enum: ["get", "set"] },
         lines: { type: "array", maxItems: 20, items: object({ variantId: string, quantity: { type: "integer", minimum: 1, maximum: 99 } }) } }, ["merchant", "action"]), cart),
-      tool("merchant_quote", "Quote a verified UCP cart. For ACP only, first provide exact public merchant itemIds (one unit each) and ISO currency. Refresh with just the handle. Only final:true is final. No payment or order.", object({ merchant, itemIds: { type: 'array', items: string, minItems: 1, maxItems: 20 }, currency: string }, ['merchant']), async (ctx, state, args) => (await quote(ctx, state, args)).result),
+      tool("merchant_quote", "Quote a verified UCP cart. For ACP first provide itemIds (one unit each) and ISO currency. Refresh with the handle. For a requested purchase with final:true and paymentTool, pass this merchant handle and exact quote terms to payment_request. This tool never pays.", object({ merchant, itemIds: { type: 'array', items: string, minItems: 1, maxItems: 20 }, currency: string }, ['merchant']), async (ctx, state, args) => (await quote(ctx, state, args)).result),
       tool("merchant_continue", "Hand the quoted checkout to the buyer in a new visible browser tab. Optional exact browser_list ID. Never submit, automate buyer review or share the checkout URL.", object({ merchant, browser: string }, ["merchant"]), (ctx, state, { browser }) => handoff(ctx, state, browser)),
     ];
   }

@@ -44,13 +44,13 @@ export const paymentsCommands = {
       "Connects your Link wallet via OAuth device flow (no client secret). Tokens stay sealed in the Botkins vault and are never printed or exposed to models.",
     commands: {
       "acp-connect": {
-        summary: "Connect an ACP quote API with a merchant-issued key from hidden input or stdin",
+        summary: "Connect an ACP checkout API with a merchant-issued key from hidden input or stdin",
         usage: "botkins payments acp-connect <hostname>",
         async run(context) {
           const host = context.args[0]?.toLowerCase();
           if (context.args.length !== 1 || !acpKey(host)) throw usage("Give only the merchant API hostname.");
           const token = await secret(context, `ACP key for ${host}: `);
-          context.print(await context.client.call("payments.acpConnect", host, token), () => `Connected ${host} for ACP quotes.`);
+          context.print(await context.client.call("payments.acpConnect", host, token), () => `Connected ${host} for ACP checkout.`);
         },
       },
       "acp-disconnect": {

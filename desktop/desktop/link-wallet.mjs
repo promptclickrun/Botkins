@@ -111,7 +111,7 @@ export const TERMINAL_STATUSES = new Set([
 ]);
 
 export const CANCELABLE_STATUSES = new Set(["created", "pending_approval", "approved"]);
-export const VALID_CREDENTIAL_TYPES = new Set(["link_pay_token", "card"]);
+export const VALID_CREDENTIAL_TYPES = new Set(["link_pay_token", "card", "shared_payment_token"]);
 export const VALID_TOTAL_TYPES = new Set([
   "subtotal",
   "tax",
@@ -365,7 +365,7 @@ export function validateSpendRequestInput(input = {}) {
   }
   const credentialType = String(input.credentialType || input.credential_type || "").trim();
   if (!VALID_CREDENTIAL_TYPES.has(credentialType)) {
-    throw new LinkWalletError('credentialType must be "link_pay_token" or "card".', { code: "invalid_credential_type" });
+    throw new LinkWalletError('credentialType must be "link_pay_token", "shared_payment_token" or "card".', { code: "invalid_credential_type" });
   }
 
   const amount = Number(input.amount);
@@ -399,7 +399,7 @@ export function validateSpendRequestInput(input = {}) {
 
   const testMode = input.test === true;
   if (testMode && credentialType === "link_pay_token") {
-    throw new LinkWalletError("Link test mode (test: true) is only supported for virtual cards, not Link Pay Tokens.", {
+    throw new LinkWalletError("Link test mode (test: true) is supported for virtual cards and shared payment tokens, not Link Pay Tokens.", {
       code: "test_mode_unsupported",
     });
   }
@@ -439,6 +439,10 @@ export function validateSpendRequestInput(input = {}) {
     }
     if (input.browser !== undefined) {
       browser = cleanLine(input.browser, 120) || undefined;
+    }
+  } else if (credentialType === "shared_payment_token") {
+    if (typeof input.networkId !== "string" || !/^profile_[A-Za-z0-9_-]{1,110}$/.test(input.networkId) || input.tabId != null || input.browser != null) {
+      throw new LinkWalletError("A verified merchant network is required for an API payment.", { code: "invalid_network_id" });
     }
   } else {
     // link_pay_token: host reads merchant account ID from the browser tab (or accepts explicit override in tests/CLI).
@@ -536,6 +540,7 @@ export function validateSpendRequestInput(input = {}) {
     ...(merchantName && { merchantName }),
     ...(merchantUrl && { merchantUrl }),
     ...(merchantAccountId && { merchantAccountId }),
+    ...(credentialType === "shared_payment_token" && { networkId: input.networkId }),
     ...(tabId !== undefined && { tabId }),
     ...(browser && { browser }),
     ...(lineItems.length > 0 && { lineItems }),
@@ -705,6 +710,11 @@ export function checkSpendRequestTerms(req, expected, { requireExplicitTestMode 
       if (a.username || a.password || a.origin !== b.origin) return { ok: false, field: "merchant_url", reason: "origin_mismatch" };
     } catch {
       return { ok: false, field: "merchant_url", reason: "invalid_url" };
+    }
+  } else if (expectedType === "shared_payment_token") {
+    if (req.buffer_amount != null && req.buffer_amount !== 0) return { ok: false, field: "buffer_amount", reason: "mismatch" };
+    if (!expected.networkId || req.network_id !== expected.networkId || req.recurring != null) {
+      return { ok: false, field: "network_id", reason: "mismatch" };
     }
   } else if (expectedType === "link_pay_token") {
     if (
@@ -1349,7 +1359,7 @@ export class LinkWallet {
   // An acknowledgement may contain only an ID. Resolve it without requesting
   // credentials. The read must stand on its own and cannot repair a conflict.
   async #resolveSpendAcknowledgement(ack, input, signal, duplicate = false) {
-    const merchant = input.credentialType === "card" ? "merchant_url" : "merchant_account_id";
+    const merchant = input.credentialType === "card" ? "merchant_url" : input.credentialType === "shared_payment_token" ? "network_id" : "merchant_account_id";
     if (!["status", "amount", "currency", "credential_type", merchant].some((key) => ack[key] === undefined) ||
         typeof ack.id !== "string" || !ack.id.trim()) return ack;
     const full = await this.retrieveSpendRequest(ack.id, { signal }).catch(() => null);
@@ -1380,7 +1390,7 @@ export class LinkWallet {
       ...(input.test === true && { test: true }),
       ...(input.credentialType === "card"
         ? { merchant_name: input.merchantName, merchant_url: input.merchantUrl }
-        : { merchant_account_id: input.merchantAccountId }),
+        : input.credentialType === "shared_payment_token" ? { network_id: input.networkId } : { merchant_account_id: input.merchantAccountId }),
       ...(input.lineItems && { line_items: input.lineItems }),
       ...(input.totals && { totals: input.totals }),
       ...(input.paymentDetails && { payment_details: input.paymentDetails }),
@@ -1468,7 +1478,7 @@ export class LinkWallet {
     const cleanId = cleanLine(id, 120);
     if (!cleanId) throw new LinkWalletError("Spend request ID is required.", { code: "invalid_id" });
     const includeList = Array.isArray(include) ? include : [];
-    const requestsCredential = includeList.some((x) => x === "card" || x === "link_pay_token");
+    const requestsCredential = includeList.some(x => VALID_CREDENTIAL_TYPES.has(x));
     const query = includeList.length ? { include: includeList.join(",") } : undefined;
     let status;
     let data;

@@ -145,12 +145,13 @@ const waitFields = {
 };
 const requestFields = {
   intent: { type: "string", enum: ["purchase", "fill"], description: "Use purchase only if the person explicitly asked to buy. Fill never submits." },
-  credentialType: { type: "string", enum: ["link_pay_token", "card"] },
+  credentialType: { type: "string", enum: ["link_pay_token", "card", "shared_payment_token"] },
+  merchant: { type: "string", description: "ACP purchase only. Exact merchant handle from the verified final quote instead of a tab." },
   amount: { type: "integer", minimum: 1, description: "Total in minor units, up to 50000 cents USD." },
   currency: text, merchantName: text, merchantUrl: text,
   tabId: tabIdSchema, browser: { type: "string", description: "Browser name or device ID, including native." },
   context: { type: "string", minLength: 100, maxLength: 2000 },
-  test: { type: "boolean", description: "Link test mode for virtual cards." },
+  test: { type: "boolean", description: "Link test mode for virtual cards or sandbox ACP quotes." },
   delivery: text,
   lineItems: { type: "array", items: {
     type: "object", additionalProperties: false, required: ["name", "quantity", "unitAmount"], properties: {
@@ -226,6 +227,10 @@ export class AgentPayments {
   }
 
   async #inspect(state, phase) {
+    if (state.acp) {
+      try { return await state.acp.inspect(phase, state.controller.signal); }
+      catch { throw new Error("The ACP order changed or could not be verified. Do not pay."); }
+    }
     if (state.manual && state.credentialType === "card") return manualFillTarget(state);
     const bridge = this.#browserBridge();
     if (!bridge?.paymentInspect) throw new Error("Update the browser to verify itemized checkout before payment.");
@@ -309,7 +314,7 @@ export class AgentPayments {
     checkTurn(this.ws, state);
     const answer = { ok: true, route: "payment", actionId: action.actionId, idempotent: false };
     if (action.name === "payment_show_browser") {
-      if (!this.showBrowser) throw new Error("Show browser is unavailable on this computer.");
+      if (state.acp || !this.showBrowser) throw new Error("Show browser is unavailable on this computer.");
       return { ...answer, turn: Promise.resolve(this.showBrowser(state.browserDeviceId, state.tabId, state)) };
     }
     this.#check(state);
@@ -356,11 +361,20 @@ export class AgentPayments {
   async #request(ctx, args) {
     const wallet = this.getWallet();
     if (!wallet?.isConnected()) throw new Error("Connect Link in Settings › Credentials first.");
-    const input = validateSpendRequestInput(args);
+    const api = args.credentialType === "shared_payment_token";
+    if (args.networkId != null || args.network_id != null || args.credential_type === "shared_payment_token" ||
+        api !== (args.merchant !== undefined) || (api && (args.intent !== "purchase" || args.tabId !== undefined || args.browser !== undefined ||
+        args.merchantAccountId != null || args.merchantUrl != null || !args.merchant))) {
+      throw new Error("ACP requires a purchase intent and a verified merchant handle without browser or destination overrides.");
+    }
+    const acp = api ? this.ws.merchant.bindPurchase(args.merchant, ctx) : null;
+    const input = validateSpendRequestInput(acp ? { ...args, networkId: acp.networkId } : args);
+    if ((input.credentialType === "shared_payment_token") !== !!acp) throw new Error("Invalid ACP checkout.");
+    if (acp && acp.test !== (input.test === true)) throw new Error("Test mode does not match the ACP seller.");
     // Older clients requested Link approval first, then manually filled a tab.
     // Never infer purchase permission or auto-resume from that request shape.
     const manual = args.intent === undefined;
-    if ((!manual && !["purchase", "fill"].includes(args.intent)) || (!input.tabId && !(manual && input.credentialType === "card"))) {
+    if ((!manual && !["purchase", "fill"].includes(args.intent)) || (!acp && !input.tabId && !(manual && input.credentialType === "card"))) {
       throw new Error("Checkout requires an explicit purchase or fill intent and a concrete checkout browser tab.");
     }
     const controller = new AbortController();
@@ -368,6 +382,7 @@ export class AgentPayments {
     const state = {
       ...ctx, wallet, controller, chatId: ctx.chat.id, botId: ctx.bot.id, manual, intent: manual ? "fill" : args.intent,
       merchantName: input.merchantName, browserSelector: input.browser,
+      ...(acp && { acp, networkId: acp.networkId, merchantHandle: args.merchant }),
       credentialType: input.credentialType, test: input.test === true, amount: input.amount, currency: input.currency,
       status: "created", handle: `pay_${randomUUID()}`, surfaceId: `payment_approval_${randomUUID()}`,
       approvalDeadline: this.now() + APPROVAL_WINDOW_MS, expiresAt: this.now() + HANDLE_TTL_MS,
@@ -380,6 +395,7 @@ export class AgentPayments {
         throw new Error("Checkout tab does not match merchantUrl.");
       }
       const order = state.order = await this.#inspect(state, "review");
+      if (acp) state.tabOrigin = order.origin;
       if (!manual && (order.amount !== input.amount || order.currency !== input.currency.toLowerCase())) refuseInspection(state, "total_mismatch");
       if (!manual) checkOrderTerms(order, { ...args, currency: input.currency });
       state.merchantUrl = order.origin;
@@ -398,11 +414,12 @@ export class AgentPayments {
         }
       }
       this.#check(state);
+      acp?.reserve();
       const { request, fundingSource } = await wallet.createSpendRequest({
         credentialType: input.credentialType, test: state.test, amount: order.amount, currency: order.currency,
         context: input.context, idempotencyKey: journal.idempotencyKey,
         ...(manual ? { lineItems: input.lineItems, totals: input.totals } : linkOrderTerms(order)),
-        ...(input.credentialType === "card" ? { merchantName: order.merchantName, merchantUrl: order.origin } : { merchantAccountId: order.merchantAccountId }),
+        ...(acp ? { networkId: acp.networkId } : input.credentialType === "card" ? { merchantName: order.merchantName, merchantUrl: order.origin } : { merchantAccountId: order.merchantAccountId }),
       }, { signal: controller.signal });
       this.#check(state);
       if (!/^(?:lsrq|sr|si)_[A-Za-z0-9_-]{1,100}$/.test(request?.id)) throw new Error("Invalid Link spend request ID.");
@@ -492,10 +509,13 @@ export class AgentPayments {
     }
   }
 
-  async #reconcile(state, receipt) {
+  async #reconcile(state, receipt, ctx = state) {
     if (state.intent !== "purchase" || !state.dispatched) return this.#result(state);
     if (state.status === "ordered") return this.#result(state);
-    const id = confirmedOrderId(state.order, receipt) ?? confirmedOrderId(state.order, await this.#inspect(state, "receipt").catch(() => null));
+    const readReceipt = async () => state.acp
+      ? this.ws.merchant.bindPurchase(state.merchantHandle, ctx, true).receipt(AbortSignal.timeout(8000))
+      : this.#inspect(state, "receipt");
+    const id = confirmedOrderId(state.order, receipt) ?? confirmedOrderId(state.order, await readReceipt().catch(() => null));
     if (state.orderId) return this.#result(state);
     if (id) {
       state.submitted = true;
@@ -511,10 +531,63 @@ export class AgentPayments {
     return this.#result(state);
   }
 
+  async #completeAcp(state) {
+    const { wallet, controller, order, spendRequestId, acp, journal } = state;
+    let raw, token, receipt;
+    state.filling = true;
+    try {
+      compareOrder(order, await this.#inspect(state, "fill"));
+      this.#check(state);
+      raw = await wallet.retrieveSpendRequest(spendRequestId, { include: ["shared_payment_token"], signal: controller.signal });
+      this.#check(state);
+      verifyTerms(raw, state, this.now());
+      const credential = raw.shared_payment_token;
+      token = typeof credential === "string" ? credential : credential?.id;
+      if (credential?.valid_until != null) {
+        const expiry = Date.parse(credential.valid_until);
+        if (!Number.isFinite(expiry)) throw new Error();
+        state.approvalDeadline = Math.min(state.approvalDeadline, expiry);
+        this.#check(state);
+      }
+      if (raw.status !== "approved" || typeof token !== "string" || !/^spt_[A-Za-z0-9_-]{6,240}$/.test(token)) throw new Error();
+      this.ws.secureInputs?.rememberSecrets?.([token], LPT_VALIDITY_MS);
+      compareOrder(order, await this.#inspect(state, "submit"));
+      this.#check(state);
+      receipt = await acp.complete(token, journal.idempotencyKey, controller.signal, () => {
+        this.#check(state);
+        verifyTerms(raw, state, this.now());
+        journal.claim(spendRequestId);
+        state.dispatched = true;
+        state.status = "submitting";
+      });
+    } catch {
+      if (!state.dispatched) {
+        this.#stop(state, "invalid");
+        await Promise.resolve().then(() => wallet.cancelSpendRequest(spendRequestId)).catch(() => {});
+        throw new Error("ACP order or approval could not be verified. No order was submitted.");
+      }
+      // Lost response: only GET the same session. Never repeat /complete.
+    } finally {
+      if (raw) delete raw.shared_payment_token;
+      token = null;
+      state.filling = false;
+    }
+    state.unsubscribe?.();
+    state.status = "uncertain";
+    this.#audit(state, "acp_dispatched");
+    if (controller.signal.aborted) return this.#result(state);
+    checkTurn(this.ws, state);
+    return this.#reconcile(state, receipt);
+  }
+
   async #fill(state, { tabId, browser, submit = false }) {
     this.#check(state);
     if ((!state.manual && !state.reviewed) || (submit && state.intent !== "purchase")) throw new Error("This operation requires explicit owner review and Link approval.");
     if (state.filling || state.dispatched) throw new Error("Checkout already attempted. Do not retry.");
+    if (state.acp) {
+      if (!submit || tabId != null || browser != null) throw new Error("Use payment_status to resume a reviewed ACP order.");
+      return this.#completeAcp(state);
+    }
     if (!Number.isSafeInteger(tabId) || tabId < 1 || (state.tabId && tabId !== state.tabId)) throw new Error("Target tab does not match the approved merchant and browser.");
     if (!state.browserDeviceId && state.browserSelector && browser && browser !== state.browserSelector) throw new Error("Target browser does not match the request.");
     state.filling = true;
@@ -665,15 +738,15 @@ export class AgentPayments {
       },
     });
     return [
-      tool("payment_request", "Only for explicit owner requests to buy or fill a verified checkout. Give the tab, total, and at least 100 characters of context. For card include merchantName and merchantUrl. The host shows the itemized order and waits for owner review and Link approval, then resumes in this turn. Only ordered:true confirms a purchase. Never click Pay separately or retry an uncertain order.",
-        requestFields, ["intent", "credentialType", "amount", "context", "tabId"], (args) => this.#request(ctx, args)),
+      tool("payment_request", "Only for explicit owner requests. For a final ACP purchase use intent purchase, shared_payment_token and merchant handle instead of tabId. Match quote amount, currency and test mode. Browser orders require tabId; card also requires merchantName and merchantUrl. Give at least 100 characters of context. Wait for owner review and Link approval. Only ordered:true confirms purchase. Never click Pay separately or retry an uncertain order.",
+        requestFields, ["intent", "credentialType", "amount", "context"], (args) => this.#request(ctx, args)),
       tool("payment_status", "Check Link approval or reconcile a merchant receipt. Wait for approval to resume a reviewed checkout. Changed orders need a new review.",
         { handle: text, ...waitFields }, ["handle"], (args, state) => {
           if (args.updateAmount !== undefined) {
             this.#stop(state, "invalid");
             throw new Error("A changed order needs fresh review and approval.");
           }
-          if (["submitted", "uncertain"].includes(state.status)) return this.#reconcile(state);
+          if (["submitted", "uncertain"].includes(state.status)) return this.#reconcile(state, undefined, ctx);
           return this.#poll(state, { ...args, waitForApproval: args.waitForApproval === true });
         }),
       tool("payment_cancel", "Stop an open checkout and cancel its Link spend request.", { handle: text }, ["handle"], (_, state) => this.#cancel(state)),
