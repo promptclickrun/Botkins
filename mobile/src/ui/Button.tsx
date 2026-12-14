@@ -18,11 +18,12 @@ export type ButtonProps = {
   disabled?: boolean;
   /** Fills the width it is given. */
   wide?: boolean;
+  wrapLabel?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
 };
 
-export function Button({ title, onPress, variant = "primary", size = "md", icon: Icon, loading, disabled, wide, style, accessibilityLabel }: ButtonProps) {
+export function Button({ title, onPress, variant = "primary", size = "md", icon: Icon, loading, disabled, wide, wrapLabel, style, accessibilityLabel }: ButtonProps) {
   const { colors, dark, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const height = control.button[size];
@@ -42,7 +43,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
     <>
       {loading ? <ActivityIndicator color={look.fg} /> : Icon ? <Icon size={size === "sm" ? 16 : 19} color={look.fg} strokeWidth={2.2} /> : null}
       {!loading && (
-        <T variant={text} weight="600" color={look.fg} numberOfLines={1} style={{ flexShrink: 1 }}>
+        <T variant={text} weight="600" color={look.fg} center={wrapLabel} numberOfLines={wrapLabel ? undefined : 1} style={{ flexShrink: 1 }}>
           {title}
         </T>
       )}
