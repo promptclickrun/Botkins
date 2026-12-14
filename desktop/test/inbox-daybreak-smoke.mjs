@@ -14,7 +14,7 @@ const result = await build({
     import { InboxDaybreak } from './src/InboxDaybreak';
     const root = createRoot(document.body.appendChild(document.createElement('main')));
     const original = Date.now;
-    window.show = (hour, code, active, mode) => {
+    window.show = (hour, code, active, mode, events = []) => {
       const at = Date.UTC(2026, 11, 12, hour);
       Date.now = () => at;
       document.documentElement.style.setProperty('--canvas', mode === 'dark' ? '#13151b' : '#fff');
@@ -22,7 +22,9 @@ const result = await build({
       document.documentElement.style.setProperty('--surface', mode === 'dark' ? '#202530' : '#f2f5f8');
       document.documentElement.style.setProperty('--muted', mode === 'dark' ? '#adb7c7' : '#54647b');
       document.documentElement.style.setProperty('--accent', mode === 'dark' ? '#8fcefe' : '#226ba8');
-      window.demoReading = {status:code < 0 ? 'denied' : 'ready', weather: code < 0 ? null : {
+      const alerts = events.map(event => ({ id: event, event, expires: at + 3600000, area: 'Example County',
+        instruction: 'Example instructions', description: 'Example details' }));
+      window.demoReading = {alerts, status:code < 0 ? 'denied' : 'ready', weather: code < 0 ? null : {
         observedAt: at, code, tempC: 16, lowC: 10, highC: 18, precipChance: 70, zone: 'UTC',
         provider: code === 63 ? 'brightSky' : 'nws',
         days: [63, 2, 0, 0, 95, 3, 73].map((code, i) => ({ code,
@@ -73,6 +75,22 @@ try {
       }
     }
     assert.equal(new Set(palette.slice(0, 4)).size, 4);
+    await page.evaluate(() => window.show(15, 95, true, 'dark', ['Tornado Warning', 'Flash Flood Warning']));
+    const warning = page.getByRole('button', { name: 'Tornado Warning +1' });
+    await warning.waitFor();
+    assert.ok(await warning.evaluate(el => el.getBoundingClientRect().top >= el.previousElementSibling.getBoundingClientRect().bottom));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    if (process.env.INBOX_CAPTURES) await header.screenshot({path:resolve(process.env.INBOX_CAPTURES, `warning-${width}.png`)});
+    await warning.click();
+    const alerts = page.getByRole('dialog', { name: 'Weather alerts' });
+    assert.equal(await alerts.getByRole('article').count(), 2);
+    await alerts.getByText('Flash Flood Warning').waitFor();
+    await page.evaluate(() => window.show(15, 95, true, 'dark'));
+    await alerts.getByText(/no longer available/).waitFor();
+    assert.equal(await alerts.getByRole('article').count(), 0);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.show(14, -1, true, 'dark'));
+    await page.getByText('Location off').waitFor();
     await page.locator('.daybreak-weather').click();
     await page.getByRole('dialog').getByText('Location off').waitFor();
     await page.getByRole('button', { name: 'Turn off local weather' }).click();

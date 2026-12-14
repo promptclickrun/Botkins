@@ -9,6 +9,24 @@ const clear = {
 const rough = { ...clear, cloud: 1, fog: 1, rain: 1, snow: 1, hail: 1, storm: 1, wind: 1 };
 const scene = (frame) => coastArt(frame, 402, 238);
 
+test('rain intensifies through density, speed and slant, even without a warning', () => {
+  const [light, normal, heavy] = [0.22, 0.55, 1].map(rain => scene({ ...clear, wind: 0.5, direction: 270, rain }).find(l => l.name === 'rain'));
+  for (const [a, b] of [[light, normal], [normal, heavy]]) {
+    assert.ok(a.paths[0].d.split('M').length < b.paths[0].d.split('M').length);
+    assert.ok(a.motion.seconds > b.motion.seconds);
+    assert.ok(a.motion.dx < b.motion.dx);
+  }
+});
+
+test('warning scenes change the coast without relying on a thunderstorm code', () => {
+  const layer = (frame, name) => scene({ ...clear, ...frame }).find(l => l.name === name);
+  assert.ok(layer({ hazard: 'tornado' }, 'funnel').motion);
+  assert.ok(!layer({ storm: 1 }, 'funnel'));
+  assert.ok(layer({ hazard: 'flood' }, 'high-water').top < layer({}, 'ripples').top);
+  assert.ok(layer({ wind: 1, direction: 0 }, 'gust').motion.dx);
+  assert.ok(layer({ wind: 1, hazard: 'hurricane' }, 'whitecaps').motion.seconds < layer({ wind: 1 }, 'whitecaps').motion.seconds);
+});
+
 test("a clock change moves both disks to the same point and keeps the reflection underneath", () => {
   const later = { ...clear, sunX: 0.79, sunY: 0.36 };
   const before = lightTravel(clear, later, 1320, 200);

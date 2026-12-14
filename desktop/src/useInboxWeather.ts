@@ -48,7 +48,7 @@ const source = createInboxWeather({
         void window.botkins.inboxWeatherPermission("denied").catch(() => {});
         report("denied");
       },
-      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 5 * 60_000 },
+      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 60_000 },
     );
     return () => navigator.geolocation.clearWatch(id);
   },

@@ -31,7 +31,7 @@ function daybreak(reading: { status: string; weather: InboxWeather | null }) {
   const { InboxDaybreak } = phoneModule("../src/features/home/InboxDaybreak", {
     "expo-router": { useIsFocused: () => device.focused },
     "expo-linear-gradient": { LinearGradient: "Gradient" },
-    "lucide-react-native": { CloudRain: "Rain", CloudSun: "Partly", Cloud: "Cloud", CloudFog: "Fog", CloudLightning: "Storm", CloudSnow: "Snow", Sun: "Sun", Moon: "Moon", MapPin: "Pin" },
+    "lucide-react-native": { TriangleAlert: "Warning", CloudRain: "Rain", CloudSun: "Partly", Cloud: "Cloud", CloudFog: "Fog", CloudLightning: "Storm", CloudSnow: "Snow", Sun: "Sun", Moon: "Moon", MapPin: "Pin" },
     "react-native": {
       View: "View", Modal: "Modal", StyleSheet: { create: s => s }, useWindowDimensions: () => ({ ...device }),
       Linking: { openURL: async (url: string) => { opened.push(url); }, openSettings: async () => { opened.push("Settings"); } },
@@ -50,6 +50,22 @@ function daybreak(reading: { status: string; weather: InboxWeather | null }) {
   const draw = (visible = true) => createElement(InboxDaybreak, { viewport: { visible } });
   return { draw, device, opened, actions, alerts, Group };
 }
+
+test("the warning opens a separate sheet and pauses the coast until dismissal", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const reading = { status: 'ready', weather, alerts: [{ id: '1', event: 'Hurricane Warning', area: 'Example', expires: now + 3600000, description: 'Example storm' }] };
+  const { draw } = daybreak(reading);
+  const { root, unmount } = await mount(draw());
+  t.after(unmount);
+  const warning = root.root.findByProps({ accessibilityLabel: 'Hurricane Warning' });
+  await act(async () => warning.props.onPress());
+  const sheet = root.root.findByType('Sheet');
+  assert.equal(sheet.props.title, 'Weather alerts');
+  assert.ok(sheet.findAllByType('Text').some(node => node.children.join('') === 'Example storm'));
+  assert.equal(root.root.findByType('Coast').props.active, false);
+  await act(async () => sheet.props.onClose());
+  assert.equal(root.root.findByType('Coast').props.active, true);
+});
 
 test("scrolling past the coast pauses motion without dropping the forecast or repainting the sky", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now });
@@ -199,7 +215,7 @@ async function locationApp(saved: Map<string, string>, grant = true, promptInact
     addEventListener(_name: string, fn: () => void) { change = fn; return { remove() { change = undefined; } }; },
   };
   const Location = {
-    Accuracy: { Lowest: 1 },
+    Accuracy: { Balanced: 3 },
     getForegroundPermissionsAsync: async () => ({ granted, status: granted ? 'granted' : canAskAgain ? 'undetermined' : 'denied', canAskAgain }),
     requestForegroundPermissionsAsync: async () => {
       prompts++;
@@ -210,7 +226,7 @@ async function locationApp(saved: Map<string, string>, grant = true, promptInact
     hasServicesEnabledAsync: async () => true,
     watchPositionAsync: async (options, emit) => {
       reads++;
-      assert.equal(options.accuracy, 1);
+      assert.equal(options.accuracy, Location.Accuracy.Balanced);
       assert.equal(options.mayShowUserSettingsDialog, false);
       emit({ coords: { latitude: 51.51876, longitude: -0.11345 }, timestamp: Date.now() });
       return { remove() { stops++; } };

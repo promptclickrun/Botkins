@@ -50,8 +50,9 @@ const source = createInboxWeather({
   async watch(report) {
     const Location = locationModule()!;
     const subscription = await Location.watchPositionAsync(
-      { accuracy: Location.Accuracy.Lowest, mayShowUserSettingsDialog: false },
-      ({ coords, timestamp }) => { if (Math.abs(Date.now() - timestamp) <= 5 * 60_000) report(coords); },
+      // A three-kilometre fix can put the device outside a narrow warning polygon.
+      { accuracy: Location.Accuracy.Balanced, mayShowUserSettingsDialog: false },
+      ({ coords, timestamp }) => { if (Math.abs(Date.now() - timestamp) <= 60_000) report(coords); },
       () => report(null),
     );
     return () => subscription.remove();

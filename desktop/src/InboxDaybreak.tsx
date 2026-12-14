@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudRain, CloudSnow, CloudLightning, Cloud, CloudSun, CloudFog, Moon, Sun, MapPin, X } from 'lucide-react';
+import { CloudRain, CloudSnow, CloudLightning, Cloud, CloudSun, CloudFog, Moon, Sun, MapPin, TriangleAlert, X } from 'lucide-react';
 import { memberTeam } from './teamAccess';
 import type { State } from './types';
 import { observeVisibleAnimation } from './visibleAnimation';
@@ -37,7 +37,13 @@ function ForecastDays({ days }: Pick<NonNullable<ReturnType<typeof weekView>>, '
 export function InboxDaybreak({ state, children }: { state: State; children?: ReactNode }) {
   const el = useRef<HTMLElement>(null);
   const sheet = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<'forecast' | 'alerts' | null>(null);
+  const title = open === 'alerts' ? 'Weather alerts' : '7-day forecast';
+  function show(page: 'forecast' | 'alerts') {
+    setOpen(page);
+    sheet.current?.showModal();
+    sheet.current?.scrollTo(0, 0);
+  }
   const [showing, setShowing] = useState(false);
   const [moving, setMoving] = useState(false);
   const [now, setNow] = useState(inboxClock);
@@ -52,12 +58,12 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
     const id = window.setInterval(tick, 30000);
     return () => window.clearInterval(id);
   }, [showing]);
-  const { status, weather, enable, disable } = useInboxWeather();
-  const week = useMemo(() => open ? weekView(weather, now) : null, [open, now, weather]);
+  const { status, weather, alerts, enable, disable } = useInboxWeather();
+  const week = useMemo(() => open === 'forecast' ? weekView(weather, now) : null, [open, now, weather]);
   const credit = weatherCredit(weather);
   const name = memberTeam(state)?.me.name || state.profile?.profile?.name;
   const zone = state.settings?.timezones?.home;
-  const view = useMemo(() => inboxHeader(now, zone, name, weather, status), [now, zone, name, weather, status]);
+  const view = useMemo(() => inboxHeader(now, zone, name, weather, status, alerts), [now, zone, name, weather, status, alerts]);
   const { frame } = view;
   const Icon = !weather ? MapPin : frame.storm ? CloudLightning : frame.snow ? CloudSnow : frame.rain ? CloudRain :
     frame.cloud > 0.5 || frame.fog ? Cloud : frame.daylight < 0.5 ? Moon : Sun;
@@ -68,15 +74,31 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
     <div className="daybreak-actions">{children}</div>
     <div className="daybreak-date">{view.date}</div>
     <h1>{view.title}</h1>
-    <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => { setOpen(true); sheet.current?.showModal(); sheet.current?.scrollTo(0, 0); }}>
+    <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => show('forecast')}>
       <Icon size={18} aria-hidden="true" />{view.description}
     </button>
-    <dialog ref={sheet} className="daybreak-sheet" aria-label="7-day forecast" onClose={() => setOpen(false)}>
+    {view.warning && <button type="button" className="daybreak-weather daybreak-warning" aria-haspopup="dialog" onClick={() => show('alerts')}>
+      <TriangleAlert size={18} aria-hidden="true" />{view.warning}
+    </button>}
+    <dialog ref={sheet} className="daybreak-sheet" aria-label={title} onClose={() => setOpen(null)}>
       <div className="weather-heading">
-        <h2>7-day forecast</h2>
+        <h2>{title}</h2>
         <button type="button" aria-label="Close" className="daybreak-close" onClick={() => sheet.current?.close()}><X size={18} /></button>
       </div>
-      {open && <>
+      {open === 'alerts' && <>
+        {!view.warnings.length && <p>Alerts are no longer available. Check the National Weather Service for updates.</p>}
+        {view.warnings.map(alert => <article key={alert.id} className="weather-warning">
+          <h3>{alert.event}</h3>
+          <strong>Until {alert.until}</strong>
+          <p>{alert.area}</p>
+          {alert.instruction && <strong>{alert.instruction}</strong>}
+          <p>{alert.description}</p>
+        </article>)}
+        <a className="daybreak-credit" href="https://www.weather.gov/" onClick={event => {
+          event.preventDefault(); void window.botkins.openLink('https://www.weather.gov/');
+        }}>National Weather Service</a>
+      </>}
+      {open === 'forecast' && <>
         <div className="weather-current">
           <div className="weather-scenery" aria-hidden="true"><InboxCoast frame={frame} active={false} /></div>
           {week ? <>

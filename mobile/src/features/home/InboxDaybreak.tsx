@@ -1,6 +1,6 @@
 import { useIsFocused } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, type LucideIcon, MapPin, Moon, Sun } from 'lucide-react-native';
+import { Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, type LucideIcon, MapPin, Moon, Sun, TriangleAlert } from 'lucide-react-native';
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Linking, Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { usePart } from '@/state/hooks';
@@ -72,13 +72,13 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
   const focused = useIsFocused();
   const active = useAppActive(focused);
   const showing = active && viewport.visible;
-  const [sheet, setSheet] = useState(false);
+  const [sheet, setSheet] = useState<'forecast' | 'alerts' | null>(null);
   const moving = useMotion(showing);
   const you = usePart('meta')?.you;
   const name = useProfile(s => s.session?.name);
   const zone = usePart('settings')?.timezones?.home;
   const demo = useApp(state => state.hostedDemo);
-  const { weather, status, enable, disable } = useInboxWeather(active && !demo);
+  const { weather, status, alerts, enable, disable } = useInboxWeather(active && !demo);
   const [now, setNow] = useState(inboxClock);
   useEffect(() => {
     if (!showing) return;
@@ -88,14 +88,14 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
     return () => clearInterval(timer);
   }, [showing]);
   const person = you?.kind === 'member' ? you.name : name;
-  const view = useMemo(() => inboxHeader(now, zone, person, weather, status), [now, zone, person, weather, status]);
-  const week = useMemo(() => sheet ? weekView(weather, now) : null, [sheet, weather, now]);
+  const view = useMemo(() => inboxHeader(now, zone, person, weather, status, alerts), [now, zone, person, weather, status, alerts]);
+  const week = useMemo(() => sheet === 'forecast' ? weekView(weather, now) : null, [sheet, weather, now]);
   const stamp = week && `${status === 'stale' ? 'Last known' : 'As of'} ${week.updated}`;
   const credit = weatherCredit(weather);
   const { frame } = view;
   const Icon = !weather ? MapPin : frame.storm ? CloudLightning : frame.snow ? CloudSnow : frame.rain ? CloudRain :
     frame.cloud > 0.5 || frame.fog ? Cloud : frame.daylight < 0.5 ? Moon : Sun;
-  const close = () => setSheet(false);
+  const close = () => setSheet(null);
   const allow = () => {
     if (status === 'denied') void Linking.openSettings().catch(() => Alert.alert("Couldn't open Settings."));
     else enable();
@@ -114,15 +114,32 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
       {children}
     </View>
     <T variant="title1" accessibilityRole="header" style={styles.title}>{view.title}</T>
-    {!demo && <Tap onPress={() => setSheet(true)} sink={moving ? undefined : 1} style={styles.weather}
+    {!demo && <Tap onPress={() => setSheet('forecast')} sink={moving ? undefined : 1} style={[styles.weather, !!view.warning && styles.besideTower]}
       accessibilityLabel={weather ? `Local weather, ${view.description}` : view.description} accessibilityHint="Opens the 7-day forecast and location controls">
       <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.canvas, opacity: 0.88, borderRadius: 22 }]} />
       <Icon color={colors.ink} size={18} />
       <T variant="subhead" weight="600" style={{ flexShrink: 1 }}>{view.description}</T>
     </Tap>}
+    {!demo && view.warning && <Tap onPress={() => setSheet('alerts')} style={[styles.weather, styles.besideTower, styles.warning]}
+      sink={moving ? undefined : 1} accessibilityLabel={view.warning} accessibilityHint="Opens local weather alerts">
+      <TriangleAlert size={18} color="#251805" />
+      <T variant="subhead" weight="600" color="#251805" style={{ flexShrink: 1 }}>{view.warning}</T>
+    </Tap>}
     {sheet && <Modal animationType={moving ? 'slide' : 'none'} presentationStyle="pageSheet" onRequestClose={close} visible>
       <View style={{ flex: 1, backgroundColor: colors.canvas }}>
-        <Sheet title="7-day forecast" onClose={close} contentStyle={{ gap: space.md }}>
+        {sheet === 'alerts' ? <Sheet title="Weather alerts" onClose={close} contentStyle={{ gap: space.md }}>
+          {!view.warnings.length && <T>Alerts are no longer available. Check the National Weather Service for updates.</T>}
+          {view.warnings.map(alert => <View key={alert.id} style={{ gap: space.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line, paddingBottom: space.lg }}>
+            <T variant="title3" weight="600" color="warning">{alert.event}</T>
+            <T weight="600">Until {alert.until}</T>
+            <T color="muted">{alert.area}</T>
+            {!!alert.instruction && <T weight="600" selectable>{alert.instruction}</T>}
+            <T selectable>{alert.description}</T>
+          </View>)}
+          <Tap style={styles.link} accessibilityRole="link" onPress={() => void Linking.openURL('https://www.weather.gov/').catch(() => Alert.alert("Couldn't open the weather source."))}>
+            <T center color="muted" variant="subhead" style={{ textDecorationLine: 'underline' }}>National Weather Service</T>
+          </Tap>
+        </Sheet> : <Sheet title="7-day forecast" onClose={close} contentStyle={{ gap: space.md }}>
           <View style={styles.conditions} accessible accessibilityRole="text"
             accessibilityLabel={week ? [stamp, week.temperature, week.condition, week.range].filter(Boolean).join(', ') : view.description}>
             <InboxCoast frame={frame} active={false} />
@@ -150,7 +167,7 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
               <T center variant="caption" weight="400" color="muted" numberOfLines={1} adjustsFontSizeToFit style={{ textDecorationLine: 'underline' }}>{credit.short}</T>
             </Tap>}
           </View>
-        </Sheet>
+        </Sheet>}
       </View>
     </Modal>}
   </View>;
@@ -160,6 +177,8 @@ const styles = StyleSheet.create({
   hero: { paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: 60, marginHorizontal: -space.xl, minHeight: 185 },
   top: { flexDirection: 'row', minHeight: 44, gap: space.sm, alignItems: 'center' },
   title: { marginTop: 2, marginBottom: space.md, letterSpacing: -0.85 },
+  warning: { marginTop: space.xs, borderRadius: 22, backgroundColor: '#ffcf72' },
+  besideTower: { maxWidth: '80%' },
   weather: { minHeight: 44, maxWidth: '100%', alignSelf: 'flex-start', gap: space.sm, flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.md, paddingVertical: space.xs },
   conditions: { minHeight: 164, justifyContent: 'center', overflow: 'hidden', borderRadius: radius.lg, borderCurve: 'continuous', paddingHorizontal: space.xl, paddingVertical: space.lg },
   day: { paddingHorizontal: space.lg, paddingVertical: space.sm, justifyContent: 'space-between', gap: space.xs },

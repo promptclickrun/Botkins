@@ -64,8 +64,12 @@ function expand(field: Field | undefined, start: number, unit?: string) {
     const match = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?)?$/.exec(duration);
     if (!match) continue;
     const at = Date.parse(iso);
-    const end = Math.min(at + (Number(match[1] || 0) * 24 + Number(match[2] || 0)) * HOUR, start + 170 * HOUR);
-    for (let t = Math.max(start - 25 * HOUR, at); t < end; t += HOUR) hours.set(t, period.value);
+    const durationHours = Number(match[1] || 0) * 24 + Number(match[2] || 0);
+    if (!durationHours || !Number.isFinite(durationHours)) continue;
+    const end = Math.min(at + durationHours * HOUR, start + 170 * HOUR);
+    // QPF is an accumulation over the whole interval, not an hourly rate.
+    const value = unit === 'mm' && typeof period.value === 'number' ? period.value / durationHours : period.value;
+    for (let t = Math.max(start - 25 * HOUR, at); t < end; t += HOUR) hours.set(t, value);
   }
   return hours;
 }
@@ -75,12 +79,13 @@ function weatherCode(conditions: unknown, clouds: number) {
   if (Array.isArray(conditions)) for (const event of conditions) {
     const name = event?.weather;
     if (typeof name !== 'string') continue;
-    const intensity = event.intensity === 'heavy' ? 2 : event.intensity === 'light' ? -2 : 0;
+    const intensity = event.intensity === 'heavy' ? 2 : ['light', 'very_light'].includes(event.intensity) ? -2 : 0;
     if (name.includes('thunder')) code = Math.max(code, 95);
     else if (name.includes('hail')) code = 96;
     else if (name.includes('snow')) code = Math.max(code, 73 + intensity);
     else if (name.includes('freezing') || name === 'ice_pellets') code = Math.max(code, 66);
-    else if (name.includes('rain') || name === 'drizzle') code = Math.max(code, 63 + intensity);
+    else if (name === 'drizzle') code = Math.max(code, 53 + intensity);
+    else if (name.includes('rain')) code = Math.max(code, 63 + intensity);
     else if (name.includes('fog')) code = Math.max(code, 45);
   }
   return code;
@@ -107,7 +112,8 @@ export function nwsForecast(payload: unknown, now: number, grid: Grid) {
   }
   const current = hours.get(start);
   if (!current || next.length < 20) return null;
+  const rate = field('quantitativePrecipitation', 'mm').get(start);
   return { provider: 'nws' as const, observedAt: start, tempC: current.temp, code: current.code, windKmh, gustKmh,
-    windDegrees, cloudPct, precipMm: 0, precipChance: chances.length ? Math.max(...chances) : null,
+    windDegrees, cloudPct, precipMm: within(rate, 0, 500) ? rate : 0, precipChance: chances.length ? Math.max(...chances) : null,
     highC: Math.max(...next), lowC: Math.min(...next), zone: grid.zone, days: dailyForecast(hours, grid.zone, now) };
 }

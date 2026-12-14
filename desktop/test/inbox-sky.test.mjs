@@ -12,6 +12,28 @@ const clear = { code: 0, cloudPct: 0, windKmh: 0, gustKmh: 0, windDegrees: 0, pr
   sunrise: noon - 4 * hours, sunset: noon + 4 * hours, zone: 'UTC' };
 const sky = (deltaHours, data = clear) => inboxSky(noon + hours * deltaHours, 'UTC', data).frame;
 
+test('current-hour rain uses the interval average, never the probability or full accumulation', async () => {
+  const { gridFor, nwsForecast } = await import('../src/shared/nwsForecast.ts');
+  const field = (unit, value) => ({ uom: `wmoUnit:${unit}`, values: [{ validTime: '2026-12-12T12:00Z/P1D', value }] });
+  const properties = { gridId: 'EAX', gridX: 43, gridY: 52, timeZone: 'UTC', temperature: field('degC', 16),
+    windSpeed: field('km_h-1', 5), windDirection: field('degree_(angle)', 90), skyCover: field('percent', 90),
+    weather: field('', [{ weather: 'rain', intensity: 'light' }]), probabilityOfPrecipitation: field('percent', 100),
+    quantitativePrecipitation: { uom: 'wmoUnit:mm', values: [{ validTime: '2026-12-12T10:00Z/PT6H', value: 18 }] } };
+  const reading = () => nwsForecast({ properties }, noon, gridFor({ properties }));
+  assert.equal(reading().precipMm, 3);
+  assert.equal(sky(0, reading()).rain, 0.5);
+  properties.weather = field('', []);
+  assert.equal(sky(0, reading()).rain, 0);
+});
+
+test('a warning can change the scenery without a fresh forecast and never changes the forecast label', () => {
+  for (const [event, hazard] of [['Hurricane Warning', 'hurricane'], ['Flash Flood Warning', 'flood'], ['Tornado Warning', 'tornado']]) {
+    const view = inboxHeader(noon, 'UTC', '', null, 'unavailable', [{ event, expires: noon + hours }]);
+    assert.equal(view.frame.hazard, hazard);
+    assert.equal(view.description, 'Weather unavailable');
+  }
+});
+
 test('the selected IANA clock determines greeting, date, daylight and horizon even when travelling', () => {
   assert.equal(inboxSky(noon, 'America/Chicago', clear).greeting, 'Good morning');
   assert.equal(inboxSky(noon, 'Asia/Tokyo', clear).frame.daylight, 0);
