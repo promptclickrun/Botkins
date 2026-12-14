@@ -14,6 +14,9 @@ import { listenExternal } from "../../desktop/desktop/external-agents/transport.
 import { createInboxService } from "../../desktop/desktop/external-inbox/service.mjs";
 import { controlApi, dispatcher } from "../../desktop/desktop/terminal/control.mjs";
 import { listenControl } from "../../desktop/desktop/terminal/socket.mjs";
+import { Workspace } from "../../desktop/test/starter.mjs";
+import { fakeClient } from "../../desktop/test/fake-copilot.mjs";
+import { until } from "../../desktop/test/quiet-turns.mjs";
 
 const run = promisify(execFile);
 const root = mkdtempSync(join(tmpdir(), "inbox-kit-"));
@@ -42,16 +45,28 @@ before(async () => {
 after(() => rmSync(root, { recursive: true, force: true }));
 
 // The proxy terminates TLS and can lose a response *after* SQLite has committed.
-async function fixture(t) {
+async function fixture(t, provider) {
   const dataDir = mkdtempSync(join(root, "host-"));
-  let principals, service, listener;
+  let principals, service, listener, ws;
   let clock = Date.now();
   async function start() {
+    if (provider) {
+      ws = new Workspace(dataDir, provider, () => {});
+      ({ principals, service } = ws.inbox);
+      listener = await listenExternal(ws, 0, undefined, []);
+      ws.resumeActive();
+      return;
+    }
     principals = createExternalPrincipals({ dataDir });
     service = createInboxService({ dataDir, principals, botName: id => bots.find(b => b.id === id)?.name, now: () => clock });
     listener = await listenExternal({ dir: dataDir, inbox: { principals, service }, state: { bots } }, 0, undefined, []);
   }
-  async function stop() { await listener.close(); service.close(); principals.close(); }
+  async function stop() {
+    await listener.close();
+    if (ws) return ws.close();
+    service.close();
+    principals.close();
+  }
   await start();
   const calls = [];
   const faults = [];
@@ -107,9 +122,36 @@ async function fixture(t) {
       version: 1, type: "request", idempotencyKey: randomUUID(), text,
     }) };
   }
-  return { origin, client, calls, faults, send, get principals() { return principals; }, get host() { return service.host; },
+  return { origin, client, calls, faults, send, get ws() { return ws; }, get principals() { return principals; }, get host() { return service.host; },
     advance(ms) { clock += ms; }, async restart() { await stop(); await start(); } };
 }
+
+test("packaged clients resume two native mentions in their own chats after restart with no idle wakes", async t => {
+  const fake = fakeClient();
+  const f = await fixture(t, fake.client);
+  const c = f.client();
+  const { principalId } = await c.connect();
+  const chats = [f.ws.createChat("pip"), f.ws.createChat("pip")];
+  await Promise.all(chats.map((id, i) => f.ws.submit(id, `@external:Gus check ${i}`)));
+  const pending = chats.map(id => f.ws.state.runs.find(r => r.chatId === id));
+  assert.equal(fake.log.sent.length, 0);
+  await f.restart();
+  f.faults.push({ path: "/v1/inbox/mutate", drop: true });
+  await c.execute(process.execPath, ["examples/poll.mts", "pip"]);
+  await until(() => f.ws.state.runs.filter(r => r.inbox && r.status === "Completed").length === 2);
+  await f.restart();
+  assert.equal(await c.execute(python, ["-I", "examples/poll.py", "pip"]), "");
+  assert.equal(await c.command(["poll", "pip"]), "");
+  for (const parent of pending) {
+    const replies = f.ws.state.runs.filter(r => r.childOf === parent.id);
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].chatId, parent.chatId);
+    assert.equal(replies[0].inbox.requestId, parent.teamwork[0].id);
+    assert.equal(replies[0].inbox.principalId, principalId);
+  }
+  assert.deepEqual(f.host.waitingTurns(), []);
+  assert.equal(fake.log.sent.length, 2);
+});
 
 test("fresh CLI discovers HTTPS, enrolls once and observes current grants without an owner profile", async t => {
   const f = await fixture(t);
