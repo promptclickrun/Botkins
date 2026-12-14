@@ -7,6 +7,7 @@ import { caller, command, InboxError } from "./contract.mjs";
 import { InboxRoutes } from "./routes.mjs";
 import { openDatabase } from "./schema.mjs";
 import { InboxStore } from "./store.mjs";
+import { inboxWebhooks } from "./webhooks.mjs";
 
 export const INBOX_DB = "external-inbox.db";
 export function check(decision) {
@@ -27,6 +28,7 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
   const routes = new InboxRoutes(db);
   const a2a = a2aBindings(db);
   const listeners = new Set();
+  const accessListeners = new Set();
   const context = (principalId, botId, actor = "bot") => ({ principalId, botId, actor });
   const thread = ctx => ({ botId: ctx.botId, threadPrincipalId: ctx.principalId });
   const blobs = (ctx, actor = ctx.actor) => {
@@ -46,6 +48,11 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     if (!botName(botId)) missing();
     return context(principalId, botId);
   }
+  const webhooks = inboxWebhooks(db, ({ principalId, botId, provenance }) => {
+    const ctx = hostContext(principalId, botId);
+    check(principals.recheck(provenance, "thread.read", thread(ctx)));
+    return ctx;
+  });
   function outboundAccess(principalId, botId, needsReply = false) {
     const receive = principals.mayReceive(principalId, botId);
     if (!receive.ok) return receive;
@@ -104,23 +111,41 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
       if (ctx.origin) routes.bind(receipt.conversationId, ctx.origin.chatId);
       appended = true;
     });
-    if (appended) notify(ctx, result.eventId);
+    if (appended) notify(ctx, result.eventId, cmd.type === "cancel" ? cmd.requestId : undefined);
     return result;
   }
-  function notify({ principalId, botId }, eventId) {
+  function notify({ principalId, botId }, eventId, cancelledRequestId) {
     for (const listener of listeners) {
-      try { listener({ principalId, botId, eventId }); }
+      try { listener({ principalId, botId, eventId, ...(cancelledRequestId && { cancelledRequestId }) }); }
       catch (error) { console.error("Inbox notification:", error.message); }
     }
   }
 
+  function accessChanged(removedConversationId) {
+    webhooks.recheck();
+    for (const listener of accessListeners) {
+      try { listener(removedConversationId); }
+      catch (error) { console.error("Inbox access change:", error.code ?? "INTERNAL"); }
+    }
+  }
+
   const external = Object.freeze({
+    subscribeWebhook(user, botId, options, target) {
+      const ctx = externalContext(user, botId);
+      return webhooks.add(ctx, options, principals.provenanceFor(user), target);
+    },
+    unsubscribeWebhook(user, subscriptionId) {
+      const row = webhooks.get(subscriptionId);
+      if (!row || row.principalId !== user.principalId) missing();
+      externalContext(user, row.botId);
+      webhooks.remove(subscriptionId);
+    },
     endRemote(user, botId, requestId, leaseId, outcome) {
       const ctx = externalContext(user, botId, true);
       externalContext(user, botId);
       const provenance = principals.provenanceFor(user, { botId });
       const eventId = store.endRemote(ctx, requestId, leaseId, outcome, id => routes.record(id, provenance));
-      notify(ctx, eventId);
+      notify(ctx, eventId, outcome === "canceled" ? requestId : undefined);
     },
     rounds: (user, botId, taskId) => a2a.rounds(caller(externalContext(user, botId)).scope, taskId),
     a2aRequest(user, botId, input, binding) {
@@ -192,10 +217,12 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     }
     for (const item of routes.pending()) eligible(item);
   }
-  try { recheckPending(); }
+  try { webhooks.recheck(); recheckPending(); }
   catch (error) { store.close(); throw error; }
-  const unsubscribe = principals.onChange(recheckPending);
+  const unsubscribe = principals.onChange(accessChanged);
+  const offPending = principals.onChange(recheckPending);
   const host = Object.freeze({
+    webhooks,
     canRequest: (principalId, botId) => !!botName(botId) && outboundAccess(principalId, botId, true).ok,
     send({ principalId, botId, origin }, input) {
       check(outboundAccess(principalId, botId, true));
@@ -245,10 +272,18 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
       for (const id of chatIds) for (const { conversationId, scope } of routes.conversations(id)) {
         const [principalId, botId] = JSON.parse(scope);
         store.removeConversation(context(principalId, botId), conversationId);
+        accessChanged(conversationId);
         notify({ principalId, botId }, null);
       }
     },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    onAccessChange(fn) { accessListeners.add(fn); return () => accessListeners.delete(fn); },
   });
-  return Object.freeze({ external, host, close() { unsubscribe(); listeners.clear(); store.close(); } });
+  return Object.freeze({ external, host, close() {
+    unsubscribe();
+    offPending();
+    listeners.clear();
+    accessListeners.clear();
+    store.close();
+  } });
 }

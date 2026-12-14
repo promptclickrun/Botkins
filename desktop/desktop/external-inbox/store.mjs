@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { batch, caller, command, id, InboxError, INBOX_VERSION, page, parse } from "./contract.mjs";
-import { openDatabase, storedRequest, transaction } from "./schema.mjs";
+import { openDatabase, storedRequest, streamPosition, transaction } from "./schema.mjs";
 
 export { InboxError, INBOX_VERSION };
 
@@ -235,17 +235,7 @@ export class InboxStore {
     const { threadId, cursor, limit } = parse(page, options);
     const db = this.#db;
     return transaction(db, "BEGIN", () => {
-      const epoch = db.prepare("SELECT epoch FROM epochs WHERE scope = ? AND threadId = ?").get(scope, threadId ?? "")?.epoch ?? "0";
-      const prefix = `1.${threadId ? "t" : "i"}.${epoch}.`;
-      let after = 0;
-      if (cursor != null) {
-        const row = cursor.startsWith(prefix) && db.prepare("SELECT seq, threadId FROM events WHERE scope = ? AND eventId = ?")
-          .get(scope, cursor.slice(prefix.length));
-        if (!row || typeof row.seq !== "number" || (threadId && threadId !== row.threadId)) {
-          throw new InboxError("CURSOR_EXPIRED", "Read the retained Inbox again without a cursor.");
-        }
-        after = row.seq;
-      }
+      const { prefix, after } = streamPosition(db, scope, threadId, cursor);
       const rows = threadId
         ? db.prepare("SELECT eventId, data FROM events WHERE scope = ? AND threadId = ? AND seq > ? ORDER BY seq LIMIT ?").all(scope, threadId, after, limit + 1)
         : db.prepare("SELECT eventId, data FROM events WHERE scope = ? AND seq > ? ORDER BY seq LIMIT ?").all(scope, after, limit + 1);

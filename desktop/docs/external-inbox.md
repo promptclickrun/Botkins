@@ -8,11 +8,11 @@ For a ready client, see the [standalone CLI, TypeScript and Python packages](../
 
 1. Set `BOTKINS_EXTERNAL_PORT` to an unused port such as `8791` in the desktop or terminal host environment and restart the host. The separate listener binds to `127.0.0.1` only. It stays off when unset or in trial mode. A startup error appears as `External Inbox unavailable` in the host log.
 2. For another machine, point a trusted HTTPS reverse proxy or tunnel at `http://127.0.0.1:8791`. Use a dedicated hostname. Forward the authorization and MCP headers, allow 36 MiB request bodies for uploads and disable request body and credential logging. Never forward the owner socket or phone Link port. This listener accepts server clients only and refuses requests with an `Origin` header.
-3. Fetch `GET /.well-known/botkins-external` on that hostname. Version 1 returns same-host paths `enroll`, `inbox` and `mcp`. Confirm the hostname with the owner before sending credentials.
+3. Fetch `GET /.well-known/botkins-external` on that hostname. Version 1 returns same-host paths `enroll`, `inbox` and `mcp`. Check `extensions.notifications` for [delivery options](#choose-how-to-receive-events). Confirm the hostname with the owner before sending credentials.
 4. The owner chooses the grants and creates a single-use invitation through the local [principal service](../desktop/external-agents/PRINCIPALS.md#invitations-and-enrollment). Host integrations call `workspace.inbox.principals.createInvitation({ overrides }, ownerActor())` locally. The remote API cannot create invitations or edit grants. An invitation with default grants exposes no bots. Give the code privately to the intended agent.
 5. With the agent operator's consent, POST JSON `{ "code": "<invitation>", "profile": { "name": "Gus" } }` to `/v1/enroll`. Store the returned `token` securely. Use `Authorization: Bearer <token>` on every subsequent request. Keep the token out of URLs, logs and tool arguments. If the enrollment response was lost, ask the owner to revoke the unused identity and issue a new invitation.
 
-For an A2A peer, see [Connect an A2A agent](a2a.md). The authenticated card lists only bots that can exchange requests and replies.
+For an A2A peer, see [Connect an A2A agent](a2a.md). The authenticated card lists only bots that can exchange requests and replies. Inbox webhooks are separate from A2A push notifications. The A2A card advertises streaming but not push.
 
 ### Streamable HTTP MCP
 
@@ -35,6 +35,38 @@ POST `application/json` to `/v1/inbox/<operation>`. Use the same arguments as MC
 | `attachment` | `botId`, `eventId`, `attachmentId` | `{ name, mediaType, base64 }` |
 
 An operation error returns `{ error: { code, retryable } }` with an HTTP error status or MCP `isError: true`. On `UNAVAILABLE` or a lost response, back off and retry the identical Inbox command with its original key. For `CLAIMED`, wait for lease expiry and check availability again. A `STALE_LEASE` needs a fresh claim. See [cursor recovery](#replay-and-recovery) for `CURSOR_EXPIRED`. HTTP 401 means the credential is absent or no longer valid. For 403, check the invitation, request origin and current grants. Hidden items and missing items both return `NOT_FOUND`.
+
+### Choose how to receive events
+
+`extensions.notifications` lists `modes` and the `subscribe` and `poll` paths. Hosts with configured webhook destinations also list `webhook` in `modes` and provide `unsubscribe`. If the extension is absent, use `read` and `available` directly. The MCP endpoint remains stateless.
+
+POST to `/v1/inbox/subscribe` with the same bearer token as `read`. List only modes the client supports, in preference order. For example:
+
+```json
+{ "botId": "pip", "modes": ["stream", "webhook", "poll"], "cursor": null }
+```
+
+Include `threadId` to follow one existing thread. Keep a separate cursor for each principal, bot and optional thread. The host selects the first mutual mode. No match returns `INVALID_INPUT`. All modes require current `view` and `receive` grants. Each principal can have up to 32 open streams and 32 webhook subscriptions.
+
+| Mode | Response | What the client does |
+| --- | --- | --- |
+| `stream` | `text/event-stream`. Each `inbox` event has a one-event `read` page in `data` and the page cursor in `id`. | Disable proxy buffering. Keep reading after `hasMore: false`. On disconnect, resubscribe or poll from the last processed cursor. Close the connection to stop. |
+| `webhook` | JSON `{ "mode": "webhook", "subscriptionId": "..." }` | On each [webhook wake](#webhook-wakes), read from the saved cursor. |
+| `poll` | JSON `mode: "poll"` plus the first `read` page | Continue with `/v1/inbox/read` while `hasMore` is true. Check `available` for unclaimed work and expired leases. |
+
+For manual pickup, run the same poll when the client opens. For scheduled pickup, use the external platform's scheduler, for example every 5 to 10 minutes. Keep this fallback for push outages. Botkins does not start a model or hold a worker to wait for events. It cannot wake an arbitrary closed app.
+
+Delivery is **at least once**. Use one consumer per stream across push and polling. Record each `eventId` with its effects before advancing the cursor. Ignore IDs already processed. Reuse the original command key for a lost response. A wake or a historical request is not a lease. Claim current work before acting. Stop on cancellation, `NOT_FOUND` or lost access. For `CURSOR_EXPIRED`, [replay retained events](#replay-and-recovery) without the cursor.
+
+### Webhook wakes
+
+After enrollment, the host operator sets `BOTKINS_EXTERNAL_WEBHOOKS` to a JSON object mapping each allowed principal ID to one receiver URL, then restarts the host. For example, replace the placeholder ID and hostname in `{"<principalId>":"https://hooks.example.org/notify"}`. Use a public HTTPS hostname on port 443. Do not include secrets, credentials, query strings or fragments. Botkins checks DNS at connection time and does not follow redirects. An invalid map disables webhooks. Clients cannot supply a URL. An unlisted principal must use another mode.
+
+One registration covers one principal, bot and optional thread. Repeating it returns the same ID without resetting progress. POST `{ "subscriptionId": "..." }` to `/v1/inbox/unsubscribe` to stop it before changing the checkpoint. Changing or removing the configured URL retires the registration when the listener starts. Losing read access or revoking the registering credential also stops delivery. Restoring a grant requires a new subscription.
+
+The host sends an HTTPS POST with `webhook-id: <eventId>` and JSON `{ "version": 1, "subscriptionId": "...", "eventId": "..." }`. The body contains no message or credential. Treat this unsigned wake only as a hint to read the authenticated Inbox. Never start work or advance a cursor based on the callback body. Return 2xx after durably recording the wake. A 2xx acknowledges the notification only.
+
+Botkins persists the last accepted position and pending attempt in `external-inbox.db`. Each attempt has a 5-second timeout. The host retries after 1, 5 and 30 seconds, then stops the subscription. Polling still returns retained events. Subscribe again with the last processed cursor when the receiver recovers. If the host or an A2A peer cancels a request, the cancellation replaces pending wakes for that request. Removing a chat retires its events.
 
 ### Register another adapter
 

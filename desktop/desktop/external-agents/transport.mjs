@@ -4,6 +4,7 @@ import { z } from "zod";
 import { INBOX_VERSION, parse } from "../external-inbox/contract.mjs";
 import { failure, registerInbox } from "./inbox-api.mjs";
 import { mcp, parseError } from "./mcp.mjs";
+import { registerNotifications } from "./notifications.mjs";
 import { a2a, registerA2A } from "./a2a.mjs";
 import { startPeers } from "./a2a-client.mjs";
 import { configuredPeers } from "./a2a-peer.mjs";
@@ -41,7 +42,8 @@ function scoped(caller, principals, { external, host }, bots, onAccessChange) {
       });
     },
   };
-  for (const name of ["read", "get", "available", "mutate", "upload", "attachment", "rounds", "a2aRequest", "cancelInput", "endRemote"]) {
+  for (const name of ["read", "get", "available", "mutate", "upload", "attachment", "rounds", "a2aRequest", "cancelInput", "endRemote",
+    "subscribeWebhook", "unsubscribeWebhook"]) {
     api[name] = external[name].bind(null, caller);
   }
   return Object.freeze(api);
@@ -57,10 +59,11 @@ export async function listenExternal(workspace, port, install, peers) {
   registerInbox(register);
   register("POST", endpoints.mcp, mcp);
   registerA2A(register);
-  const extensions = install?.(register);
   const principals = workspace.inbox.principals.externalApi();
   const service = workspace.inbox.service;
   const stop = new AbortController();
+  const notifications = registerNotifications(register, service.host, stop.signal);
+  const extensions = { ...install?.(register), notifications: notifications.discovery };
   const forCaller = caller => scoped(caller, principals, service, () => workspace.state.bots, fn => workspace.inbox.principals.onChange(fn));
 
   async function handle(req, res) {
@@ -121,6 +124,12 @@ export async function listenExternal(workspace, port, install, peers) {
   });
   server.listen(port, "127.0.0.1");
   await once(server, "listening");
+  try { notifications.start(); }
+  catch (error) {
+    stop.abort();
+    server.close();
+    throw error;
+  }
   try {
     startPeers(workspace.dir, peers ?? configuredPeers(), token => {
       const auth = principals.authenticate(token);

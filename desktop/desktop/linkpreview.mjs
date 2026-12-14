@@ -81,7 +81,7 @@ export function parsePreview(page, url) {
 }
 
 /** A DNS lookup that refuses private answers; used when the connection is made. */
-function publicLookup(lookup) {
+export function publicLookup(lookup = dnsLookup) {
   return (host, options, callback) =>
     lookup(host, { ...options, all: true }, (error, addresses) => {
       if (error) return callback(error);
