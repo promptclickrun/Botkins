@@ -4,6 +4,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import { isAbsolute, join } from "node:path";
 import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { isGroup } from "./groups.mjs";
 import { watchedTurn } from "./notes.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { A2UI_BOTKINS_CATALOG_VERSION } from "./link/a2ui.mjs";
@@ -81,7 +82,8 @@ export function requireRecipeEvent(ws, chat, surface, action) {
   const source = surface.components.find(c => c.id === action.sourceComponentId) ??
     surface.components.filter(c => action.sourceComponentId.startsWith(c.id + ":")).sort((a, b) => b.id.length - a.id.length)[0];
   const implicit = source?.component === "QuestionCard" && !source.submitAction && action.name === "question_card.submit";
-  if (surface.workflow || chat.botId !== surface.ownerBotId || chat.projectChat || chat.botIds?.length ||
+  const present = isGroup(chat) ? chat.botIds?.includes(surface.ownerBotId) : chat.botId === surface.ownerBotId;
+  if (surface.workflow || !present ||
       !safeEvent(action.name) || (!implicit && ![...events(source)].includes(action.name)) ||
       !recipeAccess(ws, surface.recipe.recipeId, { botId: surface.ownerBotId })) {
     throw new Error("This action is not available on this recipe card.");

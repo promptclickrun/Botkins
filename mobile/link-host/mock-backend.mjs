@@ -6508,11 +6508,7 @@ export class MockBackend {
     "market.recipeDraftExport"(id) {
       if (this.demoDrafts.has(id)) return structuredClone(this.demoDrafts.get(id).envelope);
       if (id !== "botkins/daily-brief" && id !== "daily-brief") throw new Error("Recipe not found.");
-      const { recipe, author, tags } = this.handlers["market.recipePreview"].call(this, "botkins/daily-brief", {}, false);
-      return {
-        ...recipe, format: "botkins.a2ui-recipe", schemaVersion: 1, protocolVersion: "1.0", author, tags,
-        dataSchema: { type: "object", properties: { checked: { type: "boolean" } } },
-      };
+      return this.handlers["market.recipePreview"].call(this, "botkins/daily-brief", {}, false).recipe;
     },
     "market.recipeList"(options) {
       const clientCatalogVersion = Number.isInteger(options?.clientCatalogVersion) ? options.clientCatalogVersion : 1;
@@ -6625,7 +6621,13 @@ export class MockBackend {
         minCatalogVersion: entry.minCatalogVersion,
         sha256: entry.sha256,
         bytes: entry.bytes,
-        recipe: draft ? structuredClone(draft) : { id: entry.id, version: entry.version, title: entry.title, description: entry.description, minCatalogVersion: entry.minCatalogVersion, components: surface?.components || [], sampleData: { checked: false } },
+        recipe: draft ? structuredClone(draft) : {
+          format: "botkins.a2ui-recipe", schemaVersion: 1, protocolVersion: "1.0",
+          id: entry.id, version: entry.version, title: entry.title, description: entry.description,
+          author: entry.author, tags: entry.tags, minCatalogVersion: entry.minCatalogVersion,
+          components: surface?.components || [], sampleData: { checked: false },
+          dataSchema: { type: "object", properties: { checked: { type: "boolean" } } },
+        },
         sampleData: structuredClone(draft?.sampleData ?? { checked: false }),
         surface,
         updateRequired: !entry.compatible,

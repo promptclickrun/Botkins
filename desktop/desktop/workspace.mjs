@@ -2323,9 +2323,16 @@ export class Workspace {
     this.reactionTurns?.forget(chatId);
     // A project's own chat: the agent the person picked for this message, and its model (desktop/projects.mjs).
     // With none picked, the project's coordinator answers (desktop/coordinator.mjs), provided the author's role allows it.
-    const rawCoordinatorId = chat.projectChat && !rawAgent ? this.coordinator.botOf(this.projects.projectOf(chat))?.id : undefined;
+    // A card reply belongs to its author. Never route by mentions in card data or
+    // let a queued reply re-add a bot that has since left the chat.
+    const recipeBotId = context.recipeEvent && context.recipeBotId;
+    if (context.recipeEvent && (isGroup(chat) || recipeBotId)) {
+      const present = isGroup(chat) ? chat.botIds?.includes(recipeBotId) : chat.botId === recipeBotId;
+      if (!present || !this.coordinator.authorCanUseBot(author, recipeBotId)) throw new Error("This card's bot is no longer available here.");
+    }
+    const rawCoordinatorId = chat.projectChat && !rawAgent && !recipeBotId ? this.coordinator.botOf(this.projects.projectOf(chat))?.id : undefined;
     const coordinatorId = rawCoordinatorId && this.coordinator.authorCanUseBot(author, rawCoordinatorId) ? rawCoordinatorId : undefined;
-    const agent = chat.projectChat ? projectAgentChoice(rawAgent ?? (coordinatorId && { botId: coordinatorId })) : undefined;
+    const agent = chat.projectChat ? projectAgentChoice(recipeBotId ? { botId: recipeBotId } : rawAgent ?? (coordinatorId && { botId: coordinatorId })) : undefined;
     if (agent) {
       if (!this.coordinator.authorCanUseBot(author, agent.botId)) throw new Error("Your team role can't use that bot.");
       this.projects.projectAgent(chat, agent.botId);
@@ -2747,7 +2754,7 @@ export class Workspace {
       ...(queuedTz && { tz: queuedTz }),
       ...(queuedLoc && { location: queuedLoc }),
       ...(options.notify === false && { notify: false }),
-      ...(options.recipeEvent && { recipeEvent: true }),
+      ...(options.recipeEvent && { recipeEvent: true, recipeBotId: options.recipeBotId }),
       ...(options.allowScript === true && !agentSent && { allowScript: true }),
       ...(typeof options.voiceId === "string" && options.voiceId.length <= 256 && { voiceId: options.voiceId }),
       text: textField(text, 32000, "message"),
@@ -3007,7 +3014,7 @@ export class Workspace {
         ...(next.from && { from: next.from }),
         ...(next.agentOrigin && { agentOrigin: next.agentOrigin }),
         ...(next.notify === false && { notify: false }),
-        ...(next.recipeEvent && { recipeEvent: true }),
+        ...(next.recipeEvent && { recipeEvent: true, recipeBotId: next.recipeBotId }),
         ...(next.title && { title: next.title }),
         ...(next.taskReviewId && { taskReviewId: next.taskReviewId, taskResult: next.taskResult }),
         ...(next.allowScript === true && !rest.length && { allowScript: true }),
@@ -3122,7 +3129,7 @@ export class Workspace {
       ...(message.also?.length && { also: message.also }),
       ...(mentions.length && { mentions }),
       ...(run.panelId && { panelId: run.panelId }),
-      ...(run.recipeEvent && { recipeEvent: true }),
+      ...(run.recipeEvent && { recipeEvent: true, recipeBotId: run.recipeBotId }),
       // A retried routine or task run is still unattended work: it keeps its read-only memory and wiki.
       ...(run.scheduleId != null && { scheduleId: run.scheduleId }),
       ...(run.taskId && { taskId: run.taskId }),
@@ -7206,6 +7213,11 @@ export class Workspace {
    */
   /** Who answers a group's message: the bots it names, or all in turn; in a project chat, the one agent picked for it. */
   speakersOf(chat, prompt, run, author) {
+    if (run?.recipeEvent) {
+      const id = run.recipeBotId;
+      if (!chat.botIds?.includes(id) || !this.coordinator.authorCanUseBot(author, id)) return [];
+      return this.state.bots.filter(b => b.id === id);
+    }
     if (!chat.projectChat) return responders(chat, this.state.bots, prompt);
     const members = (chat.botIds ?? [])
       .map((id) => this.state.bots.find((b) => b.id === id))
