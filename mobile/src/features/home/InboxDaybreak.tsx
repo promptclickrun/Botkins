@@ -1,8 +1,8 @@
 import { useIsFocused } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, type LucideIcon, MapPin, Moon, Sun, TriangleAlert } from 'lucide-react-native';
+import { Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, type LucideIcon, MapPin, Moon, RefreshCw, Sun, TriangleAlert } from 'lucide-react-native';
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { usePart } from '@/state/hooks';
 import { useProfile } from '@/state/profile';
 import { useApp } from '@/state/store';
@@ -78,7 +78,7 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
   const name = useProfile(s => s.session?.name);
   const zone = usePart('settings')?.timezones?.home;
   const demo = useApp(state => state.hostedDemo);
-  const { weather, status, alerts, enable, disable } = useInboxWeather(active && !demo);
+  const { weather, status, alerts, enable, disable, refresh, refreshing = false, refreshLimited = false } = useInboxWeather(active && !demo, viewport.visible || !!sheet);
   const [now, setNow] = useState(inboxClock);
   useEffect(() => {
     if (!showing) return;
@@ -114,12 +114,23 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
       {children}
     </View>
     <T variant="title1" accessibilityRole="header" style={styles.title}>{view.title}</T>
-    {!demo && <Tap onPress={() => setSheet('forecast')} sink={moving ? undefined : 1} style={[styles.weather, !!view.warning && styles.besideTower]}
-      accessibilityLabel={weather ? `Local weather, ${view.description}` : view.description} accessibilityHint="Opens the 7-day forecast and location controls">
+    {!demo && <View style={[styles.weatherRow, !!view.warning && styles.besideTower]}>
       <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.canvas, opacity: 0.88, borderRadius: 22 }]} />
-      <Icon color={colors.ink} size={18} />
-      <T variant="subhead" weight="600" style={{ flexShrink: 1 }}>{view.description}</T>
-    </Tap>}
+      <Tap onPress={() => setSheet('forecast')} hitSlop={0} sink={moving ? undefined : 1} style={[styles.weather, { flexShrink: 1 }]}
+        accessibilityLabel={weather ? `Local weather, ${view.description}` : view.description} accessibilityHint="Opens the 7-day forecast and location controls">
+        <Icon color={colors.ink} size={18} />
+        <T variant="subhead" weight="600" style={{ flexShrink: 1 }}>{view.description}</T>
+      </Tap>
+      {weather && <>
+        <View style={{ width: StyleSheet.hairlineWidth, height: 18, backgroundColor: colors.line }} />
+        <Tap onPress={refresh} disabled={refreshing || refreshLimited} accessibilityLabel="Refresh weather"
+          accessibilityHint={refreshLimited ? "Weather service busy. Try again later." : undefined}
+          accessibilityState={{ busy: refreshing, disabled: refreshing || refreshLimited }}
+          style={styles.refresh} hitSlop={0} sink={1}>
+          {refreshing && moving ? <ActivityIndicator size="small" color={colors.ink} /> : <RefreshCw size={16} color={colors.ink} strokeWidth={2.2} />}
+        </Tap>
+      </>}
+    </View>}
     {!demo && view.warning && <Tap onPress={() => setSheet('alerts')} style={[styles.weather, styles.besideTower, styles.warning]}
       sink={moving ? undefined : 1} accessibilityLabel={view.warning} accessibilityHint="Opens local weather alerts">
       <TriangleAlert size={18} color="#251805" />
@@ -179,6 +190,8 @@ const styles = StyleSheet.create({
   title: { marginTop: 2, marginBottom: space.md, letterSpacing: -0.85 },
   warning: { marginTop: space.xs, borderRadius: 22, backgroundColor: '#ffcf72' },
   besideTower: { maxWidth: '80%' },
+  weatherRow: { maxWidth: '100%', alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center' },
+  refresh: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   weather: { minHeight: 44, maxWidth: '100%', alignSelf: 'flex-start', gap: space.sm, flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.md, paddingVertical: space.xs },
   conditions: { minHeight: 164, justifyContent: 'center', overflow: 'hidden', borderRadius: radius.lg, borderCurve: 'continuous', paddingHorizontal: space.xl, paddingVertical: space.lg },
   day: { paddingHorizontal: space.lg, paddingVertical: space.sm, justifyContent: 'space-between', gap: space.xs },

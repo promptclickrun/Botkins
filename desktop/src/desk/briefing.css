@@ -40,7 +40,7 @@
 .daybreak[data-briefing=true] .daybreak-actions { top: 16px; right: auto; left: clamp(12px,1.6cqi,26px); }
 .daybreak[data-briefing=true] .inbox-tools { gap: 4px; }
 .daybreak[data-briefing=true] .inbox-tool:not([aria-pressed=true],[aria-expanded=true]),
-.daybreak[data-briefing=true] .daybreak-weather:not(.daybreak-warning) {
+.daybreak[data-briefing=true] .daybreak-conditions {
   border: 0;
   background: var(--coast-tint);
   color: var(--coast-type);
@@ -48,7 +48,7 @@
   box-shadow: none;
 }
 .daybreak[data-briefing=true] .inbox-tool:hover { background-color: var(--canvas); color: var(--ink); }
-.daybreak[data-briefing=true] .daybreak-weather:not(.daybreak-warning) {
+.daybreak[data-briefing=true] .daybreak-conditions {
   position: absolute;
   right: clamp(10px,1.6cqi,24px);
   top: 16px;
@@ -170,14 +170,15 @@
 @container inbox (max-width: 800px) {
   .daybreak[data-briefing=true] .desk-switch button { padding-inline: 11px; gap: 6px; font-size: .85rem; }
   .daybreak[data-briefing=true] .inbox-tool { width: 32px; height: 34px; }
-  .daybreak[data-briefing=true] .daybreak-weather:not(.daybreak-warning) { max-width: 20%; min-height: 34px; font-size: .8rem; padding: 6px; }
+  .daybreak[data-briefing=true] .daybreak-conditions { max-width: max(136px, 20%); min-height: 34px; font-size: .8rem; }
+  .daybreak[data-briefing=true] .daybreak-conditions .daybreak-weather { padding: 6px; }
   .brief-composer .composer-model-pick :is(.composer-model-name,.composer-model-more) { display: none; }
   .brief-greeting, .brief-composer, .inbox[data-briefing=true] .inbox-columns { width: 93%; }
 }
 @container inbox (max-width: 640px) {
   .daybreak[data-briefing=true] .desk-switch { top: 10px; }
   .daybreak[data-briefing=true] .daybreak-actions { top: 62px; left: 4%; }
-  .daybreak[data-briefing=true] .daybreak-weather:not(.daybreak-warning) { top: 62px; max-width: 48%; right: 4%; }
+  .daybreak[data-briefing=true] .daybreak-conditions { top: 62px; max-width: 48%; right: 4%; }
   .daybreak[data-briefing=true] .brief-greeting { padding-top: 112px; min-height: 236px; }
   .daybreak[data-briefing=true] .brief-greeting p { font-size: 1rem; max-width: 100%; }
   .daybreak[data-briefing=true] .daybreak-art::after { background-size: auto, cover; background-position: 70% center; }

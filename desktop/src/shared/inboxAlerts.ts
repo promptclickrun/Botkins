@@ -112,28 +112,31 @@ function zoneIds(areas: string[], zones: unknown, codes?: unknown) {
   return [...ids];
 }
 
-type Load = (url: string, zone: boolean) => Promise<unknown>;
+type Load = (url: string) => Promise<unknown>;
 type Report = (alerts: InboxAlert[]) => Promise<void>;
 
 export function createWarningReader() {
-  // Cache public data, never matches. Even a quick return to Inbox needs a new fix.
+  // Cache public data, never matches. Only live candidates need a fix on return.
   const shapes = new Map<string, { geometry: Geometry; until: number }>();
+  const failures = new Map<string, { delay: number; until: number }>();
+  const retryable = (id: string) => (failures.get(id)?.until ?? 0) <= Date.now();
   let zoneQueue: string[] = [];
   let feed: { region: string; candidates: ReturnType<typeof warnings> } | undefined;
-  return async (areas: string[], fix: Fix, load: Load | null, report: Report, hints: () => unknown[]) => {
-    if (!areas.length) return report([]);
+  const hasCandidates = () => feed?.candidates.some(c => c.alert.expires > Date.now()) ?? false;
+  async function refresh(areas: string[], load: Load, signal: AbortSignal) {
+    feed = undefined;
+    if (!areas.length) return;
     const region = areas.join(',');
-    if (load) {
-      feed = undefined;
-      const data = await load(`${origin}/alerts/active?area=${region}`, false) as { features?: Feature[] } | null;
-      if (!Array.isArray(data?.features)) return report([]);
-      feed = { region, candidates: warnings(data.features, Date.now()) };
-    }
-    if (feed?.region !== region) return report([]);
+    const data = await load(`${origin}/alerts/active?area=${region}`) as { features?: Feature[] } | null;
+    if (!signal.aborted && Array.isArray(data?.features)) feed = { region, candidates: warnings(data.features, Date.now()) };
+  }
+  async function match(areas: string[], fix: Fix, load: Load | null, report: Report, hints: () => unknown[], signal: AbortSignal) {
+    if (feed?.region !== areas.join(',')) return report([]);
     const { candidates } = feed;
     const matches = new Set<InboxAlert>();
     const waiting = new Map<string, InboxAlert[]>();
     for (const { alert, feature } of candidates) {
+      if (alert.expires <= Date.now()) continue;
       if (feature.geometry != null) {
         // A storm polygon takes precedence over any broader list of counties.
         if (covers(feature.geometry, fix)) matches.add(alert);
@@ -165,8 +168,16 @@ export function createWarningReader() {
         waiting.delete(id);
         let shape = shapes.get(id);
         if (!shape || shape.until <= Date.now()) {
-          const zone = await load(zoneUrl(id), true) as Feature | null;
-          if (zone?.properties?.id !== id || !zone.geometry) return;
+          const zone = await load(zoneUrl(id)) as Feature | null | undefined;
+          if (signal.aborted || zone === undefined) return;
+          if (zone?.properties?.id !== id || !zone.geometry) {
+            // Independent retries leave room for new boundaries even during an outage.
+            const delay = Math.min(15 * 60_000, (failures.get(id)?.delay ?? 60_000) * 2);
+            if (failures.size >= 256) failures.delete(failures.keys().next().value!);
+            failures.set(id, { delay, until: Date.now() + delay });
+            return;
+          }
+          failures.delete(id);
           if (shapes.size >= 256) shapes.delete(shapes.keys().next().value!);
           shape = { geometry: zone.geometry, until: Date.now() + 24 * HOUR };
           shapes.set(id, shape);
@@ -179,9 +190,9 @@ export function createWarningReader() {
     };
     const needed = (id: string) => !confirmed.has(id[2]) && waiting.get(id)!.some(a => !matches.has(a));
     const types = new Set([...waiting.keys()].filter(needed).map(id => id[2]));
-    await check(zoneIds(areas, hints()).filter(id => types.has(id[2])));
+    await check(zoneIds(areas, hints()).filter(id => types.has(id[2]) && retryable(id)));
     // Keep unresolved public IDs in rotation even when the first batch never returns a shape.
-    const eligible = new Set([...waiting.keys()].filter(needed));
+    const eligible = new Set([...waiting.keys()].filter(id => needed(id) && retryable(id)));
     zoneQueue = zoneQueue.filter(id => eligible.delete(id));
     zoneQueue.push(...eligible);
     const pending = zoneQueue.splice(0, 18);
@@ -189,5 +200,6 @@ export function createWarningReader() {
     for (let i = 0; i < pending.length; i += 3) {
       await check(pending.slice(i, i + 3).filter(needed));
     }
-  };
+  }
+  return { refresh, hasCandidates, match };
 }

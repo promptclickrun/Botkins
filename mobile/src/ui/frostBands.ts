@@ -18,8 +18,8 @@ const BLUR_REACH = 0.6;
  * canvas veil looks the same there and costs nothing. Off iOS, or with Reduce Transparency on,
  * there is no live blur at all.
  */
-export function frostBlurCount(opts: { ios: boolean; reduceTransparency: boolean; backdrop: BackdropId }): 0 | 1 {
-  return opts.ios && !opts.reduceTransparency && opts.backdrop !== "clean" ? 1 : 0;
+export function frostBlurCount(opts: { ios: boolean; reduceTransparency: boolean; backdrop: BackdropId; veilOnly?: boolean }): 0 | 1 {
+  return opts.ios && !opts.veilOnly && !opts.reduceTransparency && opts.backdrop !== "clean" ? 1 : 0;
 }
 
 /**

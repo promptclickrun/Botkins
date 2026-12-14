@@ -11,7 +11,7 @@ import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "ex
 import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Keyboard, Platform, Pressable, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCanvas";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -98,7 +98,7 @@ import { MessageLink, openLink } from "@/ui/LinkHold";
 import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
 import { usePane } from "../pane/usePane";
 import { ScreenCard } from "../pane/ScreenCard";
-import { RequestPanel } from "./RequestPanel";
+import { RequestOverlay } from "./RequestOverlay";
 import { readAloudText } from "./readAloudText";
 import { helloLine, starterPrompts } from "./starterPrompts";
 import { useFilesMenu } from "@/features/files/menu"; // Files mount
@@ -806,7 +806,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const visibleChatHeight = Math.max(240, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 120);
-  const [requestHeight, setRequestHeight] = useState(0);
   const [foldedRequest, setFoldedRequest] = useState<string>();
   const ledgerMaxHeight = Math.max(88, Math.min(280, Math.round(visibleChatHeight * 0.42)));
   const chat = useChat(chatId);
@@ -1415,7 +1414,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {!paneId && !sheet && header}
       {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
-      <View style={{ flex: 1 }} onLayout={event => setRequestHeight(Math.floor(event.nativeEvent.layout.height))}>
+      <View style={{ flex: 1 }}>
         {!view && !pending.length ? (
           <View style={{ flex: 1, justifyContent: "center" }}>
             <Loading />
@@ -1436,7 +1435,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         )}
         {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It adapts tightly to the pill when the row tucks away. */}
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
-        {sheet && <Frost edge="top" whole={Math.max(0, topBar - 20)} end={topBar} />}
+        {sheet && <Frost edge="top" veilOnly whole={Math.max(0, topBar - 20)} end={topBar} />}
         {(paneId || sheet) && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
           {!bar && viewsOpen && (
@@ -1536,12 +1535,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           </View>
         </View>
         {request && (
-          <View accessibilityViewIsModal onAccessibilityEscape={foldRequest} style={[StyleSheet.absoluteFill, { display: folded ? "none" : "flex", justifyContent: "flex-end", alignItems: "center", padding: space.sm }]}>
-            <Pressable accessibilityLabel="Minimize request" accessibilityRole="button" onPress={foldRequest} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
-            <View style={{ width: "100%", maxWidth: 560, flexShrink: 1 }}>
-              <RequestPanel key={request.id} request={request} bot={bots.get(request.botId) ?? bot} maxHeight={Math.max(120, (requestHeight || visibleChatHeight) - insets.top - 2 * space.sm)} count={requests.length} onFold={foldRequest} onReveal={() => setFoldedRequest(undefined)} />
-            </View>
-          </View>
+          <RequestOverlay key={request.id} request={request} bot={bots.get(request.botId) ?? bot} count={requests.length}
+            folded={!!folded} onFold={foldRequest} onReveal={() => setFoldedRequest(undefined)}
+            fallbackHeight={visibleChatHeight} topInset={insets.top} />
         )}
       </View>
       <Animated.View style={spacer} />

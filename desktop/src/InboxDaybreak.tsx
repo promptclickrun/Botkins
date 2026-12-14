@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudRain, CloudSnow, CloudLightning, Cloud, CloudSun, CloudFog, Moon, Sun, MapPin, TriangleAlert, X } from 'lucide-react';
+import { CloudRain, CloudSnow, CloudLightning, Cloud, CloudSun, CloudFog, Moon, Sun, MapPin, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import { memberTeam } from './teamAccess';
 import type { State } from './types';
 import { observeVisibleAnimation } from './visibleAnimation';
@@ -60,7 +60,7 @@ export function InboxDaybreak({ state, children, navigation, summary, composer }
     const id = window.setInterval(tick, 30000);
     return () => window.clearInterval(id);
   }, [showing]);
-  const { status, weather, alerts, enable, disable } = useInboxWeather();
+  const { status, weather, alerts, enable, disable, refresh, refreshing = false, refreshLimited = false } = useInboxWeather();
   const week = useMemo(() => open === 'forecast' ? weekView(weather, now) : null, [open, now, weather]);
   const credit = weatherCredit(weather);
   const name = memberTeam(state)?.me.name || state.profile?.profile?.name;
@@ -81,9 +81,15 @@ export function InboxDaybreak({ state, children, navigation, summary, composer }
       <h1>{view.title}</h1>
       {summary && <p>{summary}</p>}
     </div>
-    <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => show('forecast')} aria-label={view.description} title={view.description}>
-      <Icon size={18} aria-hidden="true" />{navigation && weather && status === 'ready' ? view.description.split('  ·  ')[0] : view.description}
-    </button>
+    <div className="daybreak-conditions">
+      <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => show('forecast')} aria-label={view.description} title={view.description}>
+        <Icon size={18} aria-hidden="true" />{navigation && weather && status === 'ready' ? view.description.split('  ·  ')[0] : view.description}
+      </button>
+      {weather && <button type="button" className="daybreak-refresh" disabled={refreshing || refreshLimited} aria-busy={refreshing}
+        onClick={refresh} aria-label="Refresh weather" title={refreshLimited ? 'Weather service busy. Try again later.' : refreshing ? 'Refreshing weather…' : 'Refresh weather'}>
+        <RefreshCw size={16} aria-hidden="true" />
+      </button>}
+    </div>
     {view.warning && <button type="button" className="daybreak-weather daybreak-warning" aria-haspopup="dialog" onClick={() => show('alerts')}>
       <TriangleAlert size={18} aria-hidden="true" />{view.warning}
     </button>}
