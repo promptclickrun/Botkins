@@ -55,7 +55,9 @@ The server uses the Inbox thread ID for `contextId` and the first request ID for
 
 For outbound calls, `a2a-outbound.db` records the peer and task bindings, lease recovery keys and processed updates. Botkins sends the Inbox request message ID as `messageId`. Remote progress stays in the Inbox. Artifacts and intermediate replies resume the originating turn. Botkins marks intermediate message replies with `metadata["botkins.type"] = "reply"`. An `input-required` response closes that Inbox round with the question. Send the answer from the same chat with `inbox_send` and the returned `threadId` to continue the remote task. Local cancellation drops pending wakes and requests remote cancellation if the task ID is known and access remains valid.
 
-After a disconnect, Botkins reads the saved task by ID. Recovery can only restore updates the peer retains in its task snapshot. If the connection fails before any task ID arrives, the outcome is uncertain. Botkins fails that round rather than sending it twice. Set `idempotentSend: true` in a peer entry only if its operator guarantees deduplication by `messageId`. This allows an identical retry. A2A 0.3.0 alone does not guarantee exactly-once execution.
+After a disconnect, Botkins reads the saved task by ID. Recovery can only restore updates the peer retains in its task snapshot. Botkins delivers each `artifactId` once per peer and remote task, even when a follow-up snapshot repeats earlier files. Use a new ID for a new artifact.
+
+If the connection fails before any task ID arrives, the outcome is uncertain. Botkins fails that round rather than sending it twice. Set `idempotentSend: true` in a peer entry only if its operator guarantees deduplication by `messageId`. This allows an identical retry. A2A 0.3.0 alone does not guarantee exactly-once execution.
 
 ## Reproduce the interoperability check
 

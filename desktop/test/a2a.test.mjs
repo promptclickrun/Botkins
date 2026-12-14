@@ -190,11 +190,15 @@ test("concurrent remote streams persist each task before restart, recover by ID 
   assert.deepEqual(host.events(b.threadId).filter(e => e.type === "progress").map(e => e.message.text), ["@Pip one", "@Pip two"]);
 });
 
-test("remote input is answered on its original task after a restart", async t => {
+test("remote input resumes its task after restart without redelivering earlier artifacts", async t => {
   const messages = [];
+  const file = name => ({ artifactId: name, parts: [{ kind: "file", file: { name, mimeType: "text/plain", bytes: "YQ==" } }] });
   const endpoint = await peer(t, ({ params }) => {
     messages.push(params.message);
-    return { kind: "task", id: "question", contextId: "context", status: { state: messages.length === 1 ? "input-required" : "completed",
+    const other = messages.length === 3;
+    return { kind: "task", id: other ? "another" : "question", contextId: other ? "another-context" : "context",
+      artifacts: messages.length === 2 ? [file("report.txt"), file("answer.txt")] : [file("report.txt")],
+      status: { state: messages.length === 1 ? "input-required" : "completed",
       message: { ...send("answer").message, role: "agent" } } };
   }, false);
   const host = await setup(t, undefined, endpoint);
@@ -206,6 +210,11 @@ test("remote input is answered on its original task after a restart", async t =>
   assert.equal(messages.length, 2);
   assert.equal(messages[1].contextId, "context");
   assert.equal(messages[1].taskId, "question");
+  const files = job => host.events(job.threadId).flatMap(e => e.message?.attachments.map(a => [e.requestId, a.name]) ?? []);
+  assert.deepEqual(files(first), [[first.requestId, "report.txt"], [second.requestId, "answer.txt"]]);
+  const other = bot(host, "separate task");
+  await until(() => other.state() === "completed");
+  assert.deepEqual(files(other), [[other.requestId, "report.txt"]]);
 });
 
 test("revocation closes a subscribed stream without waiting for a result", async t => {

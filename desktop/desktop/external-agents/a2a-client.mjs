@@ -78,9 +78,9 @@ function connect(db, api, config, signal) {
       bot();
       return api.mutate(botId, { type, version: 1, requestId, idempotencyKey: key, ...(type !== "claim" && { leaseId }), ...fields });
     }
-    function deliver(type, identity, parts = []) {
+    function deliver(type, identity, parts = [], scope = requestId) {
       if (!Array.isArray(parts)) invalid();
-      const key = digest([requestId, type, identity]);
+      const key = digest([scope, type, identity]);
       const previous = db.prepare("SELECT * FROM delivered WHERE key = ?").get(key);
       if (previous?.done) return;
       const text = [], attachments = [];
@@ -125,7 +125,8 @@ function connect(db, api, config, signal) {
         if (JSON.stringify([...chunks]).length > 36 * 1024 * 1024) invalid();
       } else {
         chunks.delete(id);
-        deliver("reply", ["artifact", id], parts);
+        // A follow-up has a new Inbox request, but snapshots repeat the task's earlier artifacts.
+        deliver("reply", ["artifact", id], parts, [peer, job.task]);
       }
     }
     try {
