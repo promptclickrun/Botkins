@@ -200,7 +200,7 @@ When the live thinking preview exactly matches the latest 4,000 characters of th
 
 A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 250 ms. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
 
-A host with `text-streaming-off-v1` accepts `text: false`. It sends boolean live indicators and clears any held text cursor once. Text growth alone leaves the long poll open. The finished reply arrives whole in the chat page.
+A host with `text-streaming-off-v1` accepts `text: false`. It sends boolean live indicators and clears any held text cursor once. Text growth alone leaves the long poll open. The finished reply arrives whole in the chat page. When the phone requests detailed thinking without partial replies, growth of an existing thought uses the same two-second interval as in a streaming chat. A new or finished thought, a request or any other structural update can carry the latest text immediately.
 
 A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first reply text can go immediately. Later appends normally travel every 250 ms directly or 650 ms through the relay, even when other parts change. Each update includes all available reply text except a trailing high surrogate. The phone advances its cursor only by the suffix it received. Thinking chunks use sentence or line boundaries and a two-second interval. Unfinished thinking can go after six seconds or 1200 UTF-16 units. Older hosts may wait for word boundaries or use different intervals. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
 

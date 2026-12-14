@@ -68,7 +68,7 @@ import { archiveChatFromMenu, inChatManageActions, restoreChatFromMenu, type InC
 import { regenerateTitle, regenerateTitleAction, useCanRegenerateTitle } from "./titleActions";
 import { ChatFindBar } from "./ChatFindBar";
 import { clampMatch, closeChatFind, followMatch, findMatches, openChatFind, useChatFind } from "./find";
-import { Composer, type ModelPill, type SendOptions } from "./Composer";
+import { ComposerWithDraft, type ModelPill, type SendOptions, useComposerDraft } from "./Composer";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
 import { drafts, keepDraft, useChatSplit } from "./split";
@@ -833,21 +833,19 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     };
   }, [paneId, chatId]);
   // A draft goes with the chat between the pane and its own page (folding or unfolding the phone).
-  const [text, setText] = useState(draft ?? drafts.get(chatId)?.text ?? "");
+  const { store: draftStore, hasText } = useComposerDraft(chatId);
+  const setText = draftStore.setState;
   const headerAvatarState = useChatAvatarState(chatId, {
     failed: !!runPart && (runPart.status === "Needs you" || runPart.status === "Interrupted" || runPart.status === "Stopped"),
     idleSince: view?.messages?.length ? chat?.time : undefined,
-    composerTyping: text.trim().length > 0,
+    composerTyping: hasText,
   });
-  useEffect(() => {
-    keepDraft(chatId, { text });
-  }, [chatId, text]);
   const [pinnedId, setPinnedId] = useState(board);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draft) return;
     setText(draft);
     router.setParams({ draft: undefined });
-  }, [draft]);
+  }, [draft, setText]);
   useEffect(() => {
     if (board) setPinnedId(board);
   }, [board]);
@@ -889,10 +887,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   }, [chatId]);
   // Leaving a chat nobody wrote in archives it (archivesWhenLeft in habits.ts), so chats that were
   // only opened don't pile up. Read when the screen goes away, from the store as it is then.
-  const onLeave = useRef({ draft: text, wrote: false });
-  useEffect(() => {
-    onLeave.current.draft = text;
-  });
+  const onLeave = useRef({ wrote: false });
   useEffect(() => {
     if (!chatId) return;
     const held = onLeave.current;
@@ -904,11 +899,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         messages: now.chats[chatId]?.messages.length ?? 0,
         working: !!underWay(now.running[chatId]) || (!!live && chatId in live.streams),
         waiting: live?.queued[chatId]?.length ?? 0,
-        draft: held.draft,
+        draft: draftStore.getState(),
       };
       if (archivesWhenLeft(now.parts.chats?.find((item) => item.id === chatId), left)) api.setChatFlags(chatId, { archived: true }).catch(() => {});
     };
-  }, [chatId]);
+  }, [chatId, draftStore]);
   const unread = !!chat?.unread && !isRoutineChat(chat) && (!sheet || sheet.live);
   useEffect(() => {
     if (chatId && unread && !keptUnread.has(chatId)) api.setChatFlags(chatId, { unread: false }).catch(() => {});
@@ -1060,18 +1055,17 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   };
   // A draft put back after a send that seemed to fail, while it is still as it was put back.
   const [unsure, setUnsure] = useState<{ text: string; message: string; before: { length: number; waiting: number; clientMessageId?: string } } | null>(null);
+  const stillRestored = useStore(draftStore, text => !!unsure && text === unsure.text);
   const landed = !!unsure && arrived(unsure.message, unsure.before, view, queued);
   useEffect(() => {
     if (!unsure) return;
-    if (text !== unsure.text) setUnsure(null);
+    if (!stillRestored) setUnsure(null);
     else if (landed) {
       setUnsure(null);
       setText("");
     }
-  }, [unsure, text, landed]);
-  // What every row of the list is handed stays the same function from one render to the next. This
-  // screen renders on every keystroke and on every change from the computer, and a row whose props
-  // changed is drawn again: with a new function each time, every message in view was.
+  }, [unsure, stillRestored, landed, setText]);
+  // Stable row callbacks let the feed reuse messages when the computer sends new work.
   const latest = useRef({ send });
   useEffect(() => {
     latest.current = { send };
@@ -1079,7 +1073,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // A reply's own buttons send plain text; a pinned card waits for the person's message.
   const sendText = useCallback((value: string) => void latest.current.send(value, undefined, false), []);
   // A custom view hands over text: it goes after what is already written, for the person to read and send.
-  const draftText = useCallback((value: string) => setText((current) => (current.trim() ? current.replace(/\s+$/, "") + "\n" + value : value)), []);
+  const draftText = useCallback((value: string) => setText((current) => (current.trim() ? current.replace(/\s+$/, "") + "\n" + value : value)), [setText]);
   // The side pane a bot opened beside this chat: its sheet opens when a bot asks, and text a view in it hands over lands in the message box.
   const pane = usePane(chatId, draftText);
   const openAgentsRef = useRef<(() => void) | null>(null);
@@ -1450,7 +1444,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                   <VoiceDock chatId={chatId} hero={!!bar} />
                   {!docked && <CompactionPill chatId={chatId} />}
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
-                  {!docked && <Composer
+                  {!docked && <ComposerWithDraft
+                    key={chatId}
                     chatId={chatId}
                     botId={chat.botId}
                     group={group || projectChat}
@@ -1460,9 +1455,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     onUnpin={unpin}
                     quote={quote}
                     onUnquote={() => setQuote("")}
-                    value={text}
-                    onChange={setText}
-                    onSend={(options, mentions) => send(text, options, true, mentions)}
+                    draft={draftStore}
+                    onSend={(text, options, mentions) => send(text, options, true, mentions)}
                     onStop={() => void attempt(api.stop(chatId))}
                     working={working}
                     placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}

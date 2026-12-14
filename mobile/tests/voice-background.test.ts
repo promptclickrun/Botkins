@@ -112,6 +112,7 @@ test("createVoicePiPBridge starts, updates, throttles audio levels, and stops cl
     colors: ["#c75e35", "#788449", "#ffe5b7", "#502e1e"],
   });
 
+  native.emit({ type: "started" });
   // Status change flushes immediately even inside the throttle window.
   clock += 10;
   bridge.update({ status: "listening", muted: false, level: 0.25 });
@@ -356,3 +357,34 @@ test("iOS Voice PiP renders Retina vector buffers and responds to PiP render-siz
   assert.ok(swiftSrc.includes("@Field var eyeStyle: String"), "PiPStartOptions must accept eyeStyle");
 });
 
+
+test("only visible PiP needs ongoing meter updates, including after restoring and re-entering", () => {
+  const native = new FakeVoicePiP();
+  let clock = 0;
+  const bridge = createVoicePiPBridge({
+    native, name: "Alfie", dark: false, colors: DEFAULT_PIP_COLORS,
+    now: () => clock, onToggleMute() {}, onClose() {},
+  });
+  const level = (level: number) => {
+    clock += 100;
+    bridge.update({ status: "listening", level, muted: false });
+  };
+  bridge.start({ status: "listening", muted: false });
+  level(0.25);
+  level(0.6);
+  assert.equal(native.updates.length, 0);
+  native.emit({ type: "started" });
+  level(0.7);
+  assert.equal(native.updates.at(-1)?.level, 0.7);
+  native.emit({ type: "restored" });
+  const sent = native.updates.length;
+  level(0.1);
+  level(0.3);
+  assert.equal(native.updates.length, sent);
+  bridge.update({ status: "listening", muted: true, level: 0 });
+  assert.equal(native.updates.at(-1)?.muted, true);
+  native.emit({ type: "started" });
+  level(0.5);
+  assert.equal(native.updates.at(-1)?.level, 0.5);
+  bridge.stop();
+});

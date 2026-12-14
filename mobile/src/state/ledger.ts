@@ -131,12 +131,17 @@ export function measure<T>(metric: "decryptMs" | "parseMs", work: () => T): T {
 }
 
 export function resetLedger(): void {
-  activeMap.clear();
+  if (!isLedgerEnabled()) activeMap.clear();
   recentStopped.length = 0;
   for (const kind of ALL_KINDS) counters[kind] = 0;
   for (const metric of LEDGER_METRICS) metrics[metric] = 0;
   since = Date.now();
-  nextId = 1;
+  // A fresh interval does not stop a running animation, timer or connection.
+  for (const entry of activeMap.values()) {
+    entry.startedAt = since;
+    entry.ticks = 0;
+    delete entry.lastFailure;
+  }
 }
 
 function sanitizeLabel(value: string): string {
@@ -172,8 +177,9 @@ export function trackResource(kind: ResourceKind, owner: string, reason: string,
     release() {
       if (released) return;
       released = true;
+      // A handle from before counting was switched off no longer belongs to this collection.
+      if (!activeMap.delete(id)) return;
       entry.stoppedAt = Date.now();
-      activeMap.delete(id);
       recentStopped.push({ ...entry });
       if (recentStopped.length > MAX_RECENT) recentStopped.shift();
     },

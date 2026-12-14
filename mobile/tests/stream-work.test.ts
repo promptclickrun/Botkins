@@ -5,7 +5,8 @@ import { Marked } from "marked";
 import { useApp } from "../src/state/store";
 import { mount, phoneModule } from "./render-phone";
 import { setup } from "./smooth-link";
-import { WorkingChat } from "./working-chat";
+import { ledgerSnapshot, resetLedger, setLedgerEnabled } from "../src/state/ledger";
+import { BotAvatar, WorkingChat } from "./working-chat";
 
 const native = { Text: "Text", View: "View", StyleSheet: {}, Platform: { OS: "ios" } };
 const prefs = phoneModule("../src/state/chatPrefs", { "react-native": native, "@/state/keep": { readKept: async () => null } });
@@ -158,4 +159,20 @@ test("a phone with an older computer streams supported direct appends or asks fo
   assert.equal(prefs.textMode(true, "direct", []), "whole");
   assert.equal(prefs.textMode(true, "direct"), "whole");
   assert.equal(prefs.textMode(false, "direct", appends), "whole");
+});
+
+test("working dots stop with the avatar when a selected face becomes a still row", async t => {
+  setLedgerEnabled(true);
+  t.after(() => { resetLedger(); setLedgerEnabled(undefined); });
+  const face = (animated?: boolean, still?: boolean) => el(BotAvatar, { size: 56, state: "working", animated, still });
+  const screen = await mount(face(true));
+  t.after(screen.unmount);
+  const loops = () => ledgerSnapshot().active.map(entry => entry.owner);
+  assert.ok(loops().includes("BotAvatar:dots"));
+  for (const row of [face(false), face(), face(true, true)]) {
+    await act(async () => screen.root.update(row));
+    assert.deepEqual(loops(), []);
+  }
+  await act(async () => screen.root.update(face(true)));
+  assert.equal(loops().filter(owner => owner === "BotAvatar:dots").length, 1);
 });

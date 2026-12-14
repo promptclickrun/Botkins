@@ -290,10 +290,7 @@ export type BotAvatarProps = {
    * screen can't be seen, or whose app isn't active, holds still by itself.
    */
   animated?: boolean;
-  /**
-   * Holds everything still, the typing dots of a working state too. The Threads list passes it: a
-   * list holds still, and `animated={false}` alone leaves the dots moving (as other callers rely on).
-   */
+  /** Hold the whole portrait still even if the screen or caller asks it to move. */
   still?: boolean;
   /** Kept so older callers compile; corner badges have been removed. */
   badge?: boolean;
@@ -424,18 +421,15 @@ function AnimatedAvatar({
   state,
   inner,
   dots,
-  moves,
-  dotsMove,
   style,
-}: AvatarRenderProps & { moves: boolean; dotsMove: boolean }) {
+}: AvatarRenderProps) {
   const { head, ink } = look;
   const unit = inner / 256;
   // Under another page, or in a tab that isn't selected, the head holds the pose it has: nothing
   // jumps while the next screen slides over it, and it starts its clip again when it is seen.
-  const visible = useOnShow(moves);
-  const seen = useAppActive(visible && moves);
-  const dotsVisible = useOnShow(dotsMove);
-  const dotsSeen = useAppActive(dotsVisible && dotsMove);
+  const visible = useOnShow(true);
+  const seen = useAppActive(visible);
+  const dotsMove = !!dots;
 
   const phase = useAnimatedValue(0);
   const lids = useAnimatedValue(1);
@@ -457,8 +451,7 @@ function AnimatedAvatar({
   }, [state, meta.durationMs, accent, seed]);
 
   useLayoutEffect(() => {
-    if (!moves) phase.setValue(0);
-    if (!moves || !seen) return;
+    if (!seen) return;
     phase.setValue(0);
     const pass = Animated.timing(phase, {
       ...nativeTiming,
@@ -486,12 +479,12 @@ function AnimatedAvatar({
       animation.stop();
       entry.release();
     };
-  }, [meta.durationMs, motion, moves, seen, phase, head.name, state]);
+  }, [meta.durationMs, motion, seen, phase, head.name, state]);
 
   const blinks = eyes !== "smile" && eyes !== "sleepy";
   useLayoutEffect(() => {
     lids.setValue(1);
-    if (!moves || !seen || !blinks) return;
+    if (!seen || !blinks) return;
     const entry = trackResource("animation", "BotAvatar:blink", state);
     const blink = Animated.sequence([
       Animated.timing(lids, { ...nativeTiming, toValue: 0.09, duration: blinkMs * 0.02, easing: ease }),
@@ -507,12 +500,11 @@ function AnimatedAvatar({
       blink.stop();
       entry.release();
     };
-  }, [moves, seen, blinks, blinkMs, firstBlinkMs, lids, state]);
+  }, [seen, blinks, blinkMs, firstBlinkMs, lids, state]);
 
   const inputRange = useMemo(() => sampled.map((_, i) => i), [sampled]);
 
   const headTransform = useMemo(() => {
-    if (!moves) return undefined;
     return {
       transform: [
         { translateX: phase.interpolate({ inputRange, outputRange: sampled.map((f) => f.pose.tx * unit) }) },
@@ -522,10 +514,9 @@ function AnimatedAvatar({
         { scaleY: phase.interpolate({ inputRange, outputRange: sampled.map((f) => f.pose.scaleY) }) },
       ],
     };
-  }, [moves, phase, inputRange, sampled, unit]);
+  }, [phase, inputRange, sampled, unit]);
 
   const eyeGazeStyle = useMemo(() => {
-    if (!moves) return undefined;
     return {
       transform: [
         { translateX: phase.interpolate({ inputRange, outputRange: sampled.map((f) => f.pose.eyeX * unit) }) },
@@ -534,11 +525,11 @@ function AnimatedAvatar({
         { scaleY: phase.interpolate({ inputRange, outputRange: sampled.map((f) => f.pose.eyeScaleY) }) },
       ],
     };
-  }, [moves, phase, inputRange, sampled, unit]);
+  }, [phase, inputRange, sampled, unit]);
 
   useLayoutEffect(() => {
     if (!dotsMove) dotClock.setValue(0);
-    if (!dotsMove || !dotsSeen) return;
+    if (!dotsMove || !seen) return;
     dotClock.setValue(0);
     const entry = trackResource("animation", "BotAvatar:dots", state);
     const loop = Animated.loop(
@@ -549,11 +540,11 @@ function AnimatedAvatar({
       loop.stop();
       entry.release();
     };
-  }, [dotsMove, dotsSeen, dotClock, state]);
+  }, [dotsMove, seen, dotClock, state]);
 
   const blushOpacity = useMemo(
-    () => (moves ? phase.interpolate({ inputRange, outputRange: sampled.map((f) => f.pose.blush) }) : 0),
-    [moves, phase, inputRange, sampled],
+    () => phase.interpolate({ inputRange, outputRange: sampled.map((f) => f.pose.blush) }),
+    [phase, inputRange, sampled],
   );
 
   const dotStyles = useMemo(() => {
@@ -574,7 +565,6 @@ function AnimatedAvatar({
   }, [dotsMove, dotClock]);
 
   const fxStyle = useMemo(() => {
-    if (!moves) return undefined;
     const fxOpacity = phase.interpolate({
       inputRange,
       outputRange: sampled.map((f, i) => {
@@ -601,7 +591,7 @@ function AnimatedAvatar({
       opacity: fxOpacity,
       transform: [{ translateY: fxTranslateY }, { scale: fxScale }, { rotate: fxRotate }],
     };
-  }, [moves, phase, inputRange, sampled, meta.mode, state, unit]);
+  }, [phase, inputRange, sampled, meta.mode, state, unit]);
 
   const blink = { transform: [{ scaleY: lids }] };
 
@@ -610,12 +600,12 @@ function AnimatedAvatar({
   if (clip.mouth) drawn.push(<Path key="mouth" transform={`translate(${(left + right) / 2} ${y + 17})`} d={MOUTHS[clip.mouth]} fill={clip.mouth === "laugh" ? ink : "none"} stroke={ink} strokeWidth={3} strokeLinecap="round" />);
   const eyeLine = ((head.ty + head.scale * y) / 256) * 100;
 
-  const backFx = useMemo(() => (moves ? fxBackSvg(state, meta.fxPrimary, meta.fxSecondary) : null), [moves, state, meta.fxPrimary, meta.fxSecondary]);
-  const frontFx = useMemo(() => (moves ? fxFrontSvg(state, meta.fxPrimary, meta.fxSecondary, meta.fxSpark) : null), [moves, state, meta.fxPrimary, meta.fxSecondary, meta.fxSpark]);
+  const backFx = useMemo(() => fxBackSvg(state, meta.fxPrimary, meta.fxSecondary), [state, meta.fxPrimary, meta.fxSecondary]);
+  const frontFx = useMemo(() => fxFrontSvg(state, meta.fxPrimary, meta.fxSecondary, meta.fxSpark), [state, meta.fxPrimary, meta.fxSecondary, meta.fxSpark]);
 
   const figure = (
     <View style={{ width: inner, height: inner }}>
-      {moves && backFx && (
+      {backFx && (
         <Animated.View style={[fill, fxStyle]} pointerEvents="none">
           <Svg width={inner} height={inner} viewBox={BOX} style={fill}>
             {backFx}
@@ -624,16 +614,14 @@ function AnimatedAvatar({
       )}
       <Animated.View style={[fill, { transformOrigin: "50% 67.19%" }, headTransform]}>
         <Head look={look} size={inner} />
-        {moves && (
-          <Animated.View style={[fill, { opacity: blushOpacity }]} pointerEvents="none">
-            <Svg width={inner} height={inner} viewBox={BOX} style={fill}>
-              <G transform={place}>
-                <Ellipse cx={left - 13} cy={y + 18} rx={12} ry={7.5} fill="#F2728C" />
-                <Ellipse cx={right + 13} cy={y + 18} rx={12} ry={7.5} fill="#F2728C" />
-              </G>
-            </Svg>
-          </Animated.View>
-        )}
+        <Animated.View style={[fill, { opacity: blushOpacity }]} pointerEvents="none">
+          <Svg width={inner} height={inner} viewBox={BOX} style={fill}>
+            <G transform={place}>
+              <Ellipse cx={left - 13} cy={y + 18} rx={12} ry={7.5} fill="#F2728C" />
+              <Ellipse cx={right + 13} cy={y + 18} rx={12} ry={7.5} fill="#F2728C" />
+            </G>
+          </Svg>
+        </Animated.View>
         {drawn.length > 0 && (
           <Animated.View style={[fill, eyeGazeStyle]} pointerEvents="none">
             <Svg width={inner} height={inner} viewBox={BOX} style={fill}>
@@ -651,7 +639,7 @@ function AnimatedAvatar({
           </Animated.View>
         )}
       </Animated.View>
-      {moves && frontFx && (
+      {frontFx && (
         <Animated.View style={[fill, fxStyle]} pointerEvents="none">
           <Svg width={inner} height={inner} viewBox={BOX} style={fill}>
             {frontFx}
@@ -706,10 +694,7 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
   const moves = !still && avatarCanMove(animations, reducedMotion, asked ?? screenMoves);
   const working = isWorkingState(state);
   const dots = working ? typingDotSize(size) : null;
-  const dotsMove = !!dots && animations && !reducedMotion && !still;
 
-  if (!moves && !dotsMove) {
-    return <StillAvatar look={look} clip={clip} eyes={eyes} state={state} inner={size} dots={dots} style={style} />;
-  }
-  return <AnimatedAvatar look={look} clip={clip} eyes={eyes} state={state} inner={size} dots={dots} moves={moves} dotsMove={dotsMove} style={style} />;
+  const Portrait = moves ? AnimatedAvatar : StillAvatar;
+  return <Portrait look={look} clip={clip} eyes={eyes} state={state} inner={size} dots={dots} style={style} />;
 });

@@ -423,9 +423,11 @@ test("a working chat's face holds still in the list: no animation loop is starte
   const dots = still.root.root.findAll((one) => one.type === ("View" as never) && one.props.style?.borderRadius > 0 && one.props.style?.opacity === 0.72);
   assert.equal(dots.length, 3, "the three dots still show that it is working");
 
-  // Elsewhere nothing changed: `animated={false}` alone still lets a working state's dots move.
+  // A row can also request a static avatar without the Threads override.
   const elsewhere = await mount(el(BotAvatar, { bot: { id: "b1" }, size: 44, state: "thinking", animated: false }));
   t.after(elsewhere.unmount);
   await settled();
-  assert.ok(loops >= 1, "other callers keep their moving dots");
+  assert.equal(loops, 0, "a still portrait also holds its typing dots still");
+  assert.equal(timings, 0);
+  assert.equal(elsewhere.root.root.findAllByType("AnimatedView" as never).length, 0);
 });
