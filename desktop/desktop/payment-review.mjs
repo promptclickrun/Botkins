@@ -42,7 +42,7 @@ export function buildPaymentApprovalA2uiMessages({
   for (const [i, total] of (order?.totals ?? []).entries()) {
     if (total.type !== "total") text(`cost_${i}`, `${total.displayText} · ${money(total.amount)}`);
   }
-  if (order) text("delivery", `Delivery · ${order.delivery}`);
+  if (order?.delivery) text("delivery", `Delivery · ${order.delivery}`);
   add({ id: "amount_metric", component: "Metric", label: `Total · ${currency.toUpperCase()}${test ? " · Test mode" : ""}`, value: money(amount) });
   text("funding", funding, "caption");
   if (orderId) text("receipt", `Order ${orderId}`);
@@ -57,7 +57,7 @@ export function buildPaymentApprovalA2uiMessages({
   if (canCancel) button("payment_cancel", "Cancel", "default", {
     prompt: "Cancel this payment request?", confirmLabel: "Cancel request", cancelLabel: "Keep request", tone: "negative",
   });
-  if (order && !["ordered", "canceled", "expired", "denied"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
+  if (order?.checkoutId && !["ordered", "canceled", "expired", "denied"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
   return [
     ...(!isUpdate ? [{ version: A2UI_VERSION, createSurface: { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID } }] : []),
     { version: A2UI_VERSION, updateComponents: { surfaceId, components } },

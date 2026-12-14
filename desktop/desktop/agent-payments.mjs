@@ -9,7 +9,7 @@ import {
   LPT_VALIDITY_MS, VALID_TOTAL_TYPES, checkSpendRequestTerms, formatMinorUnits, normalizeCardBrand,
   redactPaymentSecrets, shouldContinuePolling, validateLinkExternalUrl, validateSpendRequestInput,
 } from "./link-wallet.mjs";
-import { checkOrderTerms, checkoutJournal, checkoutOrder, compareOrder, confirmedOrderId, linkOrderTerms } from "./link-checkout.mjs";
+import { checkOrderTerms, checkoutJournal, checkoutOrder, compareOrder, confirmedOrderId, linkOrderTerms, manualFillTarget } from "./link-checkout.mjs";
 import { buildPaymentApprovalA2uiMessages } from "./payment-review.mjs";
 
 export { buildPaymentApprovalA2uiMessages };
@@ -87,7 +87,8 @@ function verifyTerms(req, state, now) {
     throw new Error(`Refused payment: retrieved ${term} does not match the approved request.`);
   }
   if (!LINK_STATUSES.includes(req.status)) throw new Error("Cannot fill checkout: spend request is not approved.");
-  checkOrderTerms(state.order, req);
+  if (!state.manual) checkOrderTerms(state.order, req);
+  else if (req.merchant_name != null && req.merchant_name !== state.order.merchantName) throw new Error("Merchant does not match the approved request.");
   if (req.expires_at != null) {
     const expiry = typeof req.expires_at === "number" ? req.expires_at * 1000 : Date.parse(req.expires_at);
     if (!Number.isFinite(expiry) || expiry <= now) throw new Error("Link approval has expired.");
@@ -211,6 +212,7 @@ export class AgentPayments {
   }
 
   async #inspect(state, phase) {
+    if (state.manual && state.credentialType === "card") return manualFillTarget(state);
     const bridge = this.#browserBridge();
     if (!bridge?.paymentInspect) throw new Error("Update the browser to verify itemized checkout before payment.");
     const result = await bridge.paymentInspect(state.browserDeviceId, {
@@ -219,6 +221,7 @@ export class AgentPayments {
     }, { signal: state.controller.signal });
     if (phase === "receipt") return result?.receipt;
     this.#check(state);
+    if (state.manual) return manualFillTarget(state, result);
     return checkoutOrder(result, state.tabOrigin, state.credentialType);
   }
 
@@ -336,26 +339,33 @@ export class AgentPayments {
     const wallet = this.getWallet();
     if (!wallet?.isConnected()) throw new Error("Connect Link in Settings › Credentials first.");
     const input = validateSpendRequestInput(args);
-    if (!["purchase", "fill"].includes(args.intent) || !input.tabId) throw new Error("Checkout requires an explicit purchase or fill intent and a concrete checkout browser tab.");
+    // Older clients requested Link approval first, then manually filled a tab.
+    // Never infer purchase permission or auto-resume from that request shape.
+    const manual = args.intent === undefined;
+    if ((!manual && !["purchase", "fill"].includes(args.intent)) || (!input.tabId && !(manual && input.credentialType === "card"))) {
+      throw new Error("Checkout requires an explicit purchase or fill intent and a concrete checkout browser tab.");
+    }
     const controller = new AbortController();
     this.#creating.set(controller, ctx.chat.id);
     const state = {
-      ...ctx, wallet, controller, chatId: ctx.chat.id, botId: ctx.bot.id, intent: args.intent,
+      ...ctx, wallet, controller, chatId: ctx.chat.id, botId: ctx.bot.id, manual, intent: manual ? "fill" : args.intent,
+      merchantName: input.merchantName, browserSelector: input.browser,
       credentialType: input.credentialType, test: input.test === true, amount: input.amount, currency: input.currency,
       status: "created", handle: `pay_${randomUUID()}`, surfaceId: `payment_approval_${randomUUID()}`,
       approvalDeadline: this.now() + APPROVAL_WINDOW_MS, expiresAt: this.now() + HANDLE_TTL_MS,
     };
     try {
-      Object.assign(state, await this.#resolveBrowserForTab(input.tabId, input.browser));
+      if (input.tabId) Object.assign(state, await this.#resolveBrowserForTab(input.tabId, input.browser));
+      else state.tabOrigin = checkoutOrigin(input.merchantUrl);
       this.#check(state);
       if (input.credentialType === "card" && !isCardCheckoutTabAllowed(state.tabOrigin, input.merchantUrl)) {
         throw new Error("Checkout tab does not match merchantUrl.");
       }
       const order = state.order = await this.#inspect(state, "review");
-      checkOrderTerms(order, { ...args, currency: input.currency });
+      if (!manual) checkOrderTerms(order, { ...args, currency: input.currency });
       state.merchantUrl = order.origin;
       state.merchantAccountId = order.merchantAccountId;
-      const journal = state.journal = checkoutJournal(wallet.dir ?? this.ws.dir, order, state);
+      const journal = state.journal = checkoutJournal(wallet.dir ?? this.ws.dir, manual ? { ...order, checkoutId: state.handle } : order, state);
       if (journal.dispatched()) throw new Error("Checkout already attempted. Check the merchant for a receipt. Do not order again.");
       for (const other of this.#handles.values()) {
         if (other.expiresAt <= this.now()) {
@@ -371,7 +381,8 @@ export class AgentPayments {
       this.#check(state);
       const { request, fundingSource } = await wallet.createSpendRequest({
         credentialType: input.credentialType, test: state.test, amount: order.amount, currency: order.currency,
-        context: input.context, idempotencyKey: journal.idempotencyKey, ...linkOrderTerms(order),
+        context: input.context, idempotencyKey: journal.idempotencyKey,
+        ...(manual ? { lineItems: input.lineItems, totals: input.totals } : linkOrderTerms(order)),
         ...(input.credentialType === "card" ? { merchantName: order.merchantName, merchantUrl: order.origin } : { merchantAccountId: order.merchantAccountId }),
       }, { signal: controller.signal });
       this.#check(state);
@@ -404,7 +415,7 @@ export class AgentPayments {
     } finally {
       this.#creating.delete(controller);
     }
-    if (args.waitForApproval === false) return this.#result(state);
+    if (args.waitForApproval === false || state.status === "approved") return this.#result(state);
     return this.#poll(state, args);
   }
 
@@ -449,7 +460,7 @@ export class AgentPayments {
       this.#post(state);
       if (!PENDING.has(state.status)) state.unsubscribe?.();
       if (poll.timedOut) return this.#result(state, { pollingTimeout: true, code: "POLLING_TIMEOUT" });
-      if (state.status === "approved" && state.reviewed && args.waitForApproval !== false) {
+      if (!state.manual && state.status === "approved" && state.reviewed && args.waitForApproval !== false) {
         return this.#fill(state, { tabId: state.tabId, submit: state.intent === "purchase" });
       }
       return this.#result(state);
@@ -463,9 +474,11 @@ export class AgentPayments {
   }
 
   async #reconcile(state, receipt) {
+    if (state.intent !== "purchase" || !state.dispatched) return this.#result(state);
     if (state.status === "ordered") return this.#result(state);
     const id = confirmedOrderId(state.order, receipt) ?? confirmedOrderId(state.order, await this.#inspect(state, "receipt").catch(() => null));
     if (id && !state.controller.signal.aborted) {
+      state.submitted = true;
       state.orderId = id;
       state.status = "ordered";
       state.note = "The merchant confirmed your order.";
@@ -480,15 +493,16 @@ export class AgentPayments {
 
   async #fill(state, { tabId, browser, submit = false }) {
     this.#check(state);
-    if (!state.reviewed || (submit && state.intent !== "purchase")) throw new Error("This operation requires explicit owner review and Link approval.");
+    if ((!state.manual && !state.reviewed) || (submit && state.intent !== "purchase")) throw new Error("This operation requires explicit owner review and Link approval.");
     if (state.filling || state.dispatched) throw new Error("Checkout already attempted. Do not retry.");
-    if (tabId !== state.tabId || (browser && browser !== state.browserDeviceId)) throw new Error("Target tab does not match the approved merchant and browser.");
+    if (!Number.isSafeInteger(tabId) || tabId < 1 || (state.tabId && tabId !== state.tabId)) throw new Error("Target tab does not match the approved merchant and browser.");
+    if (!state.browserDeviceId && state.browserSelector && browser && browser !== state.browserSelector) throw new Error("Target browser does not match the request.");
     state.filling = true;
-    const { controller, wallet, order, browserDeviceId, tabOrigin, spendRequestId, credentialType } = state;
+    const { controller, wallet, order, tabOrigin, spendRequestId, credentialType } = state;
     const bridge = this.#browserBridge();
     const isCard = credentialType === "card";
     const payload = {
-      tabId, origin: tabOrigin, expectedAmount: order.amount, currency: order.currency, expectedOrder: structuredClone(order),
+      tabId, origin: tabOrigin, expectedAmount: order.amount, currency: order.currency, ...(!state.manual && { expectedOrder: structuredClone(order) }),
       idempotencyKey: state.journal.idempotencyKey, submit: submit === true,
       ...(!isCard && { merchantAccountId: order.merchantAccountId }),
     };
@@ -498,10 +512,11 @@ export class AgentPayments {
     let outcome;
     let cardMeta;
     try {
-      const tab = await this.#resolveBrowserForTab(tabId, browserDeviceId);
+      const tab = await this.#resolveBrowserForTab(tabId, browser || state.browserDeviceId || state.browserSelector);
+      const { browserDeviceId } = tab;
       this.#check(state);
-      if (tab.browserDeviceId !== browserDeviceId || tab.tabOrigin !== tabOrigin) throw new Error("Checkout does not match the approved merchant.");
-      compareOrder(order, await this.#inspect(state, "fill"));
+      if ((state.browserDeviceId && browserDeviceId !== state.browserDeviceId) || tab.tabOrigin !== tabOrigin) throw new Error("Checkout does not match the approved merchant.");
+      if (!state.manual || !isCard) compareOrder(order, await this.#inspect(state, "fill"));
       this.#check(state);
       raw = await wallet.retrieveSpendRequest(spendRequestId, { include: [credentialType], signal: controller.signal });
       this.#check(state);
@@ -528,6 +543,7 @@ export class AgentPayments {
       this.#check(state);
       // No await between the final liveness check, durable claim, and dispatch.
       state.journal.claim(spendRequestId);
+      if (!state.browserDeviceId) Object.assign(state, tab);
       state.dispatched = true;
       state.status = "submitting";
       outcome = await (isCard ? bridge.paymentCardFill : bridge.paymentLptFill).call(bridge, browserDeviceId, payload, { signal: controller.signal });
@@ -555,12 +571,24 @@ export class AgentPayments {
     state.submitted = outcome?.submitted === true;
     const pageTotal = Number.isSafeInteger(outcome?.pageTotal) ? outcome.pageTotal : null;
     const extra = { secretTabProtected: outcome?.secretTabProtected === true, pageTotal };
+    if (state.manual && cardMeta && state.applied) extra.card = { brand: cardMeta.cardBrand || undefined, last4: cardMeta.cardLast4 };
     if (Array.isArray(outcome?.filledFields)) extra.filledFields = outcome.filledFields.filter((k) => ["number", "expiry", "cvc", "cardholderName", "postalCode"].includes(k));
-    if (state.submitted) {
+    if (state.submitted && !submit) {
+      state.status = "uncertain";
+      state.note = "The browser reported an unexpected submission. Check the merchant before trying again.";
+      state.unsubscribe?.();
+      this.#audit(state, "unexpected_submission");
+      this.#post(state);
+    } else if (state.submitted) {
       state.status = "submitted";
       state.unsubscribe?.();
       this.#audit(state, "filled_and_submitted", cardMeta);
       await this.#reconcile(state, outcome.receipt);
+    } else if (submit && !outcome?.submitRefused && outcome?.submitted == null) {
+      state.status = "uncertain";
+      state.unsubscribe?.();
+      this.#audit(state, "submission_unconfirmed", cardMeta);
+      await this.#reconcile(state, outcome?.receipt);
     } else if (outcome?.submitRefused || !state.applied || submit) {
       const reason = outcome?.submitRefused;
       extra.submitRefused = ["amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button", "order_changed"].includes(reason) ? reason : "unverified";

@@ -110,6 +110,55 @@ test("owner review resumes the same native checkout, with masked funding and a m
   assert.doesNotMatch(JSON.stringify([result, f.surface()]), /9876|42424242|847/);
 });
 
+test("explicit intents never downgrade to a legacy fill on an unguarded tab", async (t) => {
+  const f = fixture(t);
+  f.bridge.paymentInspect = async () => ({ supported: true });
+  for (const intent of ["fill", "purchase"]) {
+    await assert.rejects(() => f.tools.payment_request({ ...f.args, intent, tabId: undefined }), /concrete checkout browser tab/);
+    await assert.rejects(() => f.tools.payment_request({ ...f.args, intent }), /Cannot verify/);
+  }
+  assert.equal(f.seen.created.length, 0);
+  assert.equal(f.seen.credentials, 0);
+});
+
+test("legacy approval cannot auto-fill or submit, even after owner review", async (t) => {
+  const f = fixture(t);
+  const { intent, tabId, ...legacy } = f.args;
+  const pending = f.tools.payment_request(legacy);
+  await new Promise((resolve) => setImmediate(resolve));
+  f.act("payment_review");
+  f.spend.status = "approved";
+  const { handle } = JSON.parse(await pending);
+  await assert.rejects(() => f.tools.payment_fill({ handle, tabId, submit: true }), /explicit owner review/);
+  assert.equal(f.seen.credentials, 0);
+  assert.equal(f.seen.fills.length, 0);
+  const result = JSON.parse(await f.tools.payment_fill({ handle, tabId }));
+  assert.equal(result.status, "filled");
+  assert.equal(f.seen.fills[0].submit, false);
+  assert.equal(result.ordered, false);
+});
+
+test("sparse purchase responses reconcile only from a matching receipt, never a second dispatch", async (t) => {
+  const f = fixture(t);
+  f.bridge.paymentCardFill = async (_, payload) => { f.seen.fills.push(payload); return {}; };
+  f.receipt.amount++;
+  const pending = f.tools.payment_request(f.args);
+  await new Promise((resolve) => setImmediate(resolve));
+  f.act("payment_review");
+  f.spend.status = "approved";
+  const result = JSON.parse(await pending);
+  assert.equal(result.status, "uncertain");
+  assert.equal(result.ordered, false);
+  assert.equal(f.seen.inspections.at(-1), "receipt");
+  f.receipt.amount--;
+  const confirmed = JSON.parse(await f.tools.payment_status({ handle: result.handle }));
+  assert.equal(confirmed.orderId, f.receipt.orderId);
+  assert.equal(confirmed.ordered, true);
+  assert.equal(confirmed.submitted, true);
+  assert.equal(f.seen.fills.length, 1);
+  assert.equal(f.seen.credentials, 1);
+});
+
 test("only a uniquely identified eligible funding card supplies the mask, never the virtual card", () => {
   const eligible = { id: "pm_1", card: { brand: "visa", last4: "1234", number: "4242424242421234" } };
   const info = { eligible_payment_methods: [eligible, { id: "pm_2", brand: "amex", last4: "5555" }] };

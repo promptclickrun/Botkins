@@ -744,16 +744,6 @@ export function checkSpendRequestTerms(req, expected, { requireExplicitTestMode 
   return { ok: true, providerModeConfirmed };
 }
 
-function isSparseSpendRequest(req) {
-  if (!isPlainObject(req)) return false;
-  return (
-    req.amount === undefined ||
-    req.currency === undefined ||
-    req.credential_type === undefined ||
-    (req.merchant_url === undefined && req.merchant_account_id === undefined)
-  );
-}
-
 const SAFE_CREDENTIAL_RETRIEVE_CODES = new Set([
   "invalid_token",
   "expired_token",
@@ -1356,6 +1346,22 @@ export class LinkWallet {
     return data;
   }
 
+  // An acknowledgement may contain only an ID. Resolve it without requesting
+  // credentials. The read must stand on its own and cannot repair a conflict.
+  async #resolveSpendAcknowledgement(ack, input, signal, duplicate = false) {
+    const merchant = input.credentialType === "card" ? "merchant_url" : "merchant_account_id";
+    if (!["status", "amount", "currency", "credential_type", merchant].some((key) => ack[key] === undefined) ||
+        typeof ack.id !== "string" || !ack.id.trim()) return ack;
+    const full = await this.retrieveSpendRequest(ack.id, { signal }).catch(() => null);
+    if (!full || full.id !== ack.id || !LINK_STATUSES.includes(full.status) ||
+        !checkSpendRequestTerms(full, input, { requireExplicitTestMode: duplicate }).ok ||
+        !checkSpendRequestTerms({ ...full, ...ack }, input).ok) return null;
+    for (const key of ["merchant_name", "line_items", "totals", "delivery", "expires_at"]) {
+      if (ack[key] != null && full[key] != null && JSON.stringify(ack[key]) !== JSON.stringify(full[key])) return null;
+    }
+    return { ...ack, ...full };
+  }
+
   /**
    * Creates a spend request after pre-flight validation and user-info spend-limit/verification checks.
    */
@@ -1384,15 +1390,8 @@ export class LinkWallet {
     if (status < 200 || status >= 300 || !isPlainObject(data)) {
       const dup = data?.error?.duplicate_spend_request;
       if (isPlainObject(dup) && typeof dup.id === "string" && dup.id.trim()) {
-        let candidate = dup;
-        let dupCheck = checkSpendRequestTerms(candidate, input, { requireExplicitTestMode: true });
-        if (!dupCheck.ok && isSparseSpendRequest(candidate)) {
-          const fetched = await this.retrieveSpendRequest(dup.id, { signal }).catch(() => null);
-          if (isPlainObject(fetched) && String(fetched.id || "").trim() === dup.id.trim()) {
-            candidate = fetched;
-            dupCheck = checkSpendRequestTerms(candidate, input, { requireExplicitTestMode: true });
-          }
-        }
+        const candidate = await this.#resolveSpendAcknowledgement(dup, input, signal, true);
+        const dupCheck = checkSpendRequestTerms(candidate, input, { requireExplicitTestMode: true });
         if (!dupCheck.ok) {
           this.log(formatTermsMismatchLog(dupCheck, candidate, input, { duplicate: true }));
           throw new LinkWalletError(
@@ -1418,7 +1417,8 @@ export class LinkWallet {
         details: redactPaymentSecrets(data),
       });
     }
-    const termsCheck = checkSpendRequestTerms(data, input, { requireExplicitTestMode: false });
+    const request = await this.#resolveSpendAcknowledgement(data, input, signal);
+    const termsCheck = checkSpendRequestTerms(request, input, { requireExplicitTestMode: false });
     if (!termsCheck.ok) {
       this.log(formatTermsMismatchLog(termsCheck, data, input, { duplicate: false }));
       throw new LinkWalletError(
@@ -1431,8 +1431,8 @@ export class LinkWallet {
       );
     }
     return {
-      request: data,
-      fundingSource: maskedFundingSource(userInfo, data, input.paymentDetails),
+      request,
+      fundingSource: maskedFundingSource(userInfo, request, input.paymentDetails),
       idempotencyKey,
       duplicate: false,
       providerModeConfirmed: termsCheck.providerModeConfirmed,

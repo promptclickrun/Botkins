@@ -1603,7 +1603,9 @@ describe("Continuity 14 — Sentinel Round 2 regressions", () => {
     const now = Date.now();
     const { ws, bot } = makeWorkspace(t);
     const chat = ws.chat(ws.createChat(bot.id, "Real checkout"));
+    ws.peopleOf = () => ({ invited: [] });
     const run = { id: "r-real", status: "Working", chatId: chat.id, a2uiSurfaces: [] };
+    ws.state.runs.push(run);
     const task = { stopped: false, run };
     ws.active.set(chat.id, task);
     let tabs = [{ id: 7, url: "https://shop.example/checkout" }];

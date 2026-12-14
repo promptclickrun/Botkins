@@ -31,6 +31,17 @@ export function assertProtectedExpressCheckout(inspection) {
   return true;
 }
 
+// Legacy clients have no order guard. These facts identify a fill destination
+// only and must never serve as a checkout ID or a verified purchase order.
+export function manualFillTarget(state, inspection) {
+  const { tabOrigin: origin, amount, currency } = state;
+  if (state.credentialType === "card") return { origin, amount, currency, merchantName: label(state.merchantName, 140) };
+  if (assertProtectedExpressCheckout(inspection) || inspection?.supported !== true ||
+      (inspection.origin != null && inspection.origin !== origin)) unknown();
+  const merchantAccountId = label(inspection.merchantAccountId, 120);
+  return { origin, amount, currency, merchantAccountId, merchantName: label(inspection.merchantName || merchantAccountId, 140) };
+}
+
 export function checkoutOrder(inspection, origin, type) {
   const expressCheckout = assertProtectedExpressCheckout(inspection);
   const raw = inspection?.checkout;
