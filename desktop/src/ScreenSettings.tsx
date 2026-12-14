@@ -6,6 +6,7 @@ import { Check, MonitorUp, TriangleAlert } from "lucide-react";
 import type { PhoneLink, State } from "./types";
 import { Group, errorText } from "./SettingsRows";
 import { Choices } from "./Preferences";
+import { BrowserButton } from "./ComputerScreen";
 import "./integrations.css";
 
 const api = window.botkins;
@@ -118,7 +119,7 @@ export function ScreenRows({ status, busy, run, remoteName }: { status: PhoneLin
  * The side pane's Screen panel: the same rows as Settings › Phone. Showing it reads the setting
  * and changes nothing; only the person's own choice here changes it.
  */
-export function ScreenPanel({ state, note = "A bot opened this panel. You decide if a phone can see or use this screen." }: { state: State; note?: string }) {
+export function ScreenPanel({ state, localTab, note = "A bot opened this panel. You decide if a phone can see or use this screen." }: { state: State; localTab?: boolean; note?: string }) {
   const [status, setStatus] = useState<PhoneLink>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -161,6 +162,7 @@ export function ScreenPanel({ state, note = "A bot opened this panel. You decide
   return (
     <div className="int-section pane-screen">
       <p className="pane-screen-note">{note}</p>
+      {(!state.remote?.unified || localTab) && !state.remote?.using && status && !status.locked && status.screen.mode !== "off" && <BrowserButton />}
       {!status ? (
         error ? (
           <p className="set-status error-text" role="alert">

@@ -1746,6 +1746,22 @@ export function bindBotHost(botId: string): BoundBotHost {
   };
 }
 
+/** Pin every tab request to the original client, even when the selected host changes. */
+export function browserTabLink(computer: string): import("../../../desktop/src/shared/tabViewer").TabCall {
+  const host = pool.get(computer)?.client ?? (useApp.getState().pairing?.serverId === computer ? client : null);
+  return async (action, options) => {
+    const state = useApp.getState();
+    const entry = pool.get(computer);
+    const selected = entry ?? (!state.unified && state.pairing?.serverId === computer ? state : null);
+    const parts = selected?.parts;
+    if (!host || host.state !== "online" || (action !== "stop" && (host !== (entry?.client ?? client) || !selected?.synced ||
+      parts?.meta?.you?.kind === "member" || !parts?.meta?.capabilities?.includes("screen-tab-v1") || !parts.host || parts.host.screen === "off"))) {
+      throw new LinkError("offline", "Reconnect to this computer first.");
+    }
+    return host.call<ReturnType<Calls["link.screen.tab"]>>("link.screen.tab", action, options);
+  };
+}
+
 /** The frame request belongs to the viewer and the computer on which it opened. */
 export async function readScreenFrame(computer: string, options: Parameters<Calls["link.screen.frame"]>[0], signal: AbortSignal) {
   const host = pool.get(computer)?.client ?? (useApp.getState().pairing?.serverId === computer ? client : null);
@@ -1816,6 +1832,7 @@ export async function chatCardAction(chatId: string, target: number | string, ac
 export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload) {
   const host = client;
   const result = await api["chat.a2uiAction"](chatId, payload);
+  if (client !== host && result?.route === "payment") throw new Error("The connected computer changed. Reopen the Link review.");
   useApp.setState(state => {
     const view = state.chats[chatId];
     if (client !== host || !view || !result?.surface) return {};

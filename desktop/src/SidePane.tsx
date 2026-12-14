@@ -21,7 +21,7 @@ import HtmlFrame from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
 import { type ArtifactPick, isHtmlFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
 import { ScreenPanel } from "./ScreenSettings";
-import { ComputerScreenGate } from "./ComputerScreen";
+import { BrowserButton, ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
 import { placeMenu } from "./menuPlacement";
 import { ActivityPanel, CrewPanel, canStopHelpers, type InspectTarget } from "./ActivityInspector";
@@ -246,6 +246,7 @@ export default function SidePane({
   // The Route tab is there only once a turn's tag opened it, and shows that turn.
   const routeRun = runOf(targets.route?.runId);
   const chatHost = listHost(state, chat.hostId);
+  const scopedScreen = state.remote?.unifiedHosts?.find(h => h.id === chatHost);
   const { models } = useModelCatalog(chatHost);
   const defaultProvider = useDefaultProvider(chatHost);
   const filteredActivityRun = useMemo(() => (activityRun ? filterRunForWorkerLedger(activityRun, chatWorkerIds) : undefined), [activityRun, chatWorkerIds]);
@@ -371,8 +372,13 @@ export default function SidePane({
       ) : null
     ) : state.remote?.using ? (
       <ComputerScreenGate host={state.remote.using} open={openComputer} />
+    ) : state.remote?.unified && chatHost !== "local" ? (
+      !scopedScreen || scopedScreen.state !== "online" ? <p className="pane-empty">Reconnect to this computer first.</p>
+        : scopedScreen.member ? <p className="pane-empty">Only an owner device can view this computer.</p>
+        : <div className="int-section pane-screen"><BrowserButton key={scopedScreen.id} host={{ id: scopedScreen.id, name: scopedScreen.name,
+            state: scopedScreen.state, route: scopedScreen.route ?? null, version: null, capabilities: scopedScreen.capabilities ?? [] }} /></div>
     ) : (
-      <ScreenPanel state={state} />
+      <ScreenPanel state={state} localTab={chatHost === "local"} />
     );
   const deviceFull = shownPanel?.kind === "device" && front === shownPanel.id;
   return (

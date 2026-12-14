@@ -18,6 +18,9 @@
 //              in the group.
 
 import { DRIVER_VERSION } from "./dom-driver.mjs";
+import { viewTab, controlKey, clearEvents } from "./tab-view.mjs";
+import { pause, runSequence, stopped, untilReady, validateCondition } from "../../desktop/desktop/browser/execution.mjs";
+import { orderProof } from "../../desktop/desktop/browser/order-proof.mjs";
 import { destinationAllowed } from "./site.mjs";
 import {
   PAYMENT_IFRAME_EXACT_HOSTS,
@@ -183,7 +186,7 @@ async function WEBMCP_INSPECT_LPT_FUNC() {
     if (!trimmed || /no merchant available/i.test(trimmed)) {
       return { ok: true, webmcp: true, supported: false, reason: "No merchant available" };
     }
-    const match = trimmed.match(/\bacct_[A-Za-z0-9_]+\b/);
+    const match = !res?.isError && trimmed.match(/^acct_[A-Za-z0-9_]{1,115}$/);
     return {
       ok: true,
       webmcp: true,
@@ -197,10 +200,18 @@ async function WEBMCP_INSPECT_LPT_FUNC() {
 }
 
 // Zero-closure function serialized into world: "MAIN" to invoke WebMCP set_link_pay_token.
-async function WEBMCP_SET_LPT_FUNC(token) {
+async function WEBMCP_SET_LPT_FUNC(token, guarded) {
   try {
     const mc = globalThis.navigator?.modelContext;
     if (!mc) return { ok: false, webmcp: false, code: "no_webmcp" };
+    // Guarded fills cannot await a second page-provided tool discovery after
+    // the final order check. Require a direct call and an explicit acknowledgement.
+    if (guarded) {
+      if (typeof mc.callTool !== "function") return { ok: false };
+      const reply = await mc.callTool("set_link_pay_token", { link_pay_token: token });
+      const filled = reply === true || reply?.ok === true || reply?.success === true || reply?.isError === false;
+      return { ok: filled, filled };
+    }
     const tools = typeof mc.getTools === "function"
       ? await mc.getTools()
       : Array.isArray(mc.tools)
@@ -413,8 +424,21 @@ function frameTargetOptions(frame) {
   return { frameIds: [typeof frame?.frameId === "number" ? frame.frameId : 0] };
 }
 
+// Never spread the fill ask into an inspection. Only the assigned recipient frame
+// may see a credential. The top document alone can attest to the approved order.
+function proofArgs(args, phase, merchantAccountId = args.merchantAccountId) {
+  return { phase, tabId: args.tabId, origin: args.origin, currency: args.currency,
+    expectedAmount: args.expectedAmount, expectedOrder: args.expectedOrder, merchantAccountId };
+}
+
+const orderRefusal = () => ({ filled: false, submitted: false, secretTabProtected: false, submitRefused: "order_mismatch" });
+
 export function wipeAskSecrets(ask) {
   if (!ask || typeof ask !== "object" || !ask.args || typeof ask.args !== "object") return;
+  if (ask.tool === "screen.tab") {
+    clearEvents(ask.args.events);
+    delete ask.args.events;
+  }
   if (ask.tool === "secure.fill" && Array.isArray(ask.args.fields)) {
     for (const f of ask.args.fields) {
       if (f && typeof f === "object") f.value = "";
@@ -453,6 +477,8 @@ export class TabLockRegistry {
   constructor() {
     this.secretTabs = new Map(); // tabId -> { origin, urlNoHash, docToken, documentId, paymentToken, navigating }
     this.tabQueues = new Map(); // tabId -> Promise
+    this.views = new Map();
+    this.refMaps = new Set();
     this.tabNavGen = new Map(); // tabId -> number
     this.hydrated = false;
     this.hydratePromise = null;
@@ -522,6 +548,8 @@ export class TabLockRegistry {
     };
 
     this._onTabRemoved = (tabId) => {
+      this.views.delete(tabId);
+      void chrome.storage?.session?.remove?.(controlKey(tabId)).catch(() => {});
       this.tabNavGen.delete(tabId);
       void this.clear(tabId).catch(() => {});
     };
@@ -699,24 +727,24 @@ export class TabLockRegistry {
     return false;
   }
 
-  async waitForIdle(tabId) {
-    if (typeof tabId !== "number") return;
-    const prev = this.tabQueues.get(tabId);
-    if (prev) {
-      await prev.catch(() => {});
-    }
-  }
-
-  async withTabLock(tabId, fn) {
+  async withTabLock(tabId, fn, viewerHost = null) {
     if (typeof tabId !== "number") return await fn();
-    const prev = this.tabQueues.get(tabId) || Promise.resolve();
+    const prev = this.tabQueues.get(tabId);
+    const key = controlKey(tabId);
+    const readOwner = async () => (await globalThis.chrome?.storage?.session?.get?.(key))?.[key];
+    // A model ask arriving during Hand back must not slip through after the lock clears.
+    const queuedOwner = prev && !viewerHost ? readOwner().catch(() => true) : null;
     let release;
     const current = new Promise((r) => (release = r));
-    const tail = prev.then(() => current, () => current);
+    const tail = prev ? prev.then(() => current, () => current) : current;
     this.tabQueues.set(tabId, tail);
-    await prev.catch(() => {});
+    if (prev) await prev;
     try {
-      return await fn();
+      // All paired hosts share this queue. Check after draining, including for asks
+      // that arrived while the first input was still waiting for the debugger.
+      const owner = await queuedOwner || await readOwner();
+      if (owner && owner !== viewerHost) throw new Error("The owner controls this tab. Wait for Hand back.");
+      return await fn(owner);
     } finally {
       release();
       if (this.tabQueues.get(tabId) === tail) {
@@ -727,10 +755,13 @@ export class TabLockRegistry {
 }
 
 export class BrowserController {
-  constructor({ getSettings, uploadScreenshot, testPaymentIframeOrigins = [], lockRegistry = null }) {
+  nextRef = 0;
+  constructor({ getSettings, uploadScreenshot, testPaymentIframeOrigins = [], lockRegistry = null, serverId }) {
+    this.serverId = serverId;
     this.getSettings = getSettings;
     this.uploadScreenshot = uploadScreenshot;
     this.locks = lockRegistry || new TabLockRegistry();
+    this.submittedOrders = new Map(); // Per paired host, never shared through the lock registry.
     // Test-only constructor override for loopback cross-origin payment iframes; never populated from wire args.
     this.testPaymentIframeOrigins = Array.isArray(testPaymentIframeOrigins)
       ? testPaymentIframeOrigins
@@ -749,6 +780,7 @@ export class BrowserController {
     this.attached = new Set(); // active ephemeral debugger sessions
     this.cdpQueues = new Map(); // tabId -> Promise chain
     this.tabRefs = new Map(); // tabId -> Map<globalRef, { frameId, localRef, tag, type, role }>
+    this.locks.refMaps.add(this.tabRefs);
 
     if (typeof chrome !== "undefined" && chrome.debugger?.onDetach) {
       chrome.debugger.onDetach.addListener((source) => {
@@ -760,6 +792,7 @@ export class BrowserController {
     if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
       chrome.tabs.onRemoved.addListener((tabId) => {
         this.tabRefs.delete(tabId);
+        this.submittedOrders.delete(tabId);
         this.attached.delete(tabId);
         void this.clearSecretTab(tabId);
       });
@@ -768,6 +801,11 @@ export class BrowserController {
 
   get secretTabs() {
     return this.locks.secretTabs;
+  }
+
+  // Internal owner channel only. Never add this to run() or the batch action list.
+  viewTab(args, signal) {
+    return viewTab(this, args, signal);
   }
 
   get tabNavGen() {
@@ -955,7 +993,7 @@ export class BrowserController {
 
   // Runs a CDP session ephemerally and ALWAYS detaches in `finally` so no debugger
   // is ever left attached to the tab.
-  async withDebugger(tabId, fn, actionDesc = "this action") {
+  async withDebugger(tabId, fn, actionDesc = "this action", retry = true) {
     const prev = this.cdpQueues.get(tabId) || Promise.resolve();
     let release;
     const current = new Promise((r) => (release = r));
@@ -990,7 +1028,7 @@ export class BrowserController {
           const msg = String(err?.message || err || "");
           // Background tabs (active: false) can briefly lose debugger attachment across
           // navigation / RenderFrameHost swaps right after attach; re-attach once and retry.
-          if (/debugger is not attached/i.test(msg)) {
+          if (retry && /debugger is not attached/i.test(msg)) {
             this.attached.delete(tabId);
             await attachOnce();
             try {
@@ -1152,6 +1190,8 @@ export class BrowserController {
 
   async resolveTab(tabId) {
     const settings = await this.getSettings();
+    if (settings.enabled === false) throw new Error("Browser control is paused.");
+    if (tabId != null && (!Number.isSafeInteger(tabId) || tabId < 0)) throw new Error("Invalid tab id.");
     const groupId = settings.mode === "group" ? await this.findBotkinsGroup() : null;
     if (typeof tabId === "number") {
       const tab = await chrome.tabs.get(tabId);
@@ -1239,7 +1279,9 @@ export class BrowserController {
           const refMap = new Map();
           const elements = [];
           const textParts = [];
-          let globalIdx = 0;
+          const previous = new Map([...(this.tabRefs.get(tab.id) || [])].map(([ref, f]) => [
+            JSON.stringify([f.frameId, f.docToken, f.localRef]), ref,
+          ]));
 
           for (const frame of frameSnapshots) {
             const snap = frame.result;
@@ -1254,9 +1296,11 @@ export class BrowserController {
             }
             for (const el of snap.elements || []) {
               if (elements.length >= 250) break;
-              const globalRef = "e" + ++globalIdx;
+              const globalRef = previous.get(JSON.stringify([frame.frameId, snap.docToken, el.ref])) || "e" + ++this.nextRef;
               refMap.set(globalRef, {
                 frameId: frame.frameId,
+                documentId: frame.documentId,
+                docToken: snap.docToken,
                 localRef: el.ref,
                 tag: el.tag,
                 type: el.type || "",
@@ -1592,7 +1636,7 @@ export class BrowserController {
     );
   }
 
-  async runClick(tab, args) {
+  async runClick(tab, args, batch = false) {
     if (this.hasScripting()) {
       try {
         let domRes = null;
@@ -1602,27 +1646,18 @@ export class BrowserController {
             const { frames } = await this.execDriver(
               tab.id,
               "click",
-              { ref: mapped.localRef, doubleClick: Boolean(args.doubleClick) },
-              { frameIds: [mapped.frameId] },
+              { ref: mapped.localRef, doubleClick: Boolean(args.doubleClick), expectedDoc: mapped.docToken },
+              frameTargetOptions(mapped),
             );
             domRes = frames[0]?.result || null;
           } else {
-            const hit = await this.findTargetFrame(tab.id, { ref: args.ref });
-            if (hit) {
-              const { frames } = await this.execDriver(
-                tab.id,
-                "click",
-                { ref: hit.localRef, doubleClick: Boolean(args.doubleClick) },
-                { frameIds: [hit.frameId] },
-              );
-              domRes = frames[0]?.result || null;
-            }
+            throw new Error("Stale ref. Take a new snapshot.");
           }
         } else if (args.selector || args.text) {
-          const payload = { selector: args.selector, text: args.text, doubleClick: Boolean(args.doubleClick) };
+          const payload = { selector: args.selector, text: args.text, doubleClick: Boolean(args.doubleClick), expectedDoc: batch?.docToken };
           const topRun = await this.execDriver(tab.id, "click", payload, { frameIds: [0] });
           domRes = topRun.frames[0]?.result || null;
-          if (!domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
+          if (!batch && !domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
             const hit = await this.findTargetFrame(tab.id, { selector: args.selector, text: args.text });
             if (hit && hit.frameId !== 0) {
               const subRun = await this.execDriver(tab.id, "click", payload, { frameIds: [hit.frameId] });
@@ -1633,7 +1668,7 @@ export class BrowserController {
           const topRun = await this.execDriver(
             tab.id,
             "click",
-            { x: Number(args.x), y: Number(args.y), doubleClick: Boolean(args.doubleClick) },
+            { x: Number(args.x), y: Number(args.y), doubleClick: Boolean(args.doubleClick), expectedDoc: batch?.docToken },
             { frameIds: [0] },
           );
           domRes = topRun.frames[0]?.result || null;
@@ -1642,7 +1677,7 @@ export class BrowserController {
         }
 
         if (domRes?.ok) {
-          await sleep(150);
+          await sleep(45);
           const after = await chrome.tabs.get(tab.id).catch(() => tab);
           return {
             clicked: true,
@@ -1653,21 +1688,10 @@ export class BrowserController {
             title: after.title || "",
           };
         }
-        if (domRes && !domRes.needsCdp) {
-          throw new Error(domRes.error || "Element not found for click.");
-        }
-        if (domRes?.needsCdp) {
-          return await this.clickViaCdp(tab, args, Number.isFinite(domRes.x) && Number.isFinite(domRes.y) ? { x: domRes.x, y: domRes.y } : null);
-        }
-      } catch (err) {
-        // Re-throw clear DOM lookup errors instead of falling back to CDP unnecessarily.
-        if (err instanceof Error && /not found|provide ref|extension's iframe/i.test(err.message)) {
-          throw err;
-        }
-        // Otherwise fall back to ephemeral CDP click.
-      }
+        return this.targetFailure(args, domRes);
+      } catch (err) { throw err; }
     }
-
+    if (batch || args.ref) throw new Error("DOM access required for this action.");
     return await this.clickViaCdp(tab, args);
   }
 
@@ -1715,7 +1739,7 @@ export class BrowserController {
     );
   }
 
-  async runType(tab, args) {
+  async runType(tab, args, batch = false) {
     const text = String(args.text ?? "");
     if (this.hasScripting()) {
       try {
@@ -1723,25 +1747,22 @@ export class BrowserController {
           text,
           clear: Boolean(args.clear),
           submit: Boolean(args.submit),
+          expectedDoc: batch?.docToken,
         };
         let domRes = null;
 
         if (args.ref) {
           const mapped = this.tabRefs.get(tab.id)?.get(args.ref);
           if (mapped) {
-            const { frames } = await this.execDriver(tab.id, "type", { ...basePayload, ref: mapped.localRef }, { frameIds: [mapped.frameId] });
+            const { frames } = await this.execDriver(tab.id, "type", { ...basePayload, ref: mapped.localRef, expectedDoc: mapped.docToken }, frameTargetOptions(mapped));
             domRes = frames[0]?.result || null;
           } else {
-            const hit = await this.findTargetFrame(tab.id, { ref: args.ref });
-            if (hit) {
-              const { frames } = await this.execDriver(tab.id, "type", { ...basePayload, ref: hit.localRef }, { frameIds: [hit.frameId] });
-              domRes = frames[0]?.result || null;
-            }
+            throw new Error("Stale ref. Take a new snapshot.");
           }
         } else if (args.selector) {
           const topRun = await this.execDriver(tab.id, "type", { ...basePayload, selector: args.selector }, { frameIds: [0] });
           domRes = topRun.frames[0]?.result || null;
-          if (!domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
+          if (!batch && !domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
             const hit = await this.findTargetFrame(tab.id, { selector: args.selector });
             if (hit && hit.frameId !== 0) {
               const subRun = await this.execDriver(tab.id, "type", { ...basePayload, selector: args.selector }, { frameIds: [hit.frameId] });
@@ -1751,7 +1772,7 @@ export class BrowserController {
         } else {
           const topRun = await this.execDriver(tab.id, "type", basePayload, { frameIds: [0] });
           domRes = topRun.frames[0]?.result || null;
-          if (!domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
+          if (!batch && !domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
             const hit = await this.findTargetFrame(tab.id, { focused: true });
             if (hit && hit.frameId !== 0) {
               const subRun = await this.execDriver(tab.id, "type", basePayload, { frameIds: [hit.frameId] });
@@ -1763,29 +1784,17 @@ export class BrowserController {
         if (domRes?.ok) {
           return { typed: true, tabId: tab.id, length: text.length };
         }
-        if (domRes?.secretProtected) {
-          throw new Error(domRes.error || "This input holds a securely filled value. Submit the form or navigate first.");
-        }
-        if (domRes?.reason === "file-input") {
-          throw new Error(domRes.error || "File inputs cannot be filled by typing; use browser_cdp with DOM.setFileInputFiles.");
-        }
-        if (domRes && !domRes.needsCdp) {
-          throw new Error(domRes.error || "Input element not found.");
-        }
-      } catch (err) {
-        if (err instanceof Error && /not found|disabled|file input|option not found|no focused|securely filled value/i.test(err.message)) {
-          throw err;
-        }
-        // Otherwise fall back to ephemeral CDP typing unless tab is secret-bearing.
-      }
+        return this.targetFailure(args, domRes);
+      } catch (err) { throw err; }
     }
-
+    if (batch || args.ref) throw new Error("DOM access required for this action.");
     await this.assertNotSecretBearing(tab);
     return await this.typeViaCdp(tab, args);
   }
 
-  async runSelect(tab, args) {
+  async runSelect(tab, args, batch = false) {
     const payload = {
+      expectedDoc: batch?.docToken,
       ...(args.value != null && { value: args.value }),
       ...(args.text != null && { text: args.text }),
       ...(args.label != null && { label: args.label }),
@@ -1796,19 +1805,15 @@ export class BrowserController {
     if (args.ref) {
       const mapped = this.tabRefs.get(tab.id)?.get(args.ref);
       if (mapped) {
-        const { frames } = await this.execDriver(tab.id, "select", { ...payload, ref: mapped.localRef }, { frameIds: [mapped.frameId] });
+        const { frames } = await this.execDriver(tab.id, "select", { ...payload, ref: mapped.localRef, expectedDoc: mapped.docToken }, frameTargetOptions(mapped));
         domRes = frames[0]?.result || null;
       } else {
-        const hit = await this.findTargetFrame(tab.id, { ref: args.ref });
-        if (hit) {
-          const { frames } = await this.execDriver(tab.id, "select", { ...payload, ref: hit.localRef }, { frameIds: [hit.frameId] });
-          domRes = frames[0]?.result || null;
-        }
+        throw new Error("Stale ref. Take a new snapshot.");
       }
     } else if (args.selector) {
       const topRun = await this.execDriver(tab.id, "select", { ...payload, selector: args.selector }, { frameIds: [0] });
       domRes = topRun.frames[0]?.result || null;
-      if (!domRes?.ok && !domRes?.found) {
+      if (!batch && !domRes?.ok && !domRes?.found) {
         const hit = await this.findTargetFrame(tab.id, { selector: args.selector });
         if (hit && hit.frameId !== 0) {
           const subRun = await this.execDriver(tab.id, "select", { ...payload, selector: args.selector }, { frameIds: [hit.frameId] });
@@ -1820,30 +1825,39 @@ export class BrowserController {
     }
 
     if (!domRes?.ok) {
-      throw new Error(domRes?.error || "Select element not found.");
+      return this.targetFailure(args, domRes);
     }
     return { selected: true, tabId: tab.id, value: domRes.value, text: domRes.text };
   }
 
-  async runPress(tab, args) {
+  targetFailure(args, result) {
+    if (result?.stale || args.ref && !result?.found) throw new Error("Stale ref. Take a new snapshot.");
+    if (result?.retry || result?.found === false && !result.needsCdp && (args.selector || args.text)) {
+      return { retry: true, skippable: !!args.selector && result.found === false, error: result.error || "Target not found." };
+    }
+    throw new Error(result?.error || "Could not confirm this browser action.");
+  }
+
+  async runPress(tab, args, batch = false) {
     const spec = parseKeyCombo(args.key);
     if (this.hasScripting()) {
       try {
         const { frames } = await this.execDriver(
           tab.id,
           "press",
-          { ...spec, rawKey: String(args.key) },
+          { ...spec, rawKey: String(args.key), expectedDoc: batch?.docToken },
           { frameIds: [0] },
         );
         const domRes = frames[0]?.result;
         if (domRes?.ok) {
           return { pressed: String(args.key), tabId: tab.id };
         }
-      } catch {
-        // Fall through to ephemeral CDP Input.dispatchKeyEvent fallback.
+        if (!domRes?.needsCdp || batch) throw new Error(domRes?.error || "Could not confirm key press.");
+      } catch (err) {
+        throw err;
       }
     }
-
+    await this.assertNotSecretBearing(tab);
     await this.withDebugger(
       tab.id,
       async (send) => {
@@ -1858,7 +1872,7 @@ export class BrowserController {
     return { pressed: String(args.key), tabId: tab.id };
   }
 
-  async runScroll(tab, args) {
+  async runScroll(tab, args, batch) {
     const dir = args.direction || "down";
     const amount = Math.min(Math.max(Number(args.amount) || 600, 50), 10000);
     if (this.hasScripting()) {
@@ -1869,6 +1883,7 @@ export class BrowserController {
           tab.id,
           "scroll",
           {
+            expectedDoc: batch?.docToken,
             direction: dir,
             amount,
             ...(args.selector && { selector: args.selector }),
@@ -1880,11 +1895,11 @@ export class BrowserController {
         if (pos?.ok) {
           return { tabId: tab.id, scrollX: pos.scrollX, scrollY: pos.scrollY, scrollHeight: pos.scrollHeight };
         }
-        if (pos && pos.found === false) {
-          throw new Error(pos.error || "Scroll target element not found.");
+        if (batch || pos?.found === false) {
+          throw new Error(pos?.error || "Scroll target element not found.");
         }
       } catch (err) {
-        if (err instanceof Error && /not found/i.test(err.message)) throw err;
+        if (batch || err instanceof Error && /not found/i.test(err.message)) throw err;
         // Fall through to CDP fallback only if scripting fails.
       }
     }
@@ -1906,79 +1921,93 @@ export class BrowserController {
     return { tabId: tab.id, ...(pos || {}) };
   }
 
-  async runWait(tab, args) {
-    await this.locks.waitForIdle(tab.id);
-    await this.assertNotPaymentLocked(tab);
-    const hasCondition = Boolean(args.selector || args.text || args.urlContains);
-    if (!hasCondition) {
-      const ms = Math.min(Math.max(Number(args.ms) || 1000, 50), 15_000);
-      await sleep(ms);
+  async runWait(tab, args, signal, batch, once = false) {
+    stopped(signal);
+    if (batch) await this.assertNotPaymentLocked(tab);
+    else await this.locks.withTabLock(tab.id, () => this.assertNotPaymentLocked(tab));
+    if (!validateCondition(args)) {
+      const ms = Math.min(Math.max(Number(args.ms ?? 1000), 0), 15_000);
+      await pause(ms, signal);
       return { waitedMs: ms, tabId: tab.id };
     }
-    const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 10_000, 200), 25_000);
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const pollResult = await this.locks.withTabLock(tab.id, async () => {
-        const current = await chrome.tabs.get(tab.id).catch(() => tab);
-        await this.assertNotPaymentLocked(current);
-        if (args.urlContains) {
-          if ((current.url || "").includes(args.urlContains)) {
-            return { matched: "url", tabId: tab.id, url: current.url };
+    const probe = async () => {
+      const current = await this.resolveTab(tab.id);
+      await this.assertNotPaymentLocked(current);
+      if (args.urlContains && !current.url?.includes(args.urlContains)) return null;
+      if (!args.selector && !args.ref && !args.text) return { matched: "url", tabId: tab.id, url: current.url };
+      const mapped = args.ref && this.tabRefs.get(tab.id)?.get(args.ref);
+      if (args.ref && !mapped) throw new Error("Stale ref. Take a new snapshot.");
+      const target = mapped ? frameTargetOptions(mapped) : batch || args.state === "hidden" ? { frameIds: [0] } : { allFrames: true };
+      const { frames } = await this.execDriver(tab.id, "checkWait", {
+        ...args, ref: mapped?.localRef, expectedDoc: mapped?.docToken || batch?.docToken,
+      }, target);
+      if (!frames.length || frames.some(f => f.result.stale)) throw new Error("Document changed or stale ref. Take a new snapshot.");
+      if (frames.some(f => f.result.protected)) throw new Error("Cannot compare a protected field.");
+      if (frames.some(f => f.result.ok === false)) throw new Error("Invalid or unavailable wait target.");
+      return frames.some(f => f.result.ok && f.result.matched === true)
+        ? { matched: args.ref ? "ref" : args.selector ? "selector" : "text", tabId: tab.id } : null;
+    };
+    if (once) return probe();
+    return untilReady(batch ? probe : () => this.locks.withTabLock(tab.id, probe), args, signal);
+  }
+
+  async runTarget(tab, action, args, signal, batch, guard) {
+    const run = { click: this.runClick, type: this.runType, select: this.runSelect }[action];
+    let retry = false;
+    return untilReady(async () => {
+      // runSequence already guarded the first attempt. Check again after a delay.
+      if (batch) {
+        if (retry) await guard();
+      } else await this.assertNotPaymentLocked(await this.resolveTab(tab.id));
+      retry = true;
+      stopped(signal);
+      return run.call(this, tab, args, batch);
+    }, { timeoutMs: args.timeoutMs ?? 1800 }, signal);
+  }
+
+  // The caller owns the tab lock for the entire sequence, including the final reads.
+  async runBatch(tab, args, signal) {
+    let state;
+    const guard = async (navigated = false) => {
+      stopped(signal);
+      const current = await this.resolveTab(tab.id);
+      if (!state && current.url !== tab.url) throw new Error("Page navigated before the batch started.");
+      tab = current;
+      await this.assertNotPaymentLocked(tab);
+      const { frames } = await this.execDriver(tab.id, "batchState");
+      const next = frames[0]?.result;
+      if (!next?.docToken || next.dialog || tab.pendingUrl || next.url !== tab.url) throw new Error("Dialog or unsettled page. Inspect the tab.");
+      if (navigated && next.docToken === state.docToken && next.url === state.url) throw new Error("Could not confirm navigation.");
+      if (state && !navigated && (next.docToken !== state.docToken || next.url !== state.url)) throw new Error("Page navigated. Take a new snapshot.");
+      state = next;
+      stopped(signal);
+    };
+    return runSequence(args, {
+      tabId: tab.id, signal, guard, snapshot: () => this.runSnapshot(tab, args),
+      perform: async (action, input, once) => {
+        switch (action) {
+          case "wait": return this.runWait(tab, input, signal, state, once);
+          case "scroll": return this.runScroll(tab, input, state);
+          case "press": return this.runPress(tab, input, state);
+          case "navigate": {
+            if (!isEligibleUrl(input.url)) throw new Error("Invalid navigation URL.");
+            this.tabRefs.delete(tab.id);
+            await chrome.tabs.update(tab.id, { url: input.url });
+            const loaded = await untilReady(async () => {
+              const current = await this.resolveTab(tab.id);
+              if (current.status !== "complete" || current.pendingUrl) return null;
+              if (current.url === state.url) {
+                const { frames } = await this.execDriver(tab.id, "batchState");
+                if (frames[0]?.result?.docToken === state.docToken) return null;
+              }
+              return current;
+            }, { timeoutMs: 10000 }, signal);
+            return { tabId: tab.id, url: loaded.url };
           }
+          default: return this.runTarget(tab, action, input, signal, state, guard);
         }
-        if (args.selector || args.text) {
-          let matched = false;
-          if (this.hasScripting()) {
-            try {
-              const { frames } = await this.execDriver(
-                tab.id,
-                "checkWait",
-                { selector: args.selector || "", text: args.text || "" },
-                { allFrames: true },
-              );
-              matched = frames.some((f) => f.result?.matched === true);
-            } catch {
-              await this.assertNotSecretBearing(current);
-              matched = Boolean(
-                await this.evaluateCdp(
-                  tab.id,
-                  `(() => {
-                    const sel = ${JSON.stringify(args.selector || "")};
-                    const txt = ${JSON.stringify(args.text || "")};
-                    if (sel && !document.querySelector(sel)) return false;
-                    if (txt && !(document.body?.innerText || '').includes(txt)) return false;
-                    return true;
-                  })()`,
-                  false,
-                  "wait condition fallback",
-                ),
-              );
-            }
-          } else {
-            await this.assertNotSecretBearing(current);
-            matched = Boolean(
-              await this.evaluateCdp(
-                tab.id,
-                `(() => {
-                  const sel = ${JSON.stringify(args.selector || "")};
-                  const txt = ${JSON.stringify(args.text || "")};
-                  if (sel && !document.querySelector(sel)) return false;
-                  if (txt && !(document.body?.innerText || '').includes(txt)) return false;
-                  return true;
-                })()`,
-                false,
-                "wait condition",
-              ),
-            );
-          }
-          if (matched) return { matched: args.selector ? "selector" : "text", tabId: tab.id };
-        }
-        return null;
-      });
-      if (pollResult) return pollResult;
-      await sleep(250);
-    }
-    throw new Error(`Timed out after ${timeoutMs}ms waiting for page condition.`);
+      },
+    });
   }
 
   async runEval(tab, args) {
@@ -2117,10 +2146,23 @@ export class BrowserController {
     return { ok: true };
   }
 
+  async readOrder(tab, frame, options) {
+    if (!frame?.documentId || frame.frameId !== 0 || tab.id !== options.tabId || tab.pendingUrl ||
+        urlOrigin(tab.url) !== options.origin) return null;
+    const results = await this.executeScripting({ tabId: tab.id, documentIds: [frame.documentId] },
+      { world: "ISOLATED", func: orderProof, args: [options] });
+    const [first] = results || [];
+    return results?.length === 1 && first.frameId === 0 && first.documentId === frame.documentId ? first.result : null;
+  }
+
   // Internal Link Pay Token inspection (`payment.inspect`).
   // Prefers WebMCP (`get_link_pay_token_merchant` + `set_link_pay_token`) in verified same-origin or
   // *.stripe.com frames, falling back to Stripe-documented DOM attributes in verified *.stripe.com frames.
   async runPaymentInspect(args = {}) {
+    return this.locks.withTabLock(Number(args.tabId), () => this.inspectPayment(args));
+  }
+
+  async inspectPayment(args) {
     const settings = await this.getSettings();
     if (settings.enabled === false) {
       throw new Error("Botkins Browser Control is paused in the extension popup.");
@@ -2139,10 +2181,43 @@ export class BrowserController {
       throw new Error("Payment inspection requires chrome.scripting.");
     }
     const allowLocalHttp = args?.allowLocalHttp === true || /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(currentOrigin);
-    const { webMcpFrameIds, stripeFrameIds } = await this.getVerifiedPaymentFrames(tab, {
+    const { webMcpFrameIds, stripeFrameIds, frameMetaById } = await this.getVerifiedPaymentFrames(tab, {
       currentOrigin,
       allowLocalHttp,
     });
+
+    if (args.phase === "receipt") {
+      const order = this.submittedOrders.get(tabId);
+      if (!order || order.origin !== approvedOrigin || order.checkoutId !== args.checkoutId ||
+          args.credentialType !== (order.merchantAccountId ? "link_pay_token" : "card")) return { supported: false };
+      const proof = await this.readOrder(tab, frameMetaById.get(0), proofArgs({ ...args, expectedOrder: order }, "receipt"));
+      if (!proof?.receipt) return { supported: false };
+      this.submittedOrders.delete(tabId);
+      return proof;
+    }
+    if (this.secretTabs.has(tabId) || (args.phase && !["review", "fill", "submit"].includes(args.phase))) return { supported: false };
+    const inspect = async (method) => {
+      if (!args.phase) return method;
+      const phase = args.phase === "review" ? "quote" : "recheck";
+      const proof = await this.readOrder(tab, frameMetaById.get(0), proofArgs(args, phase, method.merchantAccountId));
+      if (!proof?.checkout || (method.pageTotal != null && proof.checkout.amount !== method.pageTotal)) return { supported: false };
+      return { ...method, ...proof, merchantName: proof.checkout.merchantName, pageTotal: proof.checkout.amount };
+    };
+    if (args.phase && args.credentialType === "card") {
+      const { allowedFrames } = await this.getVerifiedCardFrames(tab, { allowLocalHttp });
+      for (const frame of allowedFrames) {
+        if (!frame.documentId) continue;
+        const { frames } = await this.execDriver(tab.id, "inspectCardFields", {
+          allowLocalHttp, expectedFrameOrigin: frame.origin,
+          ...(frame.isTopFrame && { expectedTopOrigin: currentOrigin }),
+          ...(frame.reason === "test_loopback_allowlist" && { allowedLoopbackOrigin: frame.origin }),
+        }, frameTargetOptions(frame));
+        if (frames[0]?.result?.ok && frames[0].result.fields?.includes("number")) {
+          return inspect({ supported: true, method: "virtual_card" });
+        }
+      }
+      return { supported: false };
+    }
 
     // 1. Prefer WebMCP in MAIN world, scoped strictly to verified same-origin or *.stripe.com frames.
     if (webMcpFrameIds.length > 0) {
@@ -2155,13 +2230,13 @@ export class BrowserController {
           const res = frame?.result;
           if (res?.webmcp) {
             if (res.supported && res.merchantAccountId) {
-              return {
+              return inspect({
                 supported: true,
                 method: "webmcp",
                 merchantAccountId: res.merchantAccountId,
                 merchantName: res.merchantName || tab.title || "",
                 frameId: typeof frame.frameId === "number" ? frame.frameId : 0,
-              };
+              });
             }
             if (res.reason) {
               return { supported: false, reason: res.reason };
@@ -2181,15 +2256,15 @@ export class BrowserController {
       );
       for (const frame of frames) {
         const res = frame?.result;
-        if (res?.ok && res.supported && res.merchantAccountId) {
-          return {
+        if (res?.ok && res.supported && res.merchantAccountId && (!args.phase || res.hasLptInput)) {
+          return inspect({
             supported: true,
             method: "stripe_dom",
             merchantAccountId: res.merchantAccountId,
             merchantName: res.merchantName || tab.title || "",
             ...(res.pageTotal !== undefined && { pageTotal: res.pageTotal }),
             frameId: frame.frameId,
-          };
+          });
         }
       }
     }
@@ -2258,6 +2333,7 @@ export class BrowserController {
         // Phase 1: Locate the single verified target frame WITHOUT sending the plaintext token.
         let targetMethod = null;
         let targetFrameId = null;
+        let account;
 
         if (webMcpFrameIds.length > 0) {
           try {
@@ -2270,6 +2346,7 @@ export class BrowserController {
             );
             if (hit) {
               targetMethod = "webmcp";
+              account = hit.result.merchantAccountId;
               targetFrameId = typeof hit.frameId === "number" ? hit.frameId : webMcpFrameIds[0];
             }
           } catch {}
@@ -2285,6 +2362,7 @@ export class BrowserController {
           const hit = frames.find((f) => f?.result?.ok && f.result.isStripeFrame && f.result.hasLptInput);
           if (hit) {
             targetMethod = "stripe_dom";
+            account = hit.result.merchantAccountId;
             targetFrameId = typeof hit.frameId === "number" ? hit.frameId : stripeFrameIds[0];
           }
         }
@@ -2301,9 +2379,13 @@ export class BrowserController {
           isTopFrame: targetFrameId === 0,
         };
         const pinnedFrames = targetFrameId === 0 ? [topFrameMeta] : [topFrameMeta, targetFrameMeta];
+        const guard = args.expectedOrder !== undefined || (submit && args.idempotencyKey !== undefined);
+        if (guard && this.secretTabs.has(rawTabId)) return { ...orderRefusal(), secretTabProtected: true };
+        if (guard && (!account || account !== args.merchantAccountId || !targetFrameMeta.documentId ||
+            !(await this.readOrder(tab, topFrameMeta, proofArgs(args, "check")))?.verified)) return orderRefusal();
 
         // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting the token.
-        if (submit) {
+        if (submit && !guard) {
           const checkTotalInFrame = async (frameMeta) => {
             try {
               const { frames } = await this.execDriver(
@@ -2381,6 +2463,9 @@ export class BrowserController {
 
         try {
         // Phase 3: Inject the Link Pay Token ONLY into the single pinned target frame.
+        if (guard && !(await this.readOrder(tab, topFrameMeta, proofArgs(args, "check")))?.verified) {
+          return { ...orderRefusal(), secretTabProtected: true };
+        }
         let filled = false;
         const targetScriptOpts = targetFrameMeta.documentId
           ? { tabId: tab.id, documentIds: [targetFrameMeta.documentId] }
@@ -2390,7 +2475,7 @@ export class BrowserController {
           const mcResults = await this.executeScripting(targetScriptOpts, {
             world: "MAIN",
             func: WEBMCP_SET_LPT_FUNC,
-            args: [token],
+            args: [token, guard],
           });
           const hit = (mcResults || []).find((f) => f?.result?.ok === true && f.result.filled === true);
           if (!hit) {
@@ -2410,6 +2495,7 @@ export class BrowserController {
               ...(targetFrameMeta.origin ? { expectedFrameOrigin: targetFrameMeta.origin } : {}),
               submit: false,
               skipPreVerify: true,
+              ...(guard && targetFrameMeta.isTopFrame && { order: proofArgs(args, "check") }),
             },
             frameTargetOptions(targetFrameMeta),
           );
@@ -2452,6 +2538,7 @@ export class BrowserController {
                     currency,
                     ...(frameMeta.origin ? { expectedFrameOrigin: frameMeta.origin } : {}),
                     ...(frameMeta.isTopFrame ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
+                    ...(guard && { order: proofArgs(args, "submit") }),
                   },
                   frameTargetOptions(frameMeta),
                 );
@@ -2460,9 +2547,9 @@ export class BrowserController {
                 return null;
               }
             };
-            let subRes = await runSubmitInFrame(targetFrameMeta);
+            let subRes = await runSubmitInFrame(guard ? topFrameMeta : targetFrameMeta);
             if (
-              targetFrameMeta.frameId !== 0 &&
+              !guard && targetFrameMeta.frameId !== 0 &&
               (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
             ) {
               const topRes = await runSubmitInFrame(topFrameMeta);
@@ -2478,6 +2565,7 @@ export class BrowserController {
           }
         }
 
+        if (guard && submitted) this.submittedOrders.set(tab.id, args.expectedOrder);
         return {
           filled,
           method: targetMethod,
@@ -2706,9 +2794,13 @@ export class BrowserController {
         }
 
         const primaryCardFrame = fieldAssignment.get("number");
+        const guard = args.expectedOrder !== undefined || (submit && args.idempotencyKey !== undefined);
+        if (guard && this.secretTabs.has(rawTabId)) return { ...orderRefusal(), secretTabProtected: true };
+        if (guard && ([...fieldAssignment.values()].some(f => !f.documentId) ||
+            !(await this.readOrder(tab, topFrame, proofArgs(args, "check")))?.verified)) return orderRefusal();
 
         // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting any card digits.
-        if (submit) {
+        if (submit && !guard) {
           const checkTotalInFrame = async (frame) => {
             try {
               const { frames } = await this.execDriver(
@@ -2802,6 +2894,9 @@ export class BrowserController {
         const filledFrameIds = new Set();
 
         for (const { frame, fields } of byFrame.values()) {
+          if (guard && !(await this.readOrder(tab, topFrame, proofArgs(args, "check")))?.verified) {
+            return { ...orderRefusal(), filled: filledFields.length > 0, secretTabProtected: true };
+          }
           const frameCard = {};
           if (fields.has("number")) frameCard.number = card.number;
           if (fields.has("expiry") || fields.has("expMonth") || fields.has("expYear")) {
@@ -2818,6 +2913,7 @@ export class BrowserController {
               "fillCardFields",
               {
                 card: frameCard,
+                ...(guard && frame.isTopFrame && { order: proofArgs(args, "check") }),
                 allowLocalHttp,
                 expectedFrameOrigin: frame.origin,
                 ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin } : {}),
@@ -2834,6 +2930,7 @@ export class BrowserController {
               if (res.code) err.secureCode = res.code;
               throw err;
             }
+            if (res.submitRefused === "order_mismatch") return { ...orderRefusal(), secretTabProtected: true };
             if (res.submitRefused === "cross_site_action") {
               // Retain the payment lock if frame 1 (or any earlier frame) was already written.
               return {
@@ -2881,6 +2978,7 @@ export class BrowserController {
                     currency,
                     expectedFrameOrigin: frame.origin,
                     ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
+                    ...(guard && { order: proofArgs(args, "submit") }),
                   },
                   frameTargetOptions(frame),
                 );
@@ -2891,7 +2989,7 @@ export class BrowserController {
             };
             let subRes = await runSubmitInFrame(topFrame);
             if (
-              primaryCardFrame.frameId !== 0 &&
+              !guard && primaryCardFrame.frameId !== 0 &&
               (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
             ) {
               const iframeSub = await runSubmitInFrame(primaryCardFrame);
@@ -2907,6 +3005,7 @@ export class BrowserController {
           }
         }
 
+        if (guard && submitted) this.submittedOrders.set(tab.id, args.expectedOrder);
         return {
           filled: true,
           filledFields,
@@ -3102,8 +3201,9 @@ export class BrowserController {
     });
   }
 
-  async run(toolName, args = {}) {
+  async run(toolName, args = {}, { signal } = {}) {
     const settings = await this.getSettings();
+    stopped(signal);
     if (settings.enabled === false) {
       throw new Error("Botkins Browser Control is paused in the extension popup.");
     }
@@ -3225,28 +3325,16 @@ export class BrowserController {
         });
       }
 
-      case "browser_click": {
+      case "browser_batch": {
         const tab = await this.resolveTab(args.tabId);
-        return await this.locks.withTabLock(tab.id, async () => {
-          await this.assertNotPaymentLocked(tab);
-          return await this.runClick(tab, args);
-        });
+        return this.locks.withTabLock(tab.id, () => this.runBatch(tab, args, signal));
       }
 
-      case "browser_type": {
-        const tab = await this.resolveTab(args.tabId);
-        return await this.locks.withTabLock(tab.id, async () => {
-          await this.assertNotPaymentLocked(tab);
-          return await this.runType(tab, args);
-        });
-      }
-
+      case "browser_click":
+      case "browser_type":
       case "browser_select": {
         const tab = await this.resolveTab(args.tabId);
-        return await this.locks.withTabLock(tab.id, async () => {
-          await this.assertNotPaymentLocked(tab);
-          return await this.runSelect(tab, args);
-        });
+        return this.locks.withTabLock(tab.id, () => this.runTarget(tab, toolName.slice(8), args, signal));
       }
 
       case "browser_press": {
@@ -3267,7 +3355,7 @@ export class BrowserController {
 
       case "browser_wait": {
         const tab = await this.resolveTab(args.tabId);
-        return await this.runWait(tab, args);
+        return await this.runWait(tab, args, signal);
       }
 
       case "browser_eval": {

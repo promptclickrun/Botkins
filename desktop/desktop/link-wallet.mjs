@@ -74,10 +74,10 @@ export function validateLinkExternalUrl(
     return null;
   }
   const host = parsed.hostname.toLowerCase();
-  if (parsed.protocol === "https:" && allowedHosts.has(host)) {
+  if (!parsed.username && !parsed.password && !parsed.port && parsed.protocol === "https:" && allowedHosts.has(host)) {
     return parsed.toString();
   }
-  if (allowLoopback && (parsed.protocol === "http:" || parsed.protocol === "https:") && isLoopbackHost(host)) {
+  if (allowLoopback && !parsed.username && !parsed.password && (parsed.protocol === "http:" || parsed.protocol === "https:") && isLoopbackHost(host)) {
     return parsed.toString();
   }
   if (strict) {
@@ -199,6 +199,21 @@ export function normalizeCardBrand(raw) {
   if (!norm) return null;
   const mapped = CARD_BRAND_ALIASES[norm] || norm;
   return VALID_CARD_BRANDS.has(mapped) ? mapped : null;
+}
+
+// The SpendRequest's top-level card is the virtual credential, not the
+// funding card. Do not infer a selection from the first entry of a list.
+export function maskedFundingSource(info, request, requestedId) {
+  const methods = info?.eligible_payment_methods ?? info?.agent_wallet_eligible_payment_methods ?? info?.eligible_payment_details;
+  if (!Array.isArray(methods)) return null;
+  const selected = request?.payment_details?.id ?? request?.payment_details ?? requestedId;
+  const matches = methods.filter((m) => m && m.eligible !== false && m.is_eligible !== false &&
+    (selected ? m.id === selected : m.is_default === true || methods.length === 1));
+  if (matches.length !== 1) return null;
+  const card = matches[0].card ?? matches[0];
+  const brand = normalizeCardBrand(card.brand);
+  return brand && brand !== "unknown" && typeof card.last4 === "string" && /^\d{4}$/.test(card.last4)
+    ? { brand, last4: card.last4 } : null;
 }
 
 function escapeRegExp(s) {
@@ -654,7 +669,7 @@ function formatTermsMismatchLog(check, req, expected, { duplicate = false } = {}
   );
 }
 
-function checkSpendRequestTerms(req, expected, { requireExplicitTestMode = false } = {}) {
+export function checkSpendRequestTerms(req, expected, { requireExplicitTestMode = false } = {}) {
   if (!isPlainObject(req)) return { ok: false, field: "response", reason: "not_an_object" };
   if (typeof req.id !== "string" || !req.id.trim()) return { ok: false, field: "id", reason: "missing" };
   if (
@@ -687,7 +702,7 @@ function checkSpendRequestTerms(req, expected, { requireExplicitTestMode = false
     try {
       const a = new URL(req.merchant_url);
       const b = new URL(expected.merchantUrl);
-      if (a.origin !== b.origin) return { ok: false, field: "merchant_url", reason: "origin_mismatch" };
+      if (a.username || a.password || a.origin !== b.origin) return { ok: false, field: "merchant_url", reason: "origin_mismatch" };
     } catch {
       return { ok: false, field: "merchant_url", reason: "invalid_url" };
     }
@@ -727,16 +742,6 @@ function checkSpendRequestTerms(req, expected, { requireExplicitTestMode = false
     return { ok: false, field: "test_mode", reason: "unconfirmed_duplicate_test_mode" };
   }
   return { ok: true, providerModeConfirmed };
-}
-
-function isSparseSpendRequest(req) {
-  if (!isPlainObject(req)) return false;
-  return (
-    req.amount === undefined ||
-    req.currency === undefined ||
-    req.credential_type === undefined ||
-    (req.merchant_url === undefined && req.merchant_account_id === undefined)
-  );
 }
 
 const SAFE_CREDENTIAL_RETRIEVE_CODES = new Set([
@@ -832,6 +837,41 @@ export class LinkWallet {
 
   #refreshPromise;
   #pendingConnect;
+  #pollWaits = new Map();
+  #cancelListeners = new Set();
+
+  // Called by an optional host callback/deep link. Ignore callback contents:
+  // the next authenticated GET is the only authority for approval.
+  notifySpendRequestChanged(id) {
+    const waits = this.#pollWaits.get(id);
+    if (!waits?.size) return false;
+    for (const wake of waits) wake();
+    return true;
+  }
+
+  #waitForChange(id, ms, signal) {
+    return new Promise((resolve) => {
+      const waits = this.#pollWaits.get(id) ?? new Set();
+      const wake = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", wake);
+        waits.delete(wake);
+        if (!waits.size) this.#pollWaits.delete(id);
+        resolve();
+      };
+      const timer = setTimeout(wake, ms);
+      this.#pollWaits.set(id, waits.add(wake));
+      signal?.addEventListener("abort", wake, { once: true });
+      if (signal?.aborted) wake();
+    });
+  }
+
+  // Local cancellation takes effect before the first network await, including
+  // requests from Settings and the terminal, even when remote cancellation fails.
+  onSpendCancellation(listener) {
+    this.#cancelListeners.add(listener);
+    return () => this.#cancelListeners.delete(listener);
+  }
 
   allowsLoopbackExternalUrls() {
     return isLoopbackBaseUrl(this.authBaseUrl) || isLoopbackBaseUrl(this.apiBaseUrl);
@@ -1153,6 +1193,7 @@ export class LinkWallet {
    * Revokes refresh/access tokens at Link and wipes sealed tokens + metadata from vault.
    */
   async disconnect() {
+    for (const listener of this.#cancelListeners) listener(null);
     this.#assertVaultUnlocked("Unlock or reset the Botkins credential vault before disconnecting Link.");
     this.#pendingConnect = null;
     const tokens = this.#readTokens();
@@ -1305,6 +1346,22 @@ export class LinkWallet {
     return data;
   }
 
+  // An acknowledgement may contain only an ID. Resolve it without requesting
+  // credentials. The read must stand on its own and cannot repair a conflict.
+  async #resolveSpendAcknowledgement(ack, input, signal, duplicate = false) {
+    const merchant = input.credentialType === "card" ? "merchant_url" : "merchant_account_id";
+    if (!["status", "amount", "currency", "credential_type", merchant].some((key) => ack[key] === undefined) ||
+        typeof ack.id !== "string" || !ack.id.trim()) return ack;
+    const full = await this.retrieveSpendRequest(ack.id, { signal }).catch(() => null);
+    if (!full || full.id !== ack.id || !LINK_STATUSES.includes(full.status) ||
+        !checkSpendRequestTerms(full, input, { requireExplicitTestMode: duplicate }).ok ||
+        !checkSpendRequestTerms({ ...full, ...ack }, input).ok) return null;
+    for (const key of ["merchant_name", "line_items", "totals", "delivery", "expires_at"]) {
+      if (ack[key] != null && full[key] != null && JSON.stringify(ack[key]) !== JSON.stringify(full[key])) return null;
+    }
+    return { ...ack, ...full };
+  }
+
   /**
    * Creates a spend request after pre-flight validation and user-info spend-limit/verification checks.
    */
@@ -1333,15 +1390,8 @@ export class LinkWallet {
     if (status < 200 || status >= 300 || !isPlainObject(data)) {
       const dup = data?.error?.duplicate_spend_request;
       if (isPlainObject(dup) && typeof dup.id === "string" && dup.id.trim()) {
-        let candidate = dup;
-        let dupCheck = checkSpendRequestTerms(candidate, input, { requireExplicitTestMode: true });
-        if (!dupCheck.ok && isSparseSpendRequest(candidate)) {
-          const fetched = await this.retrieveSpendRequest(dup.id, { signal }).catch(() => null);
-          if (isPlainObject(fetched) && String(fetched.id || "").trim() === dup.id.trim()) {
-            candidate = fetched;
-            dupCheck = checkSpendRequestTerms(candidate, input, { requireExplicitTestMode: true });
-          }
-        }
+        const candidate = await this.#resolveSpendAcknowledgement(dup, input, signal, true);
+        const dupCheck = checkSpendRequestTerms(candidate, input, { requireExplicitTestMode: true });
         if (!dupCheck.ok) {
           this.log(formatTermsMismatchLog(dupCheck, candidate, input, { duplicate: true }));
           throw new LinkWalletError(
@@ -1355,6 +1405,7 @@ export class LinkWallet {
         }
         return {
           request: candidate,
+          fundingSource: maskedFundingSource(userInfo, candidate, input.paymentDetails),
           idempotencyKey,
           duplicate: true,
           providerModeConfirmed: dupCheck.providerModeConfirmed,
@@ -1366,7 +1417,8 @@ export class LinkWallet {
         details: redactPaymentSecrets(data),
       });
     }
-    const termsCheck = checkSpendRequestTerms(data, input, { requireExplicitTestMode: false });
+    const request = await this.#resolveSpendAcknowledgement(data, input, signal);
+    const termsCheck = checkSpendRequestTerms(request, input, { requireExplicitTestMode: false });
     if (!termsCheck.ok) {
       this.log(formatTermsMismatchLog(termsCheck, data, input, { duplicate: false }));
       throw new LinkWalletError(
@@ -1379,7 +1431,8 @@ export class LinkWallet {
       );
     }
     return {
-      request: data,
+      request,
+      fundingSource: maskedFundingSource(userInfo, request, input.paymentDetails),
       idempotencyKey,
       duplicate: false,
       providerModeConfirmed: termsCheck.providerModeConfirmed,
@@ -1509,6 +1562,7 @@ export class LinkWallet {
   async cancelSpendRequest(id, { signal } = {}) {
     const cleanId = cleanLine(id, 120);
     if (!cleanId) throw new LinkWalletError("Spend request ID is required.", { code: "invalid_id" });
+    for (const listener of this.#cancelListeners) listener(cleanId);
     const { status, data, rawBody } = await this.#apiFetch(
       "POST",
       `/spend_requests/${encodeURIComponent(cleanId)}/cancel`,
@@ -1555,7 +1609,7 @@ export class LinkWallet {
       signal,
       onUpdate,
       onAutoResumeAction,
-      sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+      sleep = (ms) => this.#waitForChange(id, ms, signal),
     } = {},
   ) {
     const start = this.now();
@@ -1569,6 +1623,7 @@ export class LinkWallet {
       }
       attempts += 1;
       latest = await this.retrieveSpendRequest(id, { signal });
+      if (signal?.aborted) return { timedOut: false, aborted: true, request: null };
       if (!latest) {
         throw new LinkWalletError(`Spend request "${id}" was not found.`, { code: "not_found", status: 404 });
       }

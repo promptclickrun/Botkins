@@ -32,7 +32,15 @@ const targetBrowser = {
 };
 const targetTab = {
   ...number,
-  description: "Optional browser tab id. Defaults to the active eligible tab in the target browser.",
+  description: "Tab id. Defaults to this chat's pinned tab, then the active eligible tab. Specify browser and tabId to switch.",
+};
+const delta = { ...boolean, description: "Return only changed elements and text since this chat's last snapshot of the tab. Falls back to a full snapshot." };
+const condition = {
+  selector: string, ref: string, text: string, urlContains: string,
+  state: { ...string, enum: ["visible", "actionable", "hidden"], description: "Default visible. Actionable also requires an enabled, unobscured target in the viewport." },
+  value: { ...string, description: "Exact live input or selected option value. Never check secrets." },
+  selectedLabel: string, checked: boolean, textEquals: { ...string, description: "Exact trimmed visible text of this target, e.g. a cart quantity." },
+  stableMs: number, timeoutMs: number,
 };
 
 /**
@@ -93,6 +101,7 @@ export const BROWSER_TOOLS = [
     description: "Reads the current page's title, URL, visible text, and interactive elements (buttons, links, inputs, selects) with stable CSS selectors and ref ids for clicking or typing. Works across paired Chrome/Edge extensions and the built-in Chromium browser.",
     parameters: object({
       tabId: targetTab,
+      delta,
       maxChars: { ...number, description: "Maximum visible text characters to return (default 12000, max 50000)." },
       browser: targetBrowser,
     }),
@@ -177,12 +186,10 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_wait",
     readOnly: true,
-    description: "Waits for a CSS `selector`, visible `text`, URL substring, or fixed milliseconds (`ms`, max 15000) in a paired extension or built-in Chromium tab.",
+    description: "Wait for all supplied conditions in a paired extension or built-in Chromium tab. Use selector/ref with value, checked, selectedLabel or textEquals for a specific outcome. text alone matches the page.",
     parameters: object({
       tabId: targetTab,
-      selector: string,
-      text: string,
-      urlContains: string,
+      ...condition,
       ms: { ...number, description: "Fixed wait in ms (default 1000 when no condition given; max 15000)." },
       timeoutMs: { ...number, description: "Maximum time to wait for a condition (default 10000, max 25000)." },
       browser: targetBrowser,
@@ -191,7 +198,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_batch",
     readOnly: false,
-    description: "Runs up to 15 typed browser actions (`click`, `type`, `select`, `press`, `scroll`, `wait`, `navigate`) in one round-trip in a paired extension or built-in Chromium tab, with stop-on-error (default true) and optional final `snapshot: true`.",
+    description: "Run up to 15 actions on one paired extension or built-in Chromium tab. Use fill with fields of {selector or ref, text} to replace non-secret inputs or {selector or ref, value} for selects. Each field counts as an action. Use verify for stable final checks, snapshot for the resulting page. Stops on unexpected navigation, dialogs, stale refs or failed checks. Never send secrets.",
     parameters: object({
       tabId: targetTab,
       steps: {
@@ -200,13 +207,11 @@ export const BROWSER_TOOLS = [
         items: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["click", "type", "select", "press", "scroll", "wait", "navigate"] },
-            ref: string,
-            selector: string,
-            text: string,
+            action: { type: "string", enum: ["click", "type", "select", "fill", "press", "scroll", "wait", "verify", "navigate"] },
+            ...condition,
+            fields: { type: "array", minItems: 1, maxItems: 15, items: object({ selector: string, ref: string, text: string, value: string, label: string, index: number }) },
             clear: boolean,
             submit: boolean,
-            value: string,
             label: string,
             index: number,
             key: string,
@@ -216,15 +221,15 @@ export const BROWSER_TOOLS = [
             y: number,
             doubleClick: boolean,
             url: string,
-            urlContains: string,
             ms: number,
-            timeoutMs: number,
           },
           required: ["action"],
           additionalProperties: false,
         },
       },
-      stopOnError: { ...boolean, description: "Stop immediately if a step fails (default true)." },
+      verify: { type: "array", maxItems: 15, items: object(condition), description: "All checks must hold together after the last action, e.g. [{selector:'#qty',value:'2'}]." },
+      delta,
+      stopOnError: { ...boolean, description: "Stop immediately if a step fails (default true). False can skip a missing optional selector only." },
       snapshot: { ...boolean, description: "Include a final browser_snapshot after the batch settles (default false)." },
       maxChars: { ...number, description: "Maximum visible text characters when `snapshot: true`." },
       browser: targetBrowser,
@@ -301,8 +306,48 @@ const SAFE_PAYMENT_ERROR_MESSAGES = new Map([
   ["tab_locked", "Refused payment action: tab is locked."],
   ["not_supported", "This checkout page does not support the requested payment method."],
 ]);
-const SECRET_ASK_TOOLS = new Set(["payment.cardFill", "payment.lptFill", "secure.fill"]);
-const SAFE_SUBMIT_REFUSALS = new Set(["cross_site_action", "origin_changed", "amount_mismatch", "total_unreadable", "no_submit_button"]);
+const SECRET_ASK_TOOLS = new Set(["payment.cardFill", "payment.lptFill", "secure.fill", "screen.tab"]);
+const MAX_TAB_JPEG = Math.floor(1.3 * 1024 * 1024);
+
+function tabFrame(result) {
+  const { jpeg, width, height } = result ?? {};
+  if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 65535)) return null;
+  if (typeof jpeg !== "string" || jpeg.length > 4 * Math.ceil(MAX_TAB_JPEG / 3) || !jpeg.startsWith("/9j/")) return null;
+  const bytes = Buffer.from(jpeg, "base64");
+  if (bytes.length > MAX_TAB_JPEG || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9 || bytes.toString("base64") !== jpeg) return null;
+  return { jpeg, width, height };
+}
+const SAFE_SUBMIT_REFUSALS = new Set(["order_mismatch", "cross_site_action", "origin_changed", "amount_mismatch", "total_unreadable", "no_submit_button"]);
+
+// The private checkout protocol is deliberately narrower than arbitrary browser
+// answers. Never forward page text, field values, URLs or unrecognized terms.
+function paymentProof(result, args) {
+  const receipt = args.phase === "receipt";
+  const value = receipt ? result?.receipt : result?.checkout;
+  const text = (s, max) => typeof s === "string" && s.length <= max && s.trim() &&
+    !/[\p{Cc}\p{Cf}]|(?:\d[ -]?){12,}|\b(?:lpt|tok|pm|sk|lsrq)_/iu.test(s);
+  const only = (obj, keys) => obj && typeof obj === "object" && Object.keys(obj).every(k => keys.includes(k));
+  const base = ["origin", "checkoutId", "merchantName", "merchantAccountId", "amount", "currency"];
+  if (result?.supportsOrderGuard !== true || !value || !args.origin || value.origin !== args.origin ||
+      !text(value.checkoutId, 200) || !text(value.merchantName, 140) || !Number.isSafeInteger(value.amount) || value.amount < 1 ||
+      typeof value.currency !== "string" || !/^[a-z]{3}$/.test(value.currency) ||
+      (args.credentialType === "card" ? value.merchantAccountId !== undefined :
+        !text(value.merchantAccountId, 120) || !/^acct_[A-Za-z0-9_]+$/.test(value.merchantAccountId))) return null;
+  if (receipt) {
+    if (!only(value, [...base, "verified", "status", "orderId"]) || value.checkoutId !== args.checkoutId ||
+        value.verified !== true || value.status !== "confirmed" || !text(value.orderId, 80) ||
+        !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value.orderId)) return null;
+    return { supportsOrderGuard: true, receipt: value };
+  }
+  if (!only(value, [...base, "lineItems", "totals", "delivery", "expressCheckout"]) || value.expressCheckout !== false ||
+      !text(value.delivery, 240) || !Array.isArray(value.lineItems) || !value.lineItems.length || value.lineItems.length > 50 ||
+      !value.lineItems.every(i => only(i, ["name", "variant", "sku", "quantity", "unitAmount"]) && text(i.name, 160) &&
+        (i.variant === null || text(i.variant, 160)) && (i.sku === undefined || text(i.sku, 100)) &&
+        Number.isSafeInteger(i.quantity) && i.quantity > 0 && Number.isSafeInteger(i.unitAmount) && i.unitAmount >= 0) ||
+      !Array.isArray(value.totals) || value.totals.length > 20 || !value.totals.every(t =>
+        only(t, ["type", "displayText", "amount"]) && text(t.type, 40) && text(t.displayText, 120) && Number.isSafeInteger(t.amount))) return null;
+  return { supportsOrderGuard: true, checkout: value };
+}
 const SAFE_CARD_FILL_FIELDS = new Set([
   "number",
   "expiry",
@@ -372,6 +417,8 @@ export function cleanBrowserState(input) {
     ...(version && { version }),
     // The extension enforces a workflow credential's `destinations` in the page (extension/src/dom-driver.mjs).
     ...(input.pinnedFill === true && { pinnedFill: true }),
+    ...(input.batchV1 === true && { batchV1: true }),
+    ...(input.tabViewV1 === true && { tabViewV1: true }),
   };
 }
 
@@ -402,7 +449,7 @@ export class BrowserTools {
   enabledDevices() {
     return this.devices().filter((device) => {
       const state = device.browser;
-      return state ? state.enabled !== false : true;
+      return state?.enabled !== false && this.isLive(device.id);
     });
   }
 
@@ -424,6 +471,13 @@ export class BrowserTools {
     if (device?.kind !== "browser") throw new Failure("Only a browser extension can update browser state.");
     const next = cleanBrowserState(input);
     this.store.setBrowser(deviceId, next);
+    if (!next.enabled || !next.tabViewV1) {
+      for (const entry of this.pending.values()) {
+        if (entry.ask.deviceId === deviceId && entry.ask.tool === "screen.tab") {
+          entry.reject(new Error("Browser tab control is unavailable."));
+        }
+      }
+    }
     this.changed();
     this.onTools();
     return next;
@@ -485,13 +539,15 @@ export class BrowserTools {
 
   /** Lists paired browser extensions with live connection and control state. */
   listDevices() {
-    return this.devices().map((device) => ({
+    return this.enabledDevices().map((device) => ({
       id: device.id,
       name: device.name,
       platform: device.platform,
       connected: this.isLive(device.id),
       enabled: device.browser ? device.browser.enabled !== false : true,
       mode: device.browser?.mode ?? "all",
+      ...(device.browser?.batchV1 === true && { batchV1: true }),
+      ...(device.browser?.tabViewV1 === true && { tabViewV1: true }),
       ...(device.browser?.browser && { browser: device.browser.browser }),
       ...(device.browser?.profile && { profile: device.browser.profile }),
       lastSeenAt: device.lastSeenAt,
@@ -506,6 +562,8 @@ export class BrowserTools {
     }
     if (!selector) return enabled[0];
     const query = String(selector).trim();
+    if (!query) throw new Error("Specify a browser id or name.");
+    if (this.devices().some(d => d.id === query && !enabled.includes(d))) throw new Error("That browser is offline or paused.");
     const byId = enabled.find((d) => d.id === query);
     if (byId) return byId;
     const lower = query.toLowerCase();
@@ -631,7 +689,8 @@ export class BrowserTools {
 
     const tabId = Number(payload?.tabId);
     const origin = String(payload?.origin || "").trim();
-    if (!Number.isInteger(tabId) || tabId < 0) {
+    if (!Number.isInteger(tabId) || tabId < 0 || (payload.phase !== undefined &&
+        (!["review", "fill", "submit", "receipt"].includes(payload.phase) || !["card", "link_pay_token"].includes(payload.credentialType)))) {
       return Promise.reject(new Error("Invalid payment inspect payload."));
     }
 
@@ -642,6 +701,8 @@ export class BrowserTools {
       tool: "payment.inspect",
       args: {
         tabId,
+        ...(payload.phase && { phase: payload.phase, credentialType: payload.credentialType }),
+        ...(payload.phase === "receipt" && { checkoutId: payload.checkoutId }),
         ...(origin && { origin }),
         ...(payload?.currency && { currency: String(payload.currency) }),
         ...(payload?.allowLocalHttp === true && { allowLocalHttp: true }),
@@ -706,6 +767,8 @@ export class BrowserTools {
         tabId,
         ...(origin && { origin }),
         token,
+        ...(payload.expectedOrder !== undefined && { expectedOrder: structuredClone(payload.expectedOrder) }),
+        ...(payload.idempotencyKey && { idempotencyKey: payload.idempotencyKey }),
         ...(Number.isInteger(payload?.expectedAmount) && { expectedAmount: payload.expectedAmount }),
         ...(payload?.currency && { currency: String(payload.currency) }),
         ...(payload?.merchantAccountId && { merchantAccountId: String(payload.merchantAccountId) }),
@@ -803,6 +866,8 @@ export class BrowserTools {
         tabId,
         ...(origin && { origin }),
         card,
+        ...(payload.expectedOrder !== undefined && { expectedOrder: structuredClone(payload.expectedOrder) }),
+        ...(payload.idempotencyKey && { idempotencyKey: payload.idempotencyKey }),
         ...(Number.isInteger(payload?.expectedAmount) && { expectedAmount: payload.expectedAmount }),
         ...(payload?.currency && { currency: String(payload.currency) }),
         submit: payload?.submit === true,
@@ -842,6 +907,51 @@ export class BrowserTools {
     });
   }
 
+  /** Host viewer only. The working-tab adapter sanitizes events before dispatch. */
+  async workingTab(deviceId, args, { signal } = {}) {
+    if (signal?.aborted) throw new Error("Stopped.");
+    if (!deviceId || !this.enabledDevices().some(d => d.id === deviceId && d.browser?.tabViewV1 === true)) {
+      throw new Error("Connect and enable a browser extension that supports tab viewing.");
+    }
+    const { action, tabId, events } = args ?? {};
+    if (!["frame", "input", "back", "release"].includes(action) || !Number.isSafeInteger(tabId) || tabId <= 0 ||
+        // Empty input takes the extension-side lease before the viewer gets control.
+        (action === "input" && (!Array.isArray(events) || events.length > 64))) {
+      throw new Error("Invalid browser tab request.");
+    }
+    if (this.pending.size >= MAX_ASKS) throw new Error("Too many browser requests are waiting.");
+    // Keep one id across sync snapshots. The extension deduplicates by id; never retry input.
+    const id = randomBytes(9).toString("base64url");
+    const ask = { id, deviceId, tool: "screen.tab", at: this.now(), args: { action, tabId } };
+    if (action === "input") {
+      try {
+        ask.args.events = structuredClone(events);
+      } catch {
+        throw new Error("Invalid browser tab input.");
+      }
+    }
+    return new Promise((resolve, reject) => {
+      const done = (settle, value) => {
+        if (!this.pending.delete(id)) return;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        delete ask.args.events;
+        this.secretAskVersions.delete(deviceId);
+        this.changed();
+        settle(value);
+      };
+      const onAbort = () => done(reject, new Error("Stopped."));
+      const timer = setTimeout(() => done(reject, new Error("Browser tab request timed out.")), 8000);
+      timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.pending.set(id, {
+        ask, tool: { name: ask.tool }, timers: [timer],
+        resolve: value => done(resolve, value), reject: error => done(reject, error),
+      });
+      this.changed();
+    });
+  }
+
   /** Runs a browser tool call and waits for the extension to answer via `link.browser.answer`. */
   call(name, args = {}, { botId, chatId, signal } = {}) {
     const tool = BY_NAME.get(String(name));
@@ -858,6 +968,7 @@ export class BrowserTools {
     } catch (error) {
       return Promise.reject(error);
     }
+    if (name === "browser_batch" && !device.browser?.batchV1) return Promise.reject(new Error("Update the extension for local batches."));
     if (this.pending.size >= MAX_ASKS) return Promise.reject(new Error("Too many browser tool calls are waiting. Try again in a moment."));
     if (signal?.aborted) return Promise.reject(new Error("Stopped."));
 
@@ -901,6 +1012,12 @@ export class BrowserTools {
   answer(deviceId, id, answer) {
     const entry = this.pending.get(String(id));
     if (!entry || entry.ask.deviceId !== deviceId) throw new Failure("That browser request is no longer open.");
+    if (entry.ask.tool === "screen.tab") {
+      const result = answer?.ok === true && answer.result;
+      const out = entry.ask.args.action === "frame" ? tabFrame(result) : result?.ok === true && { ok: true };
+      if (!out) return entry.reject(new Error("The browser extension couldn't complete the tab request."));
+      return entry.resolve(out);
+    }
     if (answer?.ok !== true) {
       const isPaymentAsk = Boolean(entry.tool.paymentCardFill || entry.tool.paymentLptFill || entry.tool.paymentInspect);
       if (isPaymentAsk) {
@@ -956,7 +1073,7 @@ export class BrowserTools {
     if (entry.tool.paymentLptFill) {
       const out = {
         filled: result?.filled === true,
-        method: result?.method === "stripe_dom" ? "stripe_dom" : "webmcp",
+        ...(["stripe_dom", "webmcp"].includes(result?.method) && { method: result.method }),
         submitted: result?.submitted === true,
         secretTabProtected: result?.secretTabProtected === true,
       };
@@ -965,6 +1082,19 @@ export class BrowserTools {
       return entry.resolve(out);
     }
     if (entry.tool.paymentInspect) {
+      if (entry.ask.args.phase) {
+        const proof = paymentProof(result, entry.ask.args);
+        if (!proof) return entry.resolve({ supported: false });
+        if (proof.receipt) return entry.resolve(proof);
+        const { merchantName, merchantAccountId, amount } = proof.checkout;
+        if (result.supported !== true || (result.pageTotal != null && result.pageTotal !== amount) ||
+            result.merchantAccountId !== merchantAccountId || (result.merchantName && result.merchantName !== merchantName)) {
+          return entry.resolve({ supported: false });
+        }
+        return entry.resolve({ ...proof, supported: true, merchantName, pageTotal: amount,
+          ...(merchantAccountId && { merchantAccountId }),
+          ...(["stripe_dom", "webmcp", "virtual_card"].includes(result.method) && { method: result.method }) });
+      }
       const out = {
         supported: result?.supported === true,
         ...(result?.method && { method: String(result.method).slice(0, 32) }),

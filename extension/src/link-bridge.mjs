@@ -80,7 +80,7 @@ export class BrowserHostClient {
         this.options.onHosts?.(hosts);
       },
       onParts: (parts) => {
-        if (Array.isArray(parts?.asks) && parts.asks.length > 0) {
+        if (Array.isArray(parts?.asks)) {
           this.options.onAsks?.(parts.asks);
         }
       },
@@ -92,6 +92,7 @@ export class BrowserHostClient {
   }
 
   stop() {
+    this.options.onAsks?.([]);
     this.announced = false;
     this.client.stop();
     this.fetcher.rest?.();

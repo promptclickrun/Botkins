@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +37,7 @@ function makeWorkspace(t, { computerUse = false, approval = "ask", screenHost, e
   const ws = new Workspace(dir, client, () => {}, {
     computerUse: {
       ...(cuaClient ? { client: cuaClient } : { command: process.execPath, args: [FIXTURE], env: driverEnv }),
+      hasScreenViewer: () => !!screenHost?.viewers().length,
       onActivity: (activity, frame) => {
         onActivity?.(activity, frame);
         screenHost?.noteBotActivity(activity, frame);
@@ -215,8 +217,9 @@ test("curated tools observe without screenshots by default, default actions to b
   assert.ok(obsShot.screenshot.data.length > 10);
 
   // 4. computer_act requires Botkins approval when approval="ask"; denying blocks execution.
+  const denied = once(ws.events, "request");
   const deniedPromise = tools.get("computer_act").handler({ action: "click", pid: 4242, element_token: "tok-submit" });
-  await new Promise((r) => setImmediate(r));
+  await denied;
   const pendingDeny = ws.interactions.snapshot().find((r) => r.kind === "permission");
   assert.ok(pendingDeny, "computer_act must prompt for approval");
   ws.interactions.respond(pendingDeny.id, { action: "deny" });
@@ -224,8 +227,9 @@ test("curated tools observe without screenshots by default, default actions to b
   assert.equal(readLog().filter((c) => c.name === "click").length, 0);
 
   // 5. Approving executes with delivery_mode: "background" by default, passes effect/escalation verbatim, and emits to ScreenHost!
+  const approved = once(ws.events, "request");
   const okPromise = tools.get("computer_act").handler({ action: "click", pid: 4242, element_token: "tok-needs-escalation" });
-  await new Promise((r) => setImmediate(r));
+  await approved;
   const pendingAllow = ws.interactions.snapshot().find((r) => r.kind === "permission");
   assert.ok(pendingAllow);
   ws.interactions.respond(pendingAllow.id, { action: "approve" });
@@ -245,6 +249,108 @@ test("curated tools observe without screenshots by default, default actions to b
   assert.equal(frame.activity.botName, bot.name);
   assert.equal(frame.activity.deliveryMode, "background");
   assert.equal(frame.activity.pointerUntouched, true);
+});
+
+test("sequence refreshes rotating AX tokens before permission, before input and for proof; stops on no change", async t => {
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, { computerUse: true, env: { FAKE_CUA_TREE_MARKDOWN: "1", FAKE_CUA_STRICT_SCHEMA: "1" } });
+  const tools = new Map(ws.sessionTools(bot, chat, run, task).map(tool => [tool.name, tool.handler]));
+  const target = { pid: 4242, window_id: "23068674" };
+  await tools.get("computer_observe")(target);
+  const element_token = "s00000001:54";
+  const click = { action: "click", element_token };
+  const sequence = steps => tools.get("computer_sequence")({ ...target, steps });
+  await assert.rejects(sequence([click, { ...click, x: 1 }]), /Invalid computer step/);
+  await assert.rejects(sequence([{ ...click, element_token: "s00000001:57" }]), /secure/);
+  assert.equal(ws.interactions.snapshot().length, 0);
+  const first = once(ws.events, "request");
+  const pending = sequence([{ ...click, expect: "focused" }, { action: "set_value", element_token, text: "private checked=true" }, click, click]);
+  let event = first;
+  for (let i = 1; i <= 3; i++) {
+    await event;
+    const [card] = ws.interactions.snapshot();
+    assert.match(card.title, new RegExp(`Step ${i} of 4`));
+    assert.ok(!card.remember);
+    if (i < 3) event = once(ws.events, "request");
+    ws.interactions.respond(card.id, { action: "approve" });
+  }
+  const raw = await pending;
+  assert.doesNotMatch(raw, /private|Email or phone|screenshot|password/i);
+  const { ok, stoppedAt, results } = JSON.parse(raw);
+  assert.equal(ok, false);
+  assert.equal(stoppedAt, 3);
+  assert.deepEqual(results.map(r => [r.outcome, r.verified]), [["focused", true], ["value_matches", true], ["changed", false]]);
+  assert.deepEqual(results.map(r => r.changes.length), [1, 1, 0]);
+  const log = readLog();
+  const reads = log.filter(c => c.name === "get_window_state");
+  assert.equal(reads.length, 11);
+  assert.ok(reads.every(c => c.args.include_screenshot === false));
+  assert.deepEqual(log.filter(c => c.name !== "get_window_state").map(c => c.args.element_token), ["s00000004:54", "s00000007:54", "s00000010:54"]);
+});
+
+test("a fresh read blocks a changed target after approval even when token and revision are unchanged", async t => {
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, { computerUse: true });
+  const cu = ws.computerUse;
+  const driver = cu.client.callTool.bind(cu.client);
+  let changed = false;
+  cu.client.callTool = async (...args) => {
+    const result = await driver(...args);
+    if (args[0] === "get_window_state") {
+      result.data.ui_tree_revision = 1;
+      if (changed) result.data.elements[0].label = "Other field";
+    }
+    return result;
+  };
+  await cu.observe({ pid: 4242 });
+  const tool = ws.sessionTools(bot, chat, run, task).find(tool => tool.name === "computer_sequence");
+  const request = once(ws.events, "request");
+  const pending = tool.handler({ pid: 4242, window_id: "1001", steps: [{ action: "click", element_token: "tok-search" }] });
+  await request;
+  changed = true;
+  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "approve" });
+  await assert.rejects(pending, /stale token/);
+  assert.ok(!readLog().some(c => c.name === "click"));
+});
+
+test("takeover withdraws pending permission, drains in-flight work, and invalidates old handles", async t => {
+  const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, { computerUse: true });
+  const control = ws.computerUse;
+  await control.observe({ pid: 4242 });
+  const tool = ws.sessionTools(bot, chat, run, task).find(tool => tool.name === "computer_sequence");
+  const invoke = () => tool.handler({ pid: 4242, window_id: "1001", steps: [{ action: "click", element_token: "tok-search" }] });
+  const request = once(ws.events, "request");
+  const stopped = assert.rejects(invoke(), /paused|abort/i);
+  await request;
+  const [card] = ws.interactions.snapshot();
+  const release = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const work = control.withControl(undefined, () => { started.resolve(); return release.promise; });
+  await started.promise;
+  let drained = false;
+  const drain = control.pauseAndDrain().then(() => { drained = true; });
+  await stopped;
+  assert.equal(drained, false);
+  assert.throws(() => ws.interactions.respond(card.id, { action: "approve" }), /closed/);
+  const staleResume = control.resume();
+  control.pauseAndDrain();
+  release.resolve();
+  await Promise.all([work, drain, staleResume]);
+  await assert.rejects(invoke(), /paused/);
+  await control.resume();
+  await assert.rejects(invoke(), /Observe the window first/);
+  assert.ok(!readLog().some(c => c.name === "click"));
+});
+
+test("implicit window capture and frame emission follow the live viewer", async t => {
+  const frames = [];
+  const { ws, readLog } = makeWorkspace(t, { computerUse: true, onActivity: (_, frame) => frames.push(!!frame) });
+  let watching = false;
+  ws.computerUse.hasScreenViewer = () => watching;
+  for (watching of [false, true, false]) {
+    const result = await ws.computerUse.observe({ pid: 4242 });
+    assert.equal(result.screenshot, undefined);
+  }
+  assert.deepEqual(readLog().map(c => c.args.include_screenshot), [false, true, false]);
+  assert.deepEqual(frames, [false, true, false]);
 });
 
 test("computer_act refuses type_text into secure/password fields before approval, and vault native_fill sets the secret without exposing it to the bot", async (t) => {
@@ -510,6 +616,7 @@ test("approval preview shows typed text with visible control characters and omit
   // hotkey omits remember grant.
   const hotkeyPending = await denyWithPrompt({
     action: "hotkey",
+    element_token: "tok-search",
     pid: 4242,
     keys: ["cmd", "v"],
   });
@@ -633,7 +740,8 @@ test("tree_markdown AT-SPI password text, rotating snapshot_id tokens, integer w
     element_token: "s00000001:60",
   }));
   assert.equal(clicked.ok, true);
-  assert.equal(clicked.element_token, `${setRes.element_token.split(":")[0]}:60`);
+  assert.match(clicked.element_token, /^s\d+:60$/);
+  assert.notEqual(clicked.element_token.split(":")[0], setRes.element_token.split(":")[0], "click must use a fresh snapshot too");
 
   // 4. AT-SPI "password text" role is recognized as secure: computer_act type_text refuses before approval.
   await assert.rejects(
@@ -710,7 +818,8 @@ test("strict cua-driver v0.63.2 schema compliance for computer_desktop, computer
   });
   const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
 
-  // 1. computer_desktop omits screenshot by default and does not send include_screenshot to cua-driver.
+  // 1. A live viewer can see a frame without the model receiving pixels.
+  await screenHost.frame("phone-1", { display: "main", wait: false });
   const desktopDefault = JSON.parse(await tools.get("computer_desktop").handler({}));
   assert.equal(desktopDefault.screenshot, undefined);
   assert.equal(desktopDefault.windows.length, 1);
@@ -972,14 +1081,15 @@ test("fake-cua-driver enforces strict cua-driver v0.63.2 schemas and ComputerUse
   const { ws, chat, bot, run, task, readLog } = makeWorkspace(t, { computerUse: true, approval: "all" });
   const tools = new Map(ws.sessionTools(bot, chat, run, task).map((tool) => [tool.name, tool]));
 
-  // computer_desktop calls get_desktop_state with {} (no include_screenshot) and omits pixels by default.
+  // The driver always screenshots on get_desktop_state, so use window metadata when nobody is watching.
   const deskDefault = JSON.parse(await tools.get("computer_desktop").handler({}));
   assert.equal(deskDefault.screenshot, undefined);
-  assert.equal(deskDefault.displays.length, 1);
-  assert.deepEqual(readLog().find((c) => c.name === "get_desktop_state").args, {});
+  assert.deepEqual(deskDefault.windows.map(w => w.window_id), [1001, 1002]);
+  assert.equal(readLog().some(c => c.name === "get_desktop_state"), false);
 
   const deskShot = JSON.parse(await tools.get("computer_desktop").handler({ include_screenshot: true }));
   assert.equal(deskShot.screenshot.mimeType, "image/jpeg");
+  assert.deepEqual(readLog().find(c => c.name === "get_desktop_state").args, {});
   assert.ok(deskShot.screenshot.data.length > 10);
 
   // scroll translates delta_x/delta_y -> direction + amount; drag translates x/y -> from_x/from_y; allow_fallback is omitted.

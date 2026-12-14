@@ -73,7 +73,7 @@ export type LiveScreen = ReturnType<typeof useLiveScreen>;
  * The screen for one place. `role` is the card's (the pane's tab is always "live"); `visible` says
  * its screen is on show and, for a card, that it is in the chat's view.
  */
-export function useLiveScreen(place: Place, { role, visible, playing = false }: { role: Role; visible: boolean; playing?: boolean }) {
+export function useLiveScreen(place: Place, { role, visible, playing = false, browser = false }: { role: Role; visible: boolean; playing?: boolean; browser?: boolean }) {
   const meta = usePart("meta");
   const host = usePart("host");
   const owner = OWNER[useOwnerCheck()];
@@ -87,7 +87,7 @@ export function useLiveScreen(place: Place, { role, visible, playing = false }: 
   const gate: Gate = screenGate({ capabilities: meta?.capabilities, host, owner, member: meta?.you?.kind === "member" });
   const mode = host?.screen ?? "off";
   const wants = gate.kind === "open" && role === "live" && visible && front && !(place === "card" && paneShows);
-  const asking = wants && online;
+  const asking = wants && online && !browser;
   const continuous = place === "pane" || playing;
   const plan = feedPlan(continuous ? "pane" : "card", route);
 

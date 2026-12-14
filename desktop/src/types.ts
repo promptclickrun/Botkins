@@ -526,7 +526,8 @@ export type ChatA2uiActionResult = {
   ok: true;
   idempotent: boolean;
   actionId: string;
-  route: "builtin" | "workflow" | "bot";
+  route: "builtin" | "workflow" | "bot" | "payment";
+  reviewUrl?: string;
   state?: "dispatched" | "dismissed";
   chatId?: string;
   botId?: string;
@@ -1224,6 +1225,7 @@ export type Usage = {
 export type ComputerScreenInfo = ScreenInfo & { video?: boolean; superKey?: boolean };
 export type ComputerScreenInput = ScreenInput | { type: "key"; key: string; modifiers: ("cmd" | "ctrl" | "alt" | "shift" | "super")[] };
 type ComputerScreenCalls = {
+  tab(...args: Parameters<import("./shared/tabViewer").TabCall>): import("./shared/tabViewer").TabStatus | void;
   start(): ComputerScreenInfo;
   frame(options: { display: string; maxWidth: number; quality: number; after?: number }): ScreenFrame;
   openVideo(options: { display: string; maxWidth: number; fps: number; mimeTypes: string[] }): { mimeType: string };

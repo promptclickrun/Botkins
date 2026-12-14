@@ -273,6 +273,25 @@ function startFakeLinkServer(state) {
   });
 }
 
+function guardedCart(merchantName, amount, checkoutId = "cart-1") {
+  return {
+    supportsOrderGuard: true,
+    checkout: { merchantName, amount, checkoutId, currency: "usd", delivery: "Pickup",
+      lineItems: [{ name: "Book", quantity: 1, unitAmount: amount, variant: null }] },
+  };
+}
+
+// Simulate the host's owner action without opening a real browser or account.
+async function reviewPurchase(payments, chat, run) {
+  const surface = run.a2uiSurfaces.at(-1);
+  const button = surface.components.find((c) => c.id === "payment_review");
+  const opened = [];
+  payments.openReview = (url) => opened.push(url);
+  await payments.reviewAction(chat, surface, { name: button.action.event.name, sourceComponentId: button.id }).turn;
+  assert.equal(opened.length, 1);
+  assert.match(opened[0], /^https:\/\/(?:app\.)?link\.com\//);
+}
+
 function makeTempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-payments-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -545,6 +564,7 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
 
   // Simulated checkout page total (first mismatched at $42.00, then updated & matched at $35.00)
   let currentCheckoutTotal = 4200;
+  let checkoutId = "cart-1";
   let capturedLptToken = null;
   let submittedCheckout = false;
 
@@ -565,6 +585,7 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
         method: "webmcp",
         merchantAccountId: "acct_1StripePressDemo",
         merchantName: "Stripe Press",
+        ...guardedCart("Stripe Press", 3500, checkoutId),
       };
     },
     paymentLptFill: async (_deviceId, args) => {
@@ -614,7 +635,8 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
   const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
 
   // 1. Model requests LPT payment
-  const reqOut = await tools.payment_request.handler({
+  const requestPurchase = () => tools.payment_request.handler({
+    intent: "purchase",
     credentialType: "link_pay_token",
     amount: 3500,
     currency: "usd",
@@ -622,6 +644,7 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
     context: LONG_CONTEXT,
     totals: [{ type: "total", displayText: "Total", amount: 3500 }],
   });
+  const reqOut = await requestPurchase();
   const parsedReq = JSON.parse(reqOut);
   assert.ok(parsedReq.handle.startsWith("pay_"));
   assert.equal(parsedReq.status, "approved");
@@ -633,6 +656,7 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
   // Approval A2UI card was rendered in the run
   assert.equal(run.a2uiSurfaces.length, 1);
   assertNoSentinelLeaks(run.a2uiSurfaces, "A2UI approval surface");
+  await reviewPurchase(payments, chat, run);
 
   // 2. Final-submit guard refuses when page total ($42.00) != approved amount ($35.00)
   const mismatchOut = await tools.payment_fill.handler({
@@ -652,8 +676,13 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
 
   // 3. When checkout page total equals approved amount ($35.00), final submit succeeds
   currentCheckoutTotal = 3500;
+  await assert.rejects(() => tools.payment_fill.handler({ handle: parsedReq.handle, tabId: 101, submit: true }), /no longer active/);
+  checkoutId = "cart-2";
+  state.pollSequence.push({ status: "approved" });
+  const fresh = JSON.parse(await requestPurchase());
+  await reviewPurchase(payments, chat, run);
   const fillOut = await tools.payment_fill.handler({
-    handle: parsedReq.handle,
+    handle: fresh.handle,
     tabId: 101,
     submit: true,
   });
@@ -685,9 +714,10 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
   assertNoSentinelLeaks(wallet.publicStatus(), "wallet.publicStatus()");
   assert.ok(rememberedSecrets.includes(SENTINEL_LPT), "host registered LPT with secret scrubber for defense-in-depth");
 
-  // 6. Verify A2UI approval card builder produces valid messages with openUrl button while pending
+  // 6. The approval URL is opened only by the host, never embedded in the surface.
   const pendingCardMsgs = buildPaymentApprovalA2uiMessages({
     surfaceId: "pay_card_demo",
+    canReview: true,
     merchant: "Stripe Press",
     amount: 3500,
     currency: "usd",
@@ -698,9 +728,9 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
     credentialType: "link_pay_token",
   });
   assertNoSentinelLeaks(pendingCardMsgs, "pending A2UI card");
-  const openBtn = pendingCardMsgs[1].updateComponents.components.find((c) => c.id === "open_btn");
-  assert.equal(openBtn.action.functionCall["@call"], "openUrl");
-  assert.equal(openBtn.action.functionCall.args.url, "https://link.com/approve/lsrq_1");
+  const openBtn = pendingCardMsgs[1].updateComponents.components.find((c) => c.id === "payment_review");
+  assert.deepEqual(openBtn.action, { event: { name: "payment_review" } });
+  assert.doesNotMatch(JSON.stringify(pendingCardMsgs), /openUrl|link\.com\/approve/);
 });
 
 test("Real LinkHost + createRuntime wire paymentInspect/paymentLptFill, advertise payments-v1, and sanitize+audit linkWalletCancel (Crit #1, High #8, Med #11)", async (t) => {
@@ -757,7 +787,7 @@ test("Real LinkHost + createRuntime wire paymentInspect/paymentLptFill, advertis
   };
   rt.link.browser.paymentInspect = async (deviceId, args) => {
     inspectCalls.push({ deviceId, args });
-    return { supported: true, method: "webmcp", merchantAccountId: "acct_1RuntimeDemo", merchantName: "Runtime Store" };
+    return { supported: true, method: "webmcp", merchantAccountId: "acct_1RuntimeDemo", merchantName: "Runtime Store", ...guardedCart("Runtime Store", 2500) };
   };
   rt.link.browser.paymentLptFill = async (deviceId, args) => {
     fillCalls.push({ deviceId, tokenSeen: Boolean(args.token), expectedAmount: args.expectedAmount, submit: args.submit });
@@ -769,11 +799,13 @@ test("Real LinkHost + createRuntime wire paymentInspect/paymentLptFill, advertis
   const chatId = rt.workspace.createChat(bot.id);
   const chat = rt.workspace.state.chats.find((c) => c.id === chatId);
   const run = { id: "r-rt", chatId: chat.id, botId: bot.id, a2uiSurfaces: [] };
+  rt.workspace.state.runs.push(run);
   const task = { stopped: false, ended: false };
   rt.workspace.active.set(chat.id, task);
 
   const tools = Object.fromEntries(rt.workspace.agentPayments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
   const reqOut = JSON.parse(await tools.payment_request.handler({
+    intent: "purchase",
     credentialType: "link_pay_token",
     amount: 2500,
     currency: "usd",
@@ -783,6 +815,7 @@ test("Real LinkHost + createRuntime wire paymentInspect/paymentLptFill, advertis
   assert.equal(inspectCalls.length, 1, "payment_request must route through LinkHost.paymentInspectBrowser");
   assert.equal(inspectCalls[0].deviceId, "ext_real");
   assert.equal(reqOut.merchantAccountId, "acct_1RuntimeDemo");
+  await reviewPurchase(rt.workspace.agentPayments, chat, run);
 
   const fillOut = JSON.parse(await tools.payment_fill.handler({
     handle: reqOut.handle,
@@ -1049,7 +1082,7 @@ test("Secret scrubbing covers LPT 30m TTL, BrowserTools errors, payment tool err
   }));
 
   await assert.rejects(
-    () => tools.payment_fill.handler({ handle: created.handle, tabId: 101, submit: true }),
+    () => tools.payment_fill.handler({ handle: created.handle, tabId: 101, submit: false }),
     (err) => {
       assertNoSentinelLeaks(err.message, "payment_fill thrown error");
       return true;
@@ -1196,7 +1229,9 @@ test("PR 2 virtual card flow: Link test mode, site/origin check, point-of-use re
 
   let currentPageTotal = 4200; // Start mismatched ($42.00 vs approved $35.00)
   const cardFillCalls = [];
+  let checkoutId = "cart-1";
   const fakeBridge = {
+    paymentInspect: async () => guardedCart("Stripe Press", 3500, checkoutId),
     devices: () => [{ id: "ext_1", name: "Chrome", connected: true, enabled: true }],
     call: async (name) => {
       if (name === "browser_tabs") {
@@ -1255,7 +1290,8 @@ test("PR 2 virtual card flow: Link test mode, site/origin check, point-of-use re
   const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
 
   // Request a virtual card in Link test mode
-  const reqOut = JSON.parse(await tools.payment_request.handler({
+  const requestPurchase = () => tools.payment_request.handler({
+    intent: "purchase", tabId: 42,
     credentialType: "card",
     amount: 3500,
     currency: "usd",
@@ -1263,7 +1299,9 @@ test("PR 2 virtual card flow: Link test mode, site/origin check, point-of-use re
     merchantUrl: "https://press.stripe.com/working-in-public",
     test: true,
     context: LONG_CONTEXT,
-  }));
+  });
+  const reqOut = JSON.parse(await requestPurchase());
+  await reviewPurchase(payments, chat, run);
   assert.equal(reqOut.status, "approved");
   assert.ok(reqOut.handle.startsWith("pay_"));
   assertNoSentinelLeaks(reqOut, "card payment_request output");
@@ -1298,8 +1336,13 @@ test("PR 2 virtual card flow: Link test mode, site/origin check, point-of-use re
 
   // Matching total ($35.00): fills card, zeroes transient payload, returns ONLY safe brand + last4
   currentPageTotal = 3500;
+  await assert.rejects(() => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 42, submit: true }), /no longer active/);
+  checkoutId = "cart-2";
+  state.pollSequence.push({ status: "approved" });
+  const fresh = JSON.parse(await requestPurchase());
+  await reviewPurchase(payments, chat, run);
   const okOut = JSON.parse(await tools.payment_fill.handler({
-    handle: reqOut.handle,
+    handle: fresh.handle,
     tabId: 42,
     submit: true,
   }));
@@ -1307,7 +1350,9 @@ test("PR 2 virtual card flow: Link test mode, site/origin check, point-of-use re
   assert.equal(okOut.credentialType, "card");
   assert.equal(okOut.submitted, true);
   assert.equal(okOut.secretTabProtected, true);
-  assert.deepEqual(okOut.card, { brand: "visa", last4: "9876" });
+  assert.equal(okOut.card, undefined, "host-only purchase must not expose virtual card metadata");
+  const audit = wallet.listAudit({ limit: 50 }).find((entry) => entry.action === "filled_and_submitted");
+  assert.deepEqual({ brand: audit.cardBrand, last4: audit.cardLast4 }, { brand: "visa", last4: "9876" });
   assert.deepEqual(okOut.filledFields, ["number", "expiry", "cvc", "cardholderName", "postalCode"]);
   assertNoSentinelLeaks(okOut, "card payment_fill success output");
 
@@ -1465,6 +1510,7 @@ test("Real LinkHost + createRuntime wire paymentCardFillBrowser, zero wire card 
     name === "browser_tabs"
       ? { tabs: [{ id: 88, url: "https://shop.example.com/checkout", title: "Shop" }] }
       : {};
+  rt.link.browser.paymentInspect = async () => guardedCart("Shop", 2500);
   rt.link.browser.paymentCardFill = async (deviceId, args) => {
     rtCardCalls.push({ deviceId, panSeen: args.card?.number === SENTINEL_PAN, submit: args.submit });
     return {
@@ -1481,11 +1527,13 @@ test("Real LinkHost + createRuntime wire paymentCardFillBrowser, zero wire card 
   const chatId = rt.workspace.createChat(bot.id);
   const chat = rt.workspace.state.chats.find((c) => c.id === chatId);
   const run = { id: "r-card-rt", chatId: chat.id, botId: bot.id, a2uiSurfaces: [] };
+  rt.workspace.state.runs.push(run);
   const task = { stopped: false, ended: false };
   rt.workspace.active.set(chat.id, task);
 
   const tools = Object.fromEntries(rt.workspace.agentPayments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
   const reqOut = JSON.parse(await tools.payment_request.handler({
+    intent: "purchase", tabId: 88,
     credentialType: "card",
     amount: 2500,
     currency: "usd",
@@ -1494,6 +1542,7 @@ test("Real LinkHost + createRuntime wire paymentCardFillBrowser, zero wire card 
     test: true,
     context: LONG_CONTEXT,
   }));
+  await reviewPurchase(rt.workspace.agentPayments, chat, run);
   const fillOut = JSON.parse(await tools.payment_fill.handler({
     handle: reqOut.handle,
     tabId: 88,
@@ -1663,7 +1712,7 @@ test("Sentinel/Alfie #1, #7, #8, #9 regressions: exact origin, safe error allow-
   const origRetrieve = wallet.retrieveSpendRequest.bind(wallet);
   wallet.retrieveSpendRequest = async (id, opts) => {
     const res = await origRetrieve(id, opts);
-    if (tamperRetrieve) return tamperRetrieve(res);
+    if (tamperRetrieve && opts?.include) return tamperRetrieve(res);
     return res;
   };
 
@@ -1699,13 +1748,14 @@ test("Sentinel/Alfie #1, #7, #8, #9 regressions: exact origin, safe error allow-
             ],
           }
         : {},
-    paymentCardFill: async () => {
+    paymentCardFill: async (_, payload) => {
       cardFillCount += 1;
+      assert.equal(payload.submit, false);
       return {
         filled: true,
         filledFields: ["number", "expiry", "cvc"],
         frameCount: 1,
-        submitted: true,
+        submitted: false,
         secretTabProtected: true,
         pageTotal: 3500,
       };
@@ -1719,7 +1769,7 @@ test("Sentinel/Alfie #1, #7, #8, #9 regressions: exact origin, safe error allow-
   });
   const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
 
-  const reqOut = JSON.parse(await tools.payment_request.handler({
+  const requestManual = async () => JSON.parse(await tools.payment_request.handler({
     credentialType: "card",
     amount: 3500,
     currency: "usd",
@@ -1728,26 +1778,31 @@ test("Sentinel/Alfie #1, #7, #8, #9 regressions: exact origin, safe error allow-
     test: true,
     context: LONG_CONTEXT,
   }));
+  const reqOut = await requestManual();
   assert.equal(reqOut.status, "approved");
+  await assert.rejects(() => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }), /explicit owner review/);
 
   // #1: Sibling subdomain tab MUST be rejected when not bound at approval time
   await assert.rejects(
-    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 11, submit: true }),
+    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 11 }),
     /does not match the approved merchant/i,
   );
   assert.equal(cardFillCount, 0);
 
   // #8: Retrieved approved terms mismatch (amount / test flag tampered) refuses BEFORE releasing card
+  state.initialStatus = "approved";
+  const wrongAmount = await requestManual();
   tamperRetrieve = (res) => ({ ...res, amount: 9999 });
   await assert.rejects(
-    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+    () => tools.payment_fill.handler({ handle: wrongAmount.handle, tabId: 10 }),
     /does not match/i,
   );
   assert.equal(cardFillCount, 0);
 
   tamperRetrieve = (res) => ({ ...res, test: false });
+  const wrongMode = await requestManual();
   await assert.rejects(
-    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+    () => tools.payment_fill.handler({ handle: wrongMode.handle, tabId: 10 }),
     /does not match/i,
   );
   assert.equal(cardFillCount, 0);
@@ -1763,7 +1818,9 @@ test("Sentinel/Alfie #1, #7, #8, #9 regressions: exact origin, safe error allow-
       last4: "0000",
     },
   });
-  const okOut = JSON.parse(await tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }));
+  const fresh = await requestManual();
+  const okOut = JSON.parse(await tools.payment_fill.handler({ handle: fresh.handle, tabId: 10 }));
+  assert.equal(okOut.submitted, false);
   assert.equal(okOut.applied, true);
   assert.equal(okOut.card.brand, undefined, "unrecognized brand must be omitted");
   assert.equal(okOut.card.last4, "9876", "last4 must be derived from panDigits.slice(-4)");
@@ -1775,7 +1832,8 @@ test("Sentinel/Alfie #1, #7, #8, #9 regressions: exact origin, safe error allow-
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  const fillAudit = auditLines.find((e) => e.action === "filled_and_submitted" && e.credentialType === "card");
+  const fillAudit = auditLines.find((e) => e.action === "filled" && e.credentialType === "card");
+  assert.equal(auditLines.some((e) => e.action === "filled_and_submitted"), false);
   assert.ok(fillAudit, "payment_fill audit entry must exist");
   assert.equal(fillAudit.test, true, "audit entry must record verified test flag");
   assert.equal(fillAudit.cardLast4, "9876");
@@ -1916,6 +1974,7 @@ test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approve
       res.end(
         JSON.stringify({
           id: "lsrq_live_1",
+          approval_url: "https://app.link.com/approve/lsrq_live_1",
           status: "approved",
           amount: 3500,
           currency: "usd",
@@ -2076,6 +2135,7 @@ test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approve
     },
   };
   const fakeBridge = {
+    paymentInspect: async () => guardedCart("Shop", 3500),
     devices: () => [{ id: "ext_r2", name: "Chrome", connected: true, enabled: true }],
     call: async (name) =>
       name === "browser_tabs"
@@ -2090,16 +2150,15 @@ test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approve
       pageTotal: 3500,
     }),
   };
-  const payments = new AgentPayments(fakeWs, {
-    linkWallet: () => wallet,
-    browserTools: () => fakeBridge,
-    pollIntervalMs: 1,
-    pollTimeoutMs: 5000,
-  });
-  const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
-
-  const reqOut = JSON.parse(
-    await tools.payment_request.handler({
+  // Each malformed response invalidates its handle. Replay the fixture in an
+  // isolated host so every case actually exercises the point-of-use checks.
+  const attempt = async () => {
+    const payments = new AgentPayments(fakeWs, { linkWallet: wallet, browserTools: fakeBridge });
+    const currentRun = { chatId: chat.id, a2uiSurfaces: [] };
+    fakeWs.state.runs.push(currentRun);
+    const tools = Object.fromEntries(payments.tools(bot, chat, currentRun, task).map((tool) => [tool.name, tool]));
+    const { handle } = JSON.parse(await tools.payment_request.handler({
+      intent: "purchase", tabId: 10,
       amount: 3500,
       currency: "usd",
       merchantName: "Shop",
@@ -2107,8 +2166,10 @@ test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approve
       credentialType: "card",
       test: false,
       context: LONG_CONTEXT,
-    }),
-  );
+    }));
+    await reviewPurchase(payments, chat, currentRun);
+    return tools.payment_fill.handler({ handle, tabId: 10, submit: true });
+  };
 
   // #7a: non-approved status MUST use fixed message (never echo upstream retrieved.status)
   retrieveOverride = () => ({
@@ -2120,7 +2181,7 @@ test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approve
     merchant_url: "https://shop.example/checkout",
   });
   await assert.rejects(
-    () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+    attempt,
     (err) =>
       err.message === "Cannot fill checkout: spend request is not approved." &&
       !err.message.includes("UPSTREAM_SECRET_STATUS_LEAK"),
@@ -2155,7 +2216,7 @@ test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approve
   ]) {
     retrieveOverride = () => broken;
     await assert.rejects(
-      () => tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }),
+      attempt,
       /does not match/i,
     );
   }
@@ -2170,7 +2231,7 @@ test("Round-2 #1, #5, #7 regressions: sparse duplicate retrieval, strict approve
     merchant_url: "https://shop.example/checkout",
     card: { number: "4242424242429876", exp_month: 4, exp_year: 2028, cvc: "739" },
   });
-  const liveOut = JSON.parse(await tools.payment_fill.handler({ handle: reqOut.handle, tabId: 10, submit: true }));
+  const liveOut = JSON.parse(await attempt());
   assert.equal(liveOut.applied, true);
 
   const auditLines = readFileSync(join(dir, "payments-audit.jsonl"), "utf8")
@@ -2198,7 +2259,7 @@ test("Real Link test-mode SpendRequest fixture (no test/livemode fields) passes 
     credential_type: "card",
     merchant_name: "Botkins test merchant",
     merchant_url: "https://botkins.app",
-    expires_at: 1796707140,
+    expires_at: Math.floor(Date.now() / 1000) + 1800,
     created_at: "2026-12-01T05:19:00Z",
     updated_at: "2026-12-01T05:19:00Z",
   };
@@ -2468,6 +2529,7 @@ test("Real Link test-mode SpendRequest fixture (no test/livemode fields) passes 
   };
   let cardFillCalls = 0;
   const fakeBridge = {
+    paymentInspect: async () => guardedCart("Botkins test merchant", 100),
     devices: () => [{ id: "ext_real_test", name: "Chrome", connected: true, enabled: true }],
     call: async (name) =>
       name === "browser_tabs"
@@ -2493,7 +2555,9 @@ test("Real Link test-mode SpendRequest fixture (no test/livemode fields) passes 
   });
   const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool]));
 
-  const reqOut = JSON.parse(await tools.payment_request.handler(baseInput));
+  const purchase = { ...baseInput, intent: "purchase", tabId: 22 };
+  const reqOut = JSON.parse(await tools.payment_request.handler(purchase));
+  await reviewPurchase(payments, chat, run);
   assert.equal(reqOut.id, REAL_LINK_TEST_CREATED.id);
   assert.equal(reqOut.status, "approved");
 
@@ -2516,15 +2580,21 @@ test("Real Link test-mode SpendRequest fixture (no test/livemode fields) passes 
   assert.equal(logs.some((l) => l.includes(TEST_PAN) || l.includes(TEST_CVC)), false);
 
   // Real Link approved response (no `test`/`livemode`) succeeds on payment_fill and records unconfirmed_test
+  const freshId = "lsrq_test_fresh";
+  postResponse = () => ({ status: 200, body: { ...REAL_LINK_TEST_CREATED, id: freshId } });
+  fakeBridge.paymentInspect = async () => guardedCart("Botkins test merchant", 100, "cart-2");
   getResponse = () => ({
     status: 200,
     body: {
       ...REAL_LINK_TEST_CREATED,
+      id: freshId,
       status: "approved",
       card: { id: "card_test_1", brand: "visa", number: TEST_PAN, exp_month: 12, exp_year: 2028, cvc: TEST_CVC },
     },
   });
-  const fillOut = JSON.parse(await tools.payment_fill.handler({ handle: reqOut.handle, tabId: 22, submit: true }));
+  const fresh = JSON.parse(await tools.payment_request.handler(purchase));
+  await reviewPurchase(payments, chat, run);
+  const fillOut = JSON.parse(await tools.payment_fill.handler({ handle: fresh.handle, tabId: 22, submit: true }));
   assert.equal(fillOut.applied, true);
   assert.equal(cardFillCalls, 1);
 
@@ -2541,15 +2611,12 @@ test("Real Link test-mode SpendRequest fixture (no test/livemode fields) passes 
   assert.equal(createdAudit.mode, "unconfirmed_test");
 
   const fillAudit = auditLines.find(
-    (e) => e.action === "filled_and_submitted" && e.spendRequestId === REAL_LINK_TEST_CREATED.id,
+    (e) => e.action === "filled_and_submitted" && e.spendRequestId === freshId,
   );
   assert.ok(fillAudit);
   assert.equal(fillAudit.test, true);
   assert.equal(fillAudit.providerModeConfirmed, false);
   assert.equal(fillAudit.mode, "unconfirmed_test");
 });
-
-
-
 
 

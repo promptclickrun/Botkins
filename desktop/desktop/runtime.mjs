@@ -83,6 +83,7 @@ import { TELEMETRY_CAPABILITY, Telemetry } from "./telemetry.mjs";
 import { COMPACTION_MODELS, Workspace } from "./workspace.mjs";
 import { NativeBrowserEngine } from "./browser/native-engine.mjs";
 import { BrowserRouter } from "./browser/router.mjs";
+import { guardWorkingTools, WorkingTab } from "./browser/working-tab.mjs";
 import { liveContextFor } from "./live-context.mjs";
 import { externalPermission, PROJECT_SENDER } from "./terminal/identity.mjs";
 import { PHONE_PATIENCE_MS, SignIns } from "./terminal/signin.mjs";
@@ -465,10 +466,25 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       return writeFile(file, bytes, { mode: 0o600 }).then(() => file);
     },
   });
+  const workingTab = new WorkingTab(nativeBrowser);
+  workingTab.pairedTransport = (deviceId, tabId) => {
+    const available = () => !!link?.browser?.workingTab && link.browserDevices().some(d =>
+      d.id === deviceId && d.tabViewV1 === true && d.connected && d.enabled !== false);
+    if (!available()) return null;
+    const send = (args) => link.browser.workingTab(deviceId, { ...args, tabId });
+    send.available = available;
+    return send;
+  };
   const browserRouter = new BrowserRouter({
     extension: () => (link ? {
       tools: () => link.browserTools(),
-      call: (name, args, options) => link.callBrowserTool(name, args, options),
+      call: (name, args, options) => {
+        if (name === "browser_list") return link.callBrowserTool(name, args, options);
+        // The router has already resolved a unique device. Do not reselect from a different list.
+        const device = link.browserDevices().find(d => d.id === args?.browser && d.connected && d.enabled !== false);
+        if (!device) throw new Error("The selected browser disconnected. Choose a connected browser.");
+        return workingTab.browserStep(device, name, args, () => link.callBrowserTool(name, { ...args, browser: device.id }, options));
+      },
       devices: () => link.browserDevices(),
       secureFill: (deviceId, payload, options) => link.secureFillBrowser(deviceId, payload, options),
       paymentInspect: (deviceId, payload, options) => link.paymentInspectBrowser(deviceId, payload, options),
@@ -538,6 +554,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       settings: settings ?? workspace?.state?.settings ?? {},
     }),
     computerUse: {
+      hasScreenViewer: () => (link?.screen?.viewing?.size ?? 0) > 0,
       onActivity: (activity, frame) => link?.screen?.noteBotActivity?.(activity, frame),
       screenAdapter: () => host.screen,
     },
@@ -564,6 +581,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // Skip automatic background npm/GitHub CLI update fetches during trial/unit-test runs.
     cliUpdateAutoCheck: !trial,
   });
+  guardWorkingTools(workspace, workingTab, browserRouter);
+  workspace.canControlBrowser = () => link?.screen?.mode?.() === "control";
   if (!trial) {
     setTimeout(() => void workspace.cliUpdates?.checkAll({ force: false }).catch(() => {}), 2000).unref?.();
   }
@@ -828,6 +847,11 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       const hadNativeBrowser = workspace.state.settings.nativeBrowser === true;
       const prevNativeDisplay = workspace.state.settings.nativeBrowserDisplay ?? "auto";
       const prevNativePersist = workspace.state.settings.nativeBrowserPersist !== false;
+      if (hadNativeBrowser && patch?.nativeBrowser !== false && (nativeBrowser.workingTabPinned?.() || nativeBrowser.payments?.busy) &&
+          ((patch?.nativeBrowserDisplay != null && patch.nativeBrowserDisplay !== prevNativeDisplay) ||
+           (patch?.nativeBrowserPersist != null && patch.nativeBrowserPersist !== prevNativePersist))) {
+        throw new Error("Finish the current browser handoff or checkout before changing its display or profile.");
+      }
       workspace.setPreferences(patch);
       const nextNativeDisplay = workspace.state.settings.nativeBrowserDisplay ?? "auto";
       const nextNativePersist = workspace.state.settings.nativeBrowserPersist !== false;
@@ -2049,7 +2073,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // told whether there is a display to show at all (desktop/link/server.mjs, headless()).
     ...(host.headless && { headless: true, displayStatus: () => host.displayStatus() }),
     // What this app supports beyond the link's own calls, by the names the phone looks for.
-    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY],
+    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, "screen-tab-v1"],
+    workingTab,
     // The person is looking at this window, and at that chat: a reply there needs no ping on a phone.
     attention: () => {
       const focused = host.window.focused();

@@ -97,7 +97,7 @@ test("the host's parts become the state the window reads", () => {
 });
 
 /** Computer A: a workspace behind a real link host on a port of its own. */
-async function host(t, name = "Studio") {
+async function host(t, name = "Studio", workingTab) {
   const listeners = new Set();
   const ws = new Workspace(tempDir(t), fakeClient().client, () => listeners.forEach((fn) => fn()));
   const handlers = {
@@ -110,7 +110,7 @@ async function host(t, name = "Studio") {
   const link = new LinkHost({
     dir: join(tempDir(t), "link"),
     port: 0,
-    backend: { info: () => ({ app: "botkins", version: "9.9.9", platform: process.platform }), capabilities: [REMOTE_HOSTS], liveContext: (args) => liveContextFor(ws, args), snapshot: () => ws.snapshot(), call: (method, args) => handlers[method](...args), subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)) },
+    backend: { workingTab, info: () => ({ app: "botkins", version: "9.9.9", platform: process.platform }), capabilities: [REMOTE_HOSTS, ...(workingTab ? ["screen-tab-v1"] : [])], liveContext: (args) => liveContextFor(ws, args), snapshot: () => ws.snapshot(), call: (method, args) => handlers[method](...args), subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)) },
   });
   t.after(() => link.stop());
   await link.start();
@@ -127,6 +127,31 @@ function client(t, { protect = null, device = { name: "Laptop", platform: "darwi
   t.after(() => remote.stop());
   return { remote, file, make, changes: () => changes };
 }
+
+test("paired desktop routes the browser separately and leaves control paused on computer change", async t => {
+  const { WorkingTab } = await import("../desktop/browser/working-tab.mjs");
+  const source = new WorkingTab({});
+  source.target("extension", 72, "Browser on Studio");
+  const a = await host(t, "Studio", source);
+  const b = client(t);
+  const { id } = await b.remote.pair({ address: a.address, code: a.link.startPairing().code });
+  b.remote.use(id);
+  await until("connected", () => b.remote.inUse()?.capabilities?.includes("screen-tab-v1"));
+  const viewer = crypto.randomUUID();
+  const call = (...args) => b.remote.screenRequest(id, viewer, "tab", ...args);
+  await assert.rejects(call("show"), /off/i);
+  a.link.setScreenMode("control");
+  const tab = await call("show");
+  assert.equal(tab.tabId, 72);
+  assert.equal(tab.browser, "Browser on Studio");
+  assert.equal(tab.frame, undefined);
+  await assert.rejects(b.remote.screenRequest(id, viewer, "input", "1", []), /viewer/i);
+  await call("take", { id: tab.id });
+  assert.equal(source.paused, true);
+  b.remote.use(null);
+  await until("tab stopped", () => !source.viewer);
+  assert.equal(source.paused, true);
+});
 
 test("a desktop viewer stays on its paired host, respects that host's grant, and releases held input on switching away", async t => {
   const a = await host(t);
@@ -146,6 +171,7 @@ test("a desktop viewer stays on its paired host, respects that host's grant, and
   const viewer = crypto.randomUUID();
   const call = (op, ...args) => b.remote.screenRequest(id, viewer, op, ...args);
   assert.equal(typeof b.remote.screenRequest, "function");
+  await assert.rejects(call("tab", "show"), /Update .+ to do this from here/);
   await assert.rejects(b.remote.screenRequest("other", viewer, "start"), /computer/i);
   await assert.rejects(call("input", "1", []), /viewer/i);
   a.link.setScreenMode("view");

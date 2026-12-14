@@ -35,8 +35,12 @@ const nodePaths = [
   join(repo, "profiles/node_modules"),
 ].filter((p) => existsSync(p));
 
-await Promise.all([
+// Both MV3 contexts need the shared engine helpers inlined. A packaged extension
+// cannot resolve desktop files at runtime.
+const execution = join(repo, "desktop/desktop/browser/execution.mjs");
+const bundles = await Promise.all([
   esbuild.build({
+    metafile: true,
     entryPoints: [join(root, "src/background.mjs")],
     bundle: true,
     format: "esm",
@@ -47,6 +51,7 @@ await Promise.all([
     legalComments: "none",
   }),
   esbuild.build({
+    metafile: true,
     entryPoints: [join(root, "src/dom-driver.mjs")],
     bundle: true,
     format: "iife",
@@ -56,5 +61,13 @@ await Promise.all([
     legalComments: "none",
   }),
 ]);
+
+for (const { metafile } of bundles) {
+  for (const [file, output] of Object.entries(metafile.outputs)) {
+    if (!Object.entries(output.inputs).some(([path, input]) => resolve(path) === execution && input.bytesInOutput > 0)) {
+      throw new Error(`Missing shared browser execution.mjs in ${file}`);
+    }
+  }
+}
 
 console.log("Built extension/dist/background.js and extension/dist/dom-driver.js");

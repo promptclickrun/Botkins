@@ -64,6 +64,7 @@
     "prs.mjs",
     "push.mjs",
     "qr.mjs",
+    "screen-tab.mjs",
     "reasoning-preview.d.mts",
     "reasoning-preview.mjs",
     "recipe-market.d.mts",

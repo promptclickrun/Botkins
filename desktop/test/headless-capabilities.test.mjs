@@ -66,7 +66,7 @@ test("a call that cannot reach the workspace drops the promise and keeps the oth
     assert.deepEqual(backend.capabilities, ["models-v2", OWNER, PROMISE], message);
     assert.equal(changes, 0);
   }
-  assert.deepEqual(PROMISES, [PROMISE]);
+  assert.deepEqual(PROMISES, [PROMISE, "screen-tab-v1"]);
 });
 
 test("an answer that is not JSON drops the promise, as the transport lets the reading error go on", async () => {
