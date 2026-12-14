@@ -72,7 +72,7 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
   const thinking = !stream ? latestThoughtParagraph(visible.thinking) : "";
   return (
     <View style={{ gap: space.sm + 2 }}>
-      {group && !!stream && (
+      {(group || item.externalReply) && !!stream && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <BotAvatar bot={speaker} size={22} state="talking" animated={false} />
           <T variant="footnote" weight="700" color="ink2" numberOfLines={1}>

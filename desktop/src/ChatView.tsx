@@ -1846,7 +1846,7 @@ function ChatViewBody({
         {!group && reply.map(({ message, index }) => timelineMessage(message, index, replyFooterFor(message, index), entryIndex))}
         {live && hasText && showUpdates && (
           <article className="assistant live">
-            {group && currentBot && (
+            {currentBot && (group || related[0]?.message.from?.kind === "agent") && (
               <b className="speaker">
                 <BotAvatar bot={currentBot} state={botActivity(state, currentBot.id)} size={22} animated={false} />
                 <span className="speaker-name">{currentBot.name}</span>
@@ -2308,9 +2308,11 @@ function ChatViewBody({
           {historic && (() => {
             const liveSurfaceIds = collectReplyMediaAndSurfaces(chat.messages).surfaceIds;
             const seenHistoric = collectReplyMediaAndSurfaces(historic.messages);
+            const externalRuns = new Set<string>();
             for (const id of liveSurfaceIds) seenHistoric.surfaceIds.add(id);
             return historic.messages.map((rawHistoric, i) => {
               if (historic.from + i >= loadedFrom || isSilentMessage(rawHistoric)) return null;
+              if (rawHistoric.from?.kind === "agent" && rawHistoric.runId) externalRuns.add(rawHistoric.runId);
               let rawMessage = rawHistoric;
               if (liveSurfaceIds.size && rawMessage.a2uiSurfaces?.some((s) => s?.surfaceId && liveSurfaceIds.has(s.surfaceId))) {
                 const remaining = rawMessage.a2uiSurfaces.filter((s) => !s?.surfaceId || !liveSurfaceIds.has(s.surfaceId));
@@ -2359,6 +2361,12 @@ function ChatViewBody({
               ) : (
                 <article key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} className={messageClass(message, historic.messages, i)} onContextMenu={e => messageMenu(e, message, historic.from + i)}>
                   {message.role === "user" && personLabel(message, historic.messages, i)}
+                  {message.role === "assistant" && !rawHistoric.interim && message.runId && externalRuns.has(message.runId) && (
+                    <b className="speaker">
+                      <BotAvatar bot={speakerOf(message.botId)} size={22} animated={false} />
+                      <span className="speaker-name">{speakerOf(message.botId).name}</span>
+                    </b>
+                  )}
                   {message.actionCard ? (
                     <WorkflowActionCard
                       chatId={chat.id}

@@ -91,27 +91,18 @@ export type IncomingFrom =
   | { kind?: "bot"; botId: string; name?: string; hostName?: string }
   | { kind: "agent"; agentId: string; name?: string; source?: string; emoji?: string; hostName?: string };
 
-/**
- * The divider over a message nobody typed into this chat. Another bot (a teammate's ask, a task
- * given to this chat's bot, a remote dispatch) called it: "Alfie called Glory". An agent outside
- * Botkins, writing from a terminal under the identity it set, wrote to it: "🦞 Gus (Muse) wrote
- * to Gordie", with its computer named when that is not already its own name. Its role and about
- * stay off the divider: they are for the bot, and the line has to fit. The message itself stays
- * in the chat either way.
- */
-export function incomingCallLine(from: IncomingFrom, calledBotId: string | undefined, bots: readonly Named[]): string {
+export function externalAgentIdentity(from: Extract<IncomingFrom, { kind: "agent" }>) {
+  const name = clipLine(from.name, 40) || "An agent";
+  const source = clipLine(from.source, 30);
+  const host = clipLine(from.hostName, 30);
+  const mark = String(from.emoji ?? "").trim();
+  const emoji = mark && !/\s/.test(mark) && [...mark].length <= 8 ? mark + " " : "";
+  const where = host && host.toLocaleLowerCase() !== name.toLocaleLowerCase() ? "on " + host : "";
+  return { name: emoji + name, detail: [source && "via " + source, where].filter(Boolean).join(" ") };
+}
+
+export function incomingCallLine(from: Exclude<IncomingFrom, { kind: "agent" }>, calledBotId: string | undefined, bots: readonly Named[]): string {
   const called = nameOf(bots, calledBotId, "this bot");
-  if (from.kind === "agent") {
-    const name = clipLine(from.name, 40) || "An agent";
-    const source = clipLine(from.source, 30);
-    const host = clipLine(from.hostName, 30);
-    // An emoji is a mark, not a sentence: anything with a space in it, or longer than one mark
-    // and its joiners, is left out rather than cut in half.
-    const mark = String(from.emoji ?? "").trim();
-    const emoji = mark && !/\s/.test(mark) && [...mark].length <= 8 ? mark + " " : "";
-    const where = host && host.toLocaleLowerCase() !== name.toLocaleLowerCase() ? " on " + host : "";
-    return emoji + name + (source ? " (" + source + ")" : "") + where + " wrote to " + called;
-  }
   const sender = (from.name || nameOf(bots, from.botId, "A bot")).trim() + (from.hostName ? " on " + from.hostName : "");
   return sender + " called " + called;
 }

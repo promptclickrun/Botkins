@@ -820,7 +820,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   // A group chat's turn keeps its work line under its last reply; any other turn draws its work in place (turn.ts).
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>
-      {group && <Speaker bot={message.botId ? bots.get(message.botId) : undefined} />}
+      {(group || item.externalReply) && <Speaker bot={message.botId || item.externalReply ? speakerBot : undefined} />}
       {message.actionCard ? (
         <CardHold message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || message.actionCard.title} title={message.actionCard.title || exportTitle}>
           <WorkflowActionCard chatId={chatId} card={message.actionCard} rich={rich} onOpenChat={onOpenChat} />

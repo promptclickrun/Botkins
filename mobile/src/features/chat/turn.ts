@@ -61,6 +61,8 @@ export type Item =
       latest: boolean;
       /** This user message is a quiet answer receipt ("You answered · Allow once"). */
       receipt?: boolean;
+      /** A reply to an outside agent names its speaker even in a single-bot chat. */
+      externalReply?: boolean;
       /** Finished folded turn attached inline onto its final assistant reply footer. */
       fold?: Extract<Item, { kind: "fold" }>;
     }
@@ -83,7 +85,7 @@ export type Item =
    * The newest part of the turn under way: the newest thought as it streams (`thinking`, none with
    * Work in chat Off), then the text being written. Its step and clock are the rail's (LiveSegment.tsx).
    */
-  | { kind: "live"; key: "live"; run?: Run; thinking: string; text: string; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the turn's line, so the reply stays put when the line appears under it. */ reserve?: true }
+  | { kind: "live"; key: "live"; run?: Run; thinking: string; text: string; externalReply?: boolean; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the turn's line, so the reply stays put when the line appears under it. */ reserve?: true }
   /**
    * A finished turn's work as one quiet line under its reply (workStory.ts `workLine`); opened, its
    * story lines (FoldRow.tsx). Not made with Work in chat Off.
@@ -443,12 +445,18 @@ export function chatTimeline(input: TimelineInput): Item[] {
   const done = new Set<string>();
   const items: Item[] = [];
   const isProtocol = (index: number) => isA2uiProtocolPrompt(messages[index]);
+  const startByRun = new Map<string, number>();
+  const externalTurn = (id: string | undefined) => {
+    const start = id ? startByRun.get(id) : undefined;
+    return start !== undefined && messages[start].from?.kind === "agent";
+  };
   const messageItem = (index: number, more: Partial<Extract<Item, { kind: "message" }>> = {}): Item => {
     const raw = messages[index];
     const legacyVoice = isVoiceTranscriptInterim(raw);
     const message = legacyVoice ? { ...raw, interim: undefined, runId: undefined } : raw;
     const receipt = isAnswerReceipt(message, index > 0 ? messages[index - 1] : scope?.before) || undefined;
-    return { kind: "message", key: "m" + (from + index), message, index: from + index, run: legacyVoice ? undefined : runOf(message.runId), end: false, latest: ends && index === messages.length - 1, ...(receipt && { receipt }), ...more };
+    const externalReply = message.role === "assistant" && externalTurn(message.runId);
+    return { kind: "message", key: "m" + (from + index), message, index: from + index, run: legacyVoice ? undefined : runOf(message.runId), end: false, latest: ends && index === messages.length - 1, ...(receipt && { receipt }), ...(externalReply && { externalReply }), ...more };
   };
   const surfacedInterimItem = (
     index: number,
@@ -489,7 +497,9 @@ export function chatTimeline(input: TimelineInput): Item[] {
   /** The newest part of the turn under way. With a run, nothing to draw means no row: the rail's live segment says what it is doing. */
   const live = (run: Run | undefined, thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment"): Item[] => {
     if (run && !text && !thinking && !input.livePlaceholder) return [];
-    return [{ kind: "live", key: "live", run, thinking, reasoningIds, text, liveFrom, bodyMode, ...(folds && (showThinking || showTools || showUpdates) && { reserve: true as const }) }];
+    // A stream can arrive before its run. Only an unanswered prompt can own that stream.
+    const externalReply = run ? externalTurn(run.id) : lastAsked && !runOf(lastAsked) && !lastNoRunReplyByRun.has(lastAsked) && externalTurn(lastAsked);
+    return [{ kind: "live", key: "live", run, thinking, reasoningIds, text, liveFrom, bodyMode, ...(externalReply && { externalReply }), ...(folds && (showThinking || showTools || showUpdates) && { reserve: true as const }) }];
   };
   /** The turn's own steps: not a helper's in the Agents sheet, not one a rail card draws, not quiet bookkeeping. */
   const visibleRunSteps = (run: Run) =>
@@ -765,7 +775,6 @@ export function chatTimeline(input: TimelineInput): Item[] {
     items.push(...note(lined && !!ending));
   };
 
-  const startByRun = new Map<string, number>();
   const lastIndexByRun = new Map<string, number>();
   const lastNoRunReplyByRun = new Map<string, number>();
   const seenRuns: string[] = [];

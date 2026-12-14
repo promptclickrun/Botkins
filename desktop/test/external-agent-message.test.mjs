@@ -1,11 +1,11 @@
 // A message an agent outside Botkins sent from a terminal (`botkins identity set`): the chat
-// names it on a divider ("🦞 Gus (Muse) wrote to Gordie") and never draws it as the owner's own
+// names it in an external inset and never draws it as the owner's own
 // bubble. It carries no author, and no author means the owner everywhere else, so each rule that
 // asks "did a person type this" is checked here. The phone has the same rules
 // (mobile/tests/chat-sides.test.ts, mobile/tests/agent-call-dividers.test.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { incomingCallLine } from "../src/shared/agentCalls.ts";
+import { externalAgentIdentity, incomingCallLine } from "../src/shared/agentCalls.ts";
 import { buildIncomingRail, isAgentMessage, isAnswerReceipt, viaLabel } from "../src/agentRailModel.ts";
 import { messageSide, startsPersonRun } from "../src/messageSides.ts";
 import { extractTimelineAnchors } from "../src/scrollTimelineModel.ts";
@@ -27,35 +27,28 @@ const gus = {
 };
 const message = { role: "user", text: "Gordie, is the build green?", time: 1_700_000_000_000, from: gus };
 
-test("the divider names the outside agent, where it lives, and the bot it wrote to", () => {
-  // Its computer is named after it, so the line says its name once.
-  assert.equal(incomingCallLine(gus, "gordie", bots), "🦞 Gus (Muse) wrote to Gordie");
-  assert.equal(incomingCallLine({ ...gus, hostName: "Mac Studio" }, "gordie", bots), "🦞 Gus (Muse) on Mac Studio wrote to Gordie");
-  // Only a name was set: no mark, no brackets, no computer.
-  assert.equal(incomingCallLine({ kind: "agent", agentId: "a", name: "Pip", via: "external" }, "gordie", bots), "Pip wrote to Gordie");
-  assert.equal(incomingCallLine({ kind: "agent", agentId: "a", name: "  ", via: "external" }, undefined, bots), "An agent wrote to this bot");
-  // The role and the about are for the bot. They never reach the divider.
-  assert.equal(/assistant|lobster|pocket/.test(incomingCallLine(gus, "gordie", bots)), false);
+test("the inset names any external agent without requiring a source or repeating its host", () => {
+  assert.deepEqual(externalAgentIdentity(gus), { name: "🦞 Gus", detail: "via Muse" });
+  const pip = { kind: "agent", agentId: "a", name: "Pip" };
+  assert.deepEqual(externalAgentIdentity(pip), { name: "Pip", detail: "" });
+  assert.deepEqual(externalAgentIdentity({ ...pip, source: "New SDK", hostName: "Studio" }), { name: "Pip", detail: "via New SDK on Studio" });
+  assert.deepEqual(externalAgentIdentity({ ...pip, name: "  ", hostName: "Studio" }), { name: "An agent", detail: "on Studio" });
   // A bot still calls, with its kind on the record or without one (an older record).
   assert.equal(incomingCallLine({ kind: "bot", botId: "alfie", name: "Alfie", via: "teamwork" }, "gordie", bots), "Alfie called Gordie");
   assert.equal(incomingCallLine({ botId: "alfie", name: "Alfie" }, "gordie", bots), "Alfie called Gordie");
 });
 
-test("a name another computer chose cannot push the bot off the divider", () => {
-  const line = incomingCallLine(
+test("the sender header bounds remote labels without splitting a mark", () => {
+  const { name, detail } = externalAgentIdentity(
     { kind: "agent", agentId: "a", name: "Gus ".repeat(40), source: "Somewhere ".repeat(20), hostName: "A very long computer name indeed and then some", emoji: "not an emoji at all", via: "external" },
-    "gordie",
-    bots,
   );
-  assert.ok(line.endsWith(" wrote to Gordie"), line);
-  assert.equal(line.includes("\n"), false);
-  assert.ok([...line].length <= 130, line);
+  assert.ok([...name].length <= 40 && [...detail].length <= 68);
   // Cut by letter, so a mark outside the first plane is never half a character.
-  const marks = incomingCallLine({ kind: "agent", agentId: "a", name: "🦞".repeat(60), via: "external" }, "gordie", bots);
-  assert.equal(marks, "🦞".repeat(39) + "… wrote to Gordie");
+  const marks = externalAgentIdentity({ kind: "agent", agentId: "a", name: "🦞".repeat(60) });
+  assert.equal(marks.name, "🦞".repeat(39) + "…");
   // One mark and its joiners stays; a sentence in the emoji field does not.
-  assert.equal(incomingCallLine({ ...gus, emoji: "👩‍💻" }, "gordie", bots), "👩‍💻 Gus (Muse) wrote to Gordie");
-  assert.equal(incomingCallLine({ ...gus, emoji: "hello there" }, "gordie", bots), "Gus (Muse) wrote to Gordie");
+  assert.equal(externalAgentIdentity({ ...gus, emoji: "👩‍💻" }).name, "👩‍💻 Gus");
+  assert.equal(externalAgentIdentity({ ...gus, emoji: "hello there" }).name, "Gus");
 });
 
 test("nobody typed it: not a person's bubble, not a receipt, and it breaks a person's run", () => {
