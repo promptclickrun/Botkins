@@ -57,7 +57,7 @@ export const DECISION_CALLS = ["decisionModels", "testProjectRouting"];
 import { PIPELINE_CALLS, TASK_PIPELINES_CAPABILITY } from "./pipelines.mjs";
 import { TASK_FACTORY_CAPABILITY } from "./link/task-factory.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
-import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
 import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
 import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artifact-files.mjs";
 import { REMOTE_HOSTS } from "./remotehosts.mjs";
@@ -104,6 +104,8 @@ import { skillsCatalog } from "./skills-catalog.mjs";
 import { MARKETPLACE_V2, MARKET_V2_METHODS, MarketV2 } from "./catalog-v2.mjs";
 import { CURRENT_A2UI_CATALOG_VERSION } from "./link/recipe-market.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
+import { findChatSurface } from "./a2ui-host.mjs";
+import { confirmRecipeWorkflow } from "./recipe-workflow.mjs";
 import { BACKGROUND_SYNC_CAPABILITY } from "./background-sync.mjs";
 import { PROACTIVE_TRACES_CAPABILITY } from "./proactive-traces.mjs";
 import { MCP_CATALOG_CAPABILITY, MCP_CATALOG_METHODS, mcpCatalog } from "./mcp-catalog.mjs";
@@ -210,6 +212,8 @@ export const CHANNELS = "channels-v1";
 export const A2UI_CAPABILITY = "a2ui-v1";
 /** Signed Marketplace A2UI recipes discovery, isolated preview, and atomic host install (`a2ui-recipes-market-v1`). */
 export const RECIPE_MARKET_CAPABILITY = "a2ui-recipes-market-v1";
+export const RECIPE_DRAFT_CAPABILITY = "a2ui-recipe-drafts-v1";
+export const RECIPE_WORKFLOW_CAPABILITY = "a2ui-recipe-workflows-v1";
 /** Advertised Botkins A2UI catalog revision (`a2ui-catalog-v1`, `a2ui-catalog-v2`, ...). */
 export const A2UI_CATALOG_CAPABILITY = `a2ui-catalog-v${CURRENT_A2UI_CATALOG_VERSION}`;
 /** Workspace storage stats and run pruning (`workspace-prune-v1`). */
@@ -241,13 +245,15 @@ export const PEOPLE_GRAPH_CAPABILITY = "people-graph-v1";
 export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", MODELS_REFRESH, PROVIDER_CLI_UPDATE, "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_LIGHT_CONTEXT, ROUTINE_RUNS, SUBAGENT_MODELS, MODEL_FAILOVER, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PERMISSIONS_CAPABILITY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, FEED_BRIEF, GOAL_WORKSPACES, PANEL_SQLITE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, PROACTIVE_TRACES_CAPABILITY, BACKGROUND_SYNC_CAPABILITY, SELF_IMPROVEMENT, UPKEEP_CAPABILITY, CONTINUITY_CAPABILITY, MEMORY_IMPORT_CAPABILITY, TIMEZONES_CAPABILITY, PEOPLE_GRAPH_CAPABILITY, BOT_PROFILE_FILES, BOT_VOICE_CONTEXT, BOARD_MENTIONS, PROVIDER_USAGE, CHATGPT_BANKED_RESETS, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, PROJECT_COORDINATOR, DECISION_ROUTING, MODEL_ROUTER, TASK_ROLES_CAPABILITY, TASK_INTERJECT_CAPABILITY, TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY, "project-folders-v1", WORKSPACE_FILES, "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, AGENT_SENDER_CAPABILITY, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, IMAGE_GEN_CAPABILITY, USAGE_EXPORT, USAGE_COST, USAGE_RANGE];
 export const INBOX_TODOS = "inbox-todos-v1";
 const SIMULATOR_TOUCH = "simulator-touch-v1";
-CAPABILITIES.push(INBOX_TODOS, SIMULATOR_TOUCH);
+CAPABILITIES.push(INBOX_TODOS, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
   carriedCapabilities(methods).filter(name =>
+    (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
+    (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
     (name !== SIMULATOR_TOUCH || SIMULATOR_METHODS.every(call => methods.has(call))));
 const carriedCapabilities = methods =>
@@ -645,6 +651,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   const market = new MarketV2({ ws: workspace, skills: catalog, plugins: workspace.plugins });
   const recipeMarket = new RecipeMarketHost({
     dir: workspace.dir,
+    workspace,
     hostId: () => link?.status?.()?.serverId || workspace.dir,
     fetchImpl: (url, init) => host.fetch(url, init),
   });
@@ -687,6 +694,9 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     "market.recipePreview": (id, versionOrOpts, actor) => recipeMarket.preview(id, versionOrOpts, actor),
     "market.recipeInstall": (token, options, actor) => recipeMarket.install(token, options, actor),
     "market.recipeUninstall": (id, actor) => recipeMarket.uninstall(id, actor),
+    "market.recipeDraftPreview": (json, actor) => recipeMarket.draftPreview(json, actor),
+    "market.recipeDraftInstall": (token, options, actor) => recipeMarket.draftInstall(token, options, actor),
+    "market.recipeDraftExport": (id, actor) => recipeMarket.draftExport(id, actor),
     // The direct apps catalog (desktop/mcp-catalog.mjs): a tool server added with a tap, a sign-in or a key.
     "mcpCatalog.list": apps.list,
     "mcpCatalog.add": apps.add,
@@ -1639,6 +1649,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       turn?.catch((error) => console.error("Workspace turn:", error.message));
       return answer;
     },
+    "chat.confirmRecipeWorkflow": (chatId, token, approved, person = "owner") =>
+      confirmRecipeWorkflow(workspace, findChatSurface, chatId, token, approved, person),
     "chat.a2uiAction": (chatId, payload, person = "owner") => {
       const { turn, ...answer } = workspace.chatA2uiAction(chatId, payload, person === "owner" ? person : "member:" + person);
       turn?.catch((error) => console.error("Workspace turn:", error.message));

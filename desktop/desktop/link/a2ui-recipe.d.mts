@@ -34,7 +34,19 @@ export interface A2uiRecipeEnvelope {
   dataSchema: Record<string, any>;
   sampleData: Record<string, any>;
   components: Array<Record<string, any>>;
+  studio?: A2uiRecipeStudio;
 }
+
+export interface A2uiRecipeStudio {
+  states?: Array<{ id: string; label: string; patch: Record<string, Record<string, string | number>> }>;
+  transitions?: Array<{ source: string; event: string; to: string }>;
+  conditions?: Array<{ component: string; path: string; op: "equals" | "present" | "truthy"; value?: string | number | boolean | null }>;
+}
+
+export function recipeStudioTransition(recipe: A2uiRecipeEnvelope, source: string, event: string): string | null;
+export function resolveRecipeStudio(
+  recipe: string | Record<string, any>, data: Record<string, any>, stateId?: string | null,
+): Array<Record<string, any>>;
 
 export function canonicalRecipeJson(envelope: Record<string, any>): string;
 export function parseRecipeId(id: unknown): { publisher: string; slug: string; id: string } | null;
@@ -65,7 +77,7 @@ export function formatRecipeErrors(errors: readonly A2uiRecipeValidationError[])
 export function expandRecipeToA2uiMessages(
   recipeInput: string | Record<string, any>,
   dataModel: Record<string, any>,
-  opts: { surfaceId: string; catalogVersion?: number },
+  opts: { surfaceId: string; catalogVersion?: number; sendDataModel?: boolean; stateId?: string | null },
 ): {
   surfaceId: string;
   recipeId: string;

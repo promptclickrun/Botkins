@@ -1,5 +1,6 @@
 // The active link, or one link per included computer in Unified view.
 import * as Crypto from "expo-crypto";
+import { recipeWorkflowPrompt } from "../../../desktop/src/shared/recipeDrafts";
 import * as Device from "expo-device";
 import { fetch as expoFetch } from "expo/fetch";
 import { forget, keep, readKept } from "@/state/keep";
@@ -1977,9 +1978,17 @@ export async function chatCardAction(chatId: string, target: number | string, ac
 }
 
 /** Sends an A2UI v1.0 surface user action to the host and updates the surface in loaded chat pages. */
-export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload) {
+export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
+  confirm?: (prompt: string) => Promise<boolean>) {
   const host = client;
   const result = await api["chat.a2uiAction"](chatId, payload);
+  if (result?.route === "recipeWorkflow") {
+    if (client !== host || !result.request || !confirm) throw new Error("Reopen this workflow request.");
+    const approved = await confirm(recipeWorkflowPrompt(result.request));
+    if (client !== host || !useApp.getState().synced) throw new Error("Reconnect and tap the workflow button again.");
+    const { started } = await api["chat.confirmRecipeWorkflow"](chatId, result.request.token, approved);
+    return started ? result : null;
+  }
   if (client !== host && result?.route === "payment") throw new Error("The connected computer changed. Reopen the Link review.");
   useApp.setState(state => {
     const view = state.chats[chatId];

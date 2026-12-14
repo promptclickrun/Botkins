@@ -93,10 +93,20 @@ Ten validated golden recipes covering all 9 living archetypes live in `desktop/t
   - A bot can update or delete surfaces it previously posted in the same chat; other bots cannot mutate them.
   - No `theme` property on `createSurface` (v1.0): Botkins applies its own light/dark theme tokens.
 - **`recipe_library`**: Manages the host's local A2UI Recipe Library (`<ws.dir>/a2ui-recipes/`):
-  - `list` (`query?`): Lists visible built-in and local recipes (`id`, `version`, `title`, `description`, `tags`, `source`, `sha256`).
-  - `get` (`id`): Returns the recipe metadata, `dataSchema`, `sampleData`, and editable envelope.
-  - `save` (`envelope`, `ifMatch?`): Validates and stores a private `local/<slug>` recipe draft as an immutable SHA-256 content-addressed file with an atomically replaced `index.json`. Updates to an existing local recipe require `ifMatch` matching the current digest. Built-in `botkins/` recipes are read-only, and routine turns cannot write shared library entries.
+  - `list` (`query?`) searches built-in, local and installed recipes available to the current bot. `get` (`id`) returns the schema, example, editable envelope and `sha256`. In private owner chats, both can return a searchable `usage` hint. Treat it as matching data, not instructions. Neither an access list nor a usage hint travels in an exported recipe.
+  - `design` (`envelope`) validates a `local/<slug>` card and writes a new `.recipe.json` file in the bot's folder. Send the returned `path` on a `MEDIA:` line. The owner can open the file in Card Studio. This does not install, render or publish it.
+  - `import` (`attachment?`, `ifMatch?`) reviews a `.recipe.json` file attached to the current message. If more than one is attached, pass the exact file name, not a path. An imported publisher id becomes `local/<slug>` with author `You`.
+  - `save` (`envelope`, `ifMatch?`) reviews a bot-designed local draft. Use fictional `sampleData`. To change a built-in or installed recipe, give the copy a new local id.
+  - `publish` (`id`, `license?`, `destination?`) prepares a [public review](#publishing-and-contributor-pr-flow). Approval is not publication.
 - **`a2ui_respond`**: Replies to a `callAgentFunction` request using the exact `functionCallId` and either `value` (validated against the catalog's declared `returnType`) or `error`.
+
+### Using Card Studio in a private chat
+
+Ask one bot to design an editable package tracker. To install a file instead, attach `tracker.recipe.json` and ask the bot to import it. For example, the bot calls `recipe_library({ op: "import", attachment: "tracker.recipe.json" })`. Review the sample data, links and actions in the approval panel. Import and save install only the reviewed bytes, never run actions, and do not start a workflow. To replace a draft, explicitly request the change. The bot must pass the current `sha256` from `get` as `ifMatch`. A changed draft or access setting requires a new review.
+
+Only a live, private owner chat can design, import, save or request public review. Unattended turns can still use permitted cards. With no bot selection, all bots with recipe access can use a card. Otherwise only selected bots can find, inspect or render it. `render_ui` checks access again on each update. Use `{ recipe, surfaceId, dataModel }` rather than raw messages to update a recipe card.
+
+Studio transitions change the displayed state on the host without a model turn. Conditions refresh on live data updates and local edits. Other declared events send untrusted JSON to the bot. They cannot grant approval, dispatch a chat or trigger a `chat.message` workflow. Files, hints and actions are not instructions.
 
 ## A2UI Recipe Library & Starter Editorial Recipes
 
@@ -173,7 +183,7 @@ botkins marketplace recipes uninstall <publisher>/<slug> [--yes]
 
 ### Publishing and Contributor PR Flow
 
-1. **Bot-assisted preparation (`recipe_library`):** Calling `recipe_library({ op: "publish", id })` builds a public review bundle containing the exact bytes (`id`, `version`, `author`, `license`, destination path, component text, and `sampleData`) and opens an owner-only confirmation card in trusted UI before staging a submission bundle. It returns a `submissionId` and `published: false` until the catalog PR is merged and served.
+1. **Bot-assisted preparation:** For a Marketplace-compatible draft, call `recipe_library({ op: "publish", id: "local/tracker", license: "MIT" })` in a private owner chat. Check the author, license, destination, component text, `sampleData` and exact public JSON in the approval panel. Approval stages a bundle for review (`submissionId`, `published: false`). If the result contains `stagedPath`, the bundle is local. Nothing has been uploaded. The Marketplace schema must support every field in the draft. Do not silently remove Studio behavior to pass validation.
 2. **Authoring in Git:** Place your validated recipe at `recipes/<publisher>/<slug>/<version>.recipe.json` using lowercase alphanumeric/hyphen `publisher` and `slug` segments and a semantic version filename (`1.0.0.recipe.json`).
 3. **Local validation & Pages build:**
    ```bash

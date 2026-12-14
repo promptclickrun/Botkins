@@ -44,6 +44,7 @@ import BoardPanel from "./Board";
 import Settings, { openBotViewNext } from "./Settings";
 import { botViewFor, SECTION_TEXT } from "./settingsLayout";
 import MarketPage from "./MarketPage";
+import RecipeStudio from "./StudioReview";
 import { warmMarketCache } from "./marketCache";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
 import { ModelPickerState, pickerHost } from "./ModelPickerHost";
@@ -2122,6 +2123,10 @@ function App() {
         />
       </div>
     )}
+    <RecipeStudio key={`${host}:${state.remote?.settingsHost}:${!!member || !!state.remote?.using?.member}`} state={state} compose={canStart ? async (botId, text) => {
+      const id = await newChat(botId);
+      setDrafts(prev => ({ ...prev, [id]: text }));
+    } : undefined} />
     </ThinkingAppearance.Provider>
     </ModelPickerState.Provider>
     </AvatarAnimations>

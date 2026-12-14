@@ -123,6 +123,7 @@ export const WORKSPACE = {
   reactToMessage: cmd("chats react"),
   "chat.cardAction": cmd("chats card"),
   "chat.a2uiAction": no("window's own"),
+  "chat.confirmRecipeWorkflow": no("person"),
   "chat.a2uiFunction": no("window's own"),
   "chat.a2uiPatchData": no("window's own"),
   forkChat: cmd("chats fork"),
@@ -223,6 +224,10 @@ export const WORKSPACE = {
   "market.recipePreview": cmd("marketplace recipes preview"),
   "market.recipeInstall": cmd("marketplace recipes install"),
   "market.recipeUninstall": cmd("marketplace recipes uninstall"),
+  // A private recipe review and its bot access require the owner's phone or computer.
+  "market.recipeDraftPreview": no("person"),
+  "market.recipeDraftInstall": no("person"),
+  "market.recipeDraftExport": no("person"),
   // ── The direct apps catalog (desktop/mcp-catalog.mjs) ──
   "mcpCatalog.list": cmd("tools catalog"),
   // A key comes from a hidden question or --secrets; a program's line is shown and needs a yes.

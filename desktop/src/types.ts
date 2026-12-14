@@ -1,6 +1,8 @@
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { TaskMessageFields } from "./shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "./shared/recipeDrafts";
+export type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "./shared/recipeDrafts";
 import type { ProviderResetCredit, ProviderResetCredits, ResetCreditOutcome } from "./shared/resetCredits";
 export type { ProviderResetCredit, ProviderResetCredits, ResetCreditOutcome } from "./shared/resetCredits";
 import type {
@@ -528,7 +530,8 @@ export type ChatA2uiActionResult = {
   ok: true;
   idempotent: boolean;
   actionId: string;
-  route: "builtin" | "workflow" | "bot" | "payment";
+  route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow";
+  request?: import("./shared/recipeDrafts").RecipeWorkflowRequest;
   reviewUrl?: string;
   state?: "dispatched" | "dismissed";
   chatId?: string;
@@ -2533,6 +2536,7 @@ declare global {
       reactToMessage(chatId: string, index: number, time: number | null, emoji: string): Promise<NonNullable<Message["reactions"]>>;
       "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): Promise<ChatCardActionResult>;
       "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): Promise<ChatA2uiActionResult>;
+      "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): Promise<{ started: boolean }>;
       "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): Promise<ChatA2uiFunctionResult>;
       "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): Promise<ChatA2uiPatchDataResult>;
       showEmojiPanel(): Promise<void>;
@@ -2753,6 +2757,9 @@ declare global {
       "market.recipePreview"?(id: string, versionOrOpts?: string | { version?: string; clientCatalogVersion?: number }): Promise<MarketRecipePreview>;
       "market.recipeInstall"?(token: string, options?: { expectedHostId?: string }): Promise<MarketRecipeInstallResult>;
       "market.recipeUninstall"?(id: string): Promise<MarketRecipeUninstallResult>;
+      "market.recipeDraftPreview"(rawJsonString: string): Promise<MarketRecipeDraftPreview>;
+      "market.recipeDraftInstall"(reviewToken: string, options: MarketRecipeDraftInstallOptions): Promise<MarketRecipeDraftInstallResult>;
+      "market.recipeDraftExport"(id: string): Promise<A2uiRecipeEnvelope>;
       "mcpCatalog.list"(): Promise<McpCatalog>;
       "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string }): Promise<McpCatalogAdded>;
       "piPackages.browse"(query?: { query?: string; page?: number }): Promise<{ packages: PiPackageListing[]; nextPage?: number }>;

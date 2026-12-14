@@ -689,6 +689,20 @@ The list needs the team's Tools view permission. Adding is the owner's.
 
 Search and preview need the team's Skills read permission. Upload and install need create permission, and confirming replacement also needs manage permission. Phones use the link for every file and catalog operation.
 
+## Card Studio (`a2ui-recipe-drafts-v1`)
+
+Only an owner's phone or computer can use these calls. Keep the review on the selected computer. Do not run actions, open links or send sample data to a bot during review.
+
+- `market.recipeDraftPreview(rawJsonString)` validates a recipe and returns `{ reviewToken, envelope, sha256, existingSha256? }`. The envelope is the exact private `local/<slug>` copy to show, even for a Marketplace remix. Preview writes nothing.
+- `market.recipeDraftInstall(reviewToken, { usage?, botIds?, ifMatch? })` returns `{ id, sha256 }`. Call only after explicit confirmation. To replace a draft, pass the review's `existingSha256` as `ifMatch`. Review again after a change or after ten minutes. The token works once on this host. Only the owner supplies usage guidance and bot IDs. Empty or omitted `botIds` means all otherwise permitted bots.
+- `market.recipeDraftExport(id)` returns the validated envelope for a local draft, built-in or signed Marketplace recipe. The file does not contain usage guidance, bot IDs or live data.
+
+### Optional workflow requests (`a2ui-recipe-workflows-v1`)
+
+The owner's draft preview can also return `workflowChoices: { events: [{ source, event }], workflows: [{ id, name }] }`. The host lists visible buttons and enabled local manual workflows that need no inputs. Only the native review can add `workflow: { source, event, workflowId }` to the install options. Replacing a recipe clears the link unless the owner chooses it again. The link stays on that host and applies to that installation and digest only.
+
+For a linked button, `chat.a2uiAction` returns `route: "recipeWorkflow"` and `request: { token, name, id }` to the owner. It never starts a run. Show the actual workflow name and ID in a native confirmation. Call `chat.confirmRecipeWorkflow(chatId, token, approved)` on the same host with the owner's decision. The token expires after two minutes and works once. The host rechecks the card, bot access and workflow revision before a manual run. It passes no event data. Older clients cannot start a run.
+
 ## My to-dos (`inbox-todos-v1`)
 
 Use `inboxTodos(request)` on one connected computer with this capability. The host identifies the person from the pairing. Never put the result in state parts, a shared cache or a multi-computer merge. Without the capability, ask the person to update that computer. The CLI cannot open the list or grant access.

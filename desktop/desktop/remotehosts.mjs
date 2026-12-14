@@ -90,6 +90,8 @@ export const HERE = new Set([
   "pairRemoteHost",
   "takeTeamJoin",
   "takeOpenSpace",
+  "takeOpenRecipe",
+  "previewStudioFile",
   "findTeamInvite",
   "startTeamJoin",
   "checkTeamJoin",

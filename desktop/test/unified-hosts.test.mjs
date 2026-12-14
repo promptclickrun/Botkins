@@ -27,6 +27,23 @@ import {
 import { RemoteHosts } from "../desktop/remotehosts.mjs";
 import { hostsApi } from "../desktop/terminal/control-hosts.mjs";
 
+test('Studio targets the selected computer and scopes only the saved bot selection', () => {
+  const settingsHost = 'cloud';
+  const options = { settingsHost, availableHostIds: [settingsHost, 'other'] };
+  const raw = JSON.stringify({title: scopeId('other','pip')});
+  const name = 'market.recipeDraftPreview';
+  assert.deepEqual(routeUnifiedCall(name,[raw],options),{kind:'remote',hostId:settingsHost,name,args:[raw]});
+  assert.equal(routeUnifiedCall(name,[raw],{...options,availableHostIds:[]}).kind,'unavailable');
+  const prior = {existingPreferences:{botIds:['pip'],usage:raw},envelope:JSON.parse(raw)};
+  const result = rescopeResult(name,settingsHost,prior);
+  assert.deepEqual(result,{...prior,existingPreferences:{botIds:[scopeId('cloud','pip')],usage:raw}});
+  const route = botIds => routeUnifiedCall('market.recipeDraftInstall',['token',{botIds,usage:raw}],options);
+  assert.deepEqual(route(result.existingPreferences.botIds).args,['token',{botIds:['pip'],usage:raw}]);
+  assert.equal(route(['pip']).kind,'unavailable');
+  assert.equal(route([scopeId('other','pip')]).kind,'unavailable');
+  assert.equal(route([]).hostId,settingsHost);
+});
+
 const makeLocalSnap = () => ({
   bots: [{ id: "bot-local", name: "Nova", role: "Coder" }],
   chats: [{ id: "chat-local", botId: "bot-local", title: "Local work", messages: [{ role: "user", text: "hi" }] }],
@@ -803,4 +820,3 @@ test("unified desktop routes all 9 people-graph-v1 methods to selected settingsH
     "peopleSave with host-shaped free text must stay on settingsHost without mutating arguments",
   );
 });
-

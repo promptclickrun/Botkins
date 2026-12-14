@@ -53,6 +53,7 @@ import { computerName } from "./nearby.mjs";
 import { HIDDEN_FLAG, loginItem, startedHidden } from "./startup.mjs";
 import { parseJoinUrl } from "./remote/link-client.mjs";
 import { parseSpaceDeepLink } from "./link/a2ui.mjs";
+import { recipeLinkFrom, studioLink, studioPreview } from "./recipe-link.mjs";
 // The workspace, its calls and the phone link are built in desktop/runtime.mjs, on a host. This
 // file is the desktop app around them: Electron's start, the window, the tray icon, what a page in
 // the window may load, and the calls only this window makes.
@@ -78,6 +79,7 @@ let appWindows;
 let pendingPrefill = null;
 let pendingTeamJoin = null;
 let pendingOpenSpace = null;
+let pendingRecipe = recipeLinkFrom(process.argv) ?? null;
 /** This computer's own Admin mode choice (desktop/admin-view.mjs). */
 let adminMode = null;
 const html = fileURLToPath(new URL("../dist/index.html", import.meta.url));
@@ -264,6 +266,13 @@ function openTeamJoin(value) {
   if (win && !win.isDestroyed() && !win.webContents.isLoading()) {
     win.webContents.send("open-team-join", url);
   }
+  return true;
+}
+function openRecipe(value) {
+  if (!recipeLinkFrom([value])) return false;
+  pendingRecipe = value;
+  showWindow();
+  if (win && !win.isDestroyed()) win.webContents.send("open-recipe");
   return true;
 }
 function openSpaceDeepLink(value) {
@@ -638,7 +647,7 @@ pendingTeamJoin = teamUrlFrom(process.argv) ?? null;
 pendingOpenSpace = parseSpaceDeepLink(spaceUrlFrom(process.argv)) ?? null;
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  if (!openTeamJoin(url)) openSpaceDeepLink(url);
+  if (!openRecipe(url) && !openTeamJoin(url)) openSpaceDeepLink(url);
 });
 if (!app.requestSingleInstanceLock()) app.quit();
 else
@@ -646,6 +655,7 @@ else
     const windowReady = Promise.withResolvers();
     // Opening Botkins while it runs shows its window. A second start by the computer at sign-in stays quiet.
     app.on("second-instance", (_event, argv) => {
+      if (openRecipe(recipeLinkFrom(argv))) return;
       const teamUrl = teamUrlFrom(argv);
       const spaceUrl = spaceUrlFrom(argv);
       if (!teamUrl && !spaceUrl && !argv.includes(HIDDEN_FLAG)) void windowReady.promise.then(showWindow);
@@ -924,7 +934,7 @@ else
     };
     const handlers = {
       ...runtime.handlers,
-      openLink: (url) => (openSpaceDeepLink(url) ? undefined : runtime.handlers.openLink(url)),
+      openLink: (url) => (openRecipe(url) || openSpaceDeepLink(url) ? undefined : runtime.handlers.openLink(url)),
       installedFaces: faces.installed,
       faceCatalog: faces.browse,
       installFace: faces.install,
@@ -995,6 +1005,12 @@ else
         const url = pendingTeamJoin;
         pendingTeamJoin = null;
         return url;
+      },
+      previewStudioFile: studioPreview,
+      takeOpenRecipe: () => {
+        const url = pendingRecipe;
+        pendingRecipe = null;
+        return url ? studioLink(url) : null;
       },
       takeOpenSpace: () => {
         const target = pendingOpenSpace;
@@ -1659,6 +1675,14 @@ else
         // itself stay here; synced settings update both local and remote hosts.
         const here = await remoteHere.call(name, args, settingsHost);
         if (here.handled) return here.value;
+        // A stale Studio dialog must never send the draft to a newly selected host.
+        // Only the local window supplies the guard. Strip it before Link routing.
+        if ((name === "market.recipeDraftPreview" && args.length === 2) ||
+            (name === "market.recipeDraftInstall" && args.length === 3)) {
+          const expected = args.pop();
+          const target = remote.inUse()?.id ?? (remote.isUnified() ? settingsHost : LOCAL_HOST_ID);
+          if (expected !== target) throw new Error("The selected computer changed. Reopen the recipe to review it there.");
+        }
         if (((name === "setPreferences" || name === "workspacePrune") && args.length === 2) || (name === "clearCache" && args.length === 1)) {
           const guard = args.pop();
           if (guard) {
@@ -1759,7 +1783,7 @@ else
     }
     // The managed desktop and login items start quietly. A menu request that arrived during
     // startup can open the window once the renderer's handlers and the workspace are ready.
-    if (!startedHidden()) openWindow();
+    if (pendingRecipe || !startedHidden()) openWindow();
     windowReady.resolve();
     syncTray();
     // The control socket, and the `botkins` command for a bot's shell (desktop/terminal/reach.mjs). A trial

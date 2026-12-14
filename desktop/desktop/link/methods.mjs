@@ -24,6 +24,7 @@ import { safeName } from "./uploads.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { templateBundle } from "./template-bundle.mjs";
 import { cleanAvatar } from "./team.mjs";
+import { recipeDraftArgs } from "./recipe-drafts.mjs";
 import { validateA2uiActionPayload, validateA2uiFunctionRpcPayload, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 // A chat's workspace files ("workspace-files-v1"): the three owner calls and their shapes (workspace-paths.mjs).
 import { WORKSPACE_FILE_METHODS, workspaceFileArgs } from "./workspace-paths.mjs";
@@ -60,6 +61,8 @@ export const RECIPE_MARKET_METHODS = [
   "market.recipeInstall",
   "market.recipeUninstall",
 ];
+/** Private Card Studio reviews, restricted to the owner's phone or computer. */
+export const RECIPE_DRAFT_METHODS = ["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"];
 /** Agent templates in a marketplace ("agent-templates-v1", docs/agent-templates.md): reads only. */
 export const AGENT_METHODS = ["agents.browse", "agents.template"];
 
@@ -298,6 +301,8 @@ export const REMOTE_METHODS = new Set([
   ...MARKET_V2_METHODS,
   // Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1")
   ...RECIPE_MARKET_METHODS,
+  ...RECIPE_DRAFT_METHODS,
+  "chat.confirmRecipeWorkflow",
   ...MCP_CATALOG_METHODS,
   ...PI_PACKAGE_METHODS,
   ...COMPOSIO_METHODS,
@@ -835,6 +840,7 @@ function catalogArgs(method, args) {
  */
 export function remoteArgs(method, args, context = {}) {
   const { deviceId, uploads } = context;
+  if (RECIPE_DRAFT_METHODS.includes(method)) return recipeDraftArgs(method, args);
   if (method === "inboxTodos") {
     if (args.length !== 1) throw new Error("Use one to-do request.");
     return [inboxTodoRequest(args[0])];
@@ -1012,6 +1018,13 @@ export function remoteArgs(method, args, context = {}) {
       throw new Error("Choose a chat, action card, and valid action (dispatch or dismiss).");
     }
     return [chatId, typeof target === "string" ? target.trim() : target, action];
+  }
+  if (method === "chat.confirmRecipeWorkflow") {
+    const [chatId, token, approved] = args;
+    if (args.length !== 3 || !clean(chatId) || typeof token !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(token) || typeof approved !== "boolean") {
+      throw new Error("Confirm the workflow request in the app.");
+    }
+    return [chatId, token, approved];
   }
   if (method === "chat.a2uiAction") {
     const [chatId, payload] = args;

@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isLinkReview, linkReviewDestination } from "./shared/paymentReview";
+import { recipeWorkflowPrompt } from "./shared/recipeDrafts";
 import {
   AlertCircle,
   AlertTriangle,
@@ -947,7 +948,18 @@ export default function A2uiSurface({
         if (url) await window.botkins.openLink(url);
         clearOptimisticButton(comp.id);
         return true;
-      } else await window.botkins["chat.a2uiAction"](chatId, payload);
+      } else {
+        const result = await window.botkins["chat.a2uiAction"](chatId, payload);
+        if (result?.route === "recipeWorkflow") {
+          if (!result.request) throw new Error("Reopen this workflow request.");
+          const approved = window.confirm(recipeWorkflowPrompt(result.request));
+          const { started } = await window.botkins["chat.confirmRecipeWorkflow"](chatId, result.request.token, approved);
+          if (!started) {
+            clearOptimisticButton(comp.id);
+            return false;
+          }
+        }
+      }
       markOptimisticSent(comp.id);
       return true;
     } catch (e) {

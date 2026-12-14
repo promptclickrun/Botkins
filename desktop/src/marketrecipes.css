@@ -1,3 +1,37 @@
+.studio-review[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.studio-review-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: 14px;
+  overflow: auto;
+  padding: 3px;
+}
+.studio-review h2 { margin: 0; font: 650 19px/1.25 var(--font-body); }
+.studio-review .btn { min-height: 36px; }
+.studio-review .btn:disabled { opacity: .55; }
+.studio-review-body > label, .studio-review-body > fieldset label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 36px; }
+.studio-review fieldset { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.studio-review input[type="checkbox"] { width: 16px; height: 16px; }
+.studio-review textarea, .studio-review pre {
+  font: inherit;
+  padding: 10px;
+  color: inherit;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  resize: vertical;
+}
+.studio-review pre { white-space: pre-wrap; font-family: ui-monospace, monospace; overflow: auto; max-height: 24vh; }
+.studio-review summary { cursor: pointer; }
+.studio-review .market-recipe-detail-actions { justify-content: flex-end; }
+
 .market-recipes {
   display: flex;
   flex-direction: column;

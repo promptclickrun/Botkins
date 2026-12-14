@@ -16,6 +16,7 @@ import {
 } from "../link-host/a2ui.mjs";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
+import { recipeWorkflowPrompt } from "../../desktop/src/shared/recipeDrafts";
 
 const fixturesDir = new URL("../../desktop/test/fixtures/a2ui-recipes/", import.meta.url).pathname;
 const catalogPath = new URL("../link-host/a2ui-botkins-catalog.json", import.meta.url).pathname;
@@ -70,7 +71,7 @@ function assertStrictCatalogSchema(components: Array<Record<string, unknown>>, l
   }
 }
 
-function loadMobileSurface() {
+function loadMobileSurface(workflow?: { alert: Function; action: Function }) {
   const iconStubs = new Proxy(
     {},
     {
@@ -96,6 +97,7 @@ function loadMobileSurface() {
       }),
     },
     "react-native": {
+      Alert: { alert: workflow?.alert },
       Image: "Image",
       Modal: "Modal",
       ScrollView: "ScrollView",
@@ -114,7 +116,7 @@ function loadMobileSurface() {
       usePart: () => [],
     },
     "@/state/link": {
-      chatA2uiAction: () => Promise.resolve({ ok: true, idempotent: false, actionId: "a1", route: "bot", surface: {} }),
+      chatA2uiAction: workflow?.action ?? (() => Promise.resolve({ ok: true, idempotent: false, actionId: "a1", route: "bot", surface: {} })),
       chatA2uiFunction: () => Promise.resolve({ ok: true, idempotent: false, kind: "callAgentFunction", functionCallId: "f1" }),
       chatA2uiPatchData: () => Promise.resolve({ ok: true, surfaceId: "s1", dataModel: {}, updatedAt: Date.now(), surface: {} }),
     },
@@ -146,6 +148,32 @@ function loadMobileSurface() {
     "./navigate": { openChat: () => {}, openSpace: () => {} },
   }) as { A2uiSurface: (props: { surface: A2uiSurfaceData; chatId: string; richCards?: boolean }) => unknown };
 }
+
+test("phone uses a native alert for a named workflow and Cancel never approves it", async () => {
+  const decisions: boolean[] = [];
+  const prompt = recipeWorkflowPrompt({ name: "Check deliveries", id: "wf-local", token: "ticket" });
+  const { A2uiSurface } = loadMobileSurface({
+    alert: (_title: string, text: string, buttons: { text: string; onPress(): void }[]) => {
+      assert.match(text, /Check deliveries[\s\S]*wf-local/);
+      assert.deepEqual(buttons.map(b => b.text), ["Cancel", "Run workflow"]);
+      buttons[decisions.length].onPress();
+    },
+    action: async (_chat: string, _payload: unknown, confirm: (text: string) => Promise<boolean>) => {
+      const approved = await confirm(prompt);
+      decisions.push(approved);
+      return approved ? {} : null;
+    },
+  });
+  const surface = { surfaceId: "sample", catalogId: A2UI_BOTKINS_CATALOG_ID, updatedAt: 1, dataModel: {}, components: [
+    { id: "root", component: "Button", child: "label", action: { event: { name: "request_flow" } } },
+    { id: "label", component: "Text", text: "Preview" },
+  ] };
+  const view = await mount(el(A2uiSurface as never, { surface, chatId: "chat", rich: true }));
+  try {
+    for (let i = 0; i < 2; i++) await act(async () => view.root.root.findByProps({ title: "Preview" }).props.onPress());
+    assert.deepEqual(decisions, [false, true]);
+  } finally { await view.unmount(); }
+});
 
 test("mobile link-host strictly validates and mounts all 10 golden A2UI recipes (initial + in-place mutation)", async () => {
   const recipes = loadRecipes();

@@ -45,7 +45,7 @@ import { parseScopedId, scopeId } from "../unified-hosts.mjs";
 import { chatViewMark, createRemoteControl, isRemoteChatWorking, remoteChatCount, remoteWorkingIds } from "./control-remote.mjs";
 import { checkReach } from "./reach.mjs";
 import { createAgentIdentity, externalAgentFrom, externalPermission, IdentityError } from "./identity.mjs";
-import { AGENT_SENDER_CAPABILITY, agentFrom } from "../link/methods.mjs";
+import { AGENT_SENDER_CAPABILITY, agentFrom, RECIPE_DRAFT_METHODS } from "../link/methods.mjs";
 import { normaliseConfig } from "../providers/keyed/config.mjs";
 
 const WAIT_MS = 25_000;
@@ -1267,8 +1267,20 @@ export function controlApi(service) {
     if (Object.hasOwn(api, name)) throw new Error("Two control calls have the name " + name + ".");
     api[name] = call;
   }
+  // The signed catalog's preview also has a private fallback. A socket caller is not an owner device.
+  api["market.recipePreview"] = (args) => {
+    if (typeof args[0] === "string" && args[0].startsWith("local/")) throw new Error("Preview a private recipe on the owner's phone or computer.");
+    return handlers["market.recipePreview"](...args);
+  };
+  api["market.recipeUninstall"] = (args) => {
+    if (typeof args[0] !== "string" || args[0].startsWith("local/")) throw new Error("Remove a private recipe on the owner's phone or computer.");
+    return handlers["market.recipeUninstall"](args[0]);
+  };
   // The other plugin calls go by their own names ("plugins.browse", …), as a phone makes them.
-  for (const name of Object.keys(handlers)) if ((name.startsWith("plugins.") || name.startsWith("piPackages.") || name.startsWith("skillsCatalog.") || name.startsWith("market.") || name.startsWith("mcpCatalog.") || name === "skills.upload") && !Object.hasOwn(api, name)) api[name] = (args) => handlers[name](...args);
+  for (const name of Object.keys(handlers)) {
+    if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name)) continue;
+    if (name.startsWith("plugins.") || name.startsWith("piPackages.") || name.startsWith("skillsCatalog.") || name.startsWith("market.") || name.startsWith("mcpCatalog.") || name === "skills.upload") api[name] = (args) => handlers[name](...args);
+  }
   // A reference to a saved credential is refused by the named call too, before its own work starts.
   for (const name of WITHOUT_REFERENCES) {
     if (!Object.hasOwn(api, name)) continue;

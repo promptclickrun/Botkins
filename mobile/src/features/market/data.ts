@@ -6,7 +6,7 @@ import { create } from "zustand";
 import type { FeaturedSkill, MarketAgent, MarketRecipeListResult, McpCatalog } from "@/link/types";
 import { useCan, useCapability, useOnline, usePart } from "@/state/hooks";
 import { api } from "@/state/link";
-import { useApp } from "@/state/store";
+import { type AppState, useApp } from "@/state/store";
 import { AGENTS_CAPABILITY } from "./agents/logic";
 import { CATALOG_CAPABILITY, FEATURED_CAPABILITY } from "./catalog";
 
@@ -195,8 +195,10 @@ const useRecipesStore = create<ListSlot<MarketRecipeListResult>>(() => ({}));
 const EMPTY_RECIPES: ListSlot<MarketRecipeListResult> = {};
 let recipesInflight: { host: string; promise: Promise<void> } | undefined;
 
+export const recipeHost = (s: AppState) => (s.unified && s.settingsHostId) || s.pairing?.serverId;
+
 export function loadRecipes(force = false): Promise<void> {
-  const host = useApp.getState().pairing?.serverId;
+  const host = recipeHost(useApp.getState());
   if (!host) return Promise.resolve();
   const current = useRecipesStore.getState();
   if (!force && current.host === host && current.value && current.at && Date.now() - current.at < CLIENT_TTL) {
@@ -210,12 +212,12 @@ export function loadRecipes(force = false): Promise<void> {
   })
     .then(
       (value) => {
-        if (useApp.getState().pairing?.serverId === host) {
+        if (recipeHost(useApp.getState()) === host && recipesInflight?.promise === promise) {
           useRecipesStore.setState({ host, value, error: value.error || undefined, at: Date.now(), loading: false });
         }
       },
       (error: unknown) => {
-        if (useApp.getState().pairing?.serverId !== host) return;
+        if (recipeHost(useApp.getState()) !== host || recipesInflight?.promise !== promise) return;
         const message = error instanceof Error ? error.message : "Could not load Marketplace recipes.";
         useRecipesStore.setState((was) => (was.host === host ? { ...was, error: message, loading: false } : { host, error: message, loading: false }));
       },
@@ -231,7 +233,7 @@ export function useRecipes() {
   const supported = useCapability(RECIPE_MARKET_CAPABILITY);
   const allowed = useCan("skills", "read");
   const online = useOnline();
-  const host = useApp((state) => state.pairing?.serverId);
+  const host = useApp(recipeHost);
   const ready = supported && allowed && online && !!host;
   useEffect(() => {
     if (!ready) return;

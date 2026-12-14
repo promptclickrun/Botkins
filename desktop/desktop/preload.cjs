@@ -93,6 +93,9 @@ for (const name of [
   "market.recipePreview",
   "market.recipeInstall",
   "market.recipeUninstall",
+  "market.recipeDraftPreview",
+  "market.recipeDraftInstall",
+  "market.recipeDraftExport",
   "mcpCatalog.list",
   "mcpCatalog.add",
   "piPackages.browse",
@@ -486,6 +489,8 @@ for (const name of [
   "cancelTeamJoin",
   "takeTeamJoin",
   "takeOpenSpace",
+  "takeOpenRecipe",
+  "previewStudioFile",
   "team",
   "saveTeamRole",
   "deleteTeamRole",
@@ -563,6 +568,7 @@ for (const name of [
   "reactToMessage",
   "chat.cardAction",
   "chat.a2uiAction",
+  "chat.confirmRecipeWorkflow",
   "chat.a2uiFunction",
   "chat.a2uiPatchData",
   "showEmojiPanel",
@@ -728,6 +734,11 @@ api.onTeamJoin = (fn) => {
   const listener = (_, url) => fn(url);
   ipcRenderer.on("open-team-join", listener);
   return () => ipcRenderer.removeListener("open-team-join", listener);
+};
+api.onOpenRecipe = (fn) => {
+  const listener = () => fn();
+  ipcRenderer.on("open-recipe", listener);
+  return () => ipcRenderer.removeListener("open-recipe", listener);
 };
 api.onOpenSpace = (fn) => {
   const listener = (_, target) => fn(target);

@@ -1,15 +1,74 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { LayoutGrid, RotateCcw } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { Directory } from "expo-file-system";
+import { Alert, Linking, Platform, View } from "react-native";
 import { A2uiSurface } from "@/features/chat/A2uiSurface";
 import type { MarketRecipePreview, MarketRecipeSummary } from "@/link/types";
-import { useMember } from "@/state/hooks";
-import { api } from "@/state/link";
-import { useApp } from "@/state/store";
+import { cleanFileName } from "@/state/fileText";
+import { pickTextFile, shareFile } from "@/state/files";
+import { api, callHost } from "@/state/link";
+import { showToast } from "@/state/store";
 import { Button, Group, IconTile, Loading, Page, radius, Row, space, T, Tap, useTheme } from "@/ui";
+import { type A2uiRecipeEnvelope, canonicalRecipeJson } from "../../../link-host/a2ui-recipe.mjs";
 import { loadRecipes, MOBILE_A2UI_CATALOG_VERSION, useRecipes } from "./data";
 import { SearchField } from "./parts";
+import { fileIntent, studioLink, STUDIO_URL } from "./recipeIntent";
+import { useStudioHost } from "./RecipeReview";
+
+async function importFile() {
+  try {
+    const file = await pickTextFile();
+    if (file) router.push(fileIntent(file.name, file.text));
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : "Couldn't open this file.", "error");
+  }
+}
+
+function StudioActions({ preview }: { preview: MarketRecipePreview }) {
+  const { host, reason } = useStudioHost();
+  const [busy, setBusy] = useState(false);
+  async function open(edit: boolean) {
+    if (busy || !host || reason) return;
+    setBusy(true);
+    try {
+      const envelope = await callHost<A2uiRecipeEnvelope>(host, "market.recipeDraftExport", preview.id);
+      if (!envelope?.components || envelope.id !== preview.id) throw new Error("Couldn't export this recipe.");
+      if (canonicalRecipeJson(envelope) !== canonicalRecipeJson(preview.recipe)) {
+        throw new Error("The recipe changed. Refresh it before exporting.");
+      }
+      if (edit) {
+        await Linking.openURL(studioLink(envelope)).catch(() => {
+          throw new Error("Couldn't open Card Studio. Export the file and open it in Studio instead.");
+        });
+      } else {
+        const name = cleanFileName(`${preview.id.split("/").pop()}.recipe.json`);
+        const text = JSON.stringify(envelope);
+        if (Platform.OS === "android") {
+          const folder = await Directory.pickDirectoryAsync();
+          folder.createFile(name, "application/json").write(text);
+          showToast("Recipe saved", "success");
+        } else {
+          await shareFile({ name, text });
+        }
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Couldn't export recipe.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (reason) return <T variant="footnote" color="muted">{reason}</T>;
+  return (
+    <Group>
+      <Row title="Edit in Card Studio" subtitle="Open a copy in your browser" disabled={busy}
+        onPress={() => Alert.alert("Open Card Studio?", "The recipe and sample data will be in your browser history. Only open cards with public sample data.", [
+          { text: "Cancel", style: "cancel" }, { text: "Open", onPress: () => void open(true) },
+        ])} />
+      <Row title="Export recipe" value=".recipe.json" disabled={busy} onPress={() => void open(false)} />
+    </Group>
+  );
+}
 
 export const recipesHref = () => "/market/recipes" as never;
 export const recipeHref = (id: string, version?: string) =>
@@ -73,6 +132,7 @@ export function RecipesPage() {
   const [filter, setFilter] = useState<"all" | "installed">("all");
   const [refreshing, setRefreshing] = useState(false);
   const { supported, allowed, recipes, error, loading, reload } = useRecipes();
+  const { member, reason } = useStudioHost();
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -104,6 +164,10 @@ export function RecipesPage() {
         </T>
       ) : (
         <>
+          {!member && <Group>
+            <Row title="Import recipe" subtitle={reason || "Choose a .recipe.json file"} subtitleLines={2} disabled={!!reason} onPress={importFile} />
+            <Row title="Open Card Studio" value="botkins.app" onPress={() => void Linking.openURL(STUDIO_URL).catch(() => showToast("Couldn't open Card Studio.", "error"))} />
+          </Group>}
           <SearchField value={query} onChange={(text) => setQuery(text.slice(0, 200))} label="Search recipes, authors, tags" />
           <View style={{ flexDirection: "row", gap: space.sm }}>
             <Button
@@ -152,12 +216,17 @@ export function RecipesPage() {
 }
 
 export function RecipeDetailPage() {
+  const { host } = useStudioHost();
+  return <RecipeDetail key={host} />;
+}
+
+function RecipeDetail() {
   const { colors } = useTheme();
   const params = useLocalSearchParams<{ id?: string; version?: string }>();
   const id = typeof params.id === "string" ? params.id : "";
   const version = typeof params.version === "string" ? params.version : undefined;
-  const hostId = useApp((s) => s.pairing?.serverId);
-  const isOwner = !useMember();
+  const { host: hostId, member } = useStudioHost();
+  const isOwner = !member;
 
   const [preview, setPreview] = useState<MarketRecipePreview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -227,7 +296,7 @@ export function RecipeDetailPage() {
     try {
       await api["market.recipeUninstall"](preview.id);
       await loadRecipes(true);
-      setNotice("Removed. Cards already in chats keep working.");
+      setNotice("Removed. Existing cards can no longer request a linked workflow.");
       await fetchPreview();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Uninstall failed.");
@@ -297,7 +366,7 @@ export function RecipeDetailPage() {
               <A2uiSurface
                 chatId="preview"
                 surface={preview.surface}
-                rich={false}
+                rich
                 preview
                 previewResetKey={resetKey}
               />
@@ -337,11 +406,14 @@ export function RecipeDetailPage() {
                 variant="secondary"
                 disabled={busy}
                 wide
-                onPress={() => void handleUninstall()}
+                onPress={() => Alert.alert("Uninstall recipe?", `Uninstall ${preview.id}? This removes any linked workflow shortcut.`, [
+                  { text: "Cancel", style: "cancel" }, { text: "Uninstall", style: "destructive", onPress: handleUninstall },
+                ])}
               />
             ) : null}
           </View>
 
+          {isOwner && !preview.updateRequired && <StudioActions preview={preview} />}
           <Group>
             <Row title="Recipe ID" value={preview.id} />
             <Row title="Verified digest" value={preview.sha256 ? `${preview.sha256.slice(0, 12)}...` : "Local"} />

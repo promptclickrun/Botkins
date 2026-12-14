@@ -1,6 +1,7 @@
 // Shared signed Marketplace recipe discovery, canonical recipe validation, and preview expansion.
 // Mirrored byte-identically between desktop/desktop/link/ and mobile/link-host/ (no Node imports).
 import * as a2ui from "./a2ui.mjs";
+import { resolveRecipeStudio, validateRecipe } from "./a2ui-recipe.mjs";
 
 export const RECIPE_MARKET = "https://recipes.botkins.app";
 export const RECIPE_MARKET_CAP = "a2ui-recipes-market-v1";
@@ -59,6 +60,7 @@ const RECIPE_TOP_KEYS = new Set([
   "dataSchema",
   "sampleData",
   "components",
+  "studio",
 ]);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const PERMISSION_FLAG_KEYS = new Set(["allowMembers", "sendDataModel", "allowedCallers", "inlineCatalogs"]);
@@ -210,7 +212,12 @@ function findDuplicateKeysInJson(src) {
     }
     return null;
   };
-  const readValue = (path) => {
+  const readValue = (path, depth = 0) => {
+    if (depth > 40) {
+      errors.push({ path, message: "JSON exceeds depth limit." });
+      i = n;
+      return;
+    }
     skipWs();
     if (i >= n) return;
     const ch = src[i];
@@ -233,7 +240,7 @@ function findDuplicateKeysInJson(src) {
         skipWs();
         if (src[i] !== ":") return;
         i++;
-        readValue(nextPath);
+        readValue(nextPath, depth + 1);
         skipWs();
         if (src[i] === ",") {
           i++;
@@ -256,7 +263,7 @@ function findDuplicateKeysInJson(src) {
         return;
       }
       while (i < n) {
-        readValue(joinPointer(path, idx++));
+        readValue(joinPointer(path, idx++), depth + 1);
         skipWs();
         if (src[i] === ",") {
           i++;
@@ -512,17 +519,21 @@ export function validateMarketplaceRecipe(rawInput, opts = {}) {
     const parsed = parseRecipeJsonStrict(rawInput);
     if (!parsed.ok) return { valid: false, errors: parsed.errors };
     doc = parsed.value;
-  } else if (isPlainObject(rawInput)) {
-    if (jsonByteLength(rawInput) > A2UI_RECIPE_LIMITS.maxRecipeBytes) {
-      return { valid: false, errors: [{ path: "/", message: `Recipe exceeds ${A2UI_RECIPE_LIMITS.maxRecipeBytes} byte limit.` }] };
-    }
-  } else {
+  } else if (!isPlainObject(rawInput)) {
     return { valid: false, errors: [{ path: "/", message: "Recipe must be a JSON object or JSON string." }] };
   }
 
   const errors = [];
   if (!isPlainObject(doc)) {
     return { valid: false, errors: [{ path: "/", message: "Recipe root must be a JSON object." }] };
+  }
+  // Even an update-required Studio recipe must have verifiable action targets and patches.
+  // Keep the original envelope for review and hashing, never a resolved preview.
+  if (Object.hasOwn(doc, "studio")) {
+    const checked = validateRecipe(doc);
+    if (!checked.valid) return { valid: false, errors: checked.errors };
+  } else if (typeof rawInput !== "string" && jsonByteLength(doc) > A2UI_RECIPE_LIMITS.maxRecipeBytes) {
+    return { valid: false, errors: [{ path: "/", message: `Recipe exceeds ${A2UI_RECIPE_LIMITS.maxRecipeBytes} byte limit.` }] };
   }
   for (const key of Object.keys(doc)) {
     if (!RECIPE_TOP_KEYS.has(key)) {
@@ -655,9 +666,12 @@ export function expandRecipeToPreviewSurface(recipe, opts = {}) {
       fallbackText: fallbackLines.join("\n"),
     };
   }
+  const components = recipe.studio === undefined
+    ? structuredClone(recipe.components)
+    : resolveRecipeStudio(recipe, freshSampleData);
   const messages = [
     { version: "1.0", createSurface: { surfaceId, catalogId: a2ui.A2UI_BOTKINS_CATALOG_ID } },
-    { version: "1.0", updateComponents: { surfaceId, components: structuredClone(recipe.components) } },
+    { version: "1.0", updateComponents: { surfaceId, components } },
     { version: "1.0", updateDataModel: { surfaceId, value: freshSampleData } },
   ];
   const applied = a2ui.applyA2uiMessages([], messages);
@@ -914,7 +928,7 @@ export async function buildRecipePublishReviewBundle(
     sha256: digest,
     bytes: bytes.length,
     publicJson,
-    componentText: collectComponentText(recipe.components),
+    componentText: collectComponentText([recipe.components, recipe.studio?.states]),
     sampleData: structuredClone(recipe.sampleData),
   };
 }

@@ -1821,6 +1821,37 @@ test("Desktop A2uiSurface editorial polish: single-shell framing, HeroArtifact c
   }
 });
 
+test("Desktop asks about the named host workflow even if the button label says something else", async () => {
+  const prevWin = globalThis.window;
+  const decisions = [], prompts = [];
+  const surface = { surfaceId: "sample", catalogId: "https://botkins.app/a2ui/catalog/v1.json", updatedAt: 1, dataModel: {}, components: [
+    { id: "root", component: "Button", child: "label", action: { event: { name: "request_flow" } } },
+    { id: "label", component: "Text", text: "Preview" },
+  ] };
+  try {
+    for (const approved of [false, true]) {
+      globalThis.window = { addEventListener() {}, removeEventListener() {},
+        confirm: prompt => { prompts.push(prompt); return approved; },
+        botkins: {
+          "chat.a2uiAction": async () => ({ route: "recipeWorkflow", request: { token: "ticket", name: "Check deliveries", id: "local-id" } }),
+          "chat.confirmRecipeWorkflow": async (...args) => { decisions.push(args); return { started: approved }; },
+        },
+      };
+      interactiveMod.__resetHooks();
+      interactiveMod.__beginRender();
+      const tree = interactiveMod.A2uiSurface({ chatId: "chat", surface, rich: true });
+      interactiveMod.__flushEffects();
+      await findElements(tree, el => el.type === "button" && collectText(el).includes("Preview"))[0].props.onClick();
+      await Promise.resolve();
+    }
+    assert.deepEqual(decisions, [["chat", "ticket", false], ["chat", "ticket", true]]);
+    for (const prompt of prompts) assert.match(prompt, /Check deliveries[\s\S]*local-id/);
+  } finally {
+    interactiveMod.__resetHooks();
+    globalThis.window = prevWin;
+  }
+});
+
 test("Desktop A2uiSurface preview mode strictly blocks all host fallbacks while supporting in-memory state and reset", async () => {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
@@ -1922,4 +1953,3 @@ test("Desktop A2uiSurface preview mode strictly blocks all host fallbacks while 
     else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
   }
 });
-

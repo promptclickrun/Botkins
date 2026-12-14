@@ -61,7 +61,7 @@ import {
 import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Image, Modal as RNModal, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { Alert, Image, Modal as RNModal, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
@@ -1229,7 +1229,18 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         if (url) openLink(url);
         markOptimisticButton(comp.id, null);
         return true;
-      } else await chatA2uiAction(chatId, payload);
+      } else {
+        const result = await chatA2uiAction(chatId, payload, prompt => new Promise<boolean>(resolve => {
+          Alert.alert("Run workflow?", prompt, [
+            { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+            { text: "Run workflow", onPress: () => resolve(true) },
+          ], { cancelable: true, onDismiss: () => resolve(false) });
+        }));
+        if (result === null) {
+          markOptimisticButton(comp.id, null);
+          return false;
+        }
+      }
       markOptimisticButton(comp.id, "sent");
       haptic?.success?.();
       return true;

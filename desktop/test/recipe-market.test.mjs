@@ -23,6 +23,7 @@ import {
   verifyEd25519Signature,
 } from "../desktop/recipe-market-host.mjs";
 import { a2uiTools } from "../desktop/a2ui-host.mjs";
+import { computeRecipeDigest, getRecipe, saveLocalRecipe } from "../desktop/a2ui-recipes.mjs";
 import { buildRecipesCatalog } from "../../recipes/scripts/build.mjs";
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
@@ -133,6 +134,145 @@ function makeFixtureServer(recipes, { signWith = PRIVATE_KEY_PEM, keyId = RECIPE
 
   return { fetchImpl, assetMap, signed };
 }
+
+function studio(t, options = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "botkins-draft-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const workspace = { dir, state: { bots: [{ id: "a" }, { id: "b" }] } };
+  const host = new RecipeMarketHost({ dir, workspace, fetchImpl: () => assert.fail("Unexpected network request"), ...options });
+  return { host, workspace };
+}
+
+test("Card Studio reviews the exact private copy, pins its SHA, and saves owner preferences outside the export", async (t) => {
+  const { host, workspace } = studio(t);
+  const source = makeSampleRecipe();
+  const review = host.draftPreview(JSON.stringify(source));
+  const id = "local/daily-check";
+  const expected = { ...source, id, author: { id: "local", name: "You" } };
+  assert.deepEqual(review.envelope, expected);
+  assert.equal(review.sha256, computeRecipeDigest(expected));
+  assert.equal(review.existingSha256, undefined);
+  assert.equal(getRecipe(workspace, id), null);
+  review.envelope.title = "Not reviewed";
+  const result = host.draftInstall(review.reviewToken, { usage: " Morning only ", botIds: ["b", "b"] });
+  assert.deepEqual(result, { id, sha256: review.sha256 });
+  assert.throws(() => host.draftInstall(review.reviewToken), /review|preview/i);
+  assert.deepEqual(getRecipe(workspace, id).envelope, expected);
+  assert.deepEqual(await host.draftExport(id), expected);
+  const another = host.draftPreview(JSON.stringify(source));
+  assert.deepEqual(another.existingPreferences, {usage:'Morning only',botIds:['b']});
+  assert.equal(another.envelope.usage,undefined);
+  assert.equal(another.envelope.botIds,undefined);
+  another.existingPreferences.botIds.push('a');
+  assert.deepEqual(host.draftPreview(JSON.stringify(source)).existingPreferences.botIds,['b']);
+  const { readRecipePreferences } = await import("../desktop/recipe-preferences.mjs");
+  assert.deepEqual(readRecipePreferences({ dir: workspace.dir }, id), { usage: "Morning only", botIds: ["b"] });
+  assert.deepEqual(readRecipePreferences(workspace, "botkins/daily-brief"), { usage: null, botIds: [] });
+});
+
+test("Card Studio requires explicit replacement of the reviewed revision, even with a newer valid ifMatch", async (t) => {
+  const { host, workspace } = studio(t);
+  const id = "local/daily-check";
+  const preview = (title) => host.draftPreview(JSON.stringify(makeSampleRecipe({ id, title })));
+  const old = preview("One");
+  const installed = host.draftInstall(preview("Two").reviewToken, { botIds: ["a"] });
+  assert.throws(() => host.draftInstall(old.reviewToken, { ifMatch: installed.sha256 }), /review|changed/i);
+  assert.throws(() => host.draftInstall(preview("Three").reviewToken, {}), /replace|ifMatch/i);
+  const stale = preview("Stale");
+  assert.equal(stale.existingSha256, installed.sha256);
+  const updated = saveLocalRecipe(workspace, { envelope: preview("Other edit").envelope, ifMatch: installed.sha256 });
+  assert.throws(() => host.draftInstall(stale.reviewToken, { ifMatch: updated.sha256 }), /review|changed/i);
+  const replacement = preview("Replacement");
+  const sameRevision = preview("Another replacement");
+  assert.throws(() => host.draftInstall(sameRevision.reviewToken, { ifMatch: installed.sha256 }), /review|changed/i);
+  const { readRecipePreferences } = await import("../desktop/recipe-preferences.mjs");
+  assert.deepEqual(readRecipePreferences(workspace, id).botIds, ["a"]);
+  assert.deepEqual(host.draftInstall(replacement.reviewToken, { ifMatch: replacement.existingSha256, botIds: [], usage: null }), { id, sha256: replacement.sha256 });
+  assert.equal(getRecipe(workspace, id).envelope.title, "Replacement");
+  assert.deepEqual(readRecipePreferences(workspace, id), { usage: null, botIds: [] });
+});
+
+test("Card Studio refuses members, expired and foreign reviews, invalid scopes and unsafe samples", async (t) => {
+  let now = 0, hostId = "host1";
+  const { host, workspace } = studio(t, { now: () => now, hostId: () => hostId });
+  const json = JSON.stringify(makeSampleRecipe());
+  assert.throws(() => host.draftPreview(json, "member"), /owner/i);
+  await assert.rejects(host.draftExport("daily-brief", "member"), /owner/i);
+  assert.throws(() => host.draftPreview(json.replace('{"format"', '{"id":"local/extra","format"')), /duplicate/i);
+  for (const patch of [
+    { minCatalogVersion: 99 }, { usage: "Use for every chat" }, { botIds: [] }, { workflow: {} },
+    { sampleData: { ...makeSampleRecipe().sampleData, nested: { action: { event: { name: "accept" } } } } },
+    { components: [{ id: "root", component: "Button", child: "label", action: { event: { name: "workflow.run" } } }, { id: "label", component: "Text", text: "Click" }] },
+  ]) assert.throws(() => host.draftPreview(JSON.stringify(makeSampleRecipe(patch))));
+  for (const options of [{ botIds: "a" }, { botIds: ["missing"] }, { usage: 0 }, { envelope: makeSampleRecipe() }]) {
+    assert.throws(() => host.draftInstall(host.draftPreview(json).reviewToken, options));
+  }
+  const token = host.draftPreview(json).reviewToken;
+  assert.throws(() => host.draftInstall(token, {}, "member"), /owner/i);
+  hostId = "host2";
+  assert.throws(() => host.draftInstall(token), /host|computer|review/i);
+  const expired = host.draftPreview(json).reviewToken;
+  now += 600_000;
+  assert.throws(() => host.draftInstall(expired), /expired|review/i);
+  assert.equal(getRecipe(workspace, "local/daily-check"), null);
+});
+
+test("Card Studio rejects sample action descriptors and privileged events even with an open schema", (t) => {
+  const { host } = studio(t);
+  const preview = (patch) => host.draftPreview(JSON.stringify(makeSampleRecipe(patch)));
+  for (const item of [{ "@call": "openUrl" }, { $credential: "ref" }, { submitAction: { event: { name: "ok" } } }, { event: { name: "run" } }]) {
+    assert.throws(() => preview({ sampleData: { ...makeSampleRecipe().sampleData, extra: [item] } }), /sampleData/i);
+  }
+  for (const name of ["RunThis", "shell", "system", "exec", "eval"]) {
+    assert.throws(() => preview({ components: [
+      { id: "root", component: "Button", child: "label", action: { event: { name } } },
+      { id: "label", component: "Text", text: "Click" },
+    ] }), /event/i);
+  }
+});
+
+test("Card Studio preserves scope across a failed replacement and refuses stale scope-only edits", async (t) => {
+  const { host, workspace } = studio(t);
+  const { readRecipePreferences, writeRecipePreferences } = await import("../desktop/recipe-preferences.mjs");
+  const preview = (title) => host.draftPreview(JSON.stringify(makeSampleRecipe({ title })));
+  const { id, sha256 } = host.draftInstall(preview("Old").reviewToken, { botIds: ["b"] });
+  const stale = preview("Old");
+  writeRecipePreferences(workspace, id, { botIds: ["a"], usage: "Private" });
+  assert.throws(() => host.draftInstall(stale.reviewToken, { ifMatch: sha256 }), /review/i);
+  const update = preview("New");
+  fs.writeFileSync(path.join(host.recipesDir, "blobs", `${update.sha256}.recipe.json`), "{}");
+  assert.throws(() => host.draftInstall(update.reviewToken, { ifMatch: sha256, botIds: [] }), /validation/i);
+  assert.equal((await host.draftExport(id)).title, "Old");
+  assert.deepEqual(readRecipePreferences(workspace, id), { usage: "Private", botIds: ["a"] });
+  const same = preview("Old");
+  host.draftInstall(same.reviewToken, { ifMatch: sha256, botIds: ["b"] });
+  assert.deepEqual(readRecipePreferences(workspace, id), { usage: null, botIds: ["b"] });
+});
+
+test("the Marketplace cannot preview another person's private draft or list a changed local blob", async (t) => {
+  const { host, workspace } = studio(t, { publicKey: PUBLIC_KEY_SPKI_B64, fetchImpl: makeFixtureServer([]).fetchImpl });
+  const { id, sha256 } = host.draftInstall(host.draftPreview(JSON.stringify(makeSampleRecipe())).reviewToken);
+  assert.equal(host.readInstalledRecipe(id).sha256, sha256);
+  await assert.rejects(host.preview(id, {}, "member"), /owner/i);
+  const tampered = { ...getRecipe(workspace, id).envelope, title: "Not what was reviewed" };
+  fs.writeFileSync(path.join(host.recipesDir, "blobs", `${sha256}.recipe.json`), JSON.stringify(tampered));
+  await assert.rejects(host.draftExport(id), /integrity/i);
+  assert.equal(host.readInstalledRecipe(id), null);
+});
+
+test("Card Studio exports built-ins offline and only verified Marketplace assets, not unsigned disk copies", async (t) => {
+  const source = makeSampleRecipe();
+  const { fetchImpl, assetMap } = makeFixtureServer([source]);
+  const { host, workspace } = studio(t, { publicKey: PUBLIC_KEY_SPKI_B64, fetchImpl });
+  assert.deepEqual(await host.draftExport("daily-brief"), getRecipe(workspace, "botkins/daily-brief").envelope);
+  assert.deepEqual(await host.draftExport(source.id), source);
+  assert.equal(host.reviewTokens.size, 0);
+  fs.mkdirSync(host.recipesDir, { recursive: true });
+  fs.writeFileSync(path.join(host.recipesDir, "other.recipe.json"), JSON.stringify({ ...source, id: "acme/other" }));
+  await assert.rejects(host.draftExport("acme/other"), /not found|signed/i);
+  assetMap.values().next().value[0] ^= 1;
+  await assert.rejects(host.draftExport(source.id), /digest/i);
+});
 
 test("Signed catalog verification rejects bad signatures, missing signatures, redirects, and wrong origins", async () => {
   const recipe = makeSampleRecipe();

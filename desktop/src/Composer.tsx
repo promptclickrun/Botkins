@@ -1,5 +1,6 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
+import { dropRecipe } from "./recipeStudio";
 import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote } from "lucide-react";
 import { Glass } from "glisse";
 import {
@@ -534,6 +535,7 @@ export default function Composer({
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
         setDragging(false);
+        if (dropRecipe(e.dataTransfer)) { e.stopPropagation(); return; }
         takeData(e.dataTransfer, true);
         input.current?.focus();
       }}

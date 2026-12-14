@@ -802,6 +802,9 @@ const RETURNS_SCOPED_ID = new Set([
 export function rescopeResult(name, hostId, result) {
   if (!hasText(hostId) || hostId === LOCAL_HOST_ID || result === null || result === undefined) return result;
   const s = (id) => (hasText(id) ? scopeId(hostId, id) : id);
+  if (name === "market.recipeDraftPreview" && Array.isArray(result.existingPreferences?.botIds)) {
+    return { ...result, existingPreferences: { ...result.existingPreferences, botIds: result.existingPreferences.botIds.map(s) } };
+  }
   if (RETURNS_SCOPED_ID.has(name)) {
     if (typeof result === "string") return s(result);
     if (result && typeof result === "object") {
@@ -1310,6 +1313,7 @@ const HOST_SCOPED_CALLS = new Set([
 
 // Host-level settings route before scanning arguments. Names and form values are never routes.
 const SETTINGS_ONLY = new Set([
+  "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   ...OWNER_CALLS.filter((name) => {
     const { capability } = ownerRoute(name);
     // Grants and audit can name scoped entities, unlike host-level vault forms.
@@ -1332,6 +1336,7 @@ const SETTINGS_ONLY = new Set([
  *   - `{ kind: "fanout", calls: [{ hostId, name, args }] }` (for multi-host batches like `markChatsRead` / `reorderBots`)
  */
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "chat.confirmRecipeWorkflow",
   "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
   "workflowRespondApproval", "reviewTask", "taskStageGate", "moveTask",
   "spaces.dbQuery",
@@ -1625,6 +1630,9 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     } else if (name === "previewLiveVoice" && args[0]?.botId) {
       hostId = hostOfId(args[0].botId);
       args = [{ ...args[0], botId: unscopeId(args[0].botId) }];
+    } else if (name === "market.recipeDraftInstall" && Array.isArray(args[1]?.botIds)) {
+      if (args[1].botIds.some(id => hostOfId(id) !== hostId)) return { kind: "unavailable", hostId, error: "Choose bots on this computer." };
+      args = [args[0], { ...args[1], botIds: args[1].botIds.map(unscopeId) }];
     } else if (name === "nodeShareProject") {
       const project = parseScopedId(args[0]);
       if (project && project.hostId !== hostId) return { kind: "unavailable", hostId, error: "The project is on another computer." };

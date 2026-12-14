@@ -51,6 +51,7 @@ Pair the phone app, and your team goes with you.
 - **Mention anything.** Type `#` to add a project, a wiki page or a file. Type `/` for commands and skills.
 - **Start in a project.** Choose **Settings > Chat > Default project** on each device. Pick another project or **No project** for one thread without changing the default. Starting from a project's page uses that project.
 - **Get rich answers.** Bots reply with Markdown, tables, charts, cards and small interactive apps.
+- **Card Studio.** When you review a private recipe on your phone or computer, you can link one button to a local manual workflow. Botkins asks you to confirm the named workflow each time. The workflow receives no card data. Replace the recipe without selecting a workflow to remove the link.
 - **Work in a project folder.** Pick a folder and a mode: **Default**, **Plan** or **YOLO**. See every change as a diff. Commit with one click. Botkins never pushes for you.
 - **Switch models at any time.** The conversation goes with you. See each plan's limits, such as "62% of weekly left · resets Mon".
 

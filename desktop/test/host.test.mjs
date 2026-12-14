@@ -10,7 +10,10 @@ import { join, sep } from "node:path";
 import { checkHost, HOST_MEMBERS, HostUnavailable, missingMembers, unavailable } from "../desktop/host/index.mjs";
 import { DESKTOP_ONLY, headlessHost } from "../desktop/host/headless.mjs";
 import { Failure } from "../desktop/link/tools.mjs";
-import { createRuntime } from "../desktop/runtime.mjs";
+import { createRuntime, linkCapabilities } from "../desktop/runtime.mjs";
+import { applyBotA2uiRecipe } from "../desktop/a2ui-host.mjs";
+import { REMOTE_METHODS, remoteArgs } from "../desktop/link/methods.mjs";
+import { authorize, TEAM_METHODS } from "../desktop/link/team.mjs";
 import { desktopUpdates } from "../desktop/mac-update.mjs";
 import { LinkClient, pair } from "../desktop/remote/link-client.mjs";
 import { fakeHost } from "./fake-host.mjs";
@@ -200,6 +203,85 @@ test("a setting the host refuses goes back to what it was", async (t) => {
   assert.throws(() => handlers.setPreferences({ background: { runAtStartup: true } }), /This computer wouldn't change what starts with it\. No\./);
   assert.equal(workspace.state.settings.background.runAtStartup, false);
   assert.equal(host.asked.at(-1)[0], "background.refresh");
+});
+
+test("Card Studio Link calls require an owner device and an explicit review on the target host", async (t) => {
+  const runtime = await runtimeOn(t, headlessHost({ version: "1.2.3" }));
+  const { link, linkBackend, phone: page, handlers } = runtime;
+  const methods = ["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"];
+  const [preview, install, exportRecipe] = methods;
+  const owner = { kind: "owner" };
+  const member = { kind: "member", memberId: "m" };
+  const team = { members: [{ id: "m", groupId: "g" }], groups: [{ id: "g", roleId: "r" }], roles: [{ id: "r", perms: { skills: ["read", "manage"] } }] };
+  assert.ok(linkCapabilities().includes("a2ui-recipe-drafts-v1"));
+  const confirm = "chat.confirmRecipeWorkflow";
+  assert.ok(linkCapabilities().includes("a2ui-recipe-workflows-v1"));
+  for (const name of [...methods, confirm]) {
+    assert.ok(REMOTE_METHODS.has(name));
+    const partial = linkCapabilities(new Set([...REMOTE_METHODS].filter((n) => n !== name)));
+    assert.ok(!partial.includes("a2ui-recipe-workflows-v1"));
+    if (name !== confirm) assert.ok(!partial.includes("a2ui-recipe-drafts-v1"));
+    assert.equal(TEAM_METHODS[name], "owner");
+    assert.match(authorize(member, team, name), /owner/i);
+    assert.match(authorize(owner, team, name, [], { gadget: true }), /phone or computer/i);
+    assert.match(authorize(owner, team, name, [], { browser: true }), /browser/i);
+    await assert.rejects(linkBackend.call(name, ["owner"], { principal: member }), /owner/i);
+    await assert.rejects(linkBackend.call(name, [], {}), /owner/i);
+    await assert.rejects(linkBackend.call(name, [], { principal: owner, gadget: true }), /owner|phone or computer/i);
+  }
+  assert.throws(() => remoteArgs(preview, ["é".repeat(50_000)]));
+  assert.throws(() => remoteArgs(install, ["rvw_abcdefgh", {}]));
+  assert.throws(() => remoteArgs(exportRecipe, ["../other"]));
+  for (const args of [["c", "workflow-id", true], ["c", "x".repeat(32), {}], ["c", "x".repeat(32), true, "owner"]]) {
+    assert.throws(() => remoteArgs(confirm, args));
+  }
+  await assert.rejects(linkBackend.call("chat.cardAction", ["chat", "view", "a2ui", {}, "owner"], { principal: member }), /owner/i);
+  assert.match(authorize(owner, team, "market.recipePreview", ["local/daily-brief"], { gadget: true }), /phone or computer/i);
+  assert.equal(authorize(owner, team, "market.recipePreview", ["botkins/daily-brief"], { gadget: true }), "");
+  await page.setPhoneLink(true);
+  const { pairing } = page.startPhonePairing();
+  const paired = await pair(fetch, { hosts: ["127.0.0.1:" + link.port], code: pairing.code }, { name: "Studio phone", platform: "ios" });
+  const phone = new LinkClient(paired, { fetch, onState() {}, onParts() {} });
+  t.after(() => phone.stop());
+  const source = await phone.call(exportRecipe, "botkins/daily-brief");
+  const review = await phone.call(preview, JSON.stringify(source));
+  assert.equal(review.envelope.id, "local/daily-brief");
+  assert.throws(() => remoteArgs(install, [review.reviewToken, { botIds: "all" }]));
+  assert.throws(() => remoteArgs(install, [review.reviewToken, {}, "owner"]));
+  await assert.rejects(phone.call(install, review.reviewToken, { actor: "owner" }));
+  const result = await phone.call(install, review.reviewToken, { usage: "For morning briefs" });
+  assert.equal(result.sha256, review.sha256);
+  assert.deepEqual(await handlers[exportRecipe](result.id), review.envelope);
+  await assert.rejects(phone.call(install, review.reviewToken, {}), /review|preview/i);
+
+  const { workspace: ws } = runtime;
+  const bot = ws.bot(ws.addBot({ name: "Studio", role: "Editor", instructions: "Be brief." }));
+  const chat = ws.chat(ws.createChat(bot.id));
+  const runs = [];
+  const workflow = { id: "wf-test", name: "Check status", enabled: true, updatedAt: 1,
+    nodes: [{ kind: "trigger", id: "manual", triggerKind: "manual" }] };
+  ws.state.workflows = [workflow];
+  ws.workflows.runManual = (...args) => { runs.push(args); return { id: "test" }; };
+  const draft = { ...source, id: "local/test-link", components: [
+    { id: "root", component: "Button", child: "label", action: { event: { name: "request_flow" } } },
+    { id: "label", component: "Text", text: "Check" },
+  ] };
+  const choice = await phone.call(preview, JSON.stringify(draft));
+  assert.equal(choice.workflowChoices.workflows[0].name, workflow.name);
+  await phone.call(install, choice.reviewToken, { workflow: { ...choice.workflowChoices.events[0], workflowId: workflow.id } });
+  const run = { chatId: chat.id };
+  const { surfaceId } = applyBotA2uiRecipe(ws, bot, chat, run, { recipe: draft.id, dataModel: draft.sampleData });
+  chat.messages.push({ role: "assistant", text: "", a2uiSurfaces: structuredClone(run.a2uiSurfaces) });
+  const action = { surfaceId, name: "request_flow", sourceComponentId: "root" };
+  const first = await phone.call("chat.cardAction", chat.id, surfaceId, "a2ui", { ...action, approved: true });
+  assert.equal(first.route, "recipeWorkflow");
+  const { request } = await phone.call("chat.a2uiAction", chat.id, action);
+  assert.equal(request.name, workflow.name);
+  await assert.rejects(phone.call(confirm, chat.id, first.request.token, true));
+  assert.equal(runs.length, 0);
+  assert.deepEqual(await phone.call(confirm, chat.id, request.token, true), { started: true });
+  assert.deepEqual(runs, [[workflow.id, { triggerNodeId: "manual", inputs: {} }]]);
+  await assert.rejects(phone.call(confirm, chat.id, request.token, true));
 });
 
 test("on the headless host a phone pairs and works, and is told plainly what the host can't do", async (t) => {

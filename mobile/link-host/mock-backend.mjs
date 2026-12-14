@@ -30,6 +30,8 @@ import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibl
 import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
+import { RecipeDraftReviews } from "./recipe-drafts.mjs";
+import { RECIPE_DRAFT_METHODS } from "./methods.mjs";
 import { byFolderThenName, firstAfter, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
@@ -1717,6 +1719,13 @@ export class MockBackend {
     this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "a2ui-catalog-v3", "a2ui-recipes-market-v1");
     this.demoRecipesInstalled = new Map();
     this.demoRecipeTokens = new Map();
+    this.capabilities.push("a2ui-recipe-drafts-v1", "a2ui-recipe-workflows-v1");
+    this.demoDrafts = new Map();
+    this.draftReviews = new RecipeDraftReviews({
+      hostId: () => this.serverId || "mock-host", catalogVersion: 3,
+      current: (id) => this.demoDrafts.get(id) ?? null, bots: () => this.state.bots,
+      workflows: () => this.state.workflows ?? [],
+    });
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
     this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1");
     this.routineScopes = new Map();
@@ -2298,6 +2307,8 @@ export class MockBackend {
     });
   }
   async call(method, args, context = {}) {
+    if ((RECIPE_DRAFT_METHODS.includes(method) || method === "chat.confirmRecipeWorkflow") &&
+        (context.principal?.kind !== "owner" || context.gadget || context.browser)) throw new Error("Only the owner can use Card Studio.");
     this.callContexts.push({ method, principal: context.principal ? structuredClone(context.principal) : null });
     if (this.callContexts.length > 100) this.callContexts.shift();
     const fn = this.handlers[method];
@@ -4210,6 +4221,9 @@ export class MockBackend {
       this.send(newChatId, prompt);
       this.emit?.();
       return { ok: true, state: "dispatched", chatId: newChatId, botId: bot.id, botName: bot.name, alreadyDispatched: false, card: next };
+    },
+    "chat.confirmRecipeWorkflow"() {
+      throw new Error("The demo computer cannot start workflows from cards.");
     },
     "chat.a2uiAction"(chatId, payload) {
       const chat = this.chat(chatId);
@@ -6482,6 +6496,24 @@ export class MockBackend {
       if (result.added.length) this.demoInstalled = true;
       return result;
     },
+    "market.recipeDraftPreview"(json) {
+      return this.draftReviews.preview(json);
+    },
+    "market.recipeDraftInstall"(token, options) {
+      const reviewed = this.draftReviews.take(token, options);
+      const id = reviewed.envelope.id;
+      this.demoDrafts.set(id, reviewed);
+      return { id, sha256: reviewed.sha256 };
+    },
+    "market.recipeDraftExport"(id) {
+      if (this.demoDrafts.has(id)) return structuredClone(this.demoDrafts.get(id).envelope);
+      if (id !== "botkins/daily-brief" && id !== "daily-brief") throw new Error("Recipe not found.");
+      const { recipe, author, tags } = this.handlers["market.recipePreview"].call(this, "botkins/daily-brief", {}, false);
+      return {
+        ...recipe, format: "botkins.a2ui-recipe", schemaVersion: 1, protocolVersion: "1.0", author, tags,
+        dataSchema: { type: "object", properties: { checked: { type: "boolean" } } },
+      };
+    },
     "market.recipeList"(options) {
       const clientCatalogVersion = Number.isInteger(options?.clientCatalogVersion) ? options.clientCatalogVersion : 1;
       const demoRecipes = [
@@ -6518,15 +6550,20 @@ export class MockBackend {
           bytes: 256,
         },
       ];
+      for (const { envelope, sha256 } of this.demoDrafts.values()) {
+        const { id, version, title, description, author, tags, minCatalogVersion } = envelope;
+        demoRecipes.push({ id, publisher: "local", slug: id.slice(6), version, versions: [version], title, description, author, tags,
+          minCatalogVersion, sha256, license: "MIT", publishedAt: "", bytes: Buffer.byteLength(JSON.stringify(envelope)) });
+      }
       return {
         origin: "https://marketplace.botkins.app",
         revision: "mock-1",
         publishedAt: "2026-04-01T12:00:00Z",
-        hostCatalogVersion: 1,
+        hostCatalogVersion: 3,
         clientCatalogVersion,
         recipes: demoRecipes.map((r) => {
-          const inst = this.demoRecipesInstalled.get(r.id);
-          const hostSupported = r.minCatalogVersion <= 1;
+          const inst = this.demoDrafts.has(r.id) ? r : this.demoRecipesInstalled.get(r.id);
+          const hostSupported = r.minCatalogVersion <= 3;
           const clientSupported = r.minCatalogVersion <= clientCatalogVersion;
           const compatible = hostSupported && clientSupported;
           return {
@@ -6544,7 +6581,7 @@ export class MockBackend {
               hostSupported,
               clientSupported,
               minCatalogVersion: r.minCatalogVersion,
-              hostCatalogVersion: 1,
+              hostCatalogVersion: 3,
               clientCatalogVersion,
               reason: compatible ? "" : `Update required: recipe requires A2UI catalog v${r.minCatalogVersion}.`,
             },
@@ -6552,24 +6589,26 @@ export class MockBackend {
         }),
       };
     },
-    "market.recipePreview"(id, versionOrOpts) {
+    "market.recipePreview"(id, versionOrOpts, issueToken = true) {
       const opts = typeof versionOrOpts === "string" ? { version: versionOrOpts } : (versionOrOpts || {});
       const list = this.handlers["market.recipeList"].call(this, { clientCatalogVersion: opts.clientCatalogVersion });
       const entry = list.recipes.find((r) => r.id === id);
       if (!entry) throw new Error("Recipe not found.");
-      const token = entry.compatible ? randomUUID() : null;
+      const draft = this.demoDrafts.get(id)?.envelope;
+      if (draft && this.caller.id !== "owner") throw new Error("Only the owner can preview a private recipe.");
+      const token = issueToken && entry.compatible && !draft ? randomUUID() : null;
       if (token) this.demoRecipeTokens.set(token, { id: entry.id, version: entry.version, sha256: entry.sha256, bytes: entry.bytes });
       const surface = entry.compatible ? {
         surfaceId: `preview:${entry.id}@${entry.version}`,
         catalogId: "https://botkins.app/a2ui/catalog/v1.json",
         theme: {},
-        components: [
+        components: draft ? structuredClone(draft.components) : [
           { id: "root", component: "Column", children: ["title", "desc", "toggle"] },
           { id: "title", component: "Text", text: entry.title, variant: "h3" },
           { id: "desc", component: "Text", text: entry.description, variant: "body" },
           { id: "toggle", component: "CheckBox", label: "Preview checkbox works in memory", value: { "@path": "/checked" } },
         ],
-        dataModel: { checked: false },
+        dataModel: structuredClone(draft?.sampleData ?? { checked: false }),
       } : null;
       return {
         reviewToken: token,
@@ -6586,8 +6625,8 @@ export class MockBackend {
         minCatalogVersion: entry.minCatalogVersion,
         sha256: entry.sha256,
         bytes: entry.bytes,
-        recipe: { id: entry.id, version: entry.version, title: entry.title, description: entry.description, minCatalogVersion: entry.minCatalogVersion, components: surface?.components || [], sampleData: { checked: false } },
-        sampleData: { checked: false },
+        recipe: draft ? structuredClone(draft) : { id: entry.id, version: entry.version, title: entry.title, description: entry.description, minCatalogVersion: entry.minCatalogVersion, components: surface?.components || [], sampleData: { checked: false } },
+        sampleData: structuredClone(draft?.sampleData ?? { checked: false }),
         surface,
         updateRequired: !entry.compatible,
         compatibility: entry.compatibility,
