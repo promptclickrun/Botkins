@@ -380,6 +380,105 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     assert.deepEqual(await observe("[inputs, clicks]"), [0, 0]);
   });
 
+  describe("marker-free checkout (no checkout, item, total or currency markers)", () => {
+    // Shape seen on a large US retailer's single-page checkout: two formless default-submit
+    // "Place order" buttons, a split-payment option captioned "Pay with ...", a saved-card
+    // CVV outside an Add card sheet, and totals that exist only as visible text.
+    const shape = `<header><a href="/">Fixture</a></header>
+      <section><div>Fixture Cable</div><div>$23.98</div><div>Qty: 2</div>
+        <div><span>Subtotal</span><span>$23.98</span></div><div><span>Estimated tax</span><span>$2.33</span></div>
+        <div class="sum">Total: $26.31</div><div><span>Total</span><span class="amt">$26.31</span></div></section>
+      <button data-track="a" class="go" aria-busy="false">Place order</button>
+      <button type="button" role="button" aria-label="Pay with two cards">Pay with two cards</button>
+      <label>Saved card CVV <input id="cvv"></label>
+      <div role="dialog"><input id="number"><input id="expirationDate"><input id="cvv"></div>
+      <button data-track="a" class="go" aria-busy="false">Place order</button>
+      <script>document.querySelectorAll('button').forEach((b,i) => b.addEventListener('click', () => clicks += i + 1))</script>`;
+    const claimedOrder = { merchantName: "Fixture", currency: "usd",
+      lineItems: [{ name: "Fixture Cable", quantity: 2, unitAmount: 1199 }],
+      totals: [{ type: "tax", displayText: "Estimated tax", amount: 233 }] };
+    const setup = async t => {
+      const f = await fixture(t, shape, { plain: true });
+      f.args.expectedAmount = 2631;
+      f.review = (extra = {}) => f.engine.paymentInspect({ ...f.args, phase: "review", claimedOrder, ...extra });
+      return f;
+    };
+
+    it("fills the Add card sheet, clicks one Place order and confirms the receipt", async t => {
+      const { engine, args, observe, review } = await setup(t);
+      const inspected = await review();
+      assert.equal(inspected.supported, true, inspected.refusalCode);
+      assert.match(inspected.checkout.checkoutId, /^dom_[a-p]{64}$/);
+      assert.deepEqual({ ...inspected.checkout, checkoutId: undefined }, { checkoutId: undefined, origin: args.origin,
+        merchantName: "Fixture", amount: 2631, currency: "usd", expressCheckout: false,
+        lineItems: [{ name: "Fixture Cable", variant: null, quantity: 2, unitAmount: 1199 }],
+        totals: [{ type: "tax", displayText: "Estimated tax", amount: 233 }], delivery: "Shown on the merchant checkout page" });
+      const pinned = { ...args, expectedOrder: inspected.checkout };
+      assert.deepEqual(await engine.paymentInspect({ ...pinned, phase: "submit" }), inspected);
+      const result = await engine.paymentCardFill({ ...pinned, card: card(), submit: true });
+      assert.equal(result.submitted, true);
+      assert.deepEqual(result.filledFields.toSorted(), ["cvc", "expiry", "number"]);
+      assert.deepEqual(await observe(`[inputs, clicks, document.querySelector('label > #cvv').value === '',
+        [...document.querySelectorAll('[role=dialog] input')].every(el => !!el.value)]`), [3, 1, true, true]);
+      const receipt = () => engine.paymentInspect({ ...args, phase: "receipt", checkoutId: inspected.checkout.checkoutId });
+      await observe(`document.querySelectorAll('button,[role=dialog]').forEach(b => b.remove());
+        document.querySelector('#app-shell').insertAdjacentHTML('afterbegin', '<h1>Thank you for your order</h1><p id="no">Order placed</p>')`);
+      assert.equal((await receipt()).supported, false, "a heading without an order number is not a receipt");
+      await observe(`document.querySelector('#no').textContent = 'Order number: BBY01-806512'`);
+      assert.equal((await receipt()).receipt?.orderId, "BBY01-806512");
+    });
+
+    it("refuses before any write when the page changes after review", async t => {
+      const { engine, args, observe, review } = await setup(t);
+      const pinned = { ...args, expectedOrder: (await review()).checkout };
+      await observe(`document.querySelector('section').insertAdjacentHTML('beforeend', '<div>Gift card applied</div>')`);
+      assert.equal((await engine.paymentCardFill({ ...pinned, card: card(), submit: true })).submitRefused, "order_mismatch");
+      assert.deepEqual(await observe("[inputs, clicks]"), [0, 0]);
+    });
+
+    it("refuses a total that differs from the approved amount", async t => {
+      const { review } = await setup(t);
+      assert.equal((await review({ expectedAmount: 2632 })).refusalCode, "order_mismatch");
+    });
+
+    it("refuses two different total amounts", async t => {
+      const { observe, review } = await setup(t);
+      await observe(`document.querySelector('.amt').textContent = '$26.32'`);
+      assert.equal((await review()).refusalCode, "order_mismatch");
+      await observe(`document.querySelector('.amt').textContent = '$26.31'; document.querySelector('.sum').textContent = 'Total: $26.30'`);
+      assert.equal((await review()).refusalCode, "order_mismatch");
+    });
+
+    it("refuses stated items that do not add up to the page total or are not on the page", async t => {
+      const { review } = await setup(t);
+      assert.equal((await review({ claimedOrder: { ...claimedOrder, totals: [] } })).refusalCode, "order_mismatch");
+      assert.equal((await review({ claimedOrder: { ...claimedOrder,
+        lineItems: [{ name: "Other Cable", quantity: 2, unitAmount: 1199 }] } })).refusalCode, "order_mismatch");
+      assert.equal((await review({ claimedOrder: undefined })).refusalCode, "order_mismatch");
+    });
+
+    it("refuses a subscription in the checkout scope", async t => {
+      const { observe, review } = await setup(t);
+      await observe(`document.querySelector('section').insertAdjacentHTML('beforeend', '<p>Renews monthly until canceled</p>')`);
+      assert.equal((await review()).refusalCode, "order_mismatch");
+    });
+
+    it("refuses a different currency shown next to an amount", async t => {
+      const { observe, review } = await setup(t);
+      await observe(`document.querySelector('section').insertAdjacentHTML('beforeend', '<p>Approx. CA$35.90</p>')`);
+      assert.equal((await review()).refusalCode, "order_mismatch");
+    });
+
+    it("refuses differently-captioned or non-mirrored submitters", async t => {
+      const { observe, review } = await setup(t);
+      await observe(`document.querySelectorAll('button')[2].textContent = 'Pay now'`);
+      assert.equal((await review()).refusalCode, "multiple_submit_buttons");
+      await observe(`document.querySelectorAll('button')[2].textContent = 'Place order'; document.querySelectorAll('button')[2].type = 'button'`);
+      assert.equal((await review()).refusalCode, "multiple_submit_buttons");
+      assert.deepEqual(await observe("[inputs, clicks]"), [0, 0]);
+    });
+  });
+
   it("keeps a partial fill locked if the total changes during input", async t => {
     const { engine, args, observe } = await fixture(t, `<form oninput="document.querySelector('#total').textContent = '$99.99'">
       ${total}${fields}${pay}</form>`);

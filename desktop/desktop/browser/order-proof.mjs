@@ -1,7 +1,7 @@
 // Serialized as a function into Chromium's isolated world by both payment adapters.
 // No external bindings, page scripts, caller selectors or payment field values. Only
 // inspection may await a digest. The final comparison and click share one JS task.
-export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId }, target, mirrored, isAction) {
+export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId, claimedOrder }, target, mirrored, isAction, pick) {
   const fail = () => { throw new Error(); };
   const refused = { refused: "order_mismatch" };
   try {
@@ -38,15 +38,30 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k])));
 
     const receipt = phase === "receipt";
+    const prior = globalThis.__botkinsOrderPin;
+    // Own text only, so a label and its amount can be told apart.
+    const own = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(" ").trim().replace(/\s+/g, " ");
     const shop = url.pathname.match(/\/checkouts\/(?:cn\/|c\/)?([a-z0-9_-]{6,160})(?:\/|$)/i)?.[1];
     const ids = all("[data-checkout-id]");
     const rawId = distinct(ids.map(el => clean(el.getAttribute("data-checkout-id"), 200)), true) || shop;
     if (rawId ? !/^[a-z0-9_-]+$/i.test(rawId) : !mirrored) fail();
-    const merchantName = clean(distinct([
+    // Marker-free SPA checkouts (no checkout ID) are accepted only through a
+    // structural, mirrored submitter set before submit, or the consumed pin after it.
+    const bare = !rawId && !!mirrored;
+    const names = [
       ...all("[data-merchant-name]").map(el => clean(el.getAttribute("data-merchant-name"))),
       ...all('[data-testid="merchant-name"],.logo__text,header .shop-name').map(text),
       ...all('header img.logo__image,header a[href="/"] img[alt]').map(el => clean(el.alt)),
-    ]), 140);
+    ];
+    // Without a merchant marker, a stated name counts only if it is the origin's own
+    // host label or is in the document title. Otherwise use the hostname itself.
+    const fold = s => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    // After review, the marker-free pin for this tab already fixed the name.
+    const kept = phase !== "quote" && prior && !prior.rawId && prior.tabId === tabId ? prior.checkout?.merchantName : null;
+    const claimName = phase === "quote" ? claimedOrder?.merchantName : null;
+    const named = kept || (typeof claimName === "string" && fold(claimName) && (url.hostname.split(".").some(l => fold(l) === fold(claimName)) ||
+      fold(doc.title).includes(fold(claimName))) ? claimName : url.hostname);
+    const merchantName = clean(!names.length && bare ? named : distinct(names), 140);
     const account = distinct([...doc.querySelectorAll("[data-stripe-merchant-account]")]
       .map(el => clean(el.getAttribute("data-stripe-merchant-account"), 120)), true);
     if (merchantAccountId && (!/^acct_[a-z0-9_]+$/i.test(merchantAccountId) || (account && account !== merchantAccountId))) fail();
@@ -59,7 +74,19 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       .flatMap(el => attrs(el, ["data-currency", "data-checkout-currency", "data-stripe-currency"]));
     codes.push(...all('.payment-due__currency,[data-testid="currency"],[itemprop="priceCurrency"]').map(text));
     for (const el of totals) if (!el.children.length) codes.push(...(el.innerText.match(/\b[A-Z]{3}\b/g) || []));
-    const code = distinct(codes.map(s => s.toUpperCase()));
+    // A bare '$' means USD only on a marker-free page, only when the approved
+    // currency is USD, and only when no other currency is shown next to an amount.
+    // Every other '$' currency (CAD, AUD, NZD, MXN, HKD, SGD...) is worth less than
+    // USD, so a misread page can never charge more than the person approved.
+    const requested = (currency || expectedOrder?.currency || claimedOrder?.currency || "").toUpperCase();
+    const foreign = () => {
+      const body = doc.body?.innerText || "";
+      if (/(?:CA|AU|NZ|HK|SG|MX|NT|R|C|A)\$|[\u20ac\u00a3\u00a5\u20b9\u20a9]/.test(body)) return true;
+      const supported = new Set(Intl.supportedValuesOf("currency"));
+      return [...body.matchAll(/\b([A-Z]{3})\s*\$?\s*\d[\d,]*\.\d{2}\b|\d\.\d{2}\s*([A-Z]{3})\b/g)]
+        .some(m => { const c = m[1] || m[2]; return supported.has(c) && c !== "USD"; });
+    };
+    const code = !codes.length && !totals.length && bare && requested === "USD" && !foreign() ? "USD" : distinct(codes.map(s => s.toUpperCase()));
     if (!Intl.supportedValuesOf("currency").includes(code) || (currency && code !== currency.toUpperCase())) fail();
     const decimals = new Intl.NumberFormat("en", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits;
     const price = raw => {
@@ -78,9 +105,26 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       }
       return distinct(values);
     };
-    const amount = distinct(totals.map(el => money(el, ["data-checkout-payment-due-target", "data-checkout-total", "data-total-cents",
-      "data-stripe-total-amount", "data-amount-cents"], /^(?:(?:order |grand |checkout )?total(?: due)?|amount due)\s*:?\s*/i)));
-    if (!amount || (expectedAmount != null && amount !== expectedAmount)) fail();
+    // Marker-free: every visible amount labelled exactly as the total (not a
+    // subtotal, tax or shipping) inside root. They must all agree.
+    const sheets = 'dialog,[role="dialog"],[aria-modal="true"]';
+    const totalLabel = s => /^(?:(?:order|grand) )?total(?: due)?\s*:?$|^amount due\s*:?$/i.test(s.trim());
+    const labelled = root => all("*", root).flatMap(el => {
+      const m = own(el).match(/^(.*?)\s*(?:US)?\$\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+\.\d+)$/);
+      if (!m) return [];
+      const prev = el.previousElementSibling;
+      const ok = m[1] ? totalLabel(m[1]) : (!!prev && visible(prev) && totalLabel(prev.innerText.replace(/\s+/g, " "))) ||
+        (!!el.parentElement && totalLabel(own(el.parentElement)));
+      return ok ? [price("$" + m[2])] : [];
+    });
+    // Text outside any card sheet. Typing into the sheet must not count as a change.
+    const summary = root => all("*", root).filter(el => {
+      const sheet = el.closest(sheets);
+      return !sheet || sheet === root || !root.contains(sheet);
+    }).map(own).filter(Boolean).join("\n");
+    let amount = totals.length || !bare ? distinct(totals.map(el => money(el, ["data-checkout-payment-due-target", "data-checkout-total", "data-total-cents",
+      "data-stripe-total-amount", "data-amount-cents"], /^(?:(?:order |grand |checkout )?total(?: due)?|amount due)\s*:?\s*/i))) : null;
+    if ((amount != null && !amount) || (amount != null && expectedAmount != null && amount !== expectedAmount)) fail();
     const base = { origin, merchantName, amount, currency: code.toLowerCase() };
     const accountId = receipt ? account : merchantAccountId;
     if (accountId) base.merchantAccountId = accountId;
@@ -91,18 +135,21 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       if (!rawId && receipt) {
         // A marker-free confirmation cannot bind a different document. Only
         // accept the consumed SPA pin and the complete original itemization.
-        const prior = globalThis.__botkinsOrderPin;
-        if (!prior?.used || prior.tabId !== tabId || prior.rawId || !rows.length || !same(prior.checkout, expectedOrder)) return null;
+        if (!prior?.used || prior.tabId !== tabId || prior.rawId || (!rows.length && !prior.bare) || !same(prior.checkout, expectedOrder)) return null;
         return prior.checkout.checkoutId;
       }
-      const key = shop ? [shop, rawId] : [url.pathname, facts];
+      // A marker-free pin also binds the exact checkout text it was read from.
+      const key = shop ? [shop, rawId] : itemless ? [url.pathname, facts, seen] : [url.pathname, facts];
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(key)));
       return (shop ? "shop_" : "dom_") + Array.from(new Uint8Array(hash), n => String.fromCharCode(97 + (n >> 4), 97 + (n & 15))).join("");
     };
-    const buttons = all('button,input[type="submit"],[role="button"]').filter(el => isAction ? isAction(el, currency) :
+    const candidates = all('button,input[type="submit"],[role="button"]').filter(el => isAction ? isAction(el, currency) :
       /^(?:pay|place order|complete order|submit payment|subscribe)\b/i.test(el.tagName === "INPUT" ? el.value : el.innerText.trim()));
+    const chosen = receipt ? null : pick ? pick(candidates, mirrored) : { buttons: candidates, shared: candidates.length > 1 ? mirrored?.(candidates) : null };
+    const buttons = receipt ? candidates : chosen?.buttons || candidates;
     const rows = all('[data-line-item],[data-line-item-id],[data-testid="line-item"],.product[data-variant-id],[itemprop="orderedItem"]');
     if (rows.length > 50) fail();
+    const itemless = bare && !rows.length;
     const lineItems = rows.map(row => {
       const name = clean(read(row, ["data-name", "data-product-name"], '.product__description__name,[data-testid="product-name"],[itemprop="name"],.item-name'));
       const variant = read(row, ["data-variant"], '.product__description__variant,[data-testid="variant"],.item-variant,[itemprop="model"]', true);
@@ -123,19 +170,41 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       if (!expectedOrder || account !== (expectedOrder.merchantAccountId ?? null) || buttons.length ||
           all('[data-order-status]').some(el => !/^(confirmed|ordered)$/i.test(el.getAttribute("data-order-status")))) fail();
       const status = all('[data-order-status],[data-testid="order-confirmation"],.os-step__title,h1,h2')
-        .some(el => /^(?:your )?order (?:is |has been )?(?:confirmed|placed)[.!]?$/i.test(el.innerText.trim()));
+        .some(el => /^(?:(?:your )?order (?:is |has been )?(?:confirmed|placed)|thank you for your order)[.!]?$/i.test(el.innerText.trim().replace(/\s+/g, " ")));
       if (!status || all('[data-order-status],[data-testid="order-confirmation"],.os-step__title,h1,h2')
         .some(el => /\b(?:failed|pending|cancelled|canceled|declined|processing|refunded)\b/i.test(el.innerText))) fail();
-      const orderId = distinct([
+      const ids = [
         ...all("[data-order-id]").map(el => clean(el.getAttribute("data-order-id"), 80)),
         ...all('.os-order-number,[data-testid="order-number"],[itemprop="orderNumber"]').map(el => text(el).replace(/^(?:order(?: number)?\s*)?#?\s*/i, "")),
-      ]);
+      ];
+      const pinned = !rawId && prior?.bare;
+      if (!ids.length && pinned) {
+        // Marker-free: "Order number: X", "Order #X", or a label node followed by
+        // the number. The number must contain a digit, so "Order placed" never counts.
+        const head = /^(?:your )?order\s*(?:number|no\.?|id)?\s*[:#]?\s*#?\s*/i;
+        const numberLabel = s => /^(?:your )?order\s*(?:number|no\.?|id|#)\s*:?$/i.test(s.trim());
+        for (const el of all("*")) {
+          const s = own(el);
+          const inline = s.match(/^(?:your )?order\s*(?:number|no\.?|id)?\s*[:#]?\s*#?\s*([a-z0-9][a-z0-9_-]{3,79})$/i);
+          const prev = el.previousElementSibling;
+          const split = /^#?\s*[a-z0-9][a-z0-9_-]{3,79}$/i.test(s) && ((prev && visible(prev) && numberLabel(prev.innerText.replace(/\s+/g, " "))) ||
+            (el.parentElement && numberLabel(own(el.parentElement))));
+          const id = inline && head.test(s) && !/^(?:confirmed|placed)$/i.test(inline[1]) ? inline[1] : split ? s.replace(/^#\s*/, "") : null;
+          if (id && /\d/.test(id)) ids.push(id);
+        }
+      }
+      if (pinned && amount == null) {
+        // The page total, if shown, must still be the approved amount.
+        const shown = labelled(doc.body);
+        amount = base.amount = shown.length ? distinct(shown) : prior.checkout.amount;
+      }
+      const orderId = distinct(ids);
       if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(orderId) || /^\d{3,4}$/.test(orderId)) fail();
       // Reject partial or conflicting itemization instead of silently discarding it.
       if (rows.length && !same(lineItems, expectedOrder.lineItems)) fail();
       base.orderId = orderId;
     }
-    const subtotal = (receipt ? expectedOrder.lineItems : lineItems).reduce((sum, row) => sum + row.quantity * row.unitAmount, 0);
+    const subtotal = (receipt || itemless ? expectedOrder?.lineItems ?? [] : lineItems).reduce((sum, row) => sum + row.quantity * row.unitAmount, 0);
     if (!Number.isSafeInteger(subtotal)) fail();
     const adjustments = [];
     for (const [type, displayText, selector, keys, prefix] of [
@@ -145,20 +214,21 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       ["fee", "Fee", '[data-fee-cents]', ["data-fee-cents"], /^fee\s*:?\s*/i],
     ]) {
       const matches = all(`${selector},[data-total-type="${type}"]`);
-      if (!matches.length && (receipt || type !== "shipping")) continue;
+      if (!matches.length && (receipt || itemless || type !== "shipping")) continue;
       if (matches.length !== 1) fail();
       const value = money(matches[0], [...keys, "data-amount-cents"], prefix, type === "shipping");
       if (type === "subtotal" && value !== subtotal) fail();
       adjustments.push({ type, displayText, amount: value });
     }
     if (all('[data-total-type]').some(el => !["subtotal", "shipping", "tax", "fee", "total"].includes(el.dataset.totalType)) ||
-        (!receipt && adjustments.reduce((v, row) => v + (row.type === "subtotal" ? 0 : row.amount), subtotal) !== amount)) fail();
+        (!receipt && !itemless && adjustments.reduce((v, row) => v + (row.type === "subtotal" ? 0 : row.amount), subtotal) !== amount) ||
+        (itemless && !receipt && adjustments.length)) fail();
     const delivery = distinct([...all("[data-delivery]").map(el => clean(el.dataset.delivery, 240)),
       ...all('[data-testid="delivery-summary"],.delivery-summary').map(text)], true);
     const method = all('[data-testid="shipping-method"],.shipping-method,[data-review-section="shipping-method"] .review-block__content');
     const address = all('[data-testid="shipping-address"],.shipping-address,[data-review-section="shipping-address"] .review-block__content');
     const parts = delivery ? [delivery] : [];
-    if ((!receipt && !delivery) || method.length || address.length) parts.push(distinct(method.map(text)), distinct(address.map(text)));
+    if ((!receipt && !itemless && !delivery) || method.length || address.length) parts.push(distinct(method.map(text)), distinct(address.map(text)));
     if (receipt) {
       if ((parts.length && clean(parts.join(", "), 240) !== expectedOrder.delivery) ||
           adjustments.some(row => !expectedOrder.totals.some(t => same(t, row)))) fail();
@@ -169,16 +239,22 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     }
 
     const [button] = buttons;
-    const shared = buttons.length > 1 ? mirrored?.(buttons) : null;
-    if (!button || (buttons.length > 1 && !shared) || button.tagName !== "BUTTON" || all("[data-order-status],[data-order-id]").length) fail();
-    const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
-    if (!caption || (caption[1] && price(caption[1]) !== amount)) fail();
+    const shared = chosen?.shared ?? null;
+    if (!chosen || !button || (buttons.length > 1 && !shared) || button.tagName !== "BUTTON" || all("[data-order-status],[data-order-id]").length) fail();
     const form = button.form || button.closest("form");
     const structural = !form && shared;
     if (!rawId && !structural) fail();
     const scope = structural || button.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || form;
+    // Marker-free: the total comes only from total-labelled text in the mirrored scope.
+    const plain = bare && !totals.length;
+    if (plain) {
+      amount = base.amount = distinct(labelled(scope));
+      if (!amount || (expectedAmount != null && amount !== expectedAmount)) fail();
+    }
+    const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
+    if (!caption || (caption[1] && price(caption[1]) !== amount)) fail();
     const inScope = el => scope.contains(el) || (!structural && shop && el.closest(".order-summary"));
-    if (!scope || !rows.length || !totals.every(inScope) || !rows.every(inScope)) fail();
+    if (!scope || (!rows.length && !itemless) || !totals.every(inScope) || !rows.every(inScope)) fail();
     const destination = [form?.getAttribute("action"), button.getAttribute("formaction")].map(action => {
       const dest = new URL(action || url.href, doc.baseURI);
       if (dest.origin !== origin || dest.protocol !== url.protocol || dest.username || dest.password) fail();
@@ -193,10 +269,48 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       (shop && el.getAttribute("data-selling-plan-id") === "") || all('[data-testid="purchase-type"],.purchase-option', el)
         .some(node => /^one[- ]time(?: purchase| payment)?$/i.test(text(node)));
     if (rows.some(row => recurring.test(row.innerText) || (!oneTime(scope) && !oneTime(row)))) fail();
-    const facts = { ...base, lineItems, totals: adjustments, delivery: clean(parts.join(", "), 240), expressCheckout: false };
-    const pin = globalThis.__botkinsOrderPin;
+    let facts;
+    const seen = itemless ? summary(scope) : null;
+    if (itemless) {
+      // No item markers: take the stated items once, at review, only if each is
+      // visibly in the scope and they add up to the page's own total. After that,
+      // the pin's exact scope text stands in for the itemization.
+      const pin = phase === "quote" ? null : prior;
+      if (phase !== "quote" && (!pin?.bare || pin.summary !== seen)) fail();
+      const claim = pin ? pin.facts : claimedOrder;
+      const flat = scope.innerText.replace(/\s+/g, " ").toLowerCase().replace(/(\d),(?=\d{3})/g, "$1");
+      const shown = n => n === 0 || [`$${(Math.abs(n) / 100).toFixed(2)}`, `$${Math.abs(n) / 100}`].some(s => flat.includes(s));
+      if (!Array.isArray(claim?.lineItems) || !claim.lineItems.length || claim.lineItems.length > 50 ||
+          (claim.totals != null && (!Array.isArray(claim.totals) || claim.totals.length > 20)) || decimals !== 2) fail();
+      const items = claim.lineItems.map(row => {
+        const name = clean(row?.name);
+        const quantity = integer(String(row.quantity));
+        const unitAmount = integer(String(row.unitAmount));
+        if (!quantity || !flat.includes(name.toLowerCase()) || !(shown(unitAmount) || shown(unitAmount * quantity)) ||
+            recurring.test(name)) fail();
+        const variant = (row.variant ?? row.description) == null ? null : clean(row.variant ?? row.description);
+        const sku = row.sku == null ? null : clean(row.sku, 100);
+        return { name, variant, ...(sku && { sku }), quantity, unitAmount };
+      });
+      const sum = items.reduce((v, row) => v + row.quantity * row.unitAmount, 0);
+      const rest = (claim.totals ?? []).filter(row => row?.type !== "total").map(row => {
+        if (!["subtotal", "items_base_amount", "items_discount", "discount", "fulfillment", "shipping", "fee", "gift_wrap", "tip", "store_credit", "tax"]
+          .includes(row?.type) || !Number.isSafeInteger(row.amount) || !shown(row.amount)) fail();
+        if (["subtotal", "items_base_amount"].includes(row.type) && row.amount !== sum) fail();
+        return { type: row.type, displayText: clean(row.displayText ?? row.display_text, 120), amount: row.amount };
+      });
+      if (!Number.isSafeInteger(sum) || rest.reduce((v, row) => v + (["subtotal", "items_base_amount"].includes(row.type) ? 0 : row.amount), sum) !== amount ||
+          (claim.totals ?? []).some(row => row?.type === "total" && row.amount !== amount)) fail();
+      // Delivery wording is descriptive and rarely matches the page verbatim. Keep
+      // the stated text; without one, point the person at the page.
+      const stated = claim.delivery == null ? null : clean(claim.delivery, 240);
+      facts = { ...base, lineItems: items, totals: rest, delivery: stated || "Shown on the merchant checkout page", expressCheckout: false };
+    } else {
+      facts = { ...base, lineItems, totals: adjustments, delivery: clean(parts.join(", "), 240), expressCheckout: false };
+    }
+    const pin = prior;
     const matches = pin && pin.tabId === tabId && pin.href === url.href && pin.rawId === rawId && pin.button === button &&
-      pin.buttons?.length === buttons.length && buttons.every((el, i) => pin.buttons[i] === el) &&
+      pin.buttons?.length === buttons.length && buttons.every((el, i) => pin.buttons[i] === el) && pin.summary === seen &&
       pin.scope === scope && pin.form === form && same(pin.destination, destination) && same(pin.facts, facts) && !pin.used;
     if (phase === "recheck") {
       if (!matches || !pin.checkout) fail();
@@ -204,7 +318,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     }
     if (phase === "quote") {
       if (pin?.used) fail();
-      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, destination, facts };
+      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, destination, facts, bare: itemless, summary: seen };
       globalThis.__botkinsOrderPin = next;
       return identify(facts).then(checkoutId => {
         next.checkout = { checkoutId, ...facts };
