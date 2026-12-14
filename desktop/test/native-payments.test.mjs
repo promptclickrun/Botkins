@@ -62,30 +62,37 @@ async function fixture(t, html, { plain = false, path = '/checkout' } = {}) {
   return { engine, open, observe, args: { tabId, origin, ...terms } };
 }
 
-it('restarts before review, preserves the exact checkout URL and confirms only pending edits', async () => {
+it('reopens a scripted checkout in a clean tab without restarting Chromium (#1007)', async () => {
   const origin = 'https://shop.example';
   const url = `${origin}/checkout?cart=fixture#payment`;
-  for (const dirty of [false, true]) {
-    const pipe = {};
-    const engine = {
-      cdp: pipe, profilePersistent: true, _isPersistent: () => true,
-      payments: { scripted: new WeakSet([pipe]) }, tabsById: new Map([[1, { id: 1, url }], [2, { id: 2 }]]),
-      hasPendingEdits: async () => dirty,
-      close: async () => { engine.cdp = null; engine.tabsById.clear(); },
-      ensureStarted: async () => { engine.cdp = {}; },
-      call: async (name, input) => { assert.equal(name, 'browser_open'); assert.equal(input.url, url); return { tabId: 3, url }; },
-    };
-    const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
-    let prompts = 0;
-    const recover = confirm => router.recoverCheckout(1, origin, undefined, () => {}, confirm);
-    if (dirty) {
-      await assert.rejects(recover(async () => false), /cancelled/);
-      assert.equal(engine.cdp, pipe);
-    }
-    assert.equal(await recover(async n => { prompts += n; return true; }), 3);
-    assert.equal(prompts, Number(dirty));
-    assert.notEqual(engine.cdp, pipe);
-  }
+  const pipe = { sent: [], send: async (method, params) => { pipe.sent.push([method, params]); return {}; } };
+  const calls = [];
+  const engine = {
+    cdp: pipe, tabsById: new Map(),
+    call: async (name, input) => {
+      calls.push([name, input]);
+      if (name === 'browser_close_tab') { engine.tabsById.delete(input.tabId); return { closed: true }; }
+      engine.tabsById.set(9, { id: 9, url });
+      return { tabId: 9, url };
+    },
+  };
+  engine.payments = new NativePayments(engine);
+  const checkout = { id: 1, url, sessionId: 's1' };
+  const sameOrigin = { id: 2, url: `${origin}/account` };
+  const elsewhere = { id: 3, url: 'https://other.example/' };
+  for (const tab of [checkout, sameOrigin, elsewhere]) engine.tabsById.set(tab.id, tab);
+  engine.payments.markScripted(sameOrigin);
+  engine.payments.markScripted(elsewhere);
+  assert.equal(engine.payments.tainted(origin), true);
+  assert.equal(engine.payments.tainted('https://unrelated.example'), false);
+  const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
+  assert.equal(await router.recoverCheckout(1, origin, undefined, () => {}), 9);
+  assert.deepEqual(pipe.sent, [['Storage.clearDataForOrigin', { origin, storageTypes: 'service_workers' }]]);
+  assert.deepEqual(calls.map(([name, input]) => [name, input.url ?? input.tabId]),
+    [['browser_open', url], ['browser_close_tab', 1], ['browser_close_tab', 2]]);
+  assert.deepEqual([...engine.tabsById.keys()].sort(), [3, 9]);
+  assert.equal(engine.payments.tainted(origin), false);
+  assert.equal(engine.cdp, pipe);
 });
 
 describe("Protected native checkout in isolated Chromium", { skip: !executable }, () => {
@@ -452,16 +459,12 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     await assert.rejects(engine.paymentCardFill({ ...pinned, card: card() }), refused);
     assert.equal(await observe("frames[0].inputs"), 0);
     await engine.call("browser_eval", { tabId: args.tabId, expression: "1" });
-    await assert.rejects(engine.paymentInspect(review), /browser_restart/);
-    assert.ok(router.tools().some(tool => tool.name === 'browser_restart'));
+    await assert.rejects(engine.paymentInspect(review), error => error.code === 'scripted_browser' && !/restart/i.test(error.message));
     const pipe = engine.cdp;
-    const tab = engine.tabsById.get(args.tabId);
-    assert.equal(await engine.hasPendingEdits(tab), true); // embedded editor, unknown state
-    await assert.rejects(router.restartNative({}, async () => false));
+    const clean = await router.recoverCheckout(args.tabId, args.origin, undefined, () => {});
     assert.equal(engine.cdp, pipe);
-    await router.restartNative({}, async () => true);
-    assert.notEqual(engine.cdp, pipe);
-    assert.equal((await engine.paymentInspect({ ...review, tabId: await open() })).supported, true);
+    assert.ok(!engine.tabsById.has(args.tabId));
+    assert.equal((await engine.paymentInspect({ ...review, tabId: clean })).supported, true);
   });
 
   it("requires review and rejects changed merchants or items at the same price before writing", async t => {

@@ -206,30 +206,18 @@ export class BrowserRouter {
       }));
   }
 
-  async recoverCheckout(tabId, origin, signal, check, confirm) {
+  /** Reopens a checkout a script touched in a clean tab, without restarting Chromium. */
+  async recoverCheckout(tabId, origin, signal, check) {
     const engine = this.nativeEngine;
     const tab = engine?.tabsById.get(tabId);
     const changed = () => Object.assign(new Error('Reopen the merchant’s checkout to continue.'), { code: 'checkout_changed' });
     check();
-    if (!tab || !engine.payments.scripted.has(engine.cdp) || tab.paymentNavigating || !engine.profilePersistent ||
-        !engine._isPersistent() || !this._isNativeOn()) throw changed();
-    const version = tab.navigationVersion;
+    if (!tab || !engine.payments.tainted(origin) || tab.paymentNavigating || !this._isNativeOn()) throw changed();
     const url = new URL(tab.url);
-    if (url.origin !== origin || url.username || url.password || url.protocol !== 'https:') throw changed();
-    await this.restartNative({ signal }, async () => {
-      let dirty = 0;
-      for (const other of engine.tabsById.values()) {
-        if (other === tab) continue;
-        if (other.pendingDialog || other.paymentNavigating || await engine.hasPendingEdits(other, signal)) dirty++;
-      }
-      if (dirty && !await confirm?.(dirty)) return false;
-      check();
-      engine.checkWorkingStep?.();
-      return engine.tabsById.get(tabId) === tab && tab.navigationVersion === version && tab.url === url.href && !tab.paymentNavigating;
-    });
+    if (url.origin !== origin || url.username || url.password || (url.protocol !== 'https:' && !engine.allowPrivate)) throw changed();
+    const opened = await engine.payments.reopenClean(tab, origin, url.href, signal).catch(() => { throw changed(); });
     check();
-    const opened = await engine.call('browser_open', { url: url.href }, { signal }).catch(() => { throw changed(); });
-    if (opened.url !== url.href || !opened.tabId) throw changed();
+    if (opened.url !== url.href || !opened.tabId || engine.payments.tainted(origin)) throw changed();
     return opened.tabId;
   }
 

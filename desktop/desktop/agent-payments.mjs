@@ -22,7 +22,7 @@ const INSPECTION_CODES = new Set(["saved_card_only", "duplicate_fields", "invali
   "no_card_fields", "no_token_target", "no_submit_button", "checkout_changed", "order_mismatch", "amount_mismatch",
   "total_unreadable", "total_mismatch", "cross_site_action", "origin_changed", "frame_origin", "scripted_browser", "checkout_unverified"]);
 
-import { checkoutHelp, confirmPendingEdits } from './browser/checkout-help.mjs';
+import { checkoutHelp } from './browser/checkout-help.mjs';
 function refuseInspection(state, reason) {
   const code = INSPECTION_CODES.has(reason) ? reason : "checkout_unverified";
   state.wallet.recordAudit({ action: `refused_${code}`, status: "refused", credentialType: state.credentialType, test: state.test });
@@ -246,8 +246,7 @@ export class AgentPayments {
     const result = await inspect().catch(async err => {
       // Recover only before review. Never replay a fill, purchase or receipt lookup.
       if (phase === 'review' && state.browserDeviceId === 'native' && err?.code === 'scripted_browser' && bridge.recoverCheckout) {
-        state.tabId = await bridge.recoverCheckout(state.tabId, state.tabOrigin, state.controller.signal, () => this.#check(state),
-          count => confirmPendingEdits(this.ws, state, count));
+        state.tabId = await bridge.recoverCheckout(state.tabId, state.tabOrigin, state.controller.signal, () => this.#check(state));
         this.#check(state);
         return inspect();
       }

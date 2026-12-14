@@ -643,22 +643,58 @@ class Checkout {
   }
 }
 
-// Chromium tabs share a process-level debugging connection. A per-tab guard
-// cannot cover opener references, popups, cross-target CDP or history restores.
-// Keep the whole pipe protected until Chromium exits, including on partial fills.
+const originOf = url => { try { return new URL(url).origin; } catch { return null; } };
+
+// browser_eval and browser_cdp can leave code behind: per-session hooks such as
+// addScriptToEvaluateOnNewDocument, bindings or conditional breakpoints, live page
+// script in other same-origin tabs, and service workers. Checkout on an origin a
+// script touched runs only after reopenClean replaces those with a fresh tab.
 export class NativePayments {
   constructor(engine, fixtureOrigin = null) {
     this.fixtureOrigin = fixtureOrigin;
     this.engine = engine;
     this.locks = new WeakMap();
-    this.scripted = new WeakSet();
+    this.scriptedOrigins = new Set();
     this.inspections = new WeakMap();
     this.busy = false;
   }
 
   get locked() { return this.locks.get(this.engine.cdp)?.active === true; }
 
-  markScripted() { this.scripted.add(this.engine.cdp); }
+  markScripted(tab) {
+    const origin = originOf(tab.url);
+    (tab.scriptedOrigins ??= new Set()).add(origin);
+    if (origin) this.scriptedOrigins.add(origin);
+  }
+
+  /** Whether a script could still reach checkout on `origin`. */
+  tainted(origin) {
+    if (this.scriptedOrigins.has(origin)) return true;
+    return [...this.engine.tabsById.values()].some(t => t.scriptedOrigins?.size &&
+      (t.scriptedOrigins.has(origin) || originOf(t.url) === origin));
+  }
+
+  /**
+   * Replaces a tainted checkout tab with a fresh one at `href`: clears the origin's
+   * service workers, closes every scripted tab that touched the origin, and opens a
+   * new target that carries none of their hooks. Chromium keeps running.
+   */
+  async reopenClean(tab, origin, href, signal) {
+    const { engine } = this;
+    this.assertAvailable();
+    // A worker registered by an injected script would outlive the tabs. Storage
+    // calls run on a page session; the browser session answers "Internal error".
+    await engine.cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "service_workers" }, { sessionId: tab.sessionId, signal });
+    const opened = await engine.call("browser_open", { url: href }, { signal });
+    for (const other of [...engine.tabsById.values()]) {
+      if (other.id === opened.tabId) continue;
+      if (other === tab || (other.scriptedOrigins?.size && (other.scriptedOrigins.has(origin) || originOf(other.url) === origin))) {
+        await engine.call("browser_close_tab", { tabId: other.id }, { signal });
+      }
+    }
+    this.scriptedOrigins.delete(origin);
+    return opened;
+  }
 
   redactedTabs() {
     const { tabId, origin } = this.locks.get(this.engine.cdp);
@@ -686,10 +722,11 @@ export class NativePayments {
     let lock = this.locks.get(cdp);
     let checkout;
     let acquired = false;
+    const dirty = typeof args?.origin === "string" && this.tainted(args.origin);
     try {
       if (options.member || options.unattended || options.signal?.aborted || !cdp || cdp.closed ||
           !Number.isSafeInteger(args?.tabId) || args.tabId < 1 || !tab || tab.id !== args.tabId ||
-          engine.tabIdByTarget.get(tab.targetId) !== tab.id || this.busy || engine.inFlight || this.scripted.has(cdp)) throw new Error();
+          engine.tabIdByTarget.get(tab.targetId) !== tab.id || this.busy || engine.inFlight || dirty) throw new Error();
       if (typeof args.origin !== "string" || !isApprovedSubmitOrigin(args.origin, args.origin, { allowLocalHttp: engine.allowPrivate })) throw new Error();
       // AgentPayments lists tabs before fetching a credential from Link. Reject a
       // reload during that await, even when it returns to the same merchant URL.
@@ -752,7 +789,7 @@ export class NativePayments {
       return await checkout.fill(args, lock);
     } catch (cause) {
       // CDP, document and WebMCP exceptions may include values. Never propagate them.
-      const code = this.scripted.has(cdp) ? 'scripted_browser' : cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
+      const code = dirty ? 'scripted_browser' : cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
       if (inspect && !receipt && cause instanceof CheckoutRefusal && code !== 'frame_origin') return { supported: false, refusalCode: code };
       const error = new Error(checkoutHelp(code));
       error.code = code;

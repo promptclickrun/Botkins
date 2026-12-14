@@ -1572,7 +1572,7 @@ export class NativeBrowserEngine {
     }
     const expression = String(args?.expression || "");
     if (!expression.trim()) throw new Error("browser_eval requires a JavaScript `expression`.");
-    this.payments.markScripted();
+    this.payments.markScripted(tab);
     const res = await this.cdp.send(
       "Runtime.evaluate",
       {
@@ -1603,7 +1603,7 @@ export class NativeBrowserEngine {
     if (method === "Page.navigate" && params.url) {
       await assertSafeNavigationUrl(params.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
     }
-    this.payments.markScripted();
+    this.payments.markScripted(tab);
     const result = await this.cdp.send(method, params, { sessionId: tab.sessionId, signal });
     return { tabId: tab.id, method, result };
   }

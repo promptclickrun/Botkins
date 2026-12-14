@@ -1,7 +1,7 @@
 // Only descriptions and random handles cross the provider boundary. Values belong to one
 // live tool invocation's turn and have no representation in the workspace or its snapshots.
 import { randomUUID } from "node:crypto";
-import { checkoutHelp, confirmPendingEdits } from './browser/checkout-help.mjs';
+import { checkoutHelp } from './browser/checkout-help.mjs';
 import { basename } from "node:path";
 import { Worker } from "node:worker_threads";
 import { defineTool } from "./providers/provider.mjs";
@@ -1953,8 +1953,7 @@ export class SecureInputs {
       }, { signal: AbortSignal.timeout(15_000) });
       const review = await inspect().catch(async error => {
         if (error?.code !== 'scripted_browser' || !bridge.recoverCheckout) throw error;
-        target.tabId = await bridge.recoverCheckout(target.tabId, origin, task.signal, checkPrivate,
-          count => confirmPendingEdits(this.ws, { chat, task, bot }, count));
+        target.tabId = await bridge.recoverCheckout(target.tabId, origin, task.signal, checkPrivate);
         checkPrivate();
         target.docToken = (await bridge.bindTab('native', target.tabId, origin, { signal: task.signal })).docToken;
         if (!target.docToken) throw new Error(checkoutHelp('checkout_changed'));
