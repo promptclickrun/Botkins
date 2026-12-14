@@ -32,7 +32,15 @@ const targetBrowser = {
 };
 const targetTab = {
   ...number,
-  description: "Optional browser tab id. Defaults to the active eligible tab in the target browser.",
+  description: "Tab id. Defaults to this chat's pinned tab, then the active eligible tab. Specify browser and tabId to switch.",
+};
+const delta = { ...boolean, description: "Return only changed elements and text since this chat's last snapshot of the tab. Falls back to a full snapshot." };
+const condition = {
+  selector: string, ref: string, text: string, urlContains: string,
+  state: { ...string, enum: ["visible", "actionable", "hidden"], description: "Default visible. Actionable also requires an enabled, unobscured target in the viewport." },
+  value: { ...string, description: "Exact live input or selected option value. Never check secrets." },
+  selectedLabel: string, checked: boolean, textEquals: { ...string, description: "Exact trimmed visible text of this target, e.g. a cart quantity." },
+  stableMs: number, timeoutMs: number,
 };
 
 /**
@@ -93,6 +101,7 @@ export const BROWSER_TOOLS = [
     description: "Reads the current page's title, URL, visible text, and interactive elements (buttons, links, inputs, selects) with stable CSS selectors and ref ids for clicking or typing. Works across paired Chrome/Edge extensions and the built-in Chromium browser.",
     parameters: object({
       tabId: targetTab,
+      delta,
       maxChars: { ...number, description: "Maximum visible text characters to return (default 12000, max 50000)." },
       browser: targetBrowser,
     }),
@@ -177,12 +186,10 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_wait",
     readOnly: true,
-    description: "Waits for a CSS `selector`, visible `text`, URL substring, or fixed milliseconds (`ms`, max 15000) in a paired extension or built-in Chromium tab.",
+    description: "Wait for all supplied conditions in a paired extension or built-in Chromium tab. Use selector/ref with value, checked, selectedLabel or textEquals for a specific outcome. text alone matches the page.",
     parameters: object({
       tabId: targetTab,
-      selector: string,
-      text: string,
-      urlContains: string,
+      ...condition,
       ms: { ...number, description: "Fixed wait in ms (default 1000 when no condition given; max 15000)." },
       timeoutMs: { ...number, description: "Maximum time to wait for a condition (default 10000, max 25000)." },
       browser: targetBrowser,
@@ -191,7 +198,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_batch",
     readOnly: false,
-    description: "Runs up to 15 typed browser actions (`click`, `type`, `select`, `press`, `scroll`, `wait`, `navigate`) in one round-trip in a paired extension or built-in Chromium tab, with stop-on-error (default true) and optional final `snapshot: true`.",
+    description: "Run up to 15 actions on one paired extension or built-in Chromium tab. Use fill with fields of {selector or ref, text} to replace non-secret inputs or {selector or ref, value} for selects. Each field counts as an action. Use verify for stable final checks, snapshot for the resulting page. Stops on unexpected navigation, dialogs, stale refs or failed checks. Never send secrets.",
     parameters: object({
       tabId: targetTab,
       steps: {
@@ -200,13 +207,11 @@ export const BROWSER_TOOLS = [
         items: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["click", "type", "select", "press", "scroll", "wait", "navigate"] },
-            ref: string,
-            selector: string,
-            text: string,
+            action: { type: "string", enum: ["click", "type", "select", "fill", "press", "scroll", "wait", "verify", "navigate"] },
+            ...condition,
+            fields: { type: "array", minItems: 1, maxItems: 15, items: object({ selector: string, ref: string, text: string, value: string, label: string, index: number }) },
             clear: boolean,
             submit: boolean,
-            value: string,
             label: string,
             index: number,
             key: string,
@@ -216,15 +221,15 @@ export const BROWSER_TOOLS = [
             y: number,
             doubleClick: boolean,
             url: string,
-            urlContains: string,
             ms: number,
-            timeoutMs: number,
           },
           required: ["action"],
           additionalProperties: false,
         },
       },
-      stopOnError: { ...boolean, description: "Stop immediately if a step fails (default true)." },
+      verify: { type: "array", maxItems: 15, items: object(condition), description: "All checks must hold together after the last action, e.g. [{selector:'#qty',value:'2'}]." },
+      delta,
+      stopOnError: { ...boolean, description: "Stop immediately if a step fails (default true). False can skip a missing optional selector only." },
       snapshot: { ...boolean, description: "Include a final browser_snapshot after the batch settles (default false)." },
       maxChars: { ...number, description: "Maximum visible text characters when `snapshot: true`." },
       browser: targetBrowser,
@@ -372,6 +377,7 @@ export function cleanBrowserState(input) {
     ...(version && { version }),
     // The extension enforces a workflow credential's `destinations` in the page (extension/src/dom-driver.mjs).
     ...(input.pinnedFill === true && { pinnedFill: true }),
+    ...(input.batchV1 === true && { batchV1: true }),
   };
 }
 
@@ -402,7 +408,7 @@ export class BrowserTools {
   enabledDevices() {
     return this.devices().filter((device) => {
       const state = device.browser;
-      return state ? state.enabled !== false : true;
+      return state?.enabled !== false && this.isLive(device.id);
     });
   }
 
@@ -485,13 +491,14 @@ export class BrowserTools {
 
   /** Lists paired browser extensions with live connection and control state. */
   listDevices() {
-    return this.devices().map((device) => ({
+    return this.enabledDevices().map((device) => ({
       id: device.id,
       name: device.name,
       platform: device.platform,
       connected: this.isLive(device.id),
       enabled: device.browser ? device.browser.enabled !== false : true,
       mode: device.browser?.mode ?? "all",
+      ...(device.browser?.batchV1 === true && { batchV1: true }),
       ...(device.browser?.browser && { browser: device.browser.browser }),
       ...(device.browser?.profile && { profile: device.browser.profile }),
       lastSeenAt: device.lastSeenAt,
@@ -506,6 +513,8 @@ export class BrowserTools {
     }
     if (!selector) return enabled[0];
     const query = String(selector).trim();
+    if (!query) throw new Error("Specify a browser id or name.");
+    if (this.devices().some(d => d.id === query && !enabled.includes(d))) throw new Error("That browser is offline or paused.");
     const byId = enabled.find((d) => d.id === query);
     if (byId) return byId;
     const lower = query.toLowerCase();
@@ -858,6 +867,7 @@ export class BrowserTools {
     } catch (error) {
       return Promise.reject(error);
     }
+    if (name === "browser_batch" && !device.browser?.batchV1) return Promise.reject(new Error("Update the extension for local batches."));
     if (this.pending.size >= MAX_ASKS) return Promise.reject(new Error("Too many browser tool calls are waiting. Try again in a moment."));
     if (signal?.aborted) return Promise.reject(new Error("Stopped."));
 

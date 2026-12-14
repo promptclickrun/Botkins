@@ -4,9 +4,10 @@
 // work normally.
 
 import { destinationAllowed, isSameSite } from "./site.mjs";
+import { inspectTarget } from "../../desktop/desktop/browser/execution.mjs";
 import { evaluateCardFillFrameUrl, isAllowedPaymentIframeHost } from "./payment-allowlist.mjs";
 
-export const DRIVER_VERSION = "0.6.0";
+export const DRIVER_VERSION = "0.7.0";
 
 const BLOCKED_IFRAME_SCHEMES = [
   "chrome-extension:",
@@ -814,7 +815,6 @@ function selectOptionOnElement(el, opts, win) {
       options.find((o) => cleanText(o.text).toLowerCase() === needle) ||
       options.find((o) => cleanText(o.label || o.text).toLowerCase() === needle) ||
       options.find((o) => cleanText(o.value).toLowerCase() === needle) ||
-      options.find((o) => cleanText(o.text).toLowerCase().includes(needle)) ||
       null;
   }
   if (!match && wantValue != null) {
@@ -822,14 +822,13 @@ function selectOptionOnElement(el, opts, win) {
     match =
       options.find((o) => cleanText(o.text).toLowerCase() === needle) ||
       options.find((o) => /^\d+$/.test(needle) && /^\d+$/.test(cleanText(o.value)) && Number(o.value) === Number(needle)) ||
-      options.find((o) => cleanText(o.text).toLowerCase().includes(needle)) ||
       null;
   }
   if (!match) {
     return { ok: false, found: true, error: `Option not found in <select>: ${JSON.stringify(wantValue ?? wantText ?? opts.index)}` };
   }
-  if (match.disabled) {
-    return { ok: false, found: true, error: `Option "${cleanText(match.text)}" is disabled.` };
+  if (match.matches(":disabled")) {
+    return { ok: false, found: true, error: "Option is disabled." };
   }
 
   if (el.multiple) {
@@ -840,6 +839,7 @@ function selectOptionOnElement(el, opts, win) {
   }
   el.dispatchEvent(makeInputEvent(elWin, "input", { bubbles: true, composed: true }));
   el.dispatchEvent(new (elWin?.Event || Event)("change", { bubbles: true }));
+  if (!el.isConnected || !match.selected) return { ok: false, found: true, error: "Selection did not persist." };
 
   return {
     ok: true,
@@ -852,6 +852,8 @@ function selectOptionOnElement(el, opts, win) {
 
 export function createDomDriver(win = globalThis) {
   const refs = new Map(); // ref -> Element (persists until next snapshot)
+  const elementIds = new WeakMap();
+  let nextId = 0;
   const docToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const secretEntries = new Map(); // Element -> { kind, wasPassword }
   let docHadSensitiveFill = false;
@@ -900,8 +902,6 @@ export function createDomDriver(win = globalThis) {
     if (ref) {
       const direct = refs.get(ref);
       if (direct && direct.isConnected) return direct;
-      const byAttr = querySelectorDeep(doc, `[data-botkins-ref=${JSON.stringify(ref)}]`, { allowAllSameOrigin });
-      if (byAttr) return byAttr;
       return null;
     }
     if (selector) {
@@ -950,7 +950,6 @@ export function createDomDriver(win = globalThis) {
     }
     refs.clear();
     const elements = [];
-    let idx = 0;
 
     if (doc.documentElement) {
       walkTree(
@@ -960,7 +959,8 @@ export function createDomDriver(win = globalThis) {
           if (!isInteractiveElement(el)) return true;
           if (!isElementVisible(el, win)) return true;
 
-          const ref = "e" + ++idx;
+          if (!elementIds.has(el)) elementIds.set(el, "e" + ++nextId);
+          const ref = elementIds.get(el);
           refs.set(ref, el);
           try {
             el.setAttribute("data-botkins-ref", ref);
@@ -1035,6 +1035,7 @@ export function createDomDriver(win = globalThis) {
 
     return {
       ok: true,
+      docToken,
       url: String(win.location?.href || ""),
       title: String(doc.title || ""),
       isTop: win === win.top,
@@ -1048,6 +1049,11 @@ export function createDomDriver(win = globalThis) {
       truncated: rawText.length > maxChars,
       elements,
     };
+  }
+
+  function blocked(el, action, point) {
+    const state = inspectTarget(el, {}, action, point);
+    if (!state.matched) return { ok: false, found: true, retry: true, error: state.error || "Target unavailable." };
   }
 
   function click(opts = {}) {
@@ -1076,6 +1082,8 @@ export function createDomDriver(win = globalThis) {
       if (!el) return { ok: false, found: false, error: "Element not found for click." };
     }
 
+    const refusal = blocked(el, "click", coords);
+    if (refusal) return refusal;
     if (isFileInput(el)) {
       const r = el.getBoundingClientRect?.() || { left: 0, top: 0, width: 0, height: 0 };
       return {
@@ -1087,14 +1095,6 @@ export function createDomDriver(win = globalThis) {
         y: Math.round(r.top + r.height / 2),
         error: "File inputs require trusted click or CDP file upload.",
       };
-    }
-
-    if (typeof el.scrollIntoView === "function") {
-      try {
-        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      } catch {
-        el.scrollIntoView();
-      }
     }
 
     const pos = dispatchPointerClickSequence(el, win, coords, Boolean(opts.doubleClick));
@@ -1142,17 +1142,8 @@ export function createDomDriver(win = globalThis) {
         error: "File inputs cannot be filled by typing; use CDP DOM.setFileInputFiles.",
       };
     }
-    if (el.disabled) {
-      return { ok: false, found: true, error: "Target input element is disabled." };
-    }
-
-    if (typeof el.scrollIntoView === "function") {
-      try {
-        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      } catch {
-        el.scrollIntoView();
-      }
-    }
+    const refusal = blocked(el, "type");
+    if (refusal) return refusal;
 
     const elWin = getWin(el, win);
     if (typeof el.focus === "function") {
@@ -1193,8 +1184,7 @@ export function createDomDriver(win = globalThis) {
       const keyChar = strText.length > 0 ? strText[strText.length - 1] : clear ? "Backspace" : "Unidentified";
       const inputType = clear && strText.length === 0 ? "deleteContentBackward" : "insertText";
 
-      el.dispatchEvent(makeKeyboardEvent(elWin, "keydown", { key: keyChar, bubbles: true, cancelable: true, composed: true }));
-      el.dispatchEvent(
+      const accepted = el.dispatchEvent(makeKeyboardEvent(elWin, "keydown", { key: keyChar, bubbles: true, cancelable: true, composed: true })) && el.dispatchEvent(
         makeInputEvent(elWin, "beforeinput", {
           bubbles: true,
           cancelable: true,
@@ -1204,6 +1194,9 @@ export function createDomDriver(win = globalThis) {
         }),
       );
 
+      if (!accepted || !el.isConnected || el.readOnly || el.matches(":disabled") || el.maxLength >= 0 && nextValue.length > el.maxLength) {
+        return { ok: false, found: true, error: "Input rejected by the page." };
+      }
       setNativeValue(el, nextValue, elWin);
       if (caretPos != null && typeof el.setSelectionRange === "function") {
         try {
@@ -1221,9 +1214,10 @@ export function createDomDriver(win = globalThis) {
       );
       el.dispatchEvent(makeKeyboardEvent(elWin, "keyup", { key: keyChar, bubbles: true, composed: true }));
       el.dispatchEvent(new (elWin?.Event || Event)("change", { bubbles: true }));
+      if (!el.isConnected || el.value !== nextValue) return { ok: false, found: true, error: "Input did not retain the requested value." };
     } else if (isContentEditableEl(el)) {
       const inputType = clear && strText.length === 0 ? "deleteContentBackward" : "insertText";
-      el.dispatchEvent(
+      const accepted = el.dispatchEvent(
         makeInputEvent(elWin, "beforeinput", {
           bubbles: true,
           cancelable: true,
@@ -1232,6 +1226,7 @@ export function createDomDriver(win = globalThis) {
           data: strText.length > 0 ? strText : null,
         }),
       );
+      if (!accepted || !el.isConnected) return { ok: false, found: true, error: "Input rejected by the page." };
       if (clear) {
         el.textContent = strText;
       } else {
@@ -1287,14 +1282,8 @@ export function createDomDriver(win = globalThis) {
     if (el.tagName.toLowerCase() !== "select") {
       return { ok: false, found: true, error: `Element <${el.tagName.toLowerCase()}> is not a <select>.` };
     }
-    if (el.disabled) return { ok: false, found: true, error: "Select element is disabled." };
-    if (typeof el.scrollIntoView === "function") {
-      try {
-        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      } catch {
-        el.scrollIntoView();
-      }
-    }
+    const refusal = blocked(el, "select");
+    if (refusal) return refusal;
     try {
       el.focus?.({ preventScroll: true });
     } catch {}
@@ -1305,6 +1294,9 @@ export function createDomDriver(win = globalThis) {
     const doc = win.document;
     const target = getActiveElementDeep(doc) || doc.body || doc.documentElement;
     if (!target) return { ok: false, needsCdp: true, error: "No target element for key press." };
+    if (isSecretProtectedElement(target, win) && !["Enter", "Tab", "Escape"].includes(opts.key)) {
+      return { ok: false, secretProtected: true, error: SECRET_INPUT_REFUSED_ERROR };
+    }
 
     const elWin = getWin(target, win);
     const modifiers = Number(opts.modifiers) || 0;
@@ -1448,8 +1440,13 @@ export function createDomDriver(win = globalThis) {
     const sel = opts.selector || "";
     const txt = opts.text || "";
     const allowAllSameOrigin = Boolean(opts.traverseSameOriginIframes);
-    if (sel && !querySelectorDeep(doc, sel, { allowAllSameOrigin })) {
-      return { ok: true, matched: false };
+    if (sel || opts.ref) {
+      const el = resolveElement({ selector: sel, ref: opts.ref, allowAllSameOrigin });
+      if (el && isSecretRedactedElement(el, win) && (opts.value != null || opts.checked != null || opts.textEquals != null || opts.selectedLabel != null)) {
+        return { ok: false, protected: true };
+      }
+      const result = inspectTarget(el, opts);
+      if (!result.matched) return { ...result, found: !!el, ok: !result.stale && !result.protected };
     }
     if (txt) {
       const textRoot = doc.body || doc.documentElement;
@@ -3476,7 +3473,10 @@ export function createDomDriver(win = globalThis) {
   }
 
   function dispatch(action, payload = {}) {
+    if (payload.expectedDoc && payload.expectedDoc !== docToken) return { ok: false, stale: true, error: "Document changed. Take a new snapshot." };
     switch (action) {
+      case "batchState":
+        return { docToken, url: win.location.href, dialog: Array.from(win.document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog]')).some(el => isElementVisible(el, win)) };
       case "snapshot":
         return snapshot(payload);
       case "click":

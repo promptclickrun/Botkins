@@ -18,6 +18,7 @@
 //              in the group.
 
 import { DRIVER_VERSION } from "./dom-driver.mjs";
+import { pause, runSequence, stopped, untilReady, validateCondition } from "../../desktop/desktop/browser/execution.mjs";
 import { destinationAllowed } from "./site.mjs";
 import {
   PAYMENT_IFRAME_EXACT_HOSTS,
@@ -727,6 +728,7 @@ export class TabLockRegistry {
 }
 
 export class BrowserController {
+  nextRef = 0;
   constructor({ getSettings, uploadScreenshot, testPaymentIframeOrigins = [], lockRegistry = null }) {
     this.getSettings = getSettings;
     this.uploadScreenshot = uploadScreenshot;
@@ -1152,6 +1154,8 @@ export class BrowserController {
 
   async resolveTab(tabId) {
     const settings = await this.getSettings();
+    if (settings.enabled === false) throw new Error("Browser control is paused.");
+    if (tabId != null && (!Number.isSafeInteger(tabId) || tabId < 0)) throw new Error("Invalid tab id.");
     const groupId = settings.mode === "group" ? await this.findBotkinsGroup() : null;
     if (typeof tabId === "number") {
       const tab = await chrome.tabs.get(tabId);
@@ -1239,7 +1243,9 @@ export class BrowserController {
           const refMap = new Map();
           const elements = [];
           const textParts = [];
-          let globalIdx = 0;
+          const previous = new Map([...(this.tabRefs.get(tab.id) || [])].map(([ref, f]) => [
+            JSON.stringify([f.frameId, f.docToken, f.localRef]), ref,
+          ]));
 
           for (const frame of frameSnapshots) {
             const snap = frame.result;
@@ -1254,9 +1260,11 @@ export class BrowserController {
             }
             for (const el of snap.elements || []) {
               if (elements.length >= 250) break;
-              const globalRef = "e" + ++globalIdx;
+              const globalRef = previous.get(JSON.stringify([frame.frameId, snap.docToken, el.ref])) || "e" + ++this.nextRef;
               refMap.set(globalRef, {
                 frameId: frame.frameId,
+                documentId: frame.documentId,
+                docToken: snap.docToken,
                 localRef: el.ref,
                 tag: el.tag,
                 type: el.type || "",
@@ -1592,7 +1600,7 @@ export class BrowserController {
     );
   }
 
-  async runClick(tab, args) {
+  async runClick(tab, args, batch = false) {
     if (this.hasScripting()) {
       try {
         let domRes = null;
@@ -1602,27 +1610,18 @@ export class BrowserController {
             const { frames } = await this.execDriver(
               tab.id,
               "click",
-              { ref: mapped.localRef, doubleClick: Boolean(args.doubleClick) },
-              { frameIds: [mapped.frameId] },
+              { ref: mapped.localRef, doubleClick: Boolean(args.doubleClick), expectedDoc: mapped.docToken },
+              frameTargetOptions(mapped),
             );
             domRes = frames[0]?.result || null;
           } else {
-            const hit = await this.findTargetFrame(tab.id, { ref: args.ref });
-            if (hit) {
-              const { frames } = await this.execDriver(
-                tab.id,
-                "click",
-                { ref: hit.localRef, doubleClick: Boolean(args.doubleClick) },
-                { frameIds: [hit.frameId] },
-              );
-              domRes = frames[0]?.result || null;
-            }
+            throw new Error("Stale ref. Take a new snapshot.");
           }
         } else if (args.selector || args.text) {
-          const payload = { selector: args.selector, text: args.text, doubleClick: Boolean(args.doubleClick) };
+          const payload = { selector: args.selector, text: args.text, doubleClick: Boolean(args.doubleClick), expectedDoc: batch?.docToken };
           const topRun = await this.execDriver(tab.id, "click", payload, { frameIds: [0] });
           domRes = topRun.frames[0]?.result || null;
-          if (!domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
+          if (!batch && !domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
             const hit = await this.findTargetFrame(tab.id, { selector: args.selector, text: args.text });
             if (hit && hit.frameId !== 0) {
               const subRun = await this.execDriver(tab.id, "click", payload, { frameIds: [hit.frameId] });
@@ -1633,7 +1632,7 @@ export class BrowserController {
           const topRun = await this.execDriver(
             tab.id,
             "click",
-            { x: Number(args.x), y: Number(args.y), doubleClick: Boolean(args.doubleClick) },
+            { x: Number(args.x), y: Number(args.y), doubleClick: Boolean(args.doubleClick), expectedDoc: batch?.docToken },
             { frameIds: [0] },
           );
           domRes = topRun.frames[0]?.result || null;
@@ -1642,7 +1641,7 @@ export class BrowserController {
         }
 
         if (domRes?.ok) {
-          await sleep(150);
+          await sleep(45);
           const after = await chrome.tabs.get(tab.id).catch(() => tab);
           return {
             clicked: true,
@@ -1653,21 +1652,10 @@ export class BrowserController {
             title: after.title || "",
           };
         }
-        if (domRes && !domRes.needsCdp) {
-          throw new Error(domRes.error || "Element not found for click.");
-        }
-        if (domRes?.needsCdp) {
-          return await this.clickViaCdp(tab, args, Number.isFinite(domRes.x) && Number.isFinite(domRes.y) ? { x: domRes.x, y: domRes.y } : null);
-        }
-      } catch (err) {
-        // Re-throw clear DOM lookup errors instead of falling back to CDP unnecessarily.
-        if (err instanceof Error && /not found|provide ref|extension's iframe/i.test(err.message)) {
-          throw err;
-        }
-        // Otherwise fall back to ephemeral CDP click.
-      }
+        return this.targetFailure(args, domRes);
+      } catch (err) { throw err; }
     }
-
+    if (batch || args.ref) throw new Error("DOM access required for this action.");
     return await this.clickViaCdp(tab, args);
   }
 
@@ -1715,7 +1703,7 @@ export class BrowserController {
     );
   }
 
-  async runType(tab, args) {
+  async runType(tab, args, batch = false) {
     const text = String(args.text ?? "");
     if (this.hasScripting()) {
       try {
@@ -1723,25 +1711,22 @@ export class BrowserController {
           text,
           clear: Boolean(args.clear),
           submit: Boolean(args.submit),
+          expectedDoc: batch?.docToken,
         };
         let domRes = null;
 
         if (args.ref) {
           const mapped = this.tabRefs.get(tab.id)?.get(args.ref);
           if (mapped) {
-            const { frames } = await this.execDriver(tab.id, "type", { ...basePayload, ref: mapped.localRef }, { frameIds: [mapped.frameId] });
+            const { frames } = await this.execDriver(tab.id, "type", { ...basePayload, ref: mapped.localRef, expectedDoc: mapped.docToken }, frameTargetOptions(mapped));
             domRes = frames[0]?.result || null;
           } else {
-            const hit = await this.findTargetFrame(tab.id, { ref: args.ref });
-            if (hit) {
-              const { frames } = await this.execDriver(tab.id, "type", { ...basePayload, ref: hit.localRef }, { frameIds: [hit.frameId] });
-              domRes = frames[0]?.result || null;
-            }
+            throw new Error("Stale ref. Take a new snapshot.");
           }
         } else if (args.selector) {
           const topRun = await this.execDriver(tab.id, "type", { ...basePayload, selector: args.selector }, { frameIds: [0] });
           domRes = topRun.frames[0]?.result || null;
-          if (!domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
+          if (!batch && !domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
             const hit = await this.findTargetFrame(tab.id, { selector: args.selector });
             if (hit && hit.frameId !== 0) {
               const subRun = await this.execDriver(tab.id, "type", { ...basePayload, selector: args.selector }, { frameIds: [hit.frameId] });
@@ -1751,7 +1736,7 @@ export class BrowserController {
         } else {
           const topRun = await this.execDriver(tab.id, "type", basePayload, { frameIds: [0] });
           domRes = topRun.frames[0]?.result || null;
-          if (!domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
+          if (!batch && !domRes?.ok && !domRes?.found && !domRes?.needsCdp) {
             const hit = await this.findTargetFrame(tab.id, { focused: true });
             if (hit && hit.frameId !== 0) {
               const subRun = await this.execDriver(tab.id, "type", basePayload, { frameIds: [hit.frameId] });
@@ -1763,29 +1748,17 @@ export class BrowserController {
         if (domRes?.ok) {
           return { typed: true, tabId: tab.id, length: text.length };
         }
-        if (domRes?.secretProtected) {
-          throw new Error(domRes.error || "This input holds a securely filled value. Submit the form or navigate first.");
-        }
-        if (domRes?.reason === "file-input") {
-          throw new Error(domRes.error || "File inputs cannot be filled by typing; use browser_cdp with DOM.setFileInputFiles.");
-        }
-        if (domRes && !domRes.needsCdp) {
-          throw new Error(domRes.error || "Input element not found.");
-        }
-      } catch (err) {
-        if (err instanceof Error && /not found|disabled|file input|option not found|no focused|securely filled value/i.test(err.message)) {
-          throw err;
-        }
-        // Otherwise fall back to ephemeral CDP typing unless tab is secret-bearing.
-      }
+        return this.targetFailure(args, domRes);
+      } catch (err) { throw err; }
     }
-
+    if (batch || args.ref) throw new Error("DOM access required for this action.");
     await this.assertNotSecretBearing(tab);
     return await this.typeViaCdp(tab, args);
   }
 
-  async runSelect(tab, args) {
+  async runSelect(tab, args, batch = false) {
     const payload = {
+      expectedDoc: batch?.docToken,
       ...(args.value != null && { value: args.value }),
       ...(args.text != null && { text: args.text }),
       ...(args.label != null && { label: args.label }),
@@ -1796,19 +1769,15 @@ export class BrowserController {
     if (args.ref) {
       const mapped = this.tabRefs.get(tab.id)?.get(args.ref);
       if (mapped) {
-        const { frames } = await this.execDriver(tab.id, "select", { ...payload, ref: mapped.localRef }, { frameIds: [mapped.frameId] });
+        const { frames } = await this.execDriver(tab.id, "select", { ...payload, ref: mapped.localRef, expectedDoc: mapped.docToken }, frameTargetOptions(mapped));
         domRes = frames[0]?.result || null;
       } else {
-        const hit = await this.findTargetFrame(tab.id, { ref: args.ref });
-        if (hit) {
-          const { frames } = await this.execDriver(tab.id, "select", { ...payload, ref: hit.localRef }, { frameIds: [hit.frameId] });
-          domRes = frames[0]?.result || null;
-        }
+        throw new Error("Stale ref. Take a new snapshot.");
       }
     } else if (args.selector) {
       const topRun = await this.execDriver(tab.id, "select", { ...payload, selector: args.selector }, { frameIds: [0] });
       domRes = topRun.frames[0]?.result || null;
-      if (!domRes?.ok && !domRes?.found) {
+      if (!batch && !domRes?.ok && !domRes?.found) {
         const hit = await this.findTargetFrame(tab.id, { selector: args.selector });
         if (hit && hit.frameId !== 0) {
           const subRun = await this.execDriver(tab.id, "select", { ...payload, selector: args.selector }, { frameIds: [hit.frameId] });
@@ -1820,30 +1789,39 @@ export class BrowserController {
     }
 
     if (!domRes?.ok) {
-      throw new Error(domRes?.error || "Select element not found.");
+      return this.targetFailure(args, domRes);
     }
     return { selected: true, tabId: tab.id, value: domRes.value, text: domRes.text };
   }
 
-  async runPress(tab, args) {
+  targetFailure(args, result) {
+    if (result?.stale || args.ref && !result?.found) throw new Error("Stale ref. Take a new snapshot.");
+    if (result?.retry || result?.found === false && !result.needsCdp && (args.selector || args.text)) {
+      return { retry: true, error: result.error || "Target not found." };
+    }
+    throw new Error(result?.error || "Could not confirm this browser action.");
+  }
+
+  async runPress(tab, args, batch = false) {
     const spec = parseKeyCombo(args.key);
     if (this.hasScripting()) {
       try {
         const { frames } = await this.execDriver(
           tab.id,
           "press",
-          { ...spec, rawKey: String(args.key) },
+          { ...spec, rawKey: String(args.key), expectedDoc: batch?.docToken },
           { frameIds: [0] },
         );
         const domRes = frames[0]?.result;
         if (domRes?.ok) {
           return { pressed: String(args.key), tabId: tab.id };
         }
-      } catch {
-        // Fall through to ephemeral CDP Input.dispatchKeyEvent fallback.
+        if (!domRes?.needsCdp || batch) throw new Error(domRes?.error || "Could not confirm key press.");
+      } catch (err) {
+        throw err;
       }
     }
-
+    await this.assertNotSecretBearing(tab);
     await this.withDebugger(
       tab.id,
       async (send) => {
