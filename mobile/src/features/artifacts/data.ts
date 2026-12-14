@@ -7,12 +7,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { mediaModule } from "@/device/native";
 import { detectPaths, type PathSpan } from "@/features/chat/paths";
+import { fileIntent } from "@/features/market/recipeIntent";
 import { fromUtf8, unb64u } from "@/link/crypto";
 import type { Artifact, ArtifactPage } from "@/link/types";
 import { cleanFileName } from "@/state/fileText";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { api } from "@/state/link";
-import { onComputerChange, useApp } from "@/state/store";
+import { onComputerChange, showToast, useApp } from "@/state/store";
 import type { PathLinks } from "@/ui";
 import { FolderCache } from "../files/folderCache";
 import { readWholePage } from "../../../../desktop/src/shared/htmlFile";
@@ -55,6 +56,16 @@ export function openArtifact(artifact: Artifact) {
   remember(artifact);
   if (artifact.kind === "folder") router.push(folderHref(artifact));
   else router.push(("/artifacts/view?id=" + encodeURIComponent(artifact.id)) as unknown as Href);
+}
+
+export async function reviewRecipeAttachment(artifact: Artifact) {
+  try {
+    const { text, cut } = await readText(artifact.id);
+    if (cut) throw new Error("This recipe is too large.");
+    router.push(fileIntent(artifact.name, text));
+  } catch (error) {
+    showToast(errorText(error, "Couldn't open this recipe."), "error");
+  }
 }
 
 /** The list of a bot's artifacts (a folder's, when `folder` is set). */

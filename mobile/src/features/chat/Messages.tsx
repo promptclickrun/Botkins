@@ -24,7 +24,8 @@ import { MessageTimestamp } from "./MessageDates";
 import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { useFeedLook, useFeedWidth } from "./feedLook";
 import { SwipeTarget, TwiceTarget } from "./FeedTouch";
-import { ArtifactChips, InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
+import { ArtifactChips, Attachment, InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
+import { isRecipeFile } from "@/features/market/recipeIntent";
 import { openArtifact, saveToPhotos, useMessageAttachments, useMessageLinks } from "@/features/artifacts/data";
 import { groupGalleryParts, isVisualMedia, type MessagePart, visualMediaFromParts } from "@/features/artifacts/logic";
 import { workWidth } from "./bits";
@@ -469,6 +470,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
         <View style={{ alignItems: end, gap: 4 }}>
           {otherAttachments.map((file) => {
             const artifact = resolvedAttachments[file.path];
+            if (artifact && isRecipeFile(artifact.name)) return <Attachment key={file.path} artifact={artifact} />;
             const chip = (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", minHeight: 32, paddingVertical: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
                 <FileText size={14} color={colors.muted} strokeWidth={2.2} />

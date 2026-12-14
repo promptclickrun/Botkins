@@ -5,11 +5,12 @@ import { CircleAlert, File, FileCode, FileText, Film, Folder, Image as ImageIcon
 import { useCallback, useRef, useState } from "react";
 import { FlatList, type NativeScrollEvent, type NativeSyntheticEvent, View } from "react-native";
 import type { Artifact } from "@/link/types";
+import { isRecipeFile } from "@/features/market/recipeIntent";
 import { shareLocalFile } from "@/state/files";
-import { useCapability } from "@/state/hooks";
-import { Group, IconTile, Label, radius, Row, space, T, Tap, useTheme } from "@/ui";
+import { useCapability, useMember } from "@/state/hooks";
+import { Button, Group, IconTile, Label, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { stopActiveMobileMedia } from "./activeMedia";
-import { download, openArtifact, openArtifactList, openMediaGallery, stopDownload, useArtifactList, useDownloads, useInlinePicture, useThumbnail } from "./data";
+import { download, openArtifact, openArtifactList, openMediaGallery, reviewRecipeAttachment, stopDownload, useArtifactList, useDownloads, useInlinePicture, useThumbnail } from "./data";
 import { clampVideoRatio, isVisualMedia, type PreviewKind, previewKind, rowLine, sizeWords } from "./logic";
 import { NativeVideo } from "./NativeVideo";
 
@@ -602,10 +603,24 @@ export function InlineMedia({
   );
 }
 
-function Attachment({ artifact }: { artifact: Artifact }) {
+function ReviewAttachment({ artifact }: { artifact: Artifact }) {
+  const member = useMember();
+  const [busy, setBusy] = useState(false);
+  async function open() {
+    setBusy(true);
+    try {
+      await reviewRecipeAttachment(artifact);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return member ? null : <Button variant="secondary" title={busy ? "Reading recipe…" : "Review recipe"} disabled={busy} onPress={open} />;
+}
+
+export function Attachment({ artifact }: { artifact: Artifact }) {
   const { colors } = useTheme();
   const Icon = KIND_ICON[previewKind(artifact)];
-  return (
+  const chip = (
     <Tap
       onPress={() => openArtifact(artifact)}
       feel="select"
@@ -620,6 +635,9 @@ function Attachment({ artifact }: { artifact: Artifact }) {
       </T>
     </Tap>
   );
+  return isRecipeFile(artifact.name) ? (
+    <View style={{ maxWidth: "100%", gap: space.sm }}>{chip}<ReviewAttachment artifact={artifact} /></View>
+  ) : chip;
 }
 
 /** The bot page's section: the newest three, and the way to all of them. One list call, read again when the index changes. */
