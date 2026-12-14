@@ -82,7 +82,7 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
   }));
   const header: SheetHeader = content => (
     <GestureDetector gesture={pan}>
-      <View collapsable={false} style={{ paddingHorizontal: space.sm, paddingBottom: space.xs }}>
+      <View collapsable={false} style={{ paddingLeft: insets.left + space.sm, paddingRight: insets.right + space.sm, paddingBottom: space.xs }}>
         <Glass style={{ flexDirection: "row", alignItems: "center", minHeight: 50, borderRadius: radius.pill, paddingHorizontal: space.xs }}>
           <IconButton label="Close chat" icon={X} size={44} onPress={close} />
           {content ?? <View style={{ flex: 1 }} />}
