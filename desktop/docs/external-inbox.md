@@ -2,6 +2,40 @@
 
 Transport adapters use the [host service](../desktop/external-inbox/service.mjs) through `workspace.inbox`. The [store](../desktop/external-inbox/store.mjs) and its [TypeScript contract](../desktop/external-inbox/store.d.mts) define the underlying protocol. Adapters must not construct a store or pass a caller context themselves.
 
+## Connect a remote client
+
+1. Set `BOTKINS_EXTERNAL_PORT` to an unused port such as `8791` in the desktop or terminal host environment and restart the host. The separate listener binds to `127.0.0.1` only. It stays off when unset or in trial mode. A startup error appears as `External Inbox unavailable` in the host log.
+2. For another machine, point a trusted HTTPS reverse proxy or tunnel at `http://127.0.0.1:8791`. Use a dedicated hostname. Forward the authorization and MCP headers, allow 36 MiB request bodies for uploads and disable request body and credential logging. Never forward the owner socket or phone Link port. This listener accepts server clients only and refuses requests with an `Origin` header.
+3. Fetch `GET /.well-known/botkins-external` on that hostname. Version 1 returns same-host paths `enroll`, `inbox` and `mcp`. Confirm the hostname with the owner before sending credentials.
+4. The owner chooses the grants and creates a single-use invitation through the local [principal service](../desktop/external-agents/PRINCIPALS.md#invitations-and-enrollment). Host integrations call `workspace.inbox.principals.createInvitation({ overrides }, ownerActor())` locally. The remote API cannot create invitations or edit grants. An invitation with default grants exposes no bots. Give the code privately to the intended agent.
+5. With the agent operator's consent, POST JSON `{ "code": "<invitation>", "profile": { "name": "Gus" } }` to `/v1/enroll`. Store the returned `token` securely. Use `Authorization: Bearer <token>` on every subsequent request. Keep the token out of URLs, logs and tool arguments. If the enrollment response was lost, ask the owner to revoke the unused identity and issue a new invitation.
+
+### Streamable HTTP MCP
+
+Configure a client that supports custom authorization headers with `https://<hostname>/mcp`. The stateless endpoint uses JSON responses to POST, with no persistent session or SSE channel. `GET /mcp` returns 405. Initialize again after disconnect and resume from the last processed Inbox cursor. `tools/list` gives the input schemas. Tool results are JSON in the first text content block.
+
+Call `inbox_bots` with `{}` for visible bot IDs and names. Use `inbox_read`, `inbox_available`, `inbox_get`, `inbox_upload` and `inbox_attachment` as described below. Each [command](#commands-and-receipts) has a tool named `inbox_<type>`. Include `botId` and omit `type`. For example, `inbox_request` takes `{ "botId": "pip", "version": 1, "idempotencyKey": "<unique-key>", "text": "@Pip check this" }`. Replace the example ID and mention with the discovered bot. The reply arrives in the event stream, not in the receipt.
+
+### JSON clients
+
+POST `application/json` to `/v1/inbox/<operation>`. Use the same arguments as MCP except for `mutate`, which requires `type` as well.
+
+| Operation | Body | Result |
+| --- | --- | --- |
+| `bots` | `{}` | `{ bots: [{ id, name }] }` |
+| `read` | `botId`, optional `cursor`, `limit`, `threadId` | Event page |
+| `available` | `botId`, optional `limit` | `{ requests: [...] }` |
+| `get` | `botId`, `requestId` | Request status |
+| `mutate` | `botId` and the command fields at the top level | Receipt |
+| `upload` | `botId`, padded `base64` | `{ sizeBytes, sha256 }` |
+| `attachment` | `botId`, `eventId`, `attachmentId` | `{ name, mediaType, base64 }` |
+
+An operation error returns `{ error: { code, retryable } }` with an HTTP error status or MCP `isError: true`. On `UNAVAILABLE` or a lost response, back off and retry the identical Inbox command with its original key. For `CLAIMED`, wait for lease expiry and check availability again. A `STALE_LEASE` needs a fresh claim. See [cursor recovery](#replay-and-recovery) for `CURSOR_EXPIRED`. HTTP 401 means the credential is absent or no longer valid. For 403, check the invitation, request origin and current grants. Hidden items and missing items both return `NOT_FOUND`.
+
+### Register another adapter
+
+`listenExternal(workspace, port, install)` calls `install(register)` once. Register exact routes with `register(method, path, handler)` and optionally return public discovery metadata under `extensions`. Every registered handler receives `{ api, body, request, response, signal }` after bearer authentication. Return a JSON value or write the response directly. `signal` aborts on listener shutdown. Use `api.bots()`, `api.authorize(action, context)` and the external service methods below without the caller argument. `api.subscribe(botId, wake)` returns an unsubscribe function. Release it on disconnect and shutdown. A wake carries no content. Read again under the current grants, including after reconnect. Only installed routes are available.
+
 ## Host service
 
 Authenticate with `workspace.inbox.principals.externalApi()` and pass the returned caller object to `workspace.inbox.service.external`. Use the same Workspace for both. The external methods are `mutate(caller, botId, command)`, `read(caller, botId, options)`, `available(caller, botId, options)`, `get(caller, botId, requestId)`, `upload(caller, botId, bytes)` and `attachment(caller, botId, eventId, attachmentId)`. Never send the `host` interface to a client. Its `subscribe(listener)` reports committed event IDs to host adapters. Use an authorized read to get the content, including after reconnect.
