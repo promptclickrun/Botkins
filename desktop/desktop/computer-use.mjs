@@ -244,6 +244,9 @@ function parseTreeMarkdown(markdown, snapshotId) {
       role = rest;
     }
 
+    // Quoted field contents are data, never state flags.
+    const quoted = /\bvalue\s*=\s*("(?:[^"\\]|\\.)*")/.exec(attrs);
+    attrs = attrs.replace(/"(?:[^"\\]|\\.)*"/g, "");
     const focused =
       Boolean(attrs) &&
       !/\b(?:focused|is_focused|has_keyboard_focus)\s*=\s*false\b|\bnot_focused\b/i.test(attrs) &&
@@ -254,7 +257,6 @@ function parseTreeMarkdown(markdown, snapshotId) {
       const match = new RegExp(`\\b${name}\\s*=\\s*(true|false)\\b`, "i").exec(attrs);
       return match ? match[1].toLowerCase() === "true" : undefined;
     };
-    const quoted = /\bvalue\s*=\s*("(?:[^"\\]|\\.)*")/.exec(attrs);
     let value;
     if (!secure && quoted) { try { value = JSON.parse(quoted[1]); } catch {} }
 
@@ -791,12 +793,12 @@ function buildDriverActArgs(args, { effectiveToken, wid }) {
 }
 
 export class ComputerUse {
-  #tokens = new Map(); // `${pid}:${token}` -> { secure, role, title, index, snapshotId, uiTreeRevision, app, windowTitle, windowId, at }
   #observed = new Map(); // public observations only, never overwritten by internal validation
   #focusedSecure = new Map(); // `${pid}:${windowId ?? ""}` -> { pid, windowId, token, app, windowTitle, at }
   #generation = new AbortController();
   #pending = new Set();
   #draining = null;
+  #pauseVersion = 0;
 
   constructor(
     ws,
@@ -837,24 +839,38 @@ export class ComputerUse {
   // Takeover closes the gate synchronously. A resumed session cannot revive an old
   // approval, in-flight validation, queued action, or vault fallback.
   pauseAndDrain() {
+    this.#pauseVersion++;
     if (this.#draining) return this.#draining;
     this.#generation.abort(new Error("Computer use paused for takeover."));
     this.ws.nodeHost?.cancelComputerJobs?.();
     this.client.stop?.();
     this.#observed.clear();
-    this.#tokens.clear();
     this.#draining = Promise.allSettled([...this.#pending, this.client.drain?.()]);
     return this.#draining;
   }
 
   async resume() {
+    const version = this.#pauseVersion;
     const generation = this.#generation;
     if (!generation.signal.aborted) return;
     await this.#draining;
-    if (generation === this.#generation) {
+    if (generation === this.#generation && version === this.#pauseVersion) {
       this.#generation = new AbortController();
       this.#draining = null;
     }
+  }
+
+  // Source-side node operations share the takeover gate even if this machine
+  // doesn't have its own native driver enabled.
+  async withControl(signal, work) {
+    const combined = this.#signal(signal);
+    const pending = Promise.resolve().then(() => {
+      combined.throwIfAborted();
+      return work(combined);
+    });
+    this.#pending.add(pending);
+    try { return await pending; }
+    finally { this.#pending.delete(pending); }
   }
 
   #signal(signal) {
@@ -928,27 +944,14 @@ export class ComputerUse {
     const snapshotId = typeof data?.snapshot_id === "string" && data.snapshot_id.trim() ? data.snapshot_id.trim() : undefined;
     const uiTreeRevision = Number.isInteger(data?.ui_tree_revision) ? data.ui_tree_revision : undefined;
     const nodes = collectNodes(data);
-    const now = Date.now();
     let sawSecureFocus = false;
     let sawNonSecureFocus = false;
     for (const node of nodes) {
       const key = `${pid}:${node.token}`;
-      this.#tokens.delete(key);
-      this.#tokens.set(key, {
-        secure: node.secure,
-        role: node.role,
-        title: node.secure ? undefined : node.title,
-        index: node.index,
-        snapshotId,
-        uiTreeRevision,
-        app,
-        windowTitle,
-        windowId: resolvedWindowId,
-        at: now,
-      });
       if (publicRead) {
         this.#observed.delete(key);
-        this.#observed.set(key, this.#tokens.get(key));
+        this.#observed.set(key, { secure: node.secure, role: node.role, title: node.secure ? undefined : node.title,
+          app, windowTitle, windowId: resolvedWindowId });
         if (this.#observed.size > MAX_TRACKED_TOKENS) this.#observed.delete(this.#observed.keys().next().value);
       }
       if (node.focused) {
@@ -958,9 +961,6 @@ export class ComputerUse {
         } else {
           sawNonSecureFocus = true;
         }
-      }
-      if (this.#tokens.size > MAX_TRACKED_TOKENS) {
-        this.#tokens.delete(this.#tokens.keys().next().value);
       }
     }
     // Never clear focused-secure on a filtered observe, nor when no non-secure node is positively focused.
@@ -1112,12 +1112,14 @@ export class ComputerUse {
     if (step && !observed) throw new Error("Observe the window first. A sequence needs observed accessibility tokens.");
     const fresh = await this.verifyWritableTarget(validated, { signal });
     signal.throwIfAborted();
+    if (step && observed.windowTitle !== fresh.windowTitle) throw new Error("The observed window changed. Observe again.");
     if (step && fresh.target.secure) throw new Error("Use native_fill for secure/password fields, outside a sequence.");
     validated.window_id = fresh.windowId;
     validated[binding] = {
       app: fresh.app, windowTitle: fresh.windowTitle, step, generation: this.#generation.signal,
       focused: validated.element_token ? undefined : fresh.resolvedToken,
-      meta: fresh.target && this.#tokens.get(`${validated.pid}:${fresh.resolvedToken}`),
+      meta: fresh.target && { app: fresh.app, windowId: fresh.windowId, role: fresh.target.role,
+        secure: fresh.target.secure, title: fresh.target.secure ? undefined : fresh.target.title },
     };
     return validated;
   }
@@ -1176,7 +1178,21 @@ export class ComputerUse {
 
   async desktop(args = {}, { botId, botName, signal } = {}) {
     const includeScreenshot = args?.include_screenshot === true;
-    const { data, image } = await this.#call("get_desktop_state", {}, { signal });
+    // get_desktop_state always captures pixels. Without an explicit screenshot
+    // or live viewer, build the overview from metadata instead.
+    let data, image;
+    if (includeScreenshot || this.#viewing()) {
+      ({ data, image } = await this.#call("get_desktop_state", {}, { signal }));
+    } else {
+      const { apps } = await this.apps({ limit: 500 }, { signal });
+      const windows = apps.flatMap(app => Array.isArray(app.windows) ? app.windows
+        .filter(w => w && w.visible !== false)
+        .map(w => ({ pid: app.pid, app: app.name, window_id: w.window_id ?? w.id, title: w.title })) : []);
+      let displays = [];
+      try { displays = await this.screenAdapter()?.displays?.() ?? []; } catch { /* Optional metadata. */ }
+      signal?.throwIfAborted();
+      data = { windows, displays };
+    }
     this.#emitActivity(
       {
         botId,
@@ -1252,6 +1268,9 @@ export class ComputerUse {
       let after;
       try { after = await this.#inspectWindowNoScreenshot(args.pid, args.window_id, { signal }); }
       catch { signal.throwIfAborted(); return { ...failed, reason: "window_unavailable" }; }
+      checkActive?.();
+      if (after.app !== verified.app || after.windowTitle !== verified.windowTitle)
+        return { ...failed, reason: "window_changed" };
       const current = this.#resolveFreshNode(args.pid, effectiveToken, after, approved.meta);
       return verifyOutcome(args, verified, after, verified.target, current);
     }
@@ -1404,7 +1423,7 @@ export class ComputerUse {
       }, TURN_WATCH_MS);
       watch.unref?.();
       try {
-        return await fn(this.#signal(gone.signal));
+        return await this.withControl(gone.signal, fn);
       } finally {
         clearInterval(watch);
         task?.signal?.removeEventListener?.("abort", onTaskAbort);
@@ -1527,7 +1546,7 @@ export class ComputerUse {
       defineTool("computer_desktop", {
         family: "computerUse",
         description:
-          "Read the current desktop overview (visible windows, active app, displays) via get_desktop_state. Read-only. Omits screenshot pixels by default to save context; set include_screenshot: true only when you need a full desktop image.",
+          "Read visible windows and available display metadata. Set include_screenshot: true only when you need a full desktop image via get_desktop_state.",
         parameters: {
           type: "object",
           additionalProperties: false,
@@ -1662,7 +1681,6 @@ export class ComputerUse {
     this.#generation.abort();
     this.client.close();
     this.#observed.clear();
-    this.#tokens.clear();
     this.#focusedSecure.clear();
   }
 }

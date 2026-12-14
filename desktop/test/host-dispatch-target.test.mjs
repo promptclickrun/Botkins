@@ -21,6 +21,23 @@ const settle = async (call, body) => {
   assert.fail("No dispatch result");
 };
 
+test("status wakes on approval, requires fresh source contact, then wakes on completion or cancellation", async t => {
+  const { ws, call, log } = setup(t);
+  const body = payload();
+  await call("submit", body);
+  const status = () => call("status", { id: body.id, waitMs: 2500 });
+  const waiting = status();
+  ws.interactions.respond(ws.interactions.snapshot()[0].id, { action: "approve" });
+  assert.deepEqual(await waiting, { status: "pending" });
+  assert.equal(log.sent.length, 0);
+  assert.deepEqual(await status(), { status: "answered", reply: "answer" });
+  const next = payload();
+  await call("submit", next);
+  const cancelled = call("status", { id: next.id, waitMs: 2500 });
+  await call("cancel", next);
+  assert.deepEqual(await cancelled, { status: "cancelled" });
+});
+
 test("a verified peer can replay an owner decision but cannot change the message or receive a second delivery", async t => {
   const { ws, call, log, dir } = setup(t);
   const body = payload();

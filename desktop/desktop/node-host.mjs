@@ -3,6 +3,7 @@
 // Policy and grants live strictly on this node, keyed by (source host, source bot, operation, resource),
 // and are separate from cross-host conversation grants.
 import { createHash, randomUUID } from "node:crypto";
+import { waitForJobChange } from "./dispatch-wait.mjs";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -230,21 +231,6 @@ export function listProjectFiles(rootDir, relPath = "", { maxEntries = MAX_LISTI
     truncated,
     totalEntries: visibleTotal,
   };
-}
-
-// A bounded wait uses the same authenticated job.status path as polling. No
-// event payload leaves the node until the ordinary response checks.
-function waitForJobChange(task, waitMs) {
-  if (task.wake || !Number.isInteger(waitMs) || waitMs < 1) return;
-  return new Promise(resolve => {
-    const finish = () => {
-      clearTimeout(timer);
-      delete task.wake;
-      resolve();
-    };
-    const timer = setTimeout(finish, Math.min(waitMs, 2500));
-    task.wake = finish;
-  });
 }
 
 function jobResult(row) {
@@ -1479,8 +1465,9 @@ export class NodeHost {
       void this.process(row, task, peer).catch((error) => console.error("Could not finish node job:", error.message));
     }
     const waiting = this.live.get(row);
-    if (operation === "job.status" && waiting && active(row) && !row.ask && !row.output && payload.waitMs)
+    if (operation === "job.status" && waiting && active(row) && !row.ask && waiting.sentOutput === row.output && payload.waitMs)
       await waitForJobChange(waiting, payload.waitMs);
+    if (waiting) waiting.sentOutput = row.output;
     return jobResult(row);
   }
 

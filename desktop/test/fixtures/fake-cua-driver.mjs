@@ -374,7 +374,7 @@ function handleToolCall(name, args = {}) {
         : `  - [57] password text "Password"${focusedToken === `${snapshotId}:57` ? " (focused)" : ""}`;
       const treeLines = [
         `- [1] frame "LinkedIn Login - Chromium"`,
-        `  - [54] entry "Email or phone"${focusedToken === `${snapshotId}:54` ? " (focused)" : ""}`,
+        `  - [54] entry "Email or phone" (value=${JSON.stringify(searchValues.get(pid) ?? "")}${focusedToken?.endsWith(":54") ? ", focused" : ""})`,
         pwLine,
         `  - [60] push button "Sign in"${focusedToken === `${snapshotId}:60` ? " (focused)" : ""}`,
       ];
@@ -458,8 +458,6 @@ function handleToolCall(name, args = {}) {
   }
 
   const deliveryMode = args.delivery_mode || "background";
-  if (args.element_token === "tok-search" && name === "set_value") searchValues.set(args.pid, args.value);
-  if (args.element_token === "tok-search" && name === "type_text") searchValues.set(args.pid, (searchValues.get(args.pid) ?? "") + args.text);
   if (name === "set_value" && process.env.FAKE_CUA_REJECT_BG_SET_VALUE === "1" && deliveryMode === "background") {
     return {
       isError: true,
@@ -471,6 +469,10 @@ function handleToolCall(name, args = {}) {
       isError: true,
       content: [{ type: "text", text: `foreground set_value failed while writing "${args.value}"` }],
     };
+  }
+  if (args.element_token === "tok-search" || args.element_token?.endsWith(":54")) {
+    if (name === "set_value") searchValues.set(args.pid, args.value);
+    if (name === "type_text") searchValues.set(args.pid, (searchValues.get(args.pid) ?? "") + args.text);
   }
   const payload = {
     ok: true,

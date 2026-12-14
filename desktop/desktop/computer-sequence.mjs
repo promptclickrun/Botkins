@@ -118,7 +118,12 @@ export function verifyOutcome(step, before, after, target, current) {
             value.length === target.value.length + step.text.length) {
           let i = 0;
           while (i < target.value.length && target.value[i] === value[i]) i++;
-          verified = value === target.value.slice(0, i) + step.text + target.value.slice(i);
+          // A repeated prefix can put the first mismatch past the insertion.
+          // Require the unchanged suffix and exact inserted text at one caret.
+          let end = target.value.length;
+          while (end > 0 && target.value[end - 1] === value[end - 1 + step.text.length]) end--;
+          const at = value.indexOf(step.text, end);
+          verified = at >= 0 && at <= i;
         }
         break;
       }

@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { globalAccess } from "./access.mjs";
 import { isGroup } from "./groups.mjs";
 import { turnLive } from "./child-work.mjs";
+import { STATUS_WAIT_MS } from "./dispatch-wait.mjs";
 
 export function remoteTeamworkAllowed(ws, bot, chat, run, task) {
   if (!ws.teamworkPeers?.available()) return false;
@@ -187,15 +188,18 @@ export class OutgoingDispatches {
 }
 
 export async function remoteReply(ws, bot, chat, run, task, entry, message, pin) {
+  requireRemoteTurn(ws, bot, chat, run, task);
   const { hostId } = entry.remote;
   const peers = ws.teamworkPeers;
   const submit = { id: entry.id, sourceBotId: bot.id, sourceBotName: bot.name, targetBotId: entry.botId, message, createdAt: entry.started };
-  const receipt = { id: entry.id };
+  const receipt = { id: entry.id, waitMs: STATUS_WAIT_MS };
   const controller = new AbortController();
   const outgoing = ws.teamwork.outgoing;
   outgoing.start(entry, pin);
   const helper = { abort: async () => { controller.abort(); await outgoing.cancel(entry.id); } };
   (task.helpers ??= new Set()).add(helper);
+  const onAbort = () => { void helper.abort(); };
+  task.signal?.addEventListener("abort", onAbort, { once: true });
   let operation = "submit";
   let finished = false;
   let delay = 0;
@@ -203,10 +207,13 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
     while (true) {
       requireRemoteTurn(ws, bot, chat, run, task);
       if (delay) await wait(delay, undefined, { signal: controller.signal });
+      controller.signal.throwIfAborted();
       requireRemoteTurn(ws, bot, chat, run, task);
       let result;
+      const started = performance.now();
       try {
         result = await peers.call(hostId, operation, operation === "submit" ? submit : receipt, pin);
+        controller.signal.throwIfAborted();
       } catch (error) {
         if (error.code !== "TEAMWORK_OFFLINE") throw error;
         // The remote may already have accepted a submit whose reply was lost.
@@ -220,8 +227,8 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
           entry.status = status;
           ws.notify();
         }
+        delay = operation === "submit" ? 0 : Math.max(0, 500 - (performance.now() - started));
         operation = "status";
-        delay = 3000;
         continue;
       }
       if (result?.status === "answered" && typeof result.reply === "string" && result.reply.trim()) {
@@ -237,6 +244,7 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
       throw new Error("The other computer returned an invalid Teamwork response.");
     }
   } finally {
+    task.signal?.removeEventListener("abort", onAbort);
     task.helpers.delete(helper);
     if (finished) outgoing.finish(entry.id);
     else await outgoing.cancel(entry.id);
@@ -247,7 +255,8 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
  * Runs a bounded operation on another same-owner node host.
  * Retries reuse the same request ID so a reconnect never executes the job twice.
  */
-export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, { pollMs = 1000 } = {}) {
+export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, { pollMs = 1000, signal = task.signal } = {}) {
+  signal?.throwIfAborted();
   requireRemoteTurn(ws, bot, chat, run, task);
   const { hostId } = entry.remote;
   const peers = ws.teamworkPeers;
@@ -307,7 +316,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
         targetHostName: view.targetHostName || entry.remote.hostName,
         operation: view.operation,
         resourceName: view.resourceName,
-      })
+      }, undefined, { signal })
       .then(({ action }) => {
         if (asked === askId) {
           answer = { askId, action };
@@ -321,7 +330,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
   const helper = { abort: async () => { controller.abort(); await outgoing.cancel(entry.id); } };
   (task.helpers ??= new Set()).add(helper);
   const onAbort = () => { void helper.abort(); };
-  task.signal?.addEventListener("abort", onAbort, { once: true });
+  signal?.addEventListener("abort", onAbort, { once: true });
   let operation = "job.submit";
   let finished = false;
   let delay = 0;
@@ -345,8 +354,9 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
         operation = "job.answer";
       }
       let result;
+      const started = performance.now();
       try {
-        const body = operation === "job.submit" ? submit : operation === "job.answer" ? { ...receipt, askId: answer.askId, action: answer.action } : { ...receipt, waitMs: 2500 };
+        const body = operation === "job.submit" ? submit : operation === "job.answer" ? { ...receipt, askId: answer.askId, action: answer.action } : { ...receipt, waitMs: STATUS_WAIT_MS };
         result = await peers.call(hostId, operation, body, pin);
         controller.signal.throwIfAborted();
         if (operation === "job.answer") answer = null;
@@ -370,7 +380,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
         // Subscribe immediately after submit/answer. Old peers ignore waitMs;
         // keep the previous poll cadence for repeated nonterminal responses.
         const fallback = result.status === "working" ? Math.min(pollMs, 500) : pollMs;
-        delay = answer ? 0 : result.ask || operation === "job.status" ? fallback : 0;
+        delay = answer ? 0 : result.ask || operation === "job.status" ? Math.max(0, fallback - (performance.now() - started)) : 0;
         operation = "job.status";
         continue;
       }
@@ -387,7 +397,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
       throw new Error("The node host returned an invalid response.");
     }
   } finally {
-    task.signal?.removeEventListener("abort", onAbort);
+    signal?.removeEventListener("abort", onAbort);
     task.helpers.delete(helper);
     if (asked) {
       const last = asked;

@@ -37,7 +37,7 @@ test("a model discovers a remote bot and sends only its composed message, even w
       return { status: "pending" };
     }
     assert.equal(op, "status");
-    assert.deepEqual(data, { id: requests[0].id });
+    assert.deepEqual(data, { id: requests[0].id, waitMs: 2500 });
     return { status: "answered", reply: "52" };
   });
   ws.agents.setBotFlags("scout", { hidden: true });
