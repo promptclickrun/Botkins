@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
+import { setDataAtPointer } from "../desktop/link/a2ui.mjs";
 
 globalThis.window ??= { botkins: {} };
 
@@ -574,6 +575,56 @@ test("Desktop spaces.css defines .panel-highlighted and a2uiSurface.css elevates
   assert.match(a2uiCss, /\.a2ui-checkbox-mark\s*\{/);
   const spacesCss = readFileSync(new URL("../src/spaces.css", import.meta.url), "utf8");
   assert.match(spacesCss, /\.today-panel\.panel-highlighted\s*\{[^}]*box-shadow:[^;]*var\(--accent\)/s);
+});
+
+test("one-tap decisions restore the recorded outcome without offering the other answer", () => {
+  const surface = {
+    surfaceId: "decisions", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {},
+    components: [
+      { id: "root", component: "Column", children: ["row", "approval"] },
+      { id: "row", component: "ActionRow", title: "Reminder", status: "pending", actions: [
+        { id: "later", label: "Later", nextStatus: "dismissed", action: { event: { name: "snooze" } } },
+      ] },
+      { id: "approval", component: "ApprovalCard", title: "Book?", approveAction: { event: { name: "book" } }, rejectAction: { event: { name: "cancel" } } },
+    ],
+    acted: { "decisions:row:later:snooze:0": { route: "bot" }, "decisions:approval:reject:cancel:0": { route: "bot" } },
+  };
+  for (const rich of [true, false]) {
+    const html = renderToStaticMarkup(React.createElement(A2uiSurface, { surface, chatId: "chat", rich }));
+    assert.match(html, /dismissed/i);
+    assert.match(html, /rejected/i);
+    assert.doesNotMatch(html, /<button/);
+  }
+});
+
+test("a saved option and its Send receipt stay scoped to the answered list item", async () => {
+  const surface = {
+    surfaceId: "survey", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: { rows: [{}, {}] },
+    components: [
+      { id: "root", component: "List", children: { path: "/rows", componentId: "row" } },
+      { id: "row", component: "Column", children: ["choice", "send"] },
+      { id: "choice", component: "OptionList", options: [{ id: "a", title: "Alpha" }] },
+      { id: "send", component: "Button", labelTemplate: "Send", action: { event: { name: "answer" } } },
+    ],
+  };
+  const open = () => {
+    interactiveMod.__resetHooks();
+    interactiveMod.__beginRender();
+    const tree = interactiveMod.A2uiSurface({ chatId: "chat", rich: true, surface: structuredClone(surface),
+      onPatchData: async (_, { path, value }) => { surface.dataModel = setDataAtPointer(surface.dataModel, path, value); },
+    });
+    interactiveMod.__flushEffects();
+    return findElements(tree, el => el.type === "button");
+  };
+  open()[2].props.onClick();
+  await Promise.resolve();
+  surface.acted = { "survey:send:answer:1": { route: "bot" } };
+  const [first, firstSend, second, secondSend] = open();
+  assert.equal(first.props["aria-checked"], false);
+  assert.equal(second.props["aria-checked"], true);
+  assert.equal(firstSend.props.disabled, false);
+  assert.equal(secondSend.props.disabled, true);
+  assert.match(secondSend.props.className, /is-sent/);
 });
 
 test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zero-LLM CheckBox/ChoicePicker sync, and optimistic ApprovalCard", async () => {
@@ -1871,6 +1922,4 @@ test("Desktop A2uiSurface preview mode strictly blocks all host fallbacks while 
     else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
   }
 });
-
-
 

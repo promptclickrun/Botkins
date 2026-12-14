@@ -75,6 +75,8 @@ import {
 import {
   A2UI_BASIC_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_ID,
+  a2uiActionReceipt,
+  a2uiAnswerField,
   evaluateChecks,
   executeRendererFunctionCall,
   findNextPendingCardDeckIndex,
@@ -91,12 +93,14 @@ import {
   resolveActionConfirmConfig,
   stackA2uiTable,
   resolveActionEvent,
+  resolveDecisionStatus,
   resolveDynamicBoolean,
   resolveDynamicNumber,
   resolveDynamicString,
   resolveDynamicStringList,
   resolveDynamicValue,
   resolveNutritionFacts,
+  resolveQuestionCardState,
   setDataAtPointer,
   summarizeA2uiSurface,
 } from "../desktop/link/a2ui.mjs";
@@ -458,9 +462,6 @@ export default function A2uiSurface({
   const [stagedSheetValue, setStagedSheetValue] = useState<Record<string, string>>({});
   const [localDeckIndex, setLocalDeckIndex] = useState<Record<string, number>>({});
   const [localDeckStatus, setLocalDeckStatus] = useState<Record<string, string>>({});
-  const [localQuestionStep, setLocalQuestionStep] = useState<Record<string, number>>({});
-  const [localQuestionAnswers, setLocalQuestionAnswers] = useState<Record<string, A2uiQuestionAnswersMap>>({});
-  const [localQuestionStatus, setLocalQuestionStatus] = useState<Record<string, string>>({});
   const [localCollapsibleOpen, setLocalCollapsibleOpen] = useState<Record<string, boolean>>({});
   const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
@@ -539,9 +540,6 @@ export default function A2uiSurface({
       setStagedSheetValue({});
       setLocalDeckIndex({});
       setLocalDeckStatus({});
-      setLocalQuestionStep({});
-      setLocalQuestionAnswers({});
-      setLocalQuestionStatus({});
       setDeckReviewMode({});
       setChoiceFilter({});
       setLocalSelections({});
@@ -1493,7 +1491,7 @@ export default function A2uiSurface({
       case "ApprovalCard": {
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
-        const serverStatus = typeof comp.status === "string" ? comp.status : "pending";
+        const serverStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
         const optimisticApproval = optimisticApprovals[comp.id];
         const status = serverStatus === "pending" && optimisticApproval ? optimisticApproval.decision : serverStatus;
         const isOptimisticPending = serverStatus === "pending" && Boolean(optimisticApproval);
@@ -1725,8 +1723,8 @@ export default function A2uiSurface({
         const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
         const badgeTone = typeof comp.badgeTone === "string" ? comp.badgeTone : "neutral";
         const statusPointer = boundPathOf(comp.status, ctx.scopePath);
-        const boundStatus = comp.status !== undefined ? resolveDynamicString(comp.status, dataModel, ctx) : "pending";
-        const status = statusPointer ? (boundStatus || "pending") : (localRowStatus[compKey]?.status || boundStatus || "pending");
+        const savedStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
+        const status = statusPointer || savedStatus !== "pending" ? savedStatus : localRowStatus[compKey]?.status || savedStatus;
         const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
         const IconComp = lookupIcon(iconName);
         const rowActions = Array.isArray(comp.actions) ? comp.actions : [];
@@ -2529,14 +2527,12 @@ export default function A2uiSurface({
         );
       }
       case "CompareCards": {
-        const compKey = scopedId(comp.id, ctx.scopePath);
         const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
         const rawOptions = resolveDynamicValue(comp.options, dataModel, ctx);
         const options = Array.isArray(rawOptions) ? rawOptions.filter((o: any) => o && typeof o === "object") : [];
-        const selectedPointer = boundPathOf(comp.selected, ctx.scopePath);
+        const { path: selectedPointer, value } = a2uiAnswerField(comp, "selected", dataModel, ctx);
         const labelPointer = typeof comp.labelPath === "string" && comp.labelPath.startsWith("/") ? comp.labelPath : null;
-        const boundSelected = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
-        const selected = selectedPointer ? boundSelected : (localSelections[compKey] ?? boundSelected);
+        const selected = resolveDynamicString(value, dataModel, ctx);
         const colClass = options.length >= 3 ? "cols-3" : "cols-2";
         return (
           <div className="a2ui-compare-wrap" style={weightStyle} aria-label={a11yLabel || heading || "Compare options"}>
@@ -2563,11 +2559,9 @@ export default function A2uiSurface({
                     className={`a2ui-compare-card${isSelected ? " is-selected" : ""}`}
                     disabled={readOnly}
                     onClick={() => {
-                      const patches: Array<{ path: string; value: unknown }> = [];
-                      if (selectedPointer) patches.push({ path: selectedPointer, value: optVal });
-                      else setLocalSelections((prev) => ({ ...prev, [compKey]: optVal }));
+                      const patches = [{ path: selectedPointer, value: optVal }];
                       if (labelPointer) patches.push({ path: labelPointer, value: title });
-                      if (patches.length) persistPointerPatches(patches);
+                      void persistPointerPatches(patches);
                       const baseAction = comp.action as any;
                       if (baseAction && !isNoopA2uiAction(baseAction)) {
                         const act = baseAction?.event
@@ -2601,14 +2595,12 @@ export default function A2uiSurface({
         );
       }
       case "SlotGrid": {
-        const compKey = scopedId(comp.id, ctx.scopePath);
         const heading = comp.title !== undefined ? resolveDynamicString(comp.title, dataModel, ctx) : "";
         const rawDays = resolveDynamicValue(comp.days, dataModel, ctx);
         const days = Array.isArray(rawDays) ? rawDays.filter((d: any) => d && typeof d === "object") : [];
-        const selectedPointer = boundPathOf(comp.selected, ctx.scopePath);
+        const { path: selectedPointer, value } = a2uiAnswerField(comp, "selected", dataModel, ctx);
         const labelPointer = typeof comp.labelPath === "string" && comp.labelPath.startsWith("/") ? comp.labelPath : null;
-        const boundSelected = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
-        const selected = selectedPointer ? boundSelected : (localSelections[compKey] ?? boundSelected);
+        const selected = resolveDynamicString(value, dataModel, ctx);
         return (
           <div className="a2ui-slot-grid" style={weightStyle} aria-label={a11yLabel || heading || "Available time slots"}>
             {heading && <div className="a2ui-section-head"><span className="a2ui-section-title">{heading}</span></div>}
@@ -2635,11 +2627,9 @@ export default function A2uiSurface({
                             className={`a2ui-slot-chip${isSelected ? " is-selected" : ""}`}
                             disabled={isDisabled}
                             onClick={() => {
-                              const patches: Array<{ path: string; value: unknown }> = [];
-                              if (selectedPointer) patches.push({ path: selectedPointer, value: slotVal });
-                              else setLocalSelections((prev) => ({ ...prev, [compKey]: slotVal }));
+                              const patches = [{ path: selectedPointer, value: slotVal }];
                               if (labelPointer) patches.push({ path: labelPointer, value: `${dayLabel} ${slotLabel}`.trim() });
-                              if (patches.length) persistPointerPatches(patches);
+                              void persistPointerPatches(patches);
                               const baseAction = comp.action as any;
                               if (baseAction && !isNoopA2uiAction(baseAction)) {
                                 const act = baseAction?.event
@@ -3407,32 +3397,19 @@ export default function A2uiSurface({
               })
           : [];
 
-        const selectedPointer = boundPathOf(comp.selected, ctx.scopePath);
+        const { path: selectedPointer, value } = a2uiAnswerField(comp, "selected", dataModel, ctx);
         const labelPointer = typeof comp.labelPath === "string" && comp.labelPath.startsWith("/") ? comp.labelPath : null;
-        const boundSelected = comp.selected !== undefined ? resolveDynamicString(comp.selected, dataModel, ctx) : "";
-        const currentSelected = selectedPointer ? boundSelected : (localSelections[compKey] ?? boundSelected);
+        const currentSelected = resolveDynamicString(value, dataModel, ctx);
         const selectedOption =
           options.find((o) => currentSelected !== "" && (o.value === currentSelected || o.id === currentSelected)) ||
           null;
 
         const commitOption = async (opt: (typeof options)[number]): Promise<boolean> => {
           if (opt.disabled) return false;
-          const patches: Array<{ path: string; value: unknown }> = [];
-          if (selectedPointer) patches.push({ path: selectedPointer, value: opt.value });
-          else setLocalSelections((prev) => ({ ...prev, [compKey]: opt.value }));
+          const patches = [{ path: selectedPointer, value: opt.value }];
           if (labelPointer) patches.push({ path: labelPointer, value: opt.title });
-          let nextModel = dataModelRef.current;
-          for (const p of patches) {
-            try {
-              nextModel = setDataAtPointer(nextModel, p.path, p.value) as Record<string, unknown>;
-            } catch {
-              // ignore invalid pointer
-            }
-          }
-          if (patches.length) {
-            const patchOk = await persistPointerPatches(patches);
-            if (!patchOk) return false;
-          }
+          if (!await persistPointerPatches(patches)) return false;
+          const nextModel = dataModelRef.current;
           const baseAction = comp.action as any;
           if (baseAction && !isNoopA2uiAction(baseAction)) {
             const act = baseAction?.event
@@ -3613,7 +3590,7 @@ export default function A2uiSurface({
               selected: stagedOpt?.value ?? "",
               selectedLabel: stagedOpt?.title ?? "",
             };
-            if (selectedPointer) previewModel = setDataAtPointer(previewModel, selectedPointer, stagedOpt?.value ?? "");
+            previewModel = setDataAtPointer(previewModel, selectedPointer, stagedOpt?.value ?? "");
             if (labelPointer) previewModel = setDataAtPointer(previewModel, labelPointer, stagedOpt?.title ?? "");
             return interpolateA2uiTemplate(tpl, previewModel, ctx);
           }
@@ -3969,45 +3946,8 @@ export default function A2uiSurface({
         }
         if (questions.length === 0) return null;
 
-        const activeIndexPointer = boundPathOf(comp.activeIndex, ctx.scopePath);
-        const answersPointer =
-          typeof comp.answersPath === "string" && comp.answersPath.startsWith("/")
-            ? comp.answersPath
-            : boundPathOf(comp.answersPath, ctx.scopePath);
-        const statusPointer = boundPathOf(comp.status, ctx.scopePath);
-
-        const rawActiveIndex = activeIndexPointer
-          ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
-          : compKey in localQuestionStep
-            ? localQuestionStep[compKey]
-            : comp.activeIndex !== undefined
-              ? Math.trunc(resolveDynamicNumber(comp.activeIndex, dataModel, ctx))
-              : 0;
-        const activeIndex = Number.isFinite(rawActiveIndex)
-          ? Math.max(0, Math.min(questions.length - 1, rawActiveIndex))
-          : 0;
-
-        const rawAnswersObj = answersPointer
-          ? getDataAtPointer(dataModel, answersPointer, ctx.scopePath)
-          : localQuestionAnswers[compKey];
-        const answers: A2uiQuestionAnswersMap = {};
-        if (rawAnswersObj && typeof rawAnswersObj === "object" && !Array.isArray(rawAnswersObj)) {
-          for (const [k, v] of Object.entries(rawAnswersObj as Record<string, unknown>)) {
-            if (!v || typeof v !== "object" || Array.isArray(v)) continue;
-            const rec = v as Record<string, unknown>;
-            const entry: { optionId?: string; customText?: string } = {};
-            if (typeof rec.optionId === "string" && rec.optionId.trim()) entry.optionId = rec.optionId.trim();
-            if (typeof rec.customText === "string" && rec.customText.length > 0) entry.customText = rec.customText;
-            if (entry.optionId || entry.customText !== undefined) answers[k] = entry;
-          }
-        }
-
-        const resolvedStatus =
-          compKey in localQuestionStatus
-            ? localQuestionStatus[compKey]
-            : comp.status !== undefined
-              ? resolveDynamicString(comp.status, dataModel, ctx)
-              : "pending";
+        const { stepPath, answersPath, statusPath, activeIndex, answers, status, hasAnswers } =
+          resolveQuestionCardState(surface, comp, dataModel, ctx);
 
         const allowSkip = comp.allowSkip !== undefined ? resolveDynamicBoolean(comp.allowSkip, dataModel, ctx) : true;
         const allowDismiss = comp.allowDismiss !== undefined ? resolveDynamicBoolean(comp.allowDismiss, dataModel, ctx) : false;
@@ -4018,43 +3958,14 @@ export default function A2uiSurface({
         const submittedTitle = comp.submittedTitle !== undefined ? resolveDynamicString(comp.submittedTitle, dataModel, ctx) : "Answers sent";
         const submittedSubtitle = comp.submittedSubtitle !== undefined ? resolveDynamicString(comp.submittedSubtitle, dataModel, ctx) : undefined;
 
-        const handleStepChange = (nextIndex: number) => {
-          if (activeIndexPointer) {
-            if (preview) updatePointer(activeIndexPointer, nextIndex);
-            else void persistPointerPatch(activeIndexPointer, nextIndex);
-          } else {
-            setLocalQuestionStep((prev) => ({ ...prev, [compKey]: nextIndex }));
-          }
-        };
-
-        const handleAnswersChange = (nextAnswers: A2uiQuestionAnswersMap) => {
-          if (answersPointer) {
-            if (preview) updatePointer(answersPointer, nextAnswers);
-            else void persistPointerPatch(answersPointer, nextAnswers);
-          } else {
-            setLocalQuestionAnswers((prev) => ({ ...prev, [compKey]: nextAnswers }));
-          }
-        };
-
-        const handleSubmit = (finalAnswers: A2uiQuestionAnswersMap) => {
-          setLocalQuestionStatus((prev) => ({ ...prev, [compKey]: "submitted" }));
+        const handleSubmit = async (finalAnswers: A2uiQuestionAnswersMap) => {
           if (preview) {
-            if (answersPointer) updatePointer(answersPointer, finalAnswers);
-            if (statusPointer) updatePointer(statusPointer, "submitted");
+            updatePointer(answersPath, finalAnswers);
+            updatePointer(statusPath, "submitted");
             setPreviewNotice("Preview mode: answers submitted locally without messaging a bot.");
             return;
           }
-          let nextModel = structuredClone(dataModelRef.current);
-          const patches: Array<{ path: string; value: unknown }> = [];
-          if (answersPointer) {
-            nextModel = setDataAtPointer(nextModel, answersPointer, finalAnswers);
-            patches.push({ path: answersPointer, value: finalAnswers });
-          }
-          if (statusPointer) {
-            nextModel = setDataAtPointer(nextModel, statusPointer, "submitted");
-            patches.push({ path: statusPointer, value: "submitted" });
-          }
-          if (patches.length > 0) void persistPointerPatches(patches);
+          const nextModel = setDataAtPointer(setDataAtPointer(dataModelRef.current, answersPath, finalAnswers), statusPath, "submitted");
           const summaryParts = questions.map((q) => {
             const ans = finalAnswers[q.id];
             const optLabel = ans?.optionId ? q.options.find((o) => o.id === ans.optionId)?.label : undefined;
@@ -4076,29 +3987,19 @@ export default function A2uiSurface({
               rawAction.event.userMessage = summaryParts.join("; ");
             }
           }
-          void triggerAction(comp, rawAction, ctx, nextModel);
+          if (!await triggerAction(comp, rawAction, ctx, nextModel)) return;
+          if (surface.sendDataModel && rawAction.event) updatePointer(statusPath, "submitted");
+          else persistPointerPatch(statusPath, "submitted");
         };
 
-        const handleDismiss = () => {
-          setLocalQuestionStatus((prev) => ({ ...prev, [compKey]: "dismissed" }));
-          if (preview) {
-            if (statusPointer) updatePointer(statusPointer, "dismissed");
-            setPreviewNotice("Preview mode: dismissed locally without messaging a bot.");
-            return;
-          }
-          if (statusPointer) void persistPointerPatch(statusPointer, "dismissed");
-          if (comp.dismissAction) void triggerAction(comp, comp.dismissAction, ctx);
+        const handleDismiss = async () => {
+          if (!preview && comp.dismissAction && !await triggerAction(comp, comp.dismissAction, ctx)) return;
+          persistPointerPatch(statusPath, "dismissed");
+          if (preview) setPreviewNotice("Preview mode: dismissed locally without messaging a bot.");
         };
 
         const handleResetPreview = () => {
-          setLocalQuestionStatus((prev) => {
-            const next = { ...prev };
-            delete next[compKey];
-            return next;
-          });
-          if (statusPointer) updatePointer(statusPointer, "pending");
-          if (answersPointer) updatePointer(answersPointer, {});
-          if (activeIndexPointer) updatePointer(activeIndexPointer, 0);
+          updatePointer(statusPath, "pending");
           setPreviewNotice("");
         };
 
@@ -4109,7 +4010,8 @@ export default function A2uiSurface({
             questions={questions}
             activeIndex={activeIndex}
             answers={answers}
-            status={resolvedStatus}
+            hasAnswers={hasAnswers}
+            status={status}
             allowSkip={allowSkip}
             allowDismiss={allowDismiss}
             backLabel={backLabel || "Back"}
@@ -4124,8 +4026,8 @@ export default function A2uiSurface({
             previewResetKey={previewResetKey}
             ariaLabel={a11yLabel}
             style={weightStyle}
-            onStepChange={handleStepChange}
-            onAnswersChange={handleAnswersChange}
+            onStepChange={(index) => persistPointerPatch(stepPath, index)}
+            onAnswersChange={(next) => persistPointerPatch(answersPath, next)}
             onSubmit={handleSubmit}
             onDismiss={handleDismiss}
             onResetPreview={handleResetPreview}
@@ -4275,7 +4177,9 @@ export default function A2uiSurface({
         const isClientNav = fnName === "openUrl" || fnName === "openSpace" || fnName === "copyToClipboard";
         const hasModalOpener = typeof ctx.modalOpener === "function";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
+        const answered = !hasModalOpener && Boolean(a2uiActionReceipt(surface, comp.id, comp.action, ctx));
         const disabled =
+          answered ||
           (!isClientNav && !hasModalOpener && readOnly) ||
           (!hasModalOpener && !isClientNav && busyId !== null) ||
           checkErrs.length > 0;
@@ -4302,9 +4206,9 @@ export default function A2uiSurface({
         const isConfirmArmed = Boolean(confirmCfg && armedConfirm[compKey] === "button");
         const optState = optimisticButtons[comp.id];
         const isSending = busyId === comp.id || optState === "sending";
-        const isSent = !isSending && optState === "sent";
+        const isSent = !isSending && (answered || optState === "sent");
         const btnClass = `a2ui-btn ${variant}${isSending ? " is-optimistic is-sending" : isSent ? " is-optimistic is-sent" : ""}`;
-        if (isConfirmArmed && confirmCfg) {
+        if (!answered && isConfirmArmed && confirmCfg) {
           return (
             <div className={`a2ui-confirm-inline tone-${confirmCfg.tone}`} style={weightStyle} role="alertdialog" aria-label={confirmCfg.prompt}>
               <span className="a2ui-confirm-prompt">{confirmCfg.prompt}</span>
@@ -4429,8 +4333,8 @@ export default function A2uiSurface({
       }
       case "ChoicePicker": {
         const label = comp.label !== undefined ? resolveDynamicString(comp.label, dataModel, ctx) : "";
-        const selected = resolveDynamicStringList(comp.value, dataModel, ctx);
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const selected = resolveDynamicStringList(value, dataModel, ctx);
         const multiple = comp.variant === "multipleSelection";
         const displayStyle = comp.displayStyle === "chips" ? "chips" : "checkbox";
         const options = Array.isArray(comp.options) ? (comp.options as Array<{ label: unknown; value: string }>) : [];

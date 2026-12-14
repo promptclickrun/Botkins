@@ -41,6 +41,10 @@ When a user clicks an action button on a surface or background progress advances
 - **Automatic canvas promotion:** When a bot turn or workflow chat output updates an existing live surface via `updateDataModel` or `updateComponents`, Botkins moves that single surface onto the turn's committed non-interim assistant message at the bottom of the chat canvas (never inside a folded interim message) so the refreshed card appears right below the reply with no duplicate left behind. Vacated card-only messages are hidden cleanly without shifting chat message indices, while zero-LLM `chat.a2uiPatchData` interactions and explicit `[SILENT]` turns keep the surface where it already sits.
 - Action turns remind the bot of the originating `surfaceId` so follow-up mutations land on the exact card that triggered the turn.
 
+`QuestionCard` keeps the current step and draft answers when the chat reopens. Once the host accepts Send, the card shows the submitted answers instead of offering Send again. A failed send leaves the draft editable. Older receipts without saved answers show the submission title only.
+
+Explicit bindings take precedence. When omitted, `QuestionCard`, `OptionList`, `CompareCards`, `SlotGrid` and `ChoicePicker` store selections under `/_botkinsAnswers` in the surface data model, scoped to the component and list row. Reserve this key for the renderer. Use a new component ID for a new question on the same surface. Previews keep changes local.
+
 ```json
 [
   {

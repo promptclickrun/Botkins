@@ -36,6 +36,7 @@ import {
   fetchVerifiedRecipeAsset,
 } from "../desktop/link/recipe-market.mjs";
 import { sha256Hex, verifyEd25519Signature } from "../desktop/recipe-market-host.mjs";
+import { handleChatA2uiAction } from "../desktop/a2ui-host.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "../..");
@@ -244,6 +245,31 @@ test("Botkins catalog v3 advertises QuestionCard, validates bounds, and produces
       ]),
     /answersPath/,
   );
+});
+
+test("desktop restores the accepted answer from the receipt even after a model replacement or stale retry", async () => {
+  const { A2uiSurface } = await loadDesktopA2uiSurface();
+  const surfaceId = "pick";
+  const { surfaces } = applyA2uiMessages([], [{ version: "1.0", createSurface: {
+    surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID, components: [{
+      id: "root", component: "QuestionCard", submitAction: { event: { name: "choose" } },
+      questions: [{ id: "day", prompt: "When?", options: [{ id: "sat", label: "Saturday" }] }],
+    }],
+  } }]);
+  const chat = { id: "chat", messages: [{ a2uiSurfaces: [surfaces.get(surfaceId)] }] };
+  let attempts = 0;
+  const ws = { chat: () => chat, state: { runs: [] }, save() {}, submit() { if (++attempts === 1) throw new Error("Queue full"); } };
+  const payload = { surfaceId, sourceComponentId: "root", name: "choose", actionId: "pick:root:choose:0", context: { answers: { day: { optionId: "sat" } } } };
+  assert.throws(() => handleChatA2uiAction(ws, chat.id, payload), /Queue full/);
+  assert.equal(handleChatA2uiAction(ws, chat.id, payload).idempotent, false);
+  const retry = handleChatA2uiAction(ws, chat.id, { ...payload, dataModel: { stale: true } });
+  assert.equal(attempts, 2);
+  assert.deepEqual(retry.surface.dataModel, {});
+  const surface = JSON.parse(JSON.stringify(retry.surface));
+  const html = renderToStaticMarkup(React.createElement(A2uiSurface, { surface, chatId: chat.id, rich: true }));
+  assert.match(html, /Answers sent.*Saturday/);
+  assert.doesNotMatch(html, /radiogroup/);
+  assert.deepEqual(summarizeA2uiSurface(surface).actions, []);
 });
 
 test("Marketplace recipe botkins/question-card validates, expands, gates catalog v3, and renders cleanly on Desktop SSR", async () => {

@@ -1,7 +1,7 @@
 // An unopened chat has no transcript on Link. Project only an opaque identity, the kind of
 // decision and where to open it. Actions still go through the original chat controls and ACLs.
 import { createHash } from "node:crypto";
-import { getDataAtPointer, isCardDeckStepResolved, resolveDynamicString, resolveDynamicValue } from "./link/a2ui.mjs";
+import { a2uiActionReceipt, getDataAtPointer, isCardDeckStepResolved, resolveDynamicString, resolveDynamicValue, resolveQuestionCardState } from "./link/a2ui.mjs";
 import { a2uiPromptKind } from "./link/a2ui-prompt.mjs";
 
 const keyOf = (...ids) => createHash("sha256").update(JSON.stringify(ids)).digest("base64url").slice(0, 22);
@@ -32,9 +32,7 @@ function surfaceActions(surface, at, time, rows, superseded, historical) {
     for (const [source, action] of choices) {
       const name = action?.event?.name?.trim();
       if (!name || name === "noop") continue;
-      const prefix = `${surface.surfaceId}:${source}:${name}`;
-      const receipt = `${prefix}:${ctx.itemIndex ?? 0}`.slice(0, 128);
-      if (surface.acted && (Object.hasOwn(surface.acted, receipt) || ctx.itemIndex === undefined && Object.hasOwn(surface.acted, prefix))) return;
+      if (a2uiActionReceipt(surface, source, action, ctx)) return;
       if (name === "dismiss") continue;
       if (name === "dispatch" && !surface.dispatch?.prompt && !action.event.context?.prompt) continue;
       if (name === "dispatch") dispatch = true;
@@ -88,7 +86,7 @@ function surfaceActions(surface, at, time, rows, superseded, historical) {
         }
       }
     }
-    const status = resolveDynamicValue(c.status, surface.dataModel, ctx);
+    const status = c.component === "QuestionCard" ? resolveQuestionCardState(surface, c, surface.dataModel, ctx).status : resolveDynamicValue(c.status, surface.dataModel, ctx);
     if (status && status !== "pending" && status !== "open") return;
     if (inputs.has(c.component)) scope.form = true;
     if (c.component === "Button") scope.buttons.push([id, c.action]);
