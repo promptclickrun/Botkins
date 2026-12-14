@@ -40,6 +40,7 @@ export class PairedPage {
     await this.send({ action: "input", events });
     this.nextFrame = 0;
   }
+  async acquire() { await this.send({ action: "input", events: [] }); }
   async release() { if (this.live()) await this.send({ action: "release" }); }
   async handBack() { this.check(); await this.send({ action: "back" }); }
 }

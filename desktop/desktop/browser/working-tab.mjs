@@ -182,6 +182,8 @@ export class WorkingTab {
         await this.inputTail;
         check();
         page?.check();
+        await page?.acquire?.();
+        check();
         viewer.lease = randomUUID();
       } finally { viewer.transition = false; }
     } else if (action === "back") {

@@ -10,6 +10,8 @@ import { chromium } from "@playwright/test";
 import { BrowserTools } from "../desktop/link/browser.mjs";
 import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
 import { BrowserRouter } from "../desktop/browser/router.mjs";
+import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
+import { WorkingTab } from "../desktop/browser/working-tab.mjs";
 
 const executable = [process.env.CHROME_PATH, process.env.CHROMIUM_PATH, "/usr/bin/chromium", chromium.executablePath()].find(p => p && existsSync(p));
 const extension = fileURLToPath(new URL("../../extension/src/", import.meta.url));
@@ -18,11 +20,11 @@ const extension = fileURLToPath(new URL("../../extension/src/", import.meta.url)
 // a real MV3 worker. Only the encrypted network hop is replaced by a JSON copy.
 async function paired(t, dir, url) {
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Synthetic checkout", version: "1",
-    permissions: ["scripting", "tabs", "webNavigation", "storage"], host_permissions: ["http://127.0.0.1/*"],
+    permissions: ["scripting", "tabs", "webNavigation", "storage", "debugger"], host_permissions: ["http://127.0.0.1/*"],
     background: { service_worker: "worker.js" } }));
   await build({ bundle: true, target: "chrome116", outfile: join(dir, "worker.js"), stdin: { resolveDir: extension,
     contents: `import { BrowserController } from './browser-controller.mjs';
-      globalThis.controller = new BrowserController({ getSettings: async () => ({ enabled: true }) });` } });
+      globalThis.controller = new BrowserController({ serverId: "synthetic", getSettings: async () => ({ enabled: true }) });` } });
   await build({ bundle: true, target: "chrome116", entryPoints: [join(extension, "dom-driver.mjs")], outfile: join(dir, "dist/dom-driver.js") });
   const context = await chromium.launchPersistentContext("", { executablePath: executable, headless: true,
     args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`] });
@@ -31,12 +33,13 @@ async function paired(t, dir, url) {
   const page = await context.newPage();
   await page.goto(url);
   const tabId = await worker.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url).id, url);
-  const bridge = new BrowserTools({ store: { data: { devices: [{ id: "paired", kind: "browser" }] } }, isLive: () => true });
-  return { tabId, async call(method, payload) {
+  const bridge = new BrowserTools({ store: { data: { devices: [{ id: "paired", kind: "browser", browser: { enabled: true, tabViewV1: true } }] } }, isLive: () => true });
+  return { tabId, page, worker, async call(method, payload) {
     const pending = bridge[method]("paired", payload);
     const [ask] = bridge.asksFor("paired");
     if (!ask) return pending;
     const result = await worker.evaluate(({ tool, args }) => {
+      if (tool === "screen.tab") return controller.viewTab(args);
       const name = { "payment.inspect": "runPaymentInspect", "payment.cardFill": "runPaymentCardFill", "payment.lptFill": "runPaymentLptFill" }[tool];
       return controller[name](args);
     }, JSON.parse(JSON.stringify(ask)));
@@ -47,12 +50,36 @@ async function paired(t, dir, url) {
 }
 
 async function native(t, dir, url) {
-  const engine = new NativeBrowserEngine({ executable, allowPrivate: true, persist: false, displayMode: "headless", dataDir: dir });
+  const engine = new NativeBrowserEngine({ executable: findChromiumExecutable() || executable, allowPrivate: true, persist: false, displayMode: "headless", dataDir: dir });
   t.after(() => engine.close());
   const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: () => true, extension: { devices: () => [] } });
   const tab = await router.call("browser_open", { browser: "native", url });
   return { tabId: tab.id ?? tab.tabId, call: (method, payload) => router[method]("native", payload) };
 }
+
+test("paired live control delivers a private frame and owner input through the extension worker", { skip: !executable }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "paired-view-"));
+  const server = createServer((_req, res) => {
+    res.setHeader("content-type", "text/html");
+    res.end('<!doctype html><input autofocus aria-label="Notebook">');
+  });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  t.after(() => { server.closeAllConnections(); server.close(); rmSync(dir,{recursive:true,force:true}); });
+  const { tabId, page, call } = await paired(t, dir, `http://127.0.0.1:${server.address().port}/`);
+  await page.locator('input').focus();
+  const working = new WorkingTab({});
+  working.pairedTransport = () => Object.assign(args => call("workingTab", { ...args, tabId }), { available: () => true });
+  working.target("paired", tabId);
+  const owner = {};
+  const { frame } = await working.request("show", owner);
+  assert.ok(frame.jpeg && frame.width && frame.height);
+  const { lease } = await working.request("take", owner);
+  await working.request("input", owner, { lease, events: [{ type: "text", text: "Synthetic" }] });
+  assert.equal(await page.locator('input').inputValue(), "Synthetic");
+  await working.request("back", owner, { lease, confirmed: true });
+  assert.equal(working.paused, false);
+  await working.request("stop", owner);
+});
 
 for (const open of [native, paired]) for (const scenario of ["card", "link_pay_token", "change", "unconfirmed", "wrongReceipt", "noCurrency", "fill"]) {
   test(`${open.name} guarded checkout: ${scenario}`, { skip: !executable && "No Chromium binary" }, async t => {

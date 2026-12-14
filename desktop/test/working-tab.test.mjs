@@ -141,7 +141,7 @@ test('paired viewer uses only the pinned extension channel, deduplicates frames 
   const { lease } = await request('take');
   await request('input', { lease, events });
   await request('back', { lease, confirmed: true });
-  assert.deepEqual(actions, ['frame','frame','input','release','back']);
+  assert.deepEqual(actions, ['frame','frame','input','input','release','back']);
   online = false;
   await assert.rejects(request('frame'), /disconnect|closed|available/);
   assert.deepEqual(calls, []);

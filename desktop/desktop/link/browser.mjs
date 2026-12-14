@@ -915,7 +915,8 @@ export class BrowserTools {
     }
     const { action, tabId, events } = args ?? {};
     if (!["frame", "input", "back", "release"].includes(action) || !Number.isSafeInteger(tabId) || tabId <= 0 ||
-        (action === "input" && (!Array.isArray(events) || !events.length || events.length > 256))) {
+        // Empty input takes the extension-side lease before the viewer gets control.
+        (action === "input" && (!Array.isArray(events) || events.length > 64))) {
       throw new Error("Invalid browser tab request.");
     }
     if (this.pending.size >= MAX_ASKS) throw new Error("Too many browser requests are waiting.");
