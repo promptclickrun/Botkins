@@ -26,7 +26,7 @@ import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs"
 import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
 import { TASK_INTERJECT_CAPABILITY } from "./task-roles.mjs";
 import { proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
-import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibleChat } from "./main-chat.mjs";
+import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, changeCanvas, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
@@ -4407,6 +4407,10 @@ export class MockBackend {
       const chat = this.chat(id);
       if ((chat.createdBy ?? "owner") !== (this.caller?.id ?? "owner")) throw new Error("Only the person whose Main chat this is can change its context.");
       if (expected && expected !== chat.activeFork) throw new Error("The active fork changed. Choose it again.");
+      if (action === "clear" || action === "show") {
+        changeCanvas(chat, action, this.state.runs, this.state.requests ?? []);
+        return id;
+      }
       if (this.turns.has(id) || this.state.queued?.[id]?.length || this.state.requests?.some(r => r.chatId === id)) throw new Error("Finish the reply, waiting messages and questions before changing forks.");
       changeMainContext(chat, action, value);
       return id;

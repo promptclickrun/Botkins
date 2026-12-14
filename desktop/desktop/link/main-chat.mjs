@@ -27,7 +27,25 @@ export function findMainChat(chats, botId, person) {
 // These belong to the conversation the bot is continuing. The address, recipient,
 // model choice, chat flags, schedules and work history remain attached to the chat.
 const forkFields = ["messages", "sessionId", "sessionProvider", "sessionFolder", "sessions", "established", "forkContext", "restartSession",
-  "context", "compacted", "posted", "helpers", "todos", "planApplied", "planModel"];
+  "context", "compacted", "posted", "helpers", "todos", "planApplied", "planModel", "canvasClear"];
+
+// Keep a contiguous suffix so paging, search hits and reactions use their original indices.
+export function changeCanvas(chat, action, runs, requests, decisions = []) {
+  if (!chat.main) throw new Error("Choose a Main chat.");
+  if (action === "show") {
+    delete chat.canvasClear;
+    return;
+  }
+  const open = new Set(runs.filter(r => r.chatId === chat.id && r.status === "Working").map(r => r.id));
+  for (const request of requests) if (request.chatId === chat.id && request.runId) open.add(request.runId);
+  const first = chat.messages.findIndex(m => m.voicePartial || open.has(m.runId ?? m.steeredRunId ?? m.answer?.runId));
+  let before = first < 0 ? chat.messages.length : first;
+  // A finished turn can still hold an approval. Keep the card and its surrounding turn.
+  for (const decision of decisions) if (Number.isInteger(decision.at)) before = Math.min(before, decision.at);
+  const owner = chat.messages[before]?.runId;
+  if (owner) while (before && chat.messages[before - 1].runId === owner) before--;
+  if (before) chat.canvasClear = { before, at: Date.now() };
+}
 
 /** What a Main chat shows where its context was cleared. */
 export const CONTEXT_CLEARED = "Context cleared. The bot starts fresh from here; the messages above stay for you.";
@@ -50,6 +68,7 @@ function clearMainContext(chat) {
  * ordinary chat with its messages, so it can never compete with the Main chat made next.
  */
 export function retireMainChat(chat) {
+  delete chat.canvasClear;
   delete chat.main;
   delete chat.activeFork;
   delete chat.forks;

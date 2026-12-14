@@ -6,13 +6,51 @@ import { tmpdir } from "node:os";
 import { Workspace, starterBots } from "./starter.mjs";
 import { ModelProvider, ProviderSession, Providers } from "../desktop/providers/index.mjs";
 import { resolvePrompt, buildInventory } from "../desktop/providers/commands.mjs";
-import { chatPart } from "../desktop/link/parts.mjs";
+import { baseParts, chatPart } from "../desktop/link/parts.mjs";
+import { canvasPage } from "../src/shared/chatCanvas.ts";
 
 function folder(t) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-main-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("clear point survives restart and syncs without trimming watched history or unfinished work", async t => {
+  const dir = folder(t);
+  const open = () => new Workspace(dir, async () => ({}), () => {});
+  const ws = open();
+  const id = ws.mainChat("pip");
+  const chat = ws.chat(id);
+  const summary = host => baseParts(host.snapshot(), {}).chats.find(c => c.id === id);
+  chat.messages.push({ role: "user", text: "old" }, { role: "user", runId: "live", text: "new" });
+  ws.state.runs.unshift({ id: "live", chatId: id, status: "Working", time: Date.now(), steps: [] });
+  await assert.rejects(ws.changeMainFork(id, "clear", undefined, undefined, "other"), /Only the person/);
+  await assert.rejects(ws.changeMainFork(ws.createChat("pip"), "clear"), /Main chat/);
+  await ws.changeMainFork(id, "clear");
+  const mark = summary(ws).canvasClear;
+  assert.equal(mark.before, 1);
+  assert.ok(mark.at > 0);
+  const page = chatPart(ws.snapshot(), id);
+  assert.equal(page.messages.length, 2);
+  assert.deepEqual(canvasPage(page.messages, page.from, mark.before).messages.map(m => m.text), ["new"]);
+  assert.equal(canvasPage(page.messages, 20, mark.before).from, 20);
+  const restarted = open();
+  assert.deepEqual(summary(restarted).canvasClear, mark);
+  await restarted.changeMainFork(id, "show");
+  assert.equal(summary(restarted).canvasClear, null);
+  assert.equal(restarted.chat(id).messages[0].text, "old");
+});
+
+test("a pending approval from a finished turn remains on the canvas", async t => {
+  const ws = new Workspace(folder(t), async () => ({}), () => {});
+  const chat = ws.chat(ws.mainChat("pip"));
+  const approval = { id: "root", component: "ApprovalCard", title: "Review", approveAction: { event: { name: "approve" } } };
+  chat.messages.push({ role: "user", text: "old" }, { role: "assistant", time: Date.now(), text: "Review", a2uiSurfaces: [
+    { surfaceId: "vote", components: [approval], dataModel: {} },
+  ] });
+  await ws.changeMainFork(chat.id, "clear");
+  assert.equal(chat.canvasClear.before, 1);
+});
 
 test("migration gives each bot's creator a private Main chat and preserves every existing conversation", async t => {
   const dir = folder(t);
@@ -67,6 +105,13 @@ test("Main chat keeps its address through compact, provider changes, a fork, res
   assert.ok(id, "migration supplied a Main chat");
   const chat = ws.chat(id);
   await ws.send(id, "original only");
+  const initialSession = opened.at(-1).spec.sessionId;
+  const beforeClear = structuredClone(chat);
+  await ws.changeMainFork(id, "clear");
+  const { canvasClear, ...untouched } = chat;
+  assert.deepEqual(untouched, beforeClear);
+  assert.equal(canvasClear.before, chat.messages.length);
+  assert.equal(canvasPage(chat.messages, 0, canvasClear.before).messages.length, 0);
   assert.equal(chat.title, "Main chat");
   const delivery = { text: "Signal waiting for a reply", from: "Pip", time: Date.now() };
   chat.posted = [delivery];
@@ -91,6 +136,11 @@ test("Main chat keeps its address through compact, provider changes, a fork, res
   assert.doesNotMatch(opened.at(-1).spec.instructions, /earlier-conversation|fork only/);
   assert.match(prompts.at(-1), /<earlier-conversation>[\s\S]*fork only[\s\S]*<\/earlier-conversation>\n\ncontinue$/);
   await ws.send(id, "fork only");
+  assert.equal(opened.filter(row => row.provider === "copilot").at(-1).spec.sessionId, initialSession);
+  const visible = canvasPage(chat.messages, 0, canvasClear.before).messages;
+  assert.equal(visible[0].text, "fork only");
+  assert.match(visible.at(-1).text, /Signal waiting for a reply/);
+  await ws.changeMainFork(id, "show");
   // Reset clears the bot's context and keeps the conversation on screen.
   await ws.changeMainFork(id, "reset");
   assert.equal(chat.forks, undefined, "reset adds no fork");

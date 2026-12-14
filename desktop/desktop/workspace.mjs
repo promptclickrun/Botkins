@@ -1,7 +1,7 @@
 import { isolatedInput, isolatedChat, isolatedReply } from "./team-isolation.mjs";
 import { addUserMessage, recordVoiceLine } from "./link/voice-history.mjs";
 import { commitInterim, finishReply, hasCommittedInterim, wholeMessage } from "./transcript.mjs";
-import { changeMainContext, conversations, findMainChat, makeMainChat, migrateMainChats, visibleChat } from "./link/main-chat.mjs";
+import { changeCanvas, changeMainContext, conversations, findMainChat, makeMainChat, migrateMainChats, visibleChat } from "./link/main-chat.mjs";
 import { withInboxActions } from "./inbox-actions.mjs";
 /** Capability name for Default compaction model + Compact on resume. */
 export const COMPACTION_MODELS = "compaction-models-v1";
@@ -3586,6 +3586,14 @@ export class Workspace {
   async changeMainFork(chatId, action, value, expected, person = "owner") {
     const chat = this.chat(chatId);
     if ((chat.createdBy ?? "owner") !== person) throw new Error("Only the person whose Main chat this is can change its context.");
+    // A display-only change must not wait on the provider lock or invalidate its session.
+    if (action === "clear" || action === "show") {
+      if (expected && expected !== chat.activeFork) throw new Error("The active fork changed. Choose it again.");
+      const decisions = action === "clear" ? withInboxActions([chat], this.state.runs)[0].inboxActions : undefined;
+      changeCanvas(chat, action, this.state.runs, this.interactions.snapshot(), decisions);
+      this.save();
+      return chat.id;
+    }
     const idle = () => {
       if (expected && expected !== chat.activeFork) throw new Error("The active fork changed. Choose it again.");
       if (this.active.has(chatId) || this.state.runs.some(r => r.chatId === chatId && r.status === "Working") || this.queues.get(chatId)?.length || this.interactions.snapshot().some(r => r.chatId === chatId))

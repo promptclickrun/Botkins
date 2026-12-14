@@ -62,6 +62,13 @@ async function openInbox(unified, clock = false) {
         return id;
       },
       mainChat: async id => { events.push(["main", id]); return state.chats.find(c => c.main && c.botId === id)?.id; },
+      changeMainFork: async (id, action) => {
+        const chat = state.chats.find(c => c.id === id);
+        events.push(["canvas", id, action]);
+        chat.canvasClear = action === "clear" ? { before: chat.messages.length, at: Date.now() } : null;
+        notify();
+        return id;
+      },
       createChat: async id => { events.push(["new", id]); return "recent"; },
       createGroupChat: async ids => { events.push(["group", ...ids]); return "recent"; },
       viewing: async id => events.push(["view", id]),
@@ -173,6 +180,25 @@ async function exercise(mode) {
   assert.equal(await before.evaluate(el => el.isConnected), true, "expanding must not remount the composer");
   await expect(page.locator(".conversation")).toHaveCount(1);
   await expect(page.locator(".conversation")).toContainText("Live answer continues");
+  if (mode === "regular") {
+    await button("Chat views").click();
+    await button("Clear chat").click();
+    await page.locator(".ask-dialog").getByRole("button", { name: "Clear chat" }).click();
+    const messages = page.locator(".conversation .messages");
+    await expect(messages).toContainText("Cleared ·");
+    await expect(messages).not.toContainText("In Main");
+    await expect(messages).toContainText("Live answer continues");
+    await page.keyboard.press("Control+f");
+    const find = page.getByRole("searchbox", { name: "Find in chat" });
+    await find.fill("In Main");
+    await expect(messages).toContainText("In Main");
+    await find.press("Escape");
+    await expect(messages).not.toContainText("In Main");
+    await button("Show earlier messages").click();
+    await expect(messages).toContainText("In Main");
+    await expect(composer).toHaveValue("Next draft");
+    await button("Chat views").click();
+  }
   await page.locator(".team-inbox").click();
   await page.setViewportSize({ width: 760, height: 560 });
   await pin.click();

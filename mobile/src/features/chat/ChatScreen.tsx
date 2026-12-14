@@ -10,7 +10,8 @@ import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "ex
 import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Alert, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { canvasPage, clearedLabel, clearExplanation } from "../../../../desktop/src/shared/chatCanvas";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
@@ -229,6 +230,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
     ...(started ? [{ id: "find", title: "Find in chat", image: "magnifyingglass" }] : []),
+    ...(started && manage && chat.main && chat.canvasClear !== undefined && (chat.createdBy ?? "owner") === person ? [{ id: "clearCanvas", title: "Clear chat", image: "eraser" }] : []),
     ...inChatManageActions({ chat, person, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }).filter((action) => action.id === "pin" ? canPin : action.id === "delete" ? remove : manage),
   ];
   return (
@@ -244,6 +246,10 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
         if (files.run(action)) return; // Files mount
         if (action === "simulator") return void simulatorOpen?.();
         if (action === "find") return void openChatFind(chat.id);
+        if (action === "clearCanvas") return Alert.alert("Clear chat?", clearExplanation, [
+          { text: "Cancel", style: "cancel" },
+          { text: "Clear chat", onPress: () => void attempt(api.changeMainFork(chat.id, "clear", undefined, chat.activeFork)) },
+        ]);
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
         if (action.startsWith("changes") && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
         else if (action === "new" && bot)
@@ -564,7 +570,20 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   // The chat in the order things happened (turn.ts), oldest first: steps, thinking and text in
   // place, a steer or an answer where it came, and how a turn ended when it didn't finish. Built a
   // stretch at a time, so a row that didn't change is the same object and isn't drawn again (useFeedItems.ts).
-  const rowsOf = useFeedItems({ chatId, view, runPart, streaming, group, pending });
+  const summary = useChat(chatId);
+  const findQuery = useChatFind((state) => (state.chatId === chatId ? state.query : ""));
+  const marker = summary?.activeFork === view.activeFork ? summary?.canvasClear : undefined;
+  const [revealed, reveal] = useState<number>();
+  const target = pin?.index ?? (at !== undefined && /^\d{1,7}$/.test(at) ? Number(at) : undefined);
+  const inspecting = marker && target !== undefined && target < marker.before;
+  useEffect(() => { if (inspecting) reveal(marker.at); }, [inspecting, marker?.at]);
+  const clear = findQuery || inspecting || revealed === marker?.at ? undefined : marker;
+  const canvas = useMemo(() => {
+    if (!clear || clear.before <= view.from) return view;
+    const { messages, from } = canvasPage(view.messages, view.from, clear.before);
+    return { ...view, messages, from };
+  }, [view, clear?.before]);
+  const rowsOf = useFeedItems({ chatId, view: canvas, runPart, streaming, group, pending });
   const data = rowsOf.items;
   // The newest thought paragraph streams in the chat whenever the Thinking switch is on.
   const liveThinking = rowsOf.prefs.showThinking !== false;
@@ -577,7 +596,6 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const { timestamps } = chatLook;
 
   // Going to one message: earlier pages are loaded until it is there, then the list scrolls to it.
-  const target = pin?.index ?? (at !== undefined && /^\d{1,7}$/.test(at) ? Number(at) : undefined);
   const still = useReducedMotion();
   const pageAttempt = useRef({ from: -1, tries: 0 });
   useEffect(() => {
@@ -670,7 +688,6 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   }, [view, runPart, liveRow, completionPosition, onShow, inFront, position, turnLive, pending.length, chatId, still, feed, latest, setPosition, followLatest]);
 
   // Find in chat (find.ts): the rows that hold the words, newest first, and the one shown. Nothing is read while the bar is closed.
-  const findQuery = useChatFind((state) => (state.chatId === chatId ? state.query : ""));
   const findAt = useChatFind((state) => state.at);
   const found = useMemo(() => (findQuery.trim() ? findMatches(data, findQuery).reverse() : NO_MATCHES), [data, findQuery]);
   useEffect(() => {
@@ -728,7 +745,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           room={room}
           position={position}
           onPosition={onPosition}
-          earlier={from > 0}
+          earlier={from > (clear?.before ?? 0)}
+          cleared={clear && from <= clear.before ? { label: clearedLabel(clear.at), show: () => void attempt(api.changeMainFork(chatId, "show", undefined, view.activeFork)) } : undefined}
           loadingEarlier={loadingEarlier}
           onEarlier={onEarlier}
           jumping={target !== undefined}

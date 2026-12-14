@@ -20,6 +20,7 @@ export type ChatDetails = {
   compacting?: boolean;
   compact?: () => void;
   reset?: () => void;
+  clearCanvas?: () => void;
   todos: Todo[];
   people?: { summary: string; invite?: () => void };
   botSettings?: () => void;
@@ -189,6 +190,7 @@ export default function ChatSide({
                 )}
                 {(d.compact || d.reset) && (
                   <div className="chat-side-context-actions">
+                    {d.clearCanvas && <button type="button" className="btn small" title="Hide earlier messages and keep context" onClick={d.clearCanvas}>Clear chat</button>}
                     {d.compact && (
                       <button type="button" className="btn small" disabled={d.busy || d.compacting} title="Summarize earlier turns to free up context" onClick={d.compact}>
                         {d.compacting ? "Compacting…" : "Compact"}

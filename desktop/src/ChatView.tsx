@@ -136,7 +136,8 @@ import { closed, sessionTodos, TRANSFER_TODOS } from "../desktop/link/session-to
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
-import { regenerateTitleItem, useMenu } from "./Pages";
+import { regenerateTitleItem, useAsk, useMenu } from "./Pages";
+import { canvasPage, clearedLabel, clearExplanation } from "./shared/chatCanvas";
 import {
   afterPaint,
   captureRowAnchor,
@@ -751,10 +752,23 @@ function ChatViewBody({
   // Media and cards the chat's replies already show, so a folded update does not show them twice.
   const seenStandalone = useMemo(() => collectReplyMediaAndSurfaces(chat.messages), [chat.messages]);
   const loadedFrom = chat.loaded?.from ?? 0;
+  const marker = chat.main ? chat.canvasClear : undefined;
+  const [searching, setSearching] = useState(false);
+  // A jump can stay selected after landing. A later clear supersedes that jump.
+  const [jump, setJump] = useState({ target: messageTarget, at: marker?.at });
+  if (jump.target !== messageTarget) setJump({ target: messageTarget, at: marker?.at });
+  const inspecting = marker && (searching || (jump.at === marker.at && messageTarget?.chatId === chat.id && messageTarget.index < marker.before));
+  const before = inspecting ? 0 : marker?.before;
   const timelineBusy = latest?.status === "Working";
   const displayEntries = useMemo(
-    () => chatDisplayEntries(chat.messages, runs, timelineBusy ? latest : undefined),
-    [chat.messages, runs, timelineBusy, latest],
+    () => {
+      const page = canvasPage(chat.messages, loadedFrom, before);
+      const entries = chatDisplayEntries(page.messages, runs, timelineBusy ? latest : undefined);
+      // Row actions and timeline events use indices into the full loaded page.
+      if (page.skip) for (const entry of entries) if (entry.kind === "message") entry.index += page.skip;
+      return entries;
+    },
+    [chat.messages, runs, timelineBusy, latest, loadedFrom, before],
   );
   // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
   const isStagedFirstFrame = stagedChatId !== chat.id || stagedFirstFrame;
@@ -1031,7 +1045,7 @@ function ChatViewBody({
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   }, [chat.id]);
   // A new chat, or a message the person sent, jumps to the latest.
-  useLayoutEffect(toBottom, [completions, chat.id, toBottom]);
+  useLayoutEffect(toBottom, [completions, chat.id, marker?.at, toBottom]);
   useLayoutEffect(() => {
     if (!pending.length && readingBeginning.current && !busy) return;
     // Sending pins the view to the end: what was opened just before no longer holds it still.
@@ -1393,6 +1407,8 @@ function ChatViewBody({
     void triggerCompaction(chat.id, () => window.botkins.compact(chat.id), { busy, priorHost: state.compactions?.[chat.id] });
   };
   const resetContext = () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message));
+  const clearDialog = useAsk();
+  const canvasAction = (action: "clear" | "show") => void window.botkins.changeMainFork(chat.id, action, undefined, chat.activeFork).catch((e) => setNotice(e.message));
   const archiving = useRef(false);
   const archiveNow = () => {
     if (archiving.current) return;
@@ -1427,6 +1443,9 @@ function ChatViewBody({
     compacting,
     compact: manageChat && ((context && context.limit > 0) || ownMain) ? compactNow : undefined,
     reset: ownMain ? resetContext : undefined,
+    clearCanvas: ownMain && chat.messages.length && (!state.remote?.using || chat.canvasClear !== undefined) ? async () => {
+      if (await clearDialog.ask({ title: "Clear chat?", body: clearExplanation, confirm: "Clear chat" })) canvasAction("clear");
+    } : undefined,
     todos,
     people: peopleView
       ? {
@@ -2231,7 +2250,10 @@ function ChatViewBody({
         }}
       />
       <div className="messages-wrap">
+        {clearDialog.node}
         <ChatFind
+          key={marker?.at}
+          onSearching={setSearching}
           root={scroller}
           chatId={chat.id}
           onScreen={onScreen}
@@ -2321,13 +2343,19 @@ function ChatViewBody({
               <GitFork size={13} /> Forked from an earlier chat
             </p>
           )}
+          {marker && !inspecting && !transcriptWindow.hasOlder && loadedFrom <= marker.before && (
+            <div style={{ textAlign: "center" }}>
+              <ChatDivider text={clearedLabel(marker.at)} />
+              <button type="button" className="btn small quiet" onClick={() => canvasAction("show")}>Show earlier messages</button>
+            </div>
+          )}
           {historic && (() => {
             const liveSurfaceIds = collectReplyMediaAndSurfaces(chat.messages).surfaceIds;
             const seenHistoric = collectReplyMediaAndSurfaces(historic.messages);
             const externalRuns = new Set<string>();
             for (const id of liveSurfaceIds) seenHistoric.surfaceIds.add(id);
             return historic.messages.map((rawHistoric, i) => {
-              if (historic.from + i >= loadedFrom || isSilentMessage(rawHistoric)) return null;
+              if (historic.from + i < (before ?? 0) || historic.from + i >= loadedFrom || isSilentMessage(rawHistoric)) return null;
               if (rawHistoric.from?.kind === "agent" && rawHistoric.runId) externalRuns.add(rawHistoric.runId);
               let rawMessage = rawHistoric;
               if (liveSurfaceIds.size && rawMessage.a2uiSurfaces?.some((s) => s?.surfaceId && liveSurfaceIds.has(s.surfaceId))) {
