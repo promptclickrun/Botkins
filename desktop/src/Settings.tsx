@@ -347,6 +347,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "chats" && <>
             {preferences.appearance && <AppearanceStudio appearance={preferences.appearance} bot={previewBot} />}
             <ChatDisplaySettings
+              windowState={windowState}
               settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats, chatDisplay: preferences.chatDisplay }}
               change={changePreferences}
               chatMode={state.proactive?.chatMode}

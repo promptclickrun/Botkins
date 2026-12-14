@@ -253,6 +253,7 @@ export type Bot = {
   bubbleColor?: string;
   /** Unified multi-host mode: which computer owns this bot ("local" or remote host id). */
   hostId?: string;
+  hostAllBots?: boolean;
   hostName?: string;
   hostMember?: boolean;
   hostTeam?: string;
@@ -4301,6 +4302,7 @@ export type Preferences = {
   /** What selecting a bot does on this device: open Main chat (the usual), its latest chat, or a new one. */
   botTap?: import("./chatDisplay").ChatDisplay["botTap"];
   inboxPinView?: import("./chatDisplay").ChatDisplay["inboxPinView"];
+  defaultProjectRef?: string;
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
   busyDelivery?: import("./chatDisplay").ChatDisplay["busyDelivery"];
   /** Settings › Chat › Work in chat (chatDisplay.ts): how finished work folds after a turn ends. */

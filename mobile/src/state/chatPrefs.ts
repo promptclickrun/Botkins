@@ -10,6 +10,7 @@ import { Dimensions, Platform } from "react-native";
 import { create } from "zustand";
 import { useApp } from "./store";
 import { type PreferenceEdit, preferenceWrites } from "./preferenceWrites";
+import { isScopedId } from "./unified";
 
 const KEY = "botkins.chatPrefs.v1";
 
@@ -44,6 +45,8 @@ export type ChatPrefs = {
   completionPosition: CompletionPosition;
   /** What selecting a bot on Home opens: Main chat, its latest chat, or a new one each time (src/features/chat/habits.ts). */
   botTap: BotTap;
+  /** A host-qualified project on this phone only, never a raw project ID. */
+  defaultProject: string | null;
   /** Opening size only. Inbox pins always open Main chat. */
   inboxPinView: "half" | "full";
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
@@ -92,6 +95,7 @@ export const chatPrefDefaults: ChatPrefs = {
   usageLineShows: "cost",
   completionPosition: "latest",
   botTap: "main",
+  defaultProject: null,
   inboxPinView: "half",
   busyDelivery: "steer",
   // A phone has no Shift key, so Return makes a new line unless asked otherwise. A tablet with a keyboard may prefer sending.
@@ -130,6 +134,7 @@ export function loadChatPrefs(): Promise<void> {
           tools: switches.tools,
           completionPosition: completionPositionOf(read.completionPosition),
           botTap: botTapOf(read.botTap),
+          defaultProject: read.defaultProject && isScopedId(read.defaultProject) ? read.defaultProject : null,
           inboxPinView: read.inboxPinView === "full" ? "full" : "half",
           busyDelivery: read.busyDelivery === "queue" || read.busyDelivery === "interrupt" ? read.busyDelivery : "steer",
           composerStyle: read.composerStyle === "full" ? "full" : "compressed",

@@ -9,7 +9,8 @@ import { isWorkingState, STATE_META } from "@/ui/avatarEngine";
 import { IDLE_SLEEP_MS } from "../../link-host/avatar-activity.mjs";
 import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderCliUpdateResult, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
 import { byId } from "./byId";
-import { api, callHost, hostView, watchChat } from "./link";
+import { api, callHost, hostView, pooledEntries, watchChat } from "./link";
+import { threadProjects } from "./threadProjects";
 import { type ChatView, onComputerChange, type PhoneParts, useApp } from "./store";
 import { can } from "./team";
 import { activeSettingsHostId, itemListHost, resolveHostCapability, resolveHostMember, shouldCommitHostList } from "./unified";
@@ -35,6 +36,23 @@ export const useChats = (): ChatSummary[] => usePart("chats") ?? NONE;
 export const useChat = (id: string | undefined) => useApp((state) => byId(state.parts.chats, id));
 export const useSettings = () => usePart("settings");
 export const useOnline = () => useApp((state) => state.link === "online");
+
+/** In Unified the merged settings and role belong to just one computer. */
+export function useThreadProjects() {
+  const hosts = useApp(state => state.unified ? state.unifiedHosts : null);
+  const pairing = useApp(state => state.pairing);
+  const synced = useApp(state => state.synced);
+  const link = useApp(state => state.link);
+  const meta = usePart("meta");
+  const team = usePart("team");
+  const settings = useSettings();
+  const projects = usePart("projects");
+  return useMemo(() => {
+    if (hosts) return pooledEntries().flatMap(entry => threadProjects(entry, true));
+    return threadProjects({ pairing, synced, link, parts: { meta, team, settings, projects } });
+  }, [hosts, pairing, synced, link, meta, team, settings, projects]);
+}
+
 /**
  * Whether a screen has the computer's state to draw: live (`synced`) or from the boot cache
  * (`hydrated`). For drawing only. Writes back to the computer wait for `synced`.

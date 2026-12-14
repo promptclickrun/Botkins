@@ -7,7 +7,7 @@ import { Alert, TextInput, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import type { WikiTree } from "@/link/types";
 import { useBots } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, startBotThread } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, radius, Row, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
 import { loadTree, useWikiTree } from "./data";
@@ -324,7 +324,7 @@ function AskBot() {
   const bot = useBots()[0];
   if (!bot) return null;
   const start = async (prompt: string) => {
-    const id = await attempt(api.createChat(bot.id));
+    const id = await attempt(startBotThread(bot.id));
     if (id) openChat(id, { draft: prompt });
   };
   return (

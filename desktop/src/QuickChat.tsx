@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { ArrowUp, ArrowUpRight, Plus, Square, X } from "lucide-react";
 import { applyAppearance } from "./appearance";
+import { readChatDisplay } from "./chatDisplay";
+import { defaultThreadProject } from "./threadProject";
 import { AvatarAnimations, BotAvatar } from "./Avatar";
 import { WindowState, type HotMessage } from "./hotState";
 import { RichText } from "./RichText";
@@ -201,7 +203,8 @@ export default function QuickChat() {
         if (keepsMain && (state.settings.botTap ?? "main") === "main") {
           chatId = await api.mainChat(activeBot.id);
         } else {
-          chatId = await api.createChat(activeBot.id);
+          const project = defaultThreadProject(state, activeBot.id, readChatDisplay().defaultProjectRef);
+          chatId = project ? await api.startProjectChat([activeBot.id], project.id) : await api.createChat(activeBot.id);
         }
         const existing = state.chats.find((c) => c.id === chatId);
         setBaselineCount(existing ? existing.messages.length : 0);

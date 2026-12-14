@@ -39,7 +39,7 @@ export type Harness = NonNullable<Preferences["harness"]>;
 // The same choices, names and words as Settings › General › Harness on the computer: Botkins on its
 // own, then the rest under "Other harnesses" in this order.
 export const HARNESSES: { value: Harness; title: string; subtitle: string }[] = [
-  { value: "botkins", title: "Botkins", subtitle: "Default harness powered by the Next engine" },
+  { value: "botkins", title: "Botkins", subtitle: "Default harness powered by the Latest engine" },
   { value: "provider", title: "Provider default", subtitle: "Codex for ChatGPT, Claude Code for Claude" },
   { value: "copilot", title: "Copilot", subtitle: "One harness for every model and plan" },
   { value: "pi", title: "Pi", subtitle: "Pi for every model and plan" },

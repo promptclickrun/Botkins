@@ -2,7 +2,8 @@
 import { MenuView } from "@react-native-menu/menu";
 import { ChevronsUpDown } from "lucide-react-native";
 import { View } from "react-native";
-import { useCan, useOnline, usePart, useSettings } from "@/state/hooks";
+import { useCan, useOnline, usePart, useSettings, useThreadProjects } from "@/state/hooks";
+import { sortedProjects } from "@/features/bots/projectAccess";
 import { COMPLETION_POSITIONS } from "@/features/chat/completion";
 import { api, attempt } from "@/state/link";
 import { BOT_TAPS } from "@/features/chat/habits";
@@ -64,6 +65,8 @@ export function ChoiceMenu<V extends string>({ title, subtitle, value, options, 
 
 export default function Chat() {
   const prefs = useChatPrefs();
+  const projects = sortedProjects(useThreadProjects());
+  const defaultProject = projects.find(p => p.ref === prefs.defaultProject);
   const threadsMenuMode = usePrefs((state) => state.threadsMenuMode);
   const settings = useSettings();
   const owner = usePart("meta")?.you?.kind !== "member";
@@ -101,6 +104,11 @@ export default function Chat() {
         <Label>Opening</Label>
         <Group>
           <ChoiceMenu title="When you select a bot" value={!mainChats && prefs.botTap === "main" ? "latest" : prefs.botTap} options={mainChats ? BOT_TAPS : BOT_TAPS.filter(t => t.value !== "main")} onChange={(botTap) => setChatPrefs({ botTap })} stacked />
+          <ChoiceMenu title="Default project" value={defaultProject?.ref ?? "none"} stacked
+            options={[{ value: "none", label: "No project" }, ...projects.map(p => ({ value: p.ref, label: p.hostName ? p.name + " · " + p.hostName : p.name }))]}
+            onChange={value => {
+              if (value === "none" || projects.some(p => p.ref === value)) setChatPrefs({ defaultProject: value === "none" ? null : value });
+            }} />
           <ChoiceMenu title="Pinned bots in Inbox" value={prefs.inboxPinView} stacked
             options={[{ value: "half", label: "Half chat" }, { value: "full", label: "Full chat" }]}
             onChange={inboxPinView => setChatPrefs({ inboxPinView })} />

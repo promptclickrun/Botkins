@@ -6,7 +6,7 @@ import { LiveSessionController, type LiveSessionState, companionLiveKit, selecte
 import { useLiveCall } from "@/features/voice/liveCall";
 import { watchPrimaryBot, watchTalkable, type WatchVoice } from "./model";
 import { usePrefs } from "@/state/prefs";
-import { api, attempt as tryLink, holdBackgroundLink, isSavedStorageLocked, syncForPush } from "@/state/link";
+import { attempt as tryLink, holdBackgroundLink, isSavedStorageLocked, startBotThread, syncForPush } from "@/state/link";
 import { useApp } from "@/state/store";
 import { liveWireStatus, type VoicePhase, wireStatus } from "@/features/voice/phase";
 
@@ -94,7 +94,7 @@ async function connect(attempt: number, target: WatchVoiceTarget) {
   if (!bot) throw new Error(picked ? "That chat's Botkin is no longer available." : "Add a Botkin before starting a Watch call.");
   const provider = selectedLiveProvider(bot.id);
   if (!provider) throw new Error("Pick a live voice in Settings › Voice.");
-  const chatId = picked ? picked.id : target.fresh ? await tryLink(api.createChat(bot.id)) : await lastOrNewChat(bot.id);
+  const chatId = picked ? picked.id : target.fresh ? await tryLink(startBotThread(bot.id)) : await lastOrNewChat(bot.id);
   if (generation !== attempt || useApp.getState().pairing?.serverId !== computer) return;
   if (!chatId) throw new Error("A chat could not be opened.");
   const id = `watch-${computer}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

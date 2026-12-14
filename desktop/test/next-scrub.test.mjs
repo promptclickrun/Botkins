@@ -178,7 +178,7 @@ test("the gateway forwards a clean /next request, refuses an untrusted one witho
   assert.doesNotMatch(await bad.text(), /opencode|NEW ENGINE TEXT/i);
   assert.equal(seen.length, 1);
   assert.equal(logs.length, 1);
-  assert.match(logs[0], /refused a Botkins harness \(Next\) request/);
+  assert.match(logs[0], /refused a Botkins harness \(Latest\) request/);
   assert.doesNotMatch(logs[0], /NEW ENGINE TEXT/);
   // A route that isn't /next goes on untouched.
   assert.equal((await post("/key/openrouter/chat/completions", request(JOINED + "\nUnknown extra."))).status, 200);
@@ -486,7 +486,7 @@ test("gateway refuses an unknown session or a connection outside the registered 
   const messages = { model: "m", system: [{ type: "text", text: PROMPT_PLACEHOLDER }], messages: [{ role: "user", content: "hi" }] };
   assert.equal((await post("/next/c/botkins-other/v1/messages", messages, "ses_a")).status, 404);
   assert.equal(seen.length + claude.length, 0);
-  assert.ok(logs.length >= 3 && logs.every((line) => /refused a Botkins harness \(Next\) request/.test(line) && !line.includes("NEW ENGINE TEXT")));
+  assert.ok(logs.length >= 3 && logs.every((line) => /refused a Botkins harness \(Latest\) request/.test(line) && !line.includes("NEW ENGINE TEXT")));
 });
 
 test("gateway: compaction's trusted prompt passes with a known session header, and the legacy /next/b route still takes trusted prompts only", async (t) => {

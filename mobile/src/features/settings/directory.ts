@@ -43,7 +43,7 @@ export function directory(a: Access): Section[] {
   intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
   const personal = group("Personal");
   personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop grid mesh font text size motion animations haptics inbox needs you start screen name tag bubbles");
-  personal("chat", "Chat", "/settings/chat", "steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap pinned bots in inbox half chat full chat typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps", a.chat);
+  personal("chat", "Chat", "/settings/chat", "steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap default project new thread pinned bots in inbox half chat full chat typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps", a.chat);
   personal("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
   personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders", !a.hostedDemo);
   const workspace = group("Workspace");
@@ -105,7 +105,7 @@ export function directory(a: Access): Section[] {
   advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
   advanced("about", "About", "/settings/about", "version update energy battery diagnostics");
   const runtime = group("Runtime");
-  runtime("harness", "Harness", "/settings/harness", "botkins Next engine copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
+  runtime("harness", "Harness", "/settings/harness", "botkins Latest Legacy engine next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
   runtime("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
   runtime("images", "Image generation", "/settings/images", "pictures", owner);
   group("Settings")("history", "Recent changes", "/settings/history", "undo");

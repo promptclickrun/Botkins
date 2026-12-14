@@ -71,8 +71,8 @@ export const PREFERENCES = {
   deviceSimulators: switches("Allow running, viewing, and controlling local and paired Node Host iOS Simulators and Android Emulators"),
   deviceSimulatorAgentControl: switches("Allow attended owner-chat bots to inspect, screenshot, and send input to running device simulators"),
   selfImprovementMaxChanges: { type: "count", min: 1, max: 10, about: "Changes one self-improvement review may make, for bots without their own number (`botkins bots learning <bot> --max-changes`): 1 to 10, or default (3)" },
-  codeMode: switches("Let Botkins Next use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"),
-  cacheWarming: switches("Keep Next chats warm with a model request every 5 minutes for up to an hour (uses tokens)"),
+  codeMode: switches("Let Botkins Latest use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"),
+  cacheWarming: switches("Keep Latest chats warm with a model request every 5 minutes for up to an hour (uses tokens)"),
   longPromptCache: switches("Keep a chat's prompt cache for about an hour where the provider supports it"),
   toolCallTimeoutMinutes: { type: "minutes", min: 1, max: TOOL_CALL_TIMEOUT_MAX, about: "Stop a tool that runs longer than this many minutes without progress: off, or 1 to " + TOOL_CALL_TIMEOUT_MAX },
   compactOnResumeMinutes: { type: "minutes", min: COMPACT_ON_RESUME_MIN, max: COMPACT_ON_RESUME_MAX, about: "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model): off, or " + COMPACT_ON_RESUME_MIN + " to " + COMPACT_ON_RESUME_MAX },
@@ -127,7 +127,7 @@ export const PREFERENCES = {
   "workspacePrune.keepDays": { type: "int", min: MIN_KEEP_DAYS, max: MAX_KEEP_DAYS, about: "Days of run history to keep before auto-pruning (1 to 3650)" },
   "workspacePrune.mode": choice(PRUNE_MODES, "How auto-pruning compacts old runs: trim (drop tool inputs/outputs) or delete (remove old runs)"),
   modelMeter: choice(MODEL_METER_VALUES, "The Botkins harness's model meter, a line about context, tokens and API price after each tool round: auto (on for frontier models, the default), on or off"),
-  harnessEngine: choice(HARNESS_ENGINE_VALUES, "The engine that runs the Botkins harness: next (the default) or standard. A chat's next turn uses the new one"),
+  harnessEngine: choice(HARNESS_ENGINE_VALUES, "The engine that runs the Botkins harness: Latest (next, the default) or Legacy (standard). A chat's next turn uses the new one"),
   toolLoading: choice(TOOL_LOADING_VALUES, "How tools load on a turn: auto (the default: on demand behind tool_search on the Botkins harness, all up front on other harnesses), always (all allowed tools up front on every harness) or deferred (on-demand tools behind tool_search on every harness)"),
   "timezones.home": { type: "timezone", about: "Owner home IANA time zone (for example America/Chicago, or clear)" },
   "timezones.work": { type: "timezone", about: "Optional owner work IANA time zone (for example America/New_York, or clear)" },
@@ -136,7 +136,7 @@ export const PREFERENCES = {
 export const HARNESS_ABOUT = {
   copilot: "One harness runs every chat, and each plan answers its own model requests",
   provider: "Each provider's own tool runs its chats",
-  botkins: "Botkins runs the chats itself on the Next engine, every model and plan (the default)",
+  botkins: "Botkins runs the chats itself on the Latest engine, every model and plan (the default)",
   pi: "The Pi program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models",
 };
 /** The levels of "approval", from the one that asks the most to the one that asks nothing: a later one is looser. */

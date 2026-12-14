@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, FolderGit2, FolderOpen, FolderPlus, GitBranch, GitCommitHorizontal, RefreshCw, X } from "lucide-react";
 import type { Bot, ChatMode, Project, ProjectChanges as Changes, State } from "./types";
-import { canUseProject } from "./access";
+import { eligibleProject } from "./threadProject";
 import { sortedProjects } from "./Projects";
 import { FolderChoice, projectCapability } from "./ProjectFolders";
 import "./projects.css";
@@ -24,6 +24,7 @@ export function ProjectPicker({
   change,
   fail,
   botIds = [],
+  groupOnly = false,
 }: {
   state: State;
   projectId?: string;
@@ -33,13 +34,14 @@ export function ProjectPicker({
   fail: (e: unknown) => void;
   /** The bots that will answer. A group can't use a project with a folder. */
   botIds?: string[];
+  groupOnly?: boolean;
 }) {
-  const group = botIds.length > 1;
+  const group = groupOnly || botIds.length > 1;
   const bots = botIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => !!b);
   const projects = sortedProjects(state);
   const chosen = state.projects?.find((p) => p.id === projectId);
   const why = (p: Project) => {
-    const blocked = bots.filter((b) => !canUseProject(state, b, p));
+    const blocked = bots.filter((b) => !eligibleProject(state, b, p));
     if (blocked.length) return blocked.map((b) => b.name).join(", ") + " can't use it";
     if (group && p.folder) return "has a folder; group chats are text only";
     return "";
@@ -59,6 +61,7 @@ export function ProjectPicker({
             return (
               <option key={p.id} value={p.id} disabled={!!reason && p.id !== projectId}>
                 {p.name}
+                {p.hostName && ` · ${p.hostName}`}
                 {reason ? " (" + reason + ")" : ""}
               </option>
             );

@@ -1,4 +1,5 @@
 import { saveChatDisplay } from "./chatDisplay";
+import { projectRef, threadProjects } from "./threadProject";
 import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
 import { CACHE_WARMING_HELP, CODE_MODE_HELP, HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP } from "./shared/harnessEngine";
@@ -8,7 +9,7 @@ import { BotAvatar } from "./Avatar";
 import { SettingsLink } from "./SettingsNavigation";
 import type { SectionId } from "./settingsLayout";
 import { Button, Slider } from "glisse";
-import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, TaskLimits } from "./types";
+import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, State, TaskLimits } from "./types";
 import { readStartScreen, saveStartScreen, START_SCREENS } from "./startScreen";
 import { BackdropPreview } from "./Backdrop";
 import { ThinkingSlider } from "./ThinkingSlider";
@@ -39,7 +40,7 @@ const HARNESS_HELP: Record<HarnessId, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
   provider: "Each model uses its provider's own command-line tools.",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
-  botkins: "Botkins' default harness for every model and plan, powered by the Next engine (Copilot Auto uses Copilot SDK).",
+  botkins: "Botkins' default harness for every model and plan, powered by the Latest engine (Copilot Auto uses Copilot SDK).",
 };
 
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
@@ -840,6 +841,7 @@ const WORK_HELP: Record<WorkInChat, string> = {
 };
 
 export function ChatDisplaySettings({
+  windowState,
   settings,
   change,
   chatMode,
@@ -849,12 +851,15 @@ export function ChatDisplaySettings({
   owner = true,
   fail,
 }: Pick<Props, "settings" | "change" | "fail"> & {
+  windowState: State;
   chatMode?: "main" | "new";
   mainChats?: boolean;
   workSync?: boolean;
   switchSync?: boolean;
   owner?: boolean;
 }) {
+  const projects = threadProjects(windowState).sort((a, b) => a.name.localeCompare(b.name));
+  const savedProject = windowState.settings.defaultProjectRef;
   const syncDisplay = (localPatch: Parameters<typeof saveChatDisplay>[0], hostPatch: NonNullable<Patch["chatDisplay"]>) => {
     saveChatDisplay(localPatch);
     void change({ chatDisplay: hostPatch }).catch(fail);
@@ -986,6 +991,13 @@ export function ChatDisplaySettings({
           {mainChats && <option value="main">Open Main chat</option>}
           <option value="latest">Open the latest chat</option>
           <option value="new">Start a new chat</option>
+        </select>}
+      </Row>
+      <Row label="Default project">
+        {id => <select id={id} value={savedProject ?? ""} onChange={e => saveChatDisplay({ defaultProjectRef: e.target.value || undefined })}>
+          <option value="">No project</option>
+          {savedProject && !projects.some(p => projectRef(windowState, p) === savedProject) && <option disabled value={savedProject}>Unavailable</option>}
+          {projects.map(p => <option key={p.id} value={projectRef(windowState, p)}>{p.name}{p.hostName && ` · ${p.hostName}`}</option>)}
         </select>}
       </Row>
       <Row label="Pinned bots in Inbox">

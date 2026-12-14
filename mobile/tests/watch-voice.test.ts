@@ -169,11 +169,9 @@ test("startWatchVoice acquires the hold and refreshes the link even with a cache
       useApp.setState({ link: "online", parts: synced });
       return true;
     },
-    api: {
-      createChat: async (botId: string) => {
-        events.push(`createChat:${botId}`);
-        return "chat-new";
-      },
+    startBotThread: async (botId: string) => {
+      events.push(`createChat:${botId}`);
+      return "chat-new";
     },
     attempt: <T,>(value: Promise<T>) => value,
   });
@@ -315,4 +313,3 @@ test("WatchRTCTransport holds the Watch mic closed for the extended echo tail an
   assert.equal(rtc.inputs.at(-1), true);
   transport.end();
 });
-

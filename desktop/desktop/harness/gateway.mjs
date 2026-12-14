@@ -276,7 +276,7 @@ export class Gateway {
         } catch (error) {
           if (!(error instanceof UntrustedPrompt)) throw error;
           // Refused, never forwarded: the log names the reason only, never the text.
-          this.log("gateway: refused a Botkins harness (Next) request: " + error.reason + ".");
+          this.log("gateway: refused a Botkins harness (Latest) request: " + error.reason + ".");
           throw new PlanError(400, "invalid_request_error", error.message);
         }
         // The engine's own tool results and MCP results get the session's secret scrubbing and
@@ -285,7 +285,7 @@ export class Gateway {
           await filterResults(body, api, bridge && this.resultFilters.get(bridge));
         } catch (error) {
           if (!(error instanceof UncheckedResults)) throw error;
-          this.log("gateway: refused a Botkins harness (Next) request: tool results with no session to check them.");
+          this.log("gateway: refused a Botkins harness (Latest) request: tool results with no session to check them.");
           throw new PlanError(400, "invalid_request_error", error.message);
         }
         // Stale tool output cleared and only the newest images sent, per session and in batches so
