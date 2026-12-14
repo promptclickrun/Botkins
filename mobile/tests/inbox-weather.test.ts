@@ -102,7 +102,10 @@ test("scrolling past the coast pauses motion without dropping the forecast or re
   assert.equal(linkText.props.numberOfLines, 1);
   await act(async () => credit()[0].props.onPress());
   assert.deepEqual(opened, [source.url]);
-  await act(async () => sheet.props.onClose());
+  const modal = root.root.findByType("Modal");
+  assert.equal(modal.props.allowSwipeDismissal, true);
+  await act(async () => modal.props.onRequestClose());
+  assert.equal(root.root.findAllByType("Modal").length, 0);
   assert.equal(coast().active, true);
   device.focused = false;
   await act(async () => root.update(draw(true)));
