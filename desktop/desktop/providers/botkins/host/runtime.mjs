@@ -36,7 +36,6 @@ function withFiles({ prompt, attachments }) {
 }
 
 export class BotkinsHarnessSession extends ProviderSession {
-  interruptsForSteering = true;
   mode = "interactive";
   handlers = new Set();
 
@@ -231,6 +230,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: this.runtime, model: initialModel, thinkingLevel: level(this.model.reasoningEffort),
       settingsManager, sessionManager, resourceLoader, noTools: "all", tools: [...(spec.sourcesOnly ? [] : coding), ...this.tools.keys(), ...(hasServers ? ["mcp__*"] : []), ...packageTools(resourceLoader, packages)], customTools });
     this.agentSession = session;
+    session.setSteeringMode("all");
     // Capability modules may bind the SDK's UI context (dialogs). Their methods start from the SDK's own no-op UI.
     const base = session.extensionRunner.getUIContext();
     const bindings = this.ctx ? provider.registry.active(spec).map(m => m.binding?.(this.ctx, base)).filter(Boolean) : [];
@@ -244,7 +244,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     if (!spec.temporary && !provider.deleting.has(this.id)) provider.sessions.set(this.id, { ref: sessionManager.getSessionFile(), folder: spec.folder, ...(this.plan && { plan: this.plan }) });
   }
 
-  /** Runs a prompt and admits a steer only after aborting the previous operation. */
+  /** The SDK drains the whole steering queue after tool results, before its next model call. */
   async send(message, timeoutMs, onReady) {
     if (this.sending) throw new Error("This conversation is already working.");
     const startedAt = Date.now();
@@ -252,8 +252,6 @@ export class BotkinsHarnessSession extends ProviderSession {
     this.sendDone = Promise.withResolvers();
     this.stopRequested = false;
     let timer;
-    let replacement;
-    let admitting;
     let timedOut = false;
     try {
       await this.warm();
@@ -277,38 +275,28 @@ export class BotkinsHarnessSession extends ProviderSession {
         // Only a reviewed package's own command or template is expanded, as on Pi.
         await this.agentSession.prompt(prompt, { images, expandPromptTemplates: isPackageCommand(this, prompt), preflightResult: disposition => {
           if (disposition !== "started" && disposition !== 'handled') return;
-          admitting?.ack.resolve(true);
-          admitting = null;
           if (ready) return;
           ready = true;
           queueMicrotask(() => onReady?.(next => {
-            if (this.turn !== turn || turn.ended || this.stopRequested || replacement || !this.agentSession?.isStreaming) return false;
-            const ack = Promise.withResolvers();
-            replacement = { next, ack };
-            stopDialogs(this);
-            this.gate.cancel?.();
-            this.spec.handlers?.cancelForSteer?.();
-            void this.agentSession.abort().catch(ack.reject);
-            return ack.promise;
+            if (this.turn !== turn || !turn.steerable || this.stopRequested || this.closed || !this.agentSession?.isStreaming) return false;
+            // Enqueue synchronously: async template expansion could finish after this turn's last poll.
+            const content = [{ type: "text", text: withFiles(next) }, ...(imagesFor(next) ?? [])];
+            this.agentSession.agent.steer({ role: "user", content, timestamp: Date.now() });
+            turn.steered = true;
+            return true;
           }));
         } });
         await Promise.all(turn.pending.splice(0));
         if (timedOut) throw Object.assign(new Error("Botkins took too long to answer."), { code: "BOTKINS_TURN_TIMEOUT" });
         if (this.stopRequested || this.closed) break;
-        if (replacement) {
-          admitting = replacement;
-          prompt = withFiles(replacement.next);
-          images = imagesFor(replacement.next);
-          replacement = null;
-        } else {
-          if (["aborted", "error"].includes(turn.stopReason) || round > 8) break;
-          const reason = await this.gate.agentStop(round++ > 0);
-          if (!reason) break;
-          const next = await this.gate.prompt(reason);
-          if (next.block || this.stopRequested) break;
-          prompt = next.prompt;
-          images = undefined;
-        }
+        if (turn.steered) throw new Error("The turn ended before Botkins could deliver your steering message.");
+        if (["aborted", "error"].includes(turn.stopReason) || round > 8) break;
+        const reason = await this.gate.agentStop(round++ > 0);
+        if (!reason) break;
+        const next = await this.gate.prompt(reason);
+        if (next.block || this.stopRequested) break;
+        prompt = next.prompt;
+        images = undefined;
         Object.assign(turn, { text: "", gap: false, thinking: null, stopReason: null, error: null });
       }
       this.lost = "";
@@ -325,8 +313,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       return this.textReply(message, text, turn.stopReason);
     } finally {
       clearTimeout(timer);
-      admitting?.ack.resolve(false);
-      replacement?.ack.resolve(false);
+      if (this.turn?.steered) this.agentSession?.agent.clearSteeringQueue();
       if (this.turn) { this.turn.ended = true; stopRows(this); this.gate.cancel?.(); }
       stopDialogs(this);
       this.turn = null;
@@ -366,7 +353,14 @@ export class BotkinsHarnessSession extends ProviderSession {
     return this.scrubText(text);
   }
 
-  async abort() { this.stopRequested = true; stopDialogs(this); this.gate?.cancel?.(); await this.agentSession?.abort(); }
+  async abort() {
+    this.stopRequested = true;
+    // The SDK still polls steering when an aborted tool returns. Clear it before signalling the tool.
+    if (this.turn?.steered) this.agentSession?.agent.clearSteeringQueue();
+    stopDialogs(this);
+    this.gate?.cancel?.();
+    await this.agentSession?.abort();
+  }
 
   /**
    * Gives each call of `tool` its own stop, so cancelTool can end that one call and the turn goes

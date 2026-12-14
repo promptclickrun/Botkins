@@ -130,7 +130,61 @@ test("a model switch changes the requested model on the same AgentSession", asyn
   assert.equal(session.agentSession, agent);
 });
 
-test("a steer interrupts the current reply and admits its replacement on the same session", async t => {
+for (const outcome of ["success", "failure", "stop"]) test(`Standard drains a steering burst at the tool boundary: ${outcome}`, async t => {
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let executions = 0, aborted = 0, deliver;
+  const { session, faux } = await fixture(t, {
+    toolsFor: () => ({ tools: [{ name: "lookup", label: "Lookup", description: "Lookup", parameters: { type: "object", properties: {} },
+      async execute(_id, _args, signal) {
+        executions++;
+        signal.addEventListener("abort", () => { aborted++; release.resolve(); });
+        started.resolve();
+        await release.promise;
+        if (outcome === "failure") throw Error("lookup failed");
+        return { content: [{ type: "text", text: "lookup complete" }] };
+      } }] }),
+  });
+  const inputs = [];
+  const capture = response => (context, options) => {
+    inputs.push({ messages: structuredClone(context.messages), cache: options.cacheRetention, id: options.sessionId });
+    return response;
+  };
+  faux.setResponses([fauxAssistantMessage("Remembered"), capture(fauxAssistantMessage(fauxToolCall("lookup", {}, { id: "lookup-1" }), { stopReason: "toolUse" })), capture(fauxAssistantMessage("Done"))]);
+  await session.send({ prompt: "History" });
+  const agent = session.agentSession;
+  const running = session.send({ prompt: "Original" }, 5000, ready => { deliver = ready; });
+  await Promise.race([started.promise, running.then(() => assert.fail("Tool did not start"))]);
+  const burst = ["redirect-one", "redirect-two", "redirect-three"];
+  try {
+    for (const prompt of burst) assert.equal(await deliver({ prompt }), true);
+    assert.equal(aborted, 0);
+    if (outcome === "stop") await session.abort();
+  } finally { release.resolve(); }
+  await running;
+  assert.equal(await deliver({ prompt: "late" }), false);
+  assert.equal(session.agentSession, agent);
+  assert.equal(executions, 1);
+  assert.equal(aborted, outcome === "stop" ? 1 : 0);
+  if (outcome === "stop") {
+    await session.send({ prompt: "Fresh turn" });
+    assert.equal(inputs.length, 2);
+    assert.doesNotMatch(JSON.stringify(inputs[1].messages), /redirect-/);
+    return;
+  }
+  assert.equal(inputs.length, 2);
+  const [before, after] = inputs;
+  assert.match(JSON.stringify(before.messages), /Remembered/);
+  assert.equal(after.cache, "long");
+  assert.equal(after.id, before.id);
+  assert.deepEqual(after.messages.slice(0, before.messages.length), before.messages);
+  const results = after.messages.filter(m => m.role === "toolResult");
+  assert.equal(results.length, 1);
+  assert.equal(results[0].toolCallId, "lookup-1");
+  assert.equal(results[0].content[0].text, outcome === "failure" ? "lookup failed" : "lookup complete");
+  assert.deepEqual(after.messages.slice(after.messages.indexOf(results[0]) + 1).map(m => [m.role, m.content[0].text]), burst.map(text => ["user", text]));
+});
+
+test("a steer during streaming returns the redirected reply on the same session", async t => {
   const { session, faux } = await fixture(t);
   let deliver;
   let ack;

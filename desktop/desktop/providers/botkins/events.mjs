@@ -35,7 +35,11 @@ export function sessionEvent(session, event) {
   const turn = session.turn;
   if (!session.provider.registry && event.type === "compaction_end") session.emit("session.compaction_complete", {});
   if (!turn) return;
-  if (event.type === "message_update") {
+  if (event.type === "turn_start") turn.steerable = true;
+  else if (event.type === "message_start" && event.message.role === "user" && turn.steered) {
+    Object.assign(turn, { steered: false, text: "", gap: false, thinking: null, stopReason: null, error: null });
+    session.emit("user.message", { delivery: "steering" });
+  } else if (event.type === "message_update") {
     const update = event.assistantMessageEvent;
     if ((update.delta && ["text_delta", "thinking_delta", "toolcall_delta"].includes(update.type)) || update.type === "toolcall_start" || update.type === "toolcall_end") {
       turn.firstTokenMs ??= Date.now() - turn.startedAt;
@@ -75,5 +79,8 @@ export function sessionEvent(session, event) {
     const said = session.scrubText(errorText(event.errorMessage));
     session.emit("assistant.intent", { intent: said ? "Retrying: " + said : "Retrying…" });
   } else if (event.type === "auto_retry_end") session.emit("assistant.intent", { intent: "" });
-  else if (event.type === "turn_end" || event.type === "agent_end") stopRows(session);
+  else if (event.type === "turn_end" || event.type === "agent_end") {
+    turn.steerable = false;
+    stopRows(session);
+  }
 }

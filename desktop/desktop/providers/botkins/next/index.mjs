@@ -18,6 +18,7 @@ import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, h
 import { scrubDetails, scrubStream, scrubText } from "../gate.mjs";
 import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
 import { advanceMeterCache, meterLine, priceOf } from "../capabilities/meter.capability.mjs";
+import { orderedSteering } from "../capabilities/steering.capability.mjs";
 import { capNextRead, capNextShell } from "../output-caps.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
 import { nextTimings } from "../../../harness/next-timing.mjs";
@@ -191,6 +192,14 @@ export class NextSession extends OpenCodeSession {
     if (hooked.block) return { block: true, message };
     return { block: false, message: { ...message, prompt: hooked.prompt } };
   }
+  async postSteer(api, sessionId, turn, message) {
+    const path = `/api/session/${sessionId}`;
+    const posting = api.post(path + "/prompt", { ...this.promptPayload(message), delivery: "steer" })
+      .then(({ data: { id } }) => ({ id, cancel: () => api.delete(path + "/inbox/" + encodeURIComponent(id)) }));
+    (turn.steerPosts ??= []).push(posting);
+    await posting;
+    return true;
+  }
   async afterTurnStop(_turn) {
     const reason = await agentStopHook(this);
     if (!reason) return null;
@@ -247,8 +256,26 @@ export class NextSession extends OpenCodeSession {
     return token;
   }
   onAbort() {
+    this.cancelSteers();
     abortBridgeTools(this);
     this.flushStreams();
+  }
+  // Stop must remove undelivered inbox items before the engine sees the aborted tool result.
+  cancelSteers(turn = this.turn) {
+    if (!turn?.steerPosts) return;
+    return turn.cancellingSteers ??= (async () => {
+      const posts = await Promise.allSettled(turn.steerPosts);
+      await Promise.all(posts.map(async post => {
+        if (post.status !== "fulfilled" || turn.deliveredSteers?.has(post.value.id)) return;
+        try { await post.value.cancel(); }
+        catch (error) {
+          if (error.status !== 404) console.warn("Could not cancel queued steering:", this.scrubOutput(error.message));
+        }
+      }));
+    })();
+  }
+  async interrupt() {
+    await Promise.all([this.cancelSteers(), super.interrupt()]);
   }
   async formatFailure(raw) {
     const said = this.provider.say(raw);
@@ -560,7 +587,7 @@ export class NextSession extends OpenCodeSession {
   async permission(request) {
     const guard = request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
     if (!guard && !hasPreToolHook(this.spec)) return super.permission(request);
-    // A steer admitted while the hook below still runs voids this request (openAsk).
+    // Explicit cancellation while the hook runs voids this request (openAsk).
     const epoch = this.askEpoch ?? 0;
     const api = await this.provider.serverIfRunning();
     const reply = this.permissionReply(api, request);
@@ -593,7 +620,7 @@ export class NextSession extends OpenCodeSession {
       if (!this.spec.handlers || !this.turn) return void reply("reject");
       return this.askPermission(reply, hookAskCard(tool, args, pre.reason, server ? server + "-" + tool : tool), epoch);
     }
-    // A steer admitted while the hook ran voids the request, as askPermission settles it (openAsk).
+    // Apply the same cancellation check as askPermission (openAsk).
     if (effect === "allow") return void reply(epoch === (this.askEpoch ?? 0) ? "once" : "reject");
     return super.permission(request, epoch);
   }
@@ -754,14 +781,19 @@ export class NextSession extends OpenCodeSession {
     this.cacheReady = false;
     // A split reported for a request whose step never ended (a stopped turn) can't price this turn's.
     this.reportedCacheWrites = [];
+    let steeringTurn;
     try {
-      const reply = await super.send(message, timeoutMs, onReady);
+      const reply = await super.send(message, timeoutMs, deliver => {
+        steeringTurn = this.turn;
+        onReady?.(orderedSteering(deliver));
+      });
       this.cacheReady = this.provider.cacheWarming && !!reply?.text;
       return reply;
     } catch (error) {
       error.message = scrubText(this, error.message);
       throw error;
     } finally {
+      if (steeringTurn?.pendingSteers || steeringTurn?.cancellingSteers) await this.cancelSteers(steeringTurn);
       this.flushStreams();
       this.sendTiming = null;
       this.reusedWarm = false;
@@ -803,6 +835,7 @@ export class NextSession extends OpenCodeSession {
     this.idleTimer = null;
     if (this.provider.warm.get(this.id) === this) this.provider.warm.delete(this.id);
     const hasReplacement = () => [...this.provider.live].some((other) => other !== this && other.id === this.id);
+    this.cancelSteers();
     abortBridgeTools(this, "The conversation was closed.");
     await super.close({ keepBridge: hasReplacement() });
     await sessionEndHook(this, "complete").catch(() => {});
@@ -819,6 +852,9 @@ export class NextSession extends OpenCodeSession {
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Standard. */
   received(event) {
     const { type, data } = event;
+    if (type === "session.inbox.delivered" && data.sessionID === this.sessionId && this.turn && data.inboxID) {
+      (this.turn.deliveredSteers ??= new Set()).add(data.inboxID);
+    }
     if (type === "session.tool.input.started" && data?.id) {
       const prev = this.calls.get(data.id);
       if (!prev?.complete) this.calls.set(data.id, { name: data.name, input: prev?.input ?? {}, complete: false });

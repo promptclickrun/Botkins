@@ -157,6 +157,10 @@ try {
   // A single response with two function calls must reach both handlers before
   // either finishes. The session timeout bounds the check if they serialize.
   const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const stopping = Promise.withResolvers();
+  const aborted = Promise.withResolvers();
+  let stopSignal;
   const queries = [];
   const sources = await engine.openSession({
     sessionId: "live-sources", codeMode: true, established: false, hasReplies: false, temporary: false, folder: work, coding: false, sourcesOnly: true,
@@ -166,17 +170,40 @@ try {
     tools: [defineTool("source_search", {
       description: "Search the sources.",
       parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
-      handler: async ({ query }) => {
+      handler: async ({ query }, { signal }) => {
         queries.push(query);
+        if (query === "stop") {
+          stopSignal = signal;
+          signal.addEventListener("abort", aborted.resolve, { once: true });
+          stopping.resolve();
+          await aborted.promise;
+          throw Error("Stopped");
+        }
         if (queries.length === 2) ready.resolve();
-        await ready.promise;
+        await release.promise;
+        assert.equal(signal.aborted, false);
+        if (query === "beta") throw Error("failed beta");
         return "found " + query;
       },
     })],
     mcpServers: {}, history: () => [],
     handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
   });
-  await sources.send({ prompt: "Say hello." }, 120000);
+  const steering = Promise.withResolvers();
+  const running = sources.send({ prompt: "Say hello." }, 120000, steering.resolve);
+  const burst = ["redirect-one", "redirect-two", "redirect-three"];
+  try {
+    const [, deliver] = await Promise.race([Promise.all([ready.promise, steering.promise]), running.then(() => assert.fail("Tools did not start"))]);
+    assert.deepEqual(await Promise.all(burst.map(prompt => deliver({ prompt }))), [true, true, true]);
+  } finally {
+    release.resolve();
+  }
+  await running;
+  const inputs = requests.filter(r => r.body?.tools?.length).map(r => r.body);
+  assert.equal(inputs.length, 2);
+  assert.deepEqual(inputs[1].tools, inputs[0].tools);
+  assert.deepEqual(inputs[1].messages.slice(0, inputs[0].messages.length), inputs[0].messages);
+  assert.deepEqual(JSON.stringify(inputs[1].messages).match(/redirect-\w+/g), burst);
   const sourceTools = [...new Set(requests.flatMap((r) => (r.body?.tools ?? []).map((t) => t.function?.name)))].sort();
   console.log(JSON.stringify({ sourcesOnlyTools: sourceTools }));
   assert.deepEqual(sourceTools, ["botkins_source_search"], "the complete tool set of a sources-only session");
@@ -184,8 +211,21 @@ try {
   const replies = requests.flatMap(r => r.body?.messages ?? []).filter(m => m.role === "tool");
   for (const [index, query] of queries.entries()) {
     const reply = replies.find(m => m.tool_call_id === "lookup_" + index);
-    assert.ok(reply?.content.includes("found " + query), "the result went to its original tool call");
+    assert.ok(reply?.content.includes(query === "beta" ? "failed beta" : "found alpha"), "the result went to its original tool call");
   }
+  script = [["botkins_source_search", { query: "stop" }]];
+  const stopReady = Promise.withResolvers();
+  const interrupted = sources.send({ prompt: "Start another lookup" }, 120000, stopReady.resolve);
+  const [, steer] = await Promise.race([Promise.all([stopping.promise, stopReady.promise]), interrupted.then(() => assert.fail("No running lookup"))]);
+  assert.equal(await steer({ prompt: "cancelled-redirect" }), true);
+  await sources.abort();
+  await interrupted;
+  assert.equal(stopSignal.aborted, true);
+  assert.equal(queries.length, 3);
+  assert.equal(await steer({ prompt: "late-redirect" }), false);
+  await sources.send({ prompt: "Fresh turn" }, 120000);
+  const fresh = requests.findLast(r => r.body?.tools?.length).body.messages;
+  assert.doesNotMatch(JSON.stringify(fresh.filter(m => m.role === "user")), /cancelled-redirect|late-redirect/);
   await sources.close();
 
   // Vault secrets and plugin hooks on the engine's own tools and an MCP server, on approve-all.

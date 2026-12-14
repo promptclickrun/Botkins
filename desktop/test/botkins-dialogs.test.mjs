@@ -77,20 +77,25 @@ test("Stop cancels the waiting question, and its late answer never reaches the n
   assert.deepEqual(answers(await next.send({ prompt: "second" })), { question: "Public", plan: true });
 });
 
-test("a steer cancels the question of the turn it replaces", async t => {
+test("a steering burst leaves the current tool's question open across host IPC", async t => {
   let aborted = false, deliver;
   const asked = Promise.withResolvers();
+  const answer = Promise.withResolvers();
   const { provider, spec } = fixture(t, {
-    question: req => { req.signal.addEventListener("abort", () => { aborted = true; }); asked.resolve(); return new Promise(() => {}); },
+    question: req => { req.signal.addEventListener("abort", () => { aborted = true; }); asked.resolve(); return answer.promise; },
+    cancelForSteer: () => assert.fail("Steering cancelled the card"),
     permission: () => ({ allow: true }),
   }, {}, fixturePath("dialog-tool-extension.mjs"));
   const session = await provider.openSession(spec);
   const running = session.send({ prompt: "faux-call ask_fixture" }, 0, fn => { deliver = fn; });
   await asked.promise;
-  assert.equal(await deliver({ prompt: "Replacement" }), true);
+  const accepted = await Promise.all(["first", "second", "third"].map(prompt => deliver({ prompt })));
+  assert.equal(aborted, false);
+  answer.resolve({ answer: "Team" });
   const reply = JSON.parse((await running).text);
-  assert.equal(aborted, true);
-  assert.equal(reply.prompt, "Replacement");
+  assert.deepEqual(accepted, [true, true, true]);
+  assert.equal(reply.prompt, "third");
+  assert.equal(await deliver({ prompt: "late" }), false);
 });
 
 test("host loss cancels a waiting question and ends the turn as recoverable", async t => {

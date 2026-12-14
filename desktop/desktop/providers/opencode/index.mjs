@@ -218,6 +218,14 @@ export class OpenCodeSession extends ProviderSession {
   async prepareSteer(message) {
     return { message, block: false };
   }
+  /** The standalone provider closes asks before steering. Next keeps the active tool running. */
+  async postSteer(api, sessionId, turn, message) {
+    this.spec.handlers?.cancelForSteer?.();
+    await this.cancelAsks();
+    if (this.turn !== turn || this.stopRequested || this.closed) return false;
+    await api.post("/api/session/" + sessionId + "/prompt", { ...this.promptPayload(message), delivery: "steer" });
+    return true;
+  }
   /** Runs stop hooks when a turn completes cleanly (overridden by NextSession for onAgentStop). */
   async afterTurnStop(_turn) {
     return null;
@@ -673,8 +681,6 @@ export class OpenCodeSession extends ProviderSession {
           if (this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
           const steered = await this.prepareSteer(next);
           if (steered.block || this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
-          // As on the Standard engine: a steer closes the approval and question cards still open
-          // (Botkins' own, ask_user's included), and the engine's waits for them, so the model sees it.
           // Reserved before waiting on the cards' replies, so the turn can't end in that gap
           // without this steer; rechecked before it goes out. A steer that doesn't go out lets
           // an ending the engine already sent through.
@@ -688,13 +694,10 @@ export class OpenCodeSession extends ProviderSession {
             }
           };
           try {
-            this.spec.handlers?.cancelForSteer?.();
-            await this.cancelAsks();
-            if (this.turn !== turn || this.stopRequested || this.closed) {
+            if (!await this.postSteer(api, sessionId, turn, steered.message)) {
               releaseSteer();
               return false;
             }
-            await api.post("/api/session/" + sessionId + "/prompt", { ...this.promptPayload(steered.message), delivery: "steer" });
             // The engine takes the steer and goes on: an ending it sent before is not this turn's end.
             turn.endedWhileSteering = false;
             return true;
