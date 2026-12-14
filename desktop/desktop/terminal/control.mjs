@@ -1024,7 +1024,7 @@ export function controlApi(service) {
         await remote().callHost(target.hostId, "stop", [target.rawId]);
         return;
       }
-      handlers.stop(String(chatId));
+      await handlers.stop(String(chatId));
     },
     /** The latest runs (a turn of a chat, a routine's run), newest first. */
     "runs.list": async ([limit = 20], { signal } = {}) => {

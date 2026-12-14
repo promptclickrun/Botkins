@@ -4827,7 +4827,16 @@ export class MockBackend {
         }
       this.changed();
     },
-    stop(id) {
+    stop(id, externalTaskRequestId) {
+      if (externalTaskRequestId !== undefined) {
+        const chat = this.state.chats.find(c => c.id === id);
+        if (chat?.externalTaskRequestId !== externalTaskRequestId) return;
+        delete chat.externalTaskRequestId;
+        const task = this.state.tasks.find(t => t.chatId === id && t.status === "working");
+        if (task) Object.assign(task, { status: "blocked", problem: "Stopped" });
+        this.changed();
+        return;
+      }
       const turn = this.turns.get(id);
       if (turn) turn.stopped = true;
       for (const request of this.state.requests.filter((r) => r.chatId === id)) this.handlers.respond.call(this, request.id, { action: "cancel" });

@@ -1961,7 +1961,7 @@ export class Tasks {
     if (!chat || !run) return;
     if (run.taskId) {
       const task = this.all.find((t) => t.id === run.taskId);
-      if (!task) return;
+      if (!task || this.externalOwnsTurn(task)) return;
       if (task.status === "working" && task.stoppedAt != null) {
         delete task.stoppedAt;
         this.syncHandoffs(task);
@@ -1990,6 +1990,7 @@ export class Tasks {
       (t) =>
         t.kind !== "epic" &&
         t.chatId === chat.id &&
+        !this.externalOwnsTurn(t) &&
         (t.status === "working" || t.status === "blocked" || t.status === "review"),
     );
     if (!task) return;
@@ -2048,7 +2049,7 @@ export class Tasks {
   finished(run) {
     const taskId = run.taskId || run.chatTaskId;
     const task = taskId ? this.all.find((t) => t.id === taskId) : null;
-    if (!task || task.status !== "working") return;
+    if (!task || task.status !== "working" || this.externalOwnsTurn(task)) return;
     if (this.ws.pipelines?.handlesRun(task, run)) return this.ws.pipelines.runFinished(task, run);
     if (task.runId && task.runId !== run.id && task.chatId && this.ws.active?.has(task.chatId)) return;
     const from = task.status;
@@ -2365,21 +2366,45 @@ export class Tasks {
     if (from !== "working") this.ws.events?.emit("task.status", { task, from, to: "working" });
     return task.externalDispatch;
   }
+  // A relay chat's local turns cannot take over an open request or resume a stopped one.
+  externalOwnsTurn(task) {
+    const dispatch = task.externalDispatch;
+    return dispatch && (!dispatch.settled || (dispatch.stopped && task.status === "blocked"));
+  }
+  activeExternalTasks() {
+    const byChat = new Map();
+    for (const task of this.all) {
+      if (task.status === "working" && task.chatId && task.externalDispatch?.chatId === task.chatId && !task.externalDispatch.settled) {
+        byChat.set(task.chatId, task);
+      }
+    }
+    return byChat;
+  }
   /** Cancels an active external task dispatch and marks the task Blocked. */
-  stopExternal(id, { by = "person", note = "Stopped." } = {}) {
+  stopExternal(id, { by = "person", note = "Stopped" } = {}) {
     const task = this.get(id);
     if (task.status !== "working" || !task.externalDispatch || task.externalDispatch.settled) return task;
-    this.cancelExternalDispatch(task);
+    // Inbox cancellation synchronously wakes recovery. Only Stop should record this transition.
+    const syncing = this._syncingExternal;
+    this._syncingExternal = true;
+    try {
+      if (!cancelExternalWork(this.ws, task.externalDispatch)) throw new Error("Could not cancel the external task request.");
+      task.externalDispatch.settled = true;
+      task.externalDispatch.stopped = true;
+    } finally {
+      this._syncingExternal = syncing;
+    }
     const now = Date.now();
     const from = task.status;
     task.status = "blocked";
-    task.problem = noteField(note) || "Stopped.";
+    task.problem = noteField(note) || "Stopped";
     task.updatedAt = now;
     if (by === "person" || by === "owner") {
       delete task.externalHops;
       delete task.externalLineage;
     }
     this.recordHistory(task, from, "blocked", { by, note: task.problem, at: now });
+    this.syncBackToProjectTodo(task);
     this.ws.save();
     this.ws.events?.emit("task.status", { task, from, to: "blocked", by, note: task.problem });
     return task;

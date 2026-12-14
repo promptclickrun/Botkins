@@ -1609,7 +1609,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       });
       turn?.catch((err) => console.error("Workspace turn:", err.message));
     },
-    stop: (id) => workspace.stop(id),
+    stop: (id, externalTaskRequestId) => workspace.stop(id, { externalTaskRequestId }),
     stopHelper: (id, helperId) => workspace.stopHelper(id, helperId),
     // One subagent or teammate worker in full, for its Open view ("child-work-v1"). Stop is stopHelper.
     childWorkDetail: (chatId, id) => workspace.childWorkDetail(chatId, id),

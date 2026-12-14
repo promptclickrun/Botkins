@@ -831,6 +831,8 @@ An `isolated` role has a reduced set of actions and single-bot text chat. The ho
 
 ## External agents (`external-agents-v1`)
 
+An active external task or pipeline stage advertises `externalTaskRequestId` on its chat summary. Only hosts that send this field support `stop(chatId, externalTaskRequestId)`. The Task Board and chat use the same chat control permission. A stale request ID stops nothing. Older clients can still call `stop(chatId)` for the current turn. A local turn takes precedence over external work for that unqualified call.
+
 Owner-device-only management for external principals (`workspace.inbox.principals`, Settings › Team › External agents). Members, gadgets and browser extensions are refused every call. Invitation codes (`bkinv1_…`) and credential tokens (`bkx1.…`) are returned once from creation, issuance or rotation inside the sealed session and are never returned in overview, detail or audit responses.
 
 | Call | Answer |

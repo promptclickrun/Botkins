@@ -440,6 +440,29 @@ test("ExternalAgentDetail edits resources via shared editor and exposes desktop 
   );
 });
 
+test("Stop task confirms the original chat and request, and needs chat control", async t => {
+  const alerts: { buttons?: { text?: string; onPress?: () => void }[] }[] = [];
+  const calls: unknown[][] = [];
+  let control = true;
+  let request = "attempt-1";
+  const { StopExternalTask } = phoneModule("../src/features/work/StopExternalTask", {
+    ...makeBaseImports(alerts),
+    "@/state/hooks": { useCan: () => control, useChat: () => ({ externalTaskRequestId: request }) },
+    "@/state/store": { useApp: (read: (s: { synced: boolean }) => unknown) => read({ synced: true }) },
+    "@/state/link": { api: { stop: async (...args: unknown[]) => calls.push(args) }, attempt: (p: Promise<unknown>) => p },
+  });
+  const screen = await mount(el(StopExternalTask, { chatId: "task-chat" }));
+  t.after(screen.unmount);
+  await act(async () => screen.root.root.findByType("Button").props.onPress());
+  assert.equal(calls.length, 0);
+  request = "attempt-2";
+  alerts[0]?.buttons?.find(b => b.text === "Stop task")?.onPress?.();
+  assert.deepEqual(calls, [["task-chat", "attempt-1"]]);
+  control = false;
+  await act(async () => screen.root.update(el(StopExternalTask, { chatId: "task-chat" })));
+  assert.equal(screen.root.root.findAllByType("Button").length, 0);
+});
+
 test("TaskEditor keeps unavailable/revoked external actors visible and requires confirmation to remove revoked reviewers", async (t) => {
   const alerts: { title: string; message?: string; buttons?: { text?: string; style?: string; onPress?: () => void }[] }[] = [];
   const base = makeBaseImports(alerts);
@@ -499,6 +522,7 @@ test("TaskEditor keeps unavailable/revoked external actors visible and requires 
     "./pipelines": { canOfferEnableBypassAndRetry: () => false, findPipeline: () => null, pipelineIdOf: () => null },
     "./TaskPipeline": { PipelineChips: "PipelineChips", TaskPipelinePanel: "TaskPipelinePanel" },
     "./useExternalActors": { useExternalActors: () => [revokedAgent] },
+    "./StopExternalTask": { StopExternalTask: "StopExternalTask" },
     "../../../../desktop/src/shared/externalActors": sharedExternalActors,
   });
 

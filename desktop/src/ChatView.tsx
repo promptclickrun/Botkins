@@ -95,6 +95,7 @@ import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
+import { StopExternalTask } from "./StopExternalTask";
 import { LinkPreviewCard, useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
 import { type IslandUpdate } from "./island";
@@ -2603,6 +2604,9 @@ function ChatViewBody({
         )}
         {chat.waitingForOwner && <div className="chat-typing-bar" role="status">Waiting for the owner to approve</div>}
         {!canSend && <div className="chat-typing-bar" role="status">Read-only chat</div>}
+        {canSend && chat.externalTaskRequestId && (
+          <StopExternalTask key={chat.id} chat={chat} state={state} fail={e => setNotice(e instanceof Error ? e.message : String(e))} />
+        )}
         {canSend && requests[0] && (
           <RequestPanel
             key={requests[0].id}

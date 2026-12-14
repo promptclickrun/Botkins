@@ -23,6 +23,7 @@ import { Button } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { RichText } from "./RichText";
 import { useAsk } from "./Pages";
+import { StopExternalTask } from "./StopExternalTask";
 import { externalActors } from "./shared/externalActors";
 import { useExternalActors } from "./useExternalActors";
 import type {
@@ -999,6 +1000,7 @@ export function TaskDrawer({
                 <span>
                   <MessageCircle size={14} aria-hidden="true" /> Linked thread · {linkedChat.title}
                 </span>
+                {current?.status === "working" && current.chatId === linkedChat.id && <StopExternalTask chat={linkedChat} state={state} fail={fail} />}
                 <button type="button" className="btn soft small" onClick={() => openChat(linkedChat.id)}>
                   Jump to thread
                 </button>

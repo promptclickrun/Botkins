@@ -804,12 +804,13 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
     async "chats.stop"([ref], { signal } = {}) {
       const resolved = await resolveChat(ref, signal);
       if (resolved.kind === "remote") {
+        const request = resolved.chat.externalTaskRequestId;
         const working = isRemoteChatWorking(resolved.snapshot, resolved.rawId);
-        if (working) await callRemote(resolved.host.id, "stop", [resolved.rawId]);
-        return { id: resolved.id, title: resolved.chat.title, stopped: working };
+        if (working || request) await callRemote(resolved.host.id, "stop", working ? [resolved.rawId] : [resolved.rawId, request]);
+        return { id: resolved.id, title: resolved.chat.title, stopped: working || !!request };
       }
       const found = resolved.chat;
-      const working = workspace.active.has(found.id);
+      const working = workspace.active.has(found.id) || workspace.tasks.activeExternalTasks().has(found.id);
       if (working) await handlers.stop(found.id);
       return { id: found.id, title: found.title, stopped: working };
     },

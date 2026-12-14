@@ -35,6 +35,7 @@ import { api, attempt } from "@/state/link";
 import { externalActors, type ExternalChoice } from "../../../../desktop/src/shared/externalActors";
 import type { ExternalPrincipalSummary } from "../../../../desktop/src/shared/externalAgents";
 import { useExternalActors } from "./useExternalActors";
+import { StopExternalTask } from "./StopExternalTask";
 import { showToast, useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import {
@@ -1077,6 +1078,7 @@ function Editor({
         </View>
       )}
 
+      {task?.status === "working" && !!task.chatId && <StopExternalTask chatId={task.chatId} />}
       {task && <TaskRows task={task} readOnly={readOnly} />}
     </Sheet>
   );
