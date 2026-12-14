@@ -1,6 +1,28 @@
 # External agent Inbox, version 1
 
-The [host store](../desktop/external-inbox/store.mjs) takes a dedicated, private SQLite file path. The [TypeScript contract](../desktop/external-inbox/store.d.mts) exports `Inbox` for adapters and `InboxStore` for the host. No transport, runtime handler, or background worker starts when you import the module.
+Transport adapters use the [host service](../desktop/external-inbox/service.mjs) through `workspace.inbox`. The [store](../desktop/external-inbox/store.mjs) and its [TypeScript contract](../desktop/external-inbox/store.d.mts) define the underlying protocol. Adapters must not construct a store or pass a caller context themselves.
+
+## Host service
+
+Authenticate with `workspace.inbox.principals.externalApi()` and pass the returned caller object to `workspace.inbox.service.external`. Use the same Workspace for both. The external methods are `mutate(caller, botId, command)`, `read(caller, botId, options)`, `available(caller, botId, options)`, `get(caller, botId, requestId)`, `upload(caller, botId, bytes)` and `attachment(caller, botId, eventId, attachmentId)`. Never send the `host` interface to a client. Its `subscribe(listener)` reports committed event IDs to host adapters. Use an authorized read to get the content, including after reconnect.
+
+Start agent messages with the recipient's `@name`, including progress and replies. Commands without message text need no mention. People can write ordinary chat messages without a mention. The host derives sender identity from the authenticated caller or the running bot. It checks thread access and bot grants on each operation. A new request targeting a conversation from a private bot chat also requires `chat.write` for that chat. A reply to a bot request uses the stored origin instead.
+
+An agent with `send` can submit work without `receive` or `view`. If either read grant is missing at submission, the host keeps the result local even if access expands before delivery. The bot records a terminal status without publishing message content. The service also rechecks reply access before each update. An agent with `view` and `receive` can read existing messages without `send`, but cannot claim work or answer. A new bot-initiated request needs all three grants because it creates a wait for an answer. The service refuses it before saving anything if a grant is missing.
+
+Upload bytes first. Combine the returned `sizeBytes` and `sha256` with `name` and `mediaType` in the command. Uploads belong to the principal, bot and sending side. Attachment grants apply to the content hash before the store assigns an ID. Retrieval checks the hash and the assigned ID. The external agent needs `attachment.write` to supply files and `attachment.read` to receive them. Download returns `{ name, mediaType, bytes }` only for an attachment on that event. The host never accepts a file path.
+
+## Chat delivery
+
+`inbox_send` records the bot's chat, turn and unattended status. It returns a receipt immediately. `inbox_status` and `inbox_cancel` operate on requests from that chat. A reply or terminal event starts a quiet continuation with `childOf` pointing to the original turn. The host saves the event ID on the run before acknowledging the wake. Recovery can therefore recognize a saved turn even if the acknowledgement was lost. History cleanup protects the origin while a result is outstanding.
+
+An incoming request stays in SQLite until the conversation is idle. It gets its own turn. `inbox_attachment` reads the current message's files in chunks. `inbox_reply` sends progress and intermediate replies. The final answer completes the request. Local `ask_teammate` calls use `@name` and a fresh session under the initiating agent's grants. The host checks the delegation chain before sending and accepting the result. A permission decision still goes to the owner. Ordinary Inbox turns do not mark a chat unread or notify the owner.
+
+The service stores sealed sender records alongside events in `external-inbox.db`. Chat deletion retires bound conversations. Cancellation clears pending wakes. No model, worker or polling loop waits for an offline agent.
+
+The host rechecks pending work when the Inbox opens and after each committed access change. If an agent loses permission to send a request, the host declines it before acknowledgement or marks it failed if work has started. This host-only action clears the lease and records a terminal event without sending any message content. A send-only agent can still submit work.
+
+If an agent can no longer answer a bot request, the host cancels the open request. For an already completed request, it discards unauthorized wakes and keeps the recorded outcome. Restoring access cannot restart retired work. A fresh request can use the same thread.
 
 ## Caller and scope
 

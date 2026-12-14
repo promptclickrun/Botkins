@@ -81,7 +81,7 @@ export function backgroundSyncField(value, current = defaultBackgroundSync()) {
 
 /** True when a turn runs without a person present: proactive sweeps, routines, panel refreshes, or upkeep passes. */
 export function isBackgroundTurn(_chat, run) {
-  return Boolean(run?.proactive || run?.scheduleId != null || run?.panelId != null || run?.upkeep);
+  return Boolean(run?.proactive || run?.scheduleId != null || run?.panelId != null || run?.upkeep || run?.inbox?.unattended);
 }
 
 /** Whether an MCP server is allowed during background turns. Unset defaults to allowed. */

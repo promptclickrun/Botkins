@@ -68,6 +68,7 @@ export type AgentMessageFrom = { kind: "agent"; agentId: string; name: string; r
 
 export interface ExternalPrincipals {
   readonly path: string;
+  onChange(listener: () => void): () => void;
   // Owner management. Every one writes an audit entry.
   listRoles(): Role[];
   saveRole(role: { id?: string; name: string; policy: unknown }, actor: OwnerActor): Role;
@@ -126,4 +127,4 @@ export type ExternalApi = Readonly<Pick<ExternalPrincipals, (typeof EXTERNAL_MET
  * is refused at run time.
  */
 export function ownerActor(options?: { deviceId?: string }): OwnerActor;
-export function createExternalPrincipals(options: { dataDir: string | (() => string); now?: () => number; log?: (line: string) => void }): ExternalPrincipals;
+export function createExternalPrincipals(options: { dataDir: string | (() => string); now?: () => number; log?: (line: string) => void; onChange?: () => void }): ExternalPrincipals;

@@ -78,6 +78,7 @@ export class Teamwork {
     const grants = turnGrants(this.ws, chat, task);
     return this.ws.state.bots
       .filter((b) => grants.bot(b.id) && b.id !== bot.id && b.teamwork !== false && !b.hidden && (!project || canUseProject(this.ws.state, b, project)))
+      .filter(b => !task?.run?.inbox || this.ws.inbox.canDelegate(task.run, task, b.id))
       .slice(0, MAX_TEAM);
   }
   /** What a bot is told about its team. "" when it has none here. */
@@ -434,7 +435,7 @@ export class Teamwork {
       ...this.work.tools(bot, chat, run, task, catalog),
       define("ask_teammate", {
         description:
-          "Ask a teammate and wait up to four minutes. If they need longer, their reply comes back to this chat. " + (localNames ? "Local teammates: " + localNames + ". " : "") +
+          (run?.inbox ? "Ask a local teammate by @name. " : "Ask a teammate and wait up to four minutes. If they need longer, their reply comes back to this chat. ") + (localNames ? "Local teammates: " + localNames + ". " : "") +
           (remote ? "For a bot on another computer, use the host ID and bot ID from list_host_teammates. " : "") +
           "They see only your message, so include the goal, the facts they need and what to send back. To ask several teammates at once, call this tool once for each in the same step.",
         parameters: {
@@ -483,8 +484,10 @@ export class Teamwork {
     if (!helper)
       throw new Error("No teammate is named “" + String(teammate ?? "").slice(0, 60) + "”. Your teammates: " + (team.map((b) => b.name).join(", ") || "none") + ".");
     if (typeof message !== "string" || !message.trim()) throw new Error("Write the message for " + helper.name + ".");
+    const provenance = run.inbox && this.ws.inbox.delegate(run, task, helper.id);
+    if (provenance && !String(teammate).trim().startsWith("@")) throw new Error(`Address the teammate as @${helper.name}.`);
     if (message.length > MESSAGE_MAX) throw new Error("Keep the message under " + MESSAGE_MAX.toLocaleString("en-US") + " characters.");
-    const sessionKind = rawSession ?? "chat";
+    const sessionKind = provenance ? "fresh" : rawSession ?? "chat";
     if (!ASK_SESSIONS.includes(sessionKind)) throw new Error("Choose a session: " + ASK_SESSIONS.join(", ") + ".");
     if (remote && sessionKind !== "chat") throw new Error("A teammate on another computer answers in its chat session only.");
     if (rawPattern !== undefined && !ROUTER_PATTERNS.includes(rawPattern)) throw new Error("pattern is single, cascade or critique.");
@@ -560,6 +563,7 @@ export class Teamwork {
     const prompt = (whose ? whose + "\n" : "") + "Message from " + bot.name + " (" + bot.role + "):\n" + content;
     const parent = task;
     task = this.ws.childWork.begin(chat, run, parent, entry.id, "Teammate", helper.name);
+    if (provenance) task.inboxProvenance = provenance;
     const chosen = remote ? undefined : selection ?? helper.model ?? this.ws.state.settings.model;
     const model = chosen?.provider === "botkins-router" ? this.ws.router?.resolve(chosen) : chosen;
     const agent = {
@@ -601,8 +605,8 @@ export class Teamwork {
       this.ws.childWork.finish(chat, entry.id, entry.reply ?? entry.error);
     }
     };
-    try { return await bounded(work(), this.ws.childWork.waitMs, pending); }
-    finally { if (this.ws.active.get(chat.id) === parent && !parent.ended) this.ws.childWork.received(chat, entry.id); }
+    try { return await (provenance ? work() : bounded(work(), this.ws.childWork.waitMs, pending)); }
+    finally { if (!provenance && this.ws.active.get(chat.id) === parent && !parent.ended) this.ws.childWork.received(chat, entry.id); }
   }
   async listNodeFiles(chat, bot, run, task, rawArgs, invocation) {
     const { host, project, path: relPath = "" } = rawArgs;
@@ -907,7 +911,9 @@ export class Teamwork {
           if (recordChildReasoning(entry, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
         } else recordActivity(entry, event, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
       });
+      if (run.inbox) this.ws.inbox.validate(run, task);
       const { text } = await session.send({ prompt });
+      if (run.inbox) this.ws.inbox.validate(run, task);
       if (over()) throw stopped();
       if (!text) throw new Error("no reply came back");
       return recordExchange(text);
@@ -921,6 +927,7 @@ export class Teamwork {
         }
         if (typeof recovered === "string" && recovered.trim()) {
           if (over()) throw stopped();
+          if (run.inbox) this.ws.inbox.validate(run, task);
           return recordExchange(recovered.trim());
         }
       }

@@ -100,6 +100,8 @@ import { Summaries } from "./summaries.mjs";
 import { Wiki } from "./wiki.mjs";
 import { Notes } from "./notes.mjs";
 import { InboxTodos } from "./inbox-todos.mjs";
+import { InboxDelivery, inboxAdmission } from "./external-inbox/delivery.mjs";
+import { inboxTools } from "./external-inbox/tools.mjs";
 import { MacTools, macToolsField } from "./mactools.mjs";
 import {
   allowBackgroundServer,
@@ -920,6 +922,7 @@ export class Workspace {
     // Botkins Router ("model-router-v1", desktop/router.mjs): opt-in, nothing runs unless it is chosen.
     this.router = new Router(this);
     this.childWork = new ChildWork(this);
+    this.inbox = new InboxDelivery(this);
     this.mentions = new Mentions(this);
     // Auto-summarize: a chat is named from its first message, then again every few turns (desktop/summaries.mjs).
     this.summaries = new Summaries(this);
@@ -1012,7 +1015,7 @@ export class Workspace {
         const chat = this.state.chats.find((c) => c.id === run.chatId);
         const message = chat?.messages.find((m) => m.runId === run.id && m.role === "user");
         // A routine's script that Botkins closed during is not run again on its own (desktop/routines.mjs).
-        if (!run.stopRequested && !run.scriptRunning && message && this.state.bots.some((b) => b.id === chat.botId)) continue;
+        if (!run.stopRequested && !run.scriptRunning && (message || (chat && run.inbox && run.reaction)) && this.state.bots.some((b) => b.id === chat.botId)) continue;
         if (chat) commitInterim(chat, run, { stream: run.recovery?.draft, speaker: isGroup(chat) ? run.recovery?.botId : undefined });
         run.ending = run.stopRequested ? "stopped" : "interrupted";
         run.status = run.stopRequested ? "Stopped" : "Interrupted";
@@ -1113,6 +1116,7 @@ export class Workspace {
       if (!this.active.has(chatId)) this.drain(chatId);
     }
     this.childWork.recover();
+    this.inbox.recover();
     return turns;
   }
 
@@ -1155,6 +1159,7 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    this.inbox.close();
     if (this.priceTimer) clearInterval(this.priceTimer);
     if (this.tracePruneTimer) clearInterval(this.tracePruneTimer);
     if (this.watchdogTimer) {
@@ -2267,6 +2272,9 @@ export class Workspace {
   send(chatId, text, options = {}) {
     if (this.closing) throw new Error("Botkins is closing");
     const { attachments: files, quote: rawQuote, mentions: rawMentions, promptTags, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, taskResult, ...context } = options;
+    delete context.inbox;
+    if (options[inboxAdmission]) context.inbox = options[inboxAdmission];
+    delete context[inboxAdmission];
     // The Botkins Router policy routed work hands on (a task, a pipeline stage): checked, and only from Botkins itself
     // (the Link drops it: link/methods.mjs). A member's or a channel's message never carries one.
     const routerPolicy = !author?.memberId ? policyField(rawPolicy) : null;
@@ -2627,7 +2635,7 @@ export class Workspace {
    * message from the person is added: the prompt is for the bot only. The turn stays hidden from
    * the apps until it really replies, and a [SILENT] answer leaves nothing at all.
    */
-  reactionTurn(chatId, prompt, { emoji, child, agent, coordinatorWake, title, agentOrigin = agentOriginOf(child) } = {}) {
+  reactionTurn(chatId, prompt, { emoji, child, agent, coordinatorWake, title, agentOrigin = agentOriginOf(child), [inboxAdmission]: inbox } = {}) {
     if (this.closing) throw new Error("Botkins is closing");
     const chat = this.state.chats.find((c) => c.id === chatId);
     if (!chat || this.active.has(chatId)) throw new Error("Chat unavailable or already working");
@@ -2644,11 +2652,23 @@ export class Workspace {
       Object.assign(run, { agent: { botId: agent.botId }, ...(coordinatorWake && { coordinatorWake }), ...(title && { title }) });
     }
     if (agentOrigin) run.agentOrigin = agentOrigin;
+    if (inbox) run.inbox = inbox;
     this.state.runs.unshift(run);
     return this.startTurn(chat, bot, { role: "user", text: prompt, runId: run.id, time, author: child?.author, also: child?.also }, run, false);
   }
 
   startTurn(chat, bot, message, run, recovering) {
+    if (recovering && run.inbox) {
+      message = this.inbox.resumeMessage(run, chat);
+      if (!message) {
+        Object.assign(run, { status: "Stopped", ending: "stopped", finished: Date.now() });
+        delete run.recovery;
+        this.active.delete(chat.id);
+        this.save();
+        this.inbox.schedule();
+        return Promise.resolve();
+      }
+    }
     // The displayed author can be a bot. Keep the initiating agent on the run across retries.
     const origin = agentOriginOf(run) ?? agentOriginOf(message);
     if (origin) run.agentOrigin = origin;
@@ -2797,6 +2817,7 @@ export class Workspace {
     if (list.length) this.queues.set(chatId, list);
     else this.queues.delete(chatId);
     this.save();
+    if (!list.length) this.inbox.recover();
   }
   /** Try the provider's live input channel. Other providers deliver after the reply. */
   flushSteering(chat) {
@@ -3086,6 +3107,7 @@ export class Workspace {
   retry(runId, { allowScript = false } = {}) {
     const run = this.state.runs.find((r) => r.id === runId);
     if (!run) throw new Error("Unknown work item");
+    if (run.inbox) throw new Error("This request belongs to the Inbox. Ask the sending agent to start a new request.");
     const chat = this.chat(run.chatId);
     if (run.proactive) {
       if (!this.proactive.owns(chat)) throw new Error("This proactive routine is no longer configured.");
@@ -3529,6 +3551,7 @@ export class Workspace {
     return this.locked(chatId, () => {
       idle();
       changeMainContext(chat, action, value);
+      this.inbox.recover();
       this.recordCacheBreak(chat, "new_session");
       this.reactionTurns.forget(chatId);
       this.clearCatalogs();
@@ -3742,6 +3765,7 @@ export class Workspace {
       ...safe(() => this.sidepane.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.tasks.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.teamwork.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...inboxTools(this, probeBot, probeChat, probeRun, probeTask, true),
       ...safe(() => this.subagents.tools(probeBot, probeChat, probeRun, probeTask)),
     ];
     const byName = new Map();
@@ -4517,6 +4541,7 @@ export class Workspace {
                 ...this.sidepane.tools(bot, chat, run, task),
                 ...this.tasks.tools(bot, chat, run, task),
                 ...this.teamwork.tools(bot, chat, run, task),
+                ...inboxTools(this, bot, chat, run, task),
                 ...this.subagents.tools(bot, chat, run, task),
               ]),
         ];
@@ -4525,6 +4550,7 @@ export class Workspace {
       if (!tool || typeof tool.handler !== "function") return tool;
       const origHandler = tool.handler;
       return withToolHandler(tool, (...args) => {
+        if (run?.inbox) this.inbox.validate(run, task);
         const check = evaluateToolScopeDecision(this, bot, chat, run, task, tool.name, { tool });
         if (!check.allowed) throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
         if (tool.family === "computerUse") {
@@ -7003,11 +7029,12 @@ export class Workspace {
     if (!run.reaction || run.revealed) return true;
     if (mayBeSilent(task.stream)) return false;
     run.revealed = true;
-    delete run.notify;
+    if (!run.inbox) delete run.notify;
     return true;
   }
 
   async sendTurn(session, run, task, bot, input) {
+    if (run.inbox) this.inbox.validate(run, task);
     const chat = this.chat(run.chatId);
     // A project chat uses group sessions, but only one speaker answers a person's message.
     const allowSteer = (!isGroup(chat) || (chat.projectChat && !run.reaction)) && run.scheduleId == null && !run.panelId;
@@ -7359,7 +7386,7 @@ export class Workspace {
         const replied = chat.messages.some((m) => m.runId === run.id && m.role === "assistant") || hasPendingRunA2uiSurfaces(run);
         if (replied) {
           run.revealed = true;
-          delete run.notify;
+          if (!run.inbox) delete run.notify;
         }
       }
       run.status = failures.length === order.length ? "Needs you" : "Completed";
@@ -8168,7 +8195,7 @@ export class Workspace {
             const toolName = String(event.data?.toolName ?? "").replace(/^mcp__[^_]+__/, "");
             if (run.reaction && !run.revealed && toolName && toolName !== "react" && toolName !== "emote") {
               run.revealed = true;
-              delete run.notify;
+              if (!run.inbox) delete run.notify;
               this.notify();
             }
             // Text that may still be a [SILENT] answer to a reaction is not kept as a message.
@@ -8315,7 +8342,7 @@ export class Workspace {
         } else if (run.reaction && !run.revealed) {
           // Only a card or other result came of it: that is a reply, and it is shown.
           run.revealed = true;
-          delete run.notify;
+          if (!run.inbox) delete run.notify;
         }
         if (empty && !hasUi && !hasUpdatedA2ui && !hasInterim && !botSteps(run.steps).length && !task.stream?.trim() && !routine && !run.reaction && task.reactedBy !== bot.id)
           throw new Error(bot.name + " finished without a reply.");
@@ -9120,8 +9147,8 @@ export function settleQuietRun(run) {
   if (run?.workflowQuiet === true && run.status !== "Completed" && run.status !== "Working") delete run.notify;
 }
 
-/** A quiet workflow step's turn that finished well: no notification and no unread mark. */
-const quietDone = (run) => run?.workflowQuiet === true && run.notify === false && run.status === "Completed";
+/** Inbox traffic stays quiet even on failure. Quiet workflows surface failures. */
+const quietDone = (run) => !!run?.inbox || (run?.workflowQuiet === true && run.notify === false && run.status === "Completed");
 
 export { isContentFilterError };
 

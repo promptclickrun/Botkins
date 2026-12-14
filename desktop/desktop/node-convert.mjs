@@ -3537,6 +3537,7 @@ export async function removeBotForConversion(ws, botId) {
 
   const chatIds = new Set(chats.map((c) => c.id));
   ws.mcpApps?.removeChats?.([...chatIds]);
+  ws.inbox?.removeChats([...chatIds]);
   ws.state.bots = ws.state.bots.filter((b) => b.id !== botId);
   ws.state.chats = ws.state.chats.filter((c) => !chatIds.has(c.id));
   ws.state.runs = ws.state.runs.filter((r) => !chatIds.has(r.chatId));
