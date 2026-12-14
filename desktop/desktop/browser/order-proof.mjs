@@ -1,7 +1,7 @@
 // Serialized as a function into Chromium's isolated world by both payment adapters.
 // No external bindings, page scripts, caller selectors or payment field values. Only
 // inspection may await a digest. The final comparison and click share one JS task.
-export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId }, target, mirrored) {
+export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId }, target, mirrored, isAction) {
   const fail = () => { throw new Error(); };
   const refused = { refused: "order_mismatch" };
   try {
@@ -99,7 +99,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(key)));
       return (shop ? "shop_" : "dom_") + Array.from(new Uint8Array(hash), n => String.fromCharCode(97 + (n >> 4), 97 + (n & 15))).join("");
     };
-    const buttons = all('button,input[type="submit"],[role="button"]').filter(el =>
+    const buttons = all('button,input[type="submit"],[role="button"]').filter(el => isAction ? isAction(el, currency) :
       /^(?:pay|place order|complete order|submit payment|subscribe)\b/i.test(el.tagName === "INPUT" ? el.value : el.innerText.trim()));
     const rows = all('[data-line-item],[data-line-item-id],[data-testid="line-item"],.product[data-variant-id],[itemprop="orderedItem"]');
     if (rows.length > 50) fail();

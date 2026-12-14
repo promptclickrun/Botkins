@@ -88,6 +88,34 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     assert.equal(await reason(), 'multiple_submit_buttons');
     assert.deepEqual(await observe('[inputs,clicks]'), [0,0]);
   });
+  it('distinguishes split payment from mirrored default order buttons', async t => {
+    const place = '<button>Place order</button>';
+    const { engine, args, observe } = await fixture(t, `
+      <button role="button" aria-label="Pay with two cards">Pay with two cards</button>
+      ${place}${total}<input id="cvv">
+      <div role="dialog" aria-label="Add card"><input id="number"><input id="expirationDate"><input id="cvv"></div>${place}
+      <script>window.actions = []; document.addEventListener('click', e => actions.push(e.target.innerText))</script>`, { plain: true });
+    const review = () => engine.paymentInspect({ ...args, phase: 'review' });
+    const inspected = await review();
+    assert.equal(inspected.supported, true, inspected.refusalCode);
+    for (const caption of ['Pay later', 'PayPal', 'Pay now', 'Pay $12.34']) {
+      await observe(`document.querySelector('button').textContent = '${caption}'`);
+      const next = await review();
+      if (caption === 'Pay later' || caption === 'PayPal') assert.equal(next.supported, true);
+      else assert.equal(next.refusalCode, 'multiple_submit_buttons');
+    }
+    await observe(`document.querySelector('button').textContent = 'Pay with two cards'`);
+    for (const [attr, value] of [['type','button'],['type','reset'],['formmethod','post'],['formenctype','text/plain']]) {
+      await observe(`document.querySelectorAll('button')[2].setAttribute('${attr}','${value}')`);
+      assert.equal((await review()).refusalCode, 'multiple_submit_buttons');
+      await observe(`document.querySelectorAll('button')[2].removeAttribute('${attr}')`);
+    }
+    const result = await engine.paymentCardFill({ ...args, expectedOrder: inspected.checkout, card: card(), submit: true });
+    assert.equal(result.submitted, true);
+    assert.deepEqual(await observe(`[inputs, actions, document.querySelector('#app-shell > input').value === '',
+      [...document.querySelectorAll('[role=dialog] input')].every(el => !!el.value)]`), [3, ['Place order'], true, true]);
+  });
+
   it("fills a formless card sheet and clicks only the pinned submitter", async t => {
     const place = '<button type="submit">Place order</button>';
     const { engine, args, observe } = await fixture(t, `${place}${total}<input id="cvv">${place}
