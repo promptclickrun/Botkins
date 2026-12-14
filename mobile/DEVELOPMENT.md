@@ -256,6 +256,8 @@ iPhone Duo (iOS 27.1) has two displays and a hinge. Built 2026-11-21 from the ow
 
 **Phone layout.** The `index` route stays the launch target even when Threads is to its left. `src/features/home/Main.tsx` selects Inbox (`InboxPage.tsx`, saved as `brief`), List or Carousel. Keep existing preferences, custom pins, no-bot setup and member restrictions. Projects uses the `studio` route on the bar and `/projects` as a page. Work stays in All and can be pinned. A phone's Projects pin survives desktop sidebar sync. The earlier defaults below are historical.
 
+**Inbox weather.** On iOS, scroll the forecast back to the top, then drag down. Reverse the drag to keep the sheet open or finish it to dismiss. The forecast and weather alerts share the native swipe gesture.
+
 **Inbox pins.** `InboxBots.tsx` centers multiple 96-point faces with names. Computer names remain available in Edit and to screen readers. Only an overflowing row snaps to bot positions, with a full group at both ends. Names stay on the same baseline as faces scale. Reduce Motion keeps face sizes fixed. A single bot keeps its detailed row.
 
 **Decisions and chat.** Brief, Work and the tab badge use `waitingItems` with access for each computer. Open `/chat/request` with both `id` and `chatId`, never a queue position. A node job keeps its own approval screen. Chat views is collapsed by default in the measured banner slot. Thread closes it; Plan opens the project or chat to-dos, Files reuses the workspace browser, and Activity opens the latest turn. Keep the context meter, overflow, composer, glass, feed and keyboard handling independent of that switcher.

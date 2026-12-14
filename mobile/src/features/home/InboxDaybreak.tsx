@@ -125,7 +125,7 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
       <TriangleAlert size={18} color="#251805" />
       <T variant="subhead" weight="600" color="#251805" style={{ flexShrink: 1 }}>{view.warning}</T>
     </Tap>}
-    {sheet && <Modal animationType={moving ? 'slide' : 'none'} presentationStyle="pageSheet" onRequestClose={close} visible>
+    {sheet && <Modal animationType={moving ? 'slide' : 'none'} presentationStyle="pageSheet" allowSwipeDismissal onRequestClose={close} visible>
       <View style={{ flex: 1, backgroundColor: colors.canvas }}>
         {sheet === 'alerts' ? <Sheet title="Weather alerts" onClose={close} contentStyle={{ gap: space.md }}>
           {!view.warnings.length && <T>Alerts are no longer available. Check the National Weather Service for updates.</T>}
