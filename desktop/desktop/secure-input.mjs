@@ -992,6 +992,7 @@ function extensionOutcome(outcome, keys, submitRequested) {
   const filled = Array.isArray(outcome?.filled) ? outcome.filled.filter((k) => typeof k === "string" && allowed.has(k)) : [];
   const missing = Array.isArray(outcome?.missing) ? outcome.missing.filter((k) => typeof k === "string" && allowed.has(k)) : [];
   const out = { applied: true, filled, missing };
+  if (outcome?.backgroundRequestBlocked === true) out.backgroundRequestBlocked = true;
   if (typeof outcome?.stepHint === "string" && ALLOWED_STEP_HINTS.has(outcome.stepHint)) {
     out.stepHint = outcome.stepHint;
   }

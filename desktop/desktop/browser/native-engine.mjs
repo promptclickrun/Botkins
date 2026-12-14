@@ -785,6 +785,7 @@ export class NativeBrowserEngine {
 
   async _refreshSecretLock(tab, signal) {
     if (!tab?.secretLock) return null;
+    const lock = tab.secretLock;
     try {
       const liveOrigin = new URL(tab.url || "").origin;
       if (liveOrigin && liveOrigin !== "null" && liveOrigin !== tab.secretLock.origin) {
@@ -805,7 +806,7 @@ export class NativeBrowserEngine {
         { sessionId: tab.sessionId, signal, timeoutMs: 2500 },
       );
       const status = res?.result?.value;
-      if (status?.ok === true) {
+      if (status?.ok === true && tab.secretLock === lock) {
         if (!status.sameDoc || status.active === false || (status.origin && status.origin !== tab.secretLock.origin)) {
           tab.secretLock = null;
           return null;
@@ -995,6 +996,7 @@ export class NativeBrowserEngine {
           ),
           mainFrameId: frameId,
           secrets: extractSecretNeedles(rawFields),
+          cardFillOnly: !wantsSubmit && rawFields.some(field => field.kind === 'card-number'),
         });
         allowFormlessSubmit = Boolean(wantsSubmit && tab.navGuard.isSubmitGuardArmed?.());
       }
@@ -1095,12 +1097,16 @@ export class NativeBrowserEngine {
         filled: Array.isArray(out.filled) ? out.filled : [],
         missing: Array.isArray(out.missing) ? out.missing : [],
         submitted: Boolean(out.submitted),
+        ...(submitGuard?.backgroundRequestBlocked && { backgroundRequestBlocked: true }),
         ...(out.submitRefused && { submitRefused: out.submitRefused }),
         ...(out.stepHint && { stepHint: out.stepHint }),
         docToken: out.docToken,
         tabId: tab.id,
         origin: out.origin || expectedOrigin,
       };
+    } catch (error) {
+      if (tab.secretLock) await this._refreshSecretLock(tab, signal);
+      throw error;
     } finally {
       if (submitGuard && !keepGuardArmed) {
         submitGuard.disarm();
