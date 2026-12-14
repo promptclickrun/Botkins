@@ -479,6 +479,16 @@ function Editor({
     if (saved) router.back();
   };
 
+  const reviewing = task?.status === "review" && !isEpic;
+  const statusActions = task && !task.gate && (
+    <StatusActions
+      task={task}
+      canReviewApi={canTaskRoles}
+      canEnableBypass={!readOnly && canOfferEnableBypassAndRetry(task, taskProject)}
+      onBypassEnabled={() => setShipBypass("bypass")}
+    />
+  );
+
   return (
     <Sheet
       title={task ? `${taskShortKey(task)} · ${isEpic ? "Epic" : "Task"}` : isEpic ? "New epic" : "New task"}
@@ -540,6 +550,8 @@ function Editor({
         </View>
       )}
 
+      {reviewing && statusActions}
+
       {!!task?.result && (
         <View style={{ padding: space.lg, gap: space.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
           <T variant="label" color="muted" style={{ textTransform: "uppercase" }}>
@@ -549,14 +561,7 @@ function Editor({
         </View>
       )}
 
-      {task && !task.gate && (
-        <StatusActions
-          task={task}
-          canReviewApi={canTaskRoles}
-          canEnableBypass={!readOnly && canOfferEnableBypassAndRetry(task, taskProject)}
-          onBypassEnabled={() => setShipBypass("bypass")}
-        />
-      )}
+      {!reviewing && statusActions}
 
       {task && (mayInterject || !!task.updates?.length) && (
         <View style={{ gap: space.sm }}>
@@ -944,9 +949,9 @@ function StatusActions({
   if (task.status === "review")
     return (
       <View style={{ gap: space.sm }}>
-        <View style={{ flexDirection: "row", gap: space.md }}>
-          <Button title="Approve" icon={Check} onPress={() => submitReview("approved", "Approved")} style={{ flex: 1 }} />
-          <Button title="Request changes" variant="secondary" onPress={() => setAskingNote((v) => !v)} style={{ flex: 1 }} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
+          <Button title="Approve" icon={Check} onPress={() => submitReview("approved", "Approved")} style={{ flexGrow: 1 }} />
+          <Button title="Request changes" variant="secondary" wrapLabel onPress={() => setAskingNote((v) => !v)} style={{ flexGrow: 1 }} />
         </View>
         {askingNote && (
           <View style={{ gap: space.sm }}>
