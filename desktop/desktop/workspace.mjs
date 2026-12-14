@@ -2642,7 +2642,9 @@ export class Workspace {
       .filter((m) => m.kind === "file" && !attachments.some((a) => a.path === m.path))
       .map((m) => ({ kind: "file", path: m.path, name: m.label }));
     const { promise, resolve } = Promise.withResolvers();
+    const controller = new AbortController();
     const task = {
+      controller, signal: controller.signal,
       run,
       recovering,
       intent: recovering ? (run.recovery?.payloadStage ? "Compacting conversation" : "Resuming reply") : "",
@@ -7288,6 +7290,7 @@ export class Workspace {
       if (run.status !== "Stopped" && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (run?.id) this.turnLocations.delete(run.id);
+      task.controller?.abort();
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       this.events.emit("turn", { chat, run });
@@ -7803,6 +7806,7 @@ export class Workspace {
       const unseenFrom = !run.coordinatorWake && memberSeenBefore < (member.seen ?? 0) ? memberSeenBefore : undefined;
       if (run.coordinatorWake && !this.coordinator.matchesWake(chat, bot, agentOriginOf(task))) {
         task.stopped = true;
+        task.controller?.abort();
         return "";
       }
       // The project card events this catch-up reads; one posted while the member answers is read on its next turn.
@@ -8418,6 +8422,7 @@ export class Workspace {
       if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (run?.id) this.turnLocations.delete(run.id);
+      task.controller?.abort();
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       // Routine delivery may make a chat or Feed card and call save several times.
@@ -8579,6 +8584,7 @@ export class Workspace {
       if (task.forceFinalized) return false;
       clearTimeout(task.forceStopTimer);
       task.forceFinalized = true;
+      task.controller?.abort();
       task.stopped = status === "Stopped" || task.stopped;
       task.ended = true;
       task.finishing = true;
@@ -8802,6 +8808,7 @@ export class Workspace {
     const task = this.active.get(chatId);
     if (task) {
       task.stopped = true;
+      task.controller?.abort();
       task.verifier?.abort();
       // Pi has to leave its current operation before it can admit a steer. Stop wins that
       // race. Keep the person's unsent text in the queue, where Send now can release it.
@@ -8979,7 +8986,7 @@ export const COMPUTER_USE_GUIDANCE =
   "\n1. An API, a first-party tool or a Composio app for the service." +
   "\n2. The person's browser (browser_*): get a snapshot with the page. Prefer browser_batch for related steps by ref. Fill ordinary fields together. Wait for dependent controls and verify the resulting values or cart, not just the click. Keep the same browser and tab. Request a screenshot only for visual details." +
   "\n3. Apps on this computer (computer_*): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token or computer_sequence for related steps. Prefer background delivery. Check the changed controls." +
-  "\n4. The person's other computers (node_*): node_exec, the node file tools, node_computer_* by token; node_screen_input only for an app with no other way in." +
+  "\n4. The person's other computers (node_*): node_exec, the node file tools, node_computer_* by token; node_screen_input only for an app with no other way in. Use node_computer_sequence for related actions in one observed window. On a failed check, stop and observe again." +
   "\n5. Clicking raw screen coordinates is the last resort, after a capture shows exactly where." +
   "\nFor shopping, use merchant_discover when available for supported stores. Check the exact variant, quantity, delivery and final price. Cart estimates are not final. For a requested purchase use the protected payment_request purchase flow if available. Never authorize or retry an order yourself. Only a merchant confirmation proves an order was placed. On a human check, offer the same working tab and pause. Respect site denials. After handback read fresh state before acting.";
 const SECRETS_GUIDANCE =

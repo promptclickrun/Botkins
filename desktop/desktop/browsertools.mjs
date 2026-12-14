@@ -78,7 +78,7 @@ export class BrowserExtensionTools {
           const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
           try {
             const context = {
-              signal: gone.signal,
+              signal: task?.signal ? AbortSignal.any([task.signal, gone.signal]) : gone.signal,
               botId: bot?.id,
               chatId: chat.id,
               unattended,
