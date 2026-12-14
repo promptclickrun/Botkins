@@ -677,10 +677,10 @@ export class OpenCodeSession extends ProviderSession {
         this.lost = "";
         // The message's id is the fork boundary (see OpenCodeProvider.forkSession).
         this.emit("user.message", {}, data?.id);
-        onReady?.(async (next) => {
+        onReady?.(async (next, allowed) => {
           if (this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
           const steered = await this.prepareSteer(next);
-          if (steered.block || this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
+          if (steered.block || this.turn !== turn || turn.ended || this.stopRequested || this.closed || (allowed && !allowed())) return false;
           // Reserved before waiting on the cards' replies, so the turn can't end in that gap
           // without this steer; rechecked before it goes out. A steer that doesn't go out lets
           // an ending the engine already sent through.

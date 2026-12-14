@@ -101,8 +101,8 @@ export function externalAgentIdentity(from: Extract<IncomingFrom, { kind: "agent
   return { name: emoji + name, detail: [source && "via " + source, where].filter(Boolean).join(" ") };
 }
 
-export function incomingCallLine(from: Exclude<IncomingFrom, { kind: "agent" }>, calledBotId: string | undefined, bots: readonly Named[]): string {
+export function incomingCallLine(from: Exclude<IncomingFrom, { kind: "agent" }>, calledBotId: string | undefined, bots: readonly Named[], steeredRunId?: string): string {
   const called = nameOf(bots, calledBotId, "this bot");
   const sender = (from.name || nameOf(bots, from.botId, "A bot")).trim() + (from.hostName ? " on " + from.hostName : "");
-  return sender + " called " + called;
+  return steeredRunId ? "Live update from " + sender : sender + " called " + called;
 }

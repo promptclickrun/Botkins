@@ -2714,6 +2714,7 @@ test("Next cancels only the undelivered part of a burst when execution fails", a
 
 test("Next preserves burst order across async hooks and rejects a late steer", async (t) => {
   const release = Promise.withResolvers();
+  let allowed = true;
   const burst = ["first", "second", "third"];
   const { provider, log } = await nextSetup(t, async (turn) => {
     turn.say("working");
@@ -2723,13 +2724,16 @@ test("Next preserves burst order across async hooks and rejects a late steer", a
   });
   const pluginHooks = { handlers: { onUserPromptSubmitted: async ({ prompt }) => {
     if (prompt === "first") await new Promise(resolve => setImmediate(resolve));
+    if (prompt === "revoked") allowed = false;
   } } };
   const session = await provider.openSession(spec({ sessionId: "steer-gap", pluginHooks }));
   let deliverSteer;
   const pending = session.send({ prompt: "Go" }, undefined, (deliver) => (deliverSteer = deliver));
   while (!deliverSteer) await new Promise((resolve) => setTimeout(resolve, 5));
   const accepted = await Promise.all(burst.map(prompt => deliverSteer({ prompt })));
+  const revoked = await deliverSteer({ prompt: "revoked" }, () => allowed);
   release.resolve();
+  assert.equal(revoked, false, "do not post after a grant changes during the prompt hook");
   assert.deepEqual(accepted, [true, true, true]);
   const res = await pending;
   assert.equal(await deliverSteer({ prompt: "late" }), false);
