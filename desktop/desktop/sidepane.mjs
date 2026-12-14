@@ -240,7 +240,7 @@ export class SidePane {
     return [
       tool(
         "side_pane_show",
-        "Open a tabbed panel in the side pane beside this chat (Studio on desktop). The panel stays with this conversation. Use only when keeping something in view beside the conversation is more useful than showing it in chat. `kind` is \"rich_ui\" (send one self-contained HTML document in `html`, with inline CSS and JavaScript, and optional JSON in `data`; it runs in a sandbox with no network, and reads its data with window.botkins.getData() and onData. On an explicit user action, window.botkins.sendAnswer(text) puts a response in the chat draft for the person to review and send), \"table\" (send `columns` and `rows` of text), \"screen\" (offers a clickable chat card for visible browser automation or interactive desktop actions worth watching; skip code, scripts, terminal work and background checks; only the person can change screen access) or \"details\" (the chat's own details). Each panel becomes a tab, so earlier ones stay. The person can close the pane; if they did during this turn it stays closed and your panel waits as a tab. Use side_pane_update to revise the same item. Once the person is done, use side_pane_close with its id to remove it. Keep your reply short and point to the panel. Use side_pane_web for a website.",
+        "Open a tabbed panel in the side pane beside this chat (Studio on desktop) for work that should stay visible. Choose `kind`. For \"rich_ui\", send self-contained offline `html` with inline CSS/JS and optional JSON `data`. Read it via window.botkins.getData() or onData. On a user action, window.botkins.sendAnswer(text) adds a draft for review. For \"table\", send text `columns` and `rows`. \"screen\" offers a clickable card for live browser or desktop actions worth watching. Skip terminal, code and background work. Only the person can change screen access. \"details\" shows chat details. Use side_pane_web for websites. If the person closed the pane this turn, the tab waits. Point to it briefly. Revise via side_pane_update and remove via side_pane_close when done.",
         {
           kind: { type: "string", enum: ["rich_ui", "table", "screen", "details"] },
           title: { type: "string", description: "A few words for the tab." },
@@ -277,7 +277,7 @@ export class SidePane {
       ),
       tool(
         "side_pane_web",
-        "Show a website beside this chat (Studio on desktop), in the app's own viewer (it stores nothing on this computer, and the person can open the page in their browser from there). Give a full http or https address. A public site can be shown, and so can one that runs on this computer (localhost); other addresses on the local network can't. Depending on the chat's approval setting the person is asked first. Never put anything of the person's in the address. Pass `id` to send a web panel you opened to another address.",
+        "Open a website in the side pane beside this chat. The viewer stores nothing and the person can open the site in their browser. Provide a full public or localhost HTTP(S) URL. Other local network addresses are blocked. Never include personal data in the URL. Chat approval settings apply. Pass `id` to navigate your existing web panel.",
         { url: string, title: { type: "string", description: "A few words for the tab. Left out, the site's name is used." }, id: string },
         ["url"],
         async (args) => {
@@ -295,7 +295,7 @@ export class SidePane {
       ),
       tool(
         "side_pane_update",
-        "Change a panel you opened beside this chat (Studio on desktop). Send new `data` for a rich UI (it reaches the open page at once through onData), a new page in `html`, new `columns` and `rows` for a table, or a new `title`. It doesn't open the pane or bring the panel to the front. Use side_pane_web to change a website's address.",
+        "Update a side pane tab you opened without opening or selecting it. Send new `data` (via onData), `html`, table `columns` and `rows`, or a new `title`. Use side_pane_web to change a website’s address.",
         { id: string, title: string, html: string, data: {}, columns: { type: "array", items: string }, rows: { type: "array", items: { type: "array", items: string } } },
         ["id"],
         (args) => {
@@ -315,7 +315,7 @@ export class SidePane {
       ),
       tool(
         "side_pane_close",
-        "Pass the `id` of a panel you opened to remove it on all devices when it is no longer needed. Studio on desktop dismisses itself when its last visible item goes away. Omit the id to hide the entire pane while retaining its tabs. Leave it open while the person is interacting or using a pinned tab.",
+        "Close your side pane tab by `id` on all devices when it is no longer needed. Omit `id` to hide the pane but keep its tabs. Leave pinned tabs and work in use alone.",
         { id: string },
         [],
         (args) => {
@@ -333,7 +333,7 @@ export class SidePane {
       ),
       tool(
         "side_pane_list",
-        "The panels beside this chat (Studio on desktop), which one is in front, and whether the person closed the pane during this turn.",
+        "List this chat's side pane tabs, the front panel, and whether the person closed the pane this turn.",
         {},
         [],
         () => {
