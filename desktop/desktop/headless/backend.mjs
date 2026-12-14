@@ -204,12 +204,13 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
       throw error;
     }
   }
-  const tabIds = new WeakMap();
+  // ScreenTab gives us a UUID string, not its session object.
+  const tabIds = new Map();
   let tabGeneration = 0;
   const workingTab = {
     paused: false,
     async request(action, token, options = {}) {
-      if (action === "show" && !tabIds.has(token)) tabIds.set(token, randomUUID());
+      if (action === "show" && backend.capabilities.includes("screen-tab-v1") && !tabIds.has(token)) tabIds.set(token, randomUUID());
       const id = tabIds.get(token);
       if (!id || (action !== "stop" && !backend.capabilities.includes("screen-tab-v1"))) {
         throw new Error("Reconnect to a workspace with browser viewing enabled.");
@@ -219,10 +220,15 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
         workingTab.paused = true;
         await workingTab.onPause?.();
       }
-      const reply = await request("workingTab", [action, id, options]);
-      if (generation === tabGeneration) workingTab.paused = reply.paused === true;
-      if (action === "stop") tabIds.delete(token);
-      return reply.result;
+      let opened = false;
+      try {
+        const reply = await request("workingTab", [action, id, options]);
+        if (generation === tabGeneration) workingTab.paused = reply.paused === true;
+        opened = true;
+        return reply.result;
+      } finally {
+        if ((action === "stop" || (action === "show" && !opened)) && tabIds.get(token) === id) tabIds.delete(token);
+      }
     },
   };
   const backend = {

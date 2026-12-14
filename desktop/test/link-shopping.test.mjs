@@ -140,6 +140,52 @@ test("legacy approval cannot auto-fill or submit, even after owner review", asyn
   assert.equal(result.ordered, false);
 });
 
+test("a lost submit response can reconcile later without reusing the canceled fill signal", async t => {
+  const f = fixture(t);
+  let receiptReady = false;
+  const inspect = f.bridge.paymentInspect;
+  f.bridge.paymentInspect = async (device, payload, options) => {
+    if (payload.phase === "receipt") {
+      options.signal.throwIfAborted();
+      if (!receiptReady) return {};
+    }
+    return inspect(device, payload);
+  };
+  f.bridge.paymentCardFill = async (_, payload) => { f.seen.fills.push(payload); throw new Error("Navigation closed the document"); };
+  const purchase = f.tools.payment_request(f.args);
+  await new Promise(resolve => setImmediate(resolve));
+  f.act("payment_review");
+  f.spend.status = "approved";
+  const first = JSON.parse(await purchase);
+  assert.equal(first.status, "uncertain");
+  await assert.rejects(f.tools.payment_request(f.args), /already attempted/);
+  receiptReady = true;
+  const final = JSON.parse(await f.tools.payment_status({handle:first.handle}));
+  assert.equal(final.orderId, f.receipt.orderId);
+  assert.equal(final.ordered, true);
+  assert.equal(f.seen.fills.length, 1);
+});
+
+for (const wrote of [false,true]) test(`order mismatch allows fresh review only before a write (wrote=${wrote})`, async t => {
+  const f = fixture(t);
+  f.bridge.paymentCardFill = async () => ({ filled:wrote, submitted:false, secretTabProtected:wrote, submitRefused:"order_mismatch" });
+  const purchase = f.tools.payment_request(f.args);
+  await new Promise(resolve => setImmediate(resolve));
+  f.act("payment_review");
+  f.spend.status = "approved";
+  const result = JSON.parse(await purchase);
+  assert.equal(result.submitRefused,"order_mismatch");
+  assert.equal(result.ordered,false);
+  f.spend.id = "sr_fresh";
+  f.spend.status = "pending_approval";
+  const next = f.tools.payment_request({...f.args, waitForApproval:false});
+  if (wrote) return assert.rejects(next, /already attempted/);
+  assert.equal(JSON.parse(await next).status,"pending_approval");
+  assert.notEqual(f.seen.created[0].idempotencyKey, f.seen.created[1].idempotencyKey);
+  assert.equal(f.seen.credentials,1);
+  assert.equal(f.seen.cancels.length,1);
+});
+
 test("sparse purchase responses reconcile only from a matching receipt, never a second dispatch", async (t) => {
   const f = fixture(t);
   f.bridge.paymentCardFill = async (_, payload) => { f.seen.fills.push(payload); return {}; };

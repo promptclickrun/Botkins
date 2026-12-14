@@ -221,7 +221,7 @@ export class AgentPayments {
     const result = await bridge.paymentInspect(state.browserDeviceId, {
       tabId: state.tabId, origin: state.tabOrigin, phase, credentialType: state.credentialType,
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
-    }, { signal: state.controller.signal });
+    }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal });
     if (phase === "receipt") return result?.receipt;
     this.#check(state);
     if (state.manual) return manualFillTarget(state, result);
@@ -480,7 +480,8 @@ export class AgentPayments {
     if (state.intent !== "purchase" || !state.dispatched) return this.#result(state);
     if (state.status === "ordered") return this.#result(state);
     const id = confirmedOrderId(state.order, receipt) ?? confirmedOrderId(state.order, await this.#inspect(state, "receipt").catch(() => null));
-    if (id && !state.controller.signal.aborted) {
+    if (state.orderId) return this.#result(state);
+    if (id) {
       state.submitted = true;
       state.orderId = id;
       state.status = "ordered";
@@ -558,6 +559,7 @@ export class AgentPayments {
       }
       if (err?.secureCode) safe.secureCode = err.secureCode;
       this.#stop(state, "invalid");
+      if (state.dispatched && submit && !state.manual) return this.#reconcile(state);
       throw safe;
     } finally {
       state.filling = false;
@@ -594,10 +596,19 @@ export class AgentPayments {
       await this.#reconcile(state, outcome?.receipt);
     } else if (outcome?.submitRefused || !state.applied || submit) {
       const reason = outcome?.submitRefused;
-      extra.submitRefused = ["amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button", "order_changed"].includes(reason) ? reason : "unverified";
+      extra.submitRefused = ["amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button", "order_changed", "order_mismatch"].includes(reason) ? reason : "unverified";
+      if (reason === "order_mismatch" && outcome.filled === false && outcome.submitted === false &&
+          outcome.secretTabProtected === false && !outcome.submitUnknown && !outcome.receipt && !outcome.filledFields?.length &&
+          state.journal.releaseUnwritten()) {
+        state.dispatched = false;
+        state.unsubscribe?.();
+        state.status = "invalid";
+        await Promise.resolve().then(() => wallet.cancelSpendRequest(spendRequestId)).catch(() => {});
+      }
       extra.approvedAmount = state.amount;
       state.status = reason ? "invalid" : "uncertain";
-      state.note = reason ? "Checkout refused. Review the cart and request re-approval." : "Check with the merchant before trying again.";
+      state.note = !state.dispatched ? "Checkout changed before filling. Review the cart and request re-approval." :
+        reason ? "Check with the merchant before requesting re-approval. Do not repeat this payment." : "Check with the merchant before trying again.";
       state.unsubscribe?.();
       this.#audit(state, `submit_refused_${extra.submitRefused}`);
       this.#post(state);
