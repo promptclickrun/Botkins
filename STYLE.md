@@ -1,126 +1,125 @@
 # Botkins Style Guide
 
-Writing, microcopy, naming, iconography, and A2UI card standards for `promptclickrun/Botkins` (desktop, mobile, Watch, CLI, docs, and bot cards). Pairs with `DESIGN.md` and mirrors the live Claude Design System (`https://claude.ai/artifact/AX5mro3YQb87q279Xjfwp9`).
-
----
+Write for someone working with their own bots on their own computer. Make it easy to tell **who did what**, **what needs a decision** and **what will happen next**. Use these conventions across desktop, phone, Watch, CLI, docs and bot cards. See [DESIGN.md](DESIGN.md) for the visual system and desktop examples.
 
 ## 1. Voice and tone
 
-Botkins speaks plainly, calmly, and directly. The product runs on the person's own computer under their control; the copy should sound trustworthy and grounded, never hype-driven or corporate.
-
-- **Plain, direct, second person.** Say "you" and "your", never "the user".
-- **Short sentences, active verbs.** Prefer one clear sentence over a three-clause explanation.
-- **Few words around controls.** A control gets a label or one short helper line, never a paragraph. An empty state has a title, at most one short line, and one action.
-- **No fluff, no filler, no em-dashes.** Avoid corporate mush, exclamation marks in chrome, and em-dashes in UI copy or release notes.
-- **No emoji in UI chrome.** Icons come from Lucide, provider marks, or Bloub avatars. Emoji belong only in chat content or message reactions.
-- **Honest about limits.** Never show a number, progress bar, or reset date a provider did not report. Say "Not available" or omit it.
-
-Real examples from the app:
-- `Your computer does the work.`
-- `Botkins never sees your passwords.`
-- `Risky steps ask you first.`
-- `You're up to date.`
-- `Botkins never pushes for you.`
-
----
+- **Speak directly.** Say “you” and “your”. Let Botkins describe the state of the work. Let a named bot speak in the first person about its own contribution.
+- **Use the fewest words that keep the meaning.** Give a control a label and, when needed, one line of help. Give an empty state a title, at most one short explanation and a way forward.
+- **Make the scope clear.** Name the bot, project, computer or thread when an action depends on it. Repeat a name only where someone could mistake the destination.
+- **Be precise about control.** Distinguish opening, drafting, sending and approving. Describe what the person can inspect or undo. Keep permission prompts specific about the action and its effect.
+- **Report what is known.** Use real counts, step totals and reset dates. Say `Not available` or omit a missing measure. Reserve reassuring statements for states the app has verified.
+- **Keep the interface quiet.** Use short sentences, active verbs and sentence case. Leave hype, exclamation marks and em dashes out of controls and release notes. Keep emoji in conversation and reactions.
 
 ## 2. Capitalization and terminology
 
-- **Sentence case everywhere.** Buttons, headers, row titles, tab labels, sheet titles, and badges use sentence case: `Add a bot`, `Check for updates`, `Update all`, `Needs you`. Only proper product/feature names (`Botkins`, `Bot Studio`, `Liquid Glass`, `TestFlight`, `GitHub`) and uppercase `label` section dividers (`APPEARANCE`, `CONNECTIONS`) deviate.
-- **Canonical terms:**
+Use sentence case for titles, navigation, menus, badges and buttons. Keep proper names such as Botkins, GitHub and TestFlight intact. Write desktop group labels in sentence case. Small plan markers such as `NOW` and the phone's uppercase section style are typographic treatments.
 
-| Use | Do not use | Notes |
-| --- | --- | --- |
-| `your computer` | `desktop`, `host`, `server` | In user-facing copy and settings |
-| `Threads` | `Chats` (on mobile tab/page title) | Mobile tab and list title; desktop keeps `Chats` and individual items are still a "chat" |
-| `tools` | `MCP servers` (in titles) | Name MCP only in subtitles/details where the person needs to recognize the protocol |
-| `Bloub` / `Botkin` | `mascot`, `character sprite` | Refer to avatar faces as Bloubs / Botkins |
-| `Market` | `Marketplace` (in mobile tab bar) | One short word so the Liquid Glass tab pill fits cleanly |
-| `Update all` | `Bulk update` | Fleet update action in Settings › Computers |
-| `Not available` | `0%`, `--`, invented estimates | When a provider omits usage or quota data |
-
-- **Public FAQ and release notes (`botkins.app/faq`, GitHub Releases):**
-  - State only what is live in a published release.
-  - Never include internal caveats (`untested`, `not verified on device`), PR numbers, file paths, or commit hashes in public copy.
-  - Release notes use `## Botkins <version>` with `New`, `Better`, and `Fixed` sections, one plain sentence per user-visible change.
-
----
+| Term | Use |
+| --- | --- |
+| **Briefing** | The desktop view of **Inbox**. Use Inbox for the sidebar destination and shared queue. |
+| **Canvas** | The project overview. **Map** and **List** are two views of the same work. Use the current project name or **All projects** for scope. |
+| **Studio** | The adjustable work area beside a desktop thread. Call an individual shared item a **tab**. Reserve “side pane” and `side_pane_*` for implementation and tool documentation. |
+| **Bot Studio** and **Card Studio** | Bot Studio edits a bot's look. Card Studio builds chat cards. Keep each full name to distinguish it from Studio. |
+| **Main** and **Threads** | Use these [destination names](desktop/src/places.ts) on desktop and phone. A conversation is a thread. “Chat” describes the activity or the chat area, as in **Show chat**. |
+| **bot** and **Bloub** | The bot does the work. Its avatar is a Bloub. Use the bot's name where possible. **Agents** identifies the workers involved in a turn. |
+| **your computer** | The machine running the work. Use **This computer** locally or its name when switching. Use **Update all** for the action in Settings › Computers. |
+| **tools** | The capabilities a bot can use. Name MCP in details when someone needs the protocol name. |
+| **Market** | The short phone tab label. |
 
 ## 3. Microcopy patterns
 
-- **Buttons:** Verb first, 1 to 3 words (`Add a bot`, `Save`, `Update all`, `Remove computer`).
-- **Destructive confirmations:** Name the exact thing being removed and its consequence in one short sentence. Confirm button uses the destructive verb (`Delete chat`, `Remove computer`, `Revoke key`), never a vague `OK` or `Yes`.
-- **Rows:** Keep row titles to 1 to 4 words. Put secondary status in the subtitle on long rows; reserve trailing `Badge` or `Dot` for one short word (`Online`, `Ready`, `Paused`).
-- **Provider usage lines:** Format as `62% of weekly left · resets Mon` (`limitLine`) when reported.
-- **Plan step summaries:** `Step 2 of 5 · Write tests` when one step is running; `2 running · 3 of 5 done` when multiple steps run in parallel.
-- **Loading states:** Never freeze taps while fetching. Switch immediately and show `LoadingGrid` or a short status (`Loading computers…`).
-- **Errors:** State what failed and the concrete next step in one or two plain sentences. Never dump raw stack traces or secret values into UI text or toasts.
+### One project across three views
 
----
+In the [Fieldnotes example](DESIGN.md), Mira needs a decision on the next issue. Keep the same project, task and item names as the person moves through the app.
+
+| Where | Example | Purpose |
+| --- | --- | --- |
+| Briefing greeting | **Good afternoon** · 1 decision needs you. 1 bot is working. | Give a time cue and a factual summary. |
+| Briefing composer | What should we work on? | Keep the selected bot, project and model visible around the draft. |
+| Needs you | **Review the Fieldnotes issue** · Mira · Fieldnotes | Name the decision. Use **Choose** for a question and **Review** to inspect a request. |
+| Canvas node | **Orbit** · Working · Build the issue page | Show owner, state and contribution. Keep status readable without its color. |
+| Canvas composer | Ask Mira about Fieldnotes… | Make the recipient and project explicit. |
+| Studio header | **Fieldnotes / Issue 08** · Opened by **Mira** | Identify the work and who brought it into the thread. |
+| Studio conversation | “Scout checked the route. How does the opening feel?” | Let the person read the page beside the message. Ask one useful question. |
+
+### Actions and consequences
+
+Start action buttons with a verb. Aim for one to three words. Name destinations directly. Keep generic row titles short and put supporting detail on the next line.
+
+| Intent | Wording and behavior |
+| --- | --- |
+| Inspect a task | **Review task** opens the review. Offer **Approve** or **Request changes**. After a note, **Send back** submits it. |
+| Give feedback | **Suggest edits** opens the input. **Add to draft** puts the suggestion in chat for the person to review and send. |
+| Change the view | **Focus** gives Studio more room. **Show chat** restores the conversation. **Desktop preview** and **Phone preview** change the size of the same page. |
+| Put Studio away | **Hide Studio** in the chat header and **Close Studio** in the pane keep its tabs. |
+| Remove a shared tab | Ask **Close “Issue 08”?** Explain “This removes the tab from this thread on all your devices.” Offer **Cancel** and **Close tab**. |
+
+Confirm every delete, removal, revocation or unpairing, including actions in menus and gestures. Name the affected object and consequence. Repeat the specific verb on the final button, such as **Delete chat**, **Remove computer** or **Revoke key**.
+
+### Status and recovery
+
+- **Needs you** means a person can answer or decide. **Working** means work is under way. **Blocked** means something prevents progress. **Done** marks completion. Keep a request for input distinct from a failure.
+- **Progress** can read `3 of 5 steps`, `Step 2 of 5 · Write tests` or `2 running · 3 of 5 done`. For reported plan usage, use `62% of weekly left · resets Mon`.
+- **Loading** can use a skeleton or `Loading computers…`. Reserve `You’re all caught up.` for a live, empty queue. When offline, say `Reconnect to check pending requests.`
+- **Recovery** names what changed and what was kept. For example, `The selected bot or project is unavailable. Your draft is saved.` Pair it with **Reset selection**. Keep stack traces, internal IDs and secrets out of alerts.
 
 ## 4. Iconography
 
-- **UI icons:** Lucide (`lucide-react` on desktop, `lucide-react-native` on phone) at `strokeWidth={2.2}`.
-  - Standard buttons: `19px`
-  - Chips and small buttons: `15px` to `16px`
-  - Badges: `12px`
-  - `IconTile` (32px tile, 30% corner radius): `18px`
-- **Model providers:** Always show the provider's own mark (`ProviderIcon`), never a generic sparkles or robot icon.
-- **Bots:** Always show the bot's bare Bloub avatar (`BotAvatar`). Never put an icon badge or colored tile behind it.
-- **Accessibility:** Every icon-only button requires an `accessibilityLabel` (mobile) or `aria-label` (desktop).
+Use Lucide (`lucide-react` on desktop, `lucide-react-native` on phone). Keep the visual weight of neighboring icons consistent.
 
----
+| Context | Treatment |
+| --- | --- |
+| Workspace switch | `CalendarDays` for Briefing, `Layers` for Canvas, `Sparkles` for Studio. Use 17px icons and retain the names and pressed state when labels collapse. |
+| Desktop controls | Shared buttons use a 1.85 stroke. Start at 18–19px for standard actions, 15–16px for compact controls and 14px for Studio tabs. |
+| Phone controls | Use a 2.2 stroke, 19pt for buttons, 15–16pt for chips, 12pt for badges and 18pt in a 32pt `IconTile`. |
+| Bots and providers | Show a bot's bare `BotAvatar` and the model provider's own `ProviderIcon`. |
+
+Give every icon-only control a name through `aria-label` or `accessibilityLabel`. Describe the action and object, especially when two close buttons are near each other. Use **Close Studio** and **Close tab Issue 08**. Give the divider the name **Resize Studio** and expose its current width. Hide decorative icons from assistive technology.
 
 ## 5. A2UI cards house style
 
-Bots, routines, and workflows deliver rich interactive updates in chat using **A2UI 1.0** (`render_ui`, documented in `docs/a2ui.md`) instead of walls of prose.
+### Choose where the work belongs
 
-### When to use a card vs. plain text
+| Need | Surface |
+| --- | --- |
+| A short answer, question or acknowledgment | Plain chat text. |
+| A decision, approval, form, reminder, briefing, important update or a delivery from a routine or workflow | One [A2UI 1.0 card](docs/a2ui.md) via `render_ui`. Put the action where the person can use it in the thread on desktop and phone. |
+| A page, table or website to inspect and revise while talking | [Studio](desktop/docs/SIDE_PANE.md#studio-on-desktop). Give the tab a meaningful title such as **Issue 08**. Let the content keep its own design. |
+| A silent routine or workflow | Emit `[SILENT]` or return `{"wakeAgent": false}` from a script. |
 
-- **Use `render_ui` (A2UI card):** Action-focused messages (decisions, approvals, next-step choices, forms, reminders), important updates (briefings, alerts, triage results, status roll-ups, PR and release updates), and every routine/workflow delivery into chat.
-- **Use plain text:** Casual back-and-forth, short answers, and quick acknowledgments.
-- **Stay silent:** Silent routine/workflow runs emit `[SILENT]` (or `{"wakeAgent": false}` from scripts). Never post a card just to say nothing happened.
-- **Never duplicate:** Never repeat a card's contents as plain prose above or below the card.
+A card appears below the reply in the same message. Let it stand alone or introduce it briefly. Avoid duplicating its contents in prose or in Studio. For Fieldnotes, the **issue page** belongs in Studio. A **choice between two headlines** fits in a card.
 
-### Card anatomy and living primitives
+### Card structure
 
-1. **Envelope:** `"version": "1.0"`, `createSurface` declaring `"catalogId": "https://botkins.app/a2ui/catalog/v1.json"` and `"sendDataModel": true` when the card binds interactive state. Root component id is `"root"`. Never attach `"@catalogId"` to individual components unless mixing a second catalog.
-2. **Placement:** A `render_ui` card renders below your reply text in the same message on desktop and phone. Never write "the card above"; refer to it as below, or let the card stand on its own.
-3. **In-place mutation loop:** When a user clicks an action or progress changes, mutate the existing card in place by reusing its `surfaceId` with `updateDataModel` (for bound state, status, progress, or tile values) or `updateComponents` (for structural swaps). Never emit a duplicate card via `createSurface` for the same workflow item.
-4. **Header:**
-   - Use `HeroArtifact` (`calendar`, `weather`, `alert`, `receipt`, `bill`, `pr-checks`, `home-scene`, `habit-rings`, `bot-team`, `metric-hero` in `lavender`, `sage`, `peach`, `blue`, or `neutral`) for rich living briefs, releases, triage headers, and focus deck steps.
-   - For simple cards inside `Card > Column`, use a short `Text` (`variant: "h3"`), a caption line (`source · who · state`), and a `Row` of `Badge` components (`label` + `tone`, never `text` or `color`).
-5. **Body & living primitives:**
-   - Keep `Text` short and plain (2 to 4 sentences, no Markdown syntax).
-   - Prefer purpose-built Botkins catalog primitives over manual layout stacks: `ScheduleStrip`, `Checklist` (zero-LLM `@path` persistence), `ActionRow` (morphing `pending`/`confirmed`/`dismissed` row), `PipelineStepper` (`horizontal`/`vertical`), `TriageList` (quick actions + inline reply drawer), `ControlGrid` (`scenes`, `toggle`, `confirmToggle`, `slider`, `stepper`, `counter`), `CompareCards`, `SlotGrid`, `CardDeck` (multi-step mobile focus deck), `OptionList` (`inline` or blurred `sheet`), `Metric`, `Progress` (`tone` + `valueLabel`), `Table` (`columns: string[]`, `rows: string[][]`), `Chart`, `BotAvatar`, `TaskCard`, `ApprovalCard`, `NutritionFacts`.
-6. **Actions and confirmation:**
-   - Pair `CompareCards`, `SlotGrid`, and `OptionList` with `labelPath` and `Button.labelTemplate` (e.g. `"Book {{selectedSlotLabel}}"`) so buttons reflect the active selection live without an LLM turn.
-   - Add inline two-step `confirm: { prompt, confirmLabel, cancelLabel, tone }` for destructive, security, unlock, delete, cancel, or merge actions.
-   - **Approval:** `Approve` (`primary`) and `Deny` (or `ApprovalCard`).
-   - **FYI / informative update:** One `"Got it"` button with `{"event": {"name": "dismiss"}}`.
-   - **External link:** Borderless `"Open …"` button with `openUrl`.
+1. Set `"version": "1.0"`. Declare `"catalogId": "https://botkins.app/a2ui/catalog/v1.json"` on `createSurface` and set `"sendDataModel": true` for interactive bindings. Use `root` as the root component ID. Only add `@catalogId` to a component when mixing catalogs.
+2. Start with `Card > Column`. Use a short `Text` heading with `variant: "h3"`, a caption such as `source · who · state` and a `Row` of badges. Use `label` and `tone` on each `Badge`. Keep body `Text` plain, short and free of Markdown.
+3. Choose the smallest component that carries the information. Check it at phone width and beside an expanded Studio. Use one prominent action and give secondary actions less weight.
+4. Update the same `surfaceId` when progress changes or the person acts. Use `updateDataModel` for values and `updateComponents` for structure. In Studio, use `side_pane_update` with the original panel ID for revisions to a page or table.
 
-### Badge tone semantics
+### Components by purpose
 
-| Tone | Visual color | Meaning |
+| Purpose | Catalog components |
+| --- | --- |
+| Brief or summary | `HeroArtifact` with `calendar`, `weather`, `alert`, `receipt`, `bill`, `pr-checks`, `home-scene`, `habit-rings`, `bot-team` or `metric-hero`. Choose `lavender`, `sage`, `peach`, `blue` or `neutral`. |
+| Work and progress | `BotAvatar`, `TaskCard`, `ScheduleStrip`, `Checklist` with `@path` persistence, `PipelineStepper` and `Progress` with `tone` and `valueLabel`. |
+| Decisions and controls | `ApprovalCard`, `ActionRow`, `TriageList`, `ControlGrid`, `CompareCards`, `SlotGrid` and `OptionList` (inline or sheet). Use `QuestionCard` for stepped questions on supported clients or `CardDeck` for a sequence of cards. |
+| Data | `Metric`, `Chart`, `Table` with `columns: string[]` and `rows: string[][]`, or `NutritionFacts`. |
+
+### Actions and badge tones
+
+- Bind `CompareCards`, `SlotGrid` and `OptionList` to `labelPath` and `Button.labelTemplate` so an action such as `Book {{selectedSlotLabel}}` changes with the selection.
+- Use `Approve` (primary) and `Deny` for permission decisions. Require inline two-step `confirm: { prompt, confirmLabel, cancelLabel, tone }` for destructive actions, security changes, unlocking, deletion, cancellation and merging.
+- Use one **Got it** button with `{"event":{"name":"dismiss"}}` for an informational update. Use a borderless **Open …** button with `openUrl` for external links.
+
+| Tone | Appearance | Meaning |
 | --- | --- | --- |
 | `positive` | Green | Done, merged, passed, healthy |
-| `warning` | Amber | Needs attention, limit approaching, partial |
+| `warning` | Amber | Needs attention, nearing a limit, partial |
 | `negative` | Red | Blocked, failed, urgent, destructive |
-| `accent` | Blue / theme accent | In progress, active, informational highlight |
-| `neutral` | Grey | FYI, metadata, version or count |
+| `accent` | Selected theme accent | Active, in progress, informational highlight |
+| `neutral` | Muted | Metadata, version or count |
 
----
+## 6. Public copy
 
-## 6. Do and don't summary
-
-| Do | Don't |
-| --- | --- |
-| Use Ink as the default theme and semantic tokens everywhere | Hard-code hex colors or assume white reads on `accent` |
-| Set UI in San Francisco and display/rounded text in SF Rounded | Use DejaVu Serif, Open Sans, or blocky retro fonts for new work |
-| Use Bloub avatars only (10 built-in + 35 marketplace), bare on the page | Use the 20 retired legacy heads or wrap avatars in colored tiles |
-| Keep screens grouped like Channels with details one tap deeper | Let long management lists expand inline on hub screens |
-| Respond instantly on tap and show `LoadingGrid` while loading | Freeze tabs, buttons, or chips while waiting on network/disk |
-| Show a confirmation popup before every delete, remove, or revoke | Delete immediately on swipe, long press, or menu tap |
-| Animate only the active bot you are with | Animate avatars across lists, pickers, or message rows |
-| Write short, plain, sentence-case copy and structured A2UI cards | Write paragraphs around controls or repeat A2UI cards in prose |
+Use plain, concrete descriptions in the FAQ and release notes. Describe only what is live in a published release. Keep internal verification notes, PR numbers, file paths and commit hashes in engineering records. Format release notes with `## Botkins <version>` and **New**, **Better** and **Fixed** sections. Give each user-visible change one sentence.

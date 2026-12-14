@@ -1,40 +1,40 @@
 # Botkins Design System
 
-Botkins is a local-first home for a person's own team of AI bots on desktop, phone, and watch. Every surface stays quiet, native, and high-contrast so the Bloub characters and live status signals carry the color.
+Botkins is a local-first home for a person's team of bots. On desktop, you can review a request in Briefing, follow the project on Canvas and edit the result in Studio without losing the conversation.
 
-This document is the visual and interaction specification for `promptclickrun/Botkins` (current baseline: `v0.17.34`, December 2026) and mirrors the live Claude Design System (`https://claude.ai/artifact/AX5mro3YQb87q279Xjfwp9`). For voice, microcopy, iconography, and A2UI card rules, see `STYLE.md`.
+| [Briefing](#briefing) | [Canvas](#canvas) | [Studio](#studio) |
+| --- | --- | --- |
+| [![A coastal sky above the composer and Mira’s request to review Fieldnotes](docs/assets/screens/desktop-workspace/briefing.png)](docs/assets/screens/desktop-workspace/briefing.png) | [![A dark map links the Fieldnotes brief through Mira, Orbit and Scout to the issue cover](docs/assets/screens/desktop-workspace/canvas.png)](docs/assets/screens/desktop-workspace/canvas.png) | [![Mira’s conversation beside the live Issue 08 page in a wide, adjustable preview](docs/assets/screens/desktop-workspace/studio.png)](docs/assets/screens/desktop-workspace/studio.png) |
+| **What needs my attention?** Review a request or start something. | **How does it fit together?** Trace the work from brief to output. | **Can we change this?** Try the result and give feedback alongside it. |
 
----
+Select a screenshot to see the [Fieldnotes sample project](desktop/test/desktop-studio-smoke.mjs) at full size. See [layout and navigation](#7-layout-navigation-and-screen-architecture) for behavior and [STYLE.md](STYLE.md) for names, copy, icons and bot cards.
 
 ## 1. Visual direction
 
-- **Quiet chrome, lively characters.** The interface wears neutral high-contrast grounds by default (Ink) and lets Bloub avatars and semantic status tones supply color.
-- **Native Apple-first typography.** San Francisco (`system-ui`) is the default UI face, paired with **SF Rounded** (`ui-rounded`) for friendly display and rounded identity contexts, and **SF Mono** (`ui-monospace`) for code. Drop the older retro blocky and serif-headline look.
-- **Tactile Liquid Glass over real depth.** Floating controls, overlays, and bars use Liquid Glass (`0kzh/glisse`-inspired `.blg-*` on desktop, native `Glass` on iOS) refracting selectable canvas backdrops (`Clean`, `Mesh`, `Botkins`, `Grid`).
-- **Simple, grouped screens.** Follow the Channels pattern: one short grouped list of rows with counts and a chevron, with details one tap deeper. Never let long lists grow inline on top-level pages.
-- **Instant feedback, safe removals.** Cabin Light guides a glint home at launch. Beacon sweeps the lighthouse beam while a view loads. Reduce Motion keeps both still. Every delete, remove, or revoke asks for confirmation before running.
-- **Modular by default.** A person chooses light/dark mode, separate light and dark color themes, contrast (0 to 100), font, text size, control size, and backdrop. Build strictly with semantic tokens so every screen works across all 8 themes in both modes.
-
----
+- **Give each view one focal point.** Briefing opens onto a painted coast. Canvas uses light on a dark grid to show relationships. Studio gives the largest uninterrupted area to the work itself. Keep the workspace switch centered and its choices in the same order.
+- **Make space with alignment.** Run columns to the window edges. Separate them with a fine rule. Line up avatars, titles and actions across flat rows. Use a change in type weight or a gap before adding a border.
+- **Use depth to explain what moves.** Keep navigation and reading surfaces solid. Let a composer or switch float above the scene. Give a temporary menu a stronger shadow than a selected row. Reserve the strongest separation for a dialog that owns focus.
+- **Carry the work across views.** Keep the bot, project, thread, pending decision and draft recognizable. A request can lead straight to its output. Returning to chat should leave the person where they were.
+- **Let real state supply the detail.** Show who is working, what changed and what the person can do. Leave breathing room when there is little to show. Only display progress, activity and previews backed by available data.
 
 ## 2. Color and themes
 
-### Default theme: Ink
+### Default theme
 
-**Ink** (`ink`) is the default theme (`DEFAULT_THEME`). It is pure black on white by day and white on black at night (`mono: true`). The action color is the ink itself, so only Bloub avatars and status indicators add color.
+**Ink** (`ink`) pairs black and white in light and dark modes. Its default action color follows the ink. Bloubs, status marks, artwork and the work itself supply color. The values below are reference swatches. Use the selected theme's tokens in the app.
 
 | Token | Ink light | Ink dark | Botkins light | Botkins dark | Role |
 | --- | --- | --- | --- | --- | --- |
 | `canvas` | `#ffffff` | `#000000` | `#fbf1de` | `#251e1a` | Page background |
-| `surface` | `#f5f5f3` | `#131313` | `#fff8ea` | `#332820` | Cards, Group panels, fields, composer |
-| `sunken` | `#ededea` | `#1a1a1a` | `#f3e6cd` | `#1e1814` | Side menu, secondary fills, segmented track |
+| `surface` | `#f5f5f3` | `#131313` | `#fff8ea` | `#332820` | Grouped panels, fields, secondary surfaces |
+| `sunken` | `#ededea` | `#1a1a1a` | `#f3e6cd` | `#1e1814` | Recessed fills and segmented tracks |
 | `raised` | `#ffffff` | `#1e1e1e` | `#fffbf1` | `#3f3229` | Menus, popovers, lifted layers |
 | `ink` | `#000000` | `#ffffff` | `#42291f` | `#fff0d6` | Primary text and titles |
 | `ink-2` | `#1f1f1f` | `#e8e8e8` | `#5a3f31` | `#ebd9bf` | Softer row titles, neutral badge text |
 | `muted` | `#595959` | `#a8a8a8` | `#705746` | `#d3bda3` | Subtitles, timestamps, field labels, footnotes |
 | `faint` | `#9a9a98` | `#6e6e6e` | `#a8917b` | `#8f7a69` | Placeholders and disabled marks only (never readable copy) |
 | `line` | `#e7e7e4` | `#242424` | `#e7d8bf` | `#47382e` | Row hairlines (inset to text) and resting borders |
-| `line-strong` | `#c8c8c4` | `#3d3d3d` | `#cfbca3` | `#695447` | Focus rings, hover borders, selected avatar ring |
+| `line-strong` | `#c8c8c4` | `#3d3d3d` | `#cfbca3` | `#695447` | Hover borders, focused fields, selected avatar ring |
 | `accent` | `#000000` | `#ffffff` | `#923f26` | `#ef9e78` | Primary action fill, active switch, selected chip |
 | `on-accent` | `#ffffff` | `#000000` | `#fff7e8` | `#392117` | Text/icons on `accent` (never hard-code white) |
 | `accent-soft` | `#e6e6e3` | `#2b2b2b` | `#f3d8c3` | `#55342a` | Quiet accent fill, active step highlight, hover tint |
@@ -44,7 +44,7 @@ This document is the visual and interaction specification for `promptclickrun/Bo
 
 ### Semantic status tokens
 
-Every status carries a label or icon in addition to color. Never rely on color alone.
+Pair every status color with a word or a recognizable symbol. Use the soft fill for a badge or row and its foreground token for the label.
 
 | Status | Ink light (fg / soft) | Ink dark (fg / soft) | Botkins light (fg / soft) | Botkins dark (fg / soft) |
 | --- | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ Every status carries a label or icon in addition to color. Never rely on color a
 
 ### All 8 themes
 
-Alongside **Ink** (default) and **Botkins** (warm oat/clay), six OKLCH themes (`mobile/src/ui/themes.ts`, `desktop/desktop/themes.json`) tint the page, sidebar, lines, and bubbles toward one hue while automatically pushing every text token to at least 4.6:1 contrast (verified by `mobile/tests/themes.test.ts`):
+The [desktop palette](desktop/desktop/themes.json) and [phone themes](mobile/src/ui/themes.ts) include Ink, warm Botkins and six tinted themes. Respect separate light and dark preferences, the chosen accent and the contrast setting (0–100).
 
 | Theme | Light canvas | Light action | Dark canvas | Dark action |
 | --- | --- | --- | --- | --- |
@@ -68,92 +68,91 @@ Alongside **Ink** (default) and **Botkins** (warm oat/clay), six OKLCH themes (`
 | Fig | `#fcf4f9` | `#9b3876` | `#241720` | `#e785bf` |
 | Paper | `#f5f7f9` | `#145ec1` | `#101418` | `#74acff` |
 
-Rules:
-- Never assume white reads on `accent`. Always pair `accent` with `on-accent`, use `switchColors(colors, on)` for switches, and `badgeColors(theme)` for tab badges.
-- When `mono` is true (Ink), `IconTile` draws in ink on `sunken`; only semantic status indicators stay colored.
-- Support the 0 to 100 contrast slider (`withContrast`) and separate light/dark theme picks.
-
----
+- Pair `accent` with `on-accent` and `bubble` with `on-bubble`. On phone, use `switchColors` and `badgeColors`. In monochrome themes, draw `IconTile` in ink on `sunken`.
+- Check [text pairs](mobile/tests/themes.test.ts) at 4.5:1 or better and focus indicators at 3:1 against adjacent colors. Check the least legible part of an image or translucent layer.
+- Keep the [Canvas palette](desktop/src/desk/workspace.css) local to the project map and list. The `canvas` theme token still means page background throughout the app. Open menus and dialogs in the person's chosen theme, even over Canvas.
+- Keep the original colors of authored pages, code, charts, images and live previews. Theme the controls around them.
 
 ## 3. Typography
 
-### Canonical families
+Use the system face for new work. Expect San Francisco on Apple platforms, Segoe UI on Windows and the local system face on Linux and Android. Use the selected family for both display and body text. Rounded is an appearance choice. Honor the optional Botkins pairing of DejaVu Serif and Open Sans for people who chose it.
 
-Standardize all Botkins surfaces, mockups, and brand materials on **San Francisco** and **SF Rounded**, with **SF Mono** for code:
+### Desktop
 
-| Role | Token | Font stack | Use |
+Use `--font-display` for titles, `--font-body` for text and controls, and `--font-mono` for code, commands and paths. The body starts at `calc(15px * var(--text-scale))` with `1.45` line height. [Text sizes](desktop/src/themes.ts) are Small `0.92`, Default `1.06`, Large `1.1` and Larger `1.2`.
+
+| Role | Size or treatment | Weight | Tracking |
 | --- | --- | --- | --- |
-| Display / Rounded | `--font-display` | `ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif` | Screen headlines, page titles, bot names, friendly hero display |
-| Body / UI | `--font-body` | `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif` | Messages, rows, buttons, labels, metadata, settings |
-| Code / Mono | `--font-mono` | `ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Cascadia Mono", monospace` | Code blocks, paths, commands, identifiers |
+| Briefing greeting | 32–50px before text scaling, line height 1.1 | 740 | −0.049em |
+| Page title | `clamp(1.7rem, 2.45vw, 2.3rem)`, line height 1.15 | 715 | −0.042em |
+| Section heading | Short, close to the content it introduces | 670 | −0.029em |
+| Row title | Stronger than its supporting line | 590 | −0.016em |
+| Group label | 0.87rem, muted, sentence case | 560 | −0.006em |
 
-- In the app (`mobile/src/ui/fonts.ts`, `desktop/desktop/themes.json`), `"system"` (**San Francisco** on Apple, **Segoe UI** on Windows, **System** on Android) is `DEFAULT_FONT`.
-- **SF Rounded** (`"rounded"`) is a first-class appearance option alongside San Francisco and the preferred rounded display feel for Botkins surfaces.
-- DejaVu Serif and Open Sans are retired from the brand standard. They remain in code only as the optional legacy `"botkins"` user choice and must not be used for new designs, mockups, or site copy.
-- Never hard-code a `fontFamily` in a screen; always read from `<T variant>` / `useTheme().type` (mobile) or `--font-display` / `--font-body` / `--font-mono` (desktop).
+Use tabular figures for changing counts. Let titles wrap and controls rearrange before reducing the text size. Keep secondary information readable at the largest setting.
 
-### Type scale
+### Phone
 
-Base scale at 16px body (mobile scales across 13 to 20pt; desktop multiplies by `--text-scale`: Small `0.92`, Default `1`, Large `1.1`, Larger `1.2`):
+Read `<T variant>` or `useTheme().type` from the [phone type scale](mobile/src/ui/theme.ts). The values below are points at the 16pt design size. The selected body size ranges from 13 to 20pt, defaults to 17pt and also respects the phone's text scaling.
 
 | Style | Family | Size / Line height | Weight | Tracking | Use |
 | --- | --- | --- | --- | --- | --- |
-| `display` | `display` | `32px / 38px` | `700` | `-0.4px` | One main screen headline |
-| `title1` | `display` | `26px / 32px` | `700` | `-0.3px` | Page title |
-| `title2` | `display` | `21px / 27px` | `700` | `-0.2px` | Section headline |
-| `name` | `display` | `17px / 22px` | `700` | `0` | Bot name as a title (chat rows, headers) |
-| `title3` | `body` | `18px / 24px` | `700` | `0` | Card titles |
-| `headline` | `body` | `16px / 22px` | `600` | `0` | Button labels, emphasized row titles |
-| `body` | `body` | `16px / 24px` | `400` | `0` | Chat messages and running text |
-| `callout` | `body` | `16px / 22px` | `400` | `0` | List row titles |
-| `subhead` | `body` | `14px / 20px` | `400` (`600` on chips/tabs) | `0` | Subtitles, chip labels, small buttons |
-| `footnote` | `body` | `13px / 18px` | `400` | `0` | Field help text, captions, timestamps |
-| `caption` | `body` | `12px / 16px` | `600` | `0` | Badges and compact metadata |
-| `label` | `body` | `12px / 16px` | `700` | `0.6px` | Uppercase section labels above a Group |
-| `mono` | `mono` | `13px / 19px` | `400` | `0` | Code, filenames, CLI commands |
+| `display` | `display` | `32pt / 38pt` | `700` | `-0.4pt` | One main screen headline |
+| `title1` | `display` | `26pt / 32pt` | `700` | `-0.3pt` | Page title |
+| `title2` | `display` | `21pt / 27pt` | `700` | `-0.2pt` | Section headline |
+| `name` | `display` | `17pt / 22pt` | `700` | `0` | Bot name as a title (chat rows, headers) |
+| `title3` | `body` | `18pt / 24pt` | `700` | `0` | Card titles |
+| `headline` | `body` | `16pt / 22pt` | `600` | `0` | Button labels, emphasized row titles |
+| `body` | `body` | `16pt / 24pt` | `400` | `0` | Chat messages and running text |
+| `callout` | `body` | `16pt / 22pt` | `400` | `0` | List row titles |
+| `subhead` | `body` | `14pt / 20pt` | `400` (`600` on chips/tabs) | `0` | Subtitles, chip labels, small buttons |
+| `footnote` | `body` | `13pt / 18pt` | `400` | `0` | Field help text, captions, timestamps |
+| `caption` | `body` | `12pt / 16pt` | `600` | `0` | Badges and compact metadata |
+| `label` | `body` | `12pt / 16pt` | `700` | `0.6pt` | Uppercase section labels above a Group |
+| `mono` | `mono` | `13pt / 19pt` | `400` | `0` | Code, filenames, CLI commands |
 
----
+## 4. Depth, glass and backdrops
 
-## 4. Liquid Glass and backdrops
+### Desktop surfaces
 
-### Liquid Glass kit
+Start with [the desktop tokens](desktop/src/desk/desktop.css) and [shared component styles](desktop/src/desk/surfaces.css). Apply them to detached windows and popups rendered outside the page as well as the main window.
 
-Desktop ships the `0kzh/glisse`-inspired `.blg-*` kit (`desktop/src/ui/liquid-glass/`), paired with native `Glass` (`mobile/src/ui/Glass.tsx`) on iOS.
+| Layer | Treatment |
+| --- | --- |
+| Sidebar and work area | `--desk-ground` mixes 60% surface with canvas. The reading pane uses `--canvas`. A 1px `--desk-line` separates them using 10% ink in light mode and 14% in dark. |
+| Selected row | `--active` fill, ink text and a stronger title. Keep the row level with its neighbors. |
+| Composer or decision sheet | `--desk-lift` gives a small shadow. Use `--desk-inset` for a fine upper rim. Keep the text area calm over busy imagery. |
+| Menu, picker or popover | `--desk-popup` uses 92% raised in light mode and 95% in dark. Pair `--glass-blur` (22px, 1.4 saturation) with `--desk-float` and the inset rim. Anchor to the trigger. |
+| Dialog, confirmation or task drawer | Solid `--raised`, fine edge, floating shadow and inset rim. A modal dims the window with a lightly blurred (5px) backdrop. Keep the focused action and scrollable content visible. |
 
-- **Three materials:**
-  - `regular`: everyday floating controls and bars (`blur(20px) saturate(1.55)` on desktop; 66% light / 64% dark surface mix).
-  - `clear`: lightweight pills floating directly over rich media or backdrops (`blur(14px) saturate(1.75)`).
-  - `elevated`: sheets, modals, and popovers (`blur(28px) saturate(1.6)` with `--blg-shadow`).
-- **Lighting and physics:** Directional specular top-rim highlight (`--blg-rim-top`), subtle bottom inset (`--blg-rim-bottom`), pointer-tracked radial specular glare on interactive desktop surfaces, and tactile spring curves (`--blg-spring-tactile`, `--blg-spring-glide`).
-- **Accessibility:** Automatically falls back to opaque `--surface` with no backdrop blur under `prefers-reduced-transparency` and disables motion under `prefers-reduced-motion`.
-- **Ownership:** On mobile, `Glass` only draws the material; the enclosing `Tap` owns press feedback and haptics.
+### Liquid Glass
+
+Use the [desktop glass kit](desktop/src/ui/liquid-glass/) or [native iOS Glass](mobile/src/ui/Glass.tsx) where a floating control overlaps changing content. Choose `regular` for bars and switches, `clear` for a lightweight control over media and `elevated` for a floating sheet. Keep highlights on the rim and pointer glare subtle. On phone the enclosing `Tap` owns feedback and haptics.
+
+With Reduce Transparency, replace translucent fills with opaque theme surfaces and remove backdrop blur. Selection, focus and layering must remain clear from tone, outline and position.
 
 ### Selectable backdrops
 
-Backdrops sit behind screens (`mobile/src/ui/backdrops.ts`, `desktop/src/appearance.ts`) so Liquid Glass visibly refracts them:
+[Desktop appearance](desktop/src/appearance.ts) and [phone backdrops](mobile/src/ui/backdrops.ts) provide these choices for ordinary surfaces such as chat. Keep the [shared contrast veil](desktop/src/shared/backdropVeil.ts) and adapted text over dark Mesh and Botkins backdrops. Briefing and Canvas have their own scenes.
 
 | Id | Name | Description |
 | --- | --- | --- |
 | `clean` | Clean (default) | Solid theme `canvas` surface |
-| `mesh` | Mesh | Vibrant multi-color blobs and diagonal sheen (favored with Liquid Glass) |
+| `mesh` | Mesh | Soft pools of color and a diagonal sheen |
 | `botkins` | Botkins | Ambient indigo, pink, and teal orbs |
 | `grid` | Grid | Subtle 28px hairline grid |
 
----
+## 5. Bloub avatars
 
-## 5. Avatars: Bloubs only
+Use a bare `BotAvatar` wherever a bot appears, including project nodes, lists and Studio tabs. Keep its name visible when authorship matters. New avatars, mockups, marketing and previews use Bloubs exclusively. Existing bots keep their saved legacy looks.
 
-**All canonical Botkins avatars are Bloubs.** The 20 legacy non-Bloub illustrated heads are retired from the design system and must not be used in new features, mockups, marketing assets, or design-system previews.
+### Built-in Bloubs
 
-### Built-in Bloubs (10)
+The ten [built-in Bloubs](desktop/design/botkins-kit/avatars/) are Brim, Clover, Drip, Dune, Gloop, Mallow, Orbit, Pebble, Ripple and Wisp.
 
-Bundled in the core kit (`desktop/design/botkins-kit/avatars/` and the Claude Design System `Botkins` asset group):
+### Marketplace Bloubs
 
-`Brim`, `Clover`, `Drip`, `Dune`, `Gloop`, `Mallow`, `Orbit`, `Pebble`, `Ripple`, `Wisp`.
-
-### Marketplace Bloubs (35 across 3 collections)
-
-Published in `avatars/collections.json` and served via the Botkins avatar marketplace (`avatars-staging.botkins.app`):
+The [avatar catalog](avatars/collections.json) adds 35 Bloubs across three collections.
 
 | Collection | Count | Featured | Faces |
 | --- | --- | --- | --- |
@@ -161,20 +160,22 @@ Published in `avatars/collections.json` and served via the Botkins avatar market
 | **Pocket Bloubs** (`pocket`) | 15 | Mochi, Sprinkle, Chili | `berry`, `boo`, `buzz`, `chili`, `dotty`, `mitten`, `mochi`, `nutmeg`, `peep`, `prickle`, `ribbit`, `smooch`, `spout`, `sprinkle`, `sprout` |
 | **Winter Bloubs** (`winter`) | 5 | Bramble, Noel, Lamplight | `bramble`, `flurry`, `lamplight`, `noel`, `topper` |
 
-### Presentation and customization rules
+### Presentation and motion
 
-- **Always bare.** Draw a Bloub directly on the canvas or surface. Never place it inside a colored square, tile, or tinted card. A chosen avatar in a picker gets a `2px` `line-strong` ring, never a background fill.
-- **Palettes and customization.** 7 named palettes (`Original`, `Terracotta`, `Honey`, `Fern`, `Tidepool`, `Bluebell`, `Fig`) or 4 custom colors in `[shell, accent, faceplate, eyes]` order, plus 6 eye styles (`Oval`, `Button`, `Smile`, `Sleepy`, `Wink`, `Curious`).
-- **21 live animation states (`mobile/src/ui/avatarEngine.ts`, `desktop/src/botkins.ts`):**
-  - **Looping activities (8):** `listening`, `talking`, `thinking`, `planning`, `browsing`, `coding`, `working`, `retrying`.
-  - **Rest beats (5):** `idle`, `needs-input`, `waiting`, `pending`, `sleeping` (sync to a shared wall-clock beat with a per-character offset).
-  - **One-shot outcomes and reactions (8):** `completed`, `happy`, `error`, `like`, `love`, `laugh`, `sad`, `wave`.
-- **Active-bot-only motion.** Only the bot you are currently with moves: its own bot page (`/bot/[id]`), the active chat header, the rail's live segment during a turn (its dot and shimmering words), the live voice dock, and the Bot Studio look preview (`LookStage`). Every list, picker, sheet, message bubble, Work card, and Home row holds still in its state pose with its badge.
-- **Accessibility and visibility.** Show the state in words beside small avatars. Reduce Motion, the avatar animation toggle, and backgrounded/hidden views (`useOnShow`) still every avatar. Open eyes blink naturally on a 3.8 to 5 second per-character cycle when animating.
+- Place the Bloub directly on the surface. Mark a picker selection with a 2px `line-strong` ring. Keep the area behind the face free of tiles or fills.
+- Offer Original, Terracotta, Honey, Fern, Tidepool, Bluebell and Fig palettes or custom `[shell, accent, faceplate, eyes]` colors. Eye styles are Oval, Button, Smile, Sleepy, Wink and Curious.
+- Animate only the bot the person is with, in its profile, active chat header, live turn rail, voice dock or Bot Studio preview. Lists, Canvas nodes, pickers, messages and sheets hold a still pose with a badge. Label small avatars with their state.
+- Honor Reduce Motion, the avatar animation setting and hidden or backgrounded views. Gate repeating motion with `useOnShow` on phone. Open eyes blink every 3.8–5 seconds while animating.
 
----
+The [phone](mobile/src/ui/avatarEngine.ts) and [desktop](desktop/src/botkins.ts) engines share 21 states.
 
-## 6. Spacing, shape, and control sizing
+| Motion | States |
+| --- | --- |
+| Loop while active | `listening`, `talking`, `thinking`, `planning`, `browsing`, `coding`, `working`, `retrying` |
+| Rest on a shared beat with a per-character offset | `idle`, `needs-input`, `waiting`, `pending`, `sleeping` |
+| Play once | `completed`, `happy`, `error`, `like`, `love`, `laugh`, `sad`, `wave` |
+
+## 6. Spacing, shape and control sizing
 
 ### Spacing scale
 
@@ -185,54 +186,121 @@ Published in `avatars/collections.json` and served via the Botkins avatar market
 | `space-md` | `12px` | Leading avatar/icon to row text |
 | `space-lg` | `16px` | Screen side gutter, row/field horizontal padding |
 | `space-xl` | `20px` | Large button horizontal padding |
-| `space-xxl` | `24px` | Gap between Groups on settings screens, desktop top bar padding |
-| `space-huge` | `32px` | Gap between major sections, desktop hero gap |
+| `space-xxl` | `24px` | Gap between settings groups |
+| `space-huge` | `32px` | Gap between major sections |
 
-### Corner radii
+### Desktop corners
 
-- **Phone:** `radius-sm` `10px` (small buttons), `radius-md` `14px` (buttons, fields, segmented track), `radius-lg` `20px` (Group cards, sheets), `radius-xl` `28px` (large floating panels), `radius-pill` `999px` (chips, composer, status pills), `radius-badge` `7px` (badges).
-- **Desktop:** One step tighter: `radius-desktop-sm` `8px`, `radius-desktop-md` `12px`, `radius-desktop-lg` `18px`.
+The shared radii are `--radius-sm` (10px), `--radius` (15px), `--radius-lg` (22px) and `--card-radius` (19px). Match the nearest existing component before adding a variant.
 
-### Control heights (regular, compact, large)
+| Component | Radius |
+| --- | --- |
+| Buttons, fields, navigation and menu rows | 11px, 12px for primary actions |
+| Studio preview and decision choices | 13px preview, 15px choices |
+| Menus, pickers and Settings cards | 17px |
+| Work tiles and grouped cards | 18px tiles, 19px cards |
+| Quick Chat and voice controls | 21px |
+| Composer | 22px in a thread, 24px on Briefing, 26px on Canvas |
+| Modal dialogs, sheets and task drawers | 23px |
+
+Use pills for the workspace switch, short filters, badges and status. Use circles for compact actions such as sending a message. Leave the outside corners of adjoining columns square.
+
+### Phone controls
+
+Use the [phone metrics](mobile/src/ui/theme.ts) in points. Corner radii run from 10 for small controls to 14 for fields, 20 for groups and sheets, and 28 for large floating panels. Use 7 for compact badges and the pill radius for chips.
 
 | Control | Compact | Regular (default) | Large |
 | --- | --- | --- | --- |
-| `control-button-lg` | `48px` | `54px` | `60px` |
-| `control-button-md` | `42px` | `46px` | `54px` |
-| `control-button-sm` | `34px` | `36px` | `44px` |
-| `control-field` | `44px` | `50px` | `58px` |
-| `control-row` | `46px` | `54px` | `62px` |
-| `control-chip` | `32px` | `36px` | `44px` |
-| `control-segmented` | `36px` | `40px` | `48px` |
-| `control-icon` | `36px` | `40px` | `44px` |
-| `control-touch` | `44px` | `44px` | `44px` |
+| `control-button-lg` | `48pt` | `54pt` | `60pt` |
+| `control-button-md` | `42pt` | `46pt` | `54pt` |
+| `control-button-sm` | `34pt` | `36pt` | `44pt` |
+| `control-field` | `44pt` | `50pt` | `58pt` |
+| `control-row` | `46pt` | `54pt` | `62pt` |
+| `control-chip` | `32pt` | `36pt` | `44pt` |
+| `control-segmented` | `36pt` | `40pt` | `48pt` |
+| `control-icon` | `40pt` | `40pt` | `48pt` |
+| `sheetButton` | `32pt` | `34pt` | `40pt` |
+| `control-touch` | `44pt` | `44pt` | `44pt` |
 
-Every interactive target under `44px` receives hit slop up to `44px`.
-
----
+Give smaller controls enough hit slop to reach a 44pt touch target.
 
 ## 7. Layout, navigation, and screen architecture
 
-### Channels-style grouped simplicity
+### Desktop workspace
 
-- **Grouped settings and hubs:** Use `Group` cards (`surface`, `radius-lg`, no border) holding short rows with an `IconTile`, concise title, optional count/status value, and chevron. Details live one tap deeper on a dedicated screen. Never expand long management lists inline on a hub screen.
-- **Flat lists for bots and chats:** Use `<Group flat>` straight on `canvas` with a faint `line` divider starting at the text column. Never wrap bot or chat lists in bordered cards.
-- **One main action per screen:** One `primary` button (`accent` / `on-accent`). Everything else is quieter (`secondary`, `glass`, `ghost`, row, or icon button).
+Center the [workspace switch](desktop/src/desk/Navigation.tsx) in its bar. Use one glass track with one raised selection. Keep **Briefing**, **Canvas** and **Studio** in that order. At smaller widths, show labels alone, then named icons. Keep the selected state available to assistive technology. Keys `1`, `2` and `3` switch views while the workspace is active. Leave typing, composition, embedded views, menus, dialogs and Settings alone.
 
-### Navigation
+The [resizable sidebar](desktop/src/sideColumnWidth.ts) groups the wordmark, search, destinations and bots, with the computer switcher and Settings at the foot. Respect the person's arrangement and access. Hide the sidebar on Canvas. When Studio splits a window below 1680px, fold navigation to a rail unless the person reopens it.
 
-- **Mobile tab bar** — The start screen (Inbox or Main) and All stay on the bar. Arrange every tab in Settings › Tabs or All › Arrange tabs. Choose up to three more from Threads, Projects, Spaces, Work and Market. A new Inbox layout shows Threads, Inbox, Projects and All when available. Keep tab labels to one short word so the iOS Liquid Glass selection pill fits. Hold and drag a bot in Inbox to change its position independently of the carousel.
-- **Settings (pushed page, not a tab):** Opened from the gear icon on All and the bot list. Top card summarizes the fleet ("3 of 4 online · 2 updates ready") and opens **Settings › Computers** (with **Update all** and one dedicated page per computer). Sections below: `You`, `Bots`, `Connections`, `This phone`, plus `Usage`, `Experimental`, `Send feedback`, and `About`, filtered by live search.
-- **Desktop:** 52px top bar holding only the main action (pages title themselves), content max width `1100px` with `clamp(24px, 4vw, 64px)` side gutter.
-- **iPhone Duo and iPad (`useShape()`):** Respect side-rail safe areas (`shape.left`/`shape.right`, never hard-code tab bar height), split into two panes at `>= 640pt` (`shape.wide`), and keep interactive targets out of the hinge band (`shape.fold`) in book and laptop poses.
+### Briefing
 
----
+[Briefing](desktop/src/Inbox.tsx) is the desktop Inbox. Lead with the date, a greeting and a sentence about current work. Keep clear sky behind the text and the lighthouse to the right. Let the [painted coast](desktop/src/desk/briefing.css) change with the day and fade into the page behind the composer. Local weather is optional.
 
-## 8. Interaction and motion rules
+- Center the content within `min(90%, 1080px)`. Give the composer a broad translucent surface at the horizon. Keep attachments, bot, project and model close to the draft. If the destination disappears, keep the draft and let the person choose again.
+- Put **Needs you** first. Show up to four flat rows with a Bloub, specific title, context and one decision action. Offer the full queue. A separate **Studio** preview can open the related work without resolving the request.
+- Follow with **In progress**, then quieter ways to resume work or find a bot. Show completed steps against a real total. Use segments for plans of 2–12 steps. Reserve the all-clear message for a fully synced queue.
 
-- **Instant press response:** Buttons, tabs, and filter chips respond on the press frame. When data needs time, show Beacon (`LoadingGrid`) or a list skeleton in place. Never hold the next screen for an animation.
-- **Mandatory confirmation before destructive removal:** Every delete, remove, revoke, or unpair action must show an explicit confirmation popup before executing, even when reached from a swipe action, long-press `HoldMenu`, or overflow menu. Destructive approvals in `RequestPanel` turn red and require press-and-hold.
-- **Legible plan and task steps:** Every `in_progress` step in `TodoList` / `TaskDrawer` shows an `accent-soft` fill, bold title, spinning `LoaderCircle` (static at `0deg` under Reduce Motion), and uppercase `NOW` pill. `blocked` and `failed` rows use `warning-soft`/`BLOCKED` and `danger-soft`/`FAILED`. Summary line reads `Step N of M · <title>` for one active step or `K running · D of M done` for parallel steps.
-- **Context and quota indicators:** Context pill stays fixed-width (`84px`) across normal, nearly full (red warning at `>= 90%`), and unavailable (`N/A`) states, expanding cleanly to a breakdown bar. Weekly plan quota sits separately and never invents numbers the provider did not report.
-- **Hold menus:** Always use `HoldMenu` on mobile for press-and-hold menus so a long press never double-fires a tap or breaks list unmounting.
-- **Restrained motion:** Short springs (segmented thumb scales to `1.04` on press), minimal entrance animations, and `useOnShow` gating on any repeating loop.
+### Canvas
+
+[Canvas](desktop/src/desk/WorkspaceCanvas.tsx) shows relationships within the chosen project or **All projects**. The [workspace model](desktop/src/desk/workspaceModel.ts) counts a linked task and conversation once. Prioritize pending decisions and respect access on the selected computer.
+
+- Place the project brief on the left, up to three contributions per page in the middle and one output on the right. Give each contribution a bot, task and written state when available. Let the cover image fill the output, with its title and **Studio** or **Open** action in a short footer.
+- Use a near-black ground (`#090b0f`), warm white type (`#fffaf4`) and a faint 24px dot grid in both appearance modes. Use fine curved links in gold (`#ffc25c`) for attention or blocks, mint (`#80edd6`) for work underway and lavender (`#c79fff`) for other connections. Mark completed work with a check. Keep glow near the active paths and requests.
+- Anchor zoom and **Fit**, the project composer and **Map** / **List** outside the moving graph. Panning, zooming and rearranging affect the view only. List exposes the same work without paging. Below 760px, stack the map in reading order and hide zoom controls.
+
+### Studio
+
+[Studio](desktop/docs/SIDE_PANE.md#studio-on-desktop) replaces the desktop side pane. It belongs to a thread. Enter from a chat, a Briefing request or a Canvas output. The workspace switch resumes a recent thread the person can access in the current project. Opening a chat directly leaves Studio closed until the person or a new bot request opens it.
+
+Keep chat on the left and the work on the right. Show project and item in the wide header, for example **Fieldnotes / Issue 08**. Use one inset frame for the work. Keep the tab title, bot attribution, preview controls and close actions outside it. **Focus** gives Studio the work area. **Show chat** restores the split.
+
+| Interaction | Expected result |
+| --- | --- |
+| Browse views | Offer **Thread** for a single bot, **Plan**, **Files** when supported, **Activity**, **Artifacts** and relevant tools. Keep local views separate from up to eight shared bot tabs. Use **All Studio views** to reach tabs that no longer fit. |
+| A bot shows or updates work | Open the requested item in the active thread. Revise it in place by ID. Respect a pinned selection and mark waiting tabs unseen. Require an explicit choice to resume a live screen or simulator. |
+| Interact with a preview | Keep the same frame when switching between desktop and phone previews (up to 390 × 844px). For a page or table, **Suggest edits** lets the person add feedback to the draft. Answers from an interactive page also go to the draft. The person chooses when to send. |
+| Hide Studio | Keep every tab. If the person closes Studio, suppress automatic reopening for the rest of that turn. A bot can ask to hide Studio without removing its work. |
+| Close a tab | Confirm removal across devices when the person closes a shared tab. A bot can remove its own item by ID. Dismiss Studio when the last displayed item goes away, preserving a local view such as Plan or Files if it is in use. |
+
+#### Resizing Studio
+
+At 1080px and wider, start Studio near 65% of available space while leaving about 404px for chat where possible. Below 1080px use an adjustable right drawer. The [divider](desktop/src/desk/StudioDivider.tsx) has a 12px hit area and a small grip that brightens on hover, focus and drag.
+
+- Drag left to widen Studio or right to narrow it. Track the pointer directly, including over an embedded page. Escape cancels a drag.
+- Focus the separator and use Left or Right for 16px steps, or Shift with either arrow for 48px. End maximizes the width. Home or a double-click resets it.
+- [Clamp widths](desktop/src/desk/studioSize.ts) to fit the available space. Save proportions on this device separately for the split, drawer and project chat equivalents. Keep the thread, draft, scroll position and live frame mounted while resizing.
+
+### Other screens
+
+- **Setup** uses the painted coast on the welcome screen. Keep provider choices and the first action legible on a calm surface.
+- **Settings, Work, Projects and wikis** share the desktop type scale and controls. Use short grouped rows with counts and chevrons for management screens. Give bots and threads flat lists with dividers inset to the text.
+- **Quick Chat, voice and popups** carry the selected theme into separate windows. Use the [same layers](#desktop-surfaces) for pickers, command menus, alerts and confirmations. Keep one prominent action per decision and preserve focus, placement and scrolling.
+- **Media, simulators and full-screen work** use the available space. Keep frame controls outside the content.
+
+### Phone, tablet and Watch
+
+- **Phone** keeps the start screen (Inbox or Main) and All on the tab bar. Arrange up to three more from Threads, Projects, Spaces, Work and Market in Settings › Tabs or All › Arrange tabs. In Inbox, hold and drag a bot to reorder it independently of the carousel.
+- **Settings** opens from the gear. Start with the computer summary and a route to Computers › Update all. Keep searchable groups for You, Bots, Connections and This phone, followed by Usage, Experimental, Send feedback and About.
+- **Wide and folding devices** use `useShape()`, side safe areas and two panes from 640pt. Keep actions clear of the hinge in book and laptop poses.
+- **Watch** keeps the same bot identity, state and action words. Lead with the one decision or update that fits at a glance.
+
+## 8. Interaction and motion
+
+- **Respond on press.** Switch views immediately and load in place with Beacon (`LoadingGrid`) or a skeleton. Keep the workspace switch, scroll anchor and composer steady. Give keyboard focus a visible outline and return focus to the trigger when an overlay closes.
+- **Keep progress near the work.** In chat, show the active step and elapsed time in the rail above the composer. Open **Activity** for detail. Keep helper agents in **Agents** and background commands in **Crew**. After completion, condense the result to one line.
+- **Distinguish plan states.** In `TodoList` and `TaskDrawer`, use an accent-soft fill, bold title, loader and `NOW` for the active step. Use warning for `BLOCKED` and danger for `FAILED`.
+- **Separate context from quota.** Keep the 84px context pill stable while usage changes. It warns at 90% and expands to show a breakdown. Show weekly quota separately when reported.
+- **Protect decisions.** Review opens the decision. Approval requires an explicit action. Confirm every delete, remove, revoke or unpair, including from a menu, swipe or long press. Use `HoldMenu` on phone and retain press-and-hold for destructive approvals in the [phone request panel](mobile/src/features/chat/RequestPanel.tsx).
+
+### Motion reference
+
+Use `--desk-ease` for desktop movement. Keep the distance small enough that people can follow the same object through the transition.
+
+| Element | What moves | What stays anchored |
+| --- | --- | --- |
+| Pressed control | Scale to 0.975 over 120ms, color over 130ms and shadow over 160ms | Hit target and adjacent controls |
+| Menu or page heading | Fade in and move up 5px over 160ms for menus and 190ms for headings | Trigger, page body and scroll position |
+| Studio split | Enter from 16px to the right over 240ms | Thread, live preview and draft. Resizing follows the pointer without easing. |
+| Canvas | A point travels along a connection over 3.8s | Nodes, state labels and toolbars |
+
+With Reduce Motion, show the settled frame immediately. Keep Cabin Light, Beacon, loaders, Bloubs and map connections still. Verify an interrupted transition, keyboard navigation, the narrowest supported layout, both appearance modes and a large text setting. Check that the same task remains actionable after switching views or closing a popup.
