@@ -70,6 +70,26 @@ async function setup(t: TestContext) {
 
 const chats = () => useApp.getState().parts.chats ?? [];
 
+test("Main canvas clear and restore sync without a message or context change", async t => {
+  const { backend, phone } = await setup(t);
+  const client = await phone({ chatSummaryDeltas: true });
+  client.start();
+  const id = await client.call<string>("mainChat", "bot-mira");
+  const main = backend.state.chats.find(c => c.id === id);
+  main.messages.push({ role: "user", text: "Keep this", time: Date.now() });
+  backend.changed();
+  client.watch([id]);
+  const row = () => chats().find(c => c.id === id);
+  await until(() => row()?.canvasClear === null && !!useApp.getState().chats[id]);
+  const count = main.messages.length;
+  await client.call("changeMainFork", id, "clear");
+  await until(() => row()?.canvasClear?.before === count);
+  assert.equal(useApp.getState().chats[id].messages.at(-1)?.text, "Keep this");
+  await client.call("changeMainFork", id, "show");
+  await until(() => row()?.canvasClear === null);
+  assert.equal(main.messages.length, count);
+});
+
 test("resolving a card in an unwatched thread clears the phone on a summary-only delta", async t => {
   const { backend, phone, wire } = await setup(t);
   const snapshot = backend.snapshot.bind(backend);

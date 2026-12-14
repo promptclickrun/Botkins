@@ -53,12 +53,14 @@ export function ChatFind({
   root,
   chatId,
   onScreen,
+  onSearching,
   reveal,
 }: {
   /** The transcript's scroller. */
   root: RefObject<HTMLElement | null>;
   chatId: string;
   onScreen: boolean;
+  onSearching?: (active: boolean) => void;
   /** Called before a match is scrolled to, so the chat stops following the latest message. */
   reveal: () => void;
 }) {
@@ -68,6 +70,8 @@ export function ChatFind({
   const [ranges, setRanges] = useState<Range[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const supported = registry() !== null;
+  const searching = open && !!query;
+  useLayoutEffect(() => { onSearching?.(searching); }, [searching, onSearching]);
 
   useEffect(() => {
     if (!onScreen) return;

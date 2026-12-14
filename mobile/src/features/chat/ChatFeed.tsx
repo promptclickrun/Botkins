@@ -56,6 +56,7 @@ export type ChatFeedProps = {
   onPosition: (position: ChatPosition) => void;
   /** Messages before the ones held: there are some, they are on their way, ask for them. */
   earlier: boolean;
+  cleared?: { label: string; show: () => void };
   loadingEarlier: boolean;
   onEarlier: () => void;
   /** The chat was opened on one message: the list lands there, and going there loads its own pages. */
@@ -77,7 +78,7 @@ const FeedCell = memo(function FeedCell({ row, continues, renderRow, onTouch }: 
   );
 });
 
-export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, onPosition, earlier, loadingEarlier, onEarlier, jumping, activityLine }: ChatFeedProps) {
+export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, activityLine }: ChatFeedProps) {
   const list = useRef<LegendListRef>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const [shown, setShown] = useState(false);
@@ -316,13 +317,23 @@ export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, o
               keyboardDismissMode="interactive"
               contentInsetAdjustmentBehavior="never"
               showsVerticalScrollIndicator={false}
-              ListHeaderComponent={earlier || loadingEarlier ? <EarlierMessages loading={loadingEarlier} onPress={onEarlier} /> : null}
+              ListHeaderComponent={cleared ? <ClearDivider {...cleared} /> : earlier || loadingEarlier ? <EarlierMessages loading={loadingEarlier} onPress={onEarlier} /> : null}
             />
           </EdgeFree>
         </FeedTouch>
       </FeedWidth.Provider>
     </View>
   );
+}
+
+function ClearDivider({ label, show }: { label: string; show: () => void }) {
+  const { colors } = useTheme();
+  return <View style={{ alignItems: "center", borderTopWidth: 1, borderTopColor: colors.sunken, paddingTop: space.sm }}>
+    <T variant="footnote" color="muted">{label}</T>
+    <Tap onPress={show} accessibilityLabel="Show earlier messages" style={{ justifyContent: "center", minHeight: 44 }}>
+      <T variant="footnote" weight="600">Show earlier messages</T>
+    </Tap>
+  </View>;
 }
 
 /**

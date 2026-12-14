@@ -47,6 +47,7 @@ export function shiftChatCursors(chat, index) {
   }
   for (const session of Object.values(chat.sessions ?? {})) shift(session, "through");
   shift(chat.compacted, "through");
+  shift(chat.canvasClear, "before");
 }
 
 /**

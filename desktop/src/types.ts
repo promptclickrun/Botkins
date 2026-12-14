@@ -608,6 +608,7 @@ export type Chat = {
   externalTaskRequestId?: string;
   main?: boolean;
   activeFork?: string;
+  canvasClear?: { before: number; at: number } | null;
   forks?: { id: string; name: string }[];
   fastMode?: FastMode;
   /** Latest message count advertised by a paired computer, even before its chat page arrives. */
@@ -2978,7 +2979,7 @@ declare global {
       workspaceStats(): Promise<WorkspaceStats>;
       workspacePrune(options?: WorkspacePruneOptions, guard?: { host: string }): Promise<WorkspacePruneResult>;
       mainChat(botId: string): Promise<string>;
-      changeMainFork(id: string, action: "reset" | "switch", value?: number | string, expected?: string): Promise<string>;
+      changeMainFork(id: string, action: "reset" | "switch" | "clear" | "show", value?: number | string, expected?: string): Promise<string>;
       setProactiveChatMode(mode: "main" | "new"): Promise<void>;
       createChat(id: string): Promise<string>;
       /** A chat with 2 to 6 bots. Returns its id. */

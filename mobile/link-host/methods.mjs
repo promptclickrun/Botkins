@@ -1076,7 +1076,7 @@ export function remoteArgs(method, args, context = {}) {
   if (method === "changeMainFork") {
     const [id, action, value, expected] = args;
     // A fork is a new chat (forkChat). "switch" only reaches a fork a Main chat kept from before.
-    const valid = action === "reset" ? value == null : action === "switch" && clean(value);
+    const valid = ["reset", "clear", "show"].includes(action) ? value == null : action === "switch" && clean(value);
     if (!clean(id) || !valid || args.length > 4 || (expected != null && !clean(expected))) throw new Error("Choose a Main chat and reset.");
   }
   if (method === "workflowRetryRun") {
