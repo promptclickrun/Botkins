@@ -352,3 +352,23 @@ test("an offline blip does not end a demo; revocation and 48 idle hours do, with
   assert.equal(p.useApp.getState().pairing, null);
   assert.deepEqual([...p.saved.keys()], ["botkins.person.v1"]);
 });
+
+test("a personal notification answer still waiting for sync cannot be delivered to a newly opened demo", async () => {
+  const sync = Promise.withResolvers<boolean>();
+  const state = { hostedDemo: false, pairings: [], pairing: null };
+  const sent: string[] = [];
+  const answers = phoneModule("../src/state/answers", {
+    "../../modules/botkins-activity": { Activities: {
+      takeAnswers: async () => [{ id: "queued" }], answered: async () => sent.push("removed"),
+    } },
+    "./answerCall": { answerCall: () => ({ method: "respond", requestId: "id", answer: "personal" }) },
+    "./store": { useApp: { getState: () => state } },
+    "./link": { holdBackgroundLink: () => () => {}, restIfAway() {}, freshSync: () => sync.promise,
+      api: { respond: async () => sent.push("delivered") } },
+  });
+  await answers.sendAnswers();
+  state.hostedDemo = true;
+  sync.resolve(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, []);
+});
