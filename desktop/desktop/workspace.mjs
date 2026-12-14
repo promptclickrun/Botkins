@@ -73,7 +73,6 @@ import { LinkWallet } from "./link-wallet.mjs";
 import { AgentPayments } from "./agent-payments.mjs";
 import { MerchantTools } from "./merchant-tools.mjs";
 import { AutomationMetrics } from "./automation-metrics.mjs";
-import { withWorkingTab } from "./browser/working-tab.mjs";
 import { updateTools } from "./updates.mjs";
 import { profileContext, readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { GeofenceRouter } from "./geofences.mjs";
@@ -621,6 +620,16 @@ export class Workspace {
     this.automationMetrics = new AutomationMetrics();
     this.merchant = new MerchantTools(this);
     this.agentPayments = new AgentPayments(this, {
+      showBrowser: (browser, tabId, { chat, bot, run }) => {
+        const target = this.workingTab?.source;
+        if (!target || target.browser !== browser || target.tabId !== tabId || (target.page && !target.page.live())) {
+          throw new Error("The checkout is no longer the working tab. Return to that tab before opening this view.");
+        }
+        const panel = this.sidepane.pane(chat).panels.find(p => p.kind === "screen") ??
+          this.sidepane.add(chat, bot, run, { kind: "screen", title: "Screen" });
+        this.sidepane.front(chat, bot, run, panel);
+        this.save();
+      },
       linkWallet: () => this.linkWallet,
       browserTools: options?.browserTools,
       ...(options?.paymentPollIntervalMs !== undefined && { pollIntervalMs: options.paymentPollIntervalMs }),
@@ -4477,7 +4486,8 @@ export class Workspace {
           // The computer driver returns JSON strings. Measure the parsed outcome without changing the wire reply.
           let reply;
           return this.automationMetrics.wrap("computer", tool.name, args[0], async () => {
-            reply = await withWorkingTab(this, tool.name, () => origHandler(...args));
+            // The runtime guards individual operations. An approval wait must not block takeover.
+            reply = await origHandler(...args);
             if (typeof reply !== "string") return reply;
             try { return JSON.parse(reply); } catch { return null; }
           }, { botId: bot.id, chatId: chat.id }).then(() => reply);

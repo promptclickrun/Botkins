@@ -289,13 +289,18 @@ export class AgentPayments {
     const answer = { ok: true, route: "payment", actionId: action.actionId, idempotent: false };
     if (action.name === "payment_show_browser") {
       if (!this.showBrowser) throw new Error("Show browser is unavailable on this computer.");
-      return { ...answer, turn: Promise.resolve(this.showBrowser(state.browserDeviceId, state.tabId)) };
+      return { ...answer, turn: Promise.resolve(this.showBrowser(state.browserDeviceId, state.tabId, state)) };
     }
     this.#check(state);
     if (action.name === "payment_cancel") return { ...answer, turn: this.#cancel(state) };
     if (action.name !== "payment_review") throw new Error("Unknown Link review action.");
     const url = state.actionUrl || state.approvalUrl;
     if (!url) throw new Error("Link has no review page for this request.");
+    if (action.context?.openOnDevice === true) {
+      const reviewUrl = validateLinkExternalUrl(url, LINK_EXTERNAL_HOSTS, { strict: true });
+      state.reviewed = true;
+      return { ...answer, reviewUrl };
+    }
     const opening = this.openReview(url, () => state.wallet.notifySpendRequestChanged?.(state.spendRequestId));
     state.reviewed = true;
     return { ...answer, turn: Promise.resolve(opening).catch(() => {

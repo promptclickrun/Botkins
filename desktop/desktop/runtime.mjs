@@ -836,6 +836,11 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       const hadNativeBrowser = workspace.state.settings.nativeBrowser === true;
       const prevNativeDisplay = workspace.state.settings.nativeBrowserDisplay ?? "auto";
       const prevNativePersist = workspace.state.settings.nativeBrowserPersist !== false;
+      if (hadNativeBrowser && patch?.nativeBrowser !== false && (nativeBrowser.workingTabPinned?.() || nativeBrowser.payments?.busy) &&
+          ((patch?.nativeBrowserDisplay != null && patch.nativeBrowserDisplay !== prevNativeDisplay) ||
+           (patch?.nativeBrowserPersist != null && patch.nativeBrowserPersist !== prevNativePersist))) {
+        throw new Error("Finish the current browser handoff or checkout before changing its display or profile.");
+      }
       workspace.setPreferences(patch);
       const nextNativeDisplay = workspace.state.settings.nativeBrowserDisplay ?? "auto";
       const nextNativePersist = workspace.state.settings.nativeBrowserPersist !== false;

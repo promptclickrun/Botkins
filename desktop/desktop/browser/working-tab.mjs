@@ -19,6 +19,11 @@ export function withWorkingTab(ws, name, work, epoch = ws?.workingTab?.epoch) {
 // ordinary tool handlers (secure fill, payments, Node Host and a batch's individual steps).
 export function guardWorkingTools(ws, working, router) {
   ws.workingTab = working;
+  working.pauseComputer = () => {
+    ws.automationMetrics?.recordTakeover("other");
+    return ws.computerUse?.pauseAndDrain?.();
+  };
+  working.resumeComputer = () => ws.computerUse?.resume?.();
   const guard = (object, key, name) => {
     const original = object[key]?.bind(object);
     if (original) object[key] = (...args) => working.run(name ?? args[0], () => original(...args));
@@ -109,9 +114,10 @@ export class WorkingTab {
       this.paused = true;
       this.epoch++;
       this.displayDrain = this.onPause?.();
+      this.computerDrain = this.pauseComputer?.();
       for (const job of this.queue.splice(0)) job.reject(paused());
     }
-    await Promise.all([this.drain, this.displayDrain]);
+    await Promise.all([this.drain, this.displayDrain, this.computerDrain]);
     if (this.source !== source) throw changed();
     return { kind: source.page ? "native" : "extension", tabId: source.tabId };
   }
@@ -185,6 +191,8 @@ export class WorkingTab {
         check();
         await page?.release();
         await page?.handBack();
+        check();
+        await this.resumeComputer?.();
         check();
         this.epoch++;
         this.fresh = new Set(["browser", "computer"]);

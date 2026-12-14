@@ -114,6 +114,23 @@ test("only a uniquely identified eligible funding card supplies the mask, never 
   assert.equal(link.maskedFundingSource({ eligible_payment_methods: [{ ...eligible, eligible: false }] }, { payment_details: "pm_1" }), null);
 });
 
+test("review opens only on the tapping device without embedding a URL or implicitly paying", async t => {
+  const f = fixture(t);
+  const pending = f.tools.payment_request(f.args);
+  await new Promise(resolve => setImmediate(resolve));
+  const local = { context: { openOnDevice: true } };
+  assert.throws(() => f.act("payment_review", "member:1", local));
+  assert.throws(() => f.act("payment_review", "owner", { context: { openOnDevice: true, url: "https://other.example" } }));
+  const reply = f.act("payment_review", "owner", local);
+  assert.equal(reply.reviewUrl, f.spend.approval_url);
+  assert.equal(f.seen.opens.length, 0);
+  assert.doesNotMatch(JSON.stringify(f.surface()), /app\.link\.com/);
+  await f.act("payment_cancel").turn;
+  await pending;
+  assert.equal(f.seen.credentials, 0);
+  assert.equal(f.seen.fills.length, 0);
+});
+
 test("callback only wakes a matching poll to re-read Link; a callback is never approval", async (t) => {
   const f = fixture(t);
   const updates = [];

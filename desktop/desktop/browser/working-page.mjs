@@ -29,6 +29,7 @@ export class WorkingPage {
 
   check() {
     if (!this.live()) throw new Failure("The working tab closed. Open the browser again.");
+    if (this.engine.payments?.busy || this.engine.payments?.locked) throw new Failure("The checkout picture is hidden while payment details are protected.");
     if (this.tab.secretLock?.hasVisibleSecret) throw new Failure("The tab contains a visible private value. Finish entry in the browser first.");
   }
 
