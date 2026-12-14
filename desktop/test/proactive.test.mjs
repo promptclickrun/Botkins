@@ -648,6 +648,25 @@ test("a local wake uses routine tools and shares topic recall without polling li
   assert.doesNotMatch(JSON.stringify(calls[0].packet.evidence), /Fire the kiln|Recent decision/);
 });
 
+test("a built-in task read can ground a proactive suggestion without treating recall as a live source", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 1 });
+  ws.state.tasks.push({ id: "batch", botId: "pip", title: "Print posters", status: "blocked", updatedAt: Date.now() });
+  const calls = stubVerifier(ws, () => ({ record: [0], quote: "Print posters" }));
+  seen.reply = async (_prompt, options) => {
+    const tools = new Map(options.tools.definitions.map((tool) => [tool.name, tool]));
+    const [ref] = (await tools.get("task_list").handler({})).split(" ");
+    await tools.get("memory_search").handler({ query: "posters" });
+    return JSON.stringify({ candidates: [candidate("Print posters", [ref])] });
+  };
+  await tick(ws, "pip");
+  const trace = ws.proactiveTraces("pip", { limit: 1 })[0];
+  assert.equal(trace.sweep, true);
+  assert.equal(trace.outcome, "alerted", JSON.stringify(trace));
+  assert.deepEqual(trace.sources.filter((s) => s.evidenceId.startsWith("live-")).map((s) => s.tool), ["task_list"]);
+  assert.equal(calls[0].packet.evidence[0].transport, "builtin");
+});
+
 test("recent reactions and Not now steer the next decision without waiting for six votes", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 0 });

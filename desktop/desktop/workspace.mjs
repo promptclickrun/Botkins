@@ -1916,6 +1916,9 @@ export class Workspace {
   }
   /** The model choice a chat names (its own, its routine's default, its bot's, else the default), before the router resolves it. */
   chosenModel(chat) {
+    if (this.state.settings.upkeepModel && chat.schedules?.some((entry) => entry.routine && entry.proactive)) {
+      return this.state.settings.upkeepModel;
+    }
     const routine = !!this.state.settings.routineModel && !!chat.schedules?.some((entry) => entry.routine);
     const bot = this.bot(chat.botId);
     return chat.model ?? (routine ? this.state.settings.routineModel : undefined) ?? bot.model ?? this.state.settings.model;
@@ -4952,7 +4955,7 @@ export class Workspace {
    * even an eagerly loaded source can issue a citation. */
   async backgroundSession(bot, chat, run, task, provider, { check, extras = [] } = {}) {
     const access = this.accessForTurn(chat, task);
-    const accounts = !check || check.sweep;
+    const accounts = !check || this.proactive.canConsultSources(bot.id, check);
     const full = accounts && PLUGIN_RUNTIMES.has(provider.id);
     const plugins = access.plugins ? await this.plugins.session(bot, chat, { skillsOnly: !full, liveOAuth: PI_RUNTIMES.has(provider.id) }) : {};
     const extraServers = access.mcp && full ? this.pluginServers(bot, plugins, Object.entries(plugins.mcpServers ?? {})) : [];
@@ -5095,7 +5098,7 @@ export class Workspace {
       const continuityOff = this.state.settings?.continuityParts === "off";
       const proactiveProfile = ownerProactive ? stripPreciseLocationLines(profileContext(this, bot.id, { skip: ["PROACTIVE_PREFERENCES.md"] })) : "";
       const proactiveInstructions =
-        "Generate evidence-grounded suggestions for this person's Botkins agent. Use only the supplied evidence and source tools. Return the requested JSON." +
+        "Generate evidence-grounded suggestions for this person's Botkins agent. Use the supplied evidence and available tools. Follow profile guidance on interests and exclusions. The host delivers the result: do not post, render cards or take the proposed action. Return only the requested JSON.\n\n" +
         proactiveProfile;
       let proactiveContext = "";
       if (ownerProactive) {
@@ -5110,8 +5113,7 @@ export class Workspace {
         });
         proactiveContext = [cappedProactive.synthesis, cappedProactive.memory].filter(Boolean).join("\n\n");
       }
-      // The owner's sweep schedule controls when to consult connections. Local
-      // wakes can still recall older preferences without polling an account.
+      // A scheduled sweep checks all requested sources. Other wakes can verify a specific lead.
       const { deferredPromptLine, ...session } = check
         ? await this.backgroundSession(bot, chat, run, task, provider, { check })
         : { sourcesOnly: true, approval: "ask", tools: [], skills: { directories: [], disabled: [] }, plugins: [], handlers: {} };
@@ -8237,6 +8239,11 @@ export class Workspace {
           this.proactive.refreshEvidence(chat.botId, check);
           const result = await session.send({ prompt: this.proactive.prompt(chat.botId, check) });
           proposals = proposalsFrom(result.text);
+          const followUp = this.proactive.sourceFollowUp(chat, check, proposals);
+          if (followUp && !task.stopped && !this.closing) {
+            const answer = await session.send({ prompt: followUp });
+            proposals = proposalsFrom(answer.text);
+          }
         }
         proposals ??= { candidates: [] };
         return;

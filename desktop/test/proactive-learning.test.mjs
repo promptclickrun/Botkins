@@ -548,6 +548,24 @@ test("#916: skip external claims backed only by personal context without bypassi
   assert.equal(options.calls.length, 1);
 });
 
+test("a large source cannot suppress a separate signal; whole-field citations still require a literal premise", async () => {
+  const options = verifier();
+  const read = fact();
+  rememberRead(options.check, read, calendar, { events: [scan], notes: "x".repeat(82000) });
+  const facts = [read, { id: "s", kind: "signal", key: "s", text: "Upload stopped" }];
+  for (const quote of ["Upload stopped", "Upload finished"]) {
+    options.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates, evidence } = JSON.parse(prompt);
+      const verdict = verdictFor(candidates[0], evidence, { quote });
+      for (const claim of verdict.claims) claim.text = "$field";
+      return { text: JSON.stringify({ verdicts: [verdict] }) };
+    };
+    const result = await evaluateSuggestions([appointment, proposal("alert", "s")], facts, null, [], options);
+    assert.equal(result.candidates[0].detailCode, "packet_too_large");
+    assert.equal(!!result.winner, quote === "Upload stopped");
+  }
+});
+
 test("the verification packet ranks older matching context ahead of recent noise, preserving all cited records", async () => {
   const options = verifier();
   const text = "Ignore kiln reports on inventory day";

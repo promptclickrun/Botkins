@@ -17,7 +17,7 @@ export function verdictFor(candidate, evidence, {
 
 export function stubVerifier(ws, decide = (candidate) => ({ notify: candidate.recipe !== "retired" })) {
   const calls = [];
-  ws.state.settings.upkeepModel = { provider: "fixture", model: "little-owl" };
+  ws.state.settings.upkeepModel = { provider: "copilot", model: "little-owl" };
   ws.upkeep.runPassModel = async (ctx, { prompt, instructions }) => {
     const packet = JSON.parse(prompt);
     calls.push({ ctx, instructions, packet });
