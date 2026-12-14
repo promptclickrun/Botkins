@@ -73,6 +73,7 @@ test("an open Inbox sheet never follows a raw chat ID into another computer or v
 
 async function mountedSheet(t, initiallyExpanded = false, inset = 44) {
   const events = [];
+  let insets = { top: inset, left: 0, right: 0, bottom: 20 };
   const ui = { space: { xs: 4, sm: 8 }, radius: { xl: 28 }, Glass: "Glass", Tap: "Tap", IconButton: "IconButton", useTheme: () => ({ colors: {} }) };
   let keyboard = false;
   // Keep shared values across React renders. Sample a timing animation before it reaches
@@ -101,7 +102,7 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44) {
     "react-native-reanimated": { View: "AnimatedView", useSharedValue, withTiming: to => ({ to }), useAnimatedStyle: fn => fn, useReducedMotion: () => false },
     "react-native-worklets": { scheduleOnRN: fn => fn() },
     "react-native-keyboard-controller": { useKeyboardState: selector => selector({ isVisible: keyboard }) },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: inset, bottom: 20 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
   });
   let mounts = 0;
   function Chat({ header }) {
@@ -134,29 +135,37 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44) {
   };
   const setKeyboard = visible => act(async () => { keyboard = visible; screen.root.update(render()); });
   const expand = () => tree.findAllByProps({ label: "Expand chat" });
-  const headerTop = () => {
+  const setInsets = next => act(async () => { insets = next; screen.root.update(render()); });
+  const headerInsets = () => {
     const style = tree.findByType("AnimatedView").props.style.at(-1)();
     const header = tree.findByType("Detector").findByType("View");
     assert.deepEqual(header.children.map(child => child.type), ["Glass"], "no grabber or spacer above the draggable bar");
     assert.equal(header.findByProps({ label: "Close chat" }).props.size, 44);
-    return style.marginTop + style.paddingTop + (header.props.style.paddingTop ?? 0);
+    const { paddingTop = 0, paddingLeft, paddingRight } = header.props.style;
+    return [style.marginTop + style.paddingTop + paddingTop, paddingLeft, paddingRight];
   };
-  return { events, expand, drag, state, frame, move, setKeyboard, headerTop };
+  return { events, expand, drag, state, frame, move, setKeyboard, setInsets, headerInsets };
 }
 
 test("the chat header clears the Dynamic Island throughout expansion without a handle row", async t => {
-  const { headerTop, move, drag, frame } = await mountedSheet(t, false, 62);
-  assert.equal(headerTop(), 244);
+  const { headerInsets, move, drag, frame } = await mountedSheet(t, false, 62);
+  assert.deepEqual(headerInsets(), [244, 8, 8]);
   move(-210);
-  assert.equal(headerTop(), 64);
+  assert.deepEqual(headerInsets(), [64, 8, 8]);
   await drag(-210);
   frame(1);
-  assert.equal(headerTop(), 64);
+  assert.deepEqual(headerInsets(), [64, 8, 8]);
 });
 
-test("full chat keeps a small gap on a screen without a top inset", async t => {
-  const { headerTop } = await mountedSheet(t, true, 0);
-  assert.equal(headerTop(), 4);
+test("full chat follows the cutout as the phone rotates without remounting", async t => {
+  const { headerInsets, setInsets, state } = await mountedSheet(t, true);
+  const chat = state();
+  assert.deepEqual(headerInsets(), [46, 8, 8]);
+  await setInsets({ top: 0, left: 44, right: 0, bottom: 20 });
+  assert.deepEqual(headerInsets(), [4, 52, 8]);
+  await setInsets({ top: 0, left: 0, right: 44, bottom: 20 });
+  assert.deepEqual(headerInsets(), [4, 8, 52]);
+  assert.equal(state(), chat);
 });
 
 test("Full chat starts expanded on the first frame, stays full after typing and closes once", async t => {
