@@ -776,7 +776,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const isHelper = !!chat?.helper;
   const isSubagent = !!chat?.subagent;
   const isPanelRefresh = !!run?.panelId;
-  const isRoutine = run?.scheduleId != null;
+  const isRoutine = run?.scheduleId != null || !!run?.proactive || !!run?.recovery?.proactiveCheck;
   const isTask = !!run?.taskId;
   const isWorkflow = !!run?.workflowRunId;
   const isChannel = !!chat?.channel;
@@ -858,20 +858,20 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
 
   // Routines and proactive checks never get on-device phone tools (neither reads nor writes),
   // so scheduled and proactive jobs never ask the person to open their phone.
-  if ((isRoutine || run?.proactive || run?.recovery?.proactiveCheck || isRoutineChat(chat)) && family === "phone") return true;
+  if ((isRoutine || isRoutineChat(chat)) && family === "phone") return true;
 
   // Routines and tasks cannot create new routines (prevents self-multiplying schedules)
   if ((isRoutine || isTask) && toolName === "routine_create") return true;
 
-  // Reaction turns and proactive checks cannot use script commands
-  if ((run?.reaction || run?.recovery?.proactiveCheck) && family === "scriptCommands") return true;
+  // A reaction is not a request to run a script.
+  if (run?.reaction && family === "scriptCommands") return true;
 
   // Owner location resolution and phone location reads are strictly owner-only (never accessible in member/shared/channel chats).
   if ((toolName === "resolve_location" || toolName === "phone_location") && !isOwnerOnlyChat(context, chat)) return true;
   // Fresh phone location reads never run in unattended, routine, proactive, task, panel, helper, or workflow turns.
   if (
     toolName === "phone_location" &&
-    (isRoutine || run?.proactive || run?.recovery?.proactiveCheck || run?.panelId || run?.taskId || run?.workflowRunId || chat?.helper || isRoutineChat(chat))
+    (isRoutine || run?.panelId || run?.taskId || run?.workflowRunId || chat?.helper || isRoutineChat(chat))
   ) {
     return true;
   }
@@ -881,7 +881,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // subagent chats, temporary chats, and shared/multi-person chats (fail-closed).
   if (family === "payments" || family === "merchant") {
     if (chat?.hostDispatch || run?.routineId || run?.workflowId || task?.subagent) return true;
-    if (run?.reaction || run?.proactive || run?.recovery?.proactiveCheck) return true;
+    if (run?.reaction || isRoutine) return true;
     if (isChannel || isSubagent || chat?.temporary) return true;
     if (typeof context?.peopleOf === "function") {
       try {

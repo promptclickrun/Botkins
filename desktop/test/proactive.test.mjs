@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
+import { ownerBankPath, writeJsonlFile } from "../desktop/memory-tier.mjs";
 import { botProactiveField, cronEvery, migrateProactive, proactiveField, signals } from "../desktop/proactive.mjs";
 import { starterBots } from "./starter.mjs";
 import { deviceCall } from "../desktop/device-call.mjs";
@@ -562,6 +563,100 @@ test("chat and Feed feedback train only the recipient, survive restart, and cura
   assert.equal(restarted.ws.proactive.view("pip").learning.rated, 0, "an old delivery never trains a new setup");
 });
 
+test("an older standing rule reaches the decider with current notes and suppresses an otherwise useful alert", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0 });
+  const rule = "Ignore kilns during the December inventory.";
+  ws.memory.save("pip", rule);
+  for (let i = 0; i < 37; i++) ws.memory.save("pip", "Unrelated preference " + i);
+  const task = { id: "pottery", botId: "pip", title: "Inventory", status: "running" };
+  ws.state.tasks.push(task);
+  ws.notes.add({ kind: "finding", text: "The kiln inspection is scheduled." }, { bot: ws.bot("pip"), task, run: { taskId: task.id } });
+  ws.notes.list.push({ taskId: "not-mine", text: "PRIVATE note" }, { taskId: task.id, text: "resolved note", resolved: { at: 1 } });
+  const calls = stubVerifier(ws, (_c, _i, packet) => ({ notify: !packet.context?.memory?.some((line) => line.includes(rule)) }));
+  seen.reply = proposal("Check the kilns");
+  failedRun(ws, "kiln1", ws.createChat("pip"), "Check the kilns");
+  await tick(ws, "pip", "manual");
+  const data = calls[0].packet;
+  assert.ok(!data.evidence.some((e) => e.result.includes(rule)));
+  assert.match(JSON.stringify(data.context), /kiln inspection/);
+  assert.doesNotMatch(JSON.stringify(data.context), /PRIVATE note|resolved note/);
+  assert.match(seen.prompts[0], /kiln inspection/);
+  assert.match(calls[0].instructions, /standing rules/);
+  assert.equal(ws.proactive.view("pip").pings, 0);
+  ws.memory.write("pip", "");
+  failedRun(ws, "kiln2", ws.createChat("pip"), "Check the kilns again");
+  await tick(ws, "pip", "manual");
+  assert.equal(ws.proactive.view("pip").pings, 1);
+  assert.doesNotMatch(JSON.stringify(ws.proactiveTraces("pip")), /kiln inspection|Ignore kilns/);
+});
+
+test("a held alert tells the next judge which procedure failed without repeating the unverified title", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0 });
+  const rule = { id: "kiln", bots: ["pip"], text: "No kiln checks on December 8" };
+  writeJsonlFile(ownerBankPath(ws.dir, "rule"), [rule, { ...rule, id: "old", text: "ERASED", tombstone: { reason: "erased" } },
+    { ...rule, id: "private", text: "OTHER BOT", bots: ["scout"], sensitivity: "sensitive" }]);
+  failedRun(ws, "one", ws.createChat("pip"), "Kiln report");
+  seen.reply = proposal("Unverified suggestion");
+  stubVerifier(ws, () => ({ role: "secondary" }));
+  await tick(ws, "pip", "manual");
+  const calls = stubVerifier(ws);
+  failedRun(ws, "two", ws.createChat("pip"), "New kiln report");
+  seen.reply = proposal("Check the kiln");
+  await tick(ws, "pip", "manual");
+  const { context } = calls[0].packet;
+  assert.ok(context.memory.includes(rule.text));
+  assert.doesNotMatch(JSON.stringify(context), /ERASED|OTHER BOT|Unverified suggestion/);
+  assert.ok(context.outcomes.some((row) => row.outcome === "held" && row.method === "alert" && row.reason));
+});
+
+test("a local wake uses routine tools and shares topic recall without polling linked accounts", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0 });
+  const calls = stubVerifier(ws);
+  ws.wiki.search = (query) => [{ path: "pottery.md", snippet: "Fire the " + query + " after noon" }];
+  ws.memory.search = (_bot, { query }) => ({ results: [{ text: "Recent decision about " + query }] });
+  ws.mac.tools = () => [{ name: "mail_search", family: "mac", handler() { throw new Error("Unexpected poll"); } }];
+  seen.reply = async (prompt, options) => {
+    const tools = new Map(options.tools.definitions.map((tool) => [tool.name, tool]));
+    for (const name of ["memory_search", "wiki_search", "note_list", "task_list"]) assert.ok(tools.has(name), name);
+    assert.ok(!tools.has("mail_search"));
+    for (const name of ["memory_search", "wiki_search"]) await tools.get(name).handler({ query: "kiln" });
+    return proposal("Kiln check")(prompt);
+  };
+  failedRun(ws, "one", ws.createChat("pip"), "Kiln check");
+  await tick(ws, "pip", "manual");
+  assert.equal(calls.length, 1, ws.state.runs[0].detail);
+  assert.deepEqual(calls[0].packet.context.recall.sort(), ["Fire the kiln after noon", "Recent decision about kiln"]);
+  assert.doesNotMatch(JSON.stringify(calls[0].packet.evidence), /Fire the kiln|Recent decision/);
+});
+
+test("recent reactions and Not now steer the next decision without waiting for six votes", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0 });
+  const calls = stubVerifier(ws, () => ({ priority: 80 }));
+  const send = async (title, id) => {
+    failedRun(ws, id, ws.createChat("pip"), title);
+    seen.reply = proposal(title);
+    await tick(ws, "pip", "manual");
+    return ws.proactive.gate("pip").log[0];
+  };
+  const first = await send("Kiln inspection report", "one");
+  ws.proactive.feedback("pip", first.runId, "owner", "down");
+  ws.proactive.act("pip", first.runId, "later", "owner");
+  const second = await send("Kiln inspection status", "two");
+  const history = calls[1].packet.context.outcomes;
+  assert.ok(history.some((h) => h.said === "Kiln inspection report" && h.vote === "down" && h.chosen === "later"));
+  assert.ok(second.score < first.score);
+  ws.proactive.feedback("pip", first.runId, "owner", "up");
+  const third = await send("Kiln inspection update", "three");
+  assert.ok(third.score > second.score);
+  assert.ok(calls[2].packet.context.outcomes.some((h) => h.vote === "up"));
+  const other = await send("Parcel ready", "four");
+  assert.equal(other.score, 80);
+});
+
 test("prior-session grounding and delivery stay inside the recipient and bot boundaries", async (t) => {
   const { ws, seen } = setup(t, { team: team() });
   const make = (creator, writer, text, fields = {}) => {
@@ -580,15 +675,17 @@ test("prior-session grounding and delivery stay inside the recipient and bot bou
   ws.peopleOf = (id) => ({ invited: id === shared.id ? ["m_blake"] : [] });
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", {}, "m_avery");
+  const calls = stubVerifier(ws);
   seen.reply = proposal("Plan a poster rehearsal", "prepare");
   await tick(ws, "pip");
   assert.match(seen.prompts[0], /conference poster/);
   assert.doesNotMatch(seen.prompts[0], /PRIVATE/);
+  assert.doesNotMatch(JSON.stringify(calls[0].packet), /PRIVATE/);
   const options = seen.options.at(-1);
   assert.doesNotMatch(JSON.stringify(options.systemMessage), /PRIVATE/);
-  assert.deepEqual(options.tools.availableTools, []);
+  assert.ok(!options.tools.definitions.some((t) => ["memory_read", "memory_search", "note_list", "profile_read"].includes(t.name)));
   assert.deepEqual(options.mcp.servers, {});
-  assert.equal(options.skills.enabled, false);
+  assert.deepEqual(options.skills.directories, []);
   assert.equal(ws.state.runs[0].delivery.chatId === shared.id, false);
   assert.equal(shared.messages.length, 1);
   assert.equal(mine.messages[0].text, "My conference poster is due next week");
@@ -647,8 +744,10 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
   }];
   stubVerifier(ws, () => ({ role: "secondary", domain: "travel" }));
   seen.reply = async (_prompt, options) => {
-    assert.deepEqual(options.tools.availableTools, ["custom:mail_search"]);
-    const result = await options.tools.definitions[0].handler({});
+    const names = options.tools.definitions.map((d) => d.name);
+    assert.ok(names.includes("memory_search") && names.includes("wiki_search") && names.includes("note_list"));
+    assert.ok(!names.some((name) => name.startsWith("phone_")) && !names.includes("memory_save"));
+    const result = await options.tools.definitions.find((d) => d.name === "mail_search").handler({});
     const ref = result.split(" ")[0];
     return JSON.stringify({ candidates: [
       { ...candidate("Check gate seven", ["live-unknown"]), timeSensitive: true },

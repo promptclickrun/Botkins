@@ -1545,6 +1545,64 @@ test("Sentinel 1: production Workspace registers ideas-retire, feed-taste (per-b
   assert.equal(existsSync(voiceFile), false);
 });
 
+test("tool-using upkeep inherits ordinary approvals and policy, then releases the disposable turn", async (t) => {
+  const { ws } = setupWorkspace(t);
+  ws.state.settings.approval = "all";
+  ws.setBotToolPolicy("pip", "wiki_search", "off", { scope: "tool" });
+  let spec;
+  ws.runnerFor = async () => ({ provider: { id: "fixture", openSession: async (options) => {
+    spec = options;
+    return { send: async () => ({ text: "{}" }), close: async () => {} };
+  } } });
+  await ws.upkeep.runPassModel({ botId: "pip", pass: { id: "goal-study", tools: "routine" }, model: { model: "fixture" } }, { prompt: "Fixture" });
+  assert.equal(spec.approval, "all");
+  const names = spec.tools.map((t) => t.name);
+  assert.ok(names.includes("memory_search") && names.includes("task_list"));
+  assert.ok(!names.includes("wiki_search") && !names.some((n) => n.startsWith("phone_")));
+  assert.equal(ws.active.size, 0);
+});
+
+test("a routine override owns background requests without replacing or cancelling the foreground turn", async (t) => {
+  const { ws } = setupWorkspace(t);
+  ws.setPreferences({ proactive: { enabled: true } });
+  ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } } });
+  const { chat } = ws.proactive.routine("pip");
+  ws.chat(ws.mainChat("pip")).approval = "all";
+  chat.approval = "ask";
+  const foreground = { run: { id: "foreground", chatId: chat.id }, stream: "" };
+  ws.active.set(chat.id, foreground);
+  const waiting = ws.interactions.permission(chat, foreground, { kind: "write", title: "Foreground" });
+  const turn = ws.backgroundTurn("pip", "upkeep-test", { upkeep: "test" });
+  try {
+    assert.equal(turn.chat, chat);
+    assert.equal(turn.run.chatId, chat.id);
+    const spec = await ws.backgroundSession(ws.bot("pip"), turn.chat, turn.run, turn.task, { id: "fixture" });
+    assert.equal(spec.approval, "ask");
+    const write = spec.handlers.permission({ kind: "write", title: "Background" });
+    const form = spec.handlers.form({ message: "Form", requestedSchema: { type: "object" } });
+    const question = spec.handlers.question({ question: "Continue?", choices: ["Yes", "No"] });
+    const views = ws.interactions.openFor(turn.task);
+    assert.deepEqual(views.map((r) => [r.kind, r.chatId]), ["permission", "form", "question"].map((k) => [k, chat.id]));
+    ws.interactions.detach(views[2].id);
+    await question;
+    turn.close();
+    assert.equal((await write).allow, false);
+    assert.equal((await form).action, "cancel");
+    assert.equal(ws.active.get(chat.id), foreground);
+    assert.equal(ws.interactions.openFor(foreground).length, 1);
+    const saved = ws.interactions.detachedViews();
+    assert.equal(saved.length, 1);
+    ws.interactions.cancel(chat.id, { detached: true });
+    ws.interactions.restore(saved);
+    assert.equal(ws.interactions.snapshot()[0].chatId, chat.id);
+  } finally {
+    turn.close();
+    ws.interactions.cancel(chat.id, { detached: true });
+    ws.active.delete(chat.id);
+    await waiting;
+  }
+});
+
 test("#916: learning leaves half the daily allowance for active verification, including after restart", async (t) => {
   let now = Date.parse("2026-12-12T12:00:00Z");
   const { ws } = setupWorkspace(t, { now: () => now });

@@ -165,6 +165,26 @@ export function viewCsp(csp) {
   };
 }
 
+// Bind each response to the requested operation. A record type granted to one
+// connection must neither authorize nor veto the other results in a batch.
+function batchEvidence(raw, items, meta, scopedTypes) {
+  const { results } = payloadOf(raw);
+  if (!Array.isArray(results) || !Array.isArray(items)) return [];
+  const seen = new Set();
+  const parts = [];
+  for (const [position, row] of results.entries()) {
+    const index = row?.index ?? position;
+    if (!Number.isInteger(index) || seen.has(index)) continue;
+    const item = items[index];
+    const operation = String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim();
+    if (!operation || row?.tool_slug && row.tool_slug !== operation) continue;
+    seen.add(index);
+    if (row?.error || row?.successful === false || row?.response == null) continue;
+    parts.push({ rawResult: row.response, sourceMeta: { ...meta, operation, wrapper: meta.operation, ownerRecordTypes: scopedTypes(operation) } });
+  }
+  return parts;
+}
+
 /** What a result says, as text for the model and for the card's summary: never `_meta`. */
 export function resultText(result) {
   const parts = [];
@@ -1344,7 +1364,7 @@ export class McpApps {
    * idle-closed server is served at once, and its tools connect when called. Only a server with no rows
    * yet (first contact) is waited on, for at most `firstListMs`.
    */
-  async prepare(bot, { readOnly = false, routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [] } = {}) {
+  async prepare(bot, { routeAll = false, allowServer = null, mustRouteServer = null, extraServers = [] } = {}) {
     const off = new Set(bot?.mcpOff ?? []);
     const candidates = (this.ws.integrations?.servers ?? []).filter((server) => server.enabled && !off.has(server.id));
     const seenNames = new Set(candidates.map((s) => s.name));
@@ -1357,13 +1377,10 @@ export class McpApps {
     }
     const servers = typeof allowServer === "function" ? candidates.filter((server) => allowServer(server)) : candidates;
     const routed = new Map();
-    const add = (server, list) => {
-      const tools = readOnly ? list.filter(safeToRepeat) : list;
-      routed.set(server.name, { server, tools });
-    };
+    const add = (server, tools) => routed.set(server.name, { server, tools });
     const firsts = [];
     for (const server of servers) {
-      if (!readOnly && !routeAll && !mustRouteServer?.(server) && !this.wanted(server)) {
+      if (!routeAll && !mustRouteServer?.(server) && !this.wanted(server)) {
         this.discover(server);
         continue;
       }
@@ -1539,7 +1556,6 @@ export class McpApps {
         });
         const alive = () => {
           if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
-          if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
           // Switched off, taken from this bot, or set to Off since the turn began: nothing connects or runs.
           const why = this.blocked(bot, chat, run, task, server, tool);
           if (why) throw new Error(server.name + " / " + tool.name + " " + why + ", so it wasn't run.");
@@ -1569,7 +1585,7 @@ export class McpApps {
             value: async (args = {}) => {
               alive();
               let rawResult = null;
-              let observed;
+              let observed, results;
               const text = await this.invoke(
                 {
                   bot,
@@ -1580,20 +1596,14 @@ export class McpApps {
                   onResult: (raw, current) => {
                     rawResult = raw;
                     observed = { ...sourceMeta, annotations: current.annotations, inputSchema: current.inputSchema, outputSchema: current.outputSchema };
-                    if (isComposioBatch) {
-                      // A combined response must respect the narrowest scope of its constituent reads.
-                      for (const item of args.tools) {
-                        const types = scopedTypes(item.tool_slug ?? item.toolSlug ?? item.slug ?? item.name);
-                        if (types) observed.ownerRecordTypes = observed.ownerRecordTypes?.filter((t) => types.includes(t)) ?? types;
-                      }
-                    }
+                    if (isComposioBatch && !raw.isError) results = batchEvidence(raw, args.tools, observed, scopedTypes);
                   },
                 },
                 server,
                 tool,
                 args,
               );
-              return { text, rawResult, sourceMeta: observed };
+              return { text, rawResult, sourceMeta: observed, results };
             },
           });
         }
@@ -1900,22 +1910,6 @@ export class McpApps {
     const liveRawServer = liveAllServers.find((item) => item.id === server.id) ?? server;
     const trustedComposio = this.isTrustedComposioGrantServer(liveRawServer);
     this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
-    if (run?.proactive || run?.upkeep) {
-      if (!safeToRepeat(tool)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
-      if (trustedComposio && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL") {
-        const batchItems = Array.isArray(args?.tools) ? args.tools : [];
-        if (batchItems.length === 0 || batchItems.length > 20) {
-          throw new Error(server.name + " / " + tool.name + " must specify read-only tools for a background check.");
-        }
-        for (const item of batchItems) {
-          const slug = String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim();
-          const inner = live.find((entry) => entry.name === slug);
-          if (inner === tool || !safeToRepeat(inner)) {
-            throw new Error(server.name + " / " + (slug || tool.name) + " may change something, so a background check can't use it.");
-          }
-        }
-      }
-    }
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       let handledByRecipientGrant = false;

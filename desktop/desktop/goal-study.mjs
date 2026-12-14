@@ -1,5 +1,5 @@
 // Continuity 10: nightly `goal-study` upkeep pass (Spec §7.4, S11, S20).
-// Runs as a read-only bot-scoped nightly pass on the Continuity 4 Upkeep runner.
+// Runs as a bot-scoped nightly pass on the Continuity 4 Upkeep runner.
 // Produces staged changes only (never writes directly to live files):
 // - goals/<goalId>/study.json (standing, category, mastery/mode, next concrete step, nextReviewAt, rationale)
 // - goals/<goalId>/briefs/<YYYY-MM-DD>.md (at most once per rolling 7 days per goal, short/personal, no sensitive entries)
@@ -319,7 +319,7 @@ export function createGoalStudyPass(ws) {
     id: "goal-study",
     scopes: ["bot"],
     cadence: "nightly",
-    tools: "read",
+    tools: "routine",
     usesModel: true,
     budget: {
       maxInputTokens: 24_000,

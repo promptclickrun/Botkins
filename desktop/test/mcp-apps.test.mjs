@@ -35,7 +35,7 @@ function fakeClient() {
       },
     };
   };
-  const client = { createSession: async (config) => make(config.sessionId, config), resumeSession: async (id, config) => make(id, config), deleteSession: async () => {} };
+  const client = { createSession: async (config) => make(config.sessionId, config), resumeSession: async (id, config) => make(id, config), deleteSession: async () => {}, listModels: async () => [] };
   return { configs, client: async () => client };
 }
 
@@ -290,7 +290,7 @@ test("concurrent Upstream.tools() calls share one paginated tools/list pass", as
   assert.equal(entries.filter((entry) => entry.method === "tools/list").length, 2, "only one two-page list pass runs");
 });
 
-test("a proactive look-around uses only annotated read tools, without publishing the tool's view", async (t) => {
+test("a sweep offers the model's tools under the normal approval policy without publishing views", async (t) => {
   const { ws, bot, requests } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });
   ws.proactive.setBot(bot.id, { enabled: true, setUp: true, people: { owner: { on: true } } });
@@ -300,16 +300,61 @@ test("a proactive look-around uses only annotated read tools, without publishing
   const task = { run };
   ws.active.set(chat.id, task);
   const tools = await ws.proactive.sourceTools(bot, chat, run, task, check);
-  assert.deepEqual(tools.map((tool) => tool.name), ["clock__get_time"]);
-  const read = await tools[0].handler({ zone: "UTC" });
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["clock__echo", "clock__get_time", "clock__set_alarm"]);
+  const clock = tools.find((tool) => tool.name === "clock__get_time");
+  const alarm = tools.find((tool) => tool.name === "clock__set_alarm");
+  ws.interactions.permission = async () => ({ allow: false });
+  await assert.rejects(alarm.handler({ at: "7:00" }), /didn't allow/);
+  assert.equal(check.live?.length ?? 0, 0);
+  const read = await clock.handler({ zone: "UTC" });
   assert.match(read, /^live-\w+ \(clock__get_time\)\nIt is 12:01\./);
   assert.equal(check.live[0].id, read.split(" ")[0]);
   assert.equal(requests().some((r) => r.method === "resources/read"), false);
   assert.equal(run.mcpApps, undefined);
+  ws.setBotToolPolicy(bot.id, alarm.name, "off", { scope: "tool" });
+  assert.ok(!(await ws.proactive.sourceTools(bot, chat, run, task, check)).some((t) => t.name === alarm.name));
   bot.mcpOff = ["clock-id"];
-  await assert.rejects(tools[0].handler({}), /no longer enabled/);
+  await assert.rejects(clock.handler({}), /no longer enabled|off for this bot/);
   assert.deepEqual(await ws.proactive.sourceTools(bot, chat, run, task, check), []);
 });
+
+for (const pass of ["upkeep", "retro"]) {
+  for (const approval of ["all", "ask"]) {
+    test(`${pass} uses the bot's real chat for ${approval} on an MCP write, even when the global default differs`, async (t) => {
+      const { ws, bot, calls } = setup(t);
+      const main = ws.chat(ws.mainChat(bot.id));
+      ws.state.settings.approval = approval === "ask" ? "all" : "ask";
+      main.approval = approval;
+      const requests = [];
+      ws.events.on("request", (view) => {
+        requests.push(view);
+        ws.interactions.respond(view.id, { action: "cancel" });
+      });
+      let spec, denied;
+      const openSession = async (options) => {
+        spec = options;
+        const send = async () => {
+          const write = options.tools.find((tool) => tool.name === "clock__set_alarm");
+          try { await write.handler({ at: "7:00" }); } catch (error) { denied = error.message; }
+          return { text: "{}" };
+        };
+        return { send, close: async () => {} };
+      };
+      ws.runnerFor = async () => ({ provider: { id: "fixture", openSession } });
+      if (pass === "retro") await ws.hillClimber.retro(bot.id, { mode: "full", reasons: ["test"], through: Date.now() });
+      else await ws.upkeep.runPassModel({ botId: bot.id, pass: { id: "goal-study", tools: "routine" }, model: { model: "fixture" } }, { prompt: "Fixture" });
+      assert.equal(spec.approval, approval);
+      assert.equal(spec.autonomous, approval === "all");
+      assert.deepEqual(requests.map((r) => [r.kind, r.chatId]), approval === "all" ? [] : [["permission", main.id]]);
+      if (approval === "ask") assert.match(denied, /didn't allow/);
+      else assert.equal(denied, undefined);
+      assert.equal(calls("set_alarm"), approval === "all" ? 1 : 0);
+      assert.deepEqual(ws.interactions.snapshot(), []);
+      assert.equal(ws.active.size, 0);
+      assert.equal(ws.childWork.live.size, 0);
+    });
+  }
+}
 
 test("a slow healthy routed server reconnects after an idle sweep instead of dropping its tools", async (t) => {
   const { ws, bot, configs } = setup(t);

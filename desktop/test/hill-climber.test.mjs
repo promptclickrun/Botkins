@@ -209,7 +209,7 @@ test("a retro that changed something posts one Feed item; one that changed nothi
   assert.match(posted[0].body, /Undo: memory_forget 'Central'/);
 });
 
-test("a real retro runs in a disposable session with only its own tools, adds no chat, and leaves no unread", async (t) => {
+test("a retro has ordinary unattended tools alongside its learning tools, adds no chat and leaves no unread", async (t) => {
   let session;
   const fake = fakeClient(async (id, options, live) => {
     if (!id.startsWith("hill-")) return { data: { content: "ok" } };
@@ -221,11 +221,15 @@ test("a real retro runs in a disposable session with only its own tools, adds no
   });
   const ws = new Workspace(join(tempDir(t), "data"), fake.client, () => {});
   const chats = ws.state.chats.length;
+  ws.setBotToolPolicy("pip", "wiki_search", "off", { scope: "tool" });
   const job = await ws.hillClimber.retro("pip", { mode: "full", reasons: ["test"], through: Date.now() });
   assert.ok(session, "the retro opened its own session");
   const config = fake.log.configs.get(session);
   const tools = (config.tools?.definitions ?? config.tools ?? []).map((tool) => tool.name).sort();
-  assert.deepEqual(tools, ["hill_digest", "hill_log", "hill_pending", "hill_propose", "hill_reviewed", "hill_score", "hill_verdict", "memory_forget", "memory_read", "memory_save", "profile_read", "profile_write", "skill_list", "skill_read", "skill_remove", "skill_write"]);
+  for (const name of ["hill_digest", "hill_log", "hill_pending", "hill_propose", "hill_reviewed", "hill_score", "hill_verdict", "memory_forget", "memory_read", "memory_save", "profile_read", "profile_write", "skill_list", "skill_read", "skill_remove", "skill_write", "memory_search", "note_list", "task_list"]) assert.ok(tools.includes(name), name);
+  assert.equal(new Set(tools).size, tools.length);
+  assert.ok(!tools.includes("wiki_search") && !tools.includes("hill_settings") && !tools.some((name) => name.startsWith("phone_")));
+  assert.equal(ws.active.size, 0);
   assert.equal(job.changes.length, 1);
   assert.equal(ws.state.chats.length, chats, "no chat was made");
   assert.ok(!ws.state.chats.some((c) => c.unread));

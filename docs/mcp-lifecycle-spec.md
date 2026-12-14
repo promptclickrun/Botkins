@@ -155,7 +155,7 @@ It is called on:
 2. Run `mcpApps.tools(bot, chat, run, task, served)` as now. Each handler resolves the upstream lazily through `mcpApps.callTool(server, tool, args)` (3.3), not through an upstream captured at prepare time.
 3. Mark `phases.mcp` after step 1.
 
-`proactive.sourceTools` (proactive.mjs L515) uses the same catalog, filtered to read-only tools.
+`proactive.sourceTools` uses the routine catalog and approval policy. The host routes each connected tool so a successful result can supply a citation for that check. Annotations inform approvals and transport retries, not evidence eligibility.
 
 ### 3.3 Reconnect on call
 

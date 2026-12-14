@@ -1188,7 +1188,7 @@ export class CopilotProvider extends ModelProvider {
     }
     const entry = {
       id: spec.sessionId,
-      ...(spec.sourcesOnly && { forget: () => client.deleteSession(spec.sessionId) }),
+      ...((spec.sourcesOnly || spec.discardSession) && { forget: () => client.deleteSession(spec.sessionId) }),
       sdk,
       lost: recovered && spec.established ? lost : "",
       signature,

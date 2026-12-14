@@ -440,7 +440,7 @@ A pass is `{ id, scopes: ("bot" | "owner")[], cadence, due(ctx), model, tools: "
 | `voice-digest` | `bot` | 5 min after a source hash changes | The sources of S10 | S10 | 2 |
 | `ideas-retire` | `bot` | daily | Open ideas, task and event status | Board items (`workspaceOps`, section 7.4) | 9 |
 | `feed-taste` | `bot` | daily | Reactions and Feed discussion (no transcript text is kept) | S19 `memory/<botId>/feed-taste.md`, 1 KiB | 9 |
-| `goal-study` | `bot` | nightly, read-only tools | Goals, S11 | S11 study state, letters, progress; S20 `goal-leads.jsonl`; board goal progress (`workspaceOps`) | 10 |
+| `goal-study` | `bot` | nightly, routine tool policy | Goals, S11 | S11 study state, letters, progress; S20 `goal-leads.jsonl`; board goal progress (`workspaceOps`) | 10 |
 | `skills-review` | `bot` | daily | `bot.learnedSkills`, the Hill Climber ledger | Learned-skill metadata and retire proposals (`workspaceOps`) | 12 |
 
 - "Nightly" means 03:00 in the host's time zone (the zone Proactive uses). If the host was asleep, a missed night runs at the next wake within 18 hours, or is skipped.

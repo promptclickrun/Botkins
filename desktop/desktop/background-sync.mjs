@@ -312,22 +312,19 @@ export function allowBackgroundServer(ws, bot, server) {
 }
 
 /**
- * Shared read-only tool builder for proactive sweeps and upkeep passes.
+ * Route the whole allowed catalog through the host so each result has provenance.
  * Enforces `backgroundSync !== "deny"` across MCP servers, Mac sources, and Composio toolkits
  * (including Composio meta-tools inside `mcpApps.invoke()`).
  */
-export async function prepareBackgroundReadTools(ws, bot, chat, run, task) {
+export async function prepareBackgroundTools(ws, bot, chat, run, task, { extraServers = [], localTools } = {}) {
   const allowServer = (server) => allowBackgroundServer(ws, bot, server);
-  const routed = ws?.mcpApps?.prepare ? await ws.mcpApps.prepare(bot, { readOnly: true, allowServer }) : new Map();
-  const mcp = ws?.mcpApps?.tools
-    ? ws.mcpApps
-        .tools(bot, chat, run, task, routed)
-        .filter((tool) => !ws.policyFor || ws.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family, listing: true }) !== "off")
-    : [];
-  const mac = ws?.mac?.tools ? ws.mac.tools(bot, chat, run, task) : [];
-  return [...mac, ...mcp];
+  const routed = await ws.mcpApps.prepare(bot, { routeAll: true, allowServer, extraServers });
+  const mcp = ws.mcpApps.tools(bot, chat, run, task, routed);
+  const local = localTools ?? ws.mac.tools(bot, chat, run, task);
+  return [...local, ...mcp].filter((tool) =>
+    ["always", "deferred"].includes(ws.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family })));
 }
 
 export function prepareUpkeepTools(ws, bot, chat, run, task) {
-  return prepareBackgroundReadTools(ws, bot, chat, { ...run, upkeep: true }, task);
+  return prepareBackgroundTools(ws, bot, chat, { ...run, upkeep: true }, task);
 }

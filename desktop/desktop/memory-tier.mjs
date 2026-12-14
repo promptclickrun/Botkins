@@ -756,7 +756,7 @@ export function toFtsDoc(entry, { store = "bank", botId = "", day = "" } = {}) {
   };
 }
 
-function isLiveEntry(entry) {
+export function isLiveEntry(entry) {
   return !!entry && !entry.tombstone && !entry.supersededBy && typeof entry.text === "string" && entry.text.trim().length > 0;
 }
 

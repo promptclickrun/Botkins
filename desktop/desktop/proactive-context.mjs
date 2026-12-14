@@ -3,12 +3,78 @@
 import { canUseProject } from "./access.mjs";
 import { isShowing } from "./board.mjs";
 import { memberCanSpaces } from "./team-turn.mjs";
-import { readProfile } from "./bot-profile-files.mjs";
+import { profileContext, readProfile } from "./bot-profile-files.mjs";
 import { isPreciseLocationText } from "./continuity-guard.mjs";
-import { digest } from "./proactive-learning.mjs";
+import { canBotSeeEntry, isLiveEntry, readAllBankEntries } from "./memory-tier.mjs";
+import { readOwnerProactiveContext } from "./continuity-context.mjs";
+import { readFeedTaste } from "./feed-upkeep.mjs";
+import { digest, skillCatalog } from "./proactive-learning.mjs";
 
 /** How long after a conversation's last message the check leaves it alone. */
 export const LIVE_CHAT = 30 * 60_000;
+
+// Keep search hits off the recovery checkpoint. Only carry the snippets this
+// turn actually retrieved, never a vault dump or an automatic remote query.
+const recall = new WeakMap();
+export function withRecall(tool, check) {
+  if (tool.name !== "memory_search" && tool.name !== "wiki_search") return tool;
+  return { ...tool, handler: async (...args) => {
+    const output = await tool.handler(...args);
+    let data;
+    try { data = typeof output === "string" ? JSON.parse(output) : output; } catch { return output; }
+    const hits = recall.get(check) ?? new Set();
+    for (const hit of data?.results ?? data?.pages ?? []) {
+      const text = hit.text ?? hit.snippet;
+      if (typeof text === "string" && !isPreciseLocationText(text)) hits.add(text);
+    }
+    recall.set(check, hits);
+    return output;
+  } };
+}
+
+function workingNotes(ws, bot) {
+  const active = ws.tasks.all.filter((t) => !["archived", "done"].includes(t.status) && ws.notes.own(bot, t));
+  const tasks = new Set(active.map((t) => t.id));
+  const projects = new Set(active.map((t) => t.projectId).filter(Boolean));
+  for (const chat of ws.state.chats) if (chat.botId === bot.id && chat.projectId && !chat.archived && !chat.temporary &&
+      !chat.createdBy && !ws.chatPeople(chat.id).invited.length) projects.add(chat.projectId);
+  return ws.notes.list.filter((note) => !note.resolved && (note.taskId ? tasks.has(note.taskId) : projects.has(note.projectId)) &&
+    ws.notes.reads(bot, note, {}) && !isPreciseLocationText(note.text)).map((note) => ws.notes.view(note)).reverse();
+}
+
+// Use the same scoped inputs for proposal and ranking. Only a cited fact in
+// the evidence packet can prove a claim. This context has no citation IDs.
+export function decisionContext(ws, bot, check, gate, { deciding = false } = {}) {
+  const owner = check.person === "owner";
+  const history = gate.learning?.history ?? [];
+  const recipes = skillCatalog(history).filter((r) => r.status !== "trial");
+  const outcomes = gate.log.filter((l) => l.outcome === "alerted" || l.outcome === "held").map((l) => {
+    const row = history.find((h) => h.runId === l.runId);
+    const alert = gate.alerts?.find((a) => a.runId === l.runId);
+    return { at: l.at, outcome: l.outcome, said: l.said, reason: l.outcome === "held" ? l.detailCode ?? l.reason : undefined,
+      method: row?.method ?? l.method, vote: row?.vote, chosen: alert?.chosen, until: alert?.until };
+  });
+  const context = { recipes, outcomes, personal: check.evidence.filter((e) => e.kind !== "signal").map(({ kind, text }) => ({ kind, text })) };
+  if (!owner) return context;
+  const chat = ws.proactive.routine(bot.id, check.person)?.chat;
+  const enabled = (name) => ["always", "deferred"].includes(ws.policyFor(bot, chat, { proactive: true }, null, name));
+  const { preferences, partsOff, synthesis, people } = readOwnerProactiveContext(ws, bot.id);
+  Object.assign(context, { preferences, partsOff, synthesis, people, feedTaste: readFeedTaste(ws, bot.id).trim(), notes: enabled("note_list") ? workingNotes(ws, bot) : [] });
+  if (deciding) {
+    context.profile = [bot.instructions, profileContext(ws, bot.id)].filter(Boolean).join("\n");
+    const memory = new Set(ws.memory.entries(bot.id).filter((line) => !isPreciseLocationText(line)));
+    if (enabled("memory_search")) {
+      // One scan for the entire batch, before ranking. The search UI's recent
+      // results cap would drop an old standing rule before it could compete.
+      for (const entry of readAllBankEntries(ws.dir)) {
+        if (isLiveEntry(entry) && canBotSeeEntry(ws, bot.id, entry) && !isPreciseLocationText(entry.text)) memory.add(entry.text);
+      }
+    }
+    context.memory = [...memory];
+    context.recall = [...(recall.get(check) ?? [])];
+  }
+  return context;
+}
 
 export function fact(kind, origin, value, at, source) {
   const text = String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 550);
