@@ -1,4 +1,5 @@
 import { routedLabel } from "./shared/projectCoordinator";
+import { dropRecipe } from "./recipeStudio";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
 import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/modelSwitch";
@@ -2063,7 +2064,10 @@ function ChatViewBody({
 
   return (
     <div className={"conversation" + (paneShown ? " with-side" : "") + (paneShown && narrow ? " with-drawer" : "")}>
-      <div className="chat-main" ref={main} onClickCapture={(event) => {
+      <div className="chat-main" ref={main}
+        onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+        onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); dropRecipe(e.dataTransfer); } }}
+        onClickCapture={(event) => {
         const host = state.remote?.using;
         if (host && (host.member || !host.capabilities.includes("pr-panel-v1"))) return;
         const link = event.target instanceof Element && event.target.closest(".md a[href], button.link-preview, a.pr-reference");

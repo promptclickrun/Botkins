@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { studioApi } from "./StudioReview";
+import { studioEditUrl, studioUrl } from "./recipeStudio";
 import { ArrowLeft, Check, Download, LayoutTemplate, Loader2, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import { Button, SearchField } from "glisse";
 import { GlassTabBar } from "./GlisseUI";
 import A2uiSurfaceView from "./A2uiSurface";
 import { Group } from "./SettingsRows";
-import { teamCan } from "./teamAccess";
+import { memberTeam, teamCan } from "./teamAccess";
+import { UpdateHost } from "./UpdateHost";
 import type { MarketRecipeListResult, MarketRecipePreview, MarketRecipeSummary, State } from "./types";
 import "./marketrecipes.css";
 
@@ -34,7 +37,8 @@ export default function MarketRecipes({
 }) {
   const supported = supportsRecipeMarket(state.remote);
   const canRead = teamCan(state, "skills", "read");
-  const isOwner = !state.remote?.using?.member;
+  const isOwner = !state.remote?.using?.member && !memberTeam(state);
+  const chooser = useRef<HTMLInputElement>(null);
 
   const [mode, setMode] = useState<FilterMode>("all");
   const [query, setQuery] = useState("");
@@ -73,6 +77,9 @@ export default function MarketRecipes({
 
   useEffect(() => {
     void loadList(refreshed > 0);
+    const reload = () => void loadList(false);
+    window.addEventListener("studio-installed", reload);
+    return () => window.removeEventListener("studio-installed", reload);
   }, [loadList, refreshed, state.remote?.using?.id]);
 
   const recipes = useMemo(() => {
@@ -110,8 +117,10 @@ export default function MarketRecipes({
   if (selectedId) {
     return (
       <RecipeDetailView
+        key={`${state.remote?.using?.id}:${selectedId}`}
         id={selectedId}
         isOwner={isOwner}
+        remote={state.remote?.using}
         hostLabel={state.remote?.using?.name || "this host"}
         back={() => setSelectedId(undefined)}
         onChanged={() => void loadList(false)}
@@ -132,6 +141,15 @@ export default function MarketRecipes({
         onValueChange={(next) => setMode(next as FilterMode)}
       />
       <div className="market-recipes-toolbar">
+        {isOwner && <>
+          <input hidden ref={chooser} type="file" accept=".recipe.json,.json" onChange={e => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (files.length) window.dispatchEvent(new CustomEvent("studio-files", { detail: files }));
+          }} />
+          <Button onClick={() => chooser.current?.click()}>Import recipe</Button>
+          <Button onClick={() => void api.openLink(studioUrl).catch(err => setError(String(err)))}>Open Card Studio</Button>
+        </>}
         <SearchField aria-label="Search recipes" placeholder="Search recipes, authors, tags" value={query} onValueChange={setQuery} />
       </div>
       {error && (
@@ -201,12 +219,14 @@ export function RecipeDetailView({
   id,
   isOwner,
   hostLabel,
+  remote,
   back,
   onChanged,
 }: {
   id: string;
   isOwner: boolean;
   hostLabel: string;
+  remote?: NonNullable<State["remote"]>["using"];
   back: () => void;
   onChanged: () => void;
 }) {
@@ -237,6 +257,20 @@ export function RecipeDetailView({
   useEffect(() => {
     void loadPreview();
   }, [loadPreview]);
+
+  const edit = async () => {
+    if (!isOwner || !preview || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const get = studioApi["market.recipeDraftExport"];
+      if (!get) throw new Error("Update Botkins to edit recipes in Studio.");
+      const envelope = await get(preview.id);
+      await api.openLink(studioEditUrl(envelope));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open this recipe in Studio.");
+    } finally { setBusy(false); }
+  };
 
   const handleInstall = async () => {
     if (!preview?.reviewToken || typeof api["market.recipeInstall"] !== "function") return;
@@ -324,6 +358,9 @@ export function RecipeDetailView({
               </div>
             </div>
             <div className="market-recipe-detail-actions">
+              {isOwner && !preview.updateRequired && (remote && !remote.capabilities?.includes("a2ui-recipe-drafts-v1")
+                ? <UpdateHost name={hostLabel} hostId={remote.id} what="edit recipes in Studio" />
+                : <Button disabled={busy} onClick={() => void edit()}>Edit in Studio</Button>)}
               {isOwner && !preview.delisted && (
                 <Button
                   variant="filled"

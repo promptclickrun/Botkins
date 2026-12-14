@@ -8,7 +8,7 @@ import { CatalogEntryPage, FeaturedCard, AppCard, useMcpCatalog } from "./McpCat
 import { DESKTOP_A2UI_CATALOG_VERSION, RecipeCard, RecipeDetailView, supportsRecipeMarket } from "./MarketRecipes";
 import { useFeaturedSkills, useMarketAgents } from "./marketCache";
 import { appsBlocks, botSections, jobLine } from "./marketLogic";
-import { teamCan } from "./teamAccess";
+import { memberTeam, teamCan } from "./teamAccess";
 import "./settings.css";
 import "./plugins.css";
 import "./marketapps.css";
@@ -114,7 +114,8 @@ function Discover({
     return (
       <RecipeDetailView
         id={recipeId}
-        isOwner={!state.remote?.using?.member}
+        isOwner={!state.remote?.using?.member && !memberTeam(state)}
+        remote={state.remote?.using}
         hostLabel={state.remote?.using?.name || "this host"}
         back={() => setRecipeId(undefined)}
         onChanged={() => {
