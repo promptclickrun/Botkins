@@ -1,0 +1,29 @@
+[Unit]
+Description=Botkins isolated review workspaces
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=botkins-review
+StateDirectoryMode=0700
+WorkingDirectory=/opt/botkins-review
+ExecStart=/usr/bin/env node --max-old-space-size=320 deploy/review/service.mjs
+LoadCredential=openrouter:/etc/botkins-review/openrouter
+LoadCredential=invitation:/etc/botkins-review/invitation
+UMask=0077
+Restart=on-failure
+RestartSec=15
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=32
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
