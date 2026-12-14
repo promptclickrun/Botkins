@@ -115,10 +115,14 @@ jobs:
           cache: npm
           cache-dependency-path: |
             desktop/package-lock.json
+            mobile/relay/package-lock.json
             profiles/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm run check:gates
+      # Profile link tests start the Node relay in this job, too.
+      - working-directory: mobile/relay
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Verify profile enrollment and host continuity
         working-directory: profiles
         run: |

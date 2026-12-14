@@ -12,10 +12,13 @@ test("only affected packages run, including shared source and cross-package move
   for (const [path, expected] of [
     ["desktop/src/app.tsx", ["desktop"]],
     ["desktop/src/shared/childWork.ts", ["desktop", "mobile"]],
+    ["desktop/test/fixtures/message-pins.mjs", ["desktop", "mobile"]],
     ["mobile/src/app/index.tsx", ["mobile"]],
     ["mobile/relay/src/index.ts", ["relay"]],
-    ["mobile/relay/src/space.ts", ["mobile", "relay"]],
+    ["mobile/relay/src/push.ts", ["mobile", "relay"]],
+    ["mobile/relay/src/space.ts", ["desktop", "mobile", "relay"]],
     ["mobile/relay/node/server.mjs", ["desktop", "relay"]],
+    ["mobile/relay/package-lock.json", ["desktop", "relay"]],
     ["extension/dom-driver.js", ["desktop"]],
     ["profiles/src/browser.mjs", ["desktop"]],
     ["desktop/desktop/providers/example.mjs", ["desktop", "runtime"]],
@@ -30,7 +33,8 @@ test("only affected packages run, including shared source and cross-package move
 test("Mac command coverage is separate from installation and update coverage", () => {
   assert.deepEqual(checks(["desktop/desktop/terminal/control-chats.mjs"]), ["desktop", "mac"]);
   assert.deepEqual(checks(["desktop/desktop/terminal/serve.mjs"]), ["desktop", "mac", "terminal"]);
-  for (const path of ["desktop/desktop/terminal/units.mjs", "desktop/desktop/terminal/update-install.mjs", "desktop/scripts/package-terminal.mjs", "desktop/test/terminal-e2e/macos-update.sh"]) {
+  assert.deepEqual(checks(["desktop/cli/commands/service.mjs"]), ["desktop", "mac", "terminal"]);
+  for (const path of ["desktop/cli/commands/install.mjs", "desktop/desktop/terminal/units.mjs", "desktop/desktop/terminal/update-install.mjs", "desktop/scripts/package-terminal.mjs", "desktop/test/terminal-e2e/macos-update.sh"]) {
     assert.deepEqual(checks([path]), ["desktop", "mac", "terminal", "update"], path);
   }
 });

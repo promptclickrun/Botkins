@@ -7,20 +7,24 @@ export function plan(files, { full = false, manual = false, title = "" } = {}) {
   const code = files.filter(path => !/^(?:docs\/|LICENSE$)|\.md$/i.test(path));
   const release = /^Release \d+\.\d+\.\d+/.test(title) && code.every(path => /^desktop\/package(-lock)?\.json$/.test(path));
   const touches = pattern => full || (!release && code.some(path => pattern.test(path)));
-  const core = manual || touches(/^\.github\/(workflows\/tests\.yml|scripts\/ci-)/);
+  const workflow = touches(/^\.github\/(workflows\/tests\.yml|scripts\/ci-)/);
+  const core = manual || workflow;
   // The desktop tests use the Node relay. Phone tests import the Worker’s
   // push and space formats, but have no dependency on Wrangler or its tests.
-  const desktop = core || touches(/^(desktop|profiles|extension|mobile\/relay\/node)\//);
-  const mobile = core || touches(/^(mobile\/(?!relay\/)|desktop\/src\/shared\/|mobile\/relay\/src\/(push|shared|space))/);
+  const nodeRelay = touches(/^mobile\/relay\/(node\/|package(-lock)?\.json$|src\/(pure|shared|space|github|pending|feedback))/);
+  const desktop = core || nodeRelay || touches(/^(desktop|profiles|extension)\//);
+  const mobile = core || touches(/^mobile\/(?!relay\/)|^mobile\/relay\/src\/(pure|push|shared|space)/) ||
+    touches(/^desktop\/(src\/shared\/|test\/fixtures\/(a2ui-|message-pins))/);
   const relay = core || touches(/^mobile\/relay\//);
   const packages = [desktop && "desktop", mobile && "mobile"].filter(Boolean);
 
   // Ordinary CLI changes are exercised on Linux. Reserve a real launchd
   // lifecycle for the service, and signed install + rollback for its updater.
-  const update = touches(/^desktop\/(desktop\/(terminal\/(units|update-install|updates|manager)|mac-update|updates)|scripts\/package-terminal|test\/terminal-e2e\/)/);
-  const terminal = update || touches(/^desktop\/desktop\/(service|startup|headless|terminal\/(serve|paths|host-watchdog|managed-desktop|desktop-provision))/);
-  const mac = terminal || touches(/^desktop\/(desktop\/(mactools|terminal\/)|scripts\/package|test\/(mac|terminal-|startup|updates))/) ||
-    touches(/^\.github\/(workflows\/tests\.yml|scripts\/ci-)/);
+  const update = touches(/^desktop\/(cli\/commands\/install|install\/|scripts\/package-terminal|test\/terminal-e2e\/)/) ||
+    touches(/^desktop\/desktop\/(terminal\/(units|update-install|updates|manager)|mac-update|updates)/);
+  const terminal = update || touches(/^desktop\/cli\/commands\/service/) ||
+    touches(/^desktop\/desktop\/(service|startup|headless|terminal\/(serve|paths|host-watchdog|managed-desktop|desktop-provision))/);
+  const mac = workflow || terminal || touches(/^desktop\/(desktop\/(mactools|terminal\/)|scripts\/package|test\/(mac|terminal-|startup|updates))/);
   const docker = touches(/^(desktop\/(Dockerfile|docker-compose\.yml|\.dockerignore|test\/display-e2e\/|desktop\/headless\/)|\.github\/scripts\/check-image\.sh$)/);
   const runtime = touches(/^desktop\/(desktop\/(providers\/|plugins|plugin-runtime|interactions|tool-policy|secure-input)|test\/(hook-changed-args|skill-allowed-tools|bot-shell|secure-request)-live\.mjs$)/);
   return { packages, desktop, relay, mac, terminal, update, docker, runtime, full };
