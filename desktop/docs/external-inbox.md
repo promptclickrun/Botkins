@@ -1,0 +1,68 @@
+# External agent Inbox, version 1
+
+The [host store](../desktop/external-inbox/store.mjs) takes a dedicated, private SQLite file path. The [TypeScript contract](../desktop/external-inbox/store.d.mts) exports `Inbox` for adapters and `InboxStore` for the host. No transport, runtime handler, or background worker starts when you import the module.
+
+## Caller and scope
+
+Pass trusted `CallerContext` separately from each command. The service must authenticate and recheck the current grants before every call, including retries, reads, and downstream delivery. The store does not enroll agents or decide grants.
+
+Each external principal has one Inbox. Each call selects one bot within it. Use the stable `principalId` from authorization, the authorized `botId`, and the actual `actor` (`external` or `bot`). Never copy these fields from a command. Rotation must preserve `principalId`. Names, devices, and credentials are not IDs. Keep a separate cursor for each permitted bot.
+
+`origin` is optional host context for a new request: `{ chatId, turnId, unattended }`. The store binds the conversation to that chat and saves the exact turn on the request. Never infer the turn from the most recent message. The public event records the sender, not the private origin. Treat all message text and metadata as untrusted content.
+
+## Commands and receipts
+
+`mutate(context, command)` accepts `version: 1`, `type`, `idempotencyKey`, and only the fields below. Every command except `request` needs `requestId`. The recipient needs `leaseId` after pickup. Times are Unix milliseconds.
+
+| Type | Who can send it and when | Other fields | Result |
+| --- | --- | --- | --- |
+| `request` | Either party | `text`, optional `attachments`, `conversationId`, `threadId` | `pending` |
+| `claim` | Recipient, no live lease | Optional `leaseMs` | `claimed` on first pickup. Recovery preserves acknowledgement and progress. |
+| `renew` | Current worker | Optional `leaseMs` | Extends the lease without changing state. |
+| `acknowledge` | Current worker, `claimed` | None | `acknowledged` |
+| `progress` | Current worker, `acknowledged` or `in_progress` | `text` | `in_progress` |
+| `reply` | Same as `progress` | `text`, optional `attachments` | `in_progress`. More replies can follow. |
+| `complete` | Same as `progress` | Optional `text` and `attachments` | `completed`, with a final reply if content is present |
+| `decline` | Current worker, `claimed` | Optional `text` | `declined` |
+| `fail` | Current worker, any active lease | Optional `text` | `failed` |
+| `cancel` | Requester, any nonterminal state | None. No lease required. | `cancelled` |
+
+The last four results are final. A new command cannot modify a terminal request. Concurrent cancellation and completion have one winner. Each write takes the SQLite writer lock before reading the clock or testing the lease. `claim` creates a fresh lease ID. `renew` keeps it and never shortens the lease. `leaseMs` is 1,000 to 3,600,000, default 900,000. At `leaseExpiresAt` the old lease stops working. Expiry does not end a request.
+
+The host creates opaque IDs. A request with no thread starts a thread in the supplied conversation, the bound chat's conversation, or a new conversation. A supplied thread fixes the conversation. All supplied references must agree. An update targets only `requestId`. Its message has a new `messageId` and `replyTo` names the original `requestMessageId`. Each reply also has its own `replyId`.
+
+```ts
+const job = inbox.mutate(sender, { version: 1, type: "request", idempotencyKey: sendKey, text });
+const pickup = inbox.mutate(recipient, {
+	version: 1, type: "claim", idempotencyKey: workerKey, requestId: job.requestId,
+});
+inbox.mutate(recipient, {
+	version: 1, type: "acknowledge", idempotencyKey: ackKey, requestId: job.requestId, leaseId: pickup.leaseId,
+});
+```
+
+Use a new unpredictable key per operation and per competing worker. Keys have 1 to 128 characters without whitespace or control characters. The key belongs to the principal, bot, and actor together. Repeat the same normalized command and original host binding to recover the original receipt, not the current status. A replay neither appends an event nor refreshes a lease. A changed command with the same key fails with `IDEMPOTENCY_CONFLICT`.
+
+The receipt includes `version`, `eventId`, the request references, and the resulting `state`. Content adds message and attachment IDs. Only a claim or renewal receipt contains the lease ID. The store commits the message, state, event, pending resume, and receipt together before returning. Notify from the committed event stream, not from the number of calls to `mutate`.
+
+## Replay and recovery
+
+`read(context, { threadId?, cursor?, limit? })` returns `{ version, events, cursor, hasMore }` in commit order. Omit `threadId` for the bot's entire stream. Each page uses a single snapshot and starts strictly after the last returned event. Writes after that snapshot remain available on the next read. Save the cursor after processing the page. An empty page keeps the cursor, initially `null`. `hasMore: false` means caught up, not closed. All batch limits are 1 to 100, default 50.
+
+`get(context, requestId)` returns current status. `available(context, { limit? })` returns the oldest unclaimed or expired incoming requests with their original messages. Check it even when replay has no new events. Neither read claims a request. Use a new key to reclaim expired work.
+
+Only the host uses the following methods with a bot context:
+
+- `wait(context, requestId)` reads status and the private origin, or a null origin if none remains. It never blocks.
+- `pendingResumes(context, { limit? })` returns ordered `{ event, origin }` pairs for replies and terminal results on bot requests with an origin. Progress does not wake a turn. Recheck permissions, the chat, and cancellation before routing. Deduplicate at the destination by `eventId`. After durable delivery, call `markResumed(context, eventId)`. A crash before that call can repeat delivery. Cancellation discards pending wakes.
+- `removeConversation(context, conversationId)` retires the entire scoped conversation, including active work and pending wakes. Repeating removal is safe. The store rejects new writes to its threads or bound chat. The host must retire every affected scope when it removes a chat.
+
+## Content and retention
+
+Text must be nonblank and at most 65,536 UTF-8 bytes when supplied. A message can carry up to eight attachment descriptors. Each has `name` (a leaf name up to 255 characters), `mediaType` (type and subtype, up to 127 characters), `sizeBytes` (0 to 25 MiB), and `sha256` (64 lowercase hex digits). The store assigns `attachmentId` and returns IDs in input order. It accepts neither file bytes nor a path or URL field. The service must check attachment grants and verify the bytes separately. An ID does not grant access.
+
+`cleanup(context, { limit? })` removes one batch and returns the number of requests removed. Only the host calls it. Requests qualify 30 days after a terminal transition, unless a resume is still pending. Active work never ages out. Removal deletes the request, private origin, events, message and attachment metadata, and non-creation receipts. Late updates then fail with `NOT_FOUND`. Conversation and thread IDs, chat binding hashes, removal markers, and compact creation receipts with key and command hashes remain. This prevents a delayed retry from creating new work. These records contain no message bodies, file names, or lease IDs.
+
+Purging events invalidates the bot stream's cursors and the affected threads' cursors, even if the cursor event survived. Other threads keep their cursors. On `CURSOR_EXPIRED`, restart the same authorized read without a cursor and deduplicate retained events by `eventId`. A cursor from a different scope or stream also fails.
+
+Other `InboxError.code` values are `UNSUPPORTED_VERSION`, `INVALID_INPUT`, `FORBIDDEN`, `INVALID_STATE`, `CLAIMED`, and `STALE_LEASE`. Out-of-scope references behave like missing ones. Storage failures propagate to the host. Do not acknowledge failed writes or expose database errors to clients.
