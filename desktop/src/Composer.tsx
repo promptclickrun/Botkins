@@ -600,7 +600,7 @@ export default function Composer({
                   <Fragment key={i}>{seg.text.split(/([/@#])/).map((part, j) => j % 2 ? <span className="plain-sigil" key={j}>{part}</span> : part)}</Fragment>
                 ) : (
                   <mark key={i} className="prompt-tag">
-                    <b>{seg.text[0]}</b>{seg.text.slice(1)}
+                    <span>{seg.text[0]}</span>{seg.text.slice(1)}
                   </mark>
                 ),
               )}

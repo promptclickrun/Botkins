@@ -63,7 +63,7 @@
   background: transparent;
   color: var(--tag-ink, var(--accent-text));
 }
-.prompt-tag > b {
+.prompt-tag > span {
   font-family: BotkinsTags, var(--font-body);
   font-weight: normal;
 }
