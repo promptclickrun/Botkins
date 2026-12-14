@@ -108,6 +108,254 @@ function setup(t, access = "granted") {
 }
 
 const us = { latitude: 39.10765, longitude: -94.5923 };
+const areaUrl = 'https://api.weather.gov/alerts/active?area=KS,MO';
+const box = (x, y, size = 0.01) => [[x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]];
+const local = box(-94.60, 39.10); // Contains the fix, but not the public station.
+const polygon = (...coordinates) => ({ type: 'Polygon', coordinates });
+const iso = ms => new Date(now + ms).toISOString();
+function warning(id, event, fields = {}, geometry = polygon(local)) {
+  return { geometry, properties: {
+    id, event, status: 'Actual', messageType: 'Alert', severity: 'Severe', effective: iso(-minute), sent: iso(-minute),
+    expires: iso(30 * minute), areaDesc: 'Test area', description: 'Official description', ...fields,
+  } };
+}
+function warnings(t, ...features) {
+  const app = setup(t);
+  const { dev } = app;
+  dev.location = us;
+  dev.feed = { features };
+  dev.fetch = async (url, options) => {
+    dev.requests.push({ url, options });
+    const data = url.includes('/alerts/') ? dev.feed : url.includes('/zones/') ? dev.zone?.(url) : url.includes('/points/') ? dev.point ?? point : grid(Date.now());
+    return { ok: true, status: 200, json: async () => data };
+  };
+  return app;
+}
+
+test('the station selects a border region, but only warnings covering this device appear', async t => {
+  const tornado = warning('t', 'Tornado Warning', { severity: 'Extreme', instruction: 'Official instruction', headline: 'Headline' });
+  const { dev, view } = warnings(t, warning('f', 'Flash Flood Warning'), tornado, tornado,
+    warning('s', 'Severe Thunderstorm Warning', {}, polygon(box(-94.59, 39.12))),
+    warning('h', 'Hurricane Warning', {}, { type: 'MultiPolygon', coordinates: [[box(-80, 35)], [local]] }),
+    warning('hole', 'Flood Warning', {}, polygon(box(-95, 39, 1), local)));
+  await settle();
+  const feeds = dev.requests.filter(r => r.url.includes('/alerts/'));
+  assert.deepEqual(feeds.map(r => r.url), [areaUrl]);
+  assert.equal(dev.reads, 1);
+  assert.deepEqual(view().alerts.map(a => a.id).sort(), ['f', 'h', 't']);
+  assert.deepEqual(view().alerts[0], { id: 't', event: 'Tornado Warning', area: 'Test area', expires: now + 30 * minute,
+    instruction: 'Official instruction', headline: 'Headline', description: 'Official description' });
+  assert.equal(view().weather.provider, 'nws');
+  assert.doesNotMatch(JSON.stringify([dev.requests, view()]), /39\.10765|94\.5923|latitude|longitude|accuracy/);
+  assert.deepEqual(feeds[0].options, { ...weather.weatherRequest(us).options, signal: feeds[0].options.signal });
+});
+
+test('only current official warnings survive CAP replacements, cancellations and malformed data', async t => {
+  const flood = (id, fields) => warning(id, 'Flood Warning', fields);
+  const { view } = warnings(t,
+    flood('old'), flood('smaller'), flood('cancelled'), flood('test', { status: 'Test' }),
+    flood('replacement', { messageType: 'Update', references: [{ identifier: 'old' }], ends: iso(minute) }),
+    warning('update', 'Flood Warning', { messageType: 'Update', references: [{ identifier: 'smaller' }] }, polygon(box(-80, 40))),
+    warning('cancel', 'Flood Statement', { messageType: 'Cancel', references: [{ identifier: 'cancelled' }] }, null),
+    flood('early', { effective: iso(minute) }), flood('ended', { ends: iso(-minute) }), flood('bad', { expires: 'unknown' }),
+    flood('stale', { expires: iso(0) }), flood('not-weather', { category: 'Transport' }), flood('low', { severity: 'Minor' }),
+    flood('all-clear', { response: 'AllClear' }), flood('unknown', { messageType: 'Ack' }),
+    warning('watch', 'Tornado Watch'), warning('advisory', 'Flood Advisory'), null, {},
+    warning('unclosed', 'Tornado Warning', {}, polygon(local.slice(0, -1))),
+    warning('broken', 'Flood Warning', {}, polygon([null])),
+    warning('valid', 'Hurricane Warning', { onset: iso(10 * minute) }));
+  await settle();
+  assert.deepEqual(view().alerts.map(a => [a.id, a.expires]), [['replacement', now + minute], ['valid', now + 30 * minute]]);
+});
+
+test('expiry removes one warning on time and a fresh fix refreshes warnings without reloading the forecast', async t => {
+  const { dev, view, tick } = warnings(t, warning('short', 'Tornado Warning', { ends: iso(1500) }), warning('long', 'Flood Warning'));
+  await settle();
+  const forecast = view().weather;
+  assert.equal(view().alerts.length, 2);
+  await tick(1500);
+  assert.deepEqual(view().alerts.map(a => a.id), ['long']);
+  assert.equal(dev.reads, 1);
+  dev.location = { ...us, longitude: -94.585 }; // Same public station, outside the polygon.
+  await tick(minute - 1500);
+  assert.deepEqual(view().alerts, []);
+  assert.equal(dev.reads, 2);
+  dev.location = us;
+  await tick(minute);
+  assert.deepEqual(view().alerts.map(a => a.id), ['long']);
+  dev.feed = { features: [] }; // Cancellation removed the entry from /active.
+  await tick(minute);
+  assert.deepEqual(view().alerts, []);
+  assert.equal(view().weather, forecast);
+  assert.equal(view().status, 'ready');
+  assert.equal(dev.requests.filter(r => r.url === areaUrl).length, 4);
+  assert.equal(dev.requests.length, 6);
+  assert.equal(dev.asks, 0);
+});
+
+test('a slow or failed US forecast does not delay warning delivery or stop refresh during backoff', async t => {
+  const { dev, view, tick } = warnings(t, warning('now', 'Tornado Warning'));
+  const fetch = dev.fetch;
+  dev.fetch = (url, options) => url === areaUrl ? fetch(url, options) : new Promise(() => {});
+  await settle();
+  assert.equal(view().status, 'loading');
+  assert.deepEqual(view().alerts.map(a => a.id), ['now']);
+  await tick(4001);
+  await tick(10001);
+  assert.equal(view().status, 'unavailable');
+  dev.feed = { features: [warning('new', 'Hurricane Warning')] };
+  await tick(minute);
+  assert.deepEqual(view().alerts.map(a => a.id), ['new']);
+  assert.equal(view().status, 'unavailable');
+});
+
+test('an unavailable, stale or stalled feed cannot keep a warning or degrade the forecast', async t => {
+  const { dev, view, tick } = warnings(t, warning('old', 'Tornado Warning'));
+  await settle();
+  const forecast = view().weather;
+  assert.ok(forecast);
+  const fetch = dev.fetch;
+  dev.fetch = async (url, options) => ({ ...await fetch(url, options), headers: { get: () => iso(-10 * minute) } });
+  await tick(minute);
+  assert.deepEqual(view().alerts, []);
+  dev.fetch = fetch;
+  await tick(minute);
+  assert.equal(view().alerts.length, 1);
+  dev.fetch = async () => { throw Error('offline'); };
+  await tick(minute);
+  assert.deepEqual(view().alerts, []);
+  dev.fetch = (url, options) => url === areaUrl ? new Promise(() => {}) : fetch(url, options);
+  await tick(12 * minute);
+  assert.equal(view().status, 'ready');
+  assert.notEqual(view().weather, forecast);
+  assert.deepEqual(view().alerts, []);
+});
+
+test('foreground permission loss clears warnings and invalidates an in-flight refresh', async t => {
+  const { dev, view, source, tick } = warnings(t, warning('active', 'Tornado Warning'));
+  await settle();
+  assert.equal(view().alerts.length, 1);
+  dev.front = false; dev.wake();
+  assert.deepEqual(view(), weather.inactiveWeather.getSnapshot());
+  await tick(3 * minute);
+  assert.equal(dev.reads, 1);
+  dev.front = true; dev.wake(); await settle();
+  assert.equal(view().alerts.length, 1);
+  assert.equal(dev.reads, 2);
+  const pending = Promise.withResolvers();
+  dev.feed = pending.promise;
+  await tick(minute);
+  const last = dev.requests.at(-1);
+  assert.equal(last.url, areaUrl);
+  assert.equal(last.options.signal.aborted, false);
+  source.permissionChanged(false);
+  assert.equal(last.options.signal.aborted, true);
+  pending.resolve({ features: [warning('late', 'Hurricane Warning')] });
+  await tick(20 * minute);
+  assert.deepEqual(view(), { status: 'idle', weather: null, alerts: [] });
+  assert.equal(dev.reads, 3);
+});
+
+const zone = 'https://api.weather.gov/zones/forecast/MOZ037';
+const county = 'https://api.weather.gov/zones/county/MOC095';
+const shape = (url, geometry) => ({ id: url, properties: { id: url.split('/').at(-1) }, geometry });
+test('zone-only warnings use actual forecast or county boundaries, never broad matches or arbitrary URLs', async t => {
+  const affectedZones = ['https://other.invalid/zones/forecast/MOZ034', zone + '?point=1,2', zone, zone];
+  const { dev, view, tick } = warnings(t,
+    warning('h', 'Hurricane Warning', { affectedZones }, null),
+    warning('s', 'Storm Surge Warning', { affectedZones }, null),
+    warning('f', 'Flood Warning', { geocode: { UGC: ['MOC095', 'invalid'] } }, null),
+    warning('miss', 'Tornado Warning', { affectedZones }, polygon(box(-94.59, 39.12))),
+    warning('none', 'Flood Warning', {}, null),
+    warning('broken', 'Flood Warning', { affectedZones }, { type: 'Point', coordinates: [] }));
+  dev.zone = url => shape(url, url === zone ? polygon(local) : polygon(box(-94.59, 39.12)));
+  await settle();
+  const paths = () => dev.requests.filter(r => r.url.includes('/zones/')).map(r => r.url).sort();
+  assert.deepEqual(paths(), [county, zone]);
+  assert.deepEqual(view().alerts.map(a => a.id), ['h', 's']);
+  dev.location = { latitude: 39.128, longitude: -94.589 };
+  await tick(minute);
+  assert.deepEqual(view().alerts.map(a => a.id), ['miss', 'f']);
+  assert.deepEqual(paths(), [county, zone], 'cache public shapes, never a match or the fix');
+});
+
+test('polygon warnings do not wait for zone shapes, and late zones never survive hiding', async t => {
+  const { dev, view } = warnings(t, warning('h', 'Hurricane Warning', { affectedZones: [zone] }, null), warning('t', 'Tornado Warning'));
+  const pending = Promise.withResolvers();
+  dev.zone = () => pending.promise;
+  await settle();
+  assert.deepEqual(view().alerts.map(a => a.id), ['t']);
+  const read = dev.requests.find(r => r.url === zone);
+  assert.ok(read);
+  dev.front = false; dev.wake();
+  assert.ok(read.options.signal.aborted);
+  pending.resolve(shape(zone, polygon(local)));
+  await settle();
+  assert.deepEqual(view(), weather.inactiveWeather.getSnapshot());
+});
+
+test('a public station zone can narrow a broad warning only after checking the actual fix', async t => {
+  const affectedZones = Array.from({ length: 40 }, (_, i) => zone.slice(0, -3) + String(i + 1).padStart(3, '0'));
+  const { dev, view, tick } = warnings(t, warning('h', 'Hurricane Warning', { affectedZones }, null));
+  dev.point = { properties: { ...point.properties, forecastZone: zone } };
+  dev.zone = url => shape(url, url === zone ? polygon(local) : polygon(box(-94.59, 39.12)));
+  await settle();
+  assert.deepEqual(view().alerts.map(a => a.id), ['h']);
+  assert.deepEqual(dev.requests.filter(r => r.url.includes('/zones/')).map(r => r.url), [zone]);
+  dev.location = { latitude: 39.128, longitude: -94.589 };
+  await tick(minute);
+  assert.deepEqual(view().alerts.map(a => a.id), ['h'], 'a different zone still counts');
+  assert.ok(dev.requests.filter(r => r.url.includes('/zones/')).length <= 4);
+});
+
+test('quick foreground return rematches fresh regional data without leaking a previous location or repeating HTTP', async t => {
+  const { dev, view } = warnings(t, warning('t', 'Tornado Warning'));
+  await settle();
+  const count = dev.requests.length;
+  for (const [longitude, expected] of [[us.longitude, 1], [-94.585, 0]]) {
+    dev.front = false; dev.wake();
+    assert.deepEqual(view().alerts, []);
+    dev.location = { ...us, longitude };
+    dev.front = true; dev.wake(); await settle();
+    assert.equal(view().alerts.length, expected);
+    assert.equal(dev.requests.length, count);
+  }
+});
+
+test('zone throttling stops subsequent batches without suspending polygon updates', async t => {
+  const affectedZones = Array.from({ length: 12 }, (_, i) => zone.slice(0, -2) + (10 + i));
+  const { dev, view, tick } = warnings(t, warning('h', 'Hurricane Warning', { affectedZones }, null), warning('t', 'Tornado Warning'));
+  const fetch = dev.fetch;
+  let requests = 0;
+  dev.fetch = async (url, options) => {
+    if (url.includes('/zones/')) { requests++; return { ok: false, status: 429 }; }
+    return fetch(url, options);
+  };
+  await settle();
+  assert.deepEqual(view().alerts.map(a => a.id), ['t']);
+  assert.ok(requests > 0 && requests <= 3);
+  dev.feed = { features: [] };
+  await tick(minute);
+  assert.deepEqual(view().alerts, []);
+});
+
+test('revocation after the area feed prevents all subsequent zone requests', async t => {
+  const { dev, view } = warnings(t, warning('h', 'Hurricane Warning', { affectedZones: [zone] }, null));
+  await settle();
+  const fetch = dev.fetch;
+  dev.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (url === areaUrl) dev.access = 'denied';
+    return response;
+  };
+  dev.requests.length = 0;
+  t.mock.timers.tick(minute);
+  await settle();
+  assert.deepEqual(dev.requests.map(r => r.url), [areaUrl]);
+  assert.equal(view().status, 'denied');
+  assert.deepEqual(view().alerts, []);
+});
+
 test('public station coordinates have canonical decimals, grid numbers accept digits only', async () => {
   const { gridFor, nwsForecast } = await import('../src/shared/nwsForecast.ts');
   assert.equal(weather.weatherRequest({ latitude: 37.60, longitude: -122.4 }).url, 'https://api.weather.gov/points/37.62,-122.366');
@@ -146,6 +394,7 @@ test('US uses NWS, caches grid mapping, clears it on revoke, and never queries t
   dev.location = us;
   const urls = [];
   dev.fetch = async url => {
+    if (url === areaUrl) return { ok: true, json: async () => ({ features: [] }) };
     urls.push(url);
     return { ok: true, status: 200, json: async () => url.includes('points/') && !url.includes('gridpoints/') ? point : grid(Date.now()) };
   };
@@ -167,6 +416,7 @@ for (const fault of ['timeout', '503', 'bad-grid', 'malformed', 'offline']) test
   dev.location = us;
   const urls = [];
   dev.fetch = async (url, {signal}) => {
+    if (url === areaUrl) return { ok: true, json: async () => ({ features: [] }) };
     urls.push(url);
     if (url.includes('brightsky')) {
       const data = timeline(Date.now()); data.sources[0].wmo_station_id = '72446';
@@ -193,7 +443,7 @@ test('revocation while resolving a US station stops both the next request and ou
   dev.fetch = async () => { calls++; dev.access = 'denied'; return {ok: false, status: 500}; };
   await settle();
   assert.equal(calls, 1);
-  assert.deepEqual(view(), {status: 'denied', weather: null});
+  assert.deepEqual(view(), {status: 'denied', weather: null, alerts: []});
 });
 
 test("only enable prompts, a refusal stays quiet, and revocation discards a fresh sample", async (t) => {
@@ -207,7 +457,7 @@ test("only enable prompts, a refusal stays quiet, and revocation discards a fres
   await tick(60 * minute);
   assert.equal(dev.asks, 1);
   assert.equal(dev.reads, 0);
-  assert.deepEqual(view(), { status: "denied", weather: null });
+  assert.deepEqual(view(), { status: "denied", weather: null, alerts: [] });
   dev.access = "granted";
   dev.wake();
   await settle();
@@ -215,7 +465,7 @@ test("only enable prompts, a refusal stays quiet, and revocation discards a fres
   dev.access = "denied";
   dev.wake();
   await settle();
-  assert.deepEqual(view(), { status: "denied", weather: null });
+  assert.deepEqual(view(), { status: "denied", weather: null, alerts: [] });
   dev.access = "granted";
   dev.wake();
   await settle();
@@ -232,7 +482,7 @@ test("visible subscribers share one fix, pause on hide, and check permission bef
   off();
   await tick(14 * minute);
   dev.front = false; dev.wake(); source.enable();
-  assert.deepEqual(view(), { status: "idle", weather: null });
+  assert.deepEqual(view(), { status: "idle", weather: null, alerts: [] });
   dev.front = true; dev.wake();
   await settle();
   assert.equal(view().status, "ready");
@@ -265,7 +515,7 @@ test("failure marks data stale, backs off across reopens and expires it by obser
   await tick(5 * minute);
   assert.equal(dev.requests.length, 3);
   await tick(65 * minute);
-  assert.deepEqual(view(), { status: "unavailable", weather: null });
+  assert.deepEqual(view(), { status: "unavailable", weather: null, alerts: [] });
 });
 
 test("background cancellation aborts HTTP and drops the late response", async (t) => {
@@ -279,7 +529,7 @@ test("background cancellation aborts HTTP and drops the late response", async (t
   assert.ok(signal.aborted);
   pending.resolve({ ok: true, json: async () => timeline() });
   await settle();
-  assert.deepEqual(view(), { status: "idle", weather: null });
+  assert.deepEqual(view(), { status: "idle", weather: null, alerts: [] });
 });
 
 test("a timed-out native subscription is removed even if it registers late", async (t) => {
@@ -306,7 +556,7 @@ test("loss of access between the fix and the request blocks transmission", async
   };
   await settle();
   assert.equal(dev.requests.length, 0);
-  assert.deepEqual(view(), { status: "denied", weather: null });
+  assert.deepEqual(view(), { status: "denied", weather: null, alerts: [] });
 });
 
 test("returning from a native prompt waits for the one outstanding decision", async (t) => {
@@ -333,7 +583,7 @@ test("a late forecast after revocation cannot replace the denied state", async (
   dev.access = "denied";
   pending.resolve(timeline());
   await settle();
-  assert.deepEqual(view(), { status: "denied", weather: null });
+  assert.deepEqual(view(), { status: "denied", weather: null, alerts: [] });
 });
 
 test("disable immediately drops the cache, aborts pending work and stops automatic reads", async (t) => {
@@ -345,7 +595,7 @@ test("disable immediately drops the cache, aborts pending work and stops automat
   assert.ok(view().weather);
   source.disable();
   assert.equal(signal.aborted, true);
-  assert.deepEqual(view(), { status: "idle", weather: null });
+  assert.deepEqual(view(), { status: "idle", weather: null, alerts: [] });
   assert.equal(dev.access, "idle");
   dev.wake();
   await tick(60 * minute);
@@ -389,7 +639,7 @@ test("opt-out after the first forecast fails stops retries even without a cached
   const { dev, source, view, tick } = setup(t);
   dev.status = 503;
   await settle();
-  assert.deepEqual(view(), { status: "unavailable", weather: null });
+  assert.deepEqual(view(), { status: "unavailable", weather: null, alerts: [] });
   source.disable();
   dev.wake();
   await tick(60 * minute);

@@ -11,6 +11,7 @@ test('the Electron host and renderer agree on every public NWS lookup point', ()
   assert.deepEqual(approved, catalog.us);
 });
 import { weatherRequest } from "../src/shared/inboxWeather.ts";
+import { alertAreas } from '../src/shared/inboxAlerts.ts';
 
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "weather-"));
@@ -37,6 +38,7 @@ test("only the visible app document can ask, check or use the local grant", asyn
   assert.equal(await policy.permission(sender, "request"), "granted");
   assert.equal(readFileSync(options.file, "utf8"), "nws-brightsky-v1");
   assert.match(options.ask.mock.calls[0].arguments[0].detail, /Bright Sky/);
+  assert.match(options.ask.mock.calls[0].arguments[0].detail, /state codes.*zone IDs/);
   assert.equal(await inboxWeatherPermission(options).permission(sender, "check"), "granted");
   assert.equal(options.ask.mock.callCount(), 1);
   assert.equal(policy.allows(sender.sender, details), true);
@@ -110,25 +112,39 @@ test("an old provider grant cannot authorize a different recipient", async (t) =
   assert.equal(options.ask.mock.callCount(), 0);
 });
 
-test("CSP and network policy allow only the station forecast request in the opted-in main document", async (t) => {
+test("CSP and network policy restrict station forecasts and regional warnings to the opted-in main document", async (t) => {
   const { sender, policy } = setup(t);
   const page = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const connect = page.match(/connect-src ([^;]+)/)[1].split(" ");
   const { url } = weatherRequest({ latitude: 51.5, longitude: -0.1 });
   assert.equal(WEATHER_URL, "https://api.brightsky.dev/weather");
-  assert.deepEqual(connect.filter((v) => v.startsWith("https:")), [WEATHER_URL, NWS_ORIGIN + 'points/', NWS_ORIGIN + 'gridpoints/']);
+  assert.deepEqual(connect.filter((v) => v.startsWith("https:")), [WEATHER_URL, ...['points/', 'gridpoints/', 'alerts/active',
+    'zones/forecast/', 'zones/county/'].map(path => NWS_ORIGIN + path)]);
   const request = { url, method: "GET", resourceType: "xhr", webContents: sender.sender, frame: sender.senderFrame };
   assert.equal(policy.allowsForecast(request), false);
+  const alerts = { ...request, url: NWS_ORIGIN + 'alerts/active?area=KS,MO' };
+  assert.equal(policy.allowsForecast(alerts), false);
   await policy.permission(sender, "request");
   assert.equal(policy.allowsForecast(request), true);
-  for (const path of ['points/39.128,-94.589', 'points/37.62,-122.366', 'gridpoints/EAX/43,52']) {
+  for (const path of ['points/39.128,-94.589', 'points/37.62,-122.366', 'gridpoints/EAX/43,52',
+    'alerts/active?area=KS,MO', 'zones/forecast/MOZ029', 'zones/county/KSC091']) {
     assert.equal(policy.allowsForecast({ ...request, url: NWS_ORIGIN + path }), true);
   }
-  for (const path of ['points/39.123,-94.567', 'points/39.128,-94.589?x=1', 'gridpoints/EAX/43,52/anything', 'alerts']) {
+  for (const point of approved) {
+    const [lat, lon] = point.split(',').map(Number);
+    const area = alertAreas({ lat, lon }).join(',');
+    if (area) assert.ok(policy.allowsForecast({ ...request, url: NWS_ORIGIN + 'alerts/active?area=' + area }), area);
+  }
+  for (const path of ['points/39.123,-94.567', 'points/39.128,-94.589?x=1', 'gridpoints/EAX/43,52/anything', 'alerts',
+    'alerts/active', 'alerts/active?point=39.1,-94.6', 'alerts/active?area=ZZ', 'alerts/active?area=MO&point=39.1,-94.6',
+    'zones/county/MOZ029', 'zones/forecast/MOZ029?point=39.1,-94.6', 'zones/forecast/MOZ029/alerts', 'zones?point=39.1,-94.6']) {
     assert.equal(policy.allowsForecast({ ...request, url: NWS_ORIGIN + path }), false);
   }
   for (const change of [{ method: "POST" }, { resourceType: "subFrame" }, { url: WEATHER_URL + "?lat=0&lon=0" }, { url: url + "&extra=1" },
     { url: url.replace("03779", "not-a-station") }, { url: url.replace("/weather", "/sources") }, { frame: {} }, { webContents: {} }]) {
     assert.equal(policy.allowsForecast({ ...request, ...change }), false);
   }
+  assert.equal(policy.allowsForecast({ ...alerts, frame: {} }), false);
+  await policy.permission(sender, 'disable');
+  assert.equal(policy.allowsForecast(alerts), false);
 });
