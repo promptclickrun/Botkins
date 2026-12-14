@@ -181,6 +181,7 @@ export class Interactions {
   async permission(chat, task, request, { signal } = {}) {
     // A turn that has ended approves nothing, even when a teammate it started is still winding down.
     if (task.stopped || task.ended || this.ws.closing) return { allow: false };
+    if (task.run?.inbox) this.ws.inbox.validate(task.run, task);
     // A Botkins Router reviewer (desktop/router.mjs) reads and reports: anything else is refused, never asked.
     if (chat.readOnlyWorker && (!request.readOnly || request.sandboxEscape)) return { allow: false };
     // Route outbound Mail / iMessage send approvals through per-recipient standing grants ONLY when
@@ -278,6 +279,7 @@ export class Interactions {
       }),
     }, undefined, { signal });
     if (signal?.aborted || task.stopped || task.ended || !["approve", "remember"].includes(action)) return { allow: false };
+    if (task.run?.inbox) this.ws.inbox.validate(task.run, task);
     if (action === "remember" && key && !agentTurn) {
       chat.approvals = [...new Set([...(chat.approvals || []), key])];
       this.ws.save();

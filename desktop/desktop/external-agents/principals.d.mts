@@ -126,4 +126,4 @@ export type ExternalApi = Readonly<Pick<ExternalPrincipals, (typeof EXTERNAL_MET
  * is refused at run time.
  */
 export function ownerActor(options?: { deviceId?: string }): OwnerActor;
-export function createExternalPrincipals(options: { dataDir: string | (() => string); now?: () => number; log?: (line: string) => void }): ExternalPrincipals;
+export function createExternalPrincipals(options: { dataDir: string | (() => string); now?: () => number; log?: (line: string) => void; onChange?: () => void }): ExternalPrincipals;

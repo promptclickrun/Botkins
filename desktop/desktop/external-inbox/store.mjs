@@ -95,9 +95,9 @@ export class InboxStore {
   #db;
   #now;
 
-  /** @param {string} file */
+  /** @param {string | import("node:sqlite").DatabaseSync} file */
   constructor(file, { now = Date.now } = {}) {
-    this.#db = openDatabase(file);
+    this.#db = typeof file === "string" ? openDatabase(file) : file;
     this.#now = now;
   }
 
@@ -212,8 +212,8 @@ export class InboxStore {
     });
   }
 
-  /** @param {unknown} context @param {unknown} input */
-  mutate(context, input) {
+  /** @param {unknown} context @param {unknown} input @param {(receipt: {eventId: string, requestId: string, conversationId: string}) => void} [onAppend] */
+  mutate(context, input, onAppend) {
     const ctx = caller(context);
     const cmd = command(input);
     const key = hash([ctx.scope, ctx.actor, cmd.idempotencyKey]);
@@ -228,6 +228,7 @@ export class InboxStore {
       const at = this.#now();
       const row = cmd.type === "request" ? this.#create(ctx, cmd) : this.#change(ctx, cmd, at);
       const result = this.#append(ctx, cmd, row, at);
+      onAppend?.(result);
       db.prepare("INSERT INTO receipts(keyHash, digest, result, expiresWith) VALUES (?, ?, ?, ?)")
         .run(key, digest, JSON.stringify(result), cmd.type === "request" ? null : row.requestId);
       return result;

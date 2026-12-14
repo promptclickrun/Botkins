@@ -95,7 +95,8 @@ export interface Inbox {
 }
 export interface InboxStore extends Inbox {}
 export class InboxStore {
-  constructor(file: string, options?: { now?: () => number });
+  constructor(file: string | import("node:sqlite").DatabaseSync, options?: { now?: () => number });
+  mutate<C extends InboxCommand>(context: CallerContext, command: C, onAppend?: (receipt: Receipt<C>) => void): Receipt<C>;
   wait(context: HostContext, requestId: RequestId): Wait;
   pendingResumes(context: HostContext, options?: Batch): Resume[];
   markResumed(context: HostContext, eventId: EventId): void;

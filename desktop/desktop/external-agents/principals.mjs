@@ -162,8 +162,9 @@ function asPolicy(value, options) {
  * @param options.dataDir  the service's data folder, or a function that answers it
  * @param options.now      () → milliseconds, for tests
  * @param options.log      (line) → one line in the service's log
+ * @param options.onChange Called after a committed change, so the host can recheck pending work.
  */
-export function createExternalPrincipals({ dataDir, now = Date.now, log } = {}) {
+export function createExternalPrincipals({ dataDir, now = Date.now, log, onChange } = {}) {
   const dir = typeof dataDir === "function" ? dataDir() : dataDir;
   if (typeof dir !== "string" || !dir) throw new ExternalAgentError("This copy of Botkins has no data folder to keep external agents in.", "UNSUPPORTED");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -179,11 +180,13 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log } = {}) 
   }
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
 
+  let ready = false;
   const tx = (fn) => {
     db.exec("BEGIN IMMEDIATE");
     try {
       const result = fn();
       db.exec("COMMIT");
+      if (ready && onChange) queueMicrotask(onChange);
       return result;
     } catch (error) {
       try {
@@ -705,6 +708,7 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log } = {}) 
   }
 
   log?.("External agents: " + path);
+  ready = true;
   return service;
 }
 
