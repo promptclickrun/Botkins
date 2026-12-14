@@ -118,6 +118,7 @@ type Report = (alerts: InboxAlert[]) => Promise<void>;
 export function createWarningReader() {
   // Cache public data, never matches. Even a quick return to Inbox needs a new fix.
   const shapes = new Map<string, { geometry: Geometry; until: number }>();
+  let zoneQueue: string[] = [];
   let feed: { region: string; candidates: ReturnType<typeof warnings> } | undefined;
   return async (areas: string[], fix: Fix, load: Load | null, report: Report, hints: () => unknown[]) => {
     if (!areas.length) return report([]);
@@ -179,8 +180,12 @@ export function createWarningReader() {
     const needed = (id: string) => !confirmed.has(id[2]) && waiting.get(id)!.some(a => !matches.has(a));
     const types = new Set([...waiting.keys()].filter(needed).map(id => id[2]));
     await check(zoneIds(areas, hints()).filter(id => types.has(id[2])));
-    // Bound cold lookups per refresh. Cached boundaries let subsequent passes continue.
-    const pending = [...waiting.keys()].filter(needed).slice(0, 18);
+    // Keep unresolved public IDs in rotation even when the first batch never returns a shape.
+    const eligible = new Set([...waiting.keys()].filter(needed));
+    zoneQueue = zoneQueue.filter(id => eligible.delete(id));
+    zoneQueue.push(...eligible);
+    const pending = zoneQueue.splice(0, 18);
+    zoneQueue.push(...pending);
     for (let i = 0; i < pending.length; i += 3) {
       await check(pending.slice(i, i + 3).filter(needed));
     }

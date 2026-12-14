@@ -308,6 +308,31 @@ test('a public station zone can narrow a broad warning only after checking the a
   assert.ok(dev.requests.filter(r => r.url.includes('/zones/')).length <= 4);
 });
 
+test('failed zone lookups give the 19th zone a turn next refresh and remain retryable', async t => {
+  const UGC = Array.from({ length: 19 }, (_, i) => `MOZ${101 + i}`);
+  const { dev, view, tick } = warnings(t, warning('h', 'Hurricane Warning', { geocode: { UGC } }, null));
+  const attempts = [];
+  dev.zone = url => {
+    const id = url.slice(-6);
+    attempts.push(id);
+    return id === UGC[18] ? shape(url, polygon(local)) : null;
+  };
+  await settle();
+  assert.deepEqual(attempts, UGC.slice(0, 18));
+  assert.deepEqual(view().alerts, []);
+  await tick(minute);
+  assert.deepEqual(view().alerts.map(a => a.id), ['h']);
+  assert.ok(attempts.length <= 36);
+
+  // The provider recovers for a previously failed zone as the warning area changes.
+  dev.feed = { features: [warning('updated', 'Hurricane Warning', { geocode: { UGC: [UGC[0]] } }, null)] };
+  dev.zone = url => shape(url, polygon(local));
+  const before = dev.requests.length;
+  await tick(minute);
+  assert.deepEqual(dev.requests.slice(before).map(r => r.url), [areaUrl, 'https://api.weather.gov/zones/forecast/MOZ101']);
+  assert.deepEqual(view().alerts.map(a => a.id), ['updated']);
+});
+
 test('quick foreground return rematches fresh regional data without leaking a previous location or repeating HTTP', async t => {
   const { dev, view } = warnings(t, warning('t', 'Tornado Warning'));
   await settle();
