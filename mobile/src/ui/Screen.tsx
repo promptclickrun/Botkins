@@ -1,12 +1,13 @@
 // The frames screens are built in: a page (pushed, or the root of a tab) and a sheet.
-import { router, useScrollToTop } from "expo-router";
+import { router, Stack, useScrollToTop } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { CloudOff, RefreshCw, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, useContext, useLayoutEffect, useRef } from "react";
-import { ActivityIndicator, Platform, RefreshControl, ScrollView, type StyleProp, View, type ViewStyle } from "react-native";
+import { ActivityIndicator, Platform, RefreshControl, ScrollView, type StyleProp, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useShape } from "./useShape";
+import { usePageRoot } from "./pageRoot";
 import { WrapRows } from "./List";
 import { useRestarting } from "@/state/appUpdate";
 import { wake } from "@/state/link";
@@ -113,7 +114,7 @@ export function CompactHeader({ title, actions, top, left, right }: CompactHeade
 }
 
 export type PageProps = {
-  /** A large title at the top of the content. */
+  /** String titles use the native bar on pushed pages and the compact row on tabs. */
   title?: ReactNode;
   /** A line under the title. */
   caption?: string;
@@ -160,17 +161,19 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   // A tab's root lays itself out beside the side rail (a pushed page gets that room from its stack).
   const shape = useShape();
   const wrap = useContext(WrapRows);
-  const compact = tab && title && !caption;
-  const head = !compact && (title || actions) && (
+  const pushedTab = usePageRoot();
+  const nativeTitle = (!tab || pushedTab) && typeof title === "string" ? title : undefined;
+  const compact = tab && !pushedTab && title && !caption;
+  const head = !compact && (caption || actions || (!nativeTitle && title)) && (
     <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md }}>
       <View style={{ flex: 1, gap: 2 }}>
-        {typeof title === "string" ? (
+        {nativeTitle ? null : typeof title === "string" ? (
           <T variant="display" accessibilityRole="header" numberOfLines={wrap ? 0 : 2}>
             {title}
           </T>
         ) : title}
         {!!caption && (
-          <T variant="subhead" color="muted" numberOfLines={wrap ? 0 : 2}>
+          <T variant="subhead" color="muted">
             {caption}
           </T>
         )}
@@ -197,6 +200,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   };
   const body = (
     <>
+      {nativeTitle && <Stack.Screen options={{ title: nativeTitle }} />}
       {head}
       {!quietLink && <LinkBanner />}
       {children}
@@ -268,12 +272,14 @@ export type SheetProps = {
 
 /** A screen shown as a sheet: a title, a way out, and one action. */
 export function Sheet({ title, children, action, onAction, actionDisabled, actionLoading, onClose, scroll = true, contentStyle, footer }: SheetProps) {
-  const { colors, control } = useTheme();
+  const { colors, control, type } = useTheme();
+  const { fontScale, width } = useWindowDimensions();
+  const stacked = !!action && width < type.headline.fontSize * fontScale * 18;
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
   const button = control.sheetButton;
   const insets = useSafeAreaInsets();
-  const close = onClose ?? (() => router.back());
+  const close = onClose ?? (() => router.canGoBack() ? router.back() : router.replace("/"));
   // The native sheet lays out its direct children itself, so these views must not be flattened away.
   const closeIcon = <X size={18} color={colors.ink2} strokeWidth={2.4} />;
   const header = (
@@ -289,10 +295,10 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
           {closeIcon}
         </Tap>
       )}
-      <T variant="headline" center numberOfLines={1} style={{ flex: 1 }} accessibilityRole="header">
+      {stacked ? <View style={{ flex: 1 }} /> : <T variant="headline" center style={{ flex: 1, paddingVertical: space.sm }} accessibilityRole="header">
         {title}
-      </T>
-      <View style={{ minWidth: button, alignItems: "flex-end" }}>
+      </T>}
+      <View style={{ minWidth: button, maxWidth: stacked ? "80%" : "45%", alignItems: "flex-end" }}>
         {!!action &&
           (actionLoading ? (
             <ActivityIndicator color={colors.accent} />
@@ -318,6 +324,7 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
     >
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {header}
+      {stacked && <T variant="headline" style={{ paddingHorizontal: space.xl, paddingBottom: space.sm }} accessibilityRole="header">{title}</T>}
       {scroll ? (
         <KeyboardAwareScrollView style={{ flex: 1, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}>
           {children}

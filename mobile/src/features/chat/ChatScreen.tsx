@@ -1292,7 +1292,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const empty = !!view && view.messages.length === 0 && !pending.length && !working;
   const measured = context && context.limit > 0 ? context : undefined;
   // The first tab's bar has no meter of its own: its menu button wears the context ring.
-  const meter = measured ? <ContextMeter chatId={chat.id} context={measured} compact={!!sheet} /> : null;
+  // Reuse the home bar's context menu entry when a fifth button would crowd the sheet title.
+  const compactSheet = !!sheet && screenWidth - insets.left - insets.right < 420;
+  const meter = measured && !compactSheet ? <ContextMeter chatId={chat.id} context={measured} compact={!!sheet} /> : null;
   const viewsButton = (
     <IconButton icon={PanelsTopLeft} size={44} label="Chat views" accessibilityState={{ expanded: viewsOpen }}
       variant={viewsOpen ? "soft" : "plain"} color={viewsOpen ? colors.accent : colors.ink}
@@ -1300,7 +1302,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
-  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar || compactSheet ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}

@@ -206,6 +206,7 @@ for (const trigger of ["header", "button", "keyboard"]) {
     if (trigger === "header") await drag(-120);
     if (trigger === "button") await act(async () => expand()[0].props.onPress());
     if (trigger === "keyboard") await setKeyboard(true);
+    assert.equal(expand().length, 0);
     assert.deepEqual(frame(0.5), [trigger === "header" ? 60 : 120, 800]);
     assert.deepEqual(frame(1), [0, 800]);
     move(42);
@@ -214,6 +215,7 @@ for (const trigger of ["header", "button", "keyboard"]) {
     assert.deepEqual(frame(1), [0, 800]);
     if (trigger === "keyboard") {
       await setKeyboard(false);
+      assert.equal(expand().length, 1);
       assert.deepEqual(frame(0.5), [120, 800]);
       assert.deepEqual(frame(1), [240, 800]);
     }

@@ -3,9 +3,10 @@ import test from "node:test";
 import { createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 
-function page(backdrop: string) {
+function page(backdrop: string, pushedTab = false) {
   return phoneModule("../src/ui/Screen", {
-    "expo-router": { useScrollToTop() {} },
+    "expo-router": { useScrollToTop() {}, Stack: { Screen: "NativeOptions" } },
+    "./pageRoot": { usePageRoot: () => pushedTab },
     "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
     "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" } },
     "react-native-keyboard-controller": { KeyboardAwareScrollView: "KeyboardScroll" },
@@ -18,6 +19,16 @@ function page(backdrop: string) {
     "@/state/appUpdate": {}, "@/state/link": {}, "@/state/store": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
   }).Page;
 }
+
+test("pushed pages and off-bar tabs put the title in the native bar once and retain the caption", async t => {
+  for (const tab of [false, true]) {
+    const screen = await mount(el(page("clean", tab), { tab, title: "Tools", caption: "Alfie", quietLink: true }, el("Rows")));
+    t.after(screen.unmount);
+    const root = screen.root.root;
+    assert.equal(root.findByType("NativeOptions").props.options.title, "Tools");
+    assert.deepEqual(root.findAllByType("Text").map(node => node.props.children), ["Alfie"]);
+  }
+});
 
 test("a keyboard-aware tab keeps its menu above the scroller and clears the Island only once", async t => {
   const screen = await mount(el(page("clean"), { title: "Projects", tab: true, keyboard: true, quietLink: true, actions: el("Add") }, el("Search")));

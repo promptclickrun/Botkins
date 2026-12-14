@@ -37,10 +37,11 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
     pull.value = withTiming(0, { duration });
   }, [top, pull, rest, duration]);
   const close = () => {
-    if (!focused || closing.current || !router.canGoBack()) return;
+    if (!focused || closing.current) return;
     closing.current = true;
     Keyboard.dismiss();
-    router.back();
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
   };
   const expand = () => setExpanded(true);
   // Drag anywhere on the compact header. The list owns every scroll below it.
@@ -86,7 +87,7 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
         <Glass style={{ flexDirection: "row", alignItems: "center", minHeight: 50, borderRadius: radius.pill, paddingHorizontal: space.xs }}>
           <IconButton label="Close chat" icon={X} size={44} onPress={close} />
           {content ?? <View style={{ flex: 1 }} />}
-          {!expanded && <IconButton label="Expand chat" icon={Maximize2} size={44} onPress={expand} />}
+          {!full && <IconButton label="Expand chat" icon={Maximize2} size={44} onPress={expand} />}
         </Glass>
       </View>
     </GestureDetector>

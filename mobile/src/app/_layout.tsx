@@ -1,4 +1,6 @@
 import "react-native-reanimated";
+import { ChevronLeft } from "lucide-react-native";
+import { IconButton } from "@/ui/Button";
 import "@/device/geofences";
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, useNavigationContainerRef, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -147,11 +149,13 @@ export default function RootLayout() {
   // The tabs lay themselves out: their tab bar is that rail.
   const sides = { paddingLeft: shape.left, paddingRight: shape.right };
   const navigation = { ...base, colors: { ...base.colors, background: screenBg, card: screenBg, text: colors.ink, border: colors.line, primary: colors.accent } };
-  // Pushed pages opt into a native title when they don't draw one in their content.
+  // A direct link can be the first screen. Keep the native Back item whenever there is history.
   const pageBase = {
     headerShown: true,
     title: "",
-    headerTitle: "",
+    headerLeft: ({ canGoBack }: { canGoBack?: boolean }) => canGoBack ? null : (
+      <IconButton icon={ChevronLeft} label="Back to start" size={44} onPress={() => router.replace("/")} />
+    ),
     headerShadowVisible: false,
     headerBackButtonDisplayMode: "minimal",
     headerTintColor: colors.ink,
@@ -177,7 +181,7 @@ export default function RootLayout() {
     sheetCornerRadius: 28,
     contentStyle: { backgroundColor: screenBg, ...(shape.wide ? {} : sides) },
   } as const;
-  const tall = { ...sheet, sheetAllowedDetents: [1] };
+  const tall = { ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [1] };
   const half = { ...sheet, sheetAllowedDetents: [0.6, 1] };
 
   return (
@@ -410,7 +414,7 @@ export default function RootLayout() {
               <Stack.Screen name="profile/index" />
               <Stack.Screen name="profile/computers" />
               <Stack.Screen name="profile/devices" />
-              <Stack.Screen name="pair/index" options={{ ...sheet, sheetAllowedDetents: [0.5] }} />
+              <Stack.Screen name="pair/index" options={{ ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [0.5] }} />
               <Stack.Screen name="pair/scan" options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }} />
               <Stack.Screen name="pair/manual" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
               <Stack.Screen name="pair/name" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
