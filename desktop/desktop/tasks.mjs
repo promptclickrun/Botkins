@@ -658,7 +658,8 @@ export class Tasks {
     const list = Array.isArray(task?.updates) ? task.updates : [];
     if (!list.length) return [];
     const cursor = task.seenUpdateId ?? task.stageRun?.seenUpdateId ?? null;
-    if (!cursor) return list;
+    // Updates appended during delivery must not advance the cursor past the batch we sent.
+    if (!cursor) return list.slice();
     const idx = list.findIndex((u) => u.id === cursor);
     if (idx >= 0) return list.slice(idx + 1);
     if (Number.isFinite(task.seenUpdateSeq)) return list.filter((u) => (u.seq ?? 0) > task.seenUpdateSeq);
