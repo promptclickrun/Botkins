@@ -1440,7 +1440,8 @@ export class DeviceSimulators {
     if (cached && Date.now() - cached.at < ENV_PROBE_TTL_MS) return cached.supported;
     // Older Android versions print usage to stderr and exit nonzero with no arguments.
     const res = await this.exec(resolveAndroidBinary("adb", this.platform), ["-s", id, "shell", "input"], { timeout: 4000 });
-    const usage = /\bmotionevent\b[^\r\n]*/i.exec(`${res.stdout}\n${res.stderr}`)?.[0] ?? "";
+    // Android 36 mentions the MotionEvent class in its preamble before listing the command.
+    const usage = /^[ \t]*motionevent\b[^\r\n]*/m.exec(`${res.stdout}\n${res.stderr}`)?.[0] ?? "";
     const supported = /\bDOWN\b/i.test(usage) && /\bMOVE\b/i.test(usage) && /\bUP\b/i.test(usage);
     this.androidMotion.set(id, { at: Date.now(), supported, cancel: /\bCANCEL\b/i.test(usage) });
     return supported;

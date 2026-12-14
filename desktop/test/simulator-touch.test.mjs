@@ -98,12 +98,13 @@ test("Android uses raw capture pixels for touch and legacy actions, and cancels 
   const commands = [];
   const sims = host({ platform: "linux", exec: async (_, args) => {
     if (args.includes("screencap")) return success(png(1080, 2400, 80));
-    if (args.at(-1) === "input") return success("motionevent <DOWN|UP|MOVE|CANCEL> <x> <y>");
+    if (args.at(-1) === "input") return success("MotionEvent without the AXIS_ prefix\n      motionevent <DOWN|UP|MOVE|CANCEL> <x> <y>");
     commands.push(args.slice(args.includes("emu") ? 2 : 4));
     return success();
   } });
   sims.compressToJpeg = async () => png(540, 1200, 40);
   const frame = await sims.frame(android);
+  assert.equal(frame.inputMode, "touch");
   assert.equal(frame.width, 540);
   assert.equal(frame.height, 1200);
   for (const action of [touch("begin"), touch("move", undefined, 1, 0), touch("end"),

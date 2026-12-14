@@ -43,7 +43,7 @@ export default function DeviceSimulatorPanel(props: Props) {
 function DeviceViewer({ state, chatId, panel, fullscreen = false, onPin, onFullscreen, onClose }: Props) {
   const isUnifiedRemoteChat = Boolean(state.remote?.unified && chatId.startsWith("rh~"));
   const computer = isUnifiedRemoteChat
-    ? state.remote?.unifiedHosts?.find((h) => chatId.startsWith(`rh~${encodeURIComponent(h.id)}~`))
+    ? state.remote?.unifiedHosts?.find((h) => chatId.startsWith(`rh~${encodeURIComponent(h.id).replace(/~/g, "%7E")}~`))
     : state.remote?.using;
   const local = !computer && !isUnifiedRemoteChat;
   const online = local || computer?.state === "online";
@@ -248,6 +248,7 @@ function DeviceViewer({ state, chatId, panel, fullscreen = false, onPin, onFulls
 
   const handleSelectDevice = (chosen: SimulatorDevice | undefined) => {
     if (!chosen || actionBusy || !online) return;
+    setPaused(false);
     setShowAllHosts(false);
     setSelectedDeviceId(chosen.id);
     setSelectedHost(chosen.hostId);
@@ -392,6 +393,7 @@ function DeviceViewer({ state, chatId, panel, fullscreen = false, onPin, onFulls
                 const id = e.target.value;
                 setShowAllHosts(id === "all");
                 if (id === "all" || id === selectedHost) return;
+                setPaused(false);
                 setSelectedHost(id);
                 const choices = devices.filter((d) => d.hostId === id);
                 setSelectedDeviceId((choices.find((d) => d.state.toLowerCase() === "booted") ?? choices[0])?.id ?? "");

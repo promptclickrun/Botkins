@@ -256,14 +256,11 @@ function DeviceViewer({ panel, chatId, chatHostId, unified }: Props & { chatHost
               : [{ id: "none", title: loading ? "Scanning…" : "No simulators found", attributes: { disabled: true } }]
           }
           onPressAction={({ nativeEvent }) => {
-            const sep = nativeEvent.event.indexOf("::");
-            const hostId = sep >= 0 ? nativeEvent.event.slice(0, sep) : "";
-            const deviceId = sep >= 0 ? nativeEvent.event.slice(sep + 2) : nativeEvent.event;
-            const chosen = devices.find((d) => d.hostId === hostId && d.id === deviceId);
-            if (!chosen || !online || busyAction || (chosen.hostId === hostId && chosen.id === selectedDeviceId)) return;
+            const chosen = devices.find((d) => `${d.hostId}::${d.id}` === nativeEvent.event);
+            if (!chosen || !online || busyAction || (chosen.hostId === hostId && chosen.id === deviceId)) return;
             setSelectedHostId(chosen.hostId);
             setSelectedDeviceId(chosen.id);
-            setFrame(null);
+            setPaused(false);
             void api["simulators.open"]({
               chatId,
               hostId: chosen.hostId,

@@ -175,11 +175,14 @@ test("phone keeps the draft and failure across frames, gates controls and releas
   const panel = { id: "pane", deviceId: "sim", hostId: "node", platform: "ios" };
   const frame = { ...panel, width: 200, height: 400, inputMode: "touch" };
   const sent: SimulatorInputAction[] = [];
+  const targets: string[] = [];
   const api = {
     "simulators.hosts": async () => [],
-    "simulators.list": async () => ({ devices: [device] }),
-    "simulators.frame": async () => ({ ...frame }),
-    "simulators.input": async ({ action }: { action: SimulatorInputAction }) => {
+    "simulators.list": async () => ({ devices: [device, { ...device, hostId: "second" }] }),
+    "simulators.open": async () => ({}),
+    "simulators.frame": async ({ hostId }: { hostId: string }) => ({ ...frame, hostId }),
+    "simulators.input": async ({ action, hostId }: { action: SimulatorInputAction; hostId: string }) => {
+      targets.push(hostId);
       sent.push(action);
       if (action.kind === "text" && action.text === "draft") throw new Error("Typing failed");
       return { ok: true };
@@ -224,5 +227,12 @@ test("phone keeps the draft and failure across frames, gates controls and releas
     app.active = false;
     await refresh();
     assert.deepEqual(sent.map((a) => a.kind === "touch" ? [a.phase, a.x] : a.kind), ["text", "text", ["begin", 0.5], ["move", 1], ["cancel", 1]]);
+    app.active = true;
+    await refresh();
+    await act(async () => stage().onResponderGrant(finger(200)));
+    await act(async () => root.root.findByType("Menu").props.onPressAction({ nativeEvent: { event: "second::sim" } }));
+    await act(async () => { stage().onResponderGrant(finger(200)); stage().onResponderRelease(finger(200)); });
+    assert.deepEqual(targets.slice(-4), ["node", "node", "second", "second"]);
+    assert.deepEqual(sent.slice(-4).map((a) => a.kind === "touch" && a.phase), ["begin", "cancel", "begin", "end"]);
   } finally { await unmount(); }
 });
