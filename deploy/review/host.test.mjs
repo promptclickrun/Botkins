@@ -1,20 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { enrollment } from './enrollment.mjs';
+import { createReviewChat } from './openrouter.mjs';
 import { opener } from './host.mjs';
 import { workspace } from './workspace.mjs';
 
 process.env.TSX_DISABLE_CACHE = '1';
+process.env.TSX_TSCONFIG_PATH = fileURLToPath(new URL('../../mobile/tsconfig.json', import.meta.url));
 const mobile = createRequire(new URL('../../mobile/package.json', import.meta.url));
 const { require: load } = mobile('tsx/cjs/api');
 const { FakeRelay } = load('../../mobile/tests/fake-relay.ts', import.meta.url);
 const { pair, LinkClient } = load('../../mobile/src/link/client.ts', import.meta.url);
 const { parsePairingUrl } = load('../../mobile/src/link/pairing.ts', import.meta.url);
 const { relayFetch } = load('../../mobile/src/link/relay.ts', import.meta.url);
+const { allocateDemo, demoTransport, readDemo, releaseDemo } = load('../../mobile/src/state/hostedDemo.ts', import.meta.url);
 
 function directory(t) {
   const dir = mkdtempSync(join(tmpdir(), 'host-test-'));
@@ -23,6 +28,41 @@ function directory(t) {
 }
 
 const reply = () => new Response('data: {"choices":[{"delta":{"content":"First"}}]}\n\ndata: {"choices":[{"delta":{"content":" reply"},"finish_reason":"stop"}],"usage":{"prompt_tokens":21,"completion_tokens":2}}\n\ndata: [DONE]\n\n');
+
+test('mobile enrollment, free adapter and teardown use the same lease and pinned room', async t => {
+  const dir = directory(t);
+  const relay = new FakeRelay();
+  const provider = createReviewChat({ apiKey: 'fixture', fetch: async (url, init) => {
+    if (url.endsWith('/models')) return Response.json({ data: [{ id: 'vendor/model:free', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['tools'] }] });
+    const body = JSON.parse(init.body);
+    assert.equal(body.messages.at(-1).content, 'Write a draft');
+    assert.equal(body.tools, undefined);
+    assert.equal(body.model, 'vendor/model:free');
+    return new Response(reply().body, { headers: { 'content-type': 'text/event-stream' } });
+  } });
+  const service = await enrollment({ directory: dir, code: '0123456789AB', capacity: 1, open: opener(provider, relay.WebSocket) });
+  await new Promise(resolve => service.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => service.close());
+  const api = (url, init) => {
+    assert.equal(new URL(url).origin, 'https://demo.botkins.app');
+    return fetch(`http://127.0.0.1:${service.server.address().port}${new URL(url).pathname}`, init);
+  };
+  const fetcher = relayFetch(() => assert.fail('Direct route'), { WebSocket: relay.WebSocket, idleMs: 50 });
+  let demo;
+  await allocateDemo(api, '0123-4567-89ab', async (target, lease) => {
+    const pairing = await pair(demoTransport(fetcher, target.hosts), target, { name: 'Demo phone', platform: 'ios' });
+    demo = readDemo(JSON.stringify({ pairing, ...lease, lastUsedAt: Date.now() }));
+  });
+  assert.ok(demo);
+  const link = new LinkClient(demo.pairing, { fetch: demoTransport(fetcher, demo.pairing.hosts), onParts() {}, onState() {} });
+  t.after(() => link.stop());
+  const room = await link.call('createChat', 'bot-mira');
+  await link.call('send', room, 'Write a draft');
+  const { parts } = await link.call('link.sync', { wait: 0, watch: [room] });
+  assert.equal(parts['chat:' + room].messages.at(-1).text, 'First reply');
+  await releaseDemo(api, demo);
+  assert.deepEqual(readdirSync(dir), []);
+});
 
 test('two pinned phones pair once through separate relay rooms and reconnect to their own state', async t => {
   const relay = new FakeRelay();
