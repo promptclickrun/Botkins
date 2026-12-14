@@ -4,6 +4,10 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+### Private Link checkout reviews
+
+Only the owner can act on a host-issued payment review. On an explicit Review in Link tap, a client that can open Link locally sends `context: { openOnDevice: true }` with the existing `chat.a2uiAction` event. Only the matching `route: "payment"` reply may carry `reviewUrl`. The client checks the Link origin and opens the URL on the tapping device. Never copy that URL to chat, a surface, history, analytics, or the model. Clients that do not request a local link keep the host opening behavior. A tap is not approval: the host verifies the spend with Link and checks the order again before any purchase.
+
 ## Words
 
 - **Host**: the computer whose Botkins app holds the bots, chats and settings. It runs `LinkHost`.

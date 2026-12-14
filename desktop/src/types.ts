@@ -526,7 +526,8 @@ export type ChatA2uiActionResult = {
   ok: true;
   idempotent: boolean;
   actionId: string;
-  route: "builtin" | "workflow" | "bot";
+  route: "builtin" | "workflow" | "bot" | "payment";
+  reviewUrl?: string;
   state?: "dispatched" | "dismissed";
   chatId?: string;
   botId?: string;

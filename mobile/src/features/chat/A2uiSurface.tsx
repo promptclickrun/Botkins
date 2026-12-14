@@ -68,6 +68,7 @@ import { type AvatarState, useBots, usePart } from "@/state/hooks";
 import { chatA2uiAction, chatA2uiFunction, chatA2uiPatchData } from "@/state/link";
 import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
+import { isLinkReview, linkReviewDestination } from "../../../../desktop/src/shared/paymentReview";
 import { Badge, BotAvatar, Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
@@ -1226,7 +1227,13 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
     haptic?.tap?.();
     try {
       if (onAction) await onAction(chatId, payload);
-      else await chatA2uiAction(chatId, payload);
+      else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
+        const result = await chatA2uiAction(chatId, { ...payload, context: { openOnDevice: true } });
+        const url = linkReviewDestination(result);
+        if (url) openLink(url);
+        markOptimisticButton(comp.id, null);
+        return true;
+      } else await chatA2uiAction(chatId, payload);
       markOptimisticButton(comp.id, "sent");
       haptic?.success?.();
       return true;

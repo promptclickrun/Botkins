@@ -1816,6 +1816,7 @@ export async function chatCardAction(chatId: string, target: number | string, ac
 export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload) {
   const host = client;
   const result = await api["chat.a2uiAction"](chatId, payload);
+  if (client !== host && result?.route === "payment") throw new Error("The connected computer changed. Reopen the Link review.");
   useApp.setState(state => {
     const view = state.chats[chatId];
     if (client !== host || !view || !result?.surface) return {};
