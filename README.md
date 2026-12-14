@@ -157,6 +157,8 @@ The project website is in [`docs/`](docs/). GitHub Pages serves it from the `mai
 
 Open a pull request to change the default branch. A reviewer must approve the latest changes. The repository owner can merge a pull request without an approval.
 
+If your change affects battery life, use the [energy efficiency guide](ENERGY.md) to check what runs while a feature is active, idle and out of view. Include the comparison in your pull request.
+
 ## License
 
 Botkins uses the [MIT License](LICENSE). The fonts, provider marks, and third-party code have separate notices. See the notices for the [desktop app](desktop/desktop/THIRD-PARTY-NOTICES.txt) and the [mobile app](mobile/THIRD-PARTY-NOTICES.txt).
