@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { stageCuaDriver } from "./cua-driver.mjs";
 import { stagePtts } from "./ptts.mjs";
 import { stageSherpa } from "./sherpa.mjs";
+import { stageSimulatorTouch } from "./simulator-touch.mjs";
 
 const ARCH_NAMES = {
   0: "ia32",
@@ -33,6 +34,7 @@ export default async function afterPack(context) {
   const platform = context.electronPlatformName;
   const arch = archName(context.arch);
   const targetArch = platform === "darwin" && arch === "universal" ? "arm64" : arch;
+  if (platform === "darwin" && targetArch === "arm64") await stageSimulatorTouch(join(resourcesDirFor(context), "simulator-touch"));
   if (process.env.BOTKINS_SKIP_PTTS_DOWNLOAD === "1") console.log("Skipping ptts bundling (BOTKINS_SKIP_PTTS_DOWNLOAD=1).");
   else await stagePtts({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "ptts"), log: console.log });
   if (process.env.BOTKINS_SKIP_SHERPA_DOWNLOAD === "1") console.log("Skipping sherpa-onnx bundling (BOTKINS_SKIP_SHERPA_DOWNLOAD=1).");

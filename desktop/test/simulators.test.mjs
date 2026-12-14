@@ -51,6 +51,26 @@ test("deviceSimulators and deviceSimulatorAgentControl default to false and gate
   }
 });
 
+test("a packaged Mac can control a simulator without npm, and closing releases its contact", async (t) => {
+  const ws = makeWorkspace({ settings: { deviceSimulators: true } });
+  t.after(ws.cleanup);
+  const bundledTouch = join(ws.dir, "helper.cjs");
+  writeFileSync(bundledTouch, `exports.SimHID = class {
+    setScreen() {}
+    touch(phase) { this.phase = phase; }
+  };`);
+  const sims = new DeviceSimulators(ws, { platform: "darwin", bundledTouch });
+  assert.equal(sims.toolchainInfo().installed, false);
+  assert.equal(sims.iosControls().inputMode, "touch");
+  const deviceId = "28A56F1A-53DB-4918-958C-4F9D9D9E29A7";
+  await sims.input({ hostId: "local", deviceId, platform: "ios", action: { kind: "touch", phase: "begin", gestureId: "a", x: 0.5, y: 0.5 } });
+  const { hid } = sims.simHids.get(deviceId);
+  assert.equal(hid.phase, "begin");
+  ws.state.settings.deviceSimulators = false;
+  await sims.close();
+  assert.equal(hid.phase, "end");
+});
+
 test("bot simulator tools are offered only in attended owner chats when both toggles are enabled", () => {
   const ws = makeWorkspace({ settings: { deviceSimulators: true, deviceSimulatorAgentControl: true } });
   try {
@@ -282,6 +302,8 @@ test("Bug 1 regression: iOS frame() writes to a temp file (never '-'), cleans up
     assert.equal(frame.bytes, sampleJpeg.length);
     assert.equal(frame.data, sampleJpeg.toString("base64"));
     assert.equal(frame.dataBase64, undefined);
+    assert.equal(frame.inputMode, "unavailable");
+    assert.match(frame.inputError, /Mac/);
 
     // Temp dir must also be cleaned up when simctl fails.
     failNext = true;
@@ -377,8 +399,10 @@ test("Bug 2 regression: remote input() and forwardToNode() never overwrite RPC a
     assert.equal(sentPayloads[sentPayloads.length - 1].payload.action, "frame");
     assert.equal(frame.data, sampleJpeg.toString("base64"));
 
-    // Verify all four input kinds forward under `input` with `action: "input"` and succeed on remote node.
+    assert.equal(frame.inputMode, "touch");
+    // Preserve the RPC action while forwarding the contact through the paired computer.
     const actions = [
+      ...["begin", "move", "end"].map(phase => ({ kind: "touch", gestureId: "drag", phase, x: 0.2, y: 0.3 })),
       { kind: "tap", x: 0.5, y: 0.5 },
       { kind: "swipe", x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2, durationMs: 80 },
       { kind: "text", text: "Hi!" },
@@ -519,4 +543,3 @@ test("multi-hop auto-resolution: Linux host routes omitted, friendly, or stale l
     ws.cleanup();
   }
 });
-

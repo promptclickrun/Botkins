@@ -1,6 +1,6 @@
 // Full-bleed Option A (Compact Studio) live iOS Simulator & Android Emulator panel.
 // Fills 100% of the Side Pane or full-screen dialog with zero extra outer chrome.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
   ArrowLeft,
   Camera,
@@ -18,47 +18,13 @@ import {
   Square,
   X,
 } from "lucide-react";
-import type { PanePanel, SimulatorDevice, SimulatorFrame, SimulatorHost, SimulatorInputAction, State } from "./types";
+import type { PanePanel, SimulatorDevice, SimulatorFrame, SimulatorHost, State } from "./types";
+import { createSimulatorInput, normalizedImagePoint, simulatorReadiness } from "./shared/simulatorInput";
 import "./DeviceSimulatorPanel.css";
 
-type RenderedRect = { left: number; top: number; width: number; height: number };
+export { normalizedImagePoint };
 
-/** Maps pointer coordinates inside an object-fit:contain image element to normalized 0..1 device coords. */
-export function normalizedImagePoint(
-  clientX: number,
-  clientY: number,
-  box: DOMRect,
-  naturalWidth: number,
-  naturalHeight: number,
-): { x: number; y: number } | null {
-  if (!box.width || !box.height) return null;
-  let rect: RenderedRect = { left: box.left, top: box.top, width: box.width, height: box.height };
-  if (naturalWidth > 0 && naturalHeight > 0) {
-    const imgRatio = naturalWidth / naturalHeight;
-    const boxRatio = box.width / box.height;
-    if (imgRatio > boxRatio) {
-      const h = box.width / imgRatio;
-      rect = { left: box.left, top: box.top + (box.height - h) / 2, width: box.width, height: h };
-    } else {
-      const w = box.height * imgRatio;
-      rect = { left: box.left + (box.width - w) / 2, top: box.top, width: w, height: box.height };
-    }
-  }
-  const x = (clientX - rect.left) / rect.width;
-  const y = (clientY - rect.top) / rect.height;
-  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
-  return { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)) };
-}
-
-export default function DeviceSimulatorPanel({
-  state,
-  chatId,
-  panel,
-  fullscreen = false,
-  onPin,
-  onFullscreen,
-  onClose,
-}: {
+type Props = {
   state: State;
   chatId: string;
   panel: PanePanel;
@@ -66,30 +32,48 @@ export default function DeviceSimulatorPanel({
   onPin?: () => void;
   onFullscreen?: () => void;
   onClose?: () => void;
-}) {
+};
+
+export default function DeviceSimulatorPanel(props: Props) {
+  const { state: { remote }, chatId, panel } = props;
+  const key = JSON.stringify([remote?.selection, remote?.using?.id, chatId, panel.id, panel.hostId, panel.deviceId, panel.platform]);
+  return <DeviceViewer key={key} {...props} />;
+}
+
+function DeviceViewer({ state, chatId, panel, fullscreen = false, onPin, onFullscreen, onClose }: Props) {
   const isUnifiedRemoteChat = Boolean(state.remote?.unified && chatId.startsWith("rh~"));
+  const computer = isUnifiedRemoteChat
+    ? state.remote?.unifiedHosts?.find((h) => chatId.startsWith(`rh~${encodeURIComponent(h.id).replace(/~/g, "%7E")}~`))
+    : state.remote?.using;
+  const local = !computer && !isUnifiedRemoteChat;
+  const online = local || computer?.state === "online";
+  const supportsTouch = local || !!computer?.capabilities?.includes("simulator-touch-v1");
   const [remoteEnabled, setRemoteEnabled] = useState<boolean | null>(null);
   const enabled = isUnifiedRemoteChat ? remoteEnabled !== false : state.settings.deviceSimulators === true;
-  const isMember = Boolean(state.remote?.using?.member);
+  const isMember = Boolean(computer?.member);
 
   const [hosts, setHosts] = useState<SimulatorHost[]>([]);
   const [devices, setDevices] = useState<SimulatorDevice[]>([]);
   const [selectedHost, setSelectedHost] = useState<string>(panel.deviceId && panel.hostId ? panel.hostId : "all");
+  const [showAllHosts, setShowAllHosts] = useState(false);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>(panel.deviceId || "");
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [frame, setFrame] = useState<SimulatorFrame | null>(null);
   const [error, setError] = useState<string>("");
+  const [frameError, setFrameError] = useState("");
+  const [inputError, setInputError] = useState("");
   const [textInput, setTextInput] = useState("");
   const [ripple, setRipple] = useState<{ x: number; y: number; id: number } | null>(null);
 
-  const imgRef = useRef<HTMLImageElement>(null);
-  const dragStart = useRef<{ x: number; y: number; at: number } | null>(null);
-  const frameInFlight = useRef(false);
+  const input = useRef<ReturnType<typeof createSimulatorInput> | null>(null);
+  const capture = useRef<{ element: HTMLDivElement; id: number } | null>(null);
+  const requestFrame = useRef<(() => void) | null>(null);
+  const scan = useRef(0);
 
   useEffect(() => {
-    if (!isUnifiedRemoteChat || !window.botkins?.["simulators.status"]) {
+    if (!isUnifiedRemoteChat || !online || isMember || !window.botkins?.["simulators.status"]) {
       setRemoteEnabled(null);
       return;
     }
@@ -104,20 +88,11 @@ export default function DeviceSimulatorPanel({
     return () => {
       alive = false;
     };
-  }, [isUnifiedRemoteChat, chatId]);
-
-  // Sync panel props when a bot or another client switches the active device.
-  useEffect(() => {
-    if (panel.deviceId && panel.deviceId !== selectedDeviceId) {
-      setSelectedDeviceId(panel.deviceId);
-    }
-    if (panel.deviceId && panel.hostId && panel.hostId !== selectedHost && selectedHost !== "all") {
-      setSelectedHost(panel.hostId);
-    }
-  }, [panel.hostId, panel.deviceId]);
+  }, [isUnifiedRemoteChat, online, isMember, chatId]);
 
   const refreshDevices = useCallback(async () => {
-    if (!enabled || isMember || !window.botkins?.["simulators.list"]) return;
+    if (!enabled || !online || isMember || !window.botkins?.["simulators.list"]) return;
+    const request = ++scan.current;
     setLoadingDevices(true);
     setError("");
     try {
@@ -125,6 +100,7 @@ export default function DeviceSimulatorPanel({
         window.botkins["simulators.hosts"]({ chatId }),
         window.botkins["simulators.list"]({ chatId, hostId: "all" }),
       ]);
+      if (request !== scan.current) return;
       setHosts(hostList);
       setDevices(listRes.devices);
       if (listRes.errors?.length && listRes.devices.length === 0) {
@@ -136,30 +112,26 @@ export default function DeviceSimulatorPanel({
         setSelectedHost(booted.hostId);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (request === scan.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoadingDevices(false);
+      if (request === scan.current) setLoadingDevices(false);
     }
-  }, [enabled, isMember, chatId, selectedDeviceId]);
+  }, [enabled, online, isMember, chatId, selectedDeviceId]);
 
   useEffect(() => {
     void refreshDevices();
-  }, [enabled, chatId]);
+    return () => { scan.current++; };
+  }, [enabled, online, isMember, chatId]);
 
   const visibleDevices = useMemo(
-    () => (selectedHost === "all" ? devices : devices.filter((d) => d.hostId === selectedHost)),
-    [devices, selectedHost],
+    () => (showAllHosts || selectedHost === "all" ? devices : devices.filter((d) => d.hostId === selectedHost)),
+    [devices, selectedHost, showAllHosts],
   );
 
   const activeDevice = useMemo(() => {
-    const exact =
-      selectedHost !== "all"
-        ? devices.find((d) => d.id === selectedDeviceId && d.hostId === selectedHost)
-        : undefined;
+    const exact = devices.find((d) => d.id === selectedDeviceId && (selectedHost === "all" || d.hostId === selectedHost));
     if (exact) return exact;
-    const byId = devices.find((d) => d.id === selectedDeviceId);
-    if (byId) return byId;
-    if (panel.deviceId && panel.deviceId === selectedDeviceId) {
+    if (panel.deviceId && panel.deviceId === selectedDeviceId && (selectedHost === "all" || selectedHost === panel.hostId)) {
       return {
         id: panel.deviceId,
         name: panel.deviceName || panel.title || panel.deviceId,
@@ -174,97 +146,113 @@ export default function DeviceSimulatorPanel({
   }, [devices, selectedDeviceId, selectedHost, panel]);
 
   const isBooted = activeDevice?.state?.toLowerCase() === "booted";
+  const deviceId = activeDevice?.id;
+  const hostId = activeDevice?.hostId;
+  const platform = activeDevice?.platform;
+  const isRemote = !activeDevice?.local || !!computer;
+  const connected = enabled && online && !isMember && isBooted && !actionBusy;
 
-  // Adaptive frame polling — single in-flight, paused when hidden or user pauses. Zero cost when idle.
-  useEffect(() => {
-    if (!enabled || isMember || paused || !activeDevice || !isBooted) return;
+  useLayoutEffect(() => {
+    setFrame(null);
+    setFrameError("");
+    setInputError("");
+    setTextInput("");
+    setRipple(null);
+  }, [deviceId, hostId, platform, isBooted]);
+
+  // Input feedback uses the same poller so late frames can't overwrite another device.
+  useLayoutEffect(() => {
+    if (!connected) setFrame(null);
+    if (!connected || paused || !deviceId || !hostId) return;
     let alive = true;
+    let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const isRemote = !activeDevice.local || Boolean(state.remote?.using) || isUnifiedRemoteChat;
     const intervalMs = isRemote ? 800 : 380;
     const maxWidth = isRemote ? 540 : 720;
     const quality = isRemote ? 68 : 78;
 
     const tick = async () => {
-      if (!alive) return;
-      if (document.hidden || frameInFlight.current) {
+      if (!alive || inFlight) return;
+      if (timer) clearTimeout(timer);
+      if (document.hidden) {
         timer = setTimeout(tick, intervalMs);
         return;
       }
-      frameInFlight.current = true;
+      inFlight = true;
       try {
         const next = await window.botkins["simulators.frame"]({
-          chatId,
-          hostId: activeDevice.hostId,
-          deviceId: activeDevice.id,
-          platform: activeDevice.platform,
+          chatId, hostId, deviceId, platform,
           maxWidth,
           quality,
         });
         if (alive) {
+          if (next.deviceId !== deviceId || next.platform !== platform) throw new Error("Simulator changed. Refresh the device list.");
           setFrame(next);
-          setError("");
+          setFrameError("");
         }
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
+        if (alive) setFrameError(e instanceof Error ? e.message : String(e));
       } finally {
-        frameInFlight.current = false;
+        inFlight = false;
         if (alive) timer = setTimeout(tick, intervalMs);
       }
     };
 
+    requestFrame.current = tick;
     void tick();
     return () => {
       alive = false;
+      requestFrame.current = null;
       if (timer) clearTimeout(timer);
     };
-  }, [enabled, isMember, paused, chatId, activeDevice?.id, activeDevice?.hostId, activeDevice?.platform, activeDevice?.local, isBooted, state.remote?.using, isUnifiedRemoteChat]);
+  }, [connected, paused, chatId, deviceId, hostId, platform, isRemote]);
 
-  const sendInput = useCallback(
-    async (action: SimulatorInputAction) => {
-      if (!activeDevice || !isBooted) return;
-      try {
-        await window.botkins["simulators.input"]({
-          chatId,
-          hostId: activeDevice.hostId,
-          deviceId: activeDevice.id,
-          platform: activeDevice.platform,
-          action,
-        });
-        // Trigger a prompt follow-up frame for snappy feedback.
-        if (!frameInFlight.current && !paused) {
-          frameInFlight.current = true;
-          const isRemote = !activeDevice.local || Boolean(state.remote?.using) || isUnifiedRemoteChat;
-          window.botkins["simulators.frame"]({
-            chatId,
-            hostId: activeDevice.hostId,
-            deviceId: activeDevice.id,
-            platform: activeDevice.platform,
-            maxWidth: isRemote ? 540 : 720,
-            quality: isRemote ? 68 : 78,
-          })
-            .then((next) => setFrame(next))
-            .catch(() => {})
-            .finally(() => {
-              frameInFlight.current = false;
-            });
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    },
-    [chatId, activeDevice, isBooted, paused, state.remote?.using, isUnifiedRemoteChat],
-  );
+  const { mode, notice } = simulatorReadiness(frame, supportsTouch);
+  const inputHost = frame?.hostId;
+  const ready = !!(connected && !paused && mode && !frameError && inputHost);
+  const status = [inputError, notice, frameError || error].filter(Boolean).join(" ");
+  const releaseCapture = useCallback(() => {
+    const held = capture.current;
+    capture.current = null;
+    if (held?.element.hasPointerCapture(held.id)) held.element.releasePointerCapture(held.id);
+  }, []);
 
-  const handleSelectDevice = async (compositeValue: string) => {
-    const sep = compositeValue.indexOf("::");
-    const hostId = sep >= 0 ? compositeValue.slice(0, sep) : "";
-    const deviceId = sep >= 0 ? compositeValue.slice(sep + 2) : compositeValue;
-    const chosen = devices.find((d) => d.id === deviceId && (!hostId || d.hostId === hostId));
-    setSelectedDeviceId(deviceId);
-    if (chosen) setSelectedHost(chosen.hostId);
-    setFrame(null);
-    if (chosen && chatId) {
+  useLayoutEffect(() => {
+    if (!ready || !mode || !deviceId || !inputHost) return;
+    const queue = createSimulatorInput({
+      mode,
+      send: (action) => window.botkins["simulators.input"]({ chatId, hostId: inputHost, deviceId, platform, action }),
+      onError: setInputError,
+      onDelivered(action) {
+        setInputError("");
+        if (action.kind === "text") setTextInput((draft) => draft === action.text ? "" : draft);
+        requestFrame.current?.();
+      },
+    });
+    input.current = queue;
+    const cancel = () => {
+      queue.cancel();
+      releaseCapture();
+    };
+    const visibility = () => { if (document.hidden) cancel(); };
+    window.addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      document.removeEventListener("visibilitychange", visibility);
+      input.current = null;
+      queue.dispose();
+      releaseCapture();
+    };
+  }, [ready, mode, chatId, deviceId, inputHost, platform, releaseCapture]);
+
+  const handleSelectDevice = (chosen: SimulatorDevice | undefined) => {
+    if (!chosen || actionBusy || !online) return;
+    setPaused(false);
+    setShowAllHosts(false);
+    setSelectedDeviceId(chosen.id);
+    setSelectedHost(chosen.hostId);
+    if (chatId) {
       void window.botkins["simulators.open"]({
         chatId,
         hostId: chosen.hostId,
@@ -277,7 +265,8 @@ export default function DeviceSimulatorPanel({
   };
 
   const handleBootToggle = async () => {
-    if (!activeDevice) return;
+    if (!activeDevice || !online || actionBusy) return;
+    input.current?.cancel();
     setActionBusy(isBooted ? "shutdown" : "boot");
     setError("");
     try {
@@ -305,57 +294,49 @@ export default function DeviceSimulatorPanel({
     }
   };
 
-  const onPointerDown = (e: PointerEvent<HTMLImageElement>) => {
-    if (!imgRef.current || !isBooted || e.button !== 0) return;
-    const pt = normalizedImagePoint(
-      e.clientX,
-      e.clientY,
-      imgRef.current.getBoundingClientRect(),
-      imgRef.current.naturalWidth,
-      imgRef.current.naturalHeight,
-    );
-    if (!pt) return;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    dragStart.current = { ...pt, at: Date.now() };
+  const point = (e: PointerEvent<HTMLDivElement>, captured = false) => frame &&
+    normalizedImagePoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), frame.width, frame.height, captured);
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!ready || capture.current || e.button !== 0 || !e.isPrimary) return;
+    const start = point(e);
+    if (!start) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    capture.current = { element: e.currentTarget, id: e.pointerId };
+    if (!input.current?.begin(e.pointerId, start)) releaseCapture();
   };
 
-  const onPointerUp = (e: PointerEvent<HTMLImageElement>) => {
-    const start = dragStart.current;
-    dragStart.current = null;
-    if (!start || !imgRef.current || !isBooted) return;
-    const end = normalizedImagePoint(
-      e.clientX,
-      e.clientY,
-      imgRef.current.getBoundingClientRect(),
-      imgRef.current.naturalWidth,
-      imgRef.current.naturalHeight,
-    );
-    if (!end) return;
-    const box = imgRef.current.getBoundingClientRect();
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (capture.current?.id !== e.pointerId) return;
+    const next = point(e, true);
+    if (next) input.current?.move(e.pointerId, next);
+  };
+
+  const cancelPointer = (e: PointerEvent<HTMLDivElement>) => {
+    if (capture.current?.id !== e.pointerId) return;
+    input.current?.cancel(e.pointerId);
+    releaseCapture();
+  };
+
+  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (capture.current?.id !== e.pointerId) return;
+    const end = point(e, true);
+    if (!end) return cancelPointer(e);
+    releaseCapture();
+    if (!input.current?.end(e.pointerId, end)) return;
+    const box = e.currentTarget.getBoundingClientRect();
     setRipple({ x: e.clientX - box.left, y: e.clientY - box.top, id: Date.now() });
-    const dist = Math.hypot(end.x - start.x, end.y - start.y);
-    if (dist > 0.03) {
-      const durationMs = Math.min(1400, Math.max(120, Date.now() - start.at));
-      void sendInput({ kind: "swipe", x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationMs });
-    } else {
-      void sendInput({ kind: "tap", x: end.x, y: end.y });
-    }
   };
 
-  const sendTypedText = () => {
-    const value = textInput;
-    if (!value) return;
-    setTextInput("");
-    void sendInput({ kind: "text", text: value });
-  };
-
+  const submit = () => input.current?.action(textInput ? { kind: "text", text: textInput } : { kind: "key", key: "enter" });
   const onTextKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter") {
       e.preventDefault();
-      if (textInput) sendTypedText();
-      else void sendInput({ kind: "key", key: "enter" });
+      submit();
     } else if (e.key === "Backspace" && !textInput) {
-      void sendInput({ kind: "key", key: "backspace" });
+      input.current?.action({ kind: "key", key: "backspace" });
     }
   };
 
@@ -406,8 +387,17 @@ export default function DeviceSimulatorPanel({
             <select
               className="sim-select sim-host-select"
               aria-label="Simulator host"
-              value={selectedHost}
-              onChange={(e) => setSelectedHost(e.target.value)}
+              disabled={!online || !!actionBusy}
+              value={showAllHosts ? "all" : selectedHost}
+              onChange={(e) => {
+                const id = e.target.value;
+                setShowAllHosts(id === "all");
+                if (id === "all" || id === selectedHost) return;
+                setPaused(false);
+                setSelectedHost(id);
+                const choices = devices.filter((d) => d.hostId === id);
+                setSelectedDeviceId((choices.find((d) => d.state.toLowerCase() === "booted") ?? choices[0])?.id ?? "");
+              }}
             >
               <option value="all">All hosts</option>
               {hosts.map((h) => (
@@ -420,8 +410,9 @@ export default function DeviceSimulatorPanel({
           <select
             className="sim-select sim-device-select"
             aria-label="Simulator device"
+            disabled={!online || !!actionBusy}
             value={activeDevice ? `${activeDevice.hostId}::${activeDevice.id}` : ""}
-            onChange={(e) => void handleSelectDevice(e.target.value)}
+            onChange={(e) => handleSelectDevice(devices.find((d) => `${d.hostId}::${d.id}` === e.target.value))}
           >
             {visibleDevices.length === 0 && <option value="">{loadingDevices ? "Scanning…" : "No simulators found"}</option>}
             {visibleDevices.map((d) => (
@@ -439,7 +430,7 @@ export default function DeviceSimulatorPanel({
             <button
               type="button"
               className={"sim-btn" + (isBooted ? " danger" : " accent")}
-              disabled={actionBusy !== null}
+              disabled={!online || actionBusy !== null}
               title={isBooted ? "Shut down simulator" : "Boot simulator"}
               onClick={() => void handleBootToggle()}
             >
@@ -490,15 +481,21 @@ export default function DeviceSimulatorPanel({
 
       <div className="sim-stage">
         {frame && isBooted ? (
-          <div className="sim-canvas-wrap">
+          <div
+            className="sim-canvas-wrap"
+            style={{ touchAction: "none", cursor: ready ? "pointer" : "default" }}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={cancelPointer}
+            onLostPointerCapture={cancelPointer}
+          >
             <img
-              ref={imgRef}
               className="sim-frame"
+              style={{ pointerEvents: "none" }}
               src={`data:${frame.mime};base64,${frame.data}`}
               alt={activeDevice ? `${activeDevice.name} simulator screen` : "Device simulator screen"}
               draggable={false}
-              onPointerDown={onPointerDown}
-              onPointerUp={onPointerUp}
             />
             {ripple && (
               <span
@@ -516,7 +513,7 @@ export default function DeviceSimulatorPanel({
             <p>
               {activeDevice.platform === "ios" ? "iOS Simulator" : "Android Emulator"} on {activeDevice.hostName} is shut down.
             </p>
-            <button type="button" className="btn primary" disabled={actionBusy !== null} onClick={() => void handleBootToggle()}>
+            <button type="button" className="btn primary" disabled={!online || actionBusy !== null} onClick={() => void handleBootToggle()}>
               {actionBusy === "boot" ? "Booting…" : "Boot simulator"}
             </button>
           </div>
@@ -524,7 +521,7 @@ export default function DeviceSimulatorPanel({
           <div className="sim-empty">
             <RefreshCw size={22} className="spin" aria-hidden="true" />
             <strong>Connecting to {activeDevice.name}…</strong>
-            {error && <p className="sim-error-text">{error}</p>}
+            {status && <p className="sim-error-text">{status}</p>}
           </div>
         ) : (
           <div className="sim-empty">
@@ -536,9 +533,9 @@ export default function DeviceSimulatorPanel({
             {error && <p className="sim-error-text">{error}</p>}
           </div>
         )}
-        {error && frame && isBooted && (
-          <div className="sim-toast" role="status">
-            {error}
+        {status && frame && isBooted && (
+          <div className="sim-toast" role="status" style={{ pointerEvents: "none" }}>
+            {status}
           </div>
         )}
       </div>
@@ -548,30 +545,30 @@ export default function DeviceSimulatorPanel({
           <button
             type="button"
             className="sim-icon-btn"
-            disabled={!isBooted}
+            disabled={!ready}
             aria-label="Home"
             title="Home"
-            onClick={() => void sendInput({ kind: "key", key: "home" })}
+            onClick={() => input.current?.action({ kind: "key", key: "home" })}
           >
             <Home size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
             className="sim-icon-btn"
-            disabled={!isBooted}
+            disabled={!ready}
             aria-label="Back"
             title="Back"
-            onClick={() => void sendInput({ kind: "key", key: "back" })}
+            onClick={() => input.current?.action({ kind: "key", key: "back" })}
           >
             <ArrowLeft size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
             className="sim-icon-btn"
-            disabled={!isBooted}
+            disabled={!ready}
             aria-label="Lock"
             title="Lock / Power"
-            onClick={() => void sendInput({ kind: "key", key: "lock" })}
+            onClick={() => input.current?.action({ kind: "key", key: "lock" })}
           >
             <Lock size={14} aria-hidden="true" />
           </button>
@@ -602,7 +599,7 @@ export default function DeviceSimulatorPanel({
             type="text"
             className="sim-text-input"
             placeholder={isBooted ? "Type to simulator…" : "Boot to interact"}
-            disabled={!isBooted}
+            disabled={!ready}
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
             onKeyDown={onTextKeyDown}
@@ -610,10 +607,10 @@ export default function DeviceSimulatorPanel({
           <button
             type="button"
             className="sim-icon-btn"
-            disabled={!isBooted}
+            disabled={!ready}
             aria-label={textInput ? "Send text" : "Send Return key"}
             title={textInput ? "Send text" : "Return"}
-            onClick={() => (textInput ? sendTypedText() : void sendInput({ kind: "key", key: "enter" }))}
+            onClick={submit}
           >
             {textInput ? <Send size={13} aria-hidden="true" /> : <CornerDownLeft size={13} aria-hidden="true" />}
           </button>

@@ -1687,6 +1687,7 @@ export class Workspace {
   }
   setPreferences(patch) {
     this.state.settings = changeSettings(this.state.settings, patch);
+    if (patch?.deviceSimulators === false) void this.simulators?.close();
     if (patch && patch.harness === "omp") {
       const needsNext = this.state.settings.harnessEnginePicked !== true && this.state.settings.harnessEngine !== DEFAULT_HARNESS_ENGINE;
       if (needsNext) {

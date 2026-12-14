@@ -197,10 +197,10 @@ function SectionBody({ section }: { section: SectionKey }) {
                   }
                 />
               )}
-              {simEnabled && simStatus && !simStatus.toolchain.installed && (
+              {simEnabled && simStatus && !simStatus.toolchain.installed && !simStatus.toolchain.nativeTouch && (simStatus.capabilities.ios || simStatus.capabilities.android) && (
                 <Row
                   title={installingSim ? "Installing simulator toolchain…" : "Install simulator toolchain (MIT)"}
-                  subtitle="Faster streaming and iOS touch input"
+                  subtitle={simStatus.capabilities.ios ? "Adds touch input on this Mac" : "Optional streaming tools for this computer"}
                   onPress={installingSim ? undefined : () => void installSimToolchain()}
                   chevron={!installingSim}
                 />

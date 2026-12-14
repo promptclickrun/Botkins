@@ -2139,7 +2139,12 @@ function simulatorArgs(method, args) {
       if (!a || typeof a !== "object" || Array.isArray(a)) refuse("Input action is required.");
       const kind = String(a.kind ?? a.type ?? "");
       let action;
-      if (kind === "tap") {
+      if (kind === "touch") {
+        const { phase, gestureId, x, y } = a;
+        if (!["begin", "move", "end", "cancel"].includes(phase) || typeof gestureId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(gestureId)) refuse("Invalid simulator touch.");
+        if (![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) refuse("Touch coordinates must be between 0 and 1.");
+        action = { kind, phase, gestureId, x, y };
+      } else if (kind === "tap") {
         const x = Number(a.x);
         const y = Number(a.y);
         if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) refuse("Tap coordinates must be between 0 and 1.");
