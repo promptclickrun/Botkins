@@ -88,6 +88,7 @@ test("split host keeps private browser control on the original target and blocks
   await refresh();
   const viewer = {deviceId:"paired-phone"};
   const source = backend.workingTab;
+  await assert.rejects(source.request("show", "old-workspace", {recovery:true}), /Update the workspace/);
   const screen = new Screen({ workingTab: source, mode:()=>"control", paired:()=>true, dirs:[] });
   t.after(() => screen.dispose());
   const tab = screen.tab;
@@ -542,7 +543,7 @@ test("the link tells the workspace's own list of capabilities; a promise about t
   await refresh();
   assert.deepEqual(backend.capabilities, ["models-v2", "plugins-v1"]);
   // The list of promises is the name that the app gives the promise.
-  assert.deepEqual(PROMISES, [PLUGIN_STARTS, "screen-tab-v1"]);
+  assert.deepEqual(PROMISES, [PLUGIN_STARTS, "screen-tab-v1", "screen-tab-recovery-v1"]);
   // Another start that answers with no list at all (it should not): the old list is not kept.
   answering = { dispatch: async (method, args) => (method === "state" ? { version: "third/1", display: true, team: null } : null) };
   await refresh();

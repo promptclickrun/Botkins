@@ -7,6 +7,7 @@ import { defineTool } from "./providers/index.mjs";
 import { turnAccess } from "./team-turn.mjs";
 import { turnLive } from "./child-work.mjs";
 import { withWorkingTab } from "./browser/working-tab.mjs";
+import { pageReadiness } from "./browser/page-readiness.mjs";
 
 const NAME = /^browser_[a-z_]{1,42}$/;
 const WATCH_MS = 500;
@@ -85,9 +86,17 @@ export class BrowserExtensionTools {
               member: false,
             };
             const input = args && typeof args === "object" ? args : {};
-            const result = await withWorkingTab(this.ws, tool.name, async () => {
+            const result = await withWorkingTab(this.ws, tool.name, async check => {
               if (!active()) throw new Error("This turn is no longer active");
-              const call = () => link.call(tool.name, input, context);
+              const call = async () => {
+                const opened = await link.call(tool.name, input, context);
+                const canRead = () => ["always", "deferred"].includes(this.ws.policyFor?.(bot, chat, run, task, "browser_snapshot", { family:"browser" }));
+                return pageReadiness(tool.name, opened, !unattended && opened?.snapshot && canRead() ? () => {
+                  check?.();
+                  if (!active() || !canRead()) throw new Error("This page can no longer be read.");
+                  return link.call("browser_snapshot", { browser:opened.browser, tabId:opened.tabId, maxChars:input.maxChars }, context);
+                } : null, context.signal);
+              };
               const metrics = this.ws.automationMetrics;
               const answer = metrics ? await metrics.wrap("browser", tool.name, input, call, context) : await call();
               if (!unattended && answer?.browser && Number.isSafeInteger(answer.tabId) && tool.name !== "browser_close_tab") {
@@ -96,6 +105,15 @@ export class BrowserExtensionTools {
               }
               return answer;
             });
+            if (result?.access === "verification" && active() && !unattended && this.ws.canControlBrowser?.() &&
+                ["always", "deferred"].includes(this.ws.policyFor?.(bot, chat, run, task, "side_pane_show", {family:"sidepane"})) &&
+                this.ws.workingTab?.source?.browser === result.browser && this.ws.workingTab.source.tabId === result.tabId &&
+                this.ws.chatPeople?.(chat.id)?.invited?.length === 0) {
+              const pane = this.ws.sidepane;
+              const panel = pane.pane(chat).panels.find(p => p.kind === "screen") ?? pane.add(chat, bot, run, {kind:"screen",title:"Screen"});
+              pane.front(chat, bot, run, panel);
+              this.ws.save();
+            }
             const raw = typeof result === "string" ? result : JSON.stringify(result ?? null);
             return this.ws.secureInputs?.scrubRecent ? this.ws.secureInputs.scrubRecent(raw) : raw;
           } catch (err) {

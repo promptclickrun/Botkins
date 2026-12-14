@@ -576,7 +576,9 @@ export class NativePayments {
       checkout = new Checkout(engine, tab, args, card, options.signal);
       if (receipt) {
         checkout.proof.expectedOrder = lock.order;
-        const result = await checkout.readProof("receipt");
+        // A new document may be replacing the submit page. A missing execution
+        // context is not a refusal or a receipt. Leave the original lock intact.
+        const result = await checkout.readProof("receipt").catch(() => null);
         return result?.receipt ? result : { supported: false };
       }
       const supported = await checkout.open();

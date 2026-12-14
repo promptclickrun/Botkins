@@ -559,7 +559,7 @@ export class AgentPayments {
       }
       if (err?.secureCode) safe.secureCode = err.secureCode;
       this.#stop(state, "invalid");
-      if (state.dispatched && submit && !state.manual) return this.#reconcile(state);
+      if (state.dispatched && submit && !state.manual && ownerTurn(this.ws, state.chat, state.run, state.task) && !state.task?.stopped) return this.#reconcile(state);
       throw safe;
     } finally {
       state.filling = false;

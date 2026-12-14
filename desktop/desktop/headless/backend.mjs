@@ -16,7 +16,7 @@ import { handSpaceEvents } from "./space-events.mjs";
  * which is never saved and which an older workspace cannot make. The name stays for the sentence
  * "update the app on your computer", which has no description to carry a mark.
  */
-export const PROMISES = ["plugin-starts-v1", "screen-tab-v1"];
+export const PROMISES = ["plugin-starts-v1", "screen-tab-v1", "screen-tab-recovery-v1"];
 
 // What the socket client (desktop/headless/transport.mjs) raises when its own timer runs out. It has no code.
 const TRANSPORT_TIMEOUT = "The workspace did not answer.";
@@ -210,6 +210,9 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
   const workingTab = {
     paused: false,
     async request(action, token, options = {}) {
+      if (action !== "stop" && options.recovery === true && !backend.capabilities.includes("screen-tab-recovery-v1")) {
+        throw new Error("Update the workspace before recovering browser control.");
+      }
       if (action === "show" && backend.capabilities.includes("screen-tab-v1") && !tabIds.has(token)) tabIds.set(token, randomUUID());
       const id = tabIds.get(token);
       if (!id || (action !== "stop" && !backend.capabilities.includes("screen-tab-v1"))) {
