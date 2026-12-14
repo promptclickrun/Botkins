@@ -60,6 +60,7 @@ function stream(api, response, botId, { threadId, cursor }, streams) {
 
 export function registerNotifications(register, host, signal) {
   const streams = new Map();
+  const seen = new Set();
   const hooks = webhookDelivery(host);
   const modes = hooks.targets.size ? ["stream", "webhook", "poll"] : ["stream", "poll"];
   register("POST", subscribe, ({ api, body, response }) => {
@@ -68,7 +69,8 @@ export function registerNotifications(register, host, signal) {
     if (!mode) throw new InboxError("INVALID_INPUT", "No supported notification mode.");
     if (mode === "poll") return { mode, ...readPage(api, botId, options) };
     if (mode === "webhook") return { mode, subscriptionId: hooks.subscribe(api, botId, options) };
-    return stream(api, response, botId, options, streams);
+    stream(api, response, botId, options, streams);
+    seen.add(api.principalId);
   });
   if (hooks.targets.size) register("POST", unsubscribe, ({ api, body }) => {
     const { subscriptionId } = parse(z.strictObject({ subscriptionId: id }), body);
@@ -77,6 +79,11 @@ export function registerNotifications(register, host, signal) {
   });
   return {
     discovery: { modes, subscribe, poll, ...(hooks.targets.size && { unsubscribe }) },
+    streamStatus(principalId) {
+      let count = 0;
+      for (const entry of streams.values()) if (entry.principalId === principalId) count++;
+      return { streams: count, observed: count ? "live" : seen.has(principalId) ? "disconnected" : "unverified" };
+    },
     start() {
       hooks.start(signal);
       const off = host.onAccessChange(() => {

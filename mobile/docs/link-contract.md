@@ -828,3 +828,27 @@ The host adds explicit `chats`, `routines`, `workflows`, `projects`, `tasks` and
 Role fields `pages` and `workflows` take `"all"` or an array of exact paths or IDs. An empty array shares nothing. A legacy role without a field keeps the prior all-eligible behavior. Omitting a field in an edit preserves its stored selection. Both the action and the object must be allowed. Clients should discard cached wiki results when the role changes. A projected project task marks whether the member may decide the review with `sharedReview`. Named task assignments retain their own rules.
 
 An `isolated` role has a reduced set of actions and single-bot text chat. The host enforces the runtime, persists it with the chat and stops incompatible work when access changes. Only the owner's team part includes `audit`, a newest-first rolling list of up to 500 events. Members receive their own role's effective selections. Update the link and workspace together on split deployments.
+
+## External agents (`external-agents-v1`)
+
+Owner-device-only management for external principals (`workspace.inbox.principals`, Settings › Team › External agents). Members, gadgets and browser extensions are refused every call. Invitation codes (`bkinv1_…`) and credential tokens (`bkx1.…`) are returned once from creation, issuance or rotation inside the sealed session and are never returned in overview, detail or audit responses.
+
+| Call | Answer |
+| --- | --- |
+| `externalAgentsOverview()` | `{ listener, roles, principals, invitations, resources }` |
+| `externalAgentDetail(principalId)` | `{ principal, credentials, audit, webhooks }` |
+| `externalAgentCreateInvitation({ roleId?, overrides?, note?, ttlMs?, setup? })` | `{ invitation, code, setup }` (`code` returned once) |
+| `externalAgentRevokeInvitation(invitationId)` | Updated `ExternalAgentsOverview` |
+| `externalAgentSetRole(principalId, roleId)` | Updated `ExternalAgentDetail` |
+| `externalAgentSetOverrides(principalId, overrides)` | Updated `ExternalAgentDetail` |
+| `externalAgentSetSetup(principalId, setup)` | Updated `ExternalAgentDetail` |
+| `externalAgentRevoke(principalId)` | Updated `ExternalAgentsOverview` (confirm before calling) |
+| `externalAgentSaveRole({ id?, name, policy })` | `{ role, roles }` |
+| `externalAgentDeleteRole(roleId)` | `{ roles }` (confirm before calling) |
+| `externalAgentIssueCredential(principalId)` | `{ principalId, credentialId, token }` (`token` returned once) |
+| `externalAgentRotateCredential(credentialId)` | `{ principalId, credentialId, token }` (`token` returned once) |
+| `externalAgentRevokeCredential(credentialId)` | Updated `ExternalAgentDetail` (confirm before calling) |
+| `externalAgentAudit({ principalId?, before?, limit? }?)` | `ExternalAuditEvent[]` |
+
+- `setup` holds client guide preferences only. CLI and SDK support manual or externally scheduled checks (`intervalMinutes` is an integer from 5 through 60). MCP and A2A are on demand. Offer `json` live pickup only when `listener.stream` is true. `delivery.observed` is `offline`, `unverified`, `live` or `disconnected`. Only a positive `delivery.streams` count confirms a live Inbox subscription. A registered webhook, a preference or a legacy response without a stream count cannot confirm delivery.
+- On a computer without `external-agents-v1`, clients show an update notice (`Update <host> to manage external agents from here.`) instead of calling these methods.

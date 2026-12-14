@@ -43,6 +43,7 @@ function messageFor(cmd, row) {
   return {
     messageId: cmd.type === "request" ? row.requestMessageId : randomUUID(),
     text: text ?? "",
+    ...(cmd.type === "request" && cmd.choices && { choices: cmd.choices }),
     attachments: attachments.map(meta => ({ ...meta, attachmentId: randomUUID() })),
     ...(cmd.type !== "request" && { replyTo: row.requestMessageId }),
     ...((cmd.type === "reply" || cmd.type === "complete") && { replyId: randomUUID() }),

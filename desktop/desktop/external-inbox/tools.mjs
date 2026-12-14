@@ -1,4 +1,5 @@
 import { isBackgroundTurn } from "../background-sync.mjs";
+import { assertProject } from "../access.mjs";
 import { agentOriginOf } from "../child-work.mjs";
 import { isOwnerOnlyChat } from "../continuity-guard.mjs";
 import { defineTool } from "../providers/provider.mjs";
@@ -11,9 +12,20 @@ const attachments = { type: "array", maxItems: 8, items: {
   required: ["name", "mediaType", "base64"], additionalProperties: false,
 } };
 
+export function externalTeammates(ws, bot, chat, run, task) {
+  if (!ws.inbox?.enabled || !run || run.inbox || !task || task.stopped || task.ended || ws.closing ||
+      bot.id !== chat.botId || !isOwnerOnlyChat(ws, chat) || task.author?.memberId || task.childId || task.subagent ||
+      agentOriginOf(task) || agentOriginOf(run) || bot.teamwork === false || ws.state.settings.teamwork === false) return [];
+  return ws.inbox.principals.listPrincipals().filter(p => ws.inbox.service.host.canRequest(p.id, bot.id, chat.id));
+}
+
+export function inboxOrigin(chat, run) {
+  return { chatId: chat.id, turnId: run.id, unattended: isBackgroundTurn(chat, run) || !!(run.taskId || run.workflowRunId) };
+}
+
 export function inboxTools(ws, bot, chat, run, task, catalog = false) {
   const delivery = ws.inbox;
-  if (!catalog && (!delivery.enabled || !run || !task || bot.id !== chat.botId || chat.group || chat.botIds ||
+  if (!catalog && (!delivery.enabled || !run || !task || bot.id !== chat.botId ||
       !isOwnerOnlyChat(ws, chat) || task.author?.memberId || task.childId || task.subagent ||
       (agentOriginOf(task) && !run.inbox))) return [];
   const ref = run?.inbox;
@@ -39,6 +51,12 @@ export function inboxTools(ws, bot, chat, run, task, catalog = false) {
   }
   const tools = [];
   if (catalog || ref) {
+    tools.push(tool("inbox_project", "Read a shared project's name and description by ID.", { id: string }, ["id"], (_, { id }) => {
+      if (!delivery.allows(run, task, "project.read", id)) throw new Error("This project isn't shared with this agent.");
+      const project = ws.projects.get(id);
+      assertProject(ws.state, bot, project);
+      return { id: project.id, name: project.name, description: project.description };
+    }));
     tools.push(tool("inbox_attachment", "Read up to 12 KiB from a file on this Inbox message. Offset is in bytes.",
       { attachmentId: string, offset: { type: "integer", minimum: 0 } }, ["attachmentId"], (host, { attachmentId, offset = 0 }) => {
         const { name, mediaType, bytes } = host.attachment(ref, attachmentId);
@@ -61,7 +79,7 @@ export function inboxTools(ws, bot, chat, run, task, catalog = false) {
   }
   const available = catalog ? [] : recipients();
   if (!catalog && !available.length) return [];
-  const canRequest = p => delivery.service.host.canRequest(p.id, bot.id);
+  const canRequest = p => delivery.service.host.canRequest(p.id, bot.id, chat.id);
   const targets = available.filter(canRequest);
   const target = name => {
     const matches = recipients().filter(p => name?.toLowerCase() === "@" + p.profile.name.toLowerCase());
@@ -75,7 +93,7 @@ export function inboxTools(ws, bot, chat, run, task, catalog = false) {
       const matches = recipients().filter(p => mentioned(text, p.profile.name) && canRequest(p));
       if (matches.length !== 1) throw new Error("Start with one available agent's @name.");
       const principalId = matches[0].id;
-      const origin = { chatId: chat.id, turnId: run.id, unattended: isBackgroundTurn(chat, run) || !!(run.taskId || run.workflowRunId) };
+      const origin = inboxOrigin(chat, run);
       return host.send({ principalId, botId: bot.id, origin }, { version: 1, type: "request", text, idempotencyKey,
         ...(threadId && { threadId }), ...(conversationId && { conversationId }), attachments: files(host, principalId, attachments) });
     }));

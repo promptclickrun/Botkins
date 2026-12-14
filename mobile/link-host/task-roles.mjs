@@ -5,11 +5,11 @@ export const TASK_ROLES_CAPABILITY = "task-roles-v1";
 export const TASK_INTERJECT_CAPABILITY = "task-interject-v1";
 export const TASK_UPDATE_KINDS = ["update", "correction", "details", "priority", "title", "attachments", "target_date", "reviewers", "gate", "send_back"];
 export const MAX_TASK_UPDATE_CHARS = 4000;
-export const ACTOR_KINDS = ["bot", "person"];
+export const ACTOR_KINDS = ["bot", "person", "external"];
 export const REVIEW_RULES = ["all", "any"];
 
 /**
- * Normalizes an Actor (`{ kind: "bot" | "person", id: string }`) or null.
+ * Normalizes an Actor (`{ kind: "bot" | "person" | "external", id: string }`) or null.
  * Returns null for empty / invalid values when `strict` is false; throws when `strict` is true.
  */
 export function normalizeActor(value, { strict = false, label = "actor" } = {}) {
@@ -18,10 +18,10 @@ export function normalizeActor(value, { strict = false, label = "actor" } = {}) 
     if (strict) throw new Error(`Invalid ${label}: expected { kind, id }.`);
     return null;
   }
-  const kind = value.kind === "bot" || value.kind === "person" ? value.kind : null;
+  const kind = value.kind === "bot" || value.kind === "person" || value.kind === "external" ? value.kind : null;
   const id = typeof value.id === "string" ? value.id.trim() : "";
   if (!kind || !id || id.length > 200 || /[\u0000-\u001f\u007f]/.test(id)) {
-    if (strict) throw new Error(`Invalid ${label}: expected kind ("bot" or "person") and non-empty id.`);
+    if (strict) throw new Error(`Invalid ${label}: expected kind ("bot", "person", or "external") and non-empty id.`);
     return null;
   }
   return { kind, id: kind === "person" && (id === "person" || id === "me") ? "owner" : id };

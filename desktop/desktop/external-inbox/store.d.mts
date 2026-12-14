@@ -27,6 +27,7 @@ export interface Message {
   messageId: MessageId;
   text: string;
   attachments: Attachment[];
+  choices?: string[];
   replyTo?: MessageId;
   replyId?: ReplyId;
 }
@@ -47,7 +48,7 @@ type Target = { requestId: RequestId };
 type Leased = Target & { leaseId: LeaseId };
 type NoIdentity = { [Field in keyof CallerContext | "sender"]?: never };
 export type InboxCommand = NoIdentity & { version: 1; idempotencyKey: string } & (
-  | { type: "request"; conversationId?: ConversationId; threadId?: ThreadId; text: string; attachments?: AttachmentMetadata[] }
+  | { type: "request"; conversationId?: ConversationId; threadId?: ThreadId; text: string; attachments?: AttachmentMetadata[]; choices?: string[] }
   | (Target & { type: "claim"; leaseMs?: number })
   | (Leased & { type: "renew"; leaseMs?: number })
   | (Leased & { type: "acknowledge" })

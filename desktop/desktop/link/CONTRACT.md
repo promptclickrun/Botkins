@@ -751,3 +751,27 @@ Settings › Chat › Work in chat replaced the pair Steps and Thinking on both 
 
 - **Owner time zones (`timezones-v1`).** `settings.timezones` holds `{ home, work }` as validated IANA time zone strings (up to 64 characters, checked via `Intl.DateTimeFormat`) or `null`. Setting `timezones` via `setPreferences` is owner-only (`MEMBER_PREFERENCE_FIELDS` excludes it), and `filterParts` strips it for team members. Clients attach their current IANA time zone as `options.tz` on owner `send` calls; the host validates it and stores `Message.tz` on owner human messages in owner-only chats (`filterParts` strips `Message.tz` for team members). Precedence on turns and default routines is `Message.tz`, then `settings.timezones.home`, then the computer's local time zone. The terminal sets them with `botkins preferences set timezones.home <IANA|clear>` and `botkins preferences set timezones.work <IANA|clear>`.
 - **Opt-in phone geofences (`geofences-v1`).** Named places, coordinates, and radii stay strictly local on the paired phone (never synced to the computer, boot cache, Watch, widgets, or telemetry). When the owner opts in and grants OS background location permission, the phone uses low-power OS region monitoring and reports transitions via the owner-only, non-gadget call `link.device.geofence({ label, event: "enter" | "exit", at })`. Any unknown field (such as coordinates, radius, or street address) is refused on the wire. The computer deduplicates transitions and routes them to matching owner routines, workflow `geofence` triggers, and owner-only proactive signals honoring quiet hours and proactive preferences.
+
+## External agents (`external-agents-v1`)
+
+Owner-device-only management for external principals (`workspace.inbox.principals`, Settings › Team › External agents). Members, gadgets and browser extensions are refused every call. Invitation codes (`bkinv1_…`) and credential tokens (`bkx1.…`) are returned once from creation, issuance or rotation inside the sealed session and are never returned in overview, detail or audit responses.
+
+| Call | Answer |
+| --- | --- |
+| `externalAgentsOverview()` | `{ listener, roles, principals, invitations, resources }` |
+| `externalAgentDetail(principalId)` | `{ principal, credentials, audit, webhooks }` |
+| `externalAgentCreateInvitation({ roleId?, overrides?, note?, ttlMs?, setup? })` | `{ invitation, code, setup }` (`code` returned once) |
+| `externalAgentRevokeInvitation(invitationId)` | Updated `ExternalAgentsOverview` |
+| `externalAgentSetRole(principalId, roleId)` | Updated `ExternalAgentDetail` |
+| `externalAgentSetOverrides(principalId, overrides)` | Updated `ExternalAgentDetail` |
+| `externalAgentSetSetup(principalId, setup)` | Updated `ExternalAgentDetail` |
+| `externalAgentRevoke(principalId)` | Updated `ExternalAgentsOverview` (confirm before calling) |
+| `externalAgentSaveRole({ id?, name, policy })` | `{ role, roles }` |
+| `externalAgentDeleteRole(roleId)` | `{ roles }` (confirm before calling) |
+| `externalAgentIssueCredential(principalId)` | `{ principalId, credentialId, token }` (`token` returned once) |
+| `externalAgentRotateCredential(credentialId)` | `{ principalId, credentialId, token }` (`token` returned once) |
+| `externalAgentRevokeCredential(credentialId)` | Updated `ExternalAgentDetail` (confirm before calling) |
+| `externalAgentAudit({ principalId?, before?, limit? }?)` | `ExternalAuditEvent[]` |
+
+- `setup` holds client guide preferences only. CLI and SDK support manual or externally scheduled checks (`intervalMinutes` is an integer from 5 through 60). MCP and A2A are on demand. Offer `json` live pickup only when `listener.stream` is true. `delivery.observed` is `offline`, `unverified`, `live` or `disconnected`. Only a positive `delivery.streams` count confirms a live Inbox subscription. A registered webhook, a preference or a legacy response without a stream count cannot confirm delivery.
+- On a computer without `external-agents-v1`, clients show an update notice (`Update <host> to manage external agents from here.`) instead of calling these methods.

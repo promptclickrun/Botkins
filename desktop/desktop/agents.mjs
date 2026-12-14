@@ -266,6 +266,7 @@ export class Agents {
     this.state.bots[0].hidden = false;
     this.ws.clearCatalogs();
     this.ws.save();
+    this.ws.inbox?.recheckAccess();
     if (bot.bundle?.skills) this.ws.integrations.removeBotSkills(bot);
     if (bot.catalogSkills) this.ws.integrations.removeBotCatalogSkills(bot);
     await this.deleteSessions(chats, memberSessions);

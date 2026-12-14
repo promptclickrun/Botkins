@@ -308,3 +308,383 @@ textarea.team-wiki-text {
   min-height: 40vh;
   resize: vertical;
 }
+
+/* ── External agents (Design A · Settings › Team › External agents) ── */
+.ext-section,
+.ext-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.ext-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ext-dir-row,
+.ext-choice-row {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.ext-dir-row:hover,
+.ext-choice-row:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.ext-dir-row:focus-visible,
+.ext-choice-row:focus-visible,
+.ext-seg button:focus-visible,
+.ext-cell-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ext-dir-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ext-chev {
+  color: var(--ink-2);
+  flex: none;
+  transition: transform 0.14s ease;
+}
+.ext-chev.open {
+  transform: rotate(90deg);
+}
+.ext-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 700;
+}
+.ext-avatar-lg {
+  width: 38px;
+  height: 38px;
+  font-size: calc(15px * var(--text-scale));
+}
+.ext-avatar-muted {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink-2);
+}
+.ext-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.ext-profile-head .set-label {
+  flex: 1;
+  min-width: 0;
+}
+.ext-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ext-pill.ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.ext-pill.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.ext-pill-inline {
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.ext-count-label {
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.ext-step-tag {
+  font-size: calc(12px * var(--text-scale));
+  color: var(--ink-2);
+}
+.ext-step-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ext-seg {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border: 1px solid var(--line);
+}
+.ext-seg button {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  cursor: pointer;
+}
+.ext-seg button.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.ext-radio-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ext-radio-list .ext-choice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+.ext-radio-list .ext-choice-row + .ext-choice-row {
+  border-top: 1px solid var(--line);
+}
+.ext-choice-row.active {
+  background: var(--accent-soft);
+}
+.ext-matrix-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-top: 1px solid var(--line);
+}
+.ext-matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(13px * var(--text-scale));
+}
+.ext-matrix th,
+.ext-matrix td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+}
+.ext-matrix thead th {
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  color: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.ext-matrix th:first-child {
+  text-align: left;
+  padding-left: 16px;
+}
+.ext-matrix td:last-child,
+.ext-matrix th:last-child {
+  padding-right: 16px;
+}
+.ext-matrix tbody tr:last-child th,
+.ext-matrix tbody tr:last-child td {
+  border-bottom: 0;
+}
+.ext-row-denied th {
+  color: var(--ink-2);
+}
+.ext-bot-name {
+  font-weight: 600;
+}
+.ext-cell-btn {
+  min-width: 34px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ext-cell-btn.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ext-deny-btn.on {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.ext-narrow-list {
+  display: none;
+  border-top: 1px solid var(--line);
+}
+.ext-narrow-item + .ext-narrow-item {
+  border-top: 1px solid var(--line);
+}
+.ext-narrow-body {
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+}
+.ext-res-block + .ext-res-block {
+  border-top: 1px solid var(--line);
+}
+.ext-res-detail {
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ext-res-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ext-check-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ext-check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--ink);
+  cursor: pointer;
+}
+.ext-res-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ext-muted-line {
+  color: var(--ink-2);
+}
+.ext-wiki-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ext-wiki-add input {
+  flex: 1;
+  min-width: 0;
+}
+.ext-foot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ext-review-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ext-review-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: calc(12px * var(--text-scale));
+}
+.ext-review-box ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ext-secret-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+.ext-secret-code {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: calc(12px * var(--text-scale));
+  word-break: break-all;
+  user-select: all;
+}
+.ext-secret-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ext-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: calc(12px * var(--text-scale));
+}
+.ext-danger-text {
+  color: var(--danger);
+}
+.ext-revoke-copy {
+  margin: 0 0 10px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.ext-revoke-foot {
+  margin: 0;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+@media (max-width: 720px) {
+  .ext-matrix-wrap {
+    display: none;
+  }
+  .ext-narrow-list {
+    display: block;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ext-chev {
+    transition: none;
+  }
+}

@@ -137,7 +137,8 @@ export async function listenExternal(workspace, port, install, peers) {
       return forCaller(auth.caller);
     }, stop.signal);
   } catch (error) { console.error("A2A peers unavailable:", error.code ?? "Check the private peer configuration."); }
-  return { port: server.address().port, close() {
+  return { port: server.address().port, get active() { return server.listening && !stop.signal.aborted; },
+    streamStatus: notifications.streamStatus, close() {
     stop.abort();
     const closed = once(server, "close");
     server.close();

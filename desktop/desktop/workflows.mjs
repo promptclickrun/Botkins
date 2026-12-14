@@ -81,6 +81,31 @@ import { exportWorkflow, parseImportedWorkflow } from "./workflow-port.mjs";
 import { normalizeStages } from "./link/task-pipelines.mjs";
 import { normalizeActor, normalizeActorList } from "./link/task-roles.mjs";
 import { gateField, gateQuestions, gateState } from "./decisions.mjs";
+import { agentOriginOf } from "./child-work.mjs";
+import {
+  MAX_EXTERNAL_HOPS,
+  ackExternalPending,
+  ackSettledExternalRequests,
+  advanceLineage,
+  appendAttributedMessage,
+  cancelExternalWork,
+  checkExternalAccess,
+  checkExternalReadTool,
+  checkWorkflowOutputTaskCycle,
+  checkWorkflowTriggerCycle,
+  collectExternalUpdates,
+  ensureExternalChat,
+  externalActorName,
+  externalByRef,
+  findExternalPrincipalByRef,
+  formatExternalPrompt,
+  isExternalActor,
+  isTerminalExternalState,
+  normalizeLineage,
+  resolveRelayBot,
+  sendExternalWork,
+  stripLeadingMention,
+} from "./external-work.mjs";
 
 /** A gated step is skipped only when the decision model is at least this sure it needs nothing. */
 export const GATE_SKIP = 0.85;
@@ -1115,12 +1140,28 @@ export class Workflows {
     this.githubRelayConnected = false;
     this.githubRelayLostAt = null;
     this.githubBotLogins = Array.isArray(options.githubBotLogins) ? options.githubBotLogins : ["botkins-agent"];
+    this._unsubInbox = null;
+    this._unsubPrincipals = null;
+    this._recoverTimer = null;
+    this._syncingExternal = false;
 
     this.ensureState();
     this.migrateDeprecatedGithubMentionHandles();
     this.migrateLegacyWebhookTriggers();
     this.loadGithubCursorsFromState();
     this.bindEvents();
+    this.scheduleExternalRecovery();
+  }
+
+  close() {
+    if (this._recoverTimer) {
+      clearImmediate(this._recoverTimer);
+      this._recoverTimer = null;
+    }
+    this._unsubInbox?.();
+    this._unsubInbox = null;
+    this._unsubPrincipals?.();
+    this._unsubPrincipals = null;
   }
 
   /** Migrates saved webhook triggers without an explicit authMode to `legacy` so existing integrations keep working. */
@@ -1551,6 +1592,35 @@ export class Workflows {
       // `credentialChanges` reports, and `create`/`update` refuse such a change without that approval.
       // Imports and the control socket must never keep, add, swap, or opt into credentials.
       if (node.kind === "agent") {
+        // Normalize external agent target (`config.actor = { kind: "external", id }` or legacy `externalAgentId`).
+        if (typeof cfg.externalAgentId === "string" && cfg.externalAgentId.trim() && !cfg.actor) {
+          node.config.actor = { kind: "external", id: cfg.externalAgentId.trim() };
+        }
+        delete node.config.externalAgentId;
+        if (node.config.actor !== undefined && node.config.actor !== null) {
+          const rawActor = node.config.actor;
+          const normActor = normalizeActor(rawActor, { strict: true, label: "agent step actor" });
+          if (normActor.kind === "person") {
+            throw new Error(`Agent step "${node.label || node.id}" cannot target a person; choose a bot or external agent.`);
+          }
+          if (normActor.kind === "external") {
+            const prevExtId = prev?.kind === "agent" && prev.config?.actor?.kind === "external" ? prev.config.actor.id : null;
+            if (normActor.id !== prevExtId) {
+              if (!this.ws.inbox?.enabled) throw new Error("External agents are not configured on this computer.");
+              findExternalPrincipalByRef(this.ws, normActor, { allowName: false });
+            }
+            node.config.actor = normActor;
+            const resolvedName = externalActorName(this.ws, normActor.id);
+            if (resolvedName) node.config.externalAgentName = resolvedName;
+          } else {
+            node.config.actor = normActor;
+            if (!node.config.botId) node.config.botId = normActor.id;
+            delete node.config.externalAgentName;
+          }
+        } else {
+          delete node.config.actor;
+          delete node.config.externalAgentName;
+        }
         // Quiet ("don't notify") is stored only when on: absent means the step notifies as before.
         if (cfg.quiet === true) node.config.quiet = true;
         else delete node.config.quiet;
@@ -2039,6 +2109,7 @@ export class Workflows {
    * 2. Polls enabled GitHub triggers on their configured interval.
    */
   tick(now = Date.now()) {
+    this.recoverExternal();
     let dirty = false;
     const pendingPolls = [];
     for (const wf of this.all) {
@@ -2816,7 +2887,9 @@ export class Workflows {
   async onTaskEvent(eventKind, { task, from, to }) {
     if (!task) return;
     const bot = task.botId ? this.ws.state.bots.find((b) => b.id === task.botId) : null;
-    const botName = bot?.name ?? "";
+    const extAssignee = task.assignee?.kind === "external" ? task.assignee : null;
+    const botName = bot?.name ?? (extAssignee ? externalActorName(this.ws, extAssignee.id) ?? "" : "");
+    const hasExternalInput = Boolean(task.externalAttribution || extAssignee);
 
     for (const wf of this.all) {
       if (!wf.enabled) continue;
@@ -2831,24 +2904,38 @@ export class Workflows {
         if (cfg.titleContains && !String(task.title || "").toLowerCase().includes(String(cfg.titleContains).toLowerCase())) continue;
         if (cfg.botId && cfg.botId !== task.botId) continue;
         if (!cfg.botId && cfg.botName && botName.toLowerCase() !== String(cfg.botName).toLowerCase()) continue;
+        if (cfg.actor?.kind === "external" && (!extAssignee || extAssignee.id !== cfg.actor.id)) continue;
 
         const fromList = normalizeStatusList(cfg.fromStatus);
         if (fromList.length && !fromList.includes(String(from ?? "").toLowerCase())) continue;
         const toList = normalizeStatusList(cfg.toStatus);
         if (toList.length && !toList.includes(String(to ?? task.status ?? "").toLowerCase())) continue;
 
-        this.startRun(wf, node, {
-          id: task.id,
-          title: task.title || "",
-          bot: botName,
-          from: from ?? "",
-          to: to ?? task.status ?? "",
-          result: task.result ?? "",
-          problem: task.problem ?? "",
-          priority: task.priority ?? "normal",
-          projectId: task.projectId ?? "",
-          stage: this.ws.pipelines?.stageName(task) ?? "",
+        // Prevent Task <-> Workflow feedback cycles and unbounded hop chains.
+        if (!checkWorkflowTriggerCycle(wf.id, task).ok) continue;
+        const lineage = advanceLineage(task.externalLineage, {
+          wfId: wf.id,
+          taskId: task.id,
+          ...(extAssignee && { actor: externalByRef(extAssignee.id) }),
         });
+
+        this.startRun(
+          wf,
+          node,
+          {
+            id: task.id,
+            title: task.title || "",
+            bot: botName,
+            from: from ?? "",
+            to: to ?? task.status ?? "",
+            result: task.result ?? "",
+            problem: task.problem ?? "",
+            priority: task.priority ?? "normal",
+            projectId: task.projectId ?? "",
+            stage: this.ws.pipelines?.stageName(task) ?? "",
+          },
+          { lineage, hasExternalInput },
+        );
       }
     }
   }
@@ -3137,7 +3224,7 @@ export class Workflows {
   }
 
   /** Creates a run record and begins executing the workflow graph asynchronously. */
-  startRun(wf, triggerNode, triggerPayload, { manual = false, replay = false, teamMemberId } = {}) {
+  startRun(wf, triggerNode, triggerPayload, { manual = false, replay = false, teamMemberId, lineage = null, hasExternalInput = false } = {}) {
     const now = Date.now();
     const steps = {};
     for (const node of wf.nodes) {
@@ -3159,6 +3246,8 @@ export class Workflows {
       manual,
       ...(replay ? { replay: true } : {}),
       ...(teamMemberId && { teamMemberId }),
+      ...(lineage ? { lineage: normalizeLineage(lineage) } : {}),
+      ...(hasExternalInput ? { hasExternalInput: true } : {}),
       status: "running",
       startedAt: now,
       finishedAt: null,
@@ -3302,6 +3391,10 @@ export class Workflows {
     run.finishedAt = Date.now();
     run.pendingApproval = null;
     for (const step of Object.values(run.steps)) {
+      if (step.externalDispatch && !step.externalDispatch.settled) {
+        cancelExternalWork(this.ws, step.externalDispatch);
+        step.externalDispatch.settled = true;
+      }
       if (step.status === "running" || step.status === "waiting_approval") {
         step.status = "skipped";
         step.finishedAt = run.finishedAt;
@@ -3419,6 +3512,11 @@ export class Workflows {
       }
 
       if (!ready.length) {
+        // Keep waiting durably when an external agent step is in flight.
+        const waitingExternal = Object.values(run.steps).find(
+          (s) => s.status === "running" && s.externalDispatch && !s.externalDispatch.settled,
+        );
+        if (waitingExternal) return;
         // Check if waiting on approval or finished
         const waiting = Object.values(run.steps).find((s) => s.status === "waiting_approval");
         if (waiting) {
@@ -3450,6 +3548,14 @@ export class Workflows {
         try {
           const outcome = await this.executeNode(wf, run, node);
           if (run.status !== "running") return;
+
+          if (outcome?.waitingExternal) {
+            if (outcome.summary) step.summary = outcome.summary;
+            if (outcome.chatId) step.chatId = outcome.chatId;
+            if (outcome.attribution) step.attribution = outcome.attribution;
+            this.ws.save();
+            return;
+          }
 
           if (outcome?.waitingApproval) {
             step.status = "waiting_approval";
@@ -3640,14 +3746,19 @@ export class Workflows {
     }
   }
 
-  /** Runs an Agent step by handing off to a Botkins bot via `ws.send(...)`; ends when its turn ends. */
+  /** Runs an Agent step by handing off to a Botkins bot via `ws.send(...)`, or an external agent via its scoped durable Inbox. */
   async executeAgentNode(wf, run, node) {
-    const bot = this.resolveBotForNode(node);
-    const isExternalRun = WORKFLOW_EXTERNAL_TRIGGER_KINDS.includes(run.triggerKind) && !run.manual;
+    const isExternalRun = (WORKFLOW_EXTERNAL_TRIGGER_KINDS.includes(run.triggerKind) && !run.manual) || run.hasExternalInput === true;
     const reader = isExternalRun ? "model" : "person";
     const stepPrompt = resolveTemplate(node.config?.prompt || "", run.context, { reader });
     if (!stepPrompt.trim()) throw new Error("Agent step prompt is empty.");
     const basePrompt = frameExternalPrompt(stepPrompt, run);
+
+    if (isExternalActor(node.config?.actor)) {
+      return await this.executeExternalAgentNode(wf, run, node, { stepPrompt, basePrompt });
+    }
+
+    const bot = this.resolveBotForNode(node);
     const step = run.steps[node.id];
     const startedAt = step?.startedAt ?? null;
     const gate = await this.gateAgentStep(wf, run, node, bot, stepPrompt);
@@ -3661,7 +3772,7 @@ export class Workflows {
     const workflowCredentials = cleanWorkflowCredentials(node.config?.credentials);
     if (workflowCredentials.length > 0 && isExternalRun && node.config?.allowExternalCredentials !== true) {
       throw new Error(
-        `Step "${node.label}" has attached credentials on an externally triggered workflow (${run.triggerKind}) without allowExternalCredentials enabled.`,
+        `Step "${node.label}" has attached credentials on an externally triggered workflow (${run.hasExternalInput ? "external agent input" : run.triggerKind}) without allowExternalCredentials enabled.`,
       );
     }
 
@@ -3776,9 +3887,398 @@ export class Workflows {
     };
   }
 
+  // ── External Agents workflow steps, revocation & durable recovery ────────────────────────
+
+  /** Dispatches an Agent workflow step to an external principal over its scoped durable Inbox. */
+  async executeExternalAgentNode(wf, run, node, { stepPrompt, basePrompt }) {
+    if (cleanWorkflowCredentials(node.config?.credentials).length > 0 || node.config?.allowExternalCredentials === true) {
+      throw new Error(`Step "${node.label}" runs on an external agent and cannot attach saved credentials.`);
+    }
+    const lineage = normalizeLineage(run.lineage);
+    if (lineage.depth >= MAX_EXTERNAL_HOPS) {
+      throw new Error("Stopped workflow step: maximum external agent handoff depth reached.");
+    }
+
+    const principalId = node.config.actor.id;
+    let explicitBotId = null;
+    if (node.config?.botId || node.config?.botName) {
+      explicitBotId = this.resolveBotForNode(node).id;
+    }
+    const project = wf.projectId ? (this.ws.state.projects ?? []).find((p) => p.id === wf.projectId) ?? null : null;
+    const access = resolveRelayBot(this.ws, {
+      principalId,
+      explicitBotId,
+      preferredBotIds: project?.coordinator?.botId ? [project.coordinator.botId] : [],
+      projectId: wf.projectId ?? null,
+      resource: { kind: "workflow", id: wf.id, actions: ["read", "run"] },
+    });
+    if (!access.ok) throw new Error(access.reason);
+
+    const step = run.steps[node.id];
+    const startedAt = step?.startedAt ?? null;
+    const gate = await this.gateAgentStep(wf, run, node, access.bot, stepPrompt);
+    if (run.status !== "running" || step?.status !== "running" || step?.startedAt !== startedAt) {
+      return { cancelled: true };
+    }
+    if (gate?.skipped) return { skipped: true, summary: "Skipped by the decision gate (" + Math.round(gate.needs * 100) + "% needed).", gate };
+    if (gate && step) step.gate = gate;
+
+    // Recheck live grants after async decision gate before dispatching.
+    const postGateAccess = checkExternalAccess(this.ws, {
+      principalId,
+      botId: access.bot.id,
+      projectId: wf.projectId ?? null,
+      resource: { kind: "workflow", id: wf.id, actions: ["read", "run"] },
+    });
+    if (!postGateAccess.ok) throw new Error(postGateAccess.reason);
+
+    const outputFields = Array.isArray(node.config?.outputFields)
+      ? node.config.outputFields.filter((f) => f && isValidFieldName(f.name))
+      : [];
+    const outputKey = isValidFieldName(node.config?.outputKey) ? node.config.outputKey : "agent_reply";
+    const schemaNote = outputFields.length
+      ? `\n\n[Workflow structured output]\nReply starting with @${access.bot.name} followed by a single JSON object containing these fields:\n` +
+        outputFields
+          .map((f) => `- ${f.name} (${f.type || "string"}${f.choices?.length ? `, choices: ${f.choices.join(" | ")}` : ""})${f.description ? `: ${f.description}` : ""}`)
+          .join("\n")
+      : `\n\nReply starting with @${access.bot.name} with your result for workflow "${wf.name}" (step "${node.label}").`;
+
+    const promptText = formatExternalPrompt(postGateAccess.principal.profile.name, basePrompt + schemaNote);
+    const chat = ensureExternalChat(this.ws, {
+      botId: access.bot.id,
+      title: `Workflow · ${wf.name.slice(0, 60)}`,
+      projectId: wf.projectId ?? null,
+      workflowId: wf.id,
+    });
+    const attemptId = randomUUID().slice(0, 12);
+    const turnId = `ext-wf:${run.id}:${node.id}:${attemptId}`;
+    const idempotencyKey = `wf:${run.id}:${node.id}:1:${attemptId}`;
+    const receipt = sendExternalWork(this.ws, {
+      principalId,
+      botId: access.bot.id,
+      chatId: chat.id,
+      turnId,
+      text: promptText,
+      idempotencyKey,
+    });
+
+    const now = Date.now();
+    step.externalDispatch = {
+      principalId,
+      botId: access.bot.id,
+      requestId: receipt.requestId,
+      conversationId: receipt.conversationId,
+      threadId: receipt.threadId,
+      chatId: chat.id,
+      turnId,
+      attempt: 1,
+      outputKey,
+      outputFields: structuredClone(outputFields),
+      startedAt: now,
+      lastEventId: null,
+      lastReplyText: "",
+      settled: false,
+      settledEventId: null,
+      settledRequestIds: [],
+    };
+    run.lineage = advanceLineage(run.lineage, { wfId: wf.id, actor: externalByRef(principalId) });
+    appendAttributedMessage(this.ws, chat.id, {
+      role: "user",
+      text: promptText,
+      meta: { workflowRunId: run.id, workflowNodeId: node.id, externalRequestId: receipt.requestId },
+    });
+    this.ensureExternalWatchers();
+    return {
+      waitingExternal: true,
+      chatId: chat.id,
+      summary: `Waiting for ${postGateAccess.principal.profile.name}…`,
+      attribution: postGateAccess.attribution,
+    };
+  }
+
+  hasExternalRuns() {
+    return this.runs.some((r) =>
+      Object.values(r?.steps ?? {}).some((s) => Boolean(s?.externalDispatch)),
+    );
+  }
+
+  ensureExternalWatchers() {
+    if (!this.ws.inbox?.enabled || this.ws.closing) return;
+    if (!this._unsubInbox) {
+      this._unsubInbox = this.ws.inbox.service.host.subscribe(() => this.recoverExternal());
+    }
+    if (!this._unsubPrincipals) {
+      this._unsubPrincipals = this.ws.inbox.principals.onChange(() => this.recheckExternalAccess());
+    }
+  }
+
+  scheduleExternalRecovery() {
+    if (!this.ws.inbox?.enabled || !this.hasExternalRuns() || this.ws.closing) return;
+    this.ensureExternalWatchers();
+    if (!this._recoverTimer) {
+      this._recoverTimer = setImmediate(() => {
+        this._recoverTimer = null;
+        if (!this.ws.closing) this.recoverExternal();
+      });
+    }
+  }
+
+  failExternalWorkflowStep(run, nodeId, reason) {
+    const step = run.steps?.[nodeId];
+    if (!step) return;
+    const scrub = (s) => (typeof this.ws.secureInputs?.scrubRecent === "function" ? this.ws.secureInputs.scrubRecent(s) : s);
+    const cleanErr = scrub(String(reason || "External agent step failed."));
+    const now = Date.now();
+    if (step.externalDispatch) step.externalDispatch.settled = true;
+    step.status = "failed";
+    step.finishedAt = now;
+    step.error = cleanErr;
+    run.status = "failed";
+    run.error = `${step.label || nodeId}: ${cleanErr}`;
+    run.finishedAt = now;
+    this.ws.save();
+    this.dequeueNextWaitingGithubDelivery(run);
+  }
+
+  /** Immediately cancels and fails any running external workflow step whose live grants disappeared. */
+  recheckExternalAccess() {
+    if (this._syncingExternal || this.ws.closing || !this.ws.inbox?.enabled) return;
+    this._syncingExternal = true;
+    try {
+      for (const run of this.runs) {
+        if (run.status !== "running") continue;
+        const wf = this.all.find((w) => w.id === run.workflowId) ?? null;
+        for (const [nodeId, step] of Object.entries(run.steps ?? {})) {
+          const dispatch = step?.externalDispatch;
+          if (!dispatch || dispatch.settled || step.status !== "running") continue;
+          const access = checkExternalAccess(this.ws, {
+            principalId: dispatch.principalId,
+            botId: dispatch.botId,
+            projectId: wf?.projectId ?? null,
+            resource: { kind: "workflow", id: run.workflowId, actions: ["read", "run"] },
+          });
+          if (!access.ok) {
+            cancelExternalWork(this.ws, dispatch);
+            this.failExternalWorkflowStep(run, nodeId, "External agent access revoked: " + access.reason);
+            break;
+          }
+        }
+      }
+    } finally {
+      this._syncingExternal = false;
+    }
+  }
+
+  /** Recovers and reconciles all in-flight external workflow steps from durable Inbox state. */
+  recoverExternal() {
+    if (this._syncingExternal || this.ws.closing || !this.ws.inbox?.enabled || !this.hasExternalRuns()) return;
+    this._syncingExternal = true;
+    try {
+      const settledIds = new Set();
+      for (const run of this.runs) {
+        for (const step of Object.values(run.steps ?? {})) {
+          const d = step?.externalDispatch;
+          if (!d) continue;
+          if (d.settled && d.requestId) settledIds.add(d.requestId);
+          for (const prevId of d.settledRequestIds ?? []) settledIds.add(prevId);
+        }
+      }
+      if (settledIds.size) ackSettledExternalRequests(this.ws, settledIds);
+
+      let hasOpen = false;
+      for (const run of [...this.runs]) {
+        for (const [nodeId, step] of Object.entries(run.steps ?? {})) {
+          const d = step?.externalDispatch;
+          if (!d || d.settled) continue;
+          this.syncExternalWorkflowStep(run, nodeId);
+          if (!d.settled && run.status === "running") hasOpen = true;
+        }
+      }
+      if (hasOpen) this.ensureExternalWatchers();
+    } finally {
+      this._syncingExternal = false;
+    }
+  }
+
+  syncExternalWorkflowStep(run, nodeId) {
+    const step = run.steps?.[nodeId];
+    const dispatch = step?.externalDispatch;
+    if (!dispatch || dispatch.settled) return;
+    if (run.status !== "running" || step.status !== "running") {
+      cancelExternalWork(this.ws, dispatch);
+      dispatch.settled = true;
+      this.ws.save();
+      return;
+    }
+
+    const wf = this.all.find((w) => w.id === run.workflowId) ?? null;
+    if (!wf) {
+      cancelExternalWork(this.ws, dispatch);
+      this.failExternalWorkflowStep(run, nodeId, "Workflow was deleted.");
+      return;
+    }
+
+    const { pendingItems, events, revokedError } = collectExternalUpdates(this.ws, dispatch);
+    // Recheck ALL live grants (directional + workflow.read/run + project.read) BEFORE applying any reply.
+    const access = checkExternalAccess(this.ws, {
+      principalId: dispatch.principalId,
+      botId: dispatch.botId,
+      projectId: wf.projectId ?? null,
+      resource: { kind: "workflow", id: wf.id, actions: ["read", "run"] },
+    });
+    if (revokedError || !access.ok) {
+      const reason = "External agent access revoked: " + (access.ok ? revokedError.message : access.reason);
+      cancelExternalWork(this.ws, dispatch);
+      this.failExternalWorkflowStep(run, nodeId, reason);
+      ackExternalPending(this.ws, pendingItems);
+      return;
+    }
+    if (!events.length) return;
+
+    const scrub = (s) => {
+      let out = typeof this.ws.scrubOutput === "function" ? this.ws.scrubOutput(s) : s;
+      if (typeof this.ws.secureInputs?.scrubRecent === "function") out = this.ws.secureInputs.scrubRecent(out);
+      return out;
+    };
+
+    let dirty = false;
+    let terminalEvent = null;
+    for (const event of events) {
+      if (!event || (event.eventId && event.eventId === dispatch.lastEventId)) continue;
+      if (event.sender?.kind === "external" && event.sender.id !== dispatch.principalId) continue;
+      dispatch.lastEventId = event.eventId ?? dispatch.lastEventId;
+      dirty = true;
+      const rawText = event.message?.text ? stripLeadingMention(scrub(event.message.text), access.bot.name) : "";
+      if (event.type === "progress" && rawText) {
+        step.summary = rawText.slice(0, 240);
+      } else if (event.type === "reply" && rawText) {
+        dispatch.lastReplyText = rawText;
+        appendAttributedMessage(this.ws, dispatch.chatId, {
+          role: "assistant",
+          text: rawText,
+          from: access.attribution,
+          meta: { workflowRunId: run.id, workflowNodeId: nodeId, externalRequestId: dispatch.requestId, externalEventId: event.eventId },
+        });
+      }
+      if (isTerminalExternalState(event.state)) {
+        terminalEvent = { event, text: rawText };
+        break;
+      }
+    }
+
+    if (!terminalEvent) {
+      if (dirty) this.ws.save();
+      ackExternalPending(this.ws, pendingItems);
+      return;
+    }
+
+    const { event, text } = terminalEvent;
+    const finalReply = text || dispatch.lastReplyText || "";
+    if (text) {
+      appendAttributedMessage(this.ws, dispatch.chatId, {
+        role: "assistant",
+        text,
+        from: access.attribution,
+        meta: { workflowRunId: run.id, workflowNodeId: nodeId, externalRequestId: dispatch.requestId, externalEventId: event.eventId },
+      });
+    }
+
+    if (event.state !== "completed") {
+      dispatch.settled = true;
+      dispatch.settledEventId = event.eventId ?? null;
+      this.failExternalWorkflowStep(run, nodeId, finalReply || `External agent ${access.principal.profile.name} ${event.state} this step.`);
+      ackExternalPending(this.ws, pendingItems);
+      return;
+    }
+
+    const outputFields = Array.isArray(dispatch.outputFields) ? dispatch.outputFields : [];
+    const outputKey = isValidFieldName(dispatch.outputKey) ? dispatch.outputKey : "agent_reply";
+    let outputs;
+    let summary;
+
+    if (!outputFields.length) {
+      outputs = { [outputKey]: finalReply };
+      summary = finalReply.slice(0, 240);
+    } else {
+      const parsed = extractJsonObject(finalReply);
+      const check = validateStructuredFields(parsed, outputFields);
+      if (!check.ok) {
+        if ((dispatch.attempt ?? 1) < 2) {
+          // One durable correction round in the same thread, with live grants already rechecked above.
+          const correction = formatExternalPrompt(
+            access.principal.profile.name,
+            `Your previous response did not provide valid structured workflow fields (${check.error}). ` +
+              `Reply starting with @${access.bot.name} followed ONLY by a valid JSON object containing: ${outputFields.map((f) => f.name).join(", ")}.`,
+          );
+          const attemptId = randomUUID().slice(0, 12);
+          const prevRequestId = dispatch.requestId;
+          try {
+            const receipt = sendExternalWork(this.ws, {
+              principalId: dispatch.principalId,
+              botId: dispatch.botId,
+              chatId: dispatch.chatId,
+              turnId: dispatch.turnId,
+              text: correction,
+              idempotencyKey: `wf:${run.id}:${nodeId}:2:${attemptId}`,
+              conversationId: dispatch.conversationId,
+              threadId: dispatch.threadId,
+            });
+            step.externalDispatch = {
+              ...dispatch,
+              settledRequestIds: [...(dispatch.settledRequestIds ?? []), prevRequestId],
+              requestId: receipt.requestId,
+              attempt: 2,
+              lastEventId: null,
+              lastReplyText: "",
+            };
+            step.summary = `Requested structured output retry from ${access.principal.profile.name}…`;
+            appendAttributedMessage(this.ws, dispatch.chatId, {
+              role: "user",
+              text: correction,
+              meta: { workflowRunId: run.id, workflowNodeId: nodeId, externalRequestId: receipt.requestId },
+            });
+            this.ws.save();
+            ackExternalPending(this.ws, pendingItems);
+            return;
+          } catch (retryErr) {
+            dispatch.settled = true;
+            dispatch.settledEventId = event.eventId ?? null;
+            this.failExternalWorkflowStep(run, nodeId, retryErr?.message || `External step did not return valid output fields (${check.error}).`);
+            ackExternalPending(this.ws, pendingItems);
+            return;
+          }
+        }
+        dispatch.settled = true;
+        dispatch.settledEventId = event.eventId ?? null;
+        this.failExternalWorkflowStep(run, nodeId, `External agent step did not return valid output fields (${check.error}).`);
+        ackExternalPending(this.ws, pendingItems);
+        return;
+      }
+      outputs = scrubWorkflowValue({ ...check.fields }, scrub);
+      if (isValidFieldName(dispatch.outputKey) && outputs[dispatch.outputKey] === undefined) {
+        outputs[dispatch.outputKey] = finalReply;
+      }
+      summary = scrub(JSON.stringify(outputs)).slice(0, 240);
+    }
+
+    dispatch.settled = true;
+    dispatch.settledEventId = event.eventId ?? null;
+    step.status = "completed";
+    step.finishedAt = Date.now();
+    step.summary = summary;
+    step.outputs = outputs;
+    step.attribution = access.attribution;
+    step.chatId = dispatch.chatId;
+    Object.assign(run.context, outputs);
+    run.hasExternalInput = true;
+    this.ws.save();
+    ackExternalPending(this.ws, pendingItems);
+    this.launchExecution(run.id);
+  }
+
   /** Runs a one-shot LLM model step with NO tools and optional structured JSON output fields. */
   async executeModelNode(wf, run, node) {
-    const reader = ["github", "webhook", "channel", "geofence"].includes(run.triggerKind) && !run.manual ? "model" : "person";
+    const reader = (["github", "webhook", "channel", "geofence"].includes(run.triggerKind) && !run.manual) || run.hasExternalInput === true ? "model" : "person";
     const stepPrompt = resolveTemplate(node.config?.prompt || "", run.context, { reader });
     if (!stepPrompt.trim()) throw new Error("Model step prompt is empty.");
     const prompt = frameExternalPrompt(stepPrompt, run);
@@ -4018,12 +4518,17 @@ export class Workflows {
       if (value === null || value === "") return null;
       const raw = typeof value === "string" ? r(value, 200) : value;
       if (typeof raw === "string") {
+        if (raw.toLowerCase().startsWith("external:")) {
+          return findExternalPrincipalByRef(this.ws, raw, { allowName: false });
+        }
         const bot = (this.ws.state.bots ?? []).find((b) => b.id === raw || b.name.toLowerCase() === raw.toLowerCase());
         if (bot) return { kind: "bot", id: bot.id };
         if (raw === "owner" || raw === "person") return { kind: "person", id: "owner" };
         const person = tasks.people().find((p) => p.id === raw || p.name.toLowerCase() === raw.toLowerCase());
         if (person) return { kind: "person", id: person.id };
-        throw new Error(`No bot or person is called “${raw}”.`);
+        const ext = findExternalPrincipalByRef(this.ws, raw, { allowName: raw.startsWith("@") });
+        if (ext) return ext;
+        throw new Error(`No bot, person, or external agent is called “${raw}”.`);
       }
       return normalizeActor(raw, { strict: true, label: "actor" });
     };
@@ -4034,11 +4539,17 @@ export class Workflows {
       return task;
     };
     if (action === "create") {
+      const cycle = checkWorkflowOutputTaskCycle(run, null, "create");
+      if (!cycle.ok) throw new Error(cycle.reason);
       const projectId = wf.projectId ?? (r(cfg.projectId, 200) || undefined);
       const parent = r(cfg.parentId, 200) || undefined;
       const status = cfg.status === "ready" ? "ready" : "later";
       const reviewers = Array.isArray(cfg.reviewers) ? normalizeActorList(cfg.reviewers.map(actor).filter(Boolean)) : undefined;
       const assignee = actor(cfg.assignee);
+      const nextLineage = advanceLineage(run.lineage, {
+        wfId: wf.id,
+        ...(assignee?.kind === "external" && { actor: externalByRef(assignee.id) }),
+      });
       const id = tasks.save(
         {
           title: r(cfg.title, 160) || wf.name,
@@ -4051,6 +4562,7 @@ export class Workflows {
           ...(projectId && { projectId }),
           ...(parent && { parentId: parent }),
           ...(cfg.pipelineId !== undefined && { pipelineId: cfg.pipelineId || null }),
+          externalLineage: nextLineage,
         },
         "workflow:" + wf.id,
       );
@@ -4058,15 +4570,21 @@ export class Workflows {
     }
     const task = target();
     if (action === "move") {
+      const status = r(cfg.status, 20);
+      const cycle = checkWorkflowOutputTaskCycle(run, task.id, status === "done" || status === "archived" ? "terminal" : "move");
+      if (!cycle.ok) throw new Error(cycle.reason);
+      const nextLineage = advanceLineage(run.lineage, { wfId: wf.id, taskId: task.id });
       if (cfg.stageId && this.ws.pipelines?.pipelineOf(task)) {
+        task.externalLineage = nextLineage;
         this.ws.pipelines.moveTo(task.id, r(cfg.stageId, 80), { by: "system", note: r(cfg.note, 4000) });
         return { outputs: { taskId: task.id }, summary: `Moved ${task.title} to ${this.ws.pipelines.stageName(task) ?? "Done"}` };
       }
-      const status = r(cfg.status, 20);
-      tasks.move(task.id, status, { by: "system", note: r(cfg.note, 4000) });
+      tasks.move(task.id, status, { by: "system", note: r(cfg.note, 4000), externalLineage: nextLineage });
       return { outputs: { taskId: task.id }, summary: `Moved ${task.title} to ${status}` };
     }
     if (action === "assign") {
+      const cycle = checkWorkflowOutputTaskCycle(run, task.id, "assign");
+      if (!cycle.ok) throw new Error(cycle.reason);
       const patch = {};
       if (cfg.assignee !== undefined) patch.assignee = actor(cfg.assignee);
       if (cfg.orchestrator !== undefined) patch.orchestrator = actor(cfg.orchestrator);
@@ -4077,7 +4595,12 @@ export class Workflows {
         const changed = (cur?.kind ?? null) !== (patch.assignee?.kind ?? null) || (cur?.id ?? null) !== (patch.assignee?.id ?? null);
         if (changed) throw new Error("That task is running. Assign it when it stops.");
       }
-      tasks.save({ id: task.id, title: task.title, body: task.body, priority: task.priority, ...patch }, "system");
+      const nextLineage = advanceLineage(run.lineage, {
+        wfId: wf.id,
+        taskId: task.id,
+        ...(patch.assignee?.kind === "external" && { actor: externalByRef(patch.assignee.id) }),
+      });
+      tasks.save({ id: task.id, title: task.title, body: task.body, priority: task.priority, ...patch, externalLineage: nextLineage }, "system");
       return { outputs: { taskId: task.id }, summary: `Changed the roles of ${task.title}` };
     }
     // note
@@ -4143,7 +4666,10 @@ export class Workflows {
     // Panel refreshes and helper chats don't manage workflows.
     if (run?.panelId || chat?.helper) return tools;
 
-    const record = (_name, fn) => async (args) => {
+    const record = (name, fn) => async (args) => {
+      if (name !== "workflow_list" && name !== "workflow_get" && (agentOriginOf(task) || agentOriginOf(run))) {
+        throw new Error("External agents cannot modify or trigger workflows directly.");
+      }
       if (task?.stopped || wf.ws.closing) throw new Error("This turn is no longer active");
       return await fn(args);
     };
@@ -4288,18 +4814,20 @@ export class Workflows {
           "List all event-based Workflows with their paused/active state, trigger kinds, step counts, and latest run status.",
         parameters: { type: "object", properties: {} },
         handler: record("workflow_list", async () =>
-          wf.all.filter((w) => turnGrants(wf.ws, chat, task).workflow(w)).map((w) => {
-            const latest = wf.runs.find((r) => r.workflowId === w.id);
-            return {
-              id: w.id,
-              name: w.name,
-              description: w.description,
-              enabled: w.enabled,
-              triggers: w.nodes.filter((n) => n.kind === "trigger").map((n) => ({ id: n.id, kind: n.triggerKind, label: n.label })),
-              stepCount: w.nodes.length,
-              latestRun: latest ? { id: latest.id, status: latest.status, startedAt: latest.startedAt, error: latest.error } : null,
-            };
-          }),
+          wf.all
+            .filter((w) => turnGrants(wf.ws, chat, task).workflow(w) && checkExternalReadTool(wf.ws, run, task, "workflow.read", w.id, w.projectId ?? null))
+            .map((w) => {
+              const latest = wf.runs.find((r) => r.workflowId === w.id);
+              return {
+                id: w.id,
+                name: w.name,
+                description: w.description,
+                enabled: w.enabled,
+                triggers: w.nodes.filter((n) => n.kind === "trigger").map((n) => ({ id: n.id, kind: n.triggerKind, label: n.label })),
+                stepCount: w.nodes.length,
+                latestRun: latest ? { id: latest.id, status: latest.status, startedAt: latest.startedAt, error: latest.error } : null,
+              };
+            }),
         ),
       }),
       defineTool("workflow_get", {
@@ -4312,11 +4840,13 @@ export class Workflows {
         },
         handler: record("workflow_get", async ({ id }) => {
           const item = wf.get(id);
-          if (!turnGrants(wf.ws, chat, task).workflow(item)) throw new Error("Choose a workflow available to your role.");
+          if (!turnGrants(wf.ws, chat, task).workflow(item) || !checkExternalReadTool(wf.ws, run, task, "workflow.read", item.id, item.projectId ?? null)) {
+            throw new Error("Choose a workflow available to your role.");
+          }
           return {
-            workflow: sanitizeWorkflow(item),
+            workflow: run?.inbox ? { id: item.id, name: item.name, enabled: item.enabled, nodes: item.nodes.map(({ id, kind, label }) => ({ id, kind, label })) } : sanitizeWorkflow(item),
             fields: analyzeWorkflowFields(item),
-            runs: wf.listRuns(id, 10),
+            runs: run?.inbox ? wf.listRuns(id, 10).map(({ id, status, startedAt }) => ({ id, status, startedAt })) : wf.listRuns(id, 10),
           };
         }),
       }),

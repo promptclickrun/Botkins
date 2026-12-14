@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { Copy, Eye, Link, Pencil, Plus, Share2, Trash2, UserMinus, UserPlus, Users } from "lucide-react-native";
+import { Bot, Copy, Eye, Link, Pencil, Plus, Share2, Trash2, UserMinus, UserPlus, Users } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, Share, View } from "react-native";
 import type { Group as TeamGroup, Invite, JoinRequest, Member, Role } from "@/link/types";
@@ -87,6 +87,7 @@ export default function Team() {
       <Members roles={team.roles} members={team.members} groups={team.groups} online={online} />
       <Groups groups={team.groups} roles={team.roles} online={online} />
       <Roles roles={team.roles} groups={team.groups} online={online} />
+      <ExternalAgentsEntry />
       {team.audit && <TeamActivity events={team.audit} />}
     </Page>
   );
@@ -314,6 +315,25 @@ function Roles({ roles, groups, online }: { roles: Role[]; groups: TeamGroup[]; 
           return <Row key={role.id} title={role.name} subtitle={uses ? uses + (uses === 1 ? " group" : " groups") : undefined} value={role.bots === "all" ? "All agents" : String(role.bots.length)} chevron disabled={!online} onPress={() => router.push({ pathname: "/settings/team/role", params: { id: role.id } })} />;
         })}
         <Row leading={<IconTile icon={Plus} />} title="New role" tone="accent" disabled={!online} onPress={() => router.push({ pathname: "/settings/team/role", params: { id: "new" } })} />
+      </Group>
+    </View>
+  );
+}
+
+function ExternalAgentsEntry() {
+  const supported = useCapability("external-agents-v1");
+  return (
+    <View>
+      <Label>External agents</Label>
+      <Group>
+        <Row
+          leading={<IconTile icon={Bot} />}
+          title="External agents"
+          subtitle={supported ? "Each agent has a separate Inbox on this computer." : "Update the app on your computer"}
+          subtitleLines={2}
+          chevron
+          onPress={() => router.push("/settings/team/external")}
+        />
       </Group>
     </View>
   );

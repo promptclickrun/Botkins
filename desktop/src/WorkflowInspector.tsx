@@ -5,6 +5,8 @@
 //   and Retry from failed step (using the node's current settings).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { externalActors, workflowTarget } from "./shared/externalActors";
+import { useExternalActors } from "./useExternalActors";
 import {
   AlertTriangle,
   Check,
@@ -39,6 +41,7 @@ import type {
   Bot,
   Chat,
   ModelInfo,
+  State,
   Workflow,
   WorkflowConditionRule,
   WorkflowFieldDef,
@@ -1316,6 +1319,7 @@ function GithubOutputSettings({
 }
 
 interface Props {
+  host?: NonNullable<State["remote"]>["using"];
   workflow: Workflow;
   node: WorkflowNode | null;
   analysis?: NodeFieldAnalysis;
@@ -1458,6 +1462,7 @@ function OutputFieldsEditor({
 }
 
 export function WorkflowInspector({
+  host,
   workflow,
   node,
   analysis,
@@ -1493,6 +1498,9 @@ export function WorkflowInspector({
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const selectedRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
+  const directory = useExternalActors(host, isOwner && node?.kind === "agent" ? workflow.id : undefined);
+  const targets = externalActors(directory.agents, bots, "workflows", workflow.id, workflow.projectId);
+  const externalId = node?.config?.actor?.kind === "external" ? node.config.actor.id : undefined;
   const selectedRunUncertain = useMemo(
     () => resolveGithubUncertainDetails(selectedRun, workflow.nodes),
     [selectedRun, workflow.nodes],
@@ -2110,9 +2118,13 @@ export function WorkflowInspector({
               {node.kind === "agent" && (
                 <>
                   <div className="wf-field-group">
-                    <label className="wf-label">Bot</label>
-                    <select value={node.config.botId || ""} onChange={(e) => setConfig({ botId: e.target.value || undefined })}>
+                    <label className="wf-label" htmlFor="wf-agent-target">Teammate</label>
+                    <select id="wf-agent-target" value={externalId ? `external:${externalId}` : node.config.botId || ""} onChange={(e) => setConfig(workflowTarget(e.target.value, targets))}>
                       <option value="">Primary bot</option>
+                      {externalId && !targets.some(a => a.id === externalId) && <option disabled value={`external:${externalId}`}>External agent unavailable</option>}
+                      {targets.length > 0 && <optgroup label="External agents" disabled={!!node.config.credentials?.length}>
+                        {targets.map(agent => <option key={agent.id} value={`external:${agent.id}`}>{agent.name}</option>)}
+                      </optgroup>}
                       {bots.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.name}
@@ -2127,7 +2139,8 @@ export function WorkflowInspector({
                     analysis={analysis}
                     placeholder="What should the bot do? Type {{ to insert trigger or upstream fields…"
                   />
-                  <WorkflowCredentialsSection
+                  {directory.error && <p role="alert">{directory.error}</p>}
+                  {!externalId && <WorkflowCredentialsSection
                     workflow={workflow}
                     nodeId={node.id}
                     credentials={Array.isArray(node.config.credentials) ? node.config.credentials : []}
@@ -2136,7 +2149,7 @@ export function WorkflowInspector({
                     autoOpen={autoOpenCredentialsNodeId === node.id}
                     onAutoOpenHandled={onAutoOpenCredentialsHandled}
                     onChange={(patch) => setConfig(patch)}
-                  />
+                  />}
                   <div className="wf-field-group">
                     <label className="wf-label">Reply field name</label>
                     <input

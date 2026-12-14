@@ -71,5 +71,6 @@ export function reconcileTeamWork(ws, before, team) {
     }
   }
   if (counts.discarded || counts.paused) ws.save();
+  ws.inbox?.recheckAccess?.(team);
   return counts;
 }

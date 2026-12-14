@@ -58,7 +58,7 @@ For each mutation, supply **one JSON object on standard input**. Include a new `
 
 | Command before `BOT` | Additional JSON fields |
 | --- | --- |
-| `send` | `text`, optional `threadId`, `conversationId`, `attachments`. Returns a request receipt. The answer arrives in the event stream. |
+| `send` | `text`, optional `threadId`, `conversationId`, `attachments`. For an [owner decision](../../desktop/docs/external-inbox.md#check-delivery-or-request-a-decision), supply `choices` instead of attachments. Returns a request receipt. The answer arrives in the event stream. |
 | `claim` | `requestId`, optional `leaseMs`. Keep the returned `leaseId`. A claim is not an acknowledgement. |
 | `acknowledge`, `renew` | `requestId`, `leaseId`. Acknowledge only state `claimed`. Renew before expiry with optional `leaseMs`. |
 | `progress`, `reply` | `requestId`, `leaseId`, `text`. A reply may include `attachments`. Neither ends work. |

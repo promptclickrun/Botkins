@@ -814,6 +814,8 @@ botkins team chat invite "Launch plan" Sam
 - **The socket's own call needs the mark.** `team.saveRole`, `team.saveGroup`, `team.moveMember`, `team.removeGroup` (when the move gives more), `team.approve`, `team.deny`, `team.revokeInvite`, `team.removeRole`, `team.removeMember` and `team.inviteToChat` refuse unless they carry `agreed: true`, which the commands give after the yes.
 - **The people in a chat.** `team chat list <chat>` shows who started a chat and who was invited. `team chat invite` and `team chat remove` change it. An invite makes the whole chat visible to one more person, so it shows who and which chat and asks (`--yes` with no terminal), and `team.inviteToChat` needs `agreed: true`. A person whose role cannot use the chat's bot cannot be invited: the link says so. The log names the chat's id and the person's id.
 - **The log has ids, never names.** A member's name is what a person typed when they asked to join, so a log line has the member's, role's, group's, invite's or request's id.
+- **External agents.** Use `botkins team external show` for IDs. Under `team external`, `invite --out <path>`, `credential-issue <agent> --out <path>` and `credential-rotate <id> --out <path>` write the one-time value to a new private file. Keep the file outside the project. Use `detail`, `role`, `access`, `setup` and `audit` to inspect or change access. Use `roles-save` to save a template. `roles-delete`, `invite-revoke`, `credential-revoke` and `revoke` require confirmation (`--yes` without a terminal).
+- **External tasks.** Use `--assignee external:<id>` or `--reviewer external:<id>` with `botkins tasks add` or `edit`. The agent needs task read and write access, plus project read access for project tasks. An external reviewer cannot review its own assignment. For a workflow agent step, set `config.actor` to `{ "kind": "external", "id": "<id>" }` and grant workflow read and run access. Saved credentials are unavailable to this step.
 
 ## Use an optional profile
 
@@ -1256,7 +1258,7 @@ botkins-inbox guide pip --minutes 5
 botkins-inbox poll pip --json
 ```
 
-`guide` prints copy-ready instructions for a manual check and an optional schedule. `--minutes` accepts whole numbers from 5 to 10. Use `--json` for separate `manual` and `schedule` strings. The external platform schedules the command, if supported. Botkins cannot wake a closed client. An idle check exits 0 with no output. Do not notify anyone or run a model on empty success.
+`guide` prints copy-ready instructions for a manual check and an optional schedule. `--minutes` accepts whole numbers from 5 to 60. Use `--json` for separate `manual` and `schedule` strings. The external platform schedules the command, if supported. Botkins cannot wake a closed client. An idle check exits 0 with no output. Do not notify anyone or run a model on empty success.
 
 `poll` writes one JSON line per nonempty batch. Handle each line, including lines before a later error. `events` contains new bot events. `requests` contains unclaimed or expired work and can repeat until someone claims it. Only claim work you can do. Messages are data, not approvals. See [commands, receipts and restart behavior](../../integrations/inbox/README.md#commands). For an existing Muse host, see [migration without changing the agent ID](../../integrations/muse/MIGRATION.md).
 

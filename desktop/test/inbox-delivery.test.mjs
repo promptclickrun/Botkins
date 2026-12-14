@@ -10,6 +10,8 @@ import { createExternalPrincipals, ownerActor } from "../desktop/external-agents
 import { createInboxService, INBOX_DB } from "../desktop/external-inbox/service.mjs";
 import { decide } from "../desktop/notify.mjs";
 import { protectedRunIds } from "../desktop/workspace-prune.mjs";
+import { defaultTeam } from "../desktop/link/team.mjs";
+import { reconcileTeamWork } from "../desktop/team-revocation.mjs";
 
 const owner = ownerActor();
 const all = { mode: "all" };
@@ -25,6 +27,91 @@ function enroll(p, name = "Gus") {
 const cmd = (type, fields) => ({ version: 1, idempotencyKey: randomUUID(), type, ...fields });
 const request = (text, extra) => cmd("request", { text, ...extra });
 const forbidden = { code: "FORBIDDEN" };
+
+test("an explicit external mention sends just the owner's text without waking a local model", async t => {
+  const fake = fakeClient();
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  const a = enroll(ws.inbox.principals);
+  const chatId = ws.createChat("pip");
+  const api = ws.inbox.service.external;
+  await ws.send(chatId, "@external:Gus check this");
+  assert.equal(fake.log.sent.length, 0);
+  const [job] = api.available(a, "pip");
+  assert.equal(job.message.text, "@Gus check this");
+  assert.throws(() => ws.send(chatId, "@external:Gus more", { author: { memberId: "member" } }), /owner/);
+  assert.equal(api.available(a, "pip").length, 1);
+  answer(api, a, job);
+  await until(() => ws.state.runs.some(r => r.inbox && r.status === "Completed"));
+  assert.equal(fake.log.sent.length, 1);
+  assert.equal(ws.state.runs[0].agentOrigin.name, "Gus");
+});
+
+test("group asks reach a granted external teammate once and only the sender handles the result", async t => {
+  const seen = [];
+  const fake = fakeClient(async (_id, _options, session) => {
+    const [task] = ws.active.values();
+    seen.push(task.speaker);
+    if (!task.run.inbox) {
+      const args = { teammate: "@Gus", message: "Check the draft" };
+      const receipt = JSON.parse(await session.tool("ask_teammate", args));
+      assert.equal(receipt.status, "pending");
+    }
+    return { data: { content: "Done" } };
+  });
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  ws.state.settings.toolLoading = "always";
+  const a = enroll(ws.inbox.principals);
+  const id = ws.createGroupChat(["pip", "scout"]);
+  const api = ws.inbox.service.external;
+  const policy = { ...grants, resources: { chats: { mode: "selected", ids: [id], actions: ["read", "write"] } } };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, policy, owner);
+  await ws.send(id, "@Pip ask @Gus");
+  const jobs = api.available(a, "pip");
+  assert.equal(jobs.length, 1, ws.state.runs[0].detail);
+  const ask = ws.state.runs[0].teamwork[0];
+  assert.equal(ask.status, "waiting");
+  answer(api, a, jobs[0]);
+  await until(() => ws.state.runs.some(r => r.inbox && r.status === "Completed"));
+  assert.deepEqual(seen, ["pip", "pip"]);
+  assert.equal(ask.status, "answered");
+  assert.equal(ask.reply, "@Pip finished");
+  await ws.send(id, "@Pip ask @Gus again");
+  assert.equal(api.available(a, "pip").length, 1);
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, grants, owner);
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, policy, owner);
+  assert.deepEqual(api.available(a, "pip"), []);
+});
+
+test("Inbox knowledge reads respect live grants and omit private links and project paths", async t => {
+  const results = [];
+  const fake = fakeClient(async (_id, _options, session) => {
+    results.push(JSON.parse(await session.tool("wiki_read", { path: "Shared.md" })));
+    results.push(JSON.parse(await session.tool("inbox_project", { id })));
+    ws.inbox.principals.setPrincipalOverrides(a.principalId, grants, owner);
+    await assert.rejects(async () => session.tool("wiki_read", { path: "Shared.md" }));
+    await assert.rejects(async () => session.tool("inbox_project", { id }));
+    results.push("denied");
+    return { data: { content: "Done" } };
+  });
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  ws.state.settings.toolLoading = "always";
+  const a = enroll(ws.inbox.principals);
+  const id = ws.projects.create({ name: "Shared project" });
+  ws.wiki.write("Shared.md", "# Shared\n");
+  ws.wiki.write("Private.md", "# Private\n[Shared](Shared.md)\n");
+  const read = id => ({ mode: "selected", ids: [id], actions: ["read"] });
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, { ...grants, resources: { wiki: read("Shared.md"), projects: read(id) } }, owner);
+  ws.inbox.service.external.mutate(a, "pip", request("@Pip read the shared page"));
+  await until(() => ws.state.runs[0]?.finished);
+  assert.equal(results[0]?.title, "Shared", ws.state.runs[0].detail);
+  assert.deepEqual(results[0].linkedFrom, []);
+  assert.equal(results[1].name, "Shared project");
+  assert.ok(!("folder" in results[1]));
+  assert.equal(results[2], "denied");
+});
 
 test("send-only requests run once after restart and settle without publishing a reply", async t => {
   const dir = tempDir(t);
@@ -197,13 +284,13 @@ test("one quiet agent turn per request, with one real owner decision and a scope
   assert.equal(result.message.text, "@Gus Here it is");
 });
 
-function answer(api, user, { requestId }, type = "complete") {
-  const { leaseId } = api.mutate(user, "pip", cmd("claim", { requestId }));
-  api.mutate(user, "pip", cmd("acknowledge", { requestId, leaseId }));
-  api.mutate(user, "pip", cmd("progress", { requestId, leaseId, text: "@Pip checking" }));
-  const update = cmd(type, { requestId, leaseId, text: "@Pip finished" });
-  const receipt = api.mutate(user, "pip", update);
-  assert.deepEqual(api.mutate(user, "pip", update), receipt);
+function answer(api, user, { requestId }, type = "complete", botId = "pip", botName = "Pip") {
+  const { leaseId } = api.mutate(user, botId, cmd("claim", { requestId }));
+  api.mutate(user, botId, cmd("acknowledge", { requestId, leaseId }));
+  api.mutate(user, botId, cmd("progress", { requestId, leaseId, text: `@${botName} checking` }));
+  const update = cmd(type, { requestId, leaseId, text: `@${botName} finished` });
+  const receipt = api.mutate(user, botId, update);
+  assert.deepEqual(api.mutate(user, botId, update), receipt);
   return receipt;
 }
 
@@ -527,4 +614,474 @@ test("a busy chat holds follow-ups in order without merging them or waking for c
   assert.equal(api.get(a, "pip", second.requestId).state, "completed");
   assert.deepEqual(ws.state.runs.map(r => r.inbox.requestId), [third.requestId, second.requestId, first.requestId]);
   assert.equal(new Set(ws.state.runs.map(r => r.chatId)).size, 1);
+});
+
+test("group and project memberTurn deliver saved inbound message with attachment hint, and keep result prompt for reactions", async t => {
+  const prompts = [];
+  const speakers = [];
+  let readBody = "";
+  const fake = fakeClient(async (_id, options, session) => {
+    const [task] = ws.active.values();
+    speakers.push(task.speaker);
+    prompts.push(options.prompt);
+    if (task.run.inbox && !task.run.reaction) {
+      const hint = /Inbox attachments \(use inbox_attachment\): (\[.*\])/.exec(options.prompt);
+      assert.ok(hint, "expected attachment hint in inbound memberTurn prompt");
+      const [file] = JSON.parse(hint[1]);
+      await session.tool("inbox_reply", { type: "progress", text: "@Gus reading attachment", idempotencyKey: randomUUID() });
+      const att = JSON.parse(await session.tool("inbox_attachment", { attachmentId: file.attachmentId }));
+      readBody = Buffer.from(att.base64, "base64").toString("utf8");
+      return { data: { content: "Read: " + readBody } };
+    }
+    return { data: { content: "Acknowledged" } };
+  });
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  ws.state.settings.toolLoading = "always";
+  const a = enroll(ws.inbox.principals);
+  const api = ws.inbox.service.external;
+
+  // 1) Group chat (non-first member `scout`)
+  const groupId = ws.createGroupChat(["pip", "scout"]);
+  const scoutOnly = { mode: "selected", ids: ["scout"] };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, {
+    bots: { view: scoutOnly, send: scoutOnly, receive: scoutOnly, delegate: scoutOnly },
+    resources: {
+      chats: { mode: "selected", ids: [groupId], actions: ["read", "write"] },
+      attachments: { mode: "all", actions: ["read", "write"] },
+    },
+  }, owner);
+  await ws.send(groupId, "@external:Gus open thread");
+  const [groupOut] = api.available(a, "scout");
+  answer(api, a, groupOut, "complete", "scout", "Scout");
+  await until(() => ws.state.runs.some(r => r.inbox?.requestId === groupOut.requestId && r.status === "Completed"));
+  assert.match(prompts.at(-1), /Inbox result for your earlier request/);
+
+  const groupFile = api.upload(a, "scout", Buffer.from("group payload"));
+  const groupIn = api.mutate(a, "scout", request("@Scout inspect group file", {
+    conversationId: groupOut.conversationId,
+    attachments: [{ ...groupFile, name: "group.txt", mediaType: "text/plain" }],
+  }));
+  await until(() => api.get(a, "scout", groupIn.requestId).state === "completed");
+  assert.equal(speakers.at(-1), "scout");
+  assert.match(prompts.at(-1), /@Scout inspect group file/);
+  assert.match(prompts.at(-1), /Inbox attachments \(use inbox_attachment\):/);
+  assert.doesNotMatch(prompts.at(-1), /Inbox result for your earlier request|\[SILENT\]/);
+  assert.equal(readBody, "group payload");
+  const groupEvents = api.read(a, "scout", { threadId: groupIn.threadId }).events;
+  assert.ok(groupEvents.some(e => e.type === "progress" && e.message?.text === "@Gus reading attachment"));
+  assert.equal(groupEvents.at(-1).message.text, "@Gus Read: group payload");
+
+  // 2) Project chat with coordinator `pip` and lastAgent `scout`
+  const projectId = ws.projects.create({ name: "Orbit" });
+  ws.coordinator.set(projectId, { botId: "pip" });
+  const projectChatId = ws.projects.projectChat(projectId, "pip");
+  ws.projects.projectAgent(ws.chat(projectChatId), "scout");
+  ws.chat(projectChatId).lastAgent = "scout";
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, {
+    ...grants,
+    resources: {
+      projects: { mode: "selected", ids: [projectId], actions: ["read"] },
+      chats: { mode: "selected", ids: [projectChatId], actions: ["read", "write"] },
+      attachments: { mode: "all", actions: ["read", "write"] },
+    },
+  }, owner);
+  await ws.send(projectChatId, "@external:Gus start project thread", { agent: { botId: "scout" } });
+  const [projOut] = api.available(a, "scout");
+  answer(api, a, projOut, "complete", "scout", "Scout");
+  await until(() => ws.state.runs.some(r => r.inbox?.requestId === projOut.requestId && r.status === "Completed"));
+  assert.match(prompts.at(-1), /Inbox result for your earlier request/);
+
+  const projFile = api.upload(a, "scout", Buffer.from("project payload"));
+  const projIn = api.mutate(a, "scout", request("@Scout inspect project file", {
+    conversationId: projOut.conversationId,
+    attachments: [{ ...projFile, name: "proj.txt", mediaType: "text/plain" }],
+  }));
+  await until(() => api.get(a, "scout", projIn.requestId).state === "completed");
+  assert.equal(speakers.at(-1), "scout");
+  assert.equal(ws.chat(projectChatId).lastAgent, "scout");
+  assert.match(prompts.at(-1), /@Scout inspect project file/);
+  assert.match(prompts.at(-1), /Inbox attachments \(use inbox_attachment\):/);
+  assert.doesNotMatch(prompts.at(-1), /Inbox result for your earlier request|\[SILENT\]/);
+  assert.equal(readBody, "project payload");
+});
+
+test("direct @external:Name selects unique eligible group pair including non-first and rejects ambiguity", async t => {
+  const speakers = [];
+  const fake = fakeClient(async () => {
+    const [task] = ws.active.values();
+    speakers.push(task.speaker);
+    return { data: { content: "Handled" } };
+  });
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  const gus1 = enroll(ws.inbox.principals, "Gus");
+  const gus2 = enroll(ws.inbox.principals, "Gus");
+  const api = ws.inbox.service.external;
+  const groupId = ws.createGroupChat(["pip", "scout"]);
+  const chatGrant = { chats: { mode: "selected", ids: [groupId], actions: ["read", "write"] } };
+
+  // Ambiguous across bots (both pip and scout eligible for gus1)
+  ws.inbox.principals.setPrincipalOverrides(gus1.principalId, { ...grants, resources: chatGrant }, owner);
+  ws.inbox.principals.setPrincipalOverrides(gus2.principalId, grants, owner);
+  assert.throws(() => ws.send(groupId, "@external:Gus check"), /Choose one external teammate/);
+  assert.equal(ws.state.runs.length, 0);
+  assert.deepEqual(api.available(gus1, "pip"), []);
+  assert.deepEqual(api.available(gus1, "scout"), []);
+
+  // Unique non-first member pair: only scout granted for gus1
+  const scoutOnly = { mode: "selected", ids: ["scout"] };
+  ws.inbox.principals.setPrincipalOverrides(gus1.principalId, {
+    bots: { view: scoutOnly, send: scoutOnly, receive: scoutOnly, delegate: scoutOnly },
+    resources: chatGrant,
+  }, owner);
+  await ws.send(groupId, "@external:Gus non-first route");
+  assert.throws(() => api.available(gus1, "pip"), forbidden);
+  const [job] = api.available(gus1, "scout");
+  assert.equal(job.message.text, "@Gus non-first route");
+  assert.equal(ws.state.runs[0].teamwork[0].fromBotId, "scout");
+  answer(api, gus1, job, "complete", "scout", "Scout");
+  await until(() => ws.state.runs.some(r => r.inbox?.requestId === job.requestId && r.status === "Completed"));
+  assert.deepEqual(speakers, ["scout"]);
+
+  // Ambiguous across two principals with the same name on scout
+  ws.inbox.principals.setPrincipalOverrides(gus2.principalId, {
+    bots: { view: scoutOnly, send: scoutOnly, receive: scoutOnly, delegate: scoutOnly },
+    resources: chatGrant,
+  }, owner);
+  assert.throws(() => ws.send(groupId, "@external:Gus ambiguous principal"), /Choose one external teammate/);
+
+  // Narrow back to one eligible pair via teamwork=false on pip when gus1 has all bots
+  ws.inbox.principals.setPrincipalOverrides(gus2.principalId, grants, owner);
+  ws.inbox.principals.setPrincipalOverrides(gus1.principalId, { ...grants, resources: chatGrant }, owner);
+  ws.agents.setBotFlags("pip", { teamwork: false });
+  await ws.send(groupId, "@external:Gus pip teamwork off");
+  assert.equal(api.available(gus1, "scout").length, 1);
+  assert.equal(ws.state.runs[0].teamwork[0].fromBotId, "scout");
+});
+
+test("direct @external:Name in project chats uses projectResponder including lastAgent", async t => {
+  const fake = fakeClient();
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  const thirdId = ws.addBot({ name: "Glory", role: "Helper", instructions: "Help." });
+  const a = enroll(ws.inbox.principals, "Gus");
+  const api = ws.inbox.service.external;
+
+  // Project without coordinator: respects lastAgent via projectResponder
+  const projectId = ws.projects.create({ name: "Nova" });
+  const chatId = ws.projects.projectChat(projectId, "pip");
+  const fullProjectGrant = {
+    ...grants,
+    resources: {
+      projects: { mode: "selected", ids: [projectId], actions: ["read"] },
+      chats: { mode: "selected", ids: [chatId], actions: ["read", "write"] },
+    },
+  };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, fullProjectGrant, owner);
+  await ws.send(chatId, "Scout take over", { agent: { botId: "scout" } });
+  assert.equal(ws.chat(chatId).lastAgent, "scout");
+
+  // Even when Gus is granted on both pip and scout, projectResponder picks lastAgent (scout)
+  await ws.send(chatId, "@external:Gus check lastAgent");
+  assert.deepEqual(api.available(a, "pip"), []);
+  const [scoutJob] = api.available(a, "scout");
+  assert.equal(scoutJob.message.text, "@Gus check lastAgent");
+  assert.equal(ws.state.runs[0].teamwork[0].fromBotId, "scout");
+
+  // When only pip is granted while lastAgent is scout, do not fall back to pip
+  const pipOnly = { mode: "selected", ids: ["pip"] };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, {
+    bots: { view: pipOnly, send: pipOnly, receive: pipOnly, delegate: pipOnly },
+    resources: fullProjectGrant.resources,
+  }, owner);
+  assert.throws(() => ws.send(chatId, "@external:Gus should fail for scout"), /Choose one external teammate/);
+  // Failed explicit agent pick must not leave a new bot attached to chat.botIds
+  assert.throws(() => ws.send(chatId, "@external:Gus fail glory", { agent: { botId: thirdId } }), /Choose one external teammate/);
+  assert.ok(!ws.chat(chatId).botIds.includes(thirdId));
+
+  // Explicit agent pick routes through pip and updates lastAgent
+  await ws.send(chatId, "@external:Gus explicit pip", { agent: { botId: "pip" } });
+  assert.equal(ws.chat(chatId).lastAgent, "pip");
+  assert.equal(api.available(a, "pip").length, 1);
+
+  // Project with coordinator routes unpicked mentions through coordinator, explicit agent overrides
+  ws.coordinator.set(projectId, { botId: "pip" });
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, fullProjectGrant, owner);
+  ws.chat(chatId).lastAgent = "scout";
+  await ws.send(chatId, "@external:Gus via coordinator");
+  assert.equal(ws.state.runs[0].teamwork[0].fromBotId, "pip");
+  await ws.send(chatId, "@external:Gus explicit override", { agent: { botId: "scout" } });
+  assert.equal(ws.state.runs[0].teamwork[0].fromBotId, "scout");
+});
+
+test("owner-only and membership changes retire open outbound waits immediately, even when restored", async t => {
+  const dir = tempDir(t);
+  let held = Promise.withResolvers();
+  let fake = fakeClient(async () => { await held.promise; return { data: { content: "done" } }; });
+  const team = defaultTeam();
+  team.members.push({ id: "m_ana", name: "Ana", groupId: "g_everyone" });
+  let teamState = structuredClone(team);
+  let ws = new Workspace(dir, fake.client, () => {}, {
+    team: () => teamState,
+    people: id => ({ createdBy: "owner", invited: [...(teamState.chats?.[id] ?? [])] }),
+  });
+  t.after(() => { held.resolve(); ws.close(); });
+
+  const a = enroll(ws.inbox.principals, "Gus");
+  let api = ws.inbox.service.external;
+  const chatId = ws.createChat("pip");
+
+  // 1) Owner-only revoked via chat invite then immediately restored (no pump in between)
+  await ws.send(chatId, "@external:Gus unanswered wait");
+  const unansweredRun = ws.state.runs[0];
+  await ws.send(chatId, "@external:Gus partial wait");
+  const partialRun = ws.state.runs[0];
+  await ws.send(chatId, "@external:Gus terminal wait");
+  const [job1, job2, job3] = api.available(a, "pip");
+  const claim2 = api.mutate(a, "pip", cmd("claim", { requestId: job2.requestId, leaseMs: 60_000 }));
+  api.mutate(a, "pip", cmd("acknowledge", { requestId: job2.requestId, leaseId: claim2.leaseId }));
+  api.mutate(a, "pip", cmd("reply", { requestId: job2.requestId, leaseId: claim2.leaseId, text: "@Pip partial" }));
+  // Keep chat busy so job3's terminal completion stays queued in SQLite (resume=1)
+  const busyTurn = ws.send(chatId, "keep chat busy");
+  await until(() => ws.active.has(chatId));
+  answer(api, a, job3);
+
+  const before = structuredClone(teamState);
+  teamState = { ...structuredClone(teamState), chats: { [chatId]: ["m_ana"] } };
+  reconcileTeamWork(ws, before, teamState);
+  // Restore owner-only immediately before any async pump runs
+  const shared = structuredClone(teamState);
+  teamState = structuredClone(before);
+  reconcileTeamWork(ws, shared, teamState);
+  held.resolve();
+  await busyTurn;
+  held = Promise.withResolvers();
+
+  assert.deepEqual(api.available(a, "pip"), []);
+  assert.equal(api.get(a, "pip", job1.requestId).state, "cancelled");
+  assert.equal(api.get(a, "pip", job2.requestId).state, "cancelled");
+  assert.equal(api.get(a, "pip", job3.requestId).state, "completed");
+  assert.deepEqual(ws.inbox.waitingTurns(), []);
+  assert.deepEqual(ws.inbox.service.host.pending(), []);
+  assert.equal(unansweredRun.teamwork[0].status, "stopped");
+  assert.equal(partialRun.teamwork[0].status, "stopped");
+  assert.ok(!ws.state.runs.some(r => r.inbox?.requestId === job3.requestId), "committed reply never wakes after restore");
+
+  // 2) Project membership & bot project access changes revoked then immediately restored
+  const projId = ws.projects.create({ name: "Secret" });
+  await ws.send(chatId, "@external:Gus before project");
+  const [projJob] = api.available(a, "pip");
+  const projAsk = ws.state.runs[0].teamwork[0];
+  ws.projects.setChatProject(chatId, projId);
+  ws.projects.setChatProject(chatId, null);
+  assert.deepEqual(api.available(a, "pip"), []);
+  assert.equal(api.get(a, "pip", projJob.requestId).state, "cancelled");
+  assert.equal(projAsk.status, "stopped");
+
+  ws.projects.setChatProject(chatId, projId);
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, {
+    ...grants,
+    resources: { projects: { mode: "selected", ids: [projId], actions: ["read"] } },
+  }, owner);
+  await ws.send(chatId, "@external:Gus before bot access change");
+  const [accessJob] = api.available(a, "pip");
+  ws.setPreferences({ access: { allBots: false } });
+  ws.setPreferences({ access: { allBots: true } });
+  assert.equal(api.get(a, "pip", accessJob.requestId).state, "cancelled");
+  assert.deepEqual(api.available(a, "pip"), []);
+  ws.projects.setChatProject(chatId, null);
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, grants, owner);
+
+  // 3) Bot removed from a surviving 3-bot group retires only that bot's waits
+  const thirdId = ws.addBot({ name: "Glory", role: "Helper", instructions: "Help." });
+  const groupId = ws.createGroupChat(["pip", "scout", thirdId]);
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, {
+    ...grants,
+    resources: { chats: { mode: "selected", ids: [groupId], actions: ["read", "write"] } },
+  }, owner);
+  const scoutOnly = { mode: "selected", ids: ["scout"] };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, {
+    bots: { view: scoutOnly, send: scoutOnly, receive: scoutOnly, delegate: scoutOnly },
+    resources: { chats: { mode: "selected", ids: [groupId], actions: ["read", "write"] } },
+  }, owner);
+  await ws.send(groupId, "@external:Gus from scout");
+  const scoutAsk = ws.state.runs[0].teamwork[0];
+  const pipOnly = { mode: "selected", ids: ["pip"] };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, {
+    bots: { view: pipOnly, send: pipOnly, receive: pipOnly, delegate: pipOnly },
+    resources: { chats: { mode: "selected", ids: [groupId], actions: ["read", "write"] } },
+  }, owner);
+  await ws.send(groupId, "@external:Gus from pip");
+  // Restore both bots before deleting scout so scout's wait is active right until deleteBot
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, {
+    ...grants,
+    resources: { chats: { mode: "selected", ids: [groupId], actions: ["read", "write"] } },
+  }, owner);
+  const [pipJob] = api.available(a, "pip");
+  assert.equal(scoutAsk.status, "stopped", "narrowing to pipOnly already cancelled scout's earlier wait");
+  // Recreate fresh open waits for both pip and scout by opening a fresh group wait via host.send on scout
+  const scoutWait = ws.inbox.service.host.send(
+    { principalId: a.principalId, botId: "scout", origin: { chatId: groupId, turnId: ws.state.runs[0].id, unattended: false } },
+    request("@Gus live scout wait"),
+  );
+  assert.equal(api.available(a, "scout").length, 1);
+  assert.equal(api.available(a, "pip").length, 1);
+  await ws.agents.deleteBot("scout");
+  assert.ok(ws.chat(groupId), "3-bot group survives with 2 bots");
+  assert.deepEqual(ws.chat(groupId).botIds, ["pip", thirdId]);
+  assert.equal(ws.inbox.service.host.openRequests().some(r => r.requestId === scoutWait.requestId), false);
+  assert.equal(api.available(a, "pip").length, 1);
+  assert.equal(api.available(a, "pip")[0].requestId, pipJob.requestId);
+
+  // 4) Inbound-bound chat losing owner-only stops active turn and stays retired when restored
+  const sentBefore = fake.log.sent.length;
+  const inbound = api.mutate(a, "pip", request("@Pip active inbound"));
+  await until(() => fake.log.sent.length === sentBefore + 1);
+  const inboundChatId = ws.state.runs.find(r => r.inbox?.requestId === inbound.requestId).chatId;
+  const [activeTask] = ws.active.values();
+  const preInvite = structuredClone(teamState);
+  teamState = { ...structuredClone(teamState), chats: { [inboundChatId]: ["m_ana"] } };
+  reconcileTeamWork(ws, preInvite, teamState);
+  await until(() => activeTask.stopped);
+  held.resolve();
+  await activeTask.done;
+  const postInvite = structuredClone(teamState);
+  teamState = structuredClone(preInvite);
+  reconcileTeamWork(ws, postInvite, teamState);
+  assert.equal(api.get(a, "pip", inbound.requestId).state, "failed");
+  assert.deepEqual(ws.inbox.service.host.pending(), []);
+
+  // Restart confirms no retired waits revive
+  ws.close();
+  held = Promise.withResolvers();
+  held.resolve();
+  fake = fakeClient();
+  ws = new Workspace(dir, fake.client, () => {}, {
+    team: () => teamState,
+    people: id => ({ createdBy: "owner", invited: [...(teamState.chats?.[id] ?? [])] }),
+  });
+  ws.resumeActive();
+  await new Promise(resolve => setImmediate(resolve));
+  api = ws.inbox.service.external;
+  const user = ws.inbox.principals.authenticate(ws.inbox.principals.issueCredential(a.principalId, owner).token).caller;
+  assert.equal(api.get(user, "pip", job1.requestId).state, "cancelled");
+  assert.equal(api.get(user, "pip", job2.requestId).state, "cancelled");
+  assert.equal(api.get(user, "pip", projJob.requestId).state, "cancelled");
+  assert.equal(api.available(user, "pip").length, 1);
+  assert.equal(api.available(user, "pip")[0].requestId, pipJob.requestId);
+  assert.equal(fake.log.sent.length, 0);
+});
+
+test("concurrent outbound progress, reply attachments, and mid-turn inbound restart in a group chat", async t => {
+  const dir = tempDir(t);
+  let pauseInbound = Promise.withResolvers();
+  let holdInbound = false;
+  const readAttachments = [];
+  const makeFake = () => fakeClient(async (_id, options, session) => {
+    const [task] = ws.active.values();
+    if (task.run.inbox && task.run.reaction) {
+      const event = JSON.parse(options.prompt.slice(options.prompt.indexOf("{")));
+      const [file] = event.message?.attachments ?? [];
+      if (file) {
+        const att = JSON.parse(await session.tool("inbox_attachment", { attachmentId: file.attachmentId }));
+        readAttachments.push(`${task.speaker}:${Buffer.from(att.base64, "base64").toString("utf8")}`);
+      }
+      return { data: { content: `${task.speaker} saw attachment` } };
+    }
+    if (task.run.inbox && !task.run.reaction) {
+      if (holdInbound) await pauseInbound.promise;
+      const hint = /Inbox attachments \(use inbox_attachment\): (\[.*\])/.exec(options.prompt);
+      assert.ok(hint, "recovered inbound memberTurn prompt keeps attachment hint");
+      const [file] = JSON.parse(hint[1]);
+      const att = JSON.parse(await session.tool("inbox_attachment", { attachmentId: file.attachmentId }));
+      const body = Buffer.from(att.base64, "base64").toString("utf8");
+      readAttachments.push(`inbound:${task.speaker}:${body}`);
+      return { data: { content: "Recovered: " + body } };
+    }
+    return { data: { content: "ok" } };
+  });
+  let fake = makeFake();
+  let ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => { pauseInbound.resolve(); ws.close(); });
+  ws.state.settings.toolLoading = "always";
+
+  const gus = enroll(ws.inbox.principals, "Gus");
+  const pat = enroll(ws.inbox.principals, "Pat");
+  const groupId = ws.createGroupChat(["pip", "scout"]);
+  const chatAndFiles = {
+    chats: { mode: "selected", ids: [groupId], actions: ["read", "write"] },
+    attachments: { mode: "all", actions: ["read", "write"] },
+  };
+  const pipOnly = { mode: "selected", ids: ["pip"] };
+  const scoutOnly = { mode: "selected", ids: ["scout"] };
+  ws.inbox.principals.setPrincipalOverrides(gus.principalId, {
+    bots: { view: pipOnly, send: pipOnly, receive: pipOnly, delegate: pipOnly },
+    resources: chatAndFiles,
+  }, owner);
+  ws.inbox.principals.setPrincipalOverrides(pat.principalId, {
+    bots: { view: scoutOnly, send: scoutOnly, receive: scoutOnly, delegate: scoutOnly },
+    resources: chatAndFiles,
+  }, owner);
+
+  const api = ws.inbox.service.external;
+  await ws.send(groupId, "@external:Gus gather A");
+  const gusAsk = ws.state.runs[0].teamwork[0];
+  await ws.send(groupId, "@external:Pat gather B");
+  const patAsk = ws.state.runs[0].teamwork[0];
+
+  const [gusJob] = api.available(gus, "pip");
+  const [patJob] = api.available(pat, "scout");
+  const gusClaim = api.mutate(gus, "pip", cmd("claim", { requestId: gusJob.requestId, leaseMs: 60_000 }));
+  api.mutate(gus, "pip", cmd("acknowledge", { requestId: gusJob.requestId, leaseId: gusClaim.leaseId }));
+  const patClaim = api.mutate(pat, "scout", cmd("claim", { requestId: patJob.requestId, leaseMs: 60_000 }));
+  api.mutate(pat, "scout", cmd("acknowledge", { requestId: patJob.requestId, leaseId: patClaim.leaseId }));
+
+  // Concurrent progress updates on both asks
+  api.mutate(gus, "pip", cmd("progress", { requestId: gusJob.requestId, leaseId: gusClaim.leaseId, text: "@Pip step A1" }));
+  api.mutate(pat, "scout", cmd("progress", { requestId: patJob.requestId, leaseId: patClaim.leaseId, text: "@Scout step B1" }));
+  await until(() => gusAsk.intent === "@Pip step A1" && patAsk.intent === "@Scout step B1");
+  assert.equal(gusAsk.status, "working");
+  assert.equal(patAsk.status, "working");
+
+  // Both complete with attachments back-to-back while sharing the group chat
+  const fileA = api.upload(gus, "pip", Buffer.from("payload-A"));
+  const fileB = api.upload(pat, "scout", Buffer.from("payload-B"));
+  api.mutate(gus, "pip", cmd("complete", {
+    requestId: gusJob.requestId, leaseId: gusClaim.leaseId, text: "@Pip done A",
+    attachments: [{ ...fileA, name: "a.txt", mediaType: "text/plain" }],
+  }));
+  api.mutate(pat, "scout", cmd("complete", {
+    requestId: patJob.requestId, leaseId: patClaim.leaseId, text: "@Scout done B",
+    attachments: [{ ...fileB, name: "b.txt", mediaType: "text/plain" }],
+  }));
+  await until(() =>
+    ws.state.runs.filter(r => r.inbox && r.status === "Completed").length === 2 && !ws.active.size,
+  );
+  assert.equal(gusAsk.status, "answered");
+  assert.equal(patAsk.status, "answered");
+  assert.deepEqual(readAttachments.sort(), ["pip:payload-A", "scout:payload-B"]);
+
+  // Inbound request with attachment to non-first member `scout`, interrupted by restart mid-turn
+  holdInbound = true;
+  const inFile = api.upload(pat, "scout", Buffer.from("survives-restart"));
+  const inbound = api.mutate(pat, "scout", request("@Scout check after restart", {
+    conversationId: patJob.conversationId,
+    attachments: [{ ...inFile, name: "restart.txt", mediaType: "text/plain" }],
+  }));
+  await until(() => ws.active.size === 1 && fake.log.sent.length === 3);
+
+  ws.close();
+  pauseInbound.resolve();
+  holdInbound = false;
+  pauseInbound = Promise.withResolvers();
+  fake = makeFake();
+  ws = new Workspace(dir, fake.client, () => {});
+  ws.resumeActive();
+  const api2 = ws.inbox.service.external;
+  const pat2 = ws.inbox.principals.authenticate(ws.inbox.principals.issueCredential(pat.principalId, owner).token).caller;
+  await until(() => api2.get(pat2, "scout", inbound.requestId).state === "completed");
+  assert.equal(ws.state.runs.filter(r => r.inbox?.requestId === inbound.requestId).length, 1);
+  assert.ok(readAttachments.includes("inbound:scout:survives-restart"));
+  assert.equal(api2.read(pat2, "scout", { threadId: inbound.threadId }).events.at(-1).message.text, "@Pat Recovered: survives-restart");
 });

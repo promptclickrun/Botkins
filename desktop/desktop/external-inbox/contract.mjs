@@ -45,6 +45,8 @@ const attachments = z.array(z.strictObject({
 })).max(8).default([]);
 const request = z.strictObject({
   ...base, type: z.literal("request"), conversationId: id.optional(), threadId: id.optional(), text, attachments,
+  choices: z.array(z.string().trim().min(1).max(80).regex(/^[^\p{Cc}\p{Cf}]+$/u)).min(2).max(6)
+    .refine(values => new Set(values).size === values.length).optional(),
 });
 export const commands = z.discriminatedUnion("type", [
   request,
