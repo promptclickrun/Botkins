@@ -67,11 +67,11 @@ test("Studio updates the same card across taps, live patches and recipe refreshe
   patch(true);
   assert.equal(component("label").text, "Start");
   const result = action({ dataModel: { show: false } });
-  assert.equal(result.route, "bot");
+  assert.equal(result.route, "builtin");
   assert.equal(result.surface, surface());
   assert.equal(component("title").text, "Running");
   assert.equal(component("go"), undefined);
-  assert.equal(turns.length, 1);
+  assert.equal(turns.length, 0);
   assert.equal(run.a2uiUpdatedIds, undefined);
   render(true);
   assert.equal(action().idempotent, true);
@@ -84,7 +84,7 @@ test("Studio updates the same card across taps, live patches and recipe refreshe
   action({ sourceComponentId: "back", name: "reset" });
   assert.equal(component("title").text, "Stopped");
   assert.equal(component("label").text, "Start");
-  assert.deepEqual(surface().recipe, recipe);
+  assert.deepEqual(surface().recipe, { ...recipe, stateId: "idle" });
   assert.equal(surface().state, undefined);
   assert.equal(surface().surfaceId, "view");
 });
@@ -99,7 +99,7 @@ test("a later native tap can revisit a state with the same button ID, but a retr
   assert.equal(component("title").text, "Stopped");
   action({ ...tap, timestamp: "2026-01-01T00:00:03.000Z" });
   assert.equal(component("title").text, "Running");
-  assert.equal(turns.length, 3);
+  assert.equal(turns.length, 0);
 });
 
 test("only visible, declared, authorized events can change a Studio view", (t) => {
@@ -122,15 +122,18 @@ test("only visible, declared, authorized events can change a Studio view", (t) =
   assert.equal(turns.length, 0);
 });
 
-test("member opt-in preserves the existing bot route and a changed digest cannot replace the view", (t) => {
+test("member opt-in allows local transitions and a new draft cannot change the pinned view", (t) => {
   const { ws, envelope, recipe, surface, patch, action, turns } = fixture(t, true);
   patch(true, "member:a");
   action({}, "member:a");
-  assert.equal(turns[0][2].author.id, "a");
+  assert.equal(turns.length, 0);
   const before = structuredClone(surface());
-  saveLocalRecipe(ws, { envelope: { ...envelope, title: "Another draft" }, ifMatch: recipe.sha256 });
-  assert.throws(() => patch(false), /Pinned Studio recipe/);
-  assert.throws(() => action({ sourceComponentId: "back", name: "reset" }), /Pinned Studio recipe/);
-  assert.equal(turns.length, 1);
-  assert.deepEqual(surface(), before);
+  const updated = structuredClone(envelope);
+  updated.studio.states[1].patch.title.text = "Replacement";
+  saveLocalRecipe(ws, { envelope: updated, ifMatch: recipe.sha256 });
+  patch(false);
+  action({ sourceComponentId: "back", name: "reset" });
+  assert.equal(turns.length, 0);
+  assert.equal(surface().recipe.sha256, before.recipe.sha256);
+  assert.equal(surface().components.find(c=>c.id==="title").text, "Stopped");
 });

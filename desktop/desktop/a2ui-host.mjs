@@ -1334,7 +1334,18 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
     workingSurface = { ...workingSurface, components };
     if (to) {
       // A display transition is repeatable. A one-shot receipt would disable the button forever.
-      const next = { ...workingSurface, recipe: { ...surface.recipe, stateId: to }, updatedAt: Date.now() };
+      const stamp = rawPayload.timestamp && Date.parse(rawPayload.timestamp);
+      const key = `${actor}:${action.actionId}`;
+      const seen = new Map(surface.recipeTaps ?? []);
+      if (Number.isFinite(stamp)) {
+        if (seen.has(key) && seen.get(key) >= stamp) {
+          return { ok: true, route: "builtin", actionId: action.actionId, idempotent: true, surface };
+        }
+        seen.delete(key);
+        seen.set(key, stamp);
+      }
+      const next = { ...workingSurface, recipe: { ...surface.recipe, stateId: to }, updatedAt: Date.now(),
+        recipeTaps: [...seen].slice(-A2UI_LIMITS.maxActedRecords) };
       found.replace(next);
       ws.save();
       return { ok: true, route: "builtin", actionId: action.actionId, idempotent: to === surface.recipe.stateId, surface: next };
