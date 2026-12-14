@@ -24,7 +24,7 @@ Try these in order and use the first one that works:
 
 ## 3. Prepare the checkout page for payment
 
-Use `browser_snapshot` to check the page. Never retry a submitted payment.
+Use `browser_snapshot` to check the page. Running `browser_eval` or `browser_cdp` in any built-in tab can interrupt payment review. Never retry a submitted payment.
 
 At checkout:
 1. Go to the final review page, the one with the Place order, Pay or Complete order button.
@@ -64,6 +64,7 @@ Never use an approval for a different amount. If the order was already placed, a
 
 | Code | What it means | What to do |
 |---|---|---|
+| `scripted_browser` | Scripts ran in this Chromium session | Let Botkins recover checkout before review. If it can't, ask the person before restarting Chromium. Recheck the cart and total after reopening. |
 | `saved_card_only` | Only a saved card's security code is visible | Open the add-new-card form (step 3). |
 | `multiple_submit_buttons` | More than one different order button | Close extra sheets and pop-ups, and finish other steps (delivery, address) until the page shows one order action. If it still refuses, report it as a Botkins bug with what the buttons are. |
 | `no_card_fields` | The form is closed or Botkins can't recognize its fields | Open one add-card form and retry review once. If it still fails, report a Botkins bug. |
