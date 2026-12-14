@@ -9,6 +9,11 @@ import catalog from '../src/shared/inboxUsStations.json' with { type: 'json' };
 
 test('the Electron host and renderer agree on every public NWS lookup point', () => {
   assert.deepEqual(approved, catalog.us);
+  for (const point of approved) {
+    assert.match(point, /^-?\d+\.\d{3},-?\d+\.\d{3}$/);
+    const [lat, lon] = point.split(',').map(Number);
+    assert.ok(Math.abs(lat) <= 90 && Math.abs(lon) <= 180, point);
+  }
 });
 import { weatherRequest } from "../src/shared/inboxWeather.ts";
 import { alertAreas } from '../src/shared/inboxAlerts.ts';
