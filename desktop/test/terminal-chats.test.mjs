@@ -14,6 +14,7 @@ import { readPersistedWorkspaceText } from "./starter.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
 import { controlClient } from "../desktop/terminal/socket.mjs";
+import { baseParts } from "../desktop/link/parts.mjs";
 
 const skip = process.platform === "win32" && "The terminal host runs on Linux and macOS.";
 const freePort = () =>
@@ -60,7 +61,7 @@ async function service(t) {
     chat.messages.push(...messages.map((text, index) => ({ role: index % 2 ? "assistant" : "user", text })));
     return chatId;
   };
-  return { dir, paths, client, botkins, put, changes, everything, workspace: running.runtime.workspace, handlers: running.runtime.handlers, chatWith };
+  return { dir, paths, client, botkins, put, changes, everything, workspace: running.runtime.workspace, handlers: running.runtime.handlers, link: running.runtime.link, chatWith };
 }
 /** The ids and titles of the chats, for a short comparison. */
 const titles = async (botkins) => (await botkins(["chats", "list", "--json"])).json().filter(c => !c.main).map((chat) => chat.title).sort();
@@ -393,6 +394,55 @@ test("one helper of a turn is listed and stopped alone, and the log has the chat
   assert.deepEqual((await changes()).filter((line) => line.startsWith("chats.stopHelper")), ["chats.stopHelper " + chat, "chats.stopHelper " + chat], "the log names the chat, and not the helper");
   workspace.active.delete(chat);
   assert.equal(typeof handlers.stopHelper, "function");
+});
+
+test("desktop, Link and CLI stop only the selected external task attempt", { skip }, async (t) => {
+  const { workspace: ws, handlers, link, client, botkins } = await service(t);
+  await client.call("bots.add", { name: "Nova" });
+  const p = ws.inbox.principals;
+  const all = { mode: "all", ids: [] };
+  const { code } = p.createInvitation({ roleId: "xt_messenger", overrides: {
+    bots: { view: all, send: all, receive: all }, resources: { tasks: { ...all, actions: ["read", "write"] } },
+  } }, p.ownerActor());
+  const { principalId } = p.enroll(code, { name: "Gus", role: "Partner", source: "test" });
+  const tasks = ["Window", "Phone", "Terminal"].map(title => ws.tasks.get(ws.tasks.save({
+    title, assignee: { kind: "external", id: principalId }, reviewers: [], status: "ready",
+  })));
+  ws.tasks.tick();
+  const [desktop, phone, cli] = tasks;
+  const cancelled = task => {
+    const { botId, requestId } = task.externalDispatch;
+    assert.equal(task.status, "blocked");
+    assert.equal(ws.inbox.service.host.wait(principalId, botId, requestId).state, "cancelled");
+    assert.equal(task.history.filter(h => h.from === "working" && h.to === "blocked").length, 1);
+  };
+  await Promise.all([handlers.stop(desktop.chatId), handlers.stop(desktop.chatId)]);
+  cancelled(desktop);
+  const chat = baseParts(ws.snapshot(), {}).chats.find(c => c.id === phone.chatId);
+  const request = phone.externalDispatch.requestId;
+  assert.equal(chat.externalTaskRequestId, request);
+  const stop = { m: "stop", a: [chat.id, request] };
+  await assert.rejects(link.dispatch({ deviceId: "removed" }, stop), /no longer on the team/i);
+  link.store.data.team.members.push({ id: "m_guest", name: "Guest", groupId: "g_everyone", joinedAt: Date.now() });
+  const guest = link.store.addDevice({ name: "Guest", platform: "ios", publicKey: Buffer.alloc(32, 1), memberId: "m_guest" });
+  await assert.rejects(link.dispatch({ deviceId: guest.id }, stop), /role|belongs|permission|available/i);
+  await handlers.stop(cli.chatId, request);
+  assert.equal(phone.status, "working");
+  assert.equal(cli.status, "working");
+  const device = link.store.addDevice({ name: "Phone", platform: "ios", publicKey: Buffer.alloc(32) });
+  await link.dispatch({ deviceId: device.id }, stop);
+  cancelled(phone);
+  ws.tasks.move(phone.id, "ready");
+  ws.tasks.tick();
+  assert.notEqual(phone.externalDispatch.requestId, request);
+  await link.dispatch({ deviceId: device.id }, stop);
+  assert.equal(phone.status, "working");
+  const command = () => botkins(["chats", "stop", cli.chatId, "--json"]);
+  assert.equal((await command()).json().stopped, true);
+  assert.equal((await command()).json().stopped, false);
+  cancelled(cli);
+  await client.call("chat.stop", phone.chatId);
+  assert.equal(phone.status, "blocked");
 });
 
 test("chats stop stops an active chat turn and leaves idle chats untouched without touching the service", { skip }, async (t) => {

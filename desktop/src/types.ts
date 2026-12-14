@@ -605,6 +605,7 @@ export type Chat = {
   thread?: { by: "person" | "coordinator" };
   waitingForOwner?: boolean;
   hostDispatch?: true;
+  externalTaskRequestId?: string;
   main?: boolean;
   activeFork?: string;
   forks?: { id: string; name: string }[];
@@ -2988,7 +2989,7 @@ declare global {
         text: string,
         options?: { clientMessageId?: string; promptTags?: string[]; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent; tz?: string; location?: MessageLocation },
       ): Promise<void>;
-      stop(id: string): Promise<void>;
+      stop(id: string, externalTaskRequestId?: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
       stopHelper(chatId: string, id: string): Promise<void>;
       /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */

@@ -35,6 +35,7 @@ import { api, attempt } from "@/state/link";
 import { externalActors, type ExternalChoice } from "../../../../desktop/src/shared/externalActors";
 import type { ExternalPrincipalSummary } from "../../../../desktop/src/shared/externalAgents";
 import { useExternalActors } from "./useExternalActors";
+import { StopExternalTask } from "./StopExternalTask";
 import { showToast, useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import {
@@ -1227,6 +1228,7 @@ function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
   return (
     <Group>
       {!!chatId && <Row leading={<IconTile icon={MessageCircle} color={colors.info} />} title="Open chat" chevron onPress={() => openTargetChat(chatId)} />}
+      {!!chatId && task.status === "working" && <StopExternalTask chatId={chatId} />}
       {!!orchChatId && <Row leading={<IconTile icon={MessageCircle} color={colors.accent} />} title="Open orchestration chat" chevron onPress={() => openTargetChat(orchChatId)} />}
       {!!reviewChatId && <Row leading={<IconTile icon={MessageCircle} color={colors.accent} />} title="Open review chat" chevron onPress={() => openTargetChat(reviewChatId)} />}
       {!readOnly && task.status !== "working" && task.status !== "archived" && <Row leading={<IconTile icon={Archive} color={colors.ink2} />} title="Archive" onPress={archive} />}

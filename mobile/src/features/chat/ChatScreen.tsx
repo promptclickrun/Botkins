@@ -23,6 +23,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage, startBotThread } from "@/state/link";
+import { StopExternalTask } from "@/features/work/StopExternalTask";
 import { parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -1454,6 +1455,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           )}
           <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs }}>
             <View onLayout={(event) => setComposerDock(Math.round(event.nativeEvent.layout.height))} style={{ paddingBottom: dockGap(!!paneId, space.sm) }}>
+              {canChat && !!chat.externalTaskRequestId && (
+                <View style={{ paddingHorizontal: space.md }}><StopExternalTask chatId={chatId} /></View>
+              )}
               {canChat && chat.hostDispatch ? (
                 working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
               ) : canChat ? (

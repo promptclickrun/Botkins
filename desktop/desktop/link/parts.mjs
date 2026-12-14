@@ -40,6 +40,7 @@ function chatSummary(chat) {
     ...(chat.botIds && { botIds: chat.botIds }),
     ...(chat.projectChat && { projectChat: true, ...(chat.lastAgent && { lastAgent: chat.lastAgent }) }),
     ...(chat.hostDispatch && { hostDispatch: true }),
+    ...(chat.externalTaskRequestId && { externalTaskRequestId: chat.externalTaskRequestId }),
     ...(chat.createdBy && { createdBy: chat.createdBy }),
     title: chat.title,
     time: chat.time,

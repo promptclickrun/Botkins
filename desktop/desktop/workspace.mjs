@@ -1409,14 +1409,16 @@ export class Workspace {
   snapshot() {
     const { feedBriefs: _feedBriefs, ...restState } = this.state;
     const shownRuns = this.state.runs.filter(run => !hiddenRun(run));
+    const externalTasks = this.tasks.activeExternalTasks();
     return {
       ...restState,
       board: this.board.snapshotItems(this.state.board),
       chats: withInboxActions(this.state.chats.map((chat) => {
         const shown = visibleChat(chat);
+        const externalTaskRequestId = externalTasks.get(chat.id)?.externalDispatch.requestId;
         const preview = this.active.get(chat.id)?.cachePreview;
-        if (!preview || preview.base !== chat.context?.cache) return shown;
-        return { ...shown, context: { ...shown.context, cache: preview.cache } };
+        const summary = preview && preview.base === chat.context?.cache ? { ...shown, context: { ...shown.context, cache: preview.cache } } : shown;
+        return externalTaskRequestId ? { ...summary, externalTaskRequestId } : summary;
       }), shownRuns),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
       settings: { ...this.state.settings, harness: this.harness.effective() },
@@ -8994,7 +8996,15 @@ export class Workspace {
     return null;
   }
 
-  async stop(chatId, { releaseQueueItemId } = {}) {
+  async stop(chatId, { releaseQueueItemId, externalTaskRequestId } = {}) {
+    if (externalTaskRequestId !== undefined || (!this.active.has(chatId) && !releaseQueueItemId)) {
+      const external = this.tasks.activeExternalTasks().get(chatId);
+      if (externalTaskRequestId !== undefined && external?.externalDispatch.requestId !== externalTaskRequestId) return;
+      if (external) {
+        this.tasks.stopExternal(external.id);
+        return;
+      }
+    }
     this.hostDispatch.stop(chatId);
     const task = this.active.get(chatId);
     if (task) {

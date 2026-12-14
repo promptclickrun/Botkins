@@ -517,7 +517,7 @@ export const chatsCommands = {
         },
       },
       stop: {
-        summary: "Stop a chat's active turn (without stopping the Botkins service)",
+        summary: "Stop a chat's active turn or external task without stopping the Botkins service",
         usage: "botkins chats stop <chat>",
         async run(context) {
           const [ref] = context.args;

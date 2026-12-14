@@ -128,6 +128,33 @@ function completeAsExternal(externalApi, caller, botId, requestId, replyText, { 
   });
 }
 
+test("Stop persists across restart and rejects a leased worker's late reply and completion", async t => {
+  const f = setup(t);
+  const gus = f.enroll("Gus", f.fullGrants());
+  const id = f.ws.tasks.save({ title: "Draft", assignee: { kind: "external", id: gus.principalId }, reviewers: [], status: "ready" });
+  f.ws.tasks.tick();
+  const { chatId, externalDispatch: { botId, requestId } } = f.ws.tasks.get(id);
+  const { leaseId } = f.ws.inbox.service.external.mutate(gus.caller, botId, { version: 1, type: "claim", requestId, idempotencyKey: "claim:" + requestId });
+  await f.ws.stop(chatId);
+  const ws = f.restart();
+  const { caller } = ws.inbox.principals.authenticate(gus.token);
+  for (const type of ["reply", "complete"]) {
+    assert.throws(() => ws.inbox.service.external.mutate(caller, botId, {
+      version: 1, type, requestId, leaseId, text: `@${f.pip.name} Too late`, idempotencyKey: type + ":" + requestId,
+    }), { code: "INVALID_STATE" });
+    ws.tasks.tick();
+  }
+  const task = ws.tasks.get(id);
+  assert.equal(task.status, "blocked");
+  assert.equal(task.externalDispatch.settled, true);
+  assert.equal(task.externalDispatch.requestId, requestId);
+  assert.equal(ws.snapshot().chats.find(c => c.id === chatId).externalTaskRequestId, undefined);
+  assert.equal(ws.chat(chatId).messages.some(m => m.text === "Too late"), false);
+  await ws.submit(chatId, "Check something else");
+  await settle(ws);
+  assert.equal(task.status, "blocked", "an unrelated relay turn cannot finish the cancelled task");
+});
+
 test("task assignment: concurrent threads, attribution, no local path leak, scoped attachment, human Inbox stays clear", async (t) => {
   const f = setup(t);
   const projectId = f.ws.projects.create({ name: "Apollo", description: "Launch site" });
@@ -369,6 +396,16 @@ test("task review: mixed external + owner (all vs any), changes_requested, ambig
   assert.equal(f.ws.tasks.get(extPipeTask).stageId, "review");
   assert.equal(f.ws.tasks.get(extPipeTask).stageResults?.build, "Built feature cleanly.");
   assert.ok(f.ws.tasks.get(extPipeTask).externalReviews?.[pat.principalId], "next review stage dispatches to Pat");
+  const stopped = f.ws.tasks.get(f.ws.tasks.save({
+    title: "Cancel build", assignee: { kind: "external", id: gus.principalId }, pipelineId: pipe.id, status: "ready",
+  }));
+  f.ws.tasks.tick();
+  await f.ws.stop(stopped.chatId);
+  f.ws.tasks.tick();
+  assert.equal(stopped.stageId, "build");
+  assert.equal(stopped.status, "blocked");
+  assert.equal(stopped.problem, "Stopped");
+  assert.equal(stopped.history.filter(h => h.to === "blocked").length, 1);
 });
 
 test("cycle prevention & owner-access refusal: self-review, hop cap, task<->workflow loop, orchestrator, credentials, and tool scoping", async (t) => {
@@ -405,7 +442,7 @@ test("cycle prevention & owner-access refusal: self-review, hop cap, task<->work
   f.ws.tasks.move(hopTask, "ready", { by: "person" });
   f.ws.tasks.start(hopTask);
   assert.equal(f.ws.tasks.get(hopTask).status, "working");
-  f.ws.tasks.stopExternal(hopTask);
+  await f.ws.stop(f.ws.tasks.get(hopTask).chatId);
 
   // 4. Task <-> Workflow feedback cycle is blocked on the first hop
   const cyclicWf = f.ws.workflows.create({
