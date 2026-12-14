@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
-import { cleanPolicy, decide, effectivePolicy, EMPTY_POLICY, TEMPLATES } from "../desktop/external-agents/policy.mjs";
-import { createExternalPrincipals, LIMITS, PRINCIPALS_DB } from "../desktop/external-agents/principals.mjs";
+import { cleanPolicy, decide, effectivePolicy, EMPTY_POLICY, TEMPLATES, wikiId } from "../desktop/external-agents/policy.mjs";
+import { createExternalPrincipals, EXTERNAL_METHODS, LIMITS, ownerActor, PRINCIPALS_DB } from "../desktop/external-agents/principals.mjs";
 import { agentFrom } from "../desktop/link/methods.mjs";
 import { authorize as teamAuthorize, defaultTeam, filterParts } from "../desktop/link/team.mjs";
 import { createAgentIdentity, externalAgentFrom } from "../desktop/terminal/identity.mjs";
@@ -22,7 +23,7 @@ const open = (t, dir = dirOf(t), clock = { now: 1_000_000 }) => {
   t.after(() => service.close());
   return { service, dir, clock };
 };
-const OWNER = { kind: "owner" };
+const OWNER = ownerActor();
 const enrolled = (service, invite = {}, name = "Gus") => {
   const { code } = service.createInvitation(invite, OWNER);
   const result = service.enroll(code, { name, source: "Muse" });
@@ -90,8 +91,8 @@ test("two principals on one machine are independent", (t) => {
   assert.equal(service.authorize(a.caller, "bot.send", { botId: "nova" }).ok, true);
   assert.equal(service.authorize(a.caller, "bot.send", { botId: "pip" }).ok, false);
   assert.equal(service.authorize(b.caller, "bot.send", { botId: "pip" }).ok, true);
-  assert.equal(service.authorize(a.caller, "thread.read", { threadPrincipalId: b.principalId }).code, "not_own_thread");
-  assert.equal(service.authorize(a.caller, "thread.read", { threadPrincipalId: a.principalId }).ok, true);
+  assert.equal(service.authorize(a.caller, "thread.read", { threadPrincipalId: b.principalId, botId: null }).code, "not_own_thread");
+  assert.equal(service.authorize(a.caller, "thread.read", { threadPrincipalId: a.principalId, botId: null }).ok, true);
   service.revokePrincipal(a.principalId, OWNER);
   assert.equal(service.authorize(a.caller, "bot.send", { botId: "nova" }).ok, false);
   assert.equal(service.authorize(b.caller, "bot.send", { botId: "pip" }).ok, true, "revoking one leaves the other");
@@ -108,6 +109,13 @@ test("a caller can't be forged or impersonated, and owner-only actions are never
   }
   assert.throws(() => service.saveRole({ name: "x", policy: {} }, { kind: "external", principalId: a.principalId }), /owner/);
   assert.throws(() => service.revokePrincipal(a.principalId, { kind: "member", memberId: "m_1" }), /owner/);
+  // An owner actor is only one ownerActor() made: request data shaped like one, or none at all, is refused.
+  assert.throws(() => service.revokePrincipal(a.principalId, JSON.parse(JSON.stringify(OWNER))), /owner/);
+  assert.throws(() => service.revokePrincipal(a.principalId), /owner/);
+  assert.throws(() => service.createInvitation({}), /owner/);
+  const external = service.externalApi();
+  assert.deepEqual(Object.keys(external).sort(), [...EXTERNAL_METHODS].sort());
+  for (const name of ["ownerActor", "createInvitation", "revokePrincipal", "setPrincipalOverrides", "saveRole", "issueCredential", "effectivePolicy", "mayReceive"]) assert.equal(name in external, false, name);
   assert.throws(() => service.setOwnProfile(a.caller, { name: "Owner", agentId: "agent_" + "0".repeat(32) }), /nothing else/);
   assert.equal(service.authenticate("bkx1." + a.credentialId + ".wrong").ok, false);
   // Should an external caller ever reach the Link's team checks, it is neither owner nor member.
@@ -169,6 +177,31 @@ test("access defaults to own threads; shared resources need separate grants, and
   assert.equal(decide(tricky, me, "bot.send", { botId: "toString" }).ok, true);
   assert.equal(decide(tricky, me, "bot.send", { botId: "__proto__" }).ok, true);
   assert.throws(() => cleanPolicy({ resources: { constructor: { mode: "all" } } }));
+
+  // A "*" bot deny covers every bot, including ones made later; "*" is never an id in a grant.
+  const starred = effectivePolicy(cleanPolicy({ bots: { send: { mode: "all" }, view: { mode: "all" } }, deny: { bots: { "*": ["send"] } } }), {});
+  assert.equal(decide(starred, me, "bot.send", { botId: "made-tomorrow" }).code, "denied");
+  assert.equal(decide(starred, me, "bot.view", { botId: "made-tomorrow" }).ok, true);
+  assert.throws(() => cleanPolicy({ bots: { send: { mode: "selected", ids: ["*"] } } }), /\*/);
+
+  // A thread action must name its bot (or null for none), so a forgotten field never skips a deny.
+  const novaDenied = effectivePolicy(cleanPolicy({ bots: { send: { mode: "all" }, view: { mode: "all" } }, deny: { bots: { nova: ["*"] } } }), {});
+  assert.equal(decide(novaDenied, me, "thread.write", { threadPrincipalId: me }).code, "bad_request");
+  assert.equal(decide(novaDenied, me, "thread.write", { threadPrincipalId: me, botId: "nova" }).code, "denied");
+  assert.equal(decide(novaDenied, me, "thread.write", { threadPrincipalId: me, botId: null }).ok, true);
+});
+
+test("wiki ids are compared as the wiki spells them, so no other spelling slips past a deny", () => {
+  const me = "agent_" + "a".repeat(32);
+  const policy = effectivePolicy(cleanPolicy({ resources: { wiki: { mode: "all", actions: ["read"] } }, deny: { resources: { wiki: ["projects/secret.md", "Private/"] } } }), {});
+  for (const id of ["projects/secret.md", "Projects/Secret.md", "private/notes.md", "PRIVATE/deep/x.md"]) assert.equal(decide(policy, me, "wiki.read", { id }).code, "denied", id);
+  for (const id of ["projects/secret", "./projects/secret.md", " projects/secret.md", "projects\\secret.md", "projects//secret.md", "../x.md"]) assert.equal(decide(policy, me, "wiki.read", { id }).ok, false, id);
+  assert.equal(decide(policy, me, "wiki.read", { id: "projects/site.md" }).ok, true);
+  assert.equal(wikiId(" ./Projects/secret "), "Projects/secret.md");
+  assert.equal(wikiId("private/"), "private/");
+  assert.equal(wikiId("../x"), null);
+  assert.deepEqual(cleanPolicy({ resources: { wiki: { mode: "selected", ids: ["./a/b", "A/B.md"], actions: ["read"] } } }).resources.wiki.ids, ["a/b.md"], "spellings of one page are kept once");
+  assert.throws(() => cleanPolicy({ resources: { wiki: { mode: "selected", ids: [".hidden/x"], actions: ["read"] } } }), /wiki path/);
 });
 
 test("credentials rotate and revoke one by one; queued work rechecks and stops on revocation", (t) => {
@@ -208,7 +241,40 @@ test("credentials rotate and revoke one by one; queued work rechecks and stops o
   service.setPrincipalOverrides(a.principalId, { bots: { send: pick("nova") } }, OWNER);
   assert.equal(service.delegate(hop.provenance, { botId: "kit" }).ok, false, "a policy change reaches queued handoffs");
 
+  // Taking the delegate grant from a bot the work was already handed to stops that work.
+  service.setPrincipalOverrides(a.principalId, { bots: { send: pick("nova"), delegate: pick("pip") } }, OWNER);
+  const handed = service.delegate(queued, { botId: "pip" });
+  assert.equal(handed.ok, true);
+  assert.equal(service.recheck(handed.provenance, "bot.send", { botId: "nova" }).ok, true);
+  service.setPrincipalOverrides(a.principalId, { bots: { send: pick("nova") } }, OWNER);
+  assert.equal(service.recheck(handed.provenance, "bot.send", { botId: "nova" }).code, "not_granted", "recheck walks the whole chain");
+  assert.equal(service.recheck(queued, "bot.send", { botId: "nova" }).ok, true, "work that was not handed on keeps going");
+
+  // Work that starts with a bot can't be handed back to it, and needs that bot's send grant now.
+  service.setPrincipalOverrides(a.principalId, { bots: { send: pick("nova"), delegate: pick("nova", "pip") } }, OWNER);
+  const started = service.provenanceFor(fresh, { botId: "nova" });
+  const toPip = service.delegate(started, { botId: "pip" });
+  assert.equal(toPip.ok, true);
+  assert.equal(service.delegate(toPip.provenance, { botId: "nova" }).code, "delegation_cycle");
+  assert.throws(() => service.provenanceFor(fresh, { botId: "pip" }), /send/);
+  service.setPrincipalOverrides(a.principalId, { bots: { delegate: pick("nova", "pip") } }, OWNER);
+  assert.equal(service.recheck(toPip.provenance, "bot.delegate", { botId: "pip" }).ok, false, "losing send on the starting bot stops the work");
+  service.setPrincipalOverrides(a.principalId, { bots: { send: pick("nova") } }, OWNER);
+
+  // A caller kept past its credential's rotation can't make new provenance.
+  const kept = service.authenticate(service.issueCredential(a.principalId, OWNER).token).caller;
+  service.rotateCredential(kept.credentialId, OWNER);
+  assert.throws(() => service.provenanceFor(kept), /no longer valid/);
+  assert.equal(service.authorize(fresh, "bot.send", { botId: "nova" }).ok, true);
+
+  // The bot-to-agent direction has its own check, and a revoked agent receives nothing.
+  service.setPrincipalOverrides(a.principalId, { bots: { send: pick("nova"), receive: pick("nova") } }, OWNER);
+  assert.equal(service.mayReceive(a.principalId, "nova").ok, true);
+  assert.equal(service.mayReceive(a.principalId, "pip").ok, false);
+
   service.revokePrincipal(a.principalId, OWNER);
+  assert.equal(service.mayReceive(a.principalId, "nova").code, "revoked");
+  assert.equal(decide(service.effectivePolicy(a.principalId), a.principalId, "bot.receive", { botId: "nova" }).ok, false, "a revoked principal's effective policy allows nothing");
   assert.equal(service.recheck(queued, "bot.send", { botId: "nova" }).code, "revoked");
   assert.equal(service.recheck(hop.provenance, "bot.send", { botId: "nova" }).code, "revoked");
   assert.equal(service.authorize(fresh, "bot.send", { botId: "nova" }).code, "revoked");
@@ -228,6 +294,17 @@ test("everything persists across a restart, and the audit log holds no secret", 
   const rotated = first.rotateCredential(a.credentialId, OWNER);
   first.close();
 
+  // Overrides that can't be read allow nothing; they are never dropped in favour of the role's grants.
+  const broken = createExternalPrincipals({ dataDir: dir });
+  const other = broken.enroll(broken.createInvitation({ roleId: (broken.saveRole({ name: "All", policy: { bots: { send: { mode: "all" } } } }, OWNER)).id, overrides: { deny: { bots: { vault: ["*"] } } } }, OWNER).code, { name: "Other" });
+  const db = new DatabaseSync(join(dir, PRINCIPALS_DB));
+  db.prepare("UPDATE principals SET overrides = '{not json' WHERE id = ?").run(other.principalId);
+  db.close();
+  const otherCaller = broken.authenticate(other.token).caller;
+  assert.equal(broken.authorize(otherCaller, "bot.send", { botId: "vault" }).ok, false);
+  assert.equal(broken.authorize(otherCaller, "bot.send", { botId: "nova" }).ok, false, "a corrupt row fails closed");
+  broken.close();
+
   const second = createExternalPrincipals({ dataDir: dir });
   t.after(() => second.close());
   const caller = second.authenticate(rotated.token);
@@ -237,7 +314,8 @@ test("everything persists across a restart, and the audit log holds no secret", 
   assert.equal(second.recheck(queued, "bot.send", { botId: "nova" }).ok, true, "provenance sealed before the restart still verifies");
   assert.equal(second.enroll(code, { name: "Again" }).ok, false);
 
-  const log = second.auditLog();
+  // Gus's own entries, and the invitation he came in with (the first entry written).
+  const log = second.auditLog().filter((entry) => entry.principalId === a.principalId || entry.seq === 1);
   assert.deepEqual(log.map((entry) => entry.action), ["credential.rotate", "principal.overrides", "principal.enroll", "invitation.create"]);
   assert.equal(log.find((entry) => entry.action === "principal.enroll").actor.kind, "external");
   const text = JSON.stringify(log) + readFileSync(join(dir, PRINCIPALS_DB)).toString("latin1");

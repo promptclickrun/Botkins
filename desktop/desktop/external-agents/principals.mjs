@@ -33,6 +33,9 @@ const CREDENTIAL_ID = /^xc_[0-9a-f]{24}$/;
 const ROLE_ID = /^xr_[0-9a-f]{20}$/;
 const INVITATION_ID = /^xi_[0-9a-f]{20}$/;
 
+/** The calls an external agent's own transport may make. Every other call is the owner's. */
+export const EXTERNAL_METHODS = Object.freeze(["enroll", "authenticate", "authorize", "botsFor", "provenanceFor", "recheck", "delegate", "rotateOwn", "setOwnProfile"]);
+
 export class ExternalAgentError extends Error {
   constructor(message, code = "BAD_REQUEST") {
     super(message);
@@ -125,10 +128,23 @@ function cleanProfile(fields, { requireName = true } = {}) {
   return profile;
 }
 
+// The owner actors ownerActor() made, across every service in this process. A missing actor, or a
+// plain { kind: "owner" } that came from request data, is refused, so a transport that passes the
+// wrong thing through fails closed instead of running as the owner.
+const OWNER_ACTORS = new WeakSet();
+/**
+ * The owner, as an actor for the management calls. Only the owner's own layer calls this: the
+ * desktop window, or a Link session whose principal is the owner. It is never built from request
+ * data, and externalApi() does not offer it.
+ */
+export function ownerActor({ deviceId } = {}) {
+  const actor = Object.freeze(typeof deviceId === "string" && deviceId && deviceId.length <= 80 ? { kind: "owner", deviceId } : { kind: "owner" });
+  OWNER_ACTORS.add(actor);
+  return actor;
+}
 function cleanActor(actor) {
-  if (actor === undefined) return { kind: "owner" };
-  if (actor?.kind === "owner") return typeof actor.deviceId === "string" && actor.deviceId.length <= 80 ? { kind: "owner", deviceId: actor.deviceId } : { kind: "owner" };
-  throw new ExternalAgentError("Only the owner manages external agents.", "OWNER_ONLY");
+  if (!OWNER_ACTORS.has(actor)) throw new ExternalAgentError("Only the owner manages external agents.", "OWNER_ONLY");
+  return actor.deviceId ? { kind: "owner", deviceId: actor.deviceId } : { kind: "owner" };
 }
 
 function asPolicy(value, options) {
@@ -236,12 +252,18 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log } = {}) 
     if (row.status !== "active") throw new ExternalAgentError("That external agent was revoked. Enroll it again with a new invitation.", "REVOKED");
     return row;
   };
-  // A role that was deleted, or a file somebody edited badly, allows nothing: never fail open.
+  // A revoked principal, a role that was deleted, or a file somebody edited badly allows nothing:
+  // never fail open. Overrides that can't be read are not dropped in favour of the role, because
+  // they may hold the principal's own denies.
+  const NOTHING = effectivePolicy(EMPTY_POLICY, {});
   const policyOfRow = (row) => {
+    if (row?.status !== "active") return NOTHING;
+    const overrides = parse(row.overrides, null);
+    if (overrides === null) return NOTHING;
     try {
-      return effectivePolicy(roleById(row.role_id)?.policy ?? EMPTY_POLICY, parse(row.overrides, {}));
+      return effectivePolicy(roleById(row.role_id)?.policy ?? EMPTY_POLICY, overrides);
     } catch {
-      return effectivePolicy(EMPTY_POLICY, {});
+      return NOTHING;
     }
   };
 
@@ -276,7 +298,28 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log } = {}) 
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
     const payload = parse(Buffer.from(body, "base64url").toString("utf8"), null);
     if (!payload || payload.v !== 1 || !AGENT_ID.test(payload.principalId ?? "") || !CREDENTIAL_ID.test(payload.credentialId ?? "") || !Array.isArray(payload.chain)) return null;
+    if (payload.origin !== null && typeof payload.origin !== "string") return null;
     return payload;
+  };
+
+  /**
+   * The principal behind a provenance, checked as it stands now: the principal and credential are
+   * still good, the bot the work started with still takes its messages, and every bot it was
+   * handed to still holds the delegate grant. So taking a grant away stops work already handed on.
+   */
+  const provenanceStanding = (payload) => {
+    const { row, refusal } = standing(payload.principalId, payload.credentialId, { allowRotated: true });
+    if (refusal) return { refusal };
+    const policy = policyOfRow(row);
+    if (payload.origin) {
+      const decision = decide(policy, payload.principalId, "bot.send", { botId: payload.origin });
+      if (!decision.ok) return { refusal: decision };
+    }
+    for (const botId of payload.chain) {
+      const decision = decide(policy, payload.principalId, "bot.delegate", { botId });
+      if (!decision.ok) return { refusal: decision };
+    }
+    return { policy };
   };
 
   /** The live state behind a principal: refused when it or the credential is no longer good. */
@@ -421,7 +464,7 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log } = {}) 
       const row = principalRow(id);
       return row ? view(row) : null;
     },
-    /** The policy that applies to the principal now: its role, its overrides and every deny. */
+    /** The policy that applies to the principal now: its role, its overrides and every deny. Nothing once revoked. */
     effectivePolicy(id) {
       return policyOfRow(requirePrincipal(id));
     },
@@ -578,37 +621,45 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log } = {}) 
     },
     /**
      * A sealed record of who started a piece of work, to keep with it in queues, helpers and
-     * retries. It holds who, never what they may do: recheck reads the current policy.
+     * retries. It holds who, never what they may do: recheck reads the current policy. `botId` is
+     * the bot the work starts with: it needs the send grant now, and it counts as part of the chain
+     * so the work can't be handed back to it. Only a caller on a current credential can make one.
      */
-    provenanceFor(caller) {
+    provenanceFor(caller, { botId } = {}) {
       if (!issued.has(caller)) throw new ExternalAgentError("Sign in with a credential first.", "UNAUTHENTICATED");
-      return seal({ v: 1, principalId: caller.principalId, credentialId: caller.credentialId, chain: [], at: now() });
+      const { row, refusal } = standing(caller.principalId, caller.credentialId, { allowRotated: false });
+      if (refusal) throw new ExternalAgentError(refusal.reason, "REVOKED");
+      if (botId !== undefined) {
+        const decision = decide(policyOfRow(row), caller.principalId, "bot.send", { botId });
+        if (!decision.ok) throw new ExternalAgentError(decision.reason, decision.code === "denied" ? "DENIED" : "NOT_GRANTED");
+      }
+      return seal({ v: 1, principalId: caller.principalId, credentialId: caller.credentialId, origin: botId ?? null, chain: [], at: now() });
     },
     /** Who a provenance names, or null when it is not one this host sealed. */
     readProvenance(provenance) {
       const payload = unseal(provenance);
-      return payload ? { principalId: payload.principalId, credentialId: payload.credentialId, chain: [...payload.chain], at: payload.at } : null;
+      return payload ? { principalId: payload.principalId, credentialId: payload.credentialId, origin: payload.origin, chain: [...payload.chain], at: payload.at } : null;
     },
-    /** authorize, for work that continues without the caller. A revoked principal or credential stops it. */
+    /** authorize, for work that continues without the caller. Revocation, or a grant taken from any bot on the way, stops it. */
     recheck(provenance, action, context) {
       const payload = unseal(provenance);
       if (!payload) return refuse("bad_provenance", "That work's origin can't be verified.");
-      const { row, refusal } = standing(payload.principalId, payload.credentialId, { allowRotated: true });
-      return refusal ?? decide(policyOfRow(row), payload.principalId, action, context);
+      const { policy, refusal } = provenanceStanding(payload);
+      return refusal ?? decide(policy, payload.principalId, action, context);
     },
     /**
      * Hands work on to another bot, keeping who started it. Needs that bot's delegate grant now.
-     * A bot already in the chain is refused, so work can't loop, and so is a chain deeper than
-     * LIMITS.delegationDepth.
+     * A bot already on the way (the one the work started with included) is refused, so work can't
+     * loop, and so is a chain deeper than LIMITS.delegationDepth.
      */
     delegate(provenance, { botId } = {}) {
       const payload = unseal(provenance);
       if (!payload) return refuse("bad_provenance", "That work's origin can't be verified.");
-      const { row, refusal } = standing(payload.principalId, payload.credentialId, { allowRotated: true });
+      const { policy, refusal } = provenanceStanding(payload);
       if (refusal) return refusal;
-      const decision = decide(policyOfRow(row), payload.principalId, "bot.delegate", { botId });
+      const decision = decide(policy, payload.principalId, "bot.delegate", { botId });
       if (!decision.ok) return decision;
-      if (payload.chain.includes(botId)) return refuse("delegation_cycle", "That bot is already working on this.");
+      if (payload.origin === botId || payload.chain.includes(botId)) return refuse("delegation_cycle", "That bot is already working on this.");
       if (payload.chain.length >= LIMITS.delegationDepth) return refuse("delegation_depth", "This work has been handed on too many times.");
       return { ok: true, provenance: seal({ ...payload, chain: [...payload.chain, botId] }) };
     },
@@ -621,10 +672,26 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log } = {}) 
       if (!row) return null;
       return externalAgentFrom({ agentId: row.id, ...parse(row.profile, {}) }, hostName);
     },
+    /**
+     * Whether a bot may send to the principal now (its Inbox, a webhook push, a question). The
+     * host's own direction: there is no caller, so the principal's status is checked here.
+     */
+    mayReceive(principalId, botId) {
+      const row = principalRow(principalId);
+      if (!row || row.status !== "active") return refuse("revoked", "This external agent's access was revoked.");
+      return decide(policyOfRow(row), principalId, "bot.receive", { botId });
+    },
+    /** Also exported from this file. See ownerActor above. */
+    ownerActor,
+    /** What a transport for external agents (CLI, MCP, A2A, webhooks) may reach: no management and no owner actor. */
+    externalApi() {
+      return EXTERNAL;
+    },
     close() {
       db.close();
     },
   };
+  const EXTERNAL = Object.freeze(Object.fromEntries(EXTERNAL_METHODS.map((name) => [name, service[name].bind(service)])));
 
   function rotate(credentialId, who) {
     const credential = typeof credentialId === "string" && CREDENTIAL_ID.test(credentialId) ? db.prepare("SELECT * FROM credentials WHERE id = ?").get(credentialId) : undefined;

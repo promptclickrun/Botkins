@@ -87,14 +87,35 @@ const plainObject = (value) => value !== null && typeof value === "object" && !A
 // Control characters, marks that turn text around and characters that take no room.
 const UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
-function cleanIds(value, label) {
+/**
+ * A wiki id as the wiki spells it (desktop/wiki.mjs wikiPath and pagePath), or null when it is not
+ * one: trimmed, NFC, forward slashes, no leading "./", and ".md" added to a page. One that ends in
+ * "/" is a folder and keeps it. Hidden names, "..", empty parts and odd characters are refused.
+ * The wiki ignores letter case, so ids are compared after foldWiki.
+ */
+export function wikiId(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  const folder = /[\\/]$/.test(text);
+  const path = text.normalize("NFC").replace(/\\/g, "/").replace(/^(\.?\/)+/, "").replace(/\/+$/, "");
+  const parts = path.split("/");
+  if (!path || path.length > 240 || parts.length > 6 || parts.some((part) => !part || part !== part.trim() || part.startsWith(".") || /[\0-\x1f<>:"|?*]/.test(part))) return null;
+  return folder ? path + "/" : /\.md$/i.test(path) ? path : path + ".md";
+}
+const foldWiki = (id) => id.normalize("NFC").toLowerCase();
+
+/** "*" (every id) is a deny's word only: in a grant it would read as one id named "*". */
+function cleanIds(value, label, { kind, star = false } = {}) {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new PolicyError(label + " lists ids.");
   if (value.length > POLICY_LIMITS.ids) throw new PolicyError(label + " lists more than " + POLICY_LIMITS.ids + " ids.");
   const ids = [];
-  for (const id of value) {
-    if (typeof id !== "string" || !id || id.length > POLICY_LIMITS.id || UNSHOWN.test(id)) throw new PolicyError(label + " holds an id that is not one line of text of up to " + POLICY_LIMITS.id + " characters.");
-    if (!ids.includes(id)) ids.push(id);
+  for (const raw of value) {
+    if (typeof raw !== "string" || !raw || raw.length > POLICY_LIMITS.id || UNSHOWN.test(raw)) throw new PolicyError(label + " holds an id that is not one line of text of up to " + POLICY_LIMITS.id + " characters.");
+    if (raw === "*" && !star) throw new PolicyError(label + " can't list \"*\". Use the all mode instead.");
+    const id = raw === "*" || kind !== "wiki" ? raw : wikiId(raw);
+    if (!id) throw new PolicyError(label + " holds \"" + raw.slice(0, 80) + "\", which isn't a wiki path. Use one such as projects/website.md, or projects/ for a folder.");
+    if (!ids.some((kept) => (kind === "wiki" ? foldWiki(kept) === foldWiki(id) : kept === id))) ids.push(id);
   }
   return ids.sort();
 }
@@ -117,7 +138,7 @@ function cleanResource(kind, value, label) {
   if (!plainObject(value)) throw new PolicyError(label + " is { mode, ids, actions }.");
   if (Object.keys(value).some((key) => !["mode", "ids", "actions"].includes(key))) throw new PolicyError(label + " holds only mode, ids and actions.");
   const mode = cleanMode(value.mode, label);
-  const ids = cleanIds(value.ids, label);
+  const ids = cleanIds(value.ids, label, { kind });
   const allowed = RESOURCE_KINDS[kind];
   const actions = value.actions === undefined ? [] : value.actions;
   if (!Array.isArray(actions) || actions.some((action) => !allowed.includes(action))) throw new PolicyError(label + " covers only " + allowed.join(" and ") + ".");
@@ -137,7 +158,8 @@ function cleanDeny(value) {
   if (value.bots !== undefined) {
     if (!plainObject(value.bots)) throw new PolicyError("deny.bots maps a bot id to the grants it denies.");
     for (const [botId, grants] of Object.entries(value.bots)) {
-      cleanIds([botId], "deny.bots");
+      // A key of "*" denies those grants on every bot, including ones made later.
+      cleanIds([botId], "deny.bots", { star: true });
       if (!Array.isArray(grants) || !grants.length || grants.some((grant) => grant !== "*" && !BOT_GRANTS.includes(grant))) throw new PolicyError("deny.bots." + botId + " lists grants (" + BOT_GRANTS.join(", ") + ") or \"*\".");
       bots[botId] = grants.includes("*") ? ["*"] : BOT_GRANTS.filter((grant) => grants.includes(grant));
     }
@@ -147,7 +169,7 @@ function cleanDeny(value) {
     if (!plainObject(value.resources)) throw new PolicyError("deny.resources maps a resource kind to ids.");
     for (const [kind, ids] of Object.entries(value.resources)) {
       if (!Object.hasOwn(RESOURCE_KINDS, kind)) throw new PolicyError("deny.resources has no kind " + kind + ".");
-      const kept = cleanIds(ids, "deny.resources." + kind);
+      const kept = cleanIds(ids, "deny.resources." + kind, { kind, star: true });
       if (kept.length) resources[kind] = kept.includes("*") ? ["*"] : kept;
     }
   }
@@ -246,8 +268,14 @@ export function effectivePolicy(rolePolicy, overrides) {
   return Object.freeze({ bots: Object.freeze(bots), resources: Object.freeze(resources), deny: freezeDeny({ bots: denyBots, resources: denyResources }) });
 }
 
-// A wiki id ending in "/" is a folder: it covers every page under it.
-const matches = (kind, listed, id) => listed === id || (kind === "wiki" && listed.endsWith("/") && id.startsWith(listed));
+// Wiki ids are compared as the wiki does, without letter case. One ending in "/" is a folder: it
+// covers every page under it.
+function matches(kind, listed, id) {
+  if (kind !== "wiki") return listed === id;
+  const a = foldWiki(listed);
+  const b = foldWiki(id);
+  return a === b || (a.endsWith("/") && b.startsWith(a));
+}
 function selects(kind, selector, id) {
   if (selector.mode === "all") return true;
   if (selector.mode === "selected") return selector.ids.some((listed) => matches(kind, listed, id));
@@ -260,8 +288,9 @@ export const ALLOWED = Object.freeze({ ok: true });
 
 function botDecision(policy, grant, botId) {
   if (typeof botId !== "string" || !botId) return refuse("bad_request", "Name the bot.");
-  const denied = own(policy.deny.bots, botId);
-  if (denied && (denied.includes("*") || denied.includes(grant))) return refuse("denied", "Access to that bot is denied.");
+  for (const denied of [own(policy.deny.bots, botId), own(policy.deny.bots, "*")]) {
+    if (denied && (denied.includes("*") || denied.includes(grant))) return refuse("denied", "Access to that bot is denied.");
+  }
   if (!selects("bots", policy.bots[grant], botId)) return refuse("not_granted", "This agent has no " + grant + " access to that bot.");
   return ALLOWED;
 }
@@ -270,8 +299,12 @@ function botDecision(policy, grant, botId) {
  * Whether `principalId`, under `policy`, may do `action` with `context`. Pure: the caller loads the
  * current policy each time, so a change or revocation applies to the very next decision.
  *
- * @param context.botId              the bot an action is about
- * @param context.id                 the resource id (chat, project, wiki path, task, attachment, workflow)
+ * @param context.botId              the bot an action is about. A thread action must name it, or
+ *                                   give null for a thread with no bot, so a forgotten field never
+ *                                   skips the bot's grants and denies.
+ * @param context.id                 the resource id (chat, project, wiki path, task, attachment,
+ *                                   workflow). A wiki id must already be in the wiki's own form
+ *                                   (wikiId), so no other spelling slips past a deny.
  * @param context.threadPrincipalId  the principal that owns the thread a thread action is about
  * @returns { ok: true } | { ok: false, code, reason }
  */
@@ -283,11 +316,12 @@ export function decide(policy, principalId, action, context = {}) {
   const ctx = plainObject(context) ? context : {};
   if (rule.thread) {
     if (typeof ctx.threadPrincipalId !== "string" || ctx.threadPrincipalId !== principalId) return refuse("not_own_thread", "An external agent reads and writes only its own threads.");
-    return ctx.botId === undefined ? ALLOWED : botDecision(policy, rule.bot, ctx.botId);
+    return ctx.botId === null ? ALLOWED : botDecision(policy, rule.bot, ctx.botId);
   }
   if (rule.bot) return botDecision(policy, rule.bot, ctx.botId);
   const kind = rule.resource;
   if (typeof ctx.id !== "string" || !ctx.id) return refuse("bad_request", "Name the " + kind + " item.");
+  if (kind === "wiki" && wikiId(ctx.id) !== ctx.id) return refuse("bad_request", "Give the wiki path as the wiki spells it, such as projects/website.md.");
   const denied = own(policy.deny.resources, kind);
   if (denied && (denied.includes("*") || denied.some((listed) => matches(kind, listed, ctx.id)))) return refuse("denied", "Access to that item is denied.");
   const grant = policy.resources[kind];
