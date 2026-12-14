@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseSlashInput, slashMenu, insertTag, catalogWithOptions } from "../src/shared/composerSlash.ts";
+import { parseSlashInput, slashMenu, slashArgumentHint, insertTag, catalogWithOptions } from "../src/shared/composerSlash.ts";
 import { promptSegments, tagLabels, tagDeletion, deletedTag, referenceLabels } from "../src/shared/promptTags.ts";
 
 const choices = [
@@ -37,6 +37,28 @@ test("an explicit list of choices in a hint works, but free text never becomes a
   assert.equal(caps[1].options[0].hint, "<message>");
   assert.equal(caps[2].options, choices[0].options);
   assert.equal(caps[3].options, undefined);
+});
+
+test("typed and picked skills and scripts show usage until the person starts typing a value", () => {
+  const caps = [...choices, { ...choices[1], name: "export", command: "export", source: "Script", hint: "<file name>" }];
+  const hint = text => slashArgumentHint(parseSlashInput(text), caps);
+  for (const space of ["", " "]) {
+    assert.equal(hint("try /ring AT" + space), "<time>");
+    assert.equal(hint("/export" + space), "<file name>");
+  }
+  for (const text of ["/alarm", "/alarm a", "/alarm at 9", "/export report", "try /export", "/wake-up"]) {
+    assert.equal(hint(text), undefined);
+  }
+});
+
+test("nested argument lists open under explicit options and keep the final free-text hint", () => {
+  const caps = catalogWithOptions([{ ...choices[0], options: [{ name: "set", hint: "<today|tomorrow> [am|pm] <time>" }] }]);
+  const menu = slashMenu(parseSlashInput("/alarm set today"), caps);
+  assert.deepEqual(menu.path, ["set", "today"]);
+  assert.deepEqual(caps[0].options[0].options[0].options.map(o => o.name), ["am", "pm"]);
+  for (const text of ["/alarm set today pm", "/alarm set today pm "]) {
+    assert.equal(slashArgumentHint(parseSlashInput(text), caps), "<time>");
+  }
 });
 
 test("exact known tags round-trip with their original text, ignoring code, paths and email", () => {

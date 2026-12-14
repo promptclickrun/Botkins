@@ -20,8 +20,8 @@ import { haptic } from "./haptics";
 import { codePalette, type CodeRun, heldHighlight, highlightLater } from "./highlight";
 import { pullRequestUrl } from "../../link-host/pr-url.mjs";
 import { LinkHold, type LinkHoldApi, linkPress, MessageLink, openLink as defaultOpenLink } from "./LinkHold";
-import { type InlineTags, InlineTagsContext, withTags } from "./inlineTags";
-import { labelSpans } from "../../../desktop/src/shared/promptTags";
+import { type InlineTags, InlineTagsContext, useTagIcon, withTags } from "./inlineTags";
+import { labelSpans, tagInk } from "../../../desktop/src/shared/promptTags";
 import { parsedOnce, parseStreamingMarkdown, type MarkdownStreamCache } from "./markdownCache";
 import { codePreview, type CodePreview, FOLD_LINES } from "./codePreview";
 import { CELL_PAD, tableWidths } from "./tables";
@@ -573,11 +573,12 @@ function InlineOnly({ text, base, paths, plain, promptTags, tagAction }: PromptT
   const hold = useContext(LinkHold);
   // A person's bubble has its own text color; a path in it is underlined in that color.
   const linkColor = String(base.color ?? "");
+  const tagIcon = useTagIcon();
   const parts = useMemo(() => {
     const out: ReactNode[] = [];
     const tag = (value: string, key: string, onPress?: () => void) => (
-      <Text key={key} style={{ backgroundColor: colors.accentSoft, color: colors.ink }} {...(onPress && { onPress, accessibilityRole: "link" as const })}>
-        <Text style={{ backgroundColor: colors.accent, color: colors.onAccent, fontWeight: "700" }}>{value[0]}</Text>{value.slice(1)}
+      <Text key={key} style={{ color: tagInk(colors) }} {...(onPress && { onPress, accessibilityRole: "link" as const })}>
+        <Text style={tagIcon}>{value[0]}</Text>{value.slice(1)}
       </Text>
     );
     const untagged = (piece: string, at: string) => withTags(piece, tags, linkColor || undefined, at, (rest, key) => withPaths(rest, paths, linkColor, key));
@@ -623,7 +624,7 @@ function InlineOnly({ text, base, paths, plain, promptTags, tagAction }: PromptT
     }
     if (last < text.length) out.push(words(text.slice(last), "t" + last));
     return out;
-  }, [text, base, paths, linkColor, hold, scale, openLink, plain, tags, colors, promptTags, tagAction]);
+  }, [text, base, paths, linkColor, hold, scale, openLink, plain, tags, colors, promptTags, tagAction, tagIcon]);
   return (
     <Text selectable maxFontSizeMultiplier={1.35} style={base}>
       {parts}

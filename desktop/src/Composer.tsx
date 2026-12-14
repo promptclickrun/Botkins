@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { dropRecipe } from "./recipeStudio";
-import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote } from "lucide-react";
+import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Wrench } from "lucide-react";
 import { Glass } from "glisse";
 import {
   MAX_MENTIONS,
@@ -18,7 +18,7 @@ import {
 import type { Attachment, Bot, BotLook, BotVoice, Capability, MentionInput } from "./types";
 import { addRef, MAX_RAIL_REFS, refLabel, type RailRef } from "./shared/composerRail";
 import { promptSegments, referenceLabels, tagDeletion, tagLabels } from "./shared/promptTags";
-import { catalogWithOptions, insertTag, slashMenu } from "./shared/composerSlash";
+import { catalogWithOptions, insertTag, slashArgumentHint, slashMenu } from "./shared/composerSlash";
 import {
   filterSlashOptions,
   sharedCatalogCache,
@@ -457,6 +457,7 @@ export default function Composer({
   }, [needCatalog, botId, chatId, sourceKey]);
   const knownCaps = useMemo(() => catalogWithOptions(choices, pickedCaps), [choices, pickedCaps]);
   const slash = slashMenu(parsed, knownCaps);
+  const argument = showCatalog && slashArgumentHint(parsed, knownCaps);
   const segments = useMemo(() => promptSegments(draft, knownCaps, referenceLabels(
     refs.map(refLabel), mentions, [...(people ?? []), ...(members?.length ? [...members, { name: "everyone" }] : teammates ?? [])], found.data,
   )), [draft, knownCaps, refs, mentions, people, members, teammates, found.data]);
@@ -487,7 +488,7 @@ export default function Composer({
       : choices;
   const matches = slash?.mode === "subcommand" ? options : filterSlashOptions(options, query, busy, false, atStart);
   const visible =
-    showCatalog && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length));
+    showCatalog && !argument && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length));
   const selected = Math.min(index, Math.max(0, matches.length - 1));
   useEffect(() => {
     document
@@ -596,10 +597,10 @@ export default function Composer({
             <div className="composer-highlights" ref={backdrop} aria-hidden="true">
               {segments.map((seg, i) =>
                 seg.kind === "text" ? (
-                  <Fragment key={i}>{seg.text}</Fragment>
+                  <Fragment key={i}>{seg.text.split(/([/@#])/).map((part, j) => j % 2 ? <span className="plain-sigil" key={j}>{part}</span> : part)}</Fragment>
                 ) : (
                   <mark key={i} className="prompt-tag">
-                    <b>{seg.text[0]}</b>{seg.text.slice(1)}
+                    <span>{seg.text[0]}</span>{seg.text.slice(1)}
                   </mark>
                 ),
               )}
@@ -850,6 +851,11 @@ export default function Composer({
           pick={pickMention}
         />
       )}
+      {argument && (
+        <div className="slash-menu" role="status" onMouseDown={e => e.preventDefault()}>
+          <div className="argument-help"><SquareTerminal size={20} aria-hidden="true" />{argument}<em>Argument</em></div>
+        </div>
+      )}
       {visible && (
         <div
           className="slash-menu"
@@ -858,13 +864,6 @@ export default function Composer({
           aria-label="Commands, skills and tools"
           onMouseDown={(e) => e.preventDefault()}
         >
-          <div className="slash-heading">
-            {slash?.mode === "subcommand" && parent
-              ? "/" + [parent.name, ...slash.path].join(" ") + " options"
-              : atStart
-                ? "Commands, skills and tools"
-                : "Skills and tools"}
-          </div>
           {loading ? (
             <p>Reading this bot’s capabilities…</p>
           ) : error ? (
@@ -883,24 +882,14 @@ export default function Composer({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => select(i, true)}
               >
-                <span>
-                  <strong>
-                    {slash?.mode === "subcommand" ? c.name.split(" ").at(-1) : "/" + c.name}
-                    {!!c.aliases?.length && (
-                      <span className="aliases">
-                        {" "}
-                        {c.aliases.map((a) => "/" + a).join(" · ")}
-                      </span>
-                    )}
-                    {!!c.hint && c.kind !== "Tool" && <span className={slash?.mode === "subcommand" ? "option-hint" : "aliases"}> {c.hint}</span>}
-                  </strong>
-                  <small>{c.description}</small>
+                <span className="mention-icon" aria-hidden="true">
+                  {c.kind === "Skill" ? <Sparkles size={20} /> : c.kind === "Tool" ? <Wrench size={20} /> : <SquareTerminal size={20} />}
                 </span>
-                {slash?.mode !== "subcommand" && <em>
-                  {c.kind === "Skill" && c.source === "plugin"
-                    ? "Plugin skill"
-                    : c.kind}
-                </em>}
+                <span>
+                  <strong>{slash?.mode === "subcommand" ? c.name.split(" ").at(-1) : c.name}</strong>
+                  <small>{c.description || c.hint}</small>
+                </span>
+                <em>{slash?.mode === "subcommand" ? "Option" : c.source === "Script" ? "Script" : c.source === "plugin" ? "Plugin" : c.kind}</em>
               </button>
             ))
           )}

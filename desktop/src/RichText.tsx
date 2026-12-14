@@ -135,7 +135,7 @@ const TagAction = createContext<PromptTags["tagAction"]>(undefined);
 function PromptTag({ text }: { text: string }) {
   const action = useContext(TagAction)?.(text);
   const linked = useContext(InLink);
-  const tag = <mark className="prompt-tag"><b>{text[0]}</b>{text.slice(1)}</mark>;
+  const tag = <mark className="prompt-tag"><span>{text[0]}</span>{text.slice(1)}</mark>;
   return action && !linked ? <button type="button" className="prompt-link" onClick={action}>{tag}</button> : tag;
 }
 
