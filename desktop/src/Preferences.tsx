@@ -39,7 +39,7 @@ const HARNESS_HELP: Record<HarnessId, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
   provider: "Each model uses its provider's own command-line tools.",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
-  botkins: "Botkins' default harness for every model and plan, powered by the Next engine (Copilot Auto uses Copilot SDK).",
+  botkins: "Botkins' default harness for every model and plan, powered by the Latest engine (Copilot Auto uses Copilot SDK).",
 };
 
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];

@@ -16,9 +16,10 @@ export function Runtime() {
   const pages = directory(useSettingsAccess());
   const meta = usePart("meta");
   const settings = usePart("settings");
-  const next = settings?.harnessEngine === "next" && (!settings.harness || settings.harness === "botkins");
+  const engine = settings && (!settings.harness || settings.harness === "botkins") ? settings.harnessEngine : undefined;
+  const summary = engine === "next" ? "Latest engine" : engine === "standard" ? "Legacy engine" : harnessName(settings?.harness);
   return <Page title="Runtime">
-    <DirectoryRows rows={destinations(pages, "runtime")} summaries={{ harness: settings && (next ? "Next engine" : harnessName(settings.harness)) }} />
+    <DirectoryRows rows={destinations(pages, "runtime")} summaries={{ harness: settings && summary }} />
     {meta && <HostRunning key={meta.serverId} serverId={meta.serverId} name={meta.name} />}
     <Group><Row title="Computer settings" subtitle={meta?.name} chevron onPress={() => router.push("/settings/desktop")} /></Group>
   </Page>;

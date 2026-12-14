@@ -1,6 +1,6 @@
-// The default harness and Next engine migration (desktop/harness/index.mjs, desktop/preferences.mjs,
-// Workspace's loader): new workspaces start on Botkins + Next. Deliberate harness or engine picks
-// stay untouched. Defaulted workspaces migrate once (settings.harnessDefaultsVersion) when the Next
+// The default harness and Latest engine migration (desktop/harness/index.mjs, desktop/preferences.mjs,
+// Workspace's loader): new workspaces start on Botkins + Latest. Deliberate harness or engine picks
+// stay untouched. Defaulted workspaces migrate once (settings.harnessDefaultsVersion) when the Latest
 // engine is available on this platform, recording a Settings notice without disrupting active turns.
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -75,7 +75,7 @@ function openWithNext(
   return { ws, botkins, next, install, providers };
 }
 
-test("the order is Botkins, Pi, each provider's own, Copilot; Botkins + Next is the default", async () => {
+test("the order is Botkins, Pi, each provider's own, Copilot; Botkins + Latest is the default", async () => {
   assert.deepEqual(HARNESSES, ["botkins", "pi", "provider", "copilot"]);
   assert.equal(DEFAULT_HARNESS, "botkins");
   assert.equal(DEFAULT_HARNESS_ENGINE, "next");
@@ -84,7 +84,7 @@ test("the order is Botkins, Pi, each provider's own, Copilot; Botkins + Next is 
   assert.equal((await api["preferences.get"](["harnessEngine"])).harnessEngine, "next");
 });
 
-test("a new workspace starts on Botkins + Next, unpicked, at current defaults version, with no notice", (t) => {
+test("a new workspace starts on Botkins + Latest, unpicked, at current defaults version, with no notice", (t) => {
   const dir = tempDir(t);
   const { ws } = openWithNext(dir, undefined);
   assert.equal(ws.state.settings.harness, "botkins");
@@ -95,16 +95,16 @@ test("a new workspace starts on Botkins + Next, unpicked, at current defaults ve
   assert.equal(ws.state.settings.harnessMigrationNotice, undefined);
 });
 
-test("when Next is not wired, an existing defaulted workspace keeps the harness it runs without advancing version", (t) => {
-  // Pi was the default before Botkins: without Next available, a workspace on it by default stays on Pi.
+test("when Latest is not wired, an existing defaulted workspace keeps the harness it runs without advancing version", (t) => {
+  // Pi was the default before Botkins: without Latest available, a workspace on it by default stays on Pi.
   const onPi = open(t, { harness: "pi", harnessPicked: false });
   assert.deepEqual([onPi.state.settings.harness, onPi.state.settings.harnessPicked], ["pi", false]);
   assert.equal(onPi.state.settings.harnessDefaultsVersion, undefined);
   assert.equal(onPi.state.settings.harnessMigrationNotice, undefined);
-  // "copilot" without a choice predates Pi; without Next available, it runs Pi's default as before.
+  // "copilot" without a choice predates Pi; without Latest available, it runs Pi's default as before.
   assert.equal(open(t, { harness: "copilot" }).state.settings.harness, "pi", "the oldest default runs as Pi did");
   assert.equal(open(t, {}).state.settings.harness, "pi", "an existing workspace with no harness saved runs as before");
-  // Unmigrated botkins without a saved engine stays on its earlier default ("standard") when Next is unavailable.
+  // Unmigrated botkins without a saved engine stays on its earlier default ("standard") when Latest is unavailable.
   const onBotkins = open(t, { harness: "botkins", harnessPicked: false });
   assert.equal(onBotkins.state.settings.harness, "botkins");
   assert.equal(onBotkins.state.settings.harnessEngine, "standard");
@@ -140,7 +140,7 @@ test("picking a harness or engine sets its picked flag and clears the migration 
   assert.throws(() => changeSettings({}, { harnessMigrationNotice: { version: 1 } }), /Invalid harness migration notice/);
 });
 
-test("defaulted workspaces migrate once to Botkins + Next when Next is installable, recording a notice", (t) => {
+test("defaulted workspaces migrate once to Botkins + Latest when Latest is installable, recording a notice", (t) => {
   const defaultedCases = [
     ["defaulted pi", { harness: "pi", harnessPicked: false }],
     ["defaulted copilot with flag", { harness: "copilot", harnessPicked: false }],
@@ -192,13 +192,13 @@ test("migration runs once and never fights a later switch back to standard or an
   assert.equal(first.ws.state.settings.harnessEngine, "next");
   assert.ok(first.ws.state.settings.harnessMigrationNotice);
 
-  // User switches back to Standard; notice clears and flag marks the pick.
+  // User switches back to Legacy; notice clears and flag marks the pick.
   first.ws.setPreferences({ harnessEngine: "standard" });
   assert.equal(first.ws.state.settings.harnessEngine, "standard");
   assert.equal(first.ws.state.settings.harnessEnginePicked, true);
   assert.equal(first.ws.state.settings.harnessMigrationNotice, undefined);
 
-  // Reopen the workspace: stays on Standard, no re-migration, no notice.
+  // Reopen the workspace: stays on Legacy, no re-migration, no notice.
   const second = openWithNext(dir, undefined);
   assert.equal(second.ws.state.settings.harness, "botkins");
   assert.equal(second.ws.state.settings.harnessEngine, "standard");
@@ -370,7 +370,7 @@ test("changing engine or completing async migration never disrupts an active tur
     engine: () => ws?.state?.settings?.harnessEngine ?? DEFAULT_HARNESS_ENGINE,
     next: stubNext,
   });
-  // Stub the Standard engine path so this test runs fast with no child host process.
+  // Stub the Legacy engine path so this test runs fast with no child host process.
   const origOpenSession = botkins.openSession.bind(botkins);
   botkins.openSession = async (spec) => {
     if (botkins.engineFor() === "next") return origOpenSession(spec);
@@ -432,9 +432,9 @@ test("changing engine or completing async migration never disrupts an active tur
       });
     });
 
-  // Wait for first turn to start on Standard, then run async migration while turn 1 is in flight.
+  // Wait for first turn to start on Legacy, then run async migration while turn 1 is in flight.
   const fakeChat = ws.chat("c1");
-  // Prevent runnerFor from migrating before turn 1 begins so turn 1 runs on Standard.
+  // Prevent runnerFor from migrating before turn 1 begins so turn 1 runs on Legacy.
   ws.harnessMigrationPending = false;
   const turn1Done = waitForTurn();
   ws.send("c1", "first");
@@ -450,7 +450,7 @@ test("changing engine or completing async migration never disrupts an active tur
   assert.equal(r1.run.status, "Completed", r1.run.detail);
   assert.equal(fakeChat.messages.at(-1)?.text, "reply from standard");
 
-  // Turn 2 picks up the Next engine.
+  // Turn 2 picks up the Latest engine.
   const turn2Done = waitForTurn();
   ws.send("c1", "second");
   await turn2Done;
@@ -475,11 +475,11 @@ test("the built-in default never gives way; a chosen program is kept even when m
   assert.equal(ws.harness.effective(), "pi", "a choice is kept even without its program");
 });
 
-test("shared desktop/mobile UI copy lists Next first as default, drops Preview, and never mentions OpenCode", () => {
+test("shared desktop/mobile UI copy lists Latest first as default, drops Preview, and never mentions OpenCode", () => {
   const sharedSource = readFileSync(new URL("../src/shared/harnessEngine.ts", import.meta.url), "utf8");
-  assert.match(sharedSource, /id:\s*"next",\s*name:\s*"Next \(Default\)"/);
-  assert.ok(sharedSource.indexOf('"next"') < sharedSource.indexOf('"standard"'), "Next listed first");
+  assert.match(sharedSource, /id:\s*"next",\s*name:\s*"Latest \(Default\)"/);
+  assert.ok(sharedSource.indexOf('"next"') < sharedSource.indexOf('"standard"'), "Latest listed first");
   assert.doesNotMatch(sharedSource, /preview/i, "Preview wording removed");
-  assert.doesNotMatch(sharedSource, /opencode/i, "User-facing Next copy never mentions OpenCode");
+  assert.doesNotMatch(sharedSource, /opencode/i, "User-facing Latest copy never mentions OpenCode");
   assert.ok(sharedSource.includes(HARNESS_MIGRATION_NOTICE), "Exact migration notice text shared");
 });

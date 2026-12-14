@@ -1009,7 +1009,7 @@ export class NextEngine extends OpenCodeProvider {
   }
   async version() {
     const found = await this.install.locate().catch(() => null);
-    return "Botkins harness (Next)" + (found?.version ? " " + found.version : "");
+    return "Botkins harness (Latest)" + (found?.version ? " " + found.version : "");
   }
   /** Pre-starts the engine server when the verified binary is already installed locally (never triggers a download). */
   async prewarm({ coding = false } = {}) {

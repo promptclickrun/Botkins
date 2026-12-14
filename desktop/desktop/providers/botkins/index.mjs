@@ -71,7 +71,7 @@ export class BotkinsHarnessProvider extends SessionPool {
   engineFor() {
     if (this.engine() !== 'next' || !this.next) return 'standard';
     if (!this.packagesFor({}).length) { this.warnedPackages = false; return 'next'; }
-    if (!this.warnedPackages) console.warn('Botkins harness: Marketplace Pi packages are switched on, so sessions run on the Standard engine instead of Next.');
+    if (!this.warnedPackages) console.warn('Botkins harness: Marketplace Pi packages are switched on, so sessions run on the Legacy engine instead of Latest.');
     this.warnedPackages = true;
     return 'standard';
   }

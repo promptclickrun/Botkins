@@ -17,11 +17,11 @@ export type HarnessMigrationNotice = {
 export const DEFAULT_HARNESS_ENGINE: HarnessEngine = "next";
 
 export const HARNESS_MIGRATION_NOTICE_TEXT =
-  "Botkins now runs on Next by default. You can switch back in Settings > Harness.";
+  "Botkins now runs on Latest by default. You can switch back in Settings > Harness.";
 
 export const HARNESS_ENGINE_CHOICES: { id: HarnessEngine; name: string }[] = [
-  { id: "next", name: "Next (Default)" },
-  { id: "standard", name: "Standard" },
+  { id: "next", name: "Latest (Default)" },
+  { id: "standard", name: "Legacy" },
 ];
 
 export const CODE_MODE_HELP =
@@ -31,11 +31,11 @@ export const CACHE_WARMING_HELP =
   "Sends a request every 5 minutes for up to an hour after a chat goes quiet. This can speed up replies, but uses tokens and may cost extra.";
 
 export const HARNESS_ENGINE_HELP: Record<HarnessEngine, string> = {
-  next: "Default. Runs the Botkins harness on the Next engine, installed on first use. A chat's next reply uses it.",
-  standard: "Runs the Botkins harness on the Standard engine. A chat's next reply uses it.",
+  next: "Default. Runs the Botkins harness on the Latest engine, installed on first use. A chat's next reply uses it.",
+  standard: "Runs the Botkins harness on the Legacy engine. A chat's next reply uses it.",
 };
 
-/** Whether a settings snapshot carries an active Next-default migration notice. */
+/** Whether a settings snapshot carries an active Latest-default migration notice. */
 export function hasHarnessMigrationNotice(
   settings?: { harnessMigrationNotice?: HarnessMigrationNotice | null } | null,
 ): boolean {
