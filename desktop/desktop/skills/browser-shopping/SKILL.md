@@ -16,7 +16,7 @@ Try these in order and use the first one that works:
 ## 2. Sign in and set up the cart
 
 - **Signed in?** Look for the account name in the page header first. Only sign in when you have to.
-- **Sign-in:** fill it with `find_saved_credentials` and then `use_credential` (`page_fill`). Never type a password or card number with `browser_type`, `computer_act` or a script.
+- **Sign-in:** use `find_saved_credentials`, then `use_credential` with `page_fill`. Set `destination` to the approved HTTPS origin or URL. Never type a password or card number with `browser_type`, `computer_act` or a script.
 - **Email one-time code:** request the code, then fetch it with `find_verification_code` and fill it with `use_verification_code`. Ask the person only for a passkey, a device prompt or 2FA you can't complete.
 - **Cart:** check every line: the exact product and variant (model number, size, color), the quantity and who sells it. Remove anything the person didn't ask for. Stores add warranties, gift cards and "frequently bought" items.
 - **Delivery:** check the method, the date, the address and the fee. Choose the free or standard option unless the person said otherwise, and say what you chose.
@@ -24,7 +24,7 @@ Try these in order and use the first one that works:
 
 ## 3. Prepare the checkout page for payment
 
-Avoid `browser_eval` and `browser_cdp` throughout the built-in browser during shopping. Before review Botkins can restart Chromium and reopen checkout. If automatic recovery is unavailable, use `browser_restart` and reopen checkout. Never retry a submitted payment. For hosted saved cards use `use_credential` with `page_fill` and omit `fields` and `submit`.
+Use `browser_snapshot` to check the page. Never retry a submitted payment.
 
 At checkout:
 1. Go to the final review page, the one with the Place order, Pay or Complete order button.
@@ -37,13 +37,19 @@ At checkout:
 Call `payment_request` with:
 - `intent: "purchase"` only when the person asked to buy. Use `"fill"` to fill the card without submitting.
 - `credentialType: "card"`, `tabId`, `browser: "native"`, `merchantName`, `merchantUrl` (the store's https origin).
-- `amount`: the total on the page **in cents**, with tax and shipping (`$26.31` is `2631`), and `currency`.
+- `amount`: the final checkout total **in cents**, with tax and shipping (`$26.31` is `2631`), and `currency`. Don't use the cart total. Its tax may be a ZIP code estimate.
 - `lineItems` (name as shown, `quantity`, `unitAmount` in cents, `sku` when shown), `totals` (subtotal, shipping, tax, total) and `delivery`. On pages with no machine-readable order data, the payment step checks these against the visible page. Copy them exactly from the page.
 - `context`: what is being bought and why, in at least 100 characters.
 
 Then the person approves in Link, and the payment step fills the card and clicks the order button once. Report the order only when the result says `ordered: true`, and include the store's order number.
 
 **Never** click the order button yourself, retry an order whose outcome is unknown, or start a second order for the same cart. If the result is uncertain, open the store's order history (or the confirmation email) and report what you find there.
+
+### Saved card from the vault
+
+If the person asks to use a saved card, open the add-card form in the built-in browser. Use `find_saved_credentials` with `kind: "payment-card"`, then `use_credential` with `page_fill` and the checkout URL as `destination`. For hosted fields, omit `fields` and `submit`. The person approves the store and processor for this fill only. This isn't Link approval to buy. Hand the page to the person to place the order. Report the order number only from the store's confirmation.
+
+If a fill is incomplete, check `hasValue` in a fresh snapshot. Screenshots are blocked while secrets are visible. Never retype a filled number. If the destination is unchanged and no security refusal occurred, request only the missing fields. `backgroundRequestBlocked` means the browser blocked a request during fill. Check the form before continuing.
 
 ## 5. When the person changes the order
 
@@ -58,10 +64,12 @@ Never use an approval for a different amount. If the order was already placed, a
 
 | Code | What it means | What to do |
 |---|---|---|
-| `scripted_browser` | Scripts ran on the checkout tab | Close all built-in browser tabs and open checkout again. Don't run scripts on the tab. |
 | `saved_card_only` | Only a saved card's security code is visible | Open the add-new-card form (step 3). |
 | `multiple_submit_buttons` | More than one different order button | Close extra sheets and pop-ups, and finish other steps (delivery, address) until the page shows one order action. If it still refuses, report it as a Botkins bug with what the buttons are. |
-| `no_card_fields` / `ambiguous_scope` | Card form not found, or two card forms open | Open exactly one card form. Close other dialogs. |
+| `no_card_fields` | The form is closed or Botkins can't recognize its fields | Open one add-card form and retry review once. If it still fails, report a Botkins bug. |
+| `ambiguous_scope` | More than one possible payment area | Close other dialogs and leave one card form open. |
+| `cross_site_submit` | The browser blocked a cross-origin request during fill | Stop. Check the snapshot for a partial fill and tell the person. Don't retry the submission. |
+| `Provide the pinned destination` | `page_fill` needs `destination` | Supply the approved page's HTTPS origin or URL. |
 | `order_mismatch` / `amount_mismatch` / `total_mismatch` | The page doesn't match the request | Read the page again. Fix `amount`, `lineItems` or `totals` to match it exactly, or fix the cart. |
 | `total_unreadable` | The page shows no clear total | Go to the final review step, where the order total is shown. |
 | `checkout_changed` | The page changed after review | Read the page again and make a new request. |

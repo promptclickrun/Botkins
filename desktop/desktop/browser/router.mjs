@@ -235,9 +235,14 @@ export class BrowserRouter {
 
   async restartNative({ member, unattended, signal }, confirm) {
     const engine = this.nativeEngine;
-    const ready = () => !member && !unattended && !signal?.aborted && this._isNativeOn() && this.nativeEngine === engine &&
-      !engine.inFlight && !engine.starting && !engine.closing && !engine.payments.locked && !engine.payments.busy &&
-      ![...engine.tabsById.values()].some(tab => tab.secretLock);
+    const idle = () => !member && !unattended && !signal?.aborted && this._isNativeOn() && this.nativeEngine === engine &&
+      !engine.inFlight && !engine.starting && !engine.closing && !engine.payments.locked && !engine.payments.busy;
+    const ready = () => idle() && ![...engine.tabsById.values()].some(tab => tab.secretLock);
+    if (idle()) {
+      for (const tab of engine.tabsById.values()) {
+        if (tab.secretLock) await engine._refreshSecretLock(tab, signal);
+      }
+    }
     if (!ready()) throw new Error('Finish the active browser task before restarting Chromium.');
     const previous = engine.cdp;
     const fingerprint = () => JSON.stringify([...engine.tabsById.values()].map(t => [t.id, t.navigationVersion]));

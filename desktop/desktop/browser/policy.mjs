@@ -298,7 +298,11 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
                 resourceType: String(resourceType || ""),
                 reason,
               };
-              if (!guard.blocked) {
+              // Still block the request. A background lookup must not mask a later navigation.
+              if (guard.cardFillOnly && (resourceType === 'XHR' || resourceType === 'Fetch') &&
+                  !carriesSecret(url, guard.secrets) && !carriesSecret(request.postData, guard.secrets)) {
+                guard.backgroundRequestBlocked = true;
+              } else if (!guard.blocked) {
                 guard.blocked = info;
                 const waiters = guard.waiters.splice(0);
                 for (const resolve of waiters) resolve(info);
@@ -347,6 +351,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
     mainFrameId = null,
     secrets = [],
     onSubmitBlocked = null,
+    cardFillOnly = false,
   } = {}) => {
     if (!expectedOrigin) throw new Error("armSubmitGuard requires expectedOrigin.");
     disarmInternal(activeSubmitGuard);
@@ -358,6 +363,8 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
       secrets: Array.isArray(secrets) ? [...secrets] : [],
       mainFrameId: mainFrameId || null,
       onSubmitBlocked: typeof onSubmitBlocked === "function" ? onSubmitBlocked : null,
+      cardFillOnly,
+      backgroundRequestBlocked: false,
       active: true,
       blocked: null,
       waiters: [],
@@ -372,6 +379,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
       id,
       get active() { return guard.active; },
       get blocked() { return guard.blocked; },
+      get backgroundRequestBlocked() { return guard.backgroundRequestBlocked; },
       disarm() { disarmInternal(guard); },
       notifyNavigationComplete() { disarmInternal(guard); },
       waitForBlock(ms = 250, signal = null) {
