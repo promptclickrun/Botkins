@@ -25,7 +25,7 @@ export function guardWorkingTools(ws, working, router) {
   };
   working.resumeComputer = () => ws.computerUse?.resume?.();
   const guard = (object, key, name) => {
-    const original = object[key]?.bind(object);
+    const original = object?.[key]?.bind(object);
     if (original) object[key] = (...args) => working.run(name ?? args[0], () => original(...args));
   };
   guard(router, "call");
