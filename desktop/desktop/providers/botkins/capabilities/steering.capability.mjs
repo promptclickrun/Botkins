@@ -1,8 +1,14 @@
 import { defineCapability } from './index.mjs';
-// Buffered output follows the steer acknowledgement across the process boundary.
-export class Admission {
-  events = [];
-  push(event) {this.events.push(event);}
-  finish(accepted,emit) {if (accepted) for (const e of this.events) emit(e); this.events.length = 0;}
+
+// Serialize admission, not delivery. The next steer need not wait for the tool to finish.
+export function orderedSteering(deliver) {
+  let tail = Promise.resolve();
+  return next => {
+    const admission = tail.then(() => deliver(next));
+    // The caller gets the error. A failed admission must not poison the next one.
+    tail = admission.catch(() => {});
+    return admission;
+  };
 }
+
 export default defineCapability({id:'steering'});

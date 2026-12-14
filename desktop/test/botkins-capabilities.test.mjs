@@ -3,7 +3,6 @@ import test from 'node:test';
 import { createRegistry,defineCapability,loadRegistry } from '../desktop/providers/botkins/capabilities/index.mjs';
 import { usageEvents } from '../desktop/providers/botkins/capabilities/usage.capability.mjs';
 import { imagesFor } from '../desktop/providers/botkins/capabilities/images.capability.mjs';
-import { Admission } from '../desktop/providers/botkins/capabilities/steering.capability.mjs';
 import { mcpIdentity } from '../desktop/providers/botkins/capabilities/mcp.capability.mjs';
 
 test('registry rejects duplicate ids, methods, event owners and tool names',()=>{
@@ -27,10 +26,9 @@ test('usage defaults absent counters and reports first token latency only once',
   assert.equal(usageEvents({},s)[0].data.firstTokenMs,undefined);
 });
 
-test('steered images use the same attachment filter and admission flushes once',()=>{
+test('steered images use the same attachment filter',()=>{
   const image={type:'image',data:'YQ==',mimeType:'image/png'};
   assert.deepEqual(imagesFor({attachments:[{},image]}),[image]);
-  const buffer=new Admission(),events=[]; buffer.push(1);buffer.finish(false,x=>events.push(x));buffer.push(2);buffer.finish(true,x=>events.push(x));buffer.finish(true,x=>events.push(x));assert.deepEqual(events,[2]);
 });
 
 test('MCP identity uses the original registered label for a hyphenated server',()=>{

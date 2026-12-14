@@ -239,6 +239,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
     if ((m = match("/api/experimental/session/([^/]+)/instructions/entries/([^/]+)"))) return (log.instructionsEntry = true), send(204);
     if ((m = match("/api/experimental/session/([^/]+)/wait"))) return send(200, {});
     if ((m = match("/api/session/([^/]+)/interrupt"))) return send(200, {});
+    if (request.method === "DELETE" && match("/api/session/([^/]+)/inbox/([^/]+)")) return send(204);
     if ((m = match("/api/shell/([^/]+)/output")) && request.method === "GET") {
       const id = decodeURIComponent(m[1]);
       const cursor = Number(url.searchParams.get("cursor") ?? 0);
@@ -259,9 +260,10 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       const info = log.sessions.get(sessionID);
       if (!info) return send(404, { message: "Session not found" });
       log.prompts.push({ sessionID, agent: info.agent, model: info.model, text: body.text, ...(body.delivery && { delivery: body.delivery }), ...(body.files && { files: body.files }) });
-      send(200, { data: { id: "msg_" + ++seq, sessionID } });
+      const id = "msg_" + ++seq;
+      send(200, { data: { id, sessionID } });
       if (body.delivery === "steer") {
-        log.onSteer?.({ sessionID, text: body.text, emit: (type, data) => emit(type, { sessionID, ...data }) });
+        log.onSteer?.({ id, sessionID, text: body.text, emit: (type, data) => emit(type, { sessionID, ...data }) });
         return;
       }
       const turn = {
@@ -2218,29 +2220,31 @@ test("the engine's own question tool is denied over approve-all and scrubbed, so
   }
 });
 
-test("a steer on Next closes Botkins' open cards and refuses the engine's pending approval and question", async (t) => {
+test("a steer on Next preserves pending approval and question cards until answered", async (t) => {
   let deliverSteer;
-  let pendingAsk;
+  const permission = Promise.withResolvers(), question = Promise.withResolvers();
   const { provider, log } = await nextSetup(t, async (turn) => {
+    const approved = Promise.withResolvers(), answered = Promise.withResolvers();
+    log.replied = approved.resolve;
+    log.formSettled = answered.resolve;
     turn.emit("permission.asked", { id: "perm-steer", action: "shell", resources: ["ls"], metadata: { command: "ls" } });
     turn.emit("form.created", { form: { id: "frm-steer", sessionID: turn.sessionID, title: "Pick", fields: [{ key: "a", title: "Which?", type: "string" }] } });
-    await new Promise((resolve) => (log.onSteer = ({ emit }) => (emit("session.inbox.delivered", {}), turn.say("Steered."), resolve())));
+    await Promise.all([approved.promise, answered.promise]);
+    turn.emit("session.inbox.delivered", {});
+    turn.say("Steered.");
   });
   const cancelled = [];
-  const never = () => new Promise((resolve) => (pendingAsk = resolve));
-  const session = await provider.openSession(spec({ sessionId: "steer-cancel", handlers: { cancelForSteer: () => cancelled.push("cards"), permission: never, question: never } }));
+  const session = await provider.openSession(spec({ sessionId: "steer-preserve", handlers: { cancelForSteer: () => cancelled.push("cards"), permission: () => permission.promise, question: () => question.promise } }));
   const pending = session.send({ prompt: "Work" }, undefined, (deliver) => (deliverSteer = deliver));
   while (!deliverSteer || session.openAsks?.size !== 2) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(await deliverSteer({ prompt: "Change course" }), true);
-  assert.deepEqual(cancelled, ["cards"]);
-  assert.equal(log.reply, "reject", "the engine's approval is refused, not left waiting");
-  assert.deepEqual(log.forms, [["DELETE", "frm-steer", undefined]], "the engine's question is dismissed");
+  assert.deepEqual(cancelled, []);
+  assert.equal(session.openAsks.size, 2);
+  permission.resolve({ allow: true });
+  question.resolve({ answer: "Team" });
   assert.equal((await pending).text, "Steered.");
-  // An answer that comes after the steer changes nothing.
-  pendingAsk({ allow: true });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(log.reply, "reject");
-  assert.equal(log.forms.length, 1);
+  assert.equal(log.reply, "once");
+  assert.deepEqual(log.forms, [["POST", "frm-steer", { a: "Team" }]]);
   await session.close({ discard: true });
 });
 
@@ -2575,7 +2579,7 @@ test("a plugin's ask on Next is answered by the chat's approval mode, as on the 
   void log;
 });
 
-test("one decision per engine ask: an approval that beat the steer is sent as given, and a hook pending at the steer opens no card", async (t) => {
+test("one decision per engine ask: an approval that beat cancellation is sent as given, and a pending hook opens no card", async (t) => {
   const { provider } = await nextSetup(t);
   const cards = [];
   let answer;
@@ -2585,20 +2589,20 @@ test("one decision per engine ask: an approval that beat the steer is sent as gi
   }));
   const replies = [];
   const reply = async (decision) => void replies.push(decision);
-  // The person approves; the steer's cancel runs before the approval's promise continues.
+  // The person approves; cancellation runs before the approval's promise continues.
   const fast = session.askPermission(reply, { kind: "hook", label: "Run it?" });
   await new Promise((resolve) => setImmediate(resolve));
   answer({ allow: true });
   await session.cancelAsks();
   await fast;
   assert.deepEqual(replies, ["once"], "the engine gets the answer the card gave");
-  // A request whose hook was still running when the steer came: no card, and the engine is refused.
+  // A request whose hook was still running at cancellation: no card, and the engine is refused.
   const epoch = session.askEpoch;
   await session.cancelAsks();
   await session.askPermission(reply, { kind: "hook", label: "Late?" }, epoch);
-  assert.equal(cards.length, 1, "no card for a request the steer passed");
+  assert.equal(cards.length, 1, "no card for a cancelled request");
   assert.deepEqual(replies, ["once", "reject"]);
-  // A card still open at the steer is refused on both sides.
+  // A card still open at cancellation is refused on both sides.
   const open = session.askPermission(reply, { kind: "hook", label: "Open?" });
   await new Promise((resolve) => setImmediate(resolve));
   await session.cancelAsks();
@@ -2607,7 +2611,7 @@ test("one decision per engine ask: an approval that beat the steer is sent as gi
   assert.deepEqual(replies, ["once", "reject", "reject"]);
 });
 
-test("a plugin hook that allows an engine tool after a steer was admitted gets the request refused, not run", async (t) => {
+test("a plugin hook that allows an engine tool after cancellation gets the request refused, not run", async (t) => {
   let hookDone;
   let hookStarted;
   const started = new Promise((resolve) => (hookStarted = resolve));
@@ -2622,7 +2626,7 @@ test("a plugin hook that allows an engine tool after a steer was admitted gets t
   session = await provider.openSession(spec({ sessionId: "hook-steer", approval: "all", pluginHooks, handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) } }));
   const pending = session.send({ prompt: "List" });
   await started;
-  // A steer is admitted while the hook still runs; then the hook allows the call.
+  // Cancellation arrives while the hook still runs; then the hook allows the call.
   await session.cancelAsks();
   hookDone({});
   await pending;
@@ -2683,25 +2687,53 @@ test("a secret split across a steer never shows whole, and the held text is show
   await session.close({ discard: true });
 });
 
-test("a steer that waits on an approval's reply keeps the turn open until it is posted", async (t) => {
+test("Next cancels only the undelivered part of a burst when execution fails", async t => {
+  const ready = Promise.withResolvers(), end = Promise.withResolvers();
+  const ids = [];
+  const { provider, log } = await nextSetup(t, async turn => {
+    log.onSteer = ({ id, emit }) => {
+      ids.push(id);
+      if (ids.length === 1) emit("session.inbox.delivered", { inboxID: id });
+    };
+    ready.resolve();
+    await end.promise;
+    turn.emit("session.execution.failed", { error: { message: "Model failed" } });
+    return false;
+  });
+  const session = await provider.openSession(spec({ sessionId: "steer-failure" }));
+  const steering = Promise.withResolvers();
+  const pending = session.send({ prompt: "Work" }, 5000, steering.resolve);
+  const [deliver] = await Promise.all([steering.promise, ready.promise]);
+  for (const prompt of ["taken", "waiting"]) assert.equal(await deliver({ prompt }), true);
+  end.resolve();
+  await assert.rejects(pending, /Model failed/);
+  const cancelled = log.requests.filter(([method, path]) => method === "DELETE" && path.includes("/inbox/"));
+  assert.deepEqual(cancelled.map(([, path]) => path), [`/api/session/${log.prompts[0].sessionID}/inbox/${ids[1]}`]);
+  await session.close({ discard: true });
+});
+
+test("Next preserves burst order across async hooks and rejects a late steer", async (t) => {
+  const release = Promise.withResolvers();
+  const burst = ["first", "second", "third"];
   const { provider, log } = await nextSetup(t, async (turn) => {
     turn.say("working");
-    await new Promise((resolve) => (log.onSteer = ({ emit }) => (emit("session.inbox.delivered", {}), turn.say(" steered"), resolve())));
+    await release.promise;
+    for (const _ of burst) turn.emit("session.inbox.delivered", {});
+    turn.say(" steered");
   });
-  const session = await provider.openSession(spec({ sessionId: "steer-gap" }));
-  // An open ask whose engine reply lands only after the turn ended on the engine side.
-  let finishAsk;
-  session.openAsks = new Set([{ decide() {}, finished: new Promise((resolve) => (finishAsk = resolve)) }]);
+  const pluginHooks = { handlers: { onUserPromptSubmitted: async ({ prompt }) => {
+    if (prompt === "first") await new Promise(resolve => setImmediate(resolve));
+  } } };
+  const session = await provider.openSession(spec({ sessionId: "steer-gap", pluginHooks }));
   let deliverSteer;
   const pending = session.send({ prompt: "Go" }, undefined, (deliver) => (deliverSteer = deliver));
   while (!deliverSteer) await new Promise((resolve) => setTimeout(resolve, 5));
-  const steer = deliverSteer({ prompt: "Also this" });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok((session.turn?.pendingSteers ?? 0) > 0, "the steer is reserved while it waits on the reply");
-  finishAsk();
-  assert.equal(await steer, true);
+  const accepted = await Promise.all(burst.map(prompt => deliverSteer({ prompt })));
+  release.resolve();
+  assert.deepEqual(accepted, [true, true, true]);
   const res = await pending;
-  assert.equal(log.prompts.at(-1).delivery, "steer");
+  assert.equal(await deliverSteer({ prompt: "late" }), false);
+  assert.deepEqual(log.prompts.slice(1).map(p => [p.sessionID, p.delivery, p.text]), burst.map(text => [log.prompts[0].sessionID, "steer", text]));
   assert.match(res.text, /steered/);
   await session.close({ discard: true });
 });

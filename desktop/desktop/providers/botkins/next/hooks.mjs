@@ -204,6 +204,7 @@ export function hookedTool(session, tool) {
       } finally {
         signal?.removeEventListener("abort", abort);
         active.delete(entry);
+        if (turn?.cancellingSteers) await turn.cancellingSteers;
       }
     },
   };

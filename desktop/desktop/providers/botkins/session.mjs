@@ -8,7 +8,7 @@ import { skillSupport } from '../skills.mjs';
 import { PLAN_INSTRUCTIONS,toTodoResult } from '../pi/plan.mjs';
 import { scrubText,scrubDetails,scrubStream } from './gate.mjs';
 import { closeMcp } from './mcp.mjs';
-import { Admission } from './capabilities/steering.capability.mjs';
+import { orderedSteering } from './capabilities/steering.capability.mjs';
 
 const facts = ['folder','coding','sourcesOnly','temporary','unattended','autonomous','instructions','context','cacheRetention','compaction','inference','model','sessionId','established','hasReplies','nativeDialogs','packages','maxOutputTokens','outputSchema'];
 // Events that come between two parts of the same reply text, so they don't show its held-back tail.
@@ -17,7 +17,6 @@ const declarations = tools => (tools ?? []).map(({name,description,parameters,de
 
 // Owns workspace handlers, grant state and the current claim on a remote AgentSession.
 export class BotkinsHarnessSession extends ProviderSession {
-  interruptsForSteering = true;
   listeners = new Set();
   constructor(provider,spec) {
     super(); this.provider = provider; this.id = spec.sessionId; this.spec = spec; this.model = {...spec.model};
@@ -97,33 +96,13 @@ export class BotkinsHarnessSession extends ProviderSession {
       await this.provider.host(); this.emit('turn.timing',{phases:{host:Date.now()}});
       await this.warm(); if (this.stopRequested || this.closed) return {text:''};
       turn.toolRegistry = this.registry;
-      this.ready = () => onReady?.(async next => {
-        if (this.turn !== turn || this.stopRequested || turn.admission) return false;
-        const buffer = turn.admission = new Admission();
-        this.gate.cancel(); this.dialogs?.stop(); this.spec.handlers?.cancelForSteer?.();
-        let accepted = false;
-        try {
-          accepted = await this.invoke('steer',{turn:turn.lease,message:next});
-          // The host acks a steer once the old reply has ended and the new prompt began: what it sent
-          // meanwhile is the old reply's end. It is shown, with the held tail, before the workspace
-          // keeps the old reply (on this return), so none of it lands in the new reply.
-          if (accepted && turn.admission === buffer && this.turn === turn) {
-            delete turn.admission;
-            buffer.finish(true,e => this.show(e.name,e.data));
-            this.flushStream();
-          }
-          return accepted;
-        }
-        finally {setImmediate(() => {
-          if (turn.admission === buffer) delete turn.admission;
-          // A newer turn already started on this session: the ended turn's buffered events are not its own.
-          if (this.turn && this.turn !== turn) return buffer.finish(false,() => {});
-          // A refused steer leaves the turn going: what the host sent meanwhile is still its reply.
-          buffer.finish(accepted || (!this.closed && this.turn === turn),e => this.show(e.name,e.data));
-          // The turn can end (send's finally) before this replay: its held tail is shown now, not left for the next turn.
-          if (turn.ended) this.flushStream();
-        });}
-      });
+      const active = () => this.turn === turn && !this.stopRequested && !this.closed;
+      this.ready = () => onReady?.(orderedSteering(async next => {
+        if (!active()) return false;
+        const hooked = await this.gate.prompt(next.prompt);
+        if (hooked.block || !active()) return false;
+        return this.invoke('steer',{turn:turn.lease,message:{...next,prompt:hooked.prompt}});
+      }));
       const reply = await this.invoke('send',{turn:turn.lease,message,timeoutMs});
       return this.textReply(message,scrubText(this,reply.text),reply.stopReason);
     } catch(e) {e.message = scrubText(this,e.message); throw e;}
@@ -139,7 +118,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     if (p.name === 'ready') return this.ready?.();
     // Reply text is scrubbed as it is shown (show), joined with the deltas around it.
     const data = p.name === 'assistant.message_delta' && typeof p.data.deltaContent === 'string' ? {...scrubDetails(this,p.data),deltaContent:p.data.deltaContent} : scrubDetails(this,p.data);
-    if (this.turn?.admission) this.turn.admission.push({...p,data}); else this.show(p.name,data);
+    this.show(p.name,data);
   }
   // A secret split across two deltas is whole in the joined live text and its recovery draft, so the
   // reply holds back a tail long enough to hide one until its next delta, its next step or its end.

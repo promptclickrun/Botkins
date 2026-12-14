@@ -76,7 +76,7 @@ export function dialogContext(ctx, base) {
   });
 }
 
-/** Ends every dialog the host is waiting on for a session: Stop, a steer, the end of a turn, disposal. */
+/** Ends every dialog the host is waiting on for a session: Stop, the end of a turn, disposal. */
 export function stopDialogs(session) {
   for (const controller of session.uiRequests ?? []) controller.abort();
   session.uiRequests?.clear();
