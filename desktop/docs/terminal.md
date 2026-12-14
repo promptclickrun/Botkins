@@ -1418,11 +1418,13 @@ turns it back on. Desktop and paired phones offer the same controls in
 
 ## Merchant checkout
 
-Botkins supports [Agentic Commerce Protocol checkout](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol/tree/main/spec/2026-04-17) quotes for merchants that issue an API key and serve `/checkout_sessions` over HTTPS. A store's public website alone does not grant API access.
+Botkins supports [Agentic Commerce Protocol checkout](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol/tree/main/spec/2026-04-17) for merchants that issue an API key and serve `/checkout_sessions` over HTTPS. A store's public website alone does not grant API access.
 
-1. Run `botkins payments acp-connect <hostname>` with the exact merchant API hostname. Enter the merchant's quote-only key at the hidden prompt or supply it through standard input. Botkins saves it in the host vault. Never put the key in chat or command arguments.
+1. Run `botkins payments acp-connect <hostname>` with the exact merchant API hostname. Enter the merchant's key at the hidden prompt or supply it through standard input. For purchases, the key needs checkout completion permission. Connect Link in Settings. Botkins saves the key in the host vault. Never put it in chat or command arguments.
 2. In a private owner chat, ask for a quote with the merchant's public item IDs and currency. Botkins can quote up to 20 distinct items, one unit each. The merchant tool creates a guest checkout and reads it back. It sends no buyer information or payment method.
-3. Review the estimate. If the merchant provides a supported checkout page on the same host, Botkins checks the quote again and opens that page for you. Finish there. A quote does not place an order. If terms change or a request fails, check the store before starting another session.
+3. Ask Botkins to buy the items. Review the order and approve in Link. Botkins checks the terms again, submits once and looks for a matching merchant order ID. If the response is lost, use `payment_status` with the same payment handle. It checks the receipt without placing another order.
+
+Direct purchase requires a `ready_for_payment` checkout with selected fulfillment and one compatible Stripe `dev.acp.tokenized.card` handler. The seller must supply its Stripe business profile and accept a Shared Payment Token directly. A browser Link Pay Token or an `acct_` ID cannot substitute for it. When the seller needs more buyer details, requires a separate delegation service or uses another handler, use the merchant's checkout page if available. A quote alone never places an order.
 
 Use `botkins payments acp-disconnect <hostname>` to remove the key. `merchant_discover` prefers a connected ACP merchant. Specify `protocol: "ucp"` to use Shopify UCP instead.
 

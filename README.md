@@ -91,7 +91,7 @@ Pair the phone app, and your team goes with you.
 
 ### Review a checkout
 
-In a private chat, you can ask for a quote from a [connected ACP merchant](desktop/docs/terminal.md#merchant-checkout). Botkins checks the quote again before it opens the store for you. You finish the purchase. On supported Link checkouts, the built-in browser and extension can use the store's WebMCP tools after you approve the payment.
+In a private chat, you can ask Botkins to buy from a [connected ACP merchant](desktop/docs/terminal.md#merchant-checkout). At stores that accept a direct Stripe Shared Payment Token, review the items, delivery and total, then approve in Link. Botkins places the order and checks the merchant's confirmation. On supported browser checkouts, Botkins can use the store's WebMCP tools.
 
 ### Use Botkins anywhere
 

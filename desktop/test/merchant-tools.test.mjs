@@ -4,7 +4,10 @@ import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import dns from "node:dns/promises";
 import https from "node:https";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AgentPayments } from "../desktop/agent-payments.mjs";
 import { MerchantTools } from "../desktop/merchant-tools.mjs";
 import { paymentsApi } from "../desktop/terminal/control-payments.mjs";
 import { paymentsCommands } from "../cli/commands/payments.mjs";
@@ -65,9 +68,10 @@ function fixture(t) {
         const response = structuredClone(server.acp);
         server.change?.(options, response);
         const stream = Readable.from([Buffer.from(JSON.stringify(response))]);
-        stream.statusCode = server.fail ?? (body ? 201 : 200);
+        stream.statusCode = server.fail ?? (options.path === "/checkout_sessions" ? 201 : 200);
         stream.headers = { "content-type": "application/json" };
         if (body) rpc.push(msg);
+        if (server.loseReply && msg?.payment_data) return req.emit("error", Error("Lost response"));
         void callback(stream);
         return;
       }
@@ -128,6 +132,167 @@ async function acpFixture(t) {
   assert.equal((await f.use("discover", { store })).protocol, "acp");
   f.quote = () => f.use("quote", { itemIds: ["mug"], currency: "USD" });
   return f;
+}
+
+async function buying(t) {
+  const f = await acpFixture(t);
+  const { server, ws, chat, bot, run, task } = f;
+  const dir = mkdtempSync(join(tmpdir(), "acp-purchase-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  Object.assign(ws, { dir, save() {}, chat: () => chat, state: { runs: [run] } });
+  Object.assign(run, { chatId: chat.id, a2uiSurfaces: [] });
+  chat.messages = [];
+  const session = server.acp;
+  session.status = "ready_for_payment";
+  session.line_items[0].item.name = "Coffee mug";
+  session.fulfillment_options = [{ type: "pickup", id: "pickup", title: "Main Street store" }];
+  session.selected_fulfillment_options = [{ type: "pickup", option_id: "pickup", item_ids: ["line1"] }];
+  session.capabilities.payment.handlers = [{ id: "card_tokenized", name: "dev.acp.tokenized.card", psp: "stripe",
+    requires_pci_compliance: false, requires_delegate_payment: false, config: { environment: "test", business_profile: "profile_shop" } }];
+  const merchant = (await f.use("discover", { store })).merchant;
+  const audit = [];
+  const wallet = {
+    dir, isConnected: () => true, recordAudit: row => audit.push(row),
+    createSpendRequest: async input => {
+      f.spend = input;
+      f.request = { id: "lsrq_fixture", amount: input.amount, currency: input.currency, credential_type: input.credentialType,
+        network_id: input.networkId, test: true, approval_url: "https://link.com/approve/fixture", status: "pending_approval" };
+      return { request: f.request };
+    },
+    pollSpendRequest: async () => ({ request: { ...f.request, status: f.decision || "approved" } }),
+    retrieveSpendRequest: async () => {
+      f.onRetrieve?.();
+      return { ...f.request, status: "approved", shared_payment_token: f.credential ?? { id: "spt_mockFixture" } };
+    },
+    cancelSpendRequest: async id => ({ id, status: "canceled" }),
+  };
+  const payments = new AgentPayments(ws, { linkWallet: wallet, openReview: () => undefined });
+  const tools = Object.fromEntries(payments.tools(bot, chat, run, task).map(tool => [tool.name, tool.handler]));
+  f.start = async overrides => {
+    const result = JSON.parse(await tools.payment_request({ intent: "purchase", credentialType: "shared_payment_token", merchant,
+      amount: 1299, currency: "usd", test: true, waitForApproval: false,
+      context: "The buyer explicitly requested the identified coffee mug from the configured store for the quoted price with pickup.", ...overrides }));
+    f.handle = result.handle;
+    return result;
+  };
+  f.review = () => payments.reviewAction(chat, run.a2uiSurfaces.at(-1), { name: "payment_review", sourceComponentId: "payment_review" }).turn;
+  f.status = async () => JSON.parse(await tools.payment_status({ handle: f.handle, waitForApproval: true }));
+  f.cancel = async () => JSON.parse(await tools.payment_cancel({ handle: f.handle }));
+  f.audit = audit;
+  f.confirm = response => {
+    response.status = "completed";
+    response.order = { id: "order_42", checkout_session_id: session.id, status: "confirmed" };
+  };
+  server.change = (options, data) => { if (options.path.endsWith("/complete")) f.confirm(data); };
+  return f;
+}
+
+test("ACP purchase goes through host review, Link approval and exactly one merchant completion", async t => {
+  const f = await buying(t);
+  const quote = await f.quote();
+  assert.equal(quote.final, true);
+  assert.equal(quote.paymentTool, "payment_request");
+  await assert.rejects(f.start({ intent: "fill" }));
+  await assert.rejects(f.start({ tabId: 1 }));
+  await assert.rejects(f.start({ test: false }));
+  await f.start();
+  assert.equal(f.spend.networkId, "profile_shop");
+  assert.equal(f.spend.lineItems[0].name, "Coffee mug");
+  assert.equal(f.rpc.length, 1);
+  await assert.rejects(f.use("continue"));
+  await f.review();
+  const result = await f.status();
+  assert.equal(result.ordered, true);
+  assert.equal(result.orderId, "order_42");
+  assert.equal((await f.status()).ordered, true);
+  await assert.rejects(f.start());
+  assert.equal(f.rpc.length, 2);
+  assert.deepEqual(f.rpc[1], { payment_data: { handler_id: "card_tokenized", instrument: { type: "card",
+    credential: { type: "spt", token: "spt_mockFixture" } } } });
+  assert.equal(f.requests.at(-1).headers["Idempotency-Key"], f.spend.idempotencyKey);
+  assert.equal(f.browserCalls.length, 0);
+  assert.doesNotMatch(JSON.stringify([result, f.audit, f.run]), /spt_mockFixture|privateCheckout|privateBuyer|secret@example|fixture-only-key|payment_show_browser/);
+});
+
+test("ACP lost completion response only reconciles by GET, including after an uncertain result", async t => {
+  const f = await buying(t);
+  f.server.loseReply = true;
+  f.credential = "spt_stringFixture";
+  await f.quote(); await f.start(); await f.review();
+  assert.equal((await f.status()).status, "uncertain");
+  f.confirm(f.server.acp);
+  assert.equal((await f.status()).ordered, true);
+  assert.equal(f.requests.at(-1).method, "GET");
+  assert.equal(f.rpc.length, 2);
+});
+
+test("ACP cannot confirm another session's receipt", async t => {
+  const f = await buying(t);
+  f.server.change = (r, data) => {
+    if (r.path.endsWith("/complete")) { f.confirm(data); data.order.checkout_session_id = "other"; }
+  };
+  await f.quote(); await f.start(); await f.review();
+  assert.equal((await f.status()).ordered, false);
+  assert.equal(f.rpc.length, 2);
+});
+
+test("ACP shipping quote binds exact catalog IDs, variant, delivery and fees", async t => {
+  const f = await buying(t);
+  const s = f.server.acp;
+  s.line_items[0].item.unit_amount = 1099;
+  s.line_items[0].custom_attributes = [{ display_name: "Finish", value: "Matte" }];
+  s.totals = [{ type: "subtotal", amount: 1099 }, { type: "tax", amount: 100 }, { type: "fulfillment", amount: 100 }, { type: "total", amount: 1299 }];
+  s.fulfillment_options = [{ id: "ground", title: "Ground", type: "shipping" }];
+  s.selected_fulfillment_options = [{ type: "shipping", option_id: "ground", item_ids: ["mug"] }];
+  s.fulfillment_details = { address: { line_one: "Private address", city: "Example", country: "US", postal_code: "12345" } };
+  const quote = await f.quote();
+  assert.equal(quote.final, true);
+  assert.equal(quote.lineItems[0].variant, "Finish: Matte");
+  assert.doesNotMatch(JSON.stringify(quote), /Private address/);
+  await f.start(); await f.review();
+  assert.equal((await f.status()).ordered, true);
+});
+
+test("ACP quotes do not promise checkout for unsupported delegation or conflicting handlers", async t => {
+  const f = await buying(t);
+  f.server.acp.capabilities.payment.handlers[0].requires_delegate_payment = true;
+  assert.equal((await f.quote()).final, false);
+  await assert.rejects(f.start());
+  assert.equal(f.spend, undefined);
+});
+
+test("ACP conflicting order lines cannot establish success", async t => {
+  const f = await buying(t);
+  f.server.change = (r, data) => {
+    if (!r.path.endsWith("/complete")) return;
+    f.confirm(data);
+    data.order.line_items = [{ title: "Another item", quantity: { ordered: 1, current: 1 } }];
+  };
+  await f.quote(); await f.start(); await f.review();
+  assert.equal((await f.status()).status, "uncertain");
+});
+
+for (const outcome of ["denied", "cancel", "no review", "wrong network", "price", "handler", "delivery", "disconnect", "foreign token", "expired token", "spend buffer"]) {
+  test(`ACP never submits after ${outcome}`, async t => {
+    const f = await buying(t);
+    await f.quote(); await f.start();
+    if (outcome !== "no review") await f.review();
+    if (outcome === "denied") f.decision = "denied";
+    if (outcome === "foreign token") f.credential = "lpt_not_an_spt";
+    if (outcome === "wrong network") f.request.network_id = "profile_other";
+    if (outcome === "expired token") f.credential = { id: "spt_mockFixture", valid_until: "2000-01-01T00:00:00Z" };
+    if (outcome === "spend buffer") f.request.buffer_amount = 20;
+    if (outcome === "disconnect") await f.disconnect();
+    f.onRetrieve = () => {
+      if (outcome === "price") f.server.acp.totals[0].amount++;
+      if (outcome === "handler") f.server.acp.capabilities.payment.handlers[0].id = "other";
+      if (outcome === "delivery") f.server.acp.fulfillment_options[0].title = "Another store";
+    };
+    if (outcome === "cancel") assert.equal((await f.cancel()).status, "canceled");
+    else if (outcome === "denied" || outcome === "no review") assert.equal((await f.status()).ordered, false);
+    else await assert.rejects(f.status());
+    assert.equal(f.rpc.length, 1);
+  });
 }
 
 test("ACP creates once, compares fresh quotes and hands off to the buyer without ordering", async t => {

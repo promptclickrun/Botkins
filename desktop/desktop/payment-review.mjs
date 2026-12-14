@@ -13,7 +13,7 @@ const badges = {
 // errors, approval URLs, request ids, or the virtual credential into the card.
 export function buildPaymentApprovalA2uiMessages({
   surfaceId, order, amount, currency, merchant, fundingSource, intent, test, status, note,
-  isUpdate = false, canReview, canCancel, orderId,
+  isUpdate = false, canReview, canCancel, orderId, acp,
 }) {
   const money = (value) => formatMinorUnits(value, currency);
   const [label, tone] = badges[status] ?? ["Waiting for approval", "accent"];
@@ -57,7 +57,7 @@ export function buildPaymentApprovalA2uiMessages({
   if (canCancel) button("payment_cancel", "Cancel", "default", {
     prompt: "Cancel this payment request?", confirmLabel: "Cancel request", cancelLabel: "Keep request", tone: "negative",
   });
-  if (order?.checkoutId && !["ordered", "canceled", "expired", "denied"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
+  if (!acp && order?.checkoutId && !["ordered", "canceled", "expired", "denied"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
   return [
     ...(!isUpdate ? [{ version: A2UI_VERSION, createSurface: { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID } }] : []),
     { version: A2UI_VERSION, updateComponents: { surfaceId, components } },

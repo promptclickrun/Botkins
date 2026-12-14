@@ -175,6 +175,7 @@ function startFakeLinkServer(state) {
             merchant_name: body.merchant_name,
             merchant_url: body.merchant_url,
             merchant_account_id: body.merchant_account_id,
+            network_id: body.network_id,
             test: body.test === true,
             context: body.context,
             line_items: body.line_items,
@@ -235,6 +236,9 @@ function startFakeLinkServer(state) {
           }
           const include = (url.searchParams.get("include") || "").split(",").filter(Boolean);
           const payload = { ...rec };
+          if (include.includes("shared_payment_token") && rec.status === "approved") {
+            payload.shared_payment_token = { id: "spt_onlyForLocalTest" };
+          }
           if (include.includes("link_pay_token") && rec.status === "approved") {
             payload.link_pay_token = SENTINEL_LPT;
           }
@@ -543,6 +547,24 @@ test("Payment tools are strictly withheld in routines, tasks, workflows, helpers
   assert.equal(policyFor(policyCtx, bot, privateChat, { scheduleId: "s1" }, privateTask, "payment_request"), "denied");
   assert.equal(policyFor(policyCtx, bot, privateChat, { taskId: "t1" }, privateTask, "payment_fill"), "denied");
   assert.equal(policyFor(policyCtx, bot, privateChat, {}, { ...privateTask, member: true }, "payment_request"), "denied");
+});
+
+test("Link SPT spend request binds to a Stripe profile, not a browser account", async t => {
+  const dir = makeTempDir(t);
+  const state = { calls: [], requests: new Map(), seq: 0, expectedRefreshToken: SENTINEL_REFRESH, pollSequence: [{ status: "approved" }] };
+  const server = await startFakeLinkServer(state);
+  t.after(() => server.close());
+  const wallet = new LinkWallet({ dir, vault: new Vault(dir), authBaseUrl: server.url, apiBaseUrl: server.url });
+  await wallet.pollConnect((await wallet.startConnect()).id);
+  const input = { credentialType: "shared_payment_token", test: true, networkId: "profile_fixture", amount: 1299,
+    currency: "usd", context: "Synthetic checkout for one identified item at the configured merchant with a verified total and explicit purchase request." };
+  await assert.rejects(wallet.createSpendRequest({ ...input, networkId: "acct_invalid" }));
+  const { request } = await wallet.createSpendRequest(input);
+  assert.equal(request.network_id, input.networkId);
+  assert.equal(request.merchant_account_id, undefined);
+  const result = await wallet.retrieveSpendRequest(request.id, { include: [input.credentialType] });
+  assert.equal(result.shared_payment_token.id, "spt_onlyForLocalTest");
+  assert.ok(!JSON.stringify(wallet.listAudit()).includes("spt_onlyForLocalTest"));
 });
 
 test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total mismatch refused, exact match succeeds, zero secret leaks", async (t) => {
