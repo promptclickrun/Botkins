@@ -89,6 +89,10 @@ function wireCard(raw) {
   };
 }
 
+function sameOrder(a, b) {
+  try { compareOrder(a, b); return true; } catch { return false; }
+}
+
 function verifyTerms(req, state, now) {
   const check = checkSpendRequestTerms(req, state);
   if (!check.ok || req.id !== state.spendRequestId) {
@@ -169,6 +173,7 @@ const requestFields = {
 export class AgentPayments {
   #handles = new Map();
   #creating = new Map();
+  #superseded = new Map();
 
   constructor(ws, { linkWallet, browserTools, pollIntervalMs = 2000, pollTimeoutMs = APPROVAL_WINDOW_MS, now = Date.now, showBrowser, openReview } = {}) {
     this.ws = ws;
@@ -292,11 +297,17 @@ export class AgentPayments {
   }
 
   async #cancel(state) {
-    if (!ACTIVE.has(state.status)) throw new Error("This checkout is no longer active. Check the merchant before retrying.");
+    if (!ACTIVE.has(state.status) && !(state.voidPending && !state.voiding)) throw new Error("This checkout is no longer active. Check the merchant before retrying.");
     this.#stop(state);
     try {
       const req = await state.wallet.cancelSpendRequest(state.spendRequestId);
       if (req?.status !== "canceled" || req.id !== state.spendRequestId) throw new Error();
+      if (state.voidPending) {
+        state.voidPending = false;
+        state.status = "canceled";
+        state.note = "Checkout stopped.";
+        this.#post(state);
+      }
       this.#audit(state, "canceled");
     } catch {
       state.note = "Stopped here. Check whether Link canceled the request.";
@@ -304,6 +315,42 @@ export class AgentPayments {
       throw new Error(state.note);
     }
     return this.#result(state);
+  }
+
+  // The person changed the order before it reached the page. Void the old Link
+  // request first. An approval is never reused for a different amount.
+  async #supersede(prior, state) {
+    if (prior.dispatched || prior.journal.dispatched() || ["filled", "pending_otp", "submitting"].includes(prior.status)) {
+      throw new Error("Checkout already attempted. Check the merchant for a receipt. Do not order again.");
+    }
+    if (prior.filling) throw new Error("The earlier approval is already being used for this checkout. Wait for it to finish, then check the merchant before changing the order.");
+    // Stop first, synchronously: no poll or fill may pick up the old approval.
+    if (!prior.voidPending) this.#stop(prior, "superseded");
+    prior.voidPending = prior.voiding = true;
+    const money = formatMinorUnits(state.amount, state.currency);
+    try {
+      const req = await prior.wallet.cancelSpendRequest(prior.spendRequestId);
+      if (req?.status !== "canceled" || req.id !== prior.spendRequestId) throw new Error();
+    } catch {
+      // Keep voidPending: the next payment_request for this checkout retries the cancel.
+      prior.status = "invalid";
+      prior.note = "Could not confirm Link canceled this request. Do not approve it.";
+      if (prior.posted) this.#post(prior);
+      this.#audit(prior, "supersede_refused");
+      throw new Error("Could not cancel the earlier Link approval, so no new request was made. Cancel it in Link, then call payment_request again.");
+    } finally {
+      prior.voiding = false;
+    }
+    prior.voidPending = false;
+    prior.status = "superseded";
+    prior.supersededBy = state.handle;
+    prior.note = `Replaced by a new request for ${money}.`;
+    if (prior.posted) this.#post(prior);
+    this.#audit(prior, "superseded");
+    this.#handles.delete(prior.handle);
+    this.#superseded.set(prior.handle, prior);
+    state.journal.supersede(prior.spendRequestId);
+    state.supersedes = prior.spendRequestId;
   }
 
   // Synchronous routing matches chat.a2uiAction. No payload-supplied URL, tab,
@@ -347,6 +394,19 @@ export class AgentPayments {
       throw new Error("Payment handle has expired.");
     }
     return entry;
+  }
+
+  // An old handle answers with the request that replaced it, never its approval.
+  #replaced(handle, chat, bot) {
+    let entry = typeof handle === "string" && this.#superseded.get(handle.trim());
+    if (!entry || entry.chatId !== chat.id || entry.botId !== bot.id) return null;
+    if (entry.expiresAt <= this.now()) {
+      this.#superseded.delete(entry.handle);
+      return null;
+    }
+    let latest = entry.supersededBy;
+    while (this.#superseded.get(latest)?.supersededBy) latest = this.#superseded.get(latest).supersededBy;
+    return this.#result(entry, { supersededBy: entry.supersededBy, ...(latest !== entry.supersededBy && { latestHandle: latest }) });
   }
 
   verifyCheckoutHandle(handle, { chatId, botId, origin, browserDeviceId = null, tabId = null } = {}) {
@@ -412,17 +472,31 @@ export class AgentPayments {
       state.merchantAccountId = order.merchantAccountId;
       const journal = state.journal = checkoutJournal(wallet.dir ?? this.ws.dir, manual ? { ...order, checkoutId: state.handle } : order, state);
       if (journal.dispatched()) throw new Error("Checkout already attempted. Check the merchant for a receipt. Do not order again.");
+      let prior = null;
       for (const other of this.#handles.values()) {
         if (other.expiresAt <= this.now()) {
           this.#stop(other, "expired");
           this.#handles.delete(other.handle);
-        } else if (other.journal.checkoutKey === journal.checkoutKey && ACTIVE.has(other.status)) {
-          compareOrder(other.order, order);
-          if (other.chatId !== state.chatId || other.botId !== state.botId || other.journal.idempotencyKey !== journal.idempotencyKey ||
-              other.browserDeviceId !== state.browserDeviceId || other.tabId !== state.tabId) throw new Error("This checkout already has a review.");
-          return this.#result(other);
+        } else if (other.journal.checkoutKey === journal.checkoutKey && (ACTIVE.has(other.status) || other.voidPending)) {
+          if (other.chatId !== state.chatId || other.botId !== state.botId || other.browserDeviceId !== state.browserDeviceId ||
+              other.tabId !== state.tabId || other.merchantHandle !== state.merchantHandle || !!other.acp !== !!acp) {
+            throw new Error("This checkout already has a review.");
+          }
+          if (other.voiding) throw new Error("Wait for Link to cancel the earlier approval, then check payment_status.");
+          if (!other.voidPending && sameOrder(other.order, order)) {
+            if (other.journal.termsKey !== journal.termsKey) throw new Error("This checkout already has a review.");
+            return this.#result(other);
+          }
+          if (other.manual || state.manual || other.intent !== state.intent || other.credentialType !== state.credentialType || other.test !== state.test) {
+            compareOrder(other.order, order);
+          }
+          prior = other;
+          break;
         }
       }
+      // A changed order replaces a review that never reached the page. Stop the
+      // old one synchronously so no fill can start, then confirm Link voided it.
+      if (prior) await this.#supersede(prior, state);
       this.#check(state);
       acp?.reserve();
       const { request, fundingSource } = await wallet.createSpendRequest({
@@ -731,6 +805,10 @@ export class AgentPayments {
       family: "payments", description, parameters: { type: "object", additionalProperties: false, properties, required },
       handler: async (args) => {
         checkTurn(this.ws, ctx);
+        if (name === "payment_status" || name === "payment_cancel") {
+          const replaced = this.#replaced(args.handle, chat, bot);
+          if (replaced) return replaced;
+        }
         const state = name === "payment_request" ? null : this.#lookupHandle(args.handle, chat, bot);
         if (state && state.task !== task && name !== "payment_cancel" && !(name === "payment_status" && state.dispatched)) {
           throw new Error("This approval belongs to a different turn.");
@@ -748,7 +826,7 @@ export class AgentPayments {
       },
     });
     return [
-      tool("payment_request", "Only for explicit owner requests. For a final ACP purchase use intent purchase, shared_payment_token and merchant handle instead of tabId. Match quote amount, currency and test mode. Browser orders require tabId; card also requires merchantName and merchantUrl. Give at least 100 characters of context. Wait for owner review and Link approval. Only ordered:true confirms purchase. Never click Pay separately or retry an uncertain order.",
+      tool("payment_request", "Only for explicit owner requests. For a final ACP purchase use intent purchase, shared_payment_token and merchant handle instead of tabId. Match quote amount, currency and test mode. Browser orders require tabId; card also requires merchantName and merchantUrl. Give at least 100 characters of context. Wait for owner review and Link approval. Only ordered:true confirms purchase. Never click Pay separately or retry an uncertain order. If the person changes the order before it is placed, change the cart and call payment_request again with the new terms; it replaces the pending approval.",
         requestFields, ["intent", "credentialType", "amount", "context"], (args) => this.#request(ctx, args)),
       tool("payment_status", "Check Link approval or reconcile a merchant receipt. Wait for approval to resume a reviewed checkout. Changed orders need a new review.",
         { handle: text, ...waitFields }, ["handle"], (args, state) => {
