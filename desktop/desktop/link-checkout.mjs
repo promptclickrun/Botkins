@@ -144,9 +144,17 @@ export function checkoutJournal(dir, order, input) {
       throw new Error("Cannot safely retry this checkout. Check the merchant for an existing order first.");
     }
   };
+  const terms = [order, input.credentialType, input.test === true, input.intent, ...(previous ? [previous] : [])];
   return {
-    idempotencyKey: `botkins_${digest([order, input.credentialType, input.test === true, input.intent, ...(previous ? [previous] : [])])}`,
+    idempotencyKey: `botkins_${digest(terms)}`,
+    termsKey: `botkins_${digest(terms)}`,
     checkoutKey: key,
+    // A changed order replaces a canceled Link request. Bind the new key to
+    // that request too, so returning to an earlier cart never reuses its key.
+    supersede(id) {
+      this.idempotencyKey = `botkins_${digest([...terms, { supersedes: digest(id) }])}`;
+      return this.idempotencyKey;
+    },
     dispatched: () => existsSync(file),
     claim(id) {
       claim(join(folder, `request-${digest(id)}`));

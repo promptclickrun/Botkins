@@ -6,7 +6,7 @@ const badges = {
   submitting: ["Submitting", "accent"], submitted: ["Checking order", "warning"],
   ordered: ["Ordered", "positive"], filled: ["Filled", "accent"], uncertain: ["Check with merchant", "warning"],
   denied: ["Declined", "negative"], failed: ["Stopped", "negative"], invalid: ["Needs new approval", "warning"],
-  canceled: ["Canceled", "neutral"], expired: ["Expired", "neutral"],
+  canceled: ["Canceled", "neutral"], expired: ["Expired", "neutral"], superseded: ["Replaced", "neutral"],
 };
 
 // Native catalog components only. Never interpolate model context, provider
@@ -57,7 +57,7 @@ export function buildPaymentApprovalA2uiMessages({
   if (canCancel) button("payment_cancel", "Cancel", "default", {
     prompt: "Cancel this payment request?", confirmLabel: "Cancel request", cancelLabel: "Keep request", tone: "negative",
   });
-  if (!acp && order?.checkoutId && !["ordered", "canceled", "expired", "denied"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
+  if (!acp && order?.checkoutId && !["ordered", "canceled", "expired", "denied", "superseded"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
   return [
     ...(!isUpdate ? [{ version: A2UI_VERSION, createSurface: { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID } }] : []),
     { version: A2UI_VERSION, updateComponents: { surfaceId, components } },
