@@ -4,11 +4,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createElement as el } from "react";
 import { chatTimeline, type Item } from "../src/features/chat/turn";
-import { incomingCallLine } from "../src/features/chat/agentCalls";
 import { isAgentMessage, viaLabel } from "../src/features/chat/agentRailModel";
 import { continuesPerson, feedItemType } from "../src/features/chat/feedModel";
-import type { Run } from "../src/link/types";
+import type { Message, Run } from "../src/link/types";
+import { mount, phoneModule } from "./render-phone";
 
 const T0 = 1_700_000_000_000;
 const bots = [{ id: "alfie", name: "Alfie" }, { id: "glory", name: "Glory" }, { id: "scout", name: "Scout" }];
@@ -107,11 +108,54 @@ test("the chat history draws no agent rail: ChatScreen, FoldRow and Messages don
   assert.match(readFileSync(join(dir, "TurnRoute.tsx"), "utf8"), /export function HandoffDivider[\s\S]*<ChatDivider /);
 });
 
-test("an agent outside Botkins wrote to the bot: the same divider as the computer, and an agent's row", () => {
-  const from = { kind: "agent" as const, agentId: "agent-1", name: "Gus", role: "Sam's assistant", about: "A lobster.", source: "Muse", emoji: "🦞", hostName: "Gus", via: "external" as const };
-  assert.equal(incomingCallLine(from, "glory", bots), "🦞 Gus (Muse) wrote to Glory");
-  assert.equal(incomingCallLine({ ...from, hostName: "Mac Studio" }, "glory", bots), "🦞 Gus (Muse) on Mac Studio wrote to Glory");
-  assert.equal(incomingCallLine({ kind: "bot", botId: "alfie", name: "Alfie" }, "glory", bots), "Alfie called Glory");
+const from = { kind: "agent" as const, agentId: "alfie", name: "Gus", role: "Sam's assistant", about: "A lobster.", source: "Muse", emoji: "🦞", hostName: "Gus", via: "external" as const };
+
+test("only an outside agent gets the External header instead of a call divider", async (t) => {
+  const { IncomingAgentMessage } = phoneModule("../src/features/chat/IncomingAgentMessage", {
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
+    "@/ui": { T: "T", Badge: "Badge", Markdown: "Markdown", space: {}, radius: {}, useTheme: () => ({ colors: {} }) },
+    "./TurnRoute": { ChatDivider: "ChatDivider" },
+  });
+  const props = { bots: new Map(bots.map((bot) => [bot.id, bot])), calledBotId: "glory" };
+  const message = { role: "user", text: "Is the **build** green?", from };
+  const screen = await mount(el(IncomingAgentMessage, { ...props, message }));
+  t.after(screen.unmount);
+  const row = screen.root.root;
+  assert.equal(row.findAllByProps({ label: "External" }).length, 1);
+  const header = row.findAllByType("T").flatMap((node) => node.children.filter((child) => typeof child === "string")).join("");
+  assert.equal(header, "🦞 Gus via Muse");
+  assert.equal(row.findAllByType("ChatDivider").length, 0);
+  assert.equal(row.findByType("Markdown").props.text, message.text);
+
+  const internal = await mount(el(IncomingAgentMessage, { ...props, message: { ...message, from: { kind: "bot", botId: "alfie", via: "teamwork" } } }));
+  t.after(internal.unmount);
+  assert.equal(internal.root.root.findByType("ChatDivider").props.text, "Alfie called Glory");
+  assert.equal(internal.root.root.findAllByProps({ label: "External" }).length, 0);
+});
+
+test("the external reply label follows its run from streaming to history, not the adjacent message", () => {
+  const run: Run = { id: "r1", chatId: "c1", title: "Check the build", time: T0, status: "Working" };
+  const messages: Message[] = [
+    { role: "user", text: "Check the build", runId: run.id, from },
+    { role: "assistant", text: "Checking", runId: run.id, interim: true },
+    { role: "command", text: "Switching model", runId: run.id },
+  ];
+  const input = { messages, from: 0, runs: {}, timeline: true, group: false, prefs: { work: "lines" as const } };
+  const live = { stream: "Green" };
+  const labeled = (items: Item[]) => items.filter((item) => (item.kind === "live" || item.kind === "message") && item.externalReply).map((item) => item.key);
+  assert.deepEqual(labeled(chatTimeline({ ...input, running: run, live })), ["live"]);
+  messages.push(
+    { role: "assistant", text: "Green", runId: run.id, botId: "scout" },
+    { role: "user", text: "Next", from: { kind: "bot", botId: "alfie", name: "Alfie", via: "remote" }, runId: "r2" },
+    { role: "assistant", text: "Done", runId: "r2" },
+    { role: "user", text: "And now?", runId: "r3" },
+  );
+  const runs = { r1: { ...run, status: "Completed", finished: T0 + 500 } };
+  assert.deepEqual(labeled(chatTimeline({ ...input, runs, running: { ...run, id: "r3" }, live })), ["m3"]);
+  assert.deepEqual(labeled(chatTimeline(input)), ["m3"], "history without run details");
+});
+
+test("an outside agent's message never continues a person's row", () => {
   const message = { role: "user" as const, text: "Is the build green?", from };
   assert.equal(isAgentMessage(message), true);
   assert.equal(viaLabel("external"), "External agent");

@@ -1,19 +1,29 @@
-// A message nobody typed into this chat: another bot's (a teammate's ask, a task handed to this
-// chat's bot, a remote dispatch), or an agent outside Botkins writing from a terminal under the
-// identity it set. The same as the computer's (desktop/src/IncomingAgentMessage.tsx): a divider
-// naming who it was ("Alfie called Glory", "🦞 Gus (Muse) wrote to Gordie"; ChatDivider, as a
-// model handoff), then the message as plain text, so nothing it said leaves the history. A call's
-// run is in the calling chat's Workers notch.
-import { View } from "react-native";
+// Outside agents get their own inset. A teammate's ask, task or remote dispatch keeps its call divider.
+import { StyleSheet, View } from "react-native";
 import type { Bot, Message } from "@/link/types";
-import { Markdown, space, T } from "@/ui";
-import { incomingCallLine } from "./agentCalls";
+import { Badge, Markdown, radius, space, T, useTheme } from "@/ui";
+import { externalAgentIdentity, incomingCallLine } from "./agentCalls";
 import { readableAgentBody } from "./agentRailModel";
 import { ChatDivider } from "./TurnRoute";
 
 export function IncomingAgentMessage({ message, bots, calledBotId }: { message: Message; bots: Map<string, Bot>; calledBotId?: string }) {
+  const { colors } = useTheme();
   if (!message.from) return null;
   const { title, body } = readableAgentBody(message.text, message.from.via);
+  if (message.from.kind === "agent") {
+    const { name, detail } = externalAgentIdentity(message.from);
+    return (
+      <View style={{ gap: space.sm, padding: space.md, backgroundColor: colors.surface, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, borderCurve: "continuous" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          <T variant="subhead" weight="700" style={{ flex: 1 }}>
+            {name}{!!detail && <T variant="footnote" color="muted" weight="400"> {detail}</T>}
+          </T>
+          <Badge label="External" tone="info" />
+        </View>
+        <Markdown text={body} />
+      </View>
+    );
+  }
   return (
     <View style={{ gap: space.xs }}>
       <ChatDivider text={incomingCallLine(message.from, calledBotId, [...bots.values()])} />
