@@ -1414,7 +1414,8 @@ export class Workspace {
       ...restState,
       board: this.board.snapshotItems(this.state.board),
       chats: withInboxActions(this.state.chats.map((chat) => {
-        const shown = visibleChat(chat);
+        const retained = chat.botModel && this.chosenModel(chat) === chat.botModel;
+        const shown = visibleChat(retained ? { ...chat, model: chat.botModel } : chat);
         const externalTaskRequestId = externalTasks.get(chat.id)?.externalDispatch.requestId;
         const preview = this.active.get(chat.id)?.cachePreview;
         const summary = preview && preview.base === chat.context?.cache ? { ...shown, context: { ...shown.context, cache: preview.cache } } : shown;
@@ -1921,7 +1922,7 @@ export class Workspace {
     }
     const routine = !!this.state.settings.routineModel && !!chat.schedules?.some((entry) => entry.routine);
     const bot = this.bot(chat.botId);
-    return chat.model ?? (routine ? this.state.settings.routineModel : undefined) ?? bot.model ?? this.state.settings.model;
+    return chat.model ?? (routine ? this.state.settings.routineModel : undefined) ?? chat.botModel ?? bot.model ?? this.state.settings.model;
   }
   /** The Botkins Router's settings and pool as Settings shows them ("model-router-v1"). */
   routerStatus() {
@@ -1992,9 +1993,13 @@ export class Workspace {
             ? this.chat(id)
             : null;
     if (!target) throw new Error("Unknown model scope");
-    // What each chat this change reaches runs on now, for its "<previous> → <selected>" divider (noteModelSwitches).
-    const before = this.chosenModels(scope, id);
+    const before = scope === "chat" ? this.chosenModel(target) : undefined;
     if (value !== undefined || fastMode === undefined) {
+      if (scope === "bot") this.keepChatDefaults(target, selection);
+      if (scope === "chat" && !selection) {
+        delete target.botModel;
+        for (const member of Object.values(target.members ?? {})) delete member?.botModel;
+      }
       if (selection) target.model = selection;
       else if (scope !== "global") delete target.model;
       else throw new Error("Choose a global model");
@@ -2002,47 +2007,42 @@ export class Workspace {
     }
     if (fastMode === null) delete target.fastMode;
     else if (fastMode !== undefined) target.fastMode = fastMode;
-    await this.noteModelSwitches(before, scope === "chat" ? "picker" : "bot-default");
+    if (scope === "chat") await this.noteModelSwitch(target, before, "picker");
     this.clearCatalogs();
     this.save();
   }
-  /**
-   * The chats a model change in `scope` reaches, each with the model it names now: the chat itself, or for a bot
-   * every one-bot chat of it with no model of its own. Helpers and temporary chats get no divider.
-   */
-  chosenModels(scope, id) {
-    // The person's own pick for a chat reaches it whatever kind it is (a group or Project chat too). A bot's default
-    // reaches only its one-bot chats: a group chat speaks with several bots' models.
-    const reached = scope === "chat" ? [this.chat(id)].filter(Boolean) : scope === "bot" ? this.state.chats.filter((c) => c.botId === id && !c.model && !isGroup(c)) : [];
-    // A chat with no messages yet (one just opened or made) has nothing to divide.
-    return reached.filter((c) => c.messages?.length && !c.helper && !c.temporary).map((chat) => ({ chat, choice: this.chosenModel(chat) }));
-  }
-  /** One "<previous> → <selected>" divider in each chat whose model a change moved (desktop/model-switch.mjs). */
-  async noteModelSwitches(before, cause) {
-    const moved = before.map(({ chat, choice }) => ({ chat, from: choice, to: this.chosenModel(chat) }));
-    if (!moved.length) return;
-    const catalog = await this.models().catch(() => []);
-    for (const { chat, from, to } of moved) {
-      const line = modelSwitchMessage(from, to, { catalog, cause });
-      if (!line) continue;
-      chat.messages.push(line);
-      this.recordCacheBreak(chat, "model_switch", {
-        provider: to?.provider,
-        model: to?.model,
-      });
-      // The person's own switch is the line they saw last: the router's next pick starts afresh (Router.noteParentSwitch),
-      // for the chat and for each speaker of a group or Project chat.
-      delete chat.routerShown;
-      for (const member of Object.values(chat.members ?? {})) if (member) delete member.routerShown;
+  // Keep the inherited choice separate from an explicit chat pick so dispatch and routine overrides still win.
+  keepChatDefaults(bot, selection) {
+    const previous = bot.model ?? this.state.settings.model;
+    const next = selection ?? this.state.settings.model;
+    if (!previous || (sameChoice(previous, next) && previous.source === next.source && previous.reasoningEffort === next.reasoningEffort && previous.harness === next.harness)) return;
+    for (const chat of this.state.chats) {
+      if (chat.model || chat.helper || chat.temporary) continue;
+      if (isGroup(chat)) {
+        if (!chat.botIds?.includes(bot.id)) continue;
+        const member = ((chat.members ??= {})[bot.id] ??= { seen: 0, established: false });
+        member.botModel ??= { ...previous };
+      } else if (chat.botId === bot.id) chat.botModel ??= { ...previous };
     }
   }
+  async noteModelSwitch(chat, from, cause) {
+    if (!chat.messages?.length || chat.helper || chat.temporary) return;
+    const to = this.chosenModel(chat);
+    const catalog = await this.models().catch(() => []);
+    const line = modelSwitchMessage(from, to, { catalog, cause });
+    if (!line) return;
+    chat.messages.push(line);
+    this.recordCacheBreak(chat, "model_switch", { provider: to?.provider, model: to?.model });
+    delete chat.routerShown;
+    for (const member of Object.values(chat.members ?? {})) if (member) delete member.routerShown;
+  }
   async applyModelCommand(session, chat, value) {
-    const before = this.chosenModels("chat", chat.id);
+    const before = this.chosenModel(chat);
     // /model router: the chat routes from its next turn, which picks its sticky model (desktop/router.mjs).
     if (isRouterChoice(value) || (value?.model === "router" && !value.provider && routerReady(this.state.settings))) {
       if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Models first.");
       chat.model = routerChoice(value.reasoningEffort ?? "balanced");
-      await this.noteModelSwitches(before, "command");
+      await this.noteModelSwitch(chat, before, "command");
       this.clearCatalogs();
       return;
     }
@@ -2057,7 +2057,7 @@ export class Workspace {
         await session.switchModel(harnessed.model, harnessed.inference);
       } else await session.switchModel(selection);
     chat.model = selection;
-    await this.noteModelSwitches(before, "command");
+    await this.noteModelSwitch(chat, before, "command");
     this.clearCatalogs();
   }
   clearApprovals(chatId) {
@@ -6560,7 +6560,8 @@ export class Workspace {
    */
   menuTarget(bot, chat) {
     // A chat's own model or project changes what its menu shows, so those get their own.
-    const key = bot.id + (chat?.folder ?? "") + (chat?.projectId ? "\n" + chat.projectId : "") + (chat?.model ? "\n" + JSON.stringify(chat.model) : "") + (chat?.fastMode ? "\nspeed=" + chat.fastMode : "");
+    const model = chat?.model ?? chat?.members?.[bot.id]?.botModel ?? chat?.botModel;
+    const key = bot.id + (chat?.folder ?? "") + (chat?.projectId ? "\n" + chat.projectId : "") + (model ? "\n" + JSON.stringify(model) : "") + (chat?.fastMode ? "\nspeed=" + chat.fastMode : "");
     let target = this.menus.get(key);
     if (!target) {
       target = {
@@ -6571,7 +6572,7 @@ export class Workspace {
         menu: true,
         ...(chat?.projectId && { projectId: chat.projectId }),
         ...(chat?.folder && { folder: chat.folder }),
-        ...(chat?.model && { model: chat.model }),
+        ...(model && { model }),
         ...(chat?.fastMode && { fastMode: chat.fastMode }),
       };
       if (this.menus.size >= 24) this.menus.delete(this.menus.keys().next().value);
@@ -7605,18 +7606,19 @@ export class Workspace {
     const policy = (choice, source = "choice") => ({ level: levelOf(choice), job: inherited?.job ?? run.routerPolicy?.job ?? run.id, depth: inherited?.depth ?? 0, source });
     const picked = run.agent?.botId === bot.id ? run.agent.model : undefined;
     const coordinator = !picked && chat.projectChat ? this.projects.projectOf(chat)?.coordinator : undefined;
-    const explicit = picked ?? (chat.projectChat ? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id) : undefined);
+    const botModel = chat.members?.[bot.id]?.botModel ?? bot.model;
+    const explicit = picked ?? (chat.projectChat ? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id, botModel) : undefined);
     if (explicit) {
       if (!isRouterChoice(explicit)) return null;
       // A coordinator's thinking level is the effort of the model the router picks, never the router's own level.
-      const base = coordinator?.botId === bot.id ? coordinator.model ?? bot.model ?? this.state.settings.model : explicit;
+      const base = coordinator?.botId === bot.id ? coordinator.model ?? botModel ?? this.state.settings.model : explicit;
       return policy(isRouterChoice(base) ? base : explicit);
     }
     // The chat's own model: the router routes every speaker without a model of its own; a real model is never routed.
     if (chat.model) return isRouterChoice(chat.model) ? policy(chat.model) : null;
-    if (isRouterChoice(bot.model)) return policy(bot.model);
+    if (isRouterChoice(botModel)) return policy(botModel);
     if (inherited) return { ...inherited, source: "inherited" };
-    if (bot.model) return null;
+    if (botModel) return null;
     return isRouterChoice(this.state.settings.model) ? policy(this.state.settings.model) : null;
   }
   /**
@@ -7676,7 +7678,7 @@ export class Workspace {
   }
   async projectModel(chat, bot, run) {
     const picked = run.agent?.botId === bot.id ? run.agent.model : undefined;
-    let choice = picked ?? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id);
+    let choice = picked ?? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id, chat.members?.[bot.id]?.botModel);
     // A routed bot's coordinator thinking level applies to the model the router runs it on (desktop/router.mjs).
     if (isRouterChoice(choice)) {
       const real = this.router.resolve({ ...choice, reasoningEffort: undefined }, chat.members?.[bot.id] ?? chat);
@@ -7741,6 +7743,7 @@ export class Workspace {
       ...(chat.channel && { channel: chat.channel }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
+      botModel: member.botModel,
       ...(chat.projectChat && await this.projectModel(chat, bot, run)),
       groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members),
       projectId: chat.projectId,
@@ -7852,6 +7855,7 @@ export class Workspace {
       ...(chat.channel && { channel: chat.channel }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
+      botModel: member.botModel,
       // A real model chosen for the whole chat: every member without a model of its own for this message runs on it.
       ...(chat.model && !isRouterChoice(chat.model) && { model: chat.model }),
       // In a project chat, the model the person picked for this message (else the bot's own).

@@ -170,6 +170,8 @@ test("chat, bot and global overrides persist, clear and reach Copilot on create 
   assert.equal(f.config().inference.reasoningEffort, "medium");
   await ws.setModel("bot", "pip", null);
   await ws.setModel("global", null, { model: "model-a" });
+  assert.equal(ws.effectiveModel(ws.chat(id)).model, "model-b");
+  await ws.setModel("chat", id, null);
   await ws.send(id, "Third");
   assert.deepEqual(f.calls.at(-1), {
     modelId: "model-a",

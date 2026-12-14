@@ -1,6 +1,6 @@
 // A chat's model switch as a divider in its history: "<previous model> → <selected model>".
-// Workspace pushes one when the person changes the chat's model (the picker, /model, a Router level), when a
-// bot's default changes for a chat with no model of its own, and when Botkins Router moves a chat's sticky
+// Workspace pushes one when the person changes the chat's model (the picker, /model, a Router level)
+// and when Botkins Router moves a chat's sticky
 // parent to another model. It is a saved message (role "command" with `modelSwitch`), so it stays after a
 // restart and reaches the phone and the Link with the rest of the chat. The apps draw it as a divider
 // (src/TurnRoute.tsx ChatDivider, the phone's features/chat/TurnRoute.tsx), and it is never sent to a model
@@ -50,7 +50,7 @@ const brief = (c) => ({ model: c.model, ...(c.provider && { provider: c.provider
 
 /**
  * The divider message for a switch from `from` to `to`, or null when nothing changed. `cause` says what made it:
- * "picker", "command" (/model), "bot-default" or "router" (a sticky-parent switch).
+ * "picker", "command" (/model) or "router" (a sticky-parent switch). Older messages can also say "bot-default".
  */
 export function modelSwitchMessage(from, to, { catalog = [], cause = "picker", time = Date.now() } = {}) {
   if (!from?.model || !to?.model || sameChoice(from, to)) return null;
