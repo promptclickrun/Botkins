@@ -150,6 +150,14 @@ function TypingRow({ label }: { label: string }) {
   );
 }
 
+// UIKit can give a long title a slot that starts under the glass Back button.
+// Keep clearance inside the slot so the text, not the face, yields to the meter.
+const nativeChatTitleStyle = {
+  flexShrink: 1,
+  paddingStart: Platform.OS === "ios" ? space.md : 0,
+  paddingEnd: Platform.OS === "ios" ? space.xxl : space.sm,
+} as const;
+
 function ChatTitle({ chat, bot, bots, state, model, docked }: { chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; state: AvatarState; model: string; /** The bot is on the voice dock: the title leaves its face out, so it shows once. */ docked?: boolean }) {
   const group = !!chat.botIds && chat.botIds.length > 1;
   // A project's own chat is named for its project, whoever answers ("project-chat-v1").
@@ -1315,7 +1323,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         headerTitle: () => {
           // The title slot shrinks as the context label grows. iOS also insets the buttons inside their glass.
           return (
-            <View style={{ flexShrink: 1, paddingEnd: Platform.OS === "ios" ? space.xxl : space.sm }}>
+              <View style={nativeChatTitleStyle}>
               {bot && !group ? <ScrollToTopGuard>{title}</ScrollToTopGuard> : title}
             </View>
           );
