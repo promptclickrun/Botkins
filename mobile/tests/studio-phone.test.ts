@@ -43,7 +43,7 @@ test("reject malformed, ambiguous or privileged handoffs", () => {
   }
 });
 
-async function screen({ prompt, member = false, supported = true }: { prompt?: string; member?: boolean; supported?: boolean } = {}) {
+async function screen({ prompt, member = false, supported = true, prior = false }: { prompt?: string; member?: boolean; supported?: boolean; prior?: boolean } = {}) {
   const id = request(prompt ? `botkins://recipe/design#${encode(JSON.stringify({ prompt, recipe }))}` : `botkins://recipe/import#${encode(raw)}`);
   const calls: unknown[][] = [];
   const copies: string[] = [];
@@ -63,6 +63,7 @@ async function screen({ prompt, member = false, supported = true }: { prompt?: s
     "@/state/link": { callHost: async (...args: unknown[]) => {
       calls.push(args);
       if (args[1] === "market.recipeDraftPreview") return { envelope: recipe, reviewToken: `token${++version}`, sha256: "new", existingSha256: `old${version}`,
+        ...(prior && { existingPreferences: { botIds: ["b"], usage: "Use for flights" } }),
         workflowChoices: { events: [{ source: "check", event: "request_flow" }], workflows: [{ id: "wf", name: "Check flights" }] } };
       if (version === 1) throw new Error("Changed on computer");
       return { id: recipe.id, sha256: "new" };
@@ -75,6 +76,15 @@ async function screen({ prompt, member = false, supported = true }: { prompt?: s
   return { ...view, calls, copies, root, confirm: () => act(async () => { await confirm!(); }),
     press: (title: string) => act(async () => { await root.findByProps({ title }).props.onPress(); }) };
 }
+
+test("reviewing a replacement keeps the existing bot selection and private guidance", async () => {
+  const s = await screen({ prior: true });
+  await s.press("Check recipe");
+  assert.equal(s.root.findByProps({title:"Limit to selected bots"}).props.toggled, true);
+  assert.equal(s.root.findByProps({title:"Right"}).props.toggled, true);
+  assert.equal(s.root.findByType("Field").props.value, "Use for flights");
+  await s.unmount();
+});
 
 test("rich preview stays local, replacement needs confirmation and a new token after a conflict", async () => {
   const s = await screen();

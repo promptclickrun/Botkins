@@ -26,7 +26,8 @@ try {
   const click = name => dialog.getByRole('button', { name, exact:true }).click();
   await dialog.getByText(input.title,{exact:true}).first().waitFor();
   await click('Check on host');
-  await dialog.getByLabel('All permitted bots').check();
+  await dialog.getByLabel('All permitted bots').uncheck();
+  await dialog.getByLabel('Pip',{exact:true}).check();
   await dialog.getByPlaceholder('For example, when I ask about deliveries').fill('Use for a sample review');
   await click('Install recipe');
   await dialog.getByText('Recipe installed',{exact:true}).waitFor();
@@ -35,6 +36,9 @@ try {
   await click('Close');
   await page.evaluate(link => window.botkins.openLink(link), url);
   await click('Check on host');
+  assert.equal(await dialog.getByLabel('All permitted bots').isChecked(),false);
+  assert.equal(await dialog.getByLabel('Pip',{exact:true}).isChecked(),true);
+  assert.equal(await dialog.getByPlaceholder('For example, when I ask about deliveries').inputValue(),'Use for a sample review');
   assert.equal(await dialog.getByRole('button',{name:'Replace recipe'}).isDisabled(),true);
   await click('Cancel');
   console.log('PASS desktop Studio link, review, scope, install, private export and replacement consent');

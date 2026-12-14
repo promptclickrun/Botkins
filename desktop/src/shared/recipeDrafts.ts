@@ -32,6 +32,7 @@ export type MarketRecipeDraftPreview = {
   envelope: A2uiRecipeEnvelope;
   sha256: string;
   existingSha256?: string;
+  existingPreferences?: { usage: string | null; botIds: string[] };
   workflowChoices?: { events: RecipeButton[]; workflows: { id: string; name: string }[] };
 };
 export type MarketRecipeDraftInstallOptions = {

@@ -142,6 +142,7 @@ export class RecipeDraftReviews {
     // Retain immutable bytes, not the object handed to the client. Pin scope changes too.
     this.#reviews.set(reviewToken, { hostId: this.hostId(), expiresAt: now + REVIEW_MS, canonical, sha256, current, choices });
     return { reviewToken, envelope, sha256, ...(current && { existingSha256: current.sha256 }),
+      ...(!agent && current?.preferences && { existingPreferences: recipePreferences(current.preferences) }),
       ...(events.length && { workflowChoices: { events, workflows: choices.map(({ id, name }) => ({ id, name })) } }) };
   }
 

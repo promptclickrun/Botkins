@@ -87,6 +87,12 @@ function ReviewForm({ host, name, raw, prompt }: { host: string; name?: string; 
     try {
       const result = await callHost<Review>(host, "market.recipeDraftPreview", raw);
       if (!result.reviewToken || !result.sha256 || !result.envelope) throw new Error("The computer couldn't verify this recipe.");
+      if (result.existingPreferences) {
+        const { usage, botIds } = result.existingPreferences;
+        setRestricted(botIds.length > 0);
+        setIds(botIds);
+        setUsage(usage ?? "");
+      }
       setReview(result);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't review the recipe.");

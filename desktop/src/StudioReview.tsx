@@ -103,6 +103,12 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
         const result = await preview(input.raw);
         const raw = JSON.stringify(result.envelope);
         setInput(await previewFile(raw));
+        if (result.existingPreferences) {
+          const { usage, botIds } = result.existingPreferences;
+          setAll(!botIds.length);
+          setBots(botIds.filter(known));
+          setUsage(usage ?? "");
+        }
         setReview(result);
         return;
       }

@@ -159,6 +159,12 @@ test("Card Studio reviews the exact private copy, pins its SHA, and saves owner 
   assert.throws(() => host.draftInstall(review.reviewToken), /review|preview/i);
   assert.deepEqual(getRecipe(workspace, id).envelope, expected);
   assert.deepEqual(await host.draftExport(id), expected);
+  const another = host.draftPreview(JSON.stringify(source));
+  assert.deepEqual(another.existingPreferences, {usage:'Morning only',botIds:['b']});
+  assert.equal(another.envelope.usage,undefined);
+  assert.equal(another.envelope.botIds,undefined);
+  another.existingPreferences.botIds.push('a');
+  assert.deepEqual(host.draftPreview(JSON.stringify(source)).existingPreferences.botIds,['b']);
   const { readRecipePreferences } = await import("../desktop/recipe-preferences.mjs");
   assert.deepEqual(readRecipePreferences({ dir: workspace.dir }, id), { usage: "Morning only", botIds: ["b"] });
   assert.deepEqual(readRecipePreferences(workspace, "botkins/daily-brief"), { usage: null, botIds: [] });
