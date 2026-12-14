@@ -38,6 +38,7 @@ import {
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
 import { turnLive } from "./child-work.mjs";
 import { invalidateCardPositions } from "./inbox-actions.mjs";
+import { refreshRecipeView } from "./a2ui-recipe-state.mjs";
 
 const BUILTIN_ACTIONS = new Set(["dispatch", "dismiss"]);
 const paymentSurface = (id) => typeof id === "string" && id.startsWith("payment_approval_");
@@ -274,6 +275,26 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
     throw new Error(`Maximum ${A2UI_LIMITS.maxSurfacesPerTurn} A2UI surfaces per turn.`);
   }
 
+  // Resolve all pinned views before publishing any part of a multi-card batch.
+  for (const id of result.createdIds) {
+    if (!isPlainObject(extra.recipeProvenance)) continue;
+    const next = result.surfaces.get(id);
+    next.recipe = {
+      recipeId: String(extra.recipeProvenance.recipeId),
+      version: String(extra.recipeProvenance.version),
+      sha256: String(extra.recipeProvenance.sha256),
+    };
+    if (extra.recipeStudio) next.recipeStateId = null;
+  }
+  for (const id of result.updatedIds) {
+    const next = result.surfaces.get(id);
+    if (!Object.hasOwn(next, "recipeStateId")) continue;
+    if (rawMessages.some((msg) => msg.updateComponents?.surfaceId === id)) {
+      throw new Error("Studio components are pinned. Update the data model or render a new card.");
+    }
+    result.surfaces.set(id, refreshRecipeView(ws, next));
+  }
+
   for (const id of result.touchedIds) {
     const next = result.surfaces.get(id);
     if (!next) continue;
@@ -303,13 +324,6 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
         if (!run.a2uiUpdatedIds.length) delete run.a2uiUpdatedIds;
       }
     } else if (result.createdIds.includes(id)) {
-      if (extra.recipeProvenance && isPlainObject(extra.recipeProvenance)) {
-        next.recipe = {
-          recipeId: String(extra.recipeProvenance.recipeId),
-          version: String(extra.recipeProvenance.version),
-          sha256: String(extra.recipeProvenance.sha256),
-        };
-      }
       (run.a2uiSurfaces ??= []).push(next);
     }
   }
@@ -486,6 +500,7 @@ export function applyBotA2uiRecipe(ws, bot, chat, run, args = {}) {
   const res = applyBotA2uiMessages(ws, bot, chat, run, expanded.messages, {
     allowMembers: args?.allowMembers === true,
     recipeProvenance: provenance,
+    recipeStudio: Boolean(record.envelope.studio),
   });
   return {
     ...res,
@@ -789,7 +804,7 @@ export function handleChatA2uiFunction(ws, chatId, rawPayload, actor = "owner") 
   // Persist local dataModel edits submitted with the function call.
   let workingSurface = surface;
   if (parsed.dataModel !== undefined) {
-    workingSurface = { ...workingSurface, dataModel: parsed.dataModel, updatedAt: Date.now() };
+    workingSurface = refreshRecipeView(ws, { ...workingSurface, dataModel: parsed.dataModel, updatedAt: Date.now() });
   }
 
   const entry = {
@@ -1100,6 +1115,9 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
   }
 
   const normName = action.name.toLowerCase();
+  if (surface.recipe && (BUILTIN_ACTIONS.has(normName) || normName === "goal_letter_mark_read" || surface.workflow)) {
+    throw new Error("Recipe events cannot invoke host actions or workflows.");
+  }
 
   // (a0) Goal Briefing Letter read-state toggle: stateful toggle (not one-shot idempotent),
   // zero-LLM in-place update with owner/space ACL enforced by board.mjs.
@@ -1141,7 +1159,12 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
 
   // (a) Idempotency: if this actionId already ran on this surface, return the recorded outcome.
   const acted = isPlainObject(workingSurface.acted) ? { ...workingSurface.acted } : {};
-  if (Object.hasOwn(acted, action.actionId)) {
+  const previous = Object.hasOwn(acted, action.actionId) ? acted[action.actionId] : null;
+  // Native clients reuse a button's actionId. A new tap can revisit a state
+  // after a different transition; retrying the original payload cannot.
+  const revisit = previous?.recipeTarget && previous.recipeTarget !== surface.recipeStateId &&
+    Date.parse(rawPayload.timestamp) > Date.parse(previous.recipeTimestamp);
+  if (previous && !revisit) {
     return {
       ok: true,
       idempotent: true,
@@ -1153,6 +1176,10 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
 
   const recordOutcome = (outcome, extraSurfaceFields = {}) => {
     const receipt = { ...outcome, actedBy: actor, actedAt: Date.now() };
+    if (workingSurface.recipeStateId !== surface.recipeStateId && rawPayload.timestamp) {
+      receipt.recipeTarget = workingSurface.recipeStateId;
+      receipt.recipeTimestamp = action.timestamp;
+    }
     // Keep the accepted answers independent of later model replacements and edits from stale clients.
     if (isPlainObject(action.context.answers) && surface.components.some(c => c.id === action.sourceComponentId && c.component === "QuestionCard")) {
       receipt.answers = action.context.answers;
@@ -1306,6 +1333,7 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
   enforceBotTurnTriggerAcl(ws, workingSurface, actor);
 
   if (ws.closing) throw new Error("Botkins is closing");
+  workingSurface = refreshRecipeView(ws, workingSurface, action);
   const prompt = formatA2uiActionTurnPrompt(workingSurface, action);
   const author =
     actor !== "owner" && actor.startsWith("member:")
@@ -1354,11 +1382,11 @@ export function handleChatA2uiPatchData(ws, chatId, rawPayload, actor = "owner")
     throw new Error(`Surface dataModel exceeds ${A2UI_LIMITS.maxDataModelBytes} bytes.`);
   }
 
-  const nextSurface = {
+  const nextSurface = refreshRecipeView(ws, {
     ...surface,
     dataModel: nextDataModel,
     updatedAt: Date.now(),
-  };
+  });
   found.replace(nextSurface);
   ws.save();
 
