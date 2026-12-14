@@ -3,7 +3,7 @@
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
 import { Check, Copy, Eye, EyeOff, KeyRound, ShieldAlert, Trash2 } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, Switch, View } from "react-native";
 import { GateView, useGate } from "@/features/credentials/shared";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
@@ -100,15 +100,13 @@ function AgentDetailBody({
 
   const visible = useOnShow();
 
-  const load = useCallback(() => {
-    if (!online || !id) return;
-    if (!overview) void refreshExternalAgentsOverview();
-    void refreshExternalAgentDetail(id);
-  }, [id, online, overview]);
+  useEffect(() => {
+    if (visible && online && id && !overview) void refreshExternalAgentsOverview();
+  }, [visible, online, id, overview]);
 
   useEffect(() => {
-    if (visible) load();
-  }, [load, visible]);
+    if (visible && online && id) void refreshExternalAgentDetail(id);
+  }, [visible, online, id]);
 
   useEffect(() => {
     if (detail) setDraft(cloneExternalPolicy(detail.principal.effective));

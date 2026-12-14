@@ -23,10 +23,12 @@ const initial: ExternalAgentsState = {
 
 export const useExternalAgentsStore = create<ExternalAgentsState>(() => ({ ...initial }));
 
-let seq = 0;
+let overviewSeq = 0;
+let detailSeq = 0;
 
 onComputerChange(() => {
-  seq++;
+  overviewSeq++;
+  detailSeq++;
   useExternalAgentsStore.setState({ ...initial });
 });
 
@@ -48,15 +50,15 @@ export function setExternalAgentDetail(detail: ExternalAgentDetail) {
 }
 
 export async function refreshExternalAgentsOverview(): Promise<ExternalAgentsOverview | null> {
-  const token = ++seq;
+  const token = ++overviewSeq;
   useExternalAgentsStore.setState({ loading: true, error: "" });
   try {
     const overview = await api.externalAgentsOverview();
-    if (token !== seq) return null;
-    useExternalAgentsStore.setState({ overview, loading: false, error: "" });
+    if (token !== overviewSeq) return null;
+    setExternalAgentsOverview(overview);
     return overview;
   } catch (cause) {
-    if (token !== seq) return null;
+    if (token !== overviewSeq) return null;
     const message = cause instanceof Error ? cause.message : String(cause);
     useExternalAgentsStore.setState({ loading: false, error: message });
     return null;
@@ -64,14 +66,14 @@ export async function refreshExternalAgentsOverview(): Promise<ExternalAgentsOve
 }
 
 export async function refreshExternalAgentDetail(principalId: string): Promise<ExternalAgentDetail | null> {
-  const token = ++seq;
+  const token = ++detailSeq;
   try {
     const detail = await api.externalAgentDetail(principalId);
-    if (token !== seq) return null;
+    if (token !== detailSeq) return null;
     setExternalAgentDetail(detail);
     return detail;
   } catch (cause) {
-    if (token !== seq) return null;
+    if (token !== detailSeq) return null;
     const message = cause instanceof Error ? cause.message : String(cause);
     useExternalAgentsStore.setState({ error: message });
     return null;

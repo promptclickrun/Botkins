@@ -9,7 +9,6 @@ import {
   buildSetupGuide,
   deliveryStatusBadge,
   diffPolicySummary,
-  diffPolicySummary,
   emptyExternalPolicy,
   EXTERNAL_AGENTS_CAPABILITY,
   isBotFullyDenied,

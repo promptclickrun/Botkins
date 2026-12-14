@@ -180,6 +180,57 @@ function makeExternalState(overview: sharedExternalAgents.ExternalAgentsOverview
   };
 }
 
+test("opening an agent cold loads both the directory and detail once in either response order", async () => {
+  for (const detailFirst of [true, false]) {
+    const base = makeBaseImports();
+    const principal = makePrincipal();
+    const overview = makeOverview();
+    overview.principals.push(principal);
+    const directory = Promise.withResolvers<typeof overview>();
+    const detail = Promise.withResolvers<sharedExternalAgents.ExternalAgentDetail>();
+    let reads = 0;
+    let changeComputer!: () => void;
+    const link = { api: {
+      externalAgentsOverview: () => directory.promise,
+      externalAgentDetail: () => { reads++; return detail.promise; },
+    } };
+    const store = phoneModule("../src/state/externalAgents", {
+      "@/state/link": link,
+      "@/state/store": { onComputerChange: (callback: () => void) => { changeComputer = callback; } },
+    });
+    const { default: Detail } = phoneModule("../src/features/settings/team/ExternalAgentDetail", {
+      ...base,
+      "expo-clipboard": {},
+      "expo-router": { useLocalSearchParams: () => ({ id: principal.id, tab: "availability" }) },
+      "@/features/credentials/shared": { GateView: "GateView", useGate: () => "open" },
+      "@/state/hooks": { useCapability: () => true, useOnline: () => true, usePart: () => ({ name: "Studio" }) },
+      "@/state/time": { ago: () => "just now" },
+      "@/state/link": link,
+      "@/state/externalAgents": store,
+      "./ExternalAgentResourceEditor": phoneModule("../src/features/settings/team/ExternalAgentResourceEditor", { ...base, "@/state/externalAgents": store }),
+    });
+    const screen = await mount(el(Detail));
+    const state = store.useExternalAgentsStore.getState;
+    const resolveDetail = () => detail.resolve({ principal, roles: overview.roles, credentials: [], webhooks: [], events: [] });
+    const resolveOverview = () => directory.resolve(overview);
+    try {
+      await act(async () => detailFirst ? resolveDetail() : resolveOverview());
+      await act(async () => detailFirst ? resolveOverview() : resolveDetail());
+      assert.equal(state().loading, false);
+      assert.deepEqual(state().overview, overview);
+      assert.equal(state().details[principal.id].principal, principal);
+      assert.equal(reads, 1);
+    } finally {
+      await screen.unmount();
+    }
+    const old = Promise.all([store.refreshExternalAgentsOverview(), store.refreshExternalAgentDetail(principal.id)]);
+    changeComputer();
+    assert.deepEqual(await old, [null, null]);
+    assert.equal(state().overview, null);
+    assert.deepEqual(state().details, {});
+  }
+});
+
 test("ExternalAgentConnect step 2 edits resource modes, actions, items, and custom wiki paths", async (t) => {
   const base = makeBaseImports();
   const overview = makeOverview();
