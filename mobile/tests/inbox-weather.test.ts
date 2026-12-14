@@ -3,29 +3,57 @@ import "../../desktop/test/inbox-weather.test.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act, createElement } from "react";
+import { inboxHeader } from "../../desktop/src/shared/inboxSky";
+import { weatherCredit, type InboxWeather } from "../../desktop/src/shared/inboxWeather";
+import { weekView } from "../../desktop/src/shared/inboxWeek";
 import { mount, phoneModule } from "./render-phone";
 
-test("scrolling past the coast pauses motion without dropping the forecast or repainting the sky", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 12, 12) });
-  const reading = { status: "ready", weather: {
-    observedAt: Date.now(), zone: "UTC", code: 63, cloudPct: 90, precipMm: 2, windKmh: 15, gustKmh: 20,
-    windDegrees: 90, tempC: 12, lowC: 6, highC: 16, precipChance: 70, sunrise: null, sunset: null,
-  } };
-  let focused = true;
+const theme = phoneModule("../src/ui/theme", {
+  "react-native": { Platform: { OS: "ios", select: choices => choices.ios } }, "@/state/prefs": {},
+});
+const now = Date.UTC(2026, 11, 12, 12);
+const weather: InboxWeather = {
+  provider: "brightSky", days: [],
+  observedAt: now, zone: "UTC", code: 63, cloudPct: 90, precipMm: 2, windKmh: 15, gustKmh: 20,
+  windDegrees: 90, tempC: 12, lowC: 6, highC: 16, precipChance: 70, sunrise: null, sunset: null,
+};
+
+function daybreak(reading: { status: string; weather: InboxWeather | null }) {
+  const device = { focused: true, motion: true, dark: false, width: 390, fontScale: 1, textSize: 17 };
+  const opened: string[] = [];
+  const actions: string[] = [];
+  const alerts: { message: string; confirm: () => void }[] = [];
+  const useTheme = () => theme.resolveTheme("ink", device.dark, device.textSize, "regular");
+  const { Group } = phoneModule("../src/ui/List", {
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } }, "lucide-react-native": {},
+    "@/state/prefs": { usePrefs: () => false }, "./haptics": {}, "./Tap": {}, "./Text": {}, "./theme": { ...theme, useTheme },
+  });
   const { InboxDaybreak } = phoneModule("../src/features/home/InboxDaybreak", {
-    "expo-router": { useIsFocused: () => focused },
+    "expo-router": { useIsFocused: () => device.focused },
     "expo-linear-gradient": { LinearGradient: "Gradient" },
-    "lucide-react-native": { CloudRain: "Rain", MapPin: "Pin" },
-    "react-native": { View: "View", Modal: "Modal", StyleSheet: { create: s => s } },
+    "lucide-react-native": { CloudRain: "Rain", CloudSun: "Partly", Cloud: "Cloud", CloudFog: "Fog", CloudLightning: "Storm", CloudSnow: "Snow", Sun: "Sun", Moon: "Moon", MapPin: "Pin" },
+    "react-native": {
+      View: "View", Modal: "Modal", StyleSheet: { create: s => s }, useWindowDimensions: () => ({ ...device }),
+      Linking: { openURL: async (url: string) => { opened.push(url); }, openSettings: async () => { opened.push("Settings"); } },
+      Alert: { alert: (_title, message, choices) => alerts.push({ message, confirm: choices.find(c => c.style === "destructive").onPress }) },
+    },
     "@/state/hooks": { usePart: () => undefined },
     "@/state/profile": { useProfile: () => "Alex" },
     "@/state/useAppActive": { useAppActive: enabled => enabled },
-    "@/ui": { Sheet: "Sheet", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
-    "@/ui/useMotion": { useMotion: enabled => enabled },
+    "@/ui": { ...theme, useTheme, Sheet: "Sheet", Group, Button: "Button", T: "Text", Tap: "Tap" },
+    "@/ui/useMotion": { useMotion: enabled => enabled && device.motion },
     "./InboxCoast": { InboxCoast: "Coast" },
-    "./useInboxWeather": { useInboxWeather: active => active ? reading : { weather: null, status: "idle" } },
+    "./useInboxWeather": { useInboxWeather: active => active ? {
+      ...reading, enable: () => { actions.push("enable"); }, disable: () => { actions.push("disable"); },
+    } : { weather: null, status: "idle" } },
   });
-  const draw = (visible: boolean) => createElement(InboxDaybreak, { viewport: { visible } });
+  const draw = (visible = true) => createElement(InboxDaybreak, { viewport: { visible } });
+  return { draw, device, opened, actions, alerts, Group };
+}
+
+test("scrolling past the coast pauses motion without dropping the forecast or repainting the sky", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { draw, device, opened, Group } = daybreak({ status: "ready", weather });
   const { root, unmount } = await mount(draw(true));
   t.after(unmount);
   const coast = () => root.root.findByType("Coast").props;
@@ -40,37 +68,131 @@ test("scrolling past the coast pauses motion without dropping the forecast or re
     assert.deepEqual(coast().frame, frame);
     assert.equal(forecast().accessibilityLabel, label);
   }
-  const credit = () => root.root.findAllByType("Text").filter(node => node.children.join("").includes("Deutscher Wetterdienst"));
+  const credit = () => root.root.findAllByProps({ accessibilityRole: "link" });
   assert.equal(credit().length, 0);
   await act(async () => forecast().onPress());
+  const sheet = root.root.findByType("Sheet");
+  assert.equal(sheet.props.title, "7-day forecast");
+  assert.deepEqual(root.root.findAllByType("Coast").map(c => c.props.active), [false, false]);
+  assert.deepEqual(sheet.findByType("Coast").props.frame, frame);
+  assert.equal(sheet.findAllByType(Group).length, 0);
+  const { temperature } = weekView(weather, now)!;
+  assert.ok(sheet.findAllByType("Text").some(node => node.children.join("") === temperature));
   assert.equal(credit().length, 1);
-  await act(async () => root.root.findByType("Sheet").props.onClose());
-  focused = false;
+  const source = weatherCredit(weather);
+  assert.equal(credit()[0].props.accessibilityLabel, source.label);
+  const linkText = credit()[0].findByType("Text");
+  assert.equal(linkText.children.join(""), source.short);
+  assert.equal(linkText.props.numberOfLines, 1);
+  await act(async () => credit()[0].props.onPress());
+  assert.deepEqual(opened, [source.url]);
+  await act(async () => sheet.props.onClose());
+  assert.equal(coast().active, true);
+  device.focused = false;
   await act(async () => root.update(draw(true)));
   assert.equal(forecast().accessibilityLabel, "Local weather");
 });
 
-function consentStore(saved: string | null = null, marker: string | null = saved) {
-  const disk = { saved, marker, markerAtRemoval: undefined as string | null | undefined };
-  class File {
-    constructor(folder: string, name: string) {
-      assert.equal(folder, "cache");
-      assert.equal(name, "botkins.inboxWeather.brightsky.v1");
-    }
-    get exists() { return disk.marker !== null; }
-    textSync() { return disk.marker; }
-    create() { disk.marker = ""; }
-    writeSync(text: string) { disk.marker = text; }
-    delete() { disk.marker = null; }
-  }
-  return { disk, files: { File, Paths: { cache: "cache" } } };
-}
+test("the sheet plots each available day on the week scale and reads a missing day without invented values", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const days = [63, 0, 2, 3, 45, 73, 95].map((code, i) => ({
+    key: `2026-12-${12 + i}`, code, chance: i === 0 ? 40 : null, lowC: 12 + i, highC: 14 + i,
+  }));
+  const reading: { status: string; weather: InboxWeather } = { status: "ready", weather: { ...weather, provider: "nws", days } };
+  const week = weekView(reading.weather, now)!;
+  const { draw, device, actions, Group } = daybreak(reading);
+  device.motion = false;
+  const { root, unmount } = await mount(draw());
+  t.after(unmount);
+  await act(async () => root.root.findByType("Tap").props.onPress());
+  assert.equal(root.root.findByType("Modal").props.animationType, "none");
+  const sheet = root.root.findByType("Sheet");
+  const group = sheet.findByType(Group);
+  const rows = () => group.findAllByProps({ accessible: true });
+  assert.equal(rows().length, 7);
+  assert.deepEqual(rows().map(row => row.props.accessibilityLabel), week.days.map(d => d.description));
+  const text = node => node.findAllByType("Text").map(t => t.children.join(""));
+  assert.deepEqual(text(sheet).slice(0, 4), [`As of ${week.updated}`, week.temperature, week.condition, week.range]);
+  assert.equal(text(sheet).at(-1), weatherCredit(reading.weather).short);
+  assert.deepEqual(text(rows()[0]), ["Today", "40%", week.days[0].low, week.days[0].high]);
+  assert.deepEqual(text(rows()[1]), [week.days[1].label, week.days[1].low, week.days[1].high]);
+  assert.equal(rows()[0].findAllByType("Rain").length, 1);
+  assert.equal(rows()[6].findAllByType("Storm").length, 1);
+  const style = node => Object.assign({}, ...[node.props.style].flat());
+  assert.equal(style(rows()[0]).flexDirection, "row");
+  assert.equal(group.findAllByType("View").filter(view => style(view).height === 0.5).length, 6);
+  const bars = () => group.findAllByType("Gradient").map(style);
+  assert.deepEqual(bars().map(bar => [bar.left, bar.right]), days.map((_, i) => [`${i * 12.5}%`, `${(6 - i) * 12.5}%`]));
+  const markers = group.findAllByType("View").filter(view => style(view).backgroundColor === "white");
+  assert.deepEqual(markers.map(view => style(view).left), ["0%"]);
 
-test("phone weather is a separate opt-in, uses one low-accuracy fix and cancels when the app leaves the foreground", async () => {
-  let saved: string | null = null;
+  device.width = 320;
+  device.fontScale = 1.6;
+  device.textSize = 20;
+  device.dark = true;
+  reading.status = "stale";
+  reading.weather = { ...weather, days: days.filter((_, i) => i !== 2) };
+  await act(async () => root.update(draw()));
+  assert.notEqual(style(rows()[0]).flexDirection, "row");
+  assert.ok(text(sheet).includes(`Last known ${week.updated}`));
+  assert.equal(text(sheet).at(-1), weatherCredit(reading.weather).short);
+  assert.deepEqual(text(rows()[2]), [week.days[2].label, "Not available"]);
+  assert.equal(rows()[2].props.accessibilityLabel, weekView(reading.weather, now)!.days[2].description);
+  assert.equal(rows()[2].findAllByType("Partly").length, 0);
+  assert.equal(bars().length, 6);
+  await act(async () => sheet.findByProps({ title: "Try again" }).props.onPress());
+  assert.deepEqual(actions, ["enable"]);
+});
+
+test("the weather sheet explains the shared location grant and only credits a source after a forecast", async t => {
+  const reading = { status: "idle", weather: null };
+  const { draw, opened, actions, alerts, Group } = daybreak(reading);
+  const { root, unmount } = await mount(draw());
+  t.after(unmount);
+  for (const [status, title] of [["idle", "Allow location"], ["denied", "Open Settings"], ["unavailable", "Try again"], ["loading", null]] as const) {
+    reading.status = status;
+    await act(async () => root.update(draw()));
+    await act(async () => root.root.findByType("Tap").props.onPress());
+    const sheet = root.root.findByType("Sheet");
+    const notice = inboxHeader(now, undefined, "Alex", null, status).details;
+    assert.ok(sheet.findAllByType("Text").some(t => t.children.join("") === notice));
+    assert.ok(sheet.findAllByType("Text").some(t => t.children.join("").includes("lets bots")));
+    assert.equal(sheet.findAllByType(Group).length, 0);
+    assert.equal(sheet.findAllByProps({ accessibilityRole: "link" }).length, 0);
+    const off = sheet.findAllByType("Tap").filter(tap => tap.findByType("Text").children.join("") === "Turn off location");
+    assert.equal(off.length, status === "idle" ? 0 : 1);
+    if (title) await act(async () => { sheet.findByProps({ title }).props.onPress(); sheet.props.onClose(); });
+    else {
+      assert.equal(sheet.findAllByType("Button").length, 0);
+      assert.equal(alerts.length, 0);
+      await act(async () => off[0].props.onPress());
+      assert.deepEqual(actions, ["enable", "enable"]);
+      assert.match(alerts[0].message, /bots/);
+      await act(async () => alerts[0].confirm());
+    }
+  }
+  assert.deepEqual(actions, ["enable", "enable", "disable"]);
+  assert.deepEqual(opened, ["Settings"]);
+});
+
+const key = 'botkins.deviceSources.v1';
+async function locationApp(saved: Map<string, string>, grant = true) {
+  let fail = false;
+  const prefs = phoneModule('../src/state/devicePrefs', {
+    '@/state/keep': {
+      readKept: async name => saved.get(name) ?? null,
+      keep: async (name, value) => {
+        if (fail && name === key) throw Error('storage busy');
+        saved.set(name, value);
+      },
+      forget: async name => saved.delete(name),
+    },
+  });
+  await prefs.loadDevicePrefs();
   let change: (() => void) | undefined;
   let prompts = 0, reads = 0, stops = 0;
-  let granted = true; // Existing Device access must not opt the phone into weather.
+  let granted = grant;
+  let canAskAgain = true;
   let signal: AbortSignal | undefined;
   const AppState = {
     currentState: "active",
@@ -78,7 +200,8 @@ test("phone weather is a separate opt-in, uses one low-accuracy fix and cancels 
   };
   const Location = {
     Accuracy: { Lowest: 1 },
-    getForegroundPermissionsAsync: async () => ({ granted, status: granted ? "granted" : "denied", canAskAgain: false }),
+    getForegroundPermissionsAsync: async () => ({ granted, status: granted ? 'granted' : canAskAgain ? 'undetermined' : 'denied', canAskAgain }),
+    requestForegroundPermissionsAsync: async () => { prompts++; granted = true; return { granted }; },
     hasServicesEnabledAsync: async () => true,
     watchPositionAsync: async (options, emit) => {
       reads++;
@@ -89,19 +212,10 @@ test("phone weather is a separate opt-in, uses one low-accuracy fix and cancels 
     },
   };
   const { useInboxWeather } = phoneModule("../src/features/home/useInboxWeather", {
-    "expo-file-system": consentStore().files,
-    "react-native": { AppState, Alert: { alert(_title, message, buttons) {
-      prompts++;
-      assert.match(message, /Bright Sky/);
-      buttons.find((button) => button.style !== "cancel").onPress();
-    } } },
+    "react-native": { AppState },
+    "@/state/devicePrefs": prefs,
     "@/ui/useOnShow": { useOnShow: (active) => active },
     "@/device/native": { locationModule: () => Location },
-    "@/state/keep": {
-      readKept: async (key) => key === "botkins.inboxWeather.v1" ? "allow" : saved,
-      keep: async (key, flag) => { assert.equal(key, "botkins.inboxWeather.brightsky.v1"); saved = flag; },
-      forget: async () => { saved = null; },
-    },
     "expo/fetch": { fetch: async (url, options) => {
       assert.equal(new URL(url).host, "api.brightsky.dev");
       assert.equal(new URL(url).searchParams.get("wmo_station_id"), "03779");
@@ -114,180 +228,83 @@ test("phone weather is a separate opt-in, uses one low-accuracy fix and cancels 
   });
   let state;
   function Screen({ active }) { state = useInboxWeather(active); return null; }
-  const { root, unmount } = await mount(createElement(Screen, { active: false }));
-  try {
-    state.enable();
-    assert.equal(change, undefined);
-    await act(async () => root.update(createElement(Screen, { active: true })));
-    assert.equal(state.status, "idle");
-    assert.equal(reads + prompts, 0);
-    await act(async () => state.enable());
-    assert.equal(prompts, 1);
-    assert.equal(saved, "allow");
-    assert.equal(stops, 1);
-    assert.equal(signal?.aborted, false);
-    await act(async () => { AppState.currentState = "background"; change?.(); });
-    assert.ok(signal?.aborted);
-    granted = false;
-    await act(async () => { AppState.currentState = "active"; change?.(); });
-    assert.equal(state.status, "denied");
-    assert.equal(reads, 1);
-    assert.equal(prompts, 1);
-    await act(async () => state.disable());
-    assert.equal(saved, null);
-    assert.equal(state.status, "idle");
-  } finally {
-    await unmount();
-  }
-  assert.equal(change, undefined);
-});
-
-async function storageFailure(failure: "keep" | "forget" | null, rejectFallback = false, store = consentStore(failure === "forget" ? "allow" : null)) {
-  const { disk, files } = store;
-  let fail = true;
-  let approve = true;
-  let change: () => void;
-  const calls = { asks: 0, reads: 0, fixes: 0, network: 0, forget: 0 };
-  const AppState = {
-    currentState: "active",
-    addEventListener(_name, fn) { change = fn; return { remove() {} }; },
-  };
-  const { useInboxWeather } = phoneModule("../src/features/home/useInboxWeather", {
-    "expo-file-system": files,
-    "react-native": { AppState, Alert: { alert(_title, _message, buttons, options) {
-      calls.asks++;
-      if (!approve) return options.onDismiss();
-      buttons.find(button => button.style !== "cancel").onPress();
-    } } },
-    "@/ui/useOnShow": { useOnShow: (active) => active },
-    "@/device/native": { locationModule: () => ({
-      Accuracy: { Lowest: 1 }, getForegroundPermissionsAsync: async () => ({ granted: true }), hasServicesEnabledAsync: async () => true,
-      watchPositionAsync: async (_options, emit) => {
-        calls.fixes++;
-        emit({ coords: { latitude: 51.5, longitude: -0.1 }, timestamp: Date.now() });
-        return { remove() {} };
-      },
-    }) },
-    "@/state/keep": {
-      readKept: async () => { calls.reads++; return disk.saved; },
-      keep: async (_key, value) => {
-        if (rejectFallback && value === "deny") throw Error("storage still busy");
-        if (fail && failure === "keep") { fail = false; throw Error("storage busy"); }
-        disk.saved = value;
-      },
-      forget: async () => {
-        calls.forget++;
-        disk.markerAtRemoval = disk.marker;
-        if (fail && failure === "forget") { fail = false; throw Error("storage busy"); }
-        disk.saved = null;
-      },
-    },
-    "expo/fetch": { fetch: async () => { calls.network++; return { ok: false, status: 503 }; } },
-  });
-  let state;
-  function Screen() { state = useInboxWeather(true); return null; }
-  const { unmount } = await mount(createElement(Screen));
+  const { root, unmount } = await mount(createElement(Screen, { active: true }));
   return {
-    calls, unmount, saved: () => disk.saved, status: () => state.status,
-    enable: (yes = true) => act(async () => { approve = yes; state.enable(); }),
+    unmount, status: () => state.status, prefs, fail: (value: boolean) => { fail = value; },
+    counts: () => [prompts, reads, stops], signal: () => signal,
+    enable: () => act(async () => state.enable()),
     disable: () => act(async () => state.disable()),
-    wake: () => act(async () => { AppState.currentState = "background"; change(); AppState.currentState = "active"; change(); }),
+    tab: (active: boolean) => act(async () => root.update(createElement(Screen, { active }))),
+    location: (level: string) => act(async () => prefs.setSourceLevel('location', level)),
+    appState: (value: string) => act(async () => { AppState.currentState = value; change?.(); }),
+    revoke: () => { granted = false; canAskAgain = false; },
   };
 }
 
-test("a rejected consent write can be retried without restarting the phone app", async () => {
-  const app = await storageFailure("keep");
-  try {
-    await app.enable();
-    assert.equal(app.status(), "unavailable");
-    assert.equal(app.saved(), null);
-    assert.equal(app.calls.fixes, 0);
-    const before = app.calls.reads;
-    await app.wake();
-    assert.ok(app.calls.reads > before);
-    await app.enable();
-    assert.equal(app.calls.asks, 2);
-    assert.equal(app.saved(), "allow");
-    assert.equal(app.calls.network, 1);
-  } finally { await app.unmount(); }
+test('Device access grants weather without another prompt; revocation aborts and off-tab changes apply', async t => {
+  const app = await locationApp(new Map([[key, '{"location":"read"}']])); t.after(app.unmount);
+  assert.deepEqual(app.counts(), [0, 1, 1]);
+  const first = app.signal();
+  await app.location('off');
+  assert.ok(first?.aborted);
+  assert.equal(app.status(), 'idle');
+  await app.tab(false);
+  await app.location('read');
+  assert.deepEqual(app.counts(), [0, 1, 1]);
+  await app.tab(true);
+  assert.deepEqual(app.counts(), [0, 2, 2]);
+  await app.appState('background');
+  assert.ok(app.signal()?.aborted);
+  app.revoke();
+  await app.appState('active');
+  assert.deepEqual(app.counts(), [0, 2, 2]);
+  assert.equal(app.status(), 'denied');
 });
 
-test("failed removal stays off through wake and prompt dismissal until fresh affirmative consent", async () => {
-  const app = await storageFailure("forget", true);
-  try {
-    assert.equal(app.calls.network, 1);
-    await app.disable();
-    assert.equal(app.status(), "unavailable");
-    assert.equal(app.saved(), "allow", "the stale value survived both storage calls");
-    await app.wake();
-    await app.enable(false);
-    await app.wake();
-    assert.equal(app.calls.asks, 1);
-    assert.equal(app.calls.fixes, 1);
-    assert.equal(app.calls.network, 1);
-    await app.enable();
-    assert.equal(app.calls.asks, 2);
-    assert.equal(app.calls.network, 2);
-  } finally { await app.unmount(); }
+test('only an explicit location grant enables bots and one native prompt covers subsequent uses', async t => {
+  const disk = new Map([['botkins.inboxWeather.brightsky.v1', 'allow']]);
+  const app = await locationApp(disk, false); t.after(app.unmount);
+  assert.deepEqual(app.counts(), [0, 0, 0]);
+  await app.enable();
+  assert.deepEqual(app.counts(), [1, 1, 1]);
+  assert.deepEqual(JSON.parse(disk.get(key)!), { location: 'read' });
+  await app.disable();
+  assert.equal(app.status(), 'idle');
+  assert.equal(app.prefs.useDevicePrefs.getState().sources.location, undefined);
+  await app.enable();
+  assert.deepEqual(app.counts(), [1, 2, 2]);
 });
 
-test("a second opt-out retries deletion even when weather never loaded", async () => {
-  const app = await storageFailure("forget");
-  try {
-    await app.disable();
-    assert.equal(app.saved(), "deny", "if only deletion fails, persist refusal for the next launch");
-    await app.disable();
-    assert.equal(app.calls.forget, 2);
-    assert.equal(app.saved(), null);
-    await app.wake();
-    assert.equal(app.calls.network, 1);
-    assert.equal(app.status(), "idle");
-  } finally { await app.unmount(); }
+test('undetermined OS permission never prompts passively and uses the existing device grant', async t => {
+  const disk = new Map([[key, '{"location":"read"}']]);
+  const app = await locationApp(disk, false); t.after(app.unmount);
+  assert.equal(app.status(), 'idle');
+  assert.deepEqual(app.counts(), [0,0,0]);
+  await app.enable();
+  assert.deepEqual(app.counts(), [1,1,1]);
+  app.revoke();
+  await app.appState('active');
+  assert.equal(app.status(), 'denied');
+  assert.deepEqual(app.counts(), [1,1,1]);
 });
 
-test("a cold reload after both keychain revocation writes fail waits for explicit re-consent", async () => {
-  const store = consentStore("allow");
-  const first = await storageFailure("forget", true, store);
-  try {
-    assert.equal(first.calls.network, 1);
-    await first.disable();
-    assert.equal(first.status(), "unavailable");
-    assert.equal(store.disk.saved, "allow");
-    await first.wake();
-    assert.equal(first.calls.fixes, 1);
-    assert.equal(first.calls.network, 1);
-  } finally { await first.unmount(); }
-
-  // A fresh phoneModule resets all JS latches. Only the two backing stores survive.
-  const cold = await storageFailure(null, false, store);
-  try {
-    assert.equal(cold.calls.fixes, 0);
-    assert.equal(cold.calls.network, 0);
-    assert.equal(cold.calls.asks, 0);
-    assert.equal(store.disk.markerAtRemoval, null, "local consent was removed before touching the keychain");
-    await cold.enable(false);
-    await cold.wake();
-    assert.equal(cold.calls.fixes + cold.calls.network, 0);
-    await cold.enable();
-    assert.equal(cold.calls.asks, 2);
-    assert.equal(cold.calls.fixes, 1);
-    assert.equal(cold.calls.network, 1);
-    assert.equal(store.disk.marker, "allow");
-  } finally { await cold.unmount(); }
-
-  const next = await storageFailure(null, false, store);
-  try {
-    assert.equal(next.calls.asks, 0);
-    assert.equal(next.calls.network, 1, "two explicit grants survive a normal restart");
-  } finally { await next.unmount(); }
-});
-
-test("missing, corrupted or disagreeing consent never starts weather", async () => {
-  for (const store of [consentStore("allow", null), consentStore("allow", "partial"), consentStore("deny", "allow"), consentStore(null, "allow")]) {
-    const app = await storageFailure(null, false, store);
-    try {
-      assert.equal(app.calls.fixes + app.calls.network + app.calls.asks, 0);
-      assert.equal(app.status(), "idle");
-    } finally { await app.unmount(); }
-  }
+test('OS permission alone or failed storage cannot turn location on; revocation survives a failed switch write', async t => {
+  const disk = new Map([[key, '{"contacts":"read"}']]);
+  const first = await locationApp(disk);
+  first.fail(true);
+  await first.enable();
+  assert.equal(first.status(), 'idle');
+  assert.deepEqual(first.counts(), [0,0,0]);
+  first.fail(false);
+  await first.enable();
+  assert.deepEqual(first.counts(), [0,1,1]);
+  first.fail(true);
+  await first.disable();
+  assert.ok(first.signal()?.aborted);
+  await first.unmount();
+  const cold = await locationApp(disk); t.after(cold.unmount);
+  assert.deepEqual(cold.counts(), [0,0,0]);
+  assert.deepEqual(cold.prefs.useDevicePrefs.getState().sources, { contacts: 'read' });
+  await cold.enable();
+  assert.deepEqual(cold.counts(), [0,1,1]);
 });

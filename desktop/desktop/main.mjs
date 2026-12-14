@@ -41,7 +41,7 @@ import {
   unscopeId,
 } from "./unified-hosts.mjs";
 import { adminModeStore, hasAdminMode, ownerWindowView } from "./admin-view.mjs";
-import { inboxWeatherPermission, usePlatformLocation, WEATHER_URL } from "./inbox-weather.mjs";
+import { inboxWeatherPermission, usePlatformLocation, WEATHER_URL, NWS_ORIGIN } from "./inbox-weather.mjs";
 import { linuxWeatherArea } from "./inbox-location-linux.mjs";
 import { fillSecurePage, VIEWER_PARTITION, attachViewer, guardGuest, guardViewerSession } from "./webviewer.mjs";
 import { APP_SCHEME, AppWindows, registerAppScheme } from "./app-window.mjs";
@@ -832,7 +832,7 @@ else
     ipcMain.handle("inboxWeatherArea", weather.area);
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       // Quick Chat and dictation share index.html, but only the app's own window can use this path.
-      if (details.url.startsWith(WEATHER_URL)) return callback({ cancel: !weather.allowsForecast(details) });
+      if (details.url.startsWith(WEATHER_URL) || details.url.startsWith(NWS_ORIGIN)) return callback({ cancel: !weather.allowsForecast(details) });
       // A frame in this window shows a page of an html block or an MCP App's view, and nothing else, whoever asks.
       if (details.resourceType === "subFrame" && !isViewAddress(details.url)) return callback({ cancel: true });
       const from = details.frame?.url ?? "";
@@ -848,6 +848,11 @@ else
         return callback({ cancel: !(details.url.startsWith(own) || /^(data|blob):/i.test(details.url)) });
       }
       callback({});
+    });
+    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [NWS_ORIGIN + '*'] }, (details, callback) => {
+      const requestHeaders = details.requestHeaders;
+      requestHeaders['User-Agent'] = `Botkins/${app.getVersion()} (https://github.com/promptclickrun/Botkins)`;
+      callback({ requestHeaders });
     });
     // A website in the side pane's viewer gets no permission and downloads nothing.
     guardViewerSession(session.fromPartition(VIEWER_PARTITION));

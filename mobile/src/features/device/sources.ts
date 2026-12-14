@@ -58,7 +58,8 @@ export const SOURCE_UI: Record<DeviceSource, SourceUI> = {
   location: {
     icon: MapPin,
     color: brand.fern,
-    says: { off: "Bots can't see where you are", read: "Bots can see where your phone is, while Botkins is open" },
+    says: { off: "Location is off for bots and Inbox weather", read: "Bots and Inbox weather can use location while Botkins is open" },
+    note: "Weather sends a nearby station’s coordinates to the US National Weather Service, or a station ID to Bright Sky outside the US or during outages. Neither receives your phone’s coordinates.",
     check: () => locationAccess(),
     ask: () => askLocation(),
   },

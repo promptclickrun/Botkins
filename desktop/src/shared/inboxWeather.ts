@@ -1,5 +1,7 @@
 // The viewing device owns this data. Nothing here belongs in a snapshot, log or Link call.
 import catalog from "./inboxWeatherStations.json" with { type: "json" };
+import { brightSky, HOUR, within, type ForecastDay } from "./weatherHours.ts";
+import { gridFor, nwsForecast, usStation } from "./nwsForecast.ts";
 
 export type InboxWeather = {
   observedAt: number;
@@ -16,21 +18,24 @@ export type InboxWeather = {
   sunrise: number | null;
   sunset: number | null;
   zone: string;
+  provider: 'nws' | 'brightSky';
+  days: ForecastDay[];
 };
 
-// https://api.brightsky.dev/openapi.json permits all uses of the public API without a key.
-// DWD weather data: https://www.dwd.de/EN/service/legal_notice/legal_notice.html
-export const INBOX_WEATHER_CREDIT = { label: "Source: Deutscher Wetterdienst · adapted via Bright Sky (CC BY 4.0)", url: catalog.license };
+export const INBOX_WEATHER_CREDIT = {
+  short: "DWD via Bright Sky · CC BY 4.0",
+  label: "Adapted from Deutscher Wetterdienst via Bright Sky (CC BY 4.0)",
+  url: catalog.license,
+};
+export const weatherCredit = (weather: InboxWeather | null) => weather?.provider === 'nws' ? {
+  short: 'National Weather Service · NOAA',
+  label: 'Forecast from the National Weather Service, NOAA', url: 'https://www.weather.gov/',
+} : INBOX_WEATHER_CREDIT;
 type Coordinates = { latitude: number; longitude: number };
 type Station = { id: string; lat: number; lon: number; zone: string };
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
 const MAX_AGE = 90 * MINUTE;
 const RAD = Math.PI / 180;
-
-function within(value: unknown, min: number, max: number): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
-}
 
 // Search the public station index locally. Never send a device fix, even rounded, in a URL.
 // The catalog groups (WMO station ID, latitude minutes, longitude minutes) by IANA time zone.
@@ -57,11 +62,13 @@ function nearestStation(lat: number, lon: number) {
 export function weatherRequest({ latitude, longitude }: Coordinates, now = Date.now()) {
   if (!within(latitude, -90, 90) || !within(longitude, -180, 180)) return null;
   const station = nearestStation(Number(latitude.toFixed(1)), Number(longitude.toFixed(1)));
-  if (!station) return null;
-  const hour = (offset: number) => new Date(now + offset * HOUR).toISOString().slice(0, 13) + ":00Z";
+  const us = usStation(latitude, longitude);
+  if (!station && !us) return null;
+  const hour = (offset: number) => new Date(now + offset * HOUR).toISOString().slice(0, 13) + ':00Z';
+  const fallback = station ? `https://api.brightsky.dev/weather?wmo_station_id=${station.id}&date=${hour(-25)}&last_date=${hour(169)}&units=dwd` : null;
   return {
-    station,
-    url: `https://api.brightsky.dev/weather?wmo_station_id=${station.id}&date=${hour(-1)}&last_date=${hour(23)}&units=dwd`,
+    station, us, fallback,
+    url: us ? `https://api.weather.gov/points/${us.point}` : fallback!,
     options: {
       method: "GET",
       credentials: "omit",
@@ -70,20 +77,6 @@ export function weatherRequest({ latitude, longitude }: Coordinates, now = Date.
       cache: "no-store",
     },
   } as const;
-}
-
-// The condition can report rain even when Bright Sky chooses a cloudy icon for the hour.
-function wmo(condition: unknown, clouds: number, mm: number) {
-  switch (condition) {
-    case "hail": return 96;
-    case "thunderstorm": return 95;
-    case "snow": return mm >= 4 ? 75 : mm >= 1 ? 73 : 71;
-    case "sleet": return 66;
-    case "rain": return mm >= 7.5 ? 65 : mm >= 1 ? 63 : 61;
-    case "fog": return 45;
-    case "dry": return clouds >= 90 ? 3 : clouds >= 40 ? 2 : clouds >= 15 ? 1 : 0;
-    default: return null;
-  }
 }
 
 // Approximate sunrise and sunset at the station, on its local date. The equation of time
@@ -116,42 +109,10 @@ function daylight({ lat, lon, zone }: Station, now: number) {
   }
 }
 
-type Period = Record<string, unknown>;
 export function readWeather(value: unknown, now: number, { station }: Request): InboxWeather | null {
-  const data = value as { sources?: Period[]; weather?: Period[] } | null;
-  if (!Array.isArray(data?.sources) || !Array.isArray(data?.weather)) return null;
-  const sources = new Set(data.sources.filter(s => s?.wmo_station_id === station.id && typeof s.id === "number").map(s => s.id));
-  let current: Period | undefined;
-  let observedAt = now - MAX_AGE;
-  let chance: number | null = null;
-  // Outside Germany many stations only provide MOSMIX forecasts. Use the latest elapsed
-  // hour and the coming 24 hourly temperatures, not a partial local calendar day.
-  const temperatures = new Map<number, number>();
-  const start = Math.floor(now / HOUR) * HOUR;
-  for (const h of data.weather) {
-    if (!sources.has(h?.source_id) || typeof h?.timestamp !== "string") continue;
-    const at = Date.parse(h.timestamp);
-    if (at > observedAt && at <= now) {
-      current = h;
-      observedAt = at;
-    }
-    if (at >= start && at < start + 24 * HOUR && within(h.temperature, -100, 70)) temperatures.set(at, h.temperature);
-    if (at > now && at <= now + 3 * HOUR && within(h.precipitation_probability, 0, 100)) chance = Math.max(chance ?? 0, h.precipitation_probability);
-  }
-  if (!current || temperatures.size < 20) return null;
-  const { temperature: tempC, wind_speed: windKmh, wind_direction: windDegrees, cloud_cover: cloudPct } = current;
-  // Some feeds report a condition but no amount. The coast uses the condition for precipitation
-  // and only increases intensity for a reported amount. Missing gusts add no wind above the mean.
-  const precipMm = current.precipitation ?? 0;
-  const gustKmh = current.wind_gust_speed ?? windKmh;
-  if (!within(tempC, -100, 70) || !within(windKmh, 0, 500) || !within(cloudPct, 0, 100) ||
-      !within(gustKmh, 0, 600) || !within(windDegrees, 0, 360) || !within(precipMm, 0, 1000)) return null;
-  const code = wmo(current.condition, cloudPct, precipMm);
-  if (code === null) return null;
-  return {
-    observedAt, tempC, highC: Math.max(...temperatures.values()), lowC: Math.min(...temperatures.values()), code,
-    windKmh, gustKmh, windDegrees, cloudPct, precipMm, precipChance: chance, ...daylight(station, now), zone: station.zone,
-  };
+  if (!station) return null;
+  const data = brightSky(value, now, station);
+  return data && { ...data, ...daylight(station, now), zone: station.zone };
 }
 
 export type WeatherAccess = "idle" | "granted" | "denied" | "unavailable";
@@ -165,7 +126,9 @@ type Device = {
   disable(): Promise<unknown>;
   watch(report: (fix: Coordinates | "denied" | null) => void): Stop | Promise<Stop>;
   controller(): AbortController;
-  fetch(url: string, options: Request["options"] & { signal: AbortSignal }): Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+  fetch(url: string, options: Request["options"] & { signal: AbortSignal }): Promise<{
+    ok: boolean; status: number; headers?: { get(key: string): string | null }; json(): Promise<unknown>;
+  }>;
 };
 
 // A one-shot watch can be cancelled, unlike getCurrentPosition. Expo can deliver the first
@@ -206,6 +169,7 @@ export function createInboxWeather(device: Device) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let run: AbortController | undefined;
   let prompt: Promise<WeatherAccess> | undefined;
+  let mapping: { point: string; grid: NonNullable<ReturnType<typeof gridFor>>; expires: number } | undefined;
 
   function publish(next: View) {
     view = next;
@@ -222,6 +186,7 @@ export function createInboxWeather(device: Device) {
   function blocked(status: Exclude<WeatherAccess, "granted">) {
     stop();
     cached = null;
+    mapping = undefined;
     retryAt = manualAt = failures = 0;
     publish({ status, weather: null });
   }
@@ -276,16 +241,58 @@ export function createInboxWeather(device: Device) {
       if (!await allowed()) return;
       if (!request) return failed();
       clearTimeout(timer);
-      timer = setTimeout(failed, 10_000);
+      timer = setTimeout(failed, request.us ? 23_000 : 12_000);
       retryAt = Date.now() + MINUTE; // Bound interrupted requests across rapid tab switches.
-      const response = await device.fetch(request.url, { ...request.options, signal });
-      if (!live()) return;
-      const result = response.ok ? readWeather(await response.json(), Date.now(), request) : null;
+      let throttled = false;
+      let expires = 0;
+      const load = async (url: string, timeout: number) => {
+        const child = device.controller();
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        const stopped = new Promise<null>(resolve => {
+          child.signal.addEventListener('abort', () => resolve(null), { once: true });
+        });
+        const cancel = () => child.abort();
+        signal.addEventListener('abort', cancel);
+        try {
+          deadline = setTimeout(cancel, timeout);
+          const read = async () => {
+            const response = await device.fetch(url, { ...request.options, signal: child.signal });
+            if (!live() || child.signal.aborted) return null;
+            if (response.status === 429) throttled = true;
+            if (!response.ok) return null;
+            expires = Date.parse(response.headers?.get('Expires') ?? '') || 0;
+            return response.json();
+          };
+          return await Promise.race([read(), stopped]);
+        } catch { return null; }
+        finally { clearTimeout(deadline); signal.removeEventListener('abort', cancel); }
+      };
+      let result: InboxWeather | null = null;
+      if (request.us) {
+        const { point, lat, lon } = request.us;
+        const grid = mapping?.point === point && mapping.expires > Date.now() ? mapping.grid : gridFor(await load(request.url, 4000));
+        if (!live() || !await allowed()) return;
+        if (grid) {
+          if (grid !== mapping?.grid) mapping = { point, grid, expires: Date.now() + 24 * HOUR };
+          const raw = await load(grid.url, 5000);
+          if (!live()) return;
+          const now = Date.now();
+          const reading = nwsForecast(raw, now, grid);
+          if (reading) result = { ...reading, ...daylight({ lat, lon, id: point, zone: grid.zone }, now) };
+          else mapping = undefined;
+        }
+      }
+      if (!result && request.fallback) {
+        if (request.us && (!live() || !await allowed())) return;
+        const raw = await load(request.fallback, 10000);
+        if (!live()) return;
+        result = readWeather(raw, Date.now(), request);
+      }
       if (!live() || !await allowed()) return;
-      if (!result) return failed(response.status === 429);
+      if (!result) return failed(throttled);
       cached = result;
       manualAt = failures = 0;
-      retryAt = Date.now() + 15 * MINUTE;
+      retryAt = Math.max(Date.now() + 15 * MINUTE, Math.min(result.observedAt + HOUR, expires));
       showCache();
     } catch {
       // Native and network errors may contain location data. Never pass one to UI or telemetry.
@@ -336,5 +343,10 @@ export function createInboxWeather(device: Device) {
     blocked("idle");
     void device.disable().catch(() => { if (disabled) publish({ status: "unavailable", weather: null }); });
   }
-  return { subscribe, getSnapshot: () => view, enable, disable };
+  function permissionChanged(granted = true) {
+    disabled = !granted;
+    if (!granted) blocked('idle');
+    else if (!prompt) wake();
+  }
+  return { subscribe, getSnapshot: () => view, enable, disable, permissionChanged };
 }

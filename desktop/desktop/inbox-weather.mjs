@@ -1,7 +1,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
+import stations from './weather-sites.json' with { type: 'json' };
 export const WEATHER_URL = "https://api.brightsky.dev/weather";
-const GRANT = "brightsky-v1";
+export const NWS_ORIGIN = "https://api.weather.gov/";
+const sites = new Set(stations);
+const GRANT = "nws-brightsky-v1";
+function approvedUrl(url) {
+  if (url.startsWith(WEATHER_URL)) return stationQuery.test(url.slice(WEATHER_URL.length));
+  if (!url.startsWith(NWS_ORIGIN)) return false;
+  const path = url.slice(NWS_ORIGIN.length);
+  return path.startsWith('points/') ? sites.has(path.slice(7)) : /^gridpoints\/[A-Z]{3}\/\d{1,3},\d{1,3}$/.test(path);
+}
 const stationQuery = /^\?wmo_station_id=[A-Z0-9]{4,5}&date=\d{4}-\d\d-\d\dT\d\d:00Z&last_date=\d{4}-\d\d-\d\dT\d\d:00Z&units=dwd$/;
 
 // Chromium 148 uses a hybrid provider on macOS. Don't let it fall back to Google's network
@@ -48,7 +57,7 @@ export function inboxWeatherPermission({ main, htmlUrl, file, ask, platform = pr
       const started = revision;
       const approved = await ask({
         message: "Use this computer’s location for Inbox weather?",
-        detail: "While Inbox is visible, Botkins sends Bright Sky the ID of a nearby weather station. This reveals your approximate area. Your coordinates stay on this computer.",
+        detail: "While Inbox is visible, Botkins sends a public station’s coordinates to the US National Weather Service. Elsewhere or during an outage, Bright Sky receives a station ID. This reveals your approximate area. Your coordinates stay on this computer.",
         buttons: ["Allow", "Not now"], defaultId: 1, cancelId: 1,
       });
       if (!approved || !here() || started !== revision) return "denied";
@@ -75,6 +84,6 @@ export function inboxWeatherPermission({ main, htmlUrl, file, ask, platform = pr
     },
     allows: (contents, details) => !linux && state === "granted" && own(contents) && details?.isMainFrame === true && details.requestingUrl === htmlUrl,
     allowsForecast: (request) => state === "granted" && request.method === "GET" && request.resourceType === "xhr" &&
-      request.url.startsWith(WEATHER_URL) && stationQuery.test(request.url.slice(WEATHER_URL.length)) && document(request.webContents, request.frame),
+      approvedUrl(request.url) && document(request.webContents, request.frame),
   };
 }
