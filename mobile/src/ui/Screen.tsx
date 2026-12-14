@@ -2,7 +2,7 @@
 import { router, useScrollToTop } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { CloudOff, RefreshCw, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, type RefObject, useContext, useRef } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, useContext, useLayoutEffect, useRef } from "react";
 import { ActivityIndicator, Platform, RefreshControl, ScrollView, type StyleProp, View, type ViewStyle } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -91,6 +91,27 @@ export function LinkBanner() {
   );
 }
 
+type CompactHeaderProps = {
+  title: ReactNode;
+  actions?: ReactNode;
+  top: number;
+  left: number;
+  right: number;
+};
+
+export function CompactHeader({ title, actions, top, left, right }: CompactHeaderProps) {
+  return (
+    <View style={{ paddingTop: top + space.xs, paddingBottom: space.sm, paddingLeft: left, paddingRight: right }}>
+      <View style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.md }}>
+        <View style={{ flex: 1 }}>
+          {typeof title === "string" ? <T variant="title2" accessibilityRole="header">{title}</T> : title}
+        </View>
+        {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>{actions}</View>}
+      </View>
+    </View>
+  );
+}
+
 export type PageProps = {
   /** A large title at the top of the content. */
   title?: ReactNode;
@@ -98,6 +119,10 @@ export type PageProps = {
   caption?: string;
   /** Buttons at the right of the title. */
   actions?: ReactNode;
+  /** A single navigation row below the native bar, outside the scroller. */
+  pinned?: ReactNode;
+  /** Start a newly selected list at the top without remounting its controls. */
+  viewKey?: string;
   children: ReactNode;
   /** The root screen of a tab: it has no native header, and the tab bar floats over its end. */
   tab?: boolean;
@@ -119,7 +144,7 @@ export type PageProps = {
   scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
 };
 
-export function Page({ title, caption, actions, children, tab, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, onViewportChange, scrollRef: externalScrollRef }: PageProps) {
+export function Page({ title, caption, actions, pinned, viewKey, children, tab, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, onViewportChange, scrollRef: externalScrollRef }: PageProps) {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -127,11 +152,17 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
   const headerHeight = useContext(HeaderHeightContext) ?? 0;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   useScrollToTop(scrollRef);
+  const previousView = useRef(viewKey);
+  useLayoutEffect(() => {
+    if (previousView.current !== viewKey) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    previousView.current = viewKey;
+  }, [viewKey]);
   // A tab's root lays itself out beside the side rail (a pushed page gets that room from its stack).
   const shape = useShape();
   const wrap = useContext(WrapRows);
-  const head = (title || actions) && (
-    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md, marginBottom: space.xs }}>
+  const compact = tab && title && !caption;
+  const head = !compact && (title || actions) && (
+    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md }}>
       <View style={{ flex: 1, gap: 2 }}>
         {typeof title === "string" ? (
           <T variant="display" accessibilityRole="header" numberOfLines={wrap ? 0 : 2}>
@@ -147,12 +178,20 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
       {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: 3 }}>{actions}</View>}
     </View>
   );
-  // Non-scrolling pushed pages do not get ScrollView's contentInsetAdjustmentBehavior, so pad below the transparent iOS bar.
-  const nonScrollTop = !tab && !scroll && hasBackdrop && Platform.OS === "ios" ? headerHeight + space.sm : space.sm;
-  const padding = {
+  // A fixed row clears the transparent bar once, instead of insetting the list under it again.
+  const top = tab ? insets.top : hasBackdrop && Platform.OS === "ios" ? headerHeight : 0;
+  const sides = {
     paddingLeft: space.xl + (tab ? shape.left : 0),
     paddingRight: space.xl + (tab ? shape.right : 0),
-    paddingTop: tab ? insets.top + space.md : nonScrollTop,
+  };
+  const fixed = compact ? (
+    <CompactHeader title={title} actions={actions} top={top} left={sides.paddingLeft} right={sides.paddingRight} />
+  ) : pinned ? (
+    <View style={{ ...sides, paddingTop: top + space.xs, paddingBottom: space.sm }}>{pinned}</View>
+  ) : null;
+  const padding = {
+    ...sides,
+    paddingTop: fixed ? 0 : (tab || !scroll ? top : 0) + space.xs,
     paddingBottom: (tab ? shape.tabRoom : 0) + insets.bottom + space.xxl,
     gap: space.xl,
   };
@@ -171,6 +210,7 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
     return (
       <View onAccessibilityEscape={onEscape} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+        {fixed}
         <View style={[{ flex: 1 }, padding, contentStyle]}>{body}</View>
         {footer}
       </View>
@@ -179,9 +219,10 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
   return (
     <View onAccessibilityEscape={onEscape} style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+      {fixed}
       <Scroller
         ref={
-          tab || externalScrollRef
+          tab || externalScrollRef || viewKey !== undefined
             ? (view: ComponentRef<typeof ScrollView> | null) => {
                 scrollRef.current = view;
                 if (externalScrollRef) externalScrollRef.current = view;
@@ -190,7 +231,7 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
         }
         style={{ flex: 1, backgroundColor: "transparent" }}
         contentContainerStyle={[padding, contentStyle]}
-        contentInsetAdjustmentBehavior={tab ? "never" : "automatic"}
+        contentInsetAdjustmentBehavior={tab || fixed ? "never" : "automatic"}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}

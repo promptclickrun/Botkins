@@ -28,6 +28,7 @@ const ui = {
   useTheme: () => ({ colors: {}, dark: false, type: { headline: { fontSize: 16, lineHeight: 22 }, footnote: { fontSize: 13, lineHeight: 18 }, label: { lineHeight: 16 } } }), useShape: () => insets, space, radius: { lg: 20 }, tint: () => "", badgeColors: () => ({}), brand: {}, haptic: { tap() {}, select() {} },
   BackdropLayer: "Backdrop", BotAvatar: "Avatar", Dot: "Dot", EmptyState: "Empty", Glass: "Glass", HoldMenu: "Menu", IconButton: "IconButton", IconTile: "IconTile",
   Label: "Label", LinkBanner: "Banner", Loading: "Loading", T: "T", Tap: "Tap",
+  CompactHeader: ({ actions, ...props }: Record<string, unknown>) => el("CompactHeader", props, actions as never),
 };
 // The UI thread's values as plain objects, an animation that is over at once, and a call back to React that is made at once.
 const animated = {

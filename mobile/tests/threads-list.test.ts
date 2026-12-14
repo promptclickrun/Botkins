@@ -4,8 +4,8 @@
 // 3. A change the list does not show (a reply being written in another chat, a queued message)
 //    draws no row.
 // 4. A chip or a search keeps the rows that stay: a row is reused, never thrown away and made again.
-// 5. The header (title, search, chips) and everything else scroll as one list, and the list's
-//    props are the ones a recycling list needs.
+// 5. The title and its actions stay put; the header (search, chips) and everything else scroll as
+//    one list, and the list's props are the ones a recycling list needs.
 // 6. A chat that is working holds its face still in the list: no animation loop is started.
 // 7. Hold-then-move: the chat lifts into a layer over the list, Pinned and the sections show as
 //    places, and letting go on one pins or files it; no row is measured but the lifted one.
@@ -71,16 +71,19 @@ test("the list is one recycling list with the header inside it", async (t) => {
   assert.equal(new Set(keys).size, keys.length);
   assert.deepEqual([...new Set(data.map((item, index) => props.getItemType!(item, index)))], ["label", "chat"]);
 
-  // The title, its actions, the link banner, search and the chips are the list's header: they scroll with the rows.
+  // The title and its actions stay above the list, clear of the status bar and the page's margins.
+  const bar = view.root().findByType("CompactHeader" as never);
+  assert.deepEqual({ title: bar.props.title, top: bar.props.top, left: bar.props.left, right: bar.props.right }, { title: "Threads", top: 44, left: 20, right: 20 });
+  assert.equal(bar.findAll((one) => one.type === ("IconButton" as never) && one.props.label === "New chat").length, 1);
+  assert.equal(view.root().findByType("ListHeader" as never).findAllByType("CompactHeader" as never).length, 0);
+  // The link banner, search and the chips are the list's header: they scroll with the rows.
   const header = view.root().findByType("ListHeader" as never);
-  assert.equal(header.findAllByType("T" as never).length, 1);
   assert.equal(header.findAllByType("LinkBanner" as never).length, 1);
   assert.equal(header.findAllByType("TextInput" as never).length, 1);
   assert.equal(header.findAllByType("ChatChips" as never).length, 1);
-  assert.equal(header.findAll((one) => one.type === ("IconButton" as never) && one.props.label === "New chat").length, 1);
   assert.equal(view.root().findAllByType("ScrollView" as never).length, 0, "no plain scroll view of rows is left");
-  // The top and bottom room (status bar, tab bar) is the list's padding.
-  assert.deepEqual(props.contentContainerStyle, { paddingTop: 44 + 12, paddingBottom: 64 + 34 + 24 });
+  // The bar takes the status bar's room; the tab bar's is the list's bottom padding.
+  assert.deepEqual(props.contentContainerStyle, { paddingTop: 4, paddingBottom: 64 + 34 + 24 });
 });
 
 test("one chat's change draws that chat's row again, and no other", async (t) => {

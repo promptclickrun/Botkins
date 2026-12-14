@@ -270,7 +270,7 @@ function BotDetail({ bot }: { bot: Bot }) {
   );
 
   return (
-    <Page>
+    <Page viewKey={segment} pinned={<Segmented options={BOT_PAGE_TABS} value={segment} onChange={setSegment} />}>
       <Stack.Screen options={{ headerRight: canManage ? () => <EditButton id={bot.id} /> : undefined }} />
       {prompt.node}
 
@@ -298,7 +298,6 @@ function BotDetail({ bot }: { bot: Bot }) {
           </View>
         )}
         {!member && <Button title="Computer control" icon={ScreenShare} variant="secondary" wide onPress={() => router.push("/remote")} style={{ alignSelf: "stretch" }} accessibilityLabel={"Computer control. Watch " + bot.name + " work on your computer"} />}
-        <Segmented options={BOT_PAGE_TABS} value={segment} onChange={setSegment} style={{ alignSelf: "stretch" }} />
       </View>
 
       {segment === "activity" ? (

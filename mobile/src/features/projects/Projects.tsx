@@ -111,8 +111,8 @@ function ProjectsScreen({ tab = false }: { tab?: boolean }) {
     <IconButton icon={adding ? X : Plus} label={adding ? "Cancel new project" : "New project"} size={44} color={colors.accentText} variant={tab ? "glass" : "plain"} onPress={() => setAdding(!adding)} />
   ) : null;
   return (
-    <Page title="Projects" tab={tab} actions={tab ? action : undefined} keyboard>
-      {!tab && <Stack.Screen options={{ headerRight: () => action }} />}
+    <Page title={tab ? "Projects" : undefined} tab={tab} actions={tab ? action : undefined} keyboard>
+      {!tab && <Stack.Screen options={{ headerTitle: "Projects", headerRight: () => action }} />}
       {!ready ? <Loading /> : member ? <EmptyState title="Only the owner can manage projects" /> : <ProjectList adding={adding} setAdding={setAdding} />}
     </Page>
   );

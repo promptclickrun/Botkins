@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createContext, createElement as el } from "react";
+import { mount, phoneModule } from "./render-phone";
+
+function page(backdrop: string) {
+  return phoneModule("../src/ui/Screen", {
+    "expo-router": { useScrollToTop() {} },
+    "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
+    "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" } },
+    "react-native-keyboard-controller": { KeyboardAwareScrollView: "KeyboardScroll" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
+    "./useShape": { useShape: () => ({ left: 0, right: 0, tabRoom: 64 }) },
+    "./List": { WrapRows: createContext(false) }, "./Backdrop": { BackdropLayer: "Backdrop" },
+    "./theme": { useTheme: () => ({ colors: {} }), space: { xs: 4, sm: 8, md: 12, xl: 20, xxl: 24 } },
+    "./Text": { T: "Text" }, "@/state/prefs": { usePrefs: (pick) => pick({ backdrop }) },
+    "lucide-react-native": {}, "./Glass": {}, "./LoadingGrid": {}, "./Tap": {}, "./backHandler": {},
+    "@/state/appUpdate": {}, "@/state/link": {}, "@/state/store": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
+  }).Page;
+}
+
+test("a keyboard-aware tab keeps its menu above the scroller and clears the Island only once", async t => {
+  const screen = await mount(el(page("clean"), { title: "Projects", tab: true, keyboard: true, quietLink: true, actions: el("Add") }, el("Search")));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const list = root.findByType("KeyboardScroll");
+  assert.equal(list.findAllByType("Add").length, 0);
+  assert.equal(list.findAllByType("Search").length, 1);
+  assert.equal(root.findByType("Add").parent?.parent?.parent?.props.style.paddingTop, 63);
+  assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
+  assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
+});
+
+test("a pinned picker clears only a transparent native bar and leaves the list flush", async t => {
+  for (const backdrop of ["clean", "sky"]) {
+    const screen = await mount(el(page(backdrop), { quietLink: true, pinned: el("Picker") }, el("Rows")));
+    t.after(screen.unmount);
+    const root = screen.root.root;
+    assert.equal(root.findByType("Picker").parent?.props.style.paddingTop, backdrop === "clean" ? 4 : 107);
+    const list = root.findByType("Scroll");
+    assert.equal(list.findAllByType("Picker").length, 0);
+    assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
+    assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
+  }
+});

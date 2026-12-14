@@ -49,6 +49,7 @@ import {
   T,
   Tap,
   TwoUp,
+  useShape,
   useTheme,
 } from "@/ui";
 import { PROJECT_COLORS, projectColor } from "./colors";
@@ -199,6 +200,7 @@ function IndexRow({
 }
 
 export function ProjectIndex({ project }: { project: Project }) {
+  const { wide } = useShape();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const [editing, setEditing] = useState(false);
   const [view, setView] = useState<StudioView>("Plan");
@@ -317,15 +319,18 @@ export function ProjectIndex({ project }: { project: Project }) {
   const recent = view === "Threads" ? work.threads.slice(0, 4) : work.threads.slice(0, 1);
   const dock = !editing && canChat && !member;
 
+  const tabs = <StudioTabs view={view} select={setView} />;
   return (
     <Page
-      title={editing ? "Edit project" : undefined}
+      pinned={!editing && !wide && tabs}
+      viewKey={editing ? "edit" : view}
       keyboard={editing}
       contentStyle={!editing && { gap: space.sm, paddingBottom: bottom + space.xl + (dock ? dockHeight : 0) }}
       footer={dock && <StudioChat project={project} crew={crew} chatOn={chatOn} bottom={bottom} synced={synced} onHeight={setDockHeight} />}
     >
       <Stack.Screen
         options={{
+          headerTitle: editing ? "Edit project" : "",
           headerRight: () =>
             editing ? (
               <BarButton title="Cancel" onPress={() => setEditing(false)} />
@@ -360,7 +365,7 @@ export function ProjectIndex({ project }: { project: Project }) {
         <TwoUp>
           <StudioHeader project={project} crew={crew} onCrew={() => openSubpage("access")} onFolders={() => openSubpage("folders")} />
           <View style={{ gap: space.md }}>
-            <StudioTabs view={view} select={setView} />
+            {wide && tabs}
             {view === "Plan" && (
               <>
                 <StudioPlan project={project} bots={bots} waiting={work.waiting} tasks={work.tasks} synced={synced} onTodos={() => openSubpage("todos")} />
