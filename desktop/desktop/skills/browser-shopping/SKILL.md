@@ -47,7 +47,7 @@ Then the person approves in Link, and the payment step fills the card and clicks
 
 ### Saved card from the vault
 
-If the person asks to use a saved card, open the add-card form in the built-in browser. Use `find_saved_credentials` with `kind: "payment-card"`, then `use_credential` with `page_fill` and the checkout URL as `destination`. For hosted fields, omit `fields` and `submit`. The person approves the store and processor for this fill only. This isn't Link approval to buy. Hand the page to the person to place the order. Report the order number only from the store's confirmation.
+If the person asks to use a saved card, open the add-card form in the built-in browser. Use `find_saved_credentials` with `kind: "payment-card"`, then `use_credential` with `page_fill` and the checkout URL as `destination`. For hosted fields, omit `fields` and `submit`. The person approves the store and processor for this fill only. This path has no Link approval, so the person's explicit request to buy is the authorization. After the fill, confirm the card in the store's page, and click the order button only if the person asked you to buy. Report the order number only from the store's confirmation.
 
 If a fill is incomplete, check `hasValue` in a fresh snapshot. Screenshots are blocked while secrets are visible. Never retype a filled number. If the destination is unchanged and no security refusal occurred, request only the missing fields. `backgroundRequestBlocked` means the browser blocked a request during fill. Check the form before continuing.
 
