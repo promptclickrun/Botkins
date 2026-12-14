@@ -38,6 +38,14 @@ test("role, platform and capability restrictions also apply to deep results", ()
   assert.equal(destinations(older, "advanced").some(row => row.href === "/settings/about"), true);
 });
 
+test("the hosted demo doesn't offer personal account or phone permissions in Settings or search", () => {
+  const rows = directory({ ...owner, hostedDemo: true }).flatMap(group => group.rows);
+  for (const key of ["profile", "computers", "device", "location", "watch", "notifications"]) {
+    assert.ok(!rows.some(row => row.key === key), key);
+  }
+  assert.ok(rows.some(row => row.key === "tools"));
+});
+
 test("the same restrictions survive direct links and a role change with a screen open", () => {
   const restricted = { ...owner, owner: false, manage: false };
   for (const name of ["settings/quiet-hours", "settings/team/role", "settings/permissions/[section]", "settings/runtime", "models/router-pool"]) {

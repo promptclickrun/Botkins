@@ -15,6 +15,7 @@ import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
+import { useApp } from "@/state/store";
 import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { KIND_TITLES, type PaletteItem, type PaletteKind, type PaletteSource, paletteResults, quickThread } from "./searchModel";
@@ -48,14 +49,16 @@ export default function Search() {
   const models = useCan("agents", "view");
   const tools = useCan("mcp", "view");
   const skills = useCan("skills", "read");
+  const demo = useApp(state => state.hostedDemo);
   const [query, setQuery] = useState("");
   const source = useMemo<PaletteSource>(() => ({
     bots: bots.filter(bot => access(bot.id)?.view),
     chats: chats.filter(chat => access(chat.id)?.viewChats).map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, archived: chat.archived, time: chat.time, routine: isRoutineChat(chat) })),
     projects: projects?.filter(project => access(project.id)?.projects).map((project) => ({ id: project.id, name: project.name })),
     places: PLACES.filter((place) => places.includes(place.id)).map((place) => ({ id: place.id, title: place.title })),
-    settings: SETTINGS.filter(({ tab }) => (tab !== "/models" || models) && (tab !== "/tools" || tools) && (tab !== "/skills" || skills)),
-  }), [bots, chats, projects, places, access, models, tools, skills]);
+    settings: SETTINGS.filter(({ tab }) => (!demo || (tab !== "/settings/notifications" && tab !== "/settings/computers")) &&
+      (tab !== "/models" || models) && (tab !== "/tools" || tools) && (tab !== "/skills" || skills)),
+  }), [bots, chats, projects, places, access, models, tools, skills, demo]);
   const startable = useMemo(() => source.bots.filter(bot => {
     const viewer = access(bot.id);
     return viewer?.live && viewer.chat && viewer.createChat;

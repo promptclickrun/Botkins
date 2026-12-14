@@ -6,7 +6,8 @@ import * as Network from "expo-network";
 import { create } from "zustand";
 import type { Pairing } from "@/link/client";
 import { PROFILE_ORIGIN, profileApi, ProfileError, type ProfileAttempt, type ProfileHost, type ProfileHome, type ProfileSession } from "@/link/profile";
-import { deviceName, activateProfilePairing, bindProfileHost, connectProfileHost, deactivateProfilePairing, dropProfileBoundPairings, unbindProfileHost } from "@/state/link";
+import { deviceName, activateProfilePairing, bindProfileHost, connectProfileHost, deactivateProfilePairing, dropProfileBoundPairings, resumeHostedDemo, unbindProfileHost } from "@/state/link";
+import { DEMO_KEY } from "./hostedDemo";
 import { forget, keep, readKept } from "@/state/keep";
 import { startupProfilePairing } from "@/state/computers";
 import { usePrefs } from "@/state/prefs";
@@ -316,7 +317,7 @@ export async function loadProfile(localPairings = useApp.getState().pairings.len
   if (useProfile.getState().loaded) return;
   if (profileLoading) return profileLoading;
   profileLoading = (async () => {
-    let values: [string | null, string | null, string | null, string | null, string | null, string | null, string | null, string | null, string | null, string | null];
+    let values: (string | null)[];
     try {
       values = await Promise.all([
         readKept(PROFILE_SESSION_KEY),
@@ -329,6 +330,7 @@ export async function loadProfile(localPairings = useApp.getState().pairings.len
         readKept(PROFILE_CURRENT_KEY),
         readKept(PROFILE_EXCLUDED_KEY),
         readKept(PROFILE_REMOVALS_KEY),
+        localPairings ? null : readKept(DEMO_KEY),
       ]);
     } catch {
       // Protected storage being locked is not a signed-out profile. Leave state untouched and
@@ -336,7 +338,7 @@ export async function loadProfile(localPairings = useApp.getState().pairings.len
       retryProfileOnActive();
       return;
     }
-    const [sessionText, attemptText, choice, canceledText, pairingsIndex, legacyPairings, boundText, currentText, excludedText, removalsText] = values;
+    const [sessionText, attemptText, choice, canceledText, pairingsIndex, legacyPairings, boundText, currentText, excludedText, removalsText, demo] = values;
     const storedSession = parse(sessionText, validSession);
     const canceled = Boolean(storedSession && matchesCanceledSession(storedSession, canceledText));
     const session = canceled ? null : storedSession;
@@ -363,6 +365,7 @@ export async function loadProfile(localPairings = useApp.getState().pairings.len
     const boundLocal = session ? parseBound(boundText, session.profileId) : [];
     const excluded = session ? parseAccountIds(excludedText, session.profileId) : [];
     const pendingRemovals = session ? parseAccountIds(removalsText, session.profileId) : [];
+    if (demo && !session && !attempt) await resumeHostedDemo(demo);
     useProfile.setState({ loaded: true, session, attempt, pairings, boundLocal, excluded, pendingRemovals, prompt: profilePrompt({ pairings: localPairings, session, choice, pending: attempt }), error: null });
     retryProfileSubscription?.remove();
     retryProfileSubscription = null;

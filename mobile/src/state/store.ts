@@ -33,6 +33,8 @@ export type AppState = {
   booted: boolean;
   /** The computer in use. The phone follows one computer at a time. */
   pairing: Pairing | null;
+  /** A temporary guest, never a personal computer or a profile enrollment. */
+  hostedDemo: boolean;
   /** Every computer this phone is paired with, in the order they were paired. */
   pairings: Pairing[];
   /** True when unified mode is on and at least two paired computers are included. */
@@ -84,6 +86,7 @@ export type AppState = {
 export const useApp = create<AppState>(() => ({
   booted: false,
   pairing: null,
+  hostedDemo: false,
   pairings: [],
   unified: false,
   unifiedHosts: [],

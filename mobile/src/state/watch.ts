@@ -92,6 +92,7 @@ function publish(durable = true) {
   publishing = null;
   if (!WatchCompanion || !installed) return;
   const state = useApp.getState();
+  if (state.hostedDemo) return;
   const voice = watchVoiceState();
   if (!state.pairing) {
     // Never wipe the Watch's cached snapshot before boot finishes or while iOS Keychain is locked
@@ -159,7 +160,7 @@ async function refreshPage(force = false, immediate = false) {
   if (!installed) return;
   const state = useApp.getState();
   const chat = selectedChat();
-  if (!chat || state.link !== "online") return;
+  if (state.hostedDemo || !chat || state.link !== "online") return;
   if (fetching) return;
   if (hasWatchPage(state.chats[chat.id], chat.count)) {
     pageChat = chat.id;
@@ -206,6 +207,7 @@ function hostChanged() {
 }
 
 function onCommand(value: unknown, commandRevision?: number, sessionId?: string) {
+  if (useApp.getState().hostedDemo) return;
   const command = parseWatchCommand(value);
   if (!command) return;
   // Only reject stale session controls or openOnPhone; startVoice and refresh must always work

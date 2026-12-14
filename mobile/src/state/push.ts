@@ -133,7 +133,7 @@ export async function setBotNotificationsMuted(botId: string, muted: boolean): P
   await callHost(plan.serverId, "link.push.prefs", { mutedBots: plan.mutedBots });
 }
 
-const canPush = () => !!useApp.getState().parts.meta?.capabilities.includes("push-v1");
+const canPush = () => !useApp.getState().hostedDemo && !!useApp.getState().parts.meta?.capabilities.includes("push-v1");
 /**
  * Which cards this phone asks for: one for all Botkins ("activity-all-v1"), one per Botkin
  * ("activity-bots-v1"), or null for one per chat. Each needs the computer to name it and this build to draw it.
@@ -309,7 +309,7 @@ let keySyncQueuedAllowEmpty = false;
 function currentPushPairings(): Pairing[] {
   const state = useApp.getState();
   return collectPushPairings({
-    active: state.pairing,
+    active: state.hostedDemo ? null : state.pairing,
     pooled: pooledEntries().map((entry) => entry.pairing),
     local: state.pairings,
     profile: readProfilePairings(),
@@ -699,7 +699,7 @@ const same = (a: ActivityState | null | undefined, b: ActivityState) => !!a && a
  * the moment it shows again.
  */
 async function followActivities(leaving = false) {
-  if (!Activities || !usePush.getState().wanted) return;
+  if (!Activities || !usePush.getState().wanted || useApp.getState().hostedDemo) return;
   const { parts, running, pairing } = useApp.getState();
   const prefs = pairing ? parts.phones?.[pairing.deviceId]?.push : undefined;
   // Before the computer has said what is going on, nothing is known: a card is left as it is.

@@ -48,7 +48,7 @@ export function isApplyingRemoteSync(): boolean {
 
 function canSyncToHost(): boolean {
   const state = useApp.getState();
-  if (!state.synced || state.link !== "online") return false;
+  if (state.hostedDemo || !state.synced || state.link !== "online") return false;
   return true;
 }
 
@@ -193,6 +193,7 @@ export function resetSettingsSyncCursors() {
 
 /** Applies incoming host `settings` and `bots` changes onto mobile state and triggers missing face downloads. */
 export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>) {
+  if (state.hostedDemo) return;
   // 1. Auto-download missing downloadable faces referenced by any bot.
   const bots = state.parts.bots;
   if (Array.isArray(bots) && bots.length) {

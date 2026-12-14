@@ -10,7 +10,7 @@ import { useReducedMotion } from "react-native-reanimated";
 import { loadFaces } from "@/state/faceFiles";
 import { useForwardHistoryTracker } from "@/state/forwardHistory";
 import { startSettingsSync } from "@/state/settingsSync";
-import { boot } from "@/state/link";
+import { boot, noteDemoActivity } from "@/state/link";
 import { loadEnergySwitch } from "@/state/energy";
 import { watchForCrashes } from "@/state/lastCrash";
 import { startTelemetry } from "@/state/telemetry";
@@ -22,6 +22,7 @@ import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { loadProfile, useProfile } from "@/state/profile";
 import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
+import { DemoBanner } from "@/features/pair/DemoBanner";
 import { chatRouteId } from "@/features/chat/chatNavigation";
 import { backdropBaseColor, EdgeSwipeHost, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
 import { isSheet } from "@/ui/onShow";
@@ -57,9 +58,11 @@ export default function RootLayout() {
   useRootBackHandler();
   const booted = useApp((state) => state.booted);
   const paired = useApp((state) => !!state.pairing);
+  const demo = useApp((state) => state.hostedDemo);
   const pairings = useApp((state) => state.pairings);
   const profileLoaded = useProfile((state) => state.loaded);
   const profilePrompt = useProfile((state) => state.prompt);
+  const pendingProfile = useProfile((state) => !!state.attempt);
   const pathname = usePathname();
   const resumeChecked = useRef(false);
 
@@ -113,7 +116,7 @@ export default function RootLayout() {
     void readKept(JOIN_ATTEMPT_KEY).then((saved) => {
       const next = resumeDecision(saved, Date.now());
       if (next.kind === "drop") void forget(JOIN_ATTEMPT_KEY).catch(() => {});
-      if (next.kind === "resume" && where.current !== "/join") router.push({ pathname: "/join", params: { resume: "1" } });
+      if (next.kind === "resume" && where.current !== "/join" && where.current !== "/demo" && !useApp.getState().hostedDemo) router.push({ pathname: "/join", params: { resume: "1" } });
     }, () => {});
   }, [booted]);
   useEffect(() => {
@@ -125,11 +128,11 @@ export default function RootLayout() {
     if (booted) void loadProfile(pairings.length);
   }, [booted, pairings.length]);
   useEffect(() => {
-    const inSetupFlow = pathname === "/profile" || pathname.startsWith("/profile/") || pathname.startsWith("/pair") || pathname === "/join" || pathname === "/setup";
-    if (!booted || !profileLoaded || !profilePrompt || inSetupFlow) return;
+    const inSetupFlow = pathname === "/profile" || pathname.startsWith("/profile/") || pathname.startsWith("/pair") || pathname === "/join" || pathname === "/setup" || pathname === "/demo";
+    if (!booted || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile)) return;
     const timer = setTimeout(() => router.push({ pathname: "/profile", params: { prompt: profilePrompt } }), 0);
     return () => clearTimeout(timer);
-  }, [booted, profileLoaded, profilePrompt, pathname]);
+  }, [booted, profileLoaded, profilePrompt, pathname, demo, paired, pendingProfile]);
 
   const base = theme.dark ? DarkTheme : DefaultTheme;
   const screenBg = backdropBaseColor(backdrop, theme.dark, colors.canvas);
@@ -172,16 +175,18 @@ export default function RootLayout() {
   const half = { ...sheet, sheetAllowedDetents: [0.6, 1] };
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }} onTouchStart={demo ? noteDemoActivity : undefined}>
       {booted && <KeyboardProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
         <ThemeProvider value={navigation}>
+          {demo && <DemoBanner />}
           <EdgeSwipeHost>
           <Stack screenOptions={page} screenLayout={settingsLayout}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
             <Stack.Protected guard={!paired} redirectTo="/">
               <Stack.Screen name="welcome" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", statusBarStyle: "dark" }} />
+              <Stack.Screen name="demo" options={half} />
             </Stack.Protected>
             <Stack.Protected guard={paired} redirectTo="/welcome">
               <Stack.Screen name="(tabs)" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: screenBg } }} />
@@ -202,7 +207,16 @@ export default function RootLayout() {
               <Stack.Screen name="open/answer" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/usage" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/panel" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
-              <Stack.Screen name="open/share" options={tall} />
+              <Stack.Protected guard={!demo} redirectTo="/">
+                <Stack.Screen name="open/share" options={tall} />
+                <Stack.Screen name="tools/device" />
+                <Stack.Screen name="settings/location" />
+                <Stack.Screen name="settings/location-place" />
+                <Stack.Screen name="settings/location-timezone" />
+                <Stack.Screen name="settings/notifications" />
+                <Stack.Screen name="settings/computers" />
+                <Stack.Screen name="settings/host/[id]" />
+              </Stack.Protected>
               <Stack.Screen name="chat/new" options={tall} />
               {/* Search, and "@bot" to start a thread (src/features/home/Search.tsx). */}
               <Stack.Screen name="search" options={tall} />
@@ -266,7 +280,6 @@ export default function RootLayout() {
               <Stack.Screen name="task/[id]" options={tall} />
               <Stack.Screen name="tools/index" />
               <Stack.Screen name="tools/[id]" options={tall} />
-              <Stack.Screen name="tools/device" />
               <Stack.Screen name="skills/index" />
               <Stack.Screen name="skills/[name]" options={tall} />
               <Stack.Screen name="models/index" />
@@ -320,13 +333,8 @@ export default function RootLayout() {
               <Stack.Screen name="settings/history" />
               <Stack.Screen name="settings/defaults" />
               <Stack.Screen name="settings/desktop" />
-              <Stack.Screen name="settings/computers" />
-              <Stack.Screen name="settings/host/[id]" />
               <Stack.Screen name="settings/gadget/[id]" />
               <Stack.Screen name="settings/tabs" />
-              <Stack.Screen name="settings/location" />
-              <Stack.Screen name="settings/location-place" />
-              <Stack.Screen name="settings/location-timezone" />
               <Stack.Screen name="settings/appearance" />
               <Stack.Screen name="settings/approvals" />
               <Stack.Screen name="settings/harness" />
@@ -359,7 +367,6 @@ export default function RootLayout() {
               <Stack.Screen name="settings/voice/keys" />
               <Stack.Screen name="settings/voice/models/index" />
               <Stack.Screen name="settings/voice/models/[id]" />
-              <Stack.Screen name="settings/notifications" />
               <Stack.Screen name="settings/access" />
               <Stack.Screen name="settings/permissions/[section]" />
               <Stack.Screen name="settings/permissions/scope" />
@@ -386,15 +393,17 @@ export default function RootLayout() {
                 options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: "#000" }, statusBarStyle: "light" }}
               />
             </Stack.Protected>
-            <Stack.Screen name="profile/index" />
-            <Stack.Screen name="profile/computers" />
-            <Stack.Screen name="profile/devices" />
-            <Stack.Screen name="pair/index" options={{ ...sheet, sheetAllowedDetents: [0.5] }} />
-            <Stack.Screen name="pair/scan" options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }} />
-            <Stack.Screen name="pair/manual" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
-            <Stack.Screen name="pair/name" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
-            <Stack.Screen name="join" options={{ ...sheet, sheetAllowedDetents: [0.72, 1] }} />
-            <Stack.Screen name="setup" options={tall} />
+            <Stack.Protected guard={!demo} redirectTo="/">
+              <Stack.Screen name="profile/index" />
+              <Stack.Screen name="profile/computers" />
+              <Stack.Screen name="profile/devices" />
+              <Stack.Screen name="pair/index" options={{ ...sheet, sheetAllowedDetents: [0.5] }} />
+              <Stack.Screen name="pair/scan" options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }} />
+              <Stack.Screen name="pair/manual" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
+              <Stack.Screen name="pair/name" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
+              <Stack.Screen name="join" options={{ ...sheet, sheetAllowedDetents: [0.72, 1] }} />
+              <Stack.Screen name="setup" options={tall} />
+            </Stack.Protected>
           </Stack>
           </EdgeSwipeHost>
           <ToastHost />

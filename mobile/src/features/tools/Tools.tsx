@@ -7,6 +7,7 @@ import { countOn } from "@/device/tools";
 import { useDevicePrefs } from "@/state/devicePrefs";
 import { useCan, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { useApp } from "@/state/store";
 import { Badge, brand, EmptyState, Group, IconButton, IconTile, Loading, Page, Row, space, useTheme } from "@/ui";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { attentionOf, trustSummary, whereOf } from "./shared";
@@ -22,6 +23,7 @@ export default function Tools() {
   const canManage = useCan("mcp", "manage");
   const canPlugins = useCan("plugins", "view");
   const member = useHostMember();
+  const demo = useApp(state => state.hostedDemo);
   const showTrust = useHostCapability(BACKGROUND_SYNC) && !member;
   const deviceOn = useDevicePrefs((state) => countOn(state.sources));
   // A switch holds its new place until the computer says it changed.
@@ -45,7 +47,7 @@ export default function Tools() {
           ) : undefined,
         }}
       />
-      {!member && <Group>
+      {!member && !demo && <Group>
         <Row leading={<IconTile icon={Smartphone} color={brand.tide} size={36} />} title="Device access" subtitle="Calendar, contacts, Health and more" value={deviceOn ? deviceOn + " on" : "Off"} chevron onPress={() => router.push("/tools/device")} />
       </Group>}
       {!canView ? (
