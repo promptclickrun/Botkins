@@ -2537,7 +2537,8 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * "pr-panel-v2" (the same details with mergeability, labels, reviewers, totals, check links and a timeline),
  * "screen-v1", "prs-v1", "uploads-v1", "relay-v1" (the computer keeps a relay open, so a phone away
  * from its network can reach it), "push-v1" (notifications and Live Activities), "device-v1" (tools
- * that run on a phone), "voice-v1" (speech through the computer's providers, and live voice),
+ * that run on a phone), "phone-alarms-v1" (Botkins alarms on a connected owner phone),
+ * "voice-v1" (speech through the computer's providers, and live voice),
  * "frames-v1" (custom views: the page of an html block, for the phone to draw),
  * "provider-usage-v1" (each provider's plan and what is left of its limits),
  * "app-update-v1" (the app's: which Botkins the computer runs, checking for a newer release and
@@ -3559,7 +3560,7 @@ export type ActivityState = { phase: "thinking" | "working" | "waiting" | "needs
 // ---------------------------------------------------------------------------------------------
 // Device access (capability "device-v1"): tools a bot can call that run on a paired phone.
 
-export type DeviceSource = "calendar" | "contacts" | "health" | "location" | "photos" | "music" | "mail";
+export type DeviceSource = "alarms" | "calendar" | "contacts" | "health" | "location" | "photos" | "music" | "mail";
 /** off: bots can't use it. read: look only. interact: look, and add or change. */
 export type DeviceLevel = "off" | "read" | "interact";
 export type DeviceSources = Partial<Record<DeviceSource, DeviceLevel>>;

@@ -8,10 +8,11 @@ import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { connectionTrust, sourceTrust, TRUST_OPTIONS, trustSummary } from "@/features/tools/shared";
 import { setSourceLevel, useDevicePrefs } from "@/state/devicePrefs";
-import { useCapability, useMember, usePart, useSettings } from "@/state/hooks";
+import { useCapability, useHostCapability, useHostMember, useMember, usePart, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { Group, IconTile, Label, Page, Row, Segmented, space, T, useTheme } from "@/ui";
+import { ALARM_CAPABILITY } from "../../../link-host/phone-alarms.mjs";
 import { SOURCE_UI } from "./sources";
 
 type On = Exclude<DeviceLevel, "off">;
@@ -24,12 +25,13 @@ const PHONE_SOURCES = Platform.OS === "ios" ? SOURCES : SOURCES.filter((source) 
 const usable = (access: Access | undefined) => access?.state === "granted" || access?.state === "limited" || access?.state === "asked";
 const openSettings = () => void Linking.openSettings().catch(() => {});
 
-/** The short word at the right of a source: what iOS allows, when it matters. */
+/** The short word at the right of a source: what the phone allows, when it matters. */
 function statusOf(source: DeviceSource, level: DeviceLevel, held: Held): string | undefined {
   if (held.refused) return "Not allowed";
   const access = held.access;
+  if (source === "alarms" && access?.state === "denied") return "Off in Settings";
   if (level === "off" || !access) return undefined;
-  if (access.state === "denied") return "Off in iOS Settings";
+  if (access.state === "denied") return Platform.OS === "ios" ? "Off in iOS Settings" : "Off in Settings";
   if (access.state === "unavailable") return access.reason ?? "Update the app";
   if (access.state === "undetermined") return "Not set up";
   if (access.state === "asked") return "Allowed in Health";
@@ -59,14 +61,14 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
       access = { state: "unavailable" };
     }
     setBusy(false);
-    // iOS said no: the switch stays where it was, and the row offers Settings.
+    // If the phone said no, keep the previous level and offer Settings.
     if (!usable(access)) return onHeld(source, { access, refused: access.state === "denied" || access.state === "undetermined" });
     await setSourceLevel(source, next).catch(() => Alert.alert('Could not save this change. Try again before closing Botkins.'));
     onHeld(source, { access });
   };
 
   const status = statusOf(source, level, held);
-  const denied = held.refused || (level !== "off" && held.access?.state === "denied");
+  const denied = held.refused || ((level !== "off" || source === "alarms") && held.access?.state === "denied");
   const limited = level !== "off" && held.access?.state === "limited" && ui.more;
   const unavailable = held.access?.state === "unavailable";
   const name = SOURCE_NAMES[source];
@@ -81,7 +83,7 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
           </T>
           {!!(status || unavailable) && (
             <T variant="footnote" color="muted" numberOfLines={1} style={{ maxWidth: "55%" }}>
-              {status ?? held.access?.reason ?? "Update the app"}
+              {unavailable && source === "alarms" ? "Unavailable" : status ?? held.access?.reason ?? "Update the app"}
             </T>
           )}
         </View>
@@ -92,7 +94,7 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
         />
         <View style={{ gap: 2 }}>
           <T variant="footnote" color="muted">
-            {ui.says[level]}
+            {source === "alarms" && unavailable ? held.access?.reason : ui.says[source === "alarms" && !usable(held.access) ? "off" : level]}
           </T>
           {!!ui.note && (
             <T variant="footnote" color="muted">
@@ -215,19 +217,18 @@ export default function DeviceAccess() {
     heldNow.current = held;
   }, [held]);
 
-  // What iOS allows is read again whenever the app comes back, as a person may have changed it in
-  // Settings: for each source that is on, and each one iOS refused.
+  // Recheck when the person returns from Settings. Check alarm support even while off.
   const look = useCallback(async () => {
     const levels = useDevicePrefs.getState().sources;
     const found = await Promise.all(
       PHONE_SOURCES.map(async (source) => {
         const level = levels[source] ?? "off";
         const refused = heldNow.current[source]?.refused;
-        if (level === "off" && !refused) return [source, undefined] as const;
+        if (level === "off" && !refused && source !== "alarms") return [source, undefined] as const;
         try {
           const access = await SOURCE_UI[source].check(level === "off" ? (levelsOf(source)[1] as On) : level);
           // A refusal stands until Settings allows it.
-          return [source, { access, refused: level === "off" ? !usable(access) : undefined }] as const;
+          return [source, { access, refused: level === "off" && !!refused && !usable(access) }] as const;
         } catch {
           return [source, undefined] as const;
         }
@@ -250,6 +251,8 @@ export default function DeviceAccess() {
   }, [sources, look]);
 
   const old = meta && !meta.capabilities?.includes("device-v1");
+  const alarms = useHostCapability(ALARM_CAPABILITY);
+  const member = useHostMember();
 
   return (
     <Page title="Device access" caption="Bots can use what you turn on here.">
@@ -258,7 +261,8 @@ export default function DeviceAccess() {
           Update Botkins on your computer
         </T>
       )}
-      {PHONE_SOURCES.map((source) => (
+      {!member && meta && !old && !alarms && <T variant="footnote" color="muted">Update Botkins on your computer to use alarms.</T>}
+      {PHONE_SOURCES.filter((source) => source !== "alarms" || (alarms && !member)).map((source) => (
         <SourceCard key={source} source={source} held={held[source] ?? {}} onHeld={onHeld} />
       ))}
       <MacTools />

@@ -70,6 +70,26 @@ test("a turn nobody is watching gets only the tools that look, and routines/proa
   assert.deepEqual(Object.keys(tools({ ...chat, schedules: [{ id: "s", routine: true }] }, { id: "r" })), [], "no phone tools in a routine chat");
 });
 
+test("alarm tools require a private owner turn, pin its phone and recheck access at dispatch", async (t) => {
+  const list = ["list", "create", "cancel"].map((op) => ({
+    name: "phone_alarm_" + op, source: "alarms", readOnly: op === "list", description: "Botkins alarms",
+    parameters: object({ deviceId: { type: "string", enum: ["phone-a"] } }),
+  }));
+  const { tools, ws, chat, calls } = rig(t, { list });
+  const owner = tools();
+  assert.equal(owner.phone_alarm_list.skipPermission, true);
+  assert.equal(owner.phone_alarm_create.skipPermission, false);
+  assert.equal(owner.phone_alarm_cancel.skipPermission, false);
+  for (const run of [{ taskId: "job" }, { reaction: true }, { workflowRunId: "wf" }, { upkeep: true }]) assert.deepEqual(tools(chat, run), {});
+  assert.deepEqual(tools({ ...chat, createdBy: "member" }), {});
+  await owner.phone_alarm_list.handler({});
+  assert.deepEqual(calls[0].args, { deviceId: "phone-a" });
+  ws.chatPeople = () => ({ createdBy: "owner", invited: ["another"] });
+  assert.deepEqual(tools(), {});
+  await assert.rejects(owner.phone_alarm_list.handler({}), /owner|not allowed/);
+  assert.equal(calls.length, 1);
+});
+
 test("a call goes to the phone with the bot and the chat, and its answer comes back as text", async (t) => {
   const { tools, calls, chat } = rig(t, { answer: async (name) => (name === "phone_calendar_events" ? { events: [{ title: "Dentist" }] } : "done") });
   assert.equal(await tools().phone_calendar_events.handler({ from: "2026-01-01" }), JSON.stringify({ events: [{ title: "Dentist" }] }));

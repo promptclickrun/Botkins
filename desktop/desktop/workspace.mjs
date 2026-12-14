@@ -4488,7 +4488,7 @@ export class Workspace {
           ...records,
           // iMessage and Mail, for what the person switched on (a turn nobody watches only reads).
           ...(accounts ? this.mac.tools(bot, chat, run, task) : []),
-          // The phone's calendar, contacts, health, location, photos, music and mail, for what the person switched on there.
+          // Tools the person switched on under Device access on their phone.
           ...this.phone.tools(bot, chat, run, task),
           // Owner-only location resolution helper following the 5-step Spec order.
           ...(isOwnerOnlyChat(this, chat) && !chat.helper && !run?.panelId ? [this.resolveLocationTool(bot, chat, run, task)] : []),
@@ -9058,7 +9058,7 @@ const MENTION_LIMIT = 100;
 // What every bot is told, in sections a model can scan. Tool descriptions carry the detail; this
 // carries only what a model must know before it picks a tool. Same text on every harness.
 const BOTKINS_MAP =
-  "\n\n## Botkins\nBotkins runs a team of bots on the person's computers; the desktop and phone apps show the same chats. Depending on what is switched on, your tools reach: chat surfaces (cards, apps, a side pane), spaces (pages of panels; Today is the person's own, with a Feed, Ideas and Goals board), routines, workflows and the Task Board, memory, your profile, the shared wiki, working notes on tasks and projects, and past chats, teammates and subagents, the person's other computers (node hosts), their browser (extension), apps on this computer (computer use), their phone (calendar, contacts, health, location, photos, music, mail) and Mac (iMessage, Mail), the vault, and plugins, skills, MCP tools and Composio apps. Use only the tools offered this turn.";
+  "\n\n## Botkins\nBotkins runs a team of bots on the person's computers; the desktop and phone apps show the same chats. Depending on what is switched on, your tools reach: chat surfaces (cards, apps, a side pane), spaces (pages of panels; Today is the person's own, with a Feed, Ideas and Goals board), routines, workflows and the Task Board, memory, your profile, the shared wiki, working notes on tasks and projects, and past chats, teammates and subagents, the person's other computers (node hosts), their browser (extension), apps on this computer (computer use), their phone (alarms, calendar, contacts, health, location, photos, music, mail) and Mac (iMessage, Mail), the vault, and plugins, skills, MCP tools and Composio apps. Use only the tools offered this turn.";
 // Bots made clones and worktrees in /tmp and left them; on a computer whose /tmp is memory with a
 // per-user quota that filled it and ended the harness host. Same text on every harness.
 export const scratchGuidance = (dir) =>

@@ -4,10 +4,13 @@
 import { AppState } from "react-native";
 import { runDeviceTool } from "@/device/run";
 import { cleanSources, sameSources, toolOf } from "@/device/tools";
+import { alarmAccess } from "@/features/alarms/phoneAlarms";
 import type { DeviceAnswer, DeviceAsk } from "@/link/types";
+import { ALARM_CAPABILITY } from "../../link-host/phone-alarms.mjs";
 import { loadDevicePrefs, recordActivity, useDevicePrefs } from "./devicePrefs";
-import { api, pooledEntries, wake } from "./link";
-import { useApp } from "./store";
+import { api, callHost, pooledEntries, wake } from "./link";
+import { type AppState as PhoneState, useApp } from "./store";
+import { parseScopedId } from "./unified";
 
 /** An ask older than this is left alone: the bot has given up on it, or is about to. */
 // As long as the computer waits for a tool the person finishes by hand (HANDS_MS in link-host/device.mjs).
@@ -23,7 +26,18 @@ const deviceIds = () => {
   for (const entry of pooledEntries()) ids.add(entry.pairing.deviceId);
   return ids;
 };
-const supported = () => !!useApp.getState().parts.meta?.capabilities?.includes("device-v1");
+// Pin the answer to the computer that sent the ask, even if an alarm title looks like a scoped ID.
+function alarmTarget(ask: DeviceAsk) {
+  const state = useApp.getState();
+  const scoped = parseScopedId(ask.id);
+  const serverId = scoped?.hostId ?? state.pairing?.serverId;
+  const host = state.unified ? pooledEntries().find((entry) => entry.pairing.serverId === serverId) : state;
+  if (!serverId || serverId !== selectedHost(state) || state.hostedDemo || host?.link !== "online" || !host.synced || host.pairing?.serverId !== serverId ||
+      host.pairing.deviceId !== ask.deviceId || host.pairing.member || host.parts.meta?.you?.kind === "member" ||
+      !host.parts.meta?.capabilities?.includes(ALARM_CAPABILITY) || Date.now() - ask.at >= 45_000) return null;
+  const id = scoped?.rawId ?? ask.id;
+  return host.parts.asks?.some((item) => item.id === ask.id && item.deviceId === ask.deviceId && item.tool === ask.tool) ? { serverId, id } : null;
+}
 
 /** The asks addressed to this phone that no one has started, oldest first. */
 function waiting(now = Date.now()): DeviceAsk[] {
@@ -33,6 +47,7 @@ function waiting(now = Date.now()): DeviceAsk[] {
   const asks = useApp.getState().parts.asks ?? [];
   return asks
     .filter((ask) => ask && mine.has(ask.deviceId) && typeof ask.id === "string" && !started.has(ask.id) && now - ask.at < MAX_AGE)
+    .filter((ask) => toolOf(ask.tool)?.source !== "alarms" || alarmTarget(ask))
     // A tool the person finishes on the phone waits for the app to be in front.
     .filter((ask) => !toolOf(ask.tool)?.hands || AppState.currentState === "active")
     .sort((a, b) => a.at - b.at);
@@ -41,10 +56,12 @@ function waiting(now = Date.now()): DeviceAsk[] {
 const stillOpen = (id: string) => (useApp.getState().parts.asks ?? []).some((ask) => ask.id === id);
 
 /** Sends an answer, trying again for a short while when the link is down. */
-async function send(id: string, answer: DeviceAnswer): Promise<boolean> {
+async function send(id: string, answer: DeviceAnswer, target?: { serverId: string; id: string }, isCurrent?: () => boolean): Promise<boolean> {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      await api["link.device.answer"](id, answer);
+      if (isCurrent && !isCurrent()) return false;
+      if (target) await callHost(target.serverId, "link.device.answer", target.id, answer);
+      else await api["link.device.answer"](id, answer);
       return true;
     } catch {
       // Answered elsewhere, timed out on the computer, or the link is down.
@@ -59,9 +76,13 @@ async function send(id: string, answer: DeviceAnswer): Promise<boolean> {
 /** Runs one ask and answers it. Resolves true when the computer took the answer. */
 async function handle(ask: DeviceAsk): Promise<boolean> {
   if (useApp.getState().hostedDemo) return false;
-  const answer = await runDeviceTool(ask.tool, ask.args, { askId: ask.id });
+  const alarm = toolOf(ask.tool)?.source === "alarms";
+  const target = alarm ? alarmTarget(ask) : undefined;
+  if (target === null) return false;
+  const isCurrent = target ? () => stillOpen(ask.id) && alarmTarget(ask)?.serverId === target.serverId : undefined;
+  const answer = await runDeviceTool(ask.tool, ask.args, { askId: ask.id, deviceId: ask.deviceId, isCurrent });
   // The computer may have given up while the tool ran (the app went behind, a slow fix).
-  const sent = stillOpen(ask.id) ? await send(ask.id, answer) : false;
+  const sent = stillOpen(ask.id) ? await send(ask.id, answer, target, isCurrent) : false;
   const bot = ask.botId ? useApp.getState().parts.bots?.find((candidate) => candidate.id === ask.botId)?.name : undefined;
   recordActivity({
     id: ask.id,
@@ -93,35 +114,64 @@ function pump(): Promise<number> {
 
 // ---- Telling the computer the switches
 
-let lastSent: { serverId: string; json: string; at: number } | null = null;
-let sending = false;
+const lastSent = new Map<string, { json: string; at: number }>();
+const sending = new Set<string>();
 
-/** Sends this phone's switches when the computer's copy differs, or when told to. */
-async function syncSources(force = false) {
+function selectedHost(state: PhoneState) {
+  return state.unified ? state.settingsHostId ?? state.pairing?.serverId : state.pairing?.serverId;
+}
+
+const pairingKey = (serverId: string, deviceId: string) => JSON.stringify([serverId, deviceId]);
+
+function readyPairings(state: PhoneState) {
+  const ready = new Set<string>();
+  if (!state.unified) return ready;
+  for (const host of pooledEntries()) {
+    if (host.link === "online" && host.synced) ready.add(pairingKey(host.pairing.serverId, host.pairing.deviceId));
+  }
+  return ready;
+}
+
+/** Existing sources sync to the primary. An alarm grant belongs to the selected owner pairing. */
+function syncSources(force = false) {
   const state = useApp.getState();
-  if (sending || state.hostedDemo || state.link !== "online" || !state.pairing || !supported()) return;
+  if (state.hostedDemo || !state.pairing) return;
+  for (const host of state.unified ? pooledEntries() : [state]) void syncHostSources(state, host, force);
+}
+
+async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<typeof pooledEntries>[number], force: boolean) {
+  if (!host.synced || host.link !== "online" || !host.pairing || host.pairing.member || host.parts.meta?.you?.kind === "member" || !host.parts.meta?.capabilities?.includes("device-v1")) return;
+  const { deviceId, serverId } = host.pairing;
+  if (sending.has(serverId)) return;
+  const primary = state.pairing?.serverId === serverId;
+  const selected = selectedHost(state);
+  const theirs = host.parts.phones?.[deviceId]?.sources;
   await loadDevicePrefs();
-  if (state.pairing !== useApp.getState().pairing) return;
-  const sources = cleanSources(useDevicePrefs.getState().sources);
+  const chosen = useDevicePrefs.getState().sources;
+  if (!primary && !(selected === serverId && chosen.alarms) && !theirs?.alarms) return;
+  const sources = cleanSources(primary ? chosen : theirs);
+  if (serverId === selected && chosen.alarms && host.parts.meta.capabilities.includes(ALARM_CAPABILITY) && (await alarmAccess()).state === "granted") sources.alarms = chosen.alarms;
+  else delete sources.alarms;
+  const current = useApp.getState();
+  if (sending.has(serverId) || state.pairing !== current.pairing || selected !== selectedHost(current) || chosen !== useDevicePrefs.getState().sources) return;
   const json = JSON.stringify(sources);
-  const theirs = state.parts.phones?.[state.pairing.deviceId]?.sources;
-  const sameAsSent = lastSent?.serverId === state.pairing.serverId && lastSent.json === json;
+  const key = pairingKey(serverId, deviceId);
+  const sent = lastSent.get(key);
   // The computer reports what it keeps; once it matches there is nothing to do. A copy that still
   // differs right after sending is the computer catching up, so it is given a few seconds.
-  if (!force && state.parts.phones && sameSources(theirs, sources)) return;
-  if (!force && sameAsSent && Date.now() - lastSent!.at < 8_000) return;
-  if (!force && !state.parts.phones && sameAsSent) return;
-  sending = true;
+  if (!force && host.parts.phones && sameSources(theirs, sources)) return;
+  if (!force && sent?.json === json && (!host.parts.phones || Date.now() - sent.at < 8_000)) return;
+  sending.add(serverId);
   try {
-    await api["link.device.sources"](sources);
-    lastSent = { serverId: state.pairing.serverId, json, at: Date.now() };
+    await callHost(serverId, "link.device.sources", sources);
+    lastSent.set(key, { json, at: Date.now() });
   } catch {
     // Sent again at the next change or connection.
   } finally {
-    sending = false;
+    sending.delete(serverId);
   }
   // A switch changed while this was on its way.
-  if (JSON.stringify(cleanSources(useDevicePrefs.getState().sources)) !== json) void syncSources(true);
+  if (chosen !== useDevicePrefs.getState().sources || state.pairing !== useApp.getState().pairing || selected !== selectedHost(useApp.getState())) syncSources(true);
 }
 
 let begun = false;
@@ -137,18 +187,35 @@ export function startDeviceAnswers() {
     void syncSources(true);
     void pump();
   });
+  let ready = readyPairings(useApp.getState());
   useApp.subscribe((state, before) => {
-    if (state.parts.asks !== before.parts.asks || state.pairing !== before.pairing) void pump();
+    // A secondary can finish syncing without changing the overall link or the merged asks.
+    // Unified status also refreshes on ordinary parts updates. Only resend on a new live pairing.
+    let joined = false;
+    if (state.unified !== before.unified || state.unifiedHosts !== before.unifiedHosts) {
+      const next = readyPairings(state);
+      for (const id of next) if (!ready.has(id)) {
+        lastSent.delete(id);
+        joined = true;
+      }
+      ready = next;
+    }
+    const routeChanged = joined || state.unified !== before.unified || selectedHost(state) !== selectedHost(before);
+    if (routeChanged || state.parts.asks !== before.parts.asks || state.pairing !== before.pairing || state.synced !== before.synced || state.link !== before.link) void pump();
     // A new connection, a new computer, or the computer's copy changed.
     const connected = state.link === "online" && before.link !== "online";
-    if (connected || state.pairing?.serverId !== before.pairing?.serverId || state.parts.meta !== before.parts.meta) void syncSources(connected);
+    if (routeChanged || connected || state.synced !== before.synced || state.pairing?.serverId !== before.pairing?.serverId || state.parts.meta !== before.parts.meta) void syncSources(connected);
     else if (state.parts.phones !== before.parts.phones) void syncSources();
   });
   useDevicePrefs.subscribe((state, before) => {
     if (state.sources !== before.sources) void syncSources(true);
   });
   // A mail waits for the app to come to the front.
-  AppState.addEventListener("change", (next) => next === "active" && void pump());
+  AppState.addEventListener("change", (next) => {
+    if (next !== "active") return;
+    if (useDevicePrefs.getState().sources.alarms) void syncSources();
+    void pump();
+  });
 }
 
 /**

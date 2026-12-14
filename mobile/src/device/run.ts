@@ -2,6 +2,7 @@
 import type { DeviceAnswer } from "@/link/types";
 import { loadDevicePrefs, useDevicePrefs } from "@/state/devicePrefs";
 import { DeviceError } from "./args";
+import { alarmTools } from "./alarms";
 import { calendarTools } from "./calendar";
 import { contactsTools } from "./contacts";
 import { healthTools } from "./health";
@@ -11,12 +12,12 @@ import { musicTools } from "./music";
 import { photosTools } from "./photos";
 import { allows, type PhoneToolName, SOURCE_NAMES, toolOf } from "./tools";
 
-/** What a runner may need beyond its arguments: the ask's id, to fetch a file the computer sends along. */
-export type RunContext = { askId?: string };
+/** The ask's id for file transfers, and the live target for connected-only tools. */
+export type RunContext = { askId?: string; deviceId?: string; isCurrent?: () => boolean };
 type Runner = (args: unknown, context: RunContext) => Promise<unknown>;
 
 /** Every tool's runner, by name. tests/device.test.ts checks each name in DEVICE_TOOLS has one. */
-export const RUNNERS: Record<PhoneToolName, Runner> = { ...calendarTools, ...contactsTools, ...healthTools, ...locationTools, ...photosTools, ...musicTools, ...mailTools };
+export const RUNNERS: Record<PhoneToolName, Runner> = { ...alarmTools, ...calendarTools, ...contactsTools, ...healthTools, ...locationTools, ...photosTools, ...musicTools, ...mailTools };
 
 export async function runDeviceTool(tool: string, args: unknown, context: RunContext = {}): Promise<DeviceAnswer> {
   const spec = toolOf(tool);

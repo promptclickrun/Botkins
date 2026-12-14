@@ -1,4 +1,4 @@
-// Tools a bot runs on the person's phone: its calendar, contacts, health data, location, photos
+// Tools a bot runs on the person's phone: its alarms, calendar, contacts, health data, location, photos
 // and a mail draft. The phone link carries them (desktop/link/device.mjs). Which ones exist is the
 // person's choice on the phone, source by source (Tools › Device access there: Off, Read, or Read
 // and interact), so the list here is whatever some paired phone allows right now.
@@ -19,7 +19,7 @@ import { defineTool } from "./providers/index.mjs";
 import { turnLive } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
-import { evaluateToolScopeDecision, policyFor } from "./tool-policy.mjs";
+import { evaluateToolScopeDecision, isDeniedByTurn, policyFor } from "./tool-policy.mjs";
 
 /**
  * Location reads (`phone_location` and step 3 of `resolve_location`) are strictly restricted to
@@ -125,6 +125,7 @@ export class PhoneTools {
     const allowLocation = canUsePhoneLocation(this.ws, chat, run);
     return this.listed()
       .filter((tool) => (tool.readOnly === true || attended) && (tool.name !== "phone_location" || allowLocation))
+      .filter((tool) => tool.source !== "alarms" || !isDeniedByTurn(this.ws, bot, chat, run, task, tool.name))
       .map((tool) => {
         const sourceName = tool.source || tool.name.slice("phone_".length).split("_")[0];
         const sourceMeta = Object.freeze({
@@ -157,11 +158,20 @@ export class PhoneTools {
             if (!check.allowed) throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
             const link = this.source();
             if (!link?.call) throw new Error("The phone link isn't running.");
+            let input = args && typeof args === "object" ? args : {};
+            if (sourceName === "alarms") {
+              // Keep the phone offered for this turn even if another connects during approval.
+              const ids = tool.parameters.properties?.deviceId?.enum;
+              if (!Array.isArray(ids)) throw new Error("Refresh the available phones before using alarms.");
+              if (input.deviceId === undefined && ids.length === 1 && !tool.parameters.required?.includes("deviceId")) input = { ...input, deviceId: ids[0] };
+              if (!ids.includes(input.deviceId)) throw new Error("Select a phone by deviceId from this tool's connected phones.");
+            }
             // A phone can take most of a minute to answer: stopping the turn stops the wait.
             const gone = new AbortController();
             const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
             try {
-              const result = await link.call(tool.name, args && typeof args === "object" ? args : {}, { signal: gone.signal, botId: bot?.id, chatId: chat.id });
+              const result = await link.call(tool.name, input, { signal: gone.signal, botId: bot?.id, chatId: chat.id });
+              if (sourceName === "alarms" && !isOwnerOnlyChat(this.ws, chat)) throw new Error("Alarm results require a private owner chat.");
               return typeof result === "string" ? result : JSON.stringify(result ?? null);
             } finally {
               clearInterval(watch);

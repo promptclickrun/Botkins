@@ -119,6 +119,7 @@ function screens(pool = []) {
     Page: ({ children, actions, title, onViewportChange }) => el("Page", { title, onViewportChange }, actions, children),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
+    "./InboxAlarms": { InboxAlarms: () => null },
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
     "expo-router": { router: { push: open }, useIsFocused: () => true },
     "@/state/useAppActive": { useAppActive: enabled => enabled },

@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { readPersistedWorkspace, readPersistedWorkspaceText } from "./starter.mjs";
 import { promisify } from "node:util";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
+import { alarmId } from "../desktop/link/phone-alarms.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
 import { API, controlClient, ControlError, listenControl } from "../desktop/terminal/socket.mjs";
 
@@ -426,6 +428,32 @@ test("a phone pairs from the terminal's code, chats with a bot and is listed, re
   assert.deepEqual(await client.call("devices.remove", "Kitchen phone"), { removed: device.id, name: "Kitchen phone" });
   await assert.rejects(run(process.execPath, [phone, "--pairing", saved, "--via", "lan", "--timeout", "4"], { env, timeout: 30_000 }));
   assert.deepEqual(await client.call("devices.list"), []);
+});
+
+test("alarm control resolves one phone, enforces its switch and never logs the alarm title", { skip }, async (t) => {
+  const { client, running } = await service(t);
+  const host = running.runtime.link;
+  const phone = host.store.addDevice({ name: "Bedroom", platform: "ios", publicKey: Buffer.alloc(32) });
+  host.liveDevices = () => new Set([phone.id]);
+  host.device.setSources(phone.id, { alarms: "read" });
+  const title = "Private alarm title";
+  const at = "2099-05-01T09:00:00+01:00";
+  await assert.rejects(client.call("alarms.create", phone.id, title, at), /allow/);
+  host.device.setSources(phone.id, { alarms: "interact" });
+  const id = alarmId(phone.id, title, Date.parse(at), (text) => createHash("sha256").update(text).digest());
+  const alarm = { id, title, at: Date.parse(at) };
+  for (const [method, args, result] of [["create", [title, at], alarm], ["list", [], { alarms: [alarm] }], ["cancel", [alarm.id], { id: alarm.id, cancelled: true }]]) {
+    const answer = client.call("alarms." + method, "Bedroom", ...args);
+    await t.waitFor(() => assert.equal(host.device.asks().length, 1));
+    const [ask] = host.device.asks();
+    assert.equal(ask.tool, "phone_alarm_" + method);
+    assert.equal(ask.deviceId, phone.id);
+    host.device.answer(phone.id, ask.id, { ok: true, result });
+    assert.deepEqual(await answer, { ...result, deviceId: phone.id });
+  }
+  const logs = (await client.call("logs.read", { tail: 200 })).entries.map((entry) => entry.text).join("\n");
+  assert.match(logs, /Changed from the command line: alarms.create/);
+  assert.ok(!logs.includes(title));
 });
 
 test("the installed CLI continues Main chat on an ACP model, compacts it and can request a separate thread", { skip }, async t => {

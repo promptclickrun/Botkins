@@ -962,6 +962,18 @@ botkins devices set-person <device> <person>
 botkins devices remove <device>
 ```
 
+### Set a phone alarm
+
+Use a connected owner's phone by name or ID from `botkins devices list`. On the phone, open **Tools › Device access › Alarms**. Choose **Read** to list Botkins alarms or **Set and cancel** to allow changes.
+
+```sh
+botkins alarms create <device> --title "Wake up" --at 2030-05-12T07:00:00-05:00 [--yes]
+botkins alarms list <device>
+botkins alarms cancel <device> <id> [--yes]
+```
+
+Give `--at` a future date and time with `Z` or a numeric UTC offset. The list shows UTC times, and `--json` returns epoch milliseconds. If the phone does not confirm a change, check the list on that phone. Retrying the same title and instant uses the same alarm ID.
+
 ### Add a gadget
 
 A gadget is a small device with a microphone and a speaker that talks with a bot. It is paired over its USB cable, with no code:

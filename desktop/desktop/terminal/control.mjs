@@ -397,6 +397,9 @@ export function controlApi(service) {
     },
     "pair.cancel": () => void link.cancelPairing(),
     "devices.list": () => link.status().devices.map(deviceView),
+    "alarms.list": ([ref], { signal } = {}) => link.callDeviceTool("phone_alarm_list", { deviceId: device(ref).id }, { signal }),
+    "alarms.create": ([ref, title, at], { signal } = {}) => link.callDeviceTool("phone_alarm_create", { deviceId: device(ref).id, title, at }, { signal }),
+    "alarms.cancel": ([ref, id], { signal } = {}) => link.callDeviceTool("phone_alarm_cancel", { deviceId: device(ref).id, id }, { signal }),
     "devices.rename": ([ref, name]) => {
       const found = device(ref);
       phone.renamePhone(found.id, text(name, 60, "the device a name"));

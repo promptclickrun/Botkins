@@ -597,10 +597,18 @@ A bot looks out for several people. What they share is the bot's: `enabled`, `ev
 - **Notifications.** An alert's notification is titled with the bot's name alone, and its text is the alert's first line. The managed routine's name is never a title. A sealed alert that offers something also carries `a: { b: botId, r: runId }`, and the phone shows one button, "Take care of it"; a tap opens the alert. A check that failed sends nothing.
 - **Reminders** need no Proactive agent and no model. When a question or approval stays open for 15 minutes, a routine or task run ends needing the person, or a turn stops with steps left, the person it waits on gets one plain notification: "Patch is waiting on your answer", "Patch stopped with 2 steps left". Once for each thing, held during quiet hours, at most six a day for each person, and never for a thing one of their own bots already alerted them about (a bot that watches for it gets its turn first). The app lists what it sent in the last few minutes in its snapshot (`reminders`, never a part), and the link sends each to that person's own phones that have "A bot needs me" on, sealed, with `k: "reminder"`. One switch: `settings.notifications.reminders` (on by default), shown under Notifications in both apps.
 
+## Phone alarms (`phone-alarms-v1`)
+
+An owner's connected phone can offer `alarms` through `link.device.sources` after local authorization. Off is the default. Read allows `phone_alarm_list` (`{ alarms: [{ id, title, at }] }`). Interact also allows `phone_alarm_create({ title, at })` (one alarm) and `phone_alarm_cancel({ id })` (`{ id, cancelled: true }`). Only Botkins alarms are in scope. Agent calls require a private, interactive owner chat.
+
+Each tool takes `deviceId` to select the phone. With several connected phones offering alarms, specify one. Link pins the addressed phone in the ask and returns its `deviceId` with the result. Only that phone receives the alarm ask and may answer. In Unified mode the phone shares alarm access with the computer selected in Settings. There is no push fallback. A missing or uncertain answer is not confirmation. List on the same phone before retrying.
+
+Create takes a future ISO date and time with `Z` or a numeric offset, for example `2030-05-12T07:00:00-05:00`. Results use epoch milliseconds. Retrying the same trimmed title and instant on the same phone uses the same UUID. Cancellation takes the exact UUID from that phone. Older computers do not advertise this capability.
+
 ## What differs for a desktop client
 
 - **Notifications.** A desktop client does not register for push (`link.push.register` is for phones). It should call `link.push.presence(active, chatId?)` when its window comes to the front, goes away, or shows another chat. While a desktop client is in front, the host treats it like its own window: a reply in the chat on that screen sends no notification to a phone.
-- **Tools on the device.** `link.device.*` (calendar, contacts, Health, location, photos, Apple Music, mail) are for phones. A desktop client sets no sources and answers no asks.
+- **Tools on the device.** `link.device.*` (alarms, calendar, contacts, Health, location, photos, Apple Music, mail) are for phones. A desktop client sets no sources and answers no asks.
 - **The screen.** `link.screen.*` shows the host's screen. A desktop client may use it under the same rule as a phone (the host's person allows view or control).
 - **Secrets.** As for a phone: a client saves a credential or links a field, then sends `{ $credential: id }`. No call returns a secret.
 - **Which host is in use.** Show `meta.name` (the host's name) wherever the client shows data from a host, and let the person switch between "This Mac" and each paired host. Keep one `Pairing` and one `LinkClient` for each host.
