@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inboxBots, inboxMain, inboxSession, resumeChats, updateRef } from "../src/inboxView.ts";
+import { inboxBots, inboxMain, inboxSession, inboxThreadSession, resumeChats, updateRef } from "../src/inboxView.ts";
 
 const a = { id: "a" }, b = { id: "b" };
 const remote = { id: "rh~second~a", hostId: "second" };
@@ -26,6 +26,21 @@ test("only the viewer's own Main chat can open, never a recent thread or another
   assert.deepEqual(inboxBots({ ...view, team: member("p", []) }).shown, []);
   assert.deepEqual(inboxBots({ ...view, team: undefined, remote: { using: { ...host, member: true } } }).shown, []);
   assert.notEqual(inboxSession(view), inboxSession({ ...view, team: member("q", ["view"]) }));
+});
+
+test("a non-Main Inbox sheet stays scoped to its thread, computer and viewer without requiring a pin", () => {
+  const chat = { id: "rh~second~c", botId: remote.id, hostId: "second", hostMember: true };
+  const joined = { ...state, remote: { unified: true, unifiedHosts: [{ ...host, member: true, capabilities: [] }] } };
+  const as = (memberId, chats = ["view"]) => ({ ...joined, inboxMembers: { second: { memberId, perms: { agents: ["view"], chats } } } });
+  const session = inboxThreadSession(as("p"), chat);
+  assert.ok(session);
+  assert.notEqual(session, inboxThreadSession(as("q"), chat));
+  assert.notEqual(session, inboxThreadSession(as("p"), { ...chat, id: "rh~second~d" }));
+  assert.equal(inboxThreadSession(as("p", []), chat), undefined);
+  assert.equal(inboxThreadSession(joined, chat), undefined);
+  assert.equal(inboxThreadSession(as("p"), { ...chat, botId: a.id }), undefined);
+  assert.equal(inboxThreadSession(as("p"), { ...chat, main: true, createdBy: "q" }), undefined);
+  assert.equal(inboxThreadSession({ ...as("p"), remote: { unified: true, unifiedHosts: [] } }, chat), undefined);
 });
 
 test("a cleared update follows its computer between Unified and single view, not other viewers or later runs", () => {

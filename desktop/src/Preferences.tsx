@@ -1000,7 +1000,7 @@ export function ChatDisplaySettings({
           {projects.map(p => <option key={p.id} value={projectRef(windowState, p)}>{p.name}{p.hostName && ` · ${p.hostName}`}</option>)}
         </select>}
       </Row>
-      <Row label="Pinned bots in Inbox">
+      <Row label="Chats in Inbox">
         {id => <select id={id} value={settings.inboxPinView ?? "half"} onChange={e => {
           saveChatDisplay({ inboxPinView: e.target.value === "full" ? "full" : "half" });
         }}>

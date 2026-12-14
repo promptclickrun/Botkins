@@ -107,7 +107,7 @@ test("a secondary computer's worktree and last speaker don't claim the primary c
   assert.equal(result.resume?.id, "chat");
 });
 
-function screens(pool = []) {
+function screens(pool = [], inboxPinView = "half") {
   const usePrefs = create(() => ({ backdrop: "clean", inboxOrders: {}, inboxCleared: [] }));
   const prefs = { usePrefs, setPrefs: usePrefs.setState, INBOX_CLEAR_LIMIT: 400 };
   const opened: unknown[] = [];
@@ -133,8 +133,13 @@ function screens(pool = []) {
     "@/features/projects/colors": { projectColor: () => "blue" },
     "@/features/all/open": phoneModule("../src/features/all/open", { "expo-router": { router: { push: open } }, "@/state/prefs": prefs }),
     "@/features/projects/StudioCover": { StudioCover: "StudioCover" },
-    "./Search": { openSearch: () => open("/search") }, "./bits": { SplitRow: "SplitRow", taskSubtitle: () => "" },
+    "./Search": { openInboxSearch: () => open("/search") }, "./bits": { SplitRow: "SplitRow", taskSubtitle: () => "" },
   };
+  const presentation = phoneModule("../src/features/chat/open", {
+    ...imports, "./navigate": imports["@/features/chat/navigate"], "./compose": {},
+    "@/state/chatPrefs": { useChatPrefs: { getState: () => ({ inboxPinView }) } },
+  });
+  Object.assign(imports["@/features/chat/open"], { openInboxChat: presentation.openInboxChat });
   const inbox = phoneModule("../src/features/home/InboxBots", {
     ...imports,
     "react-native-reanimated": { ScrollView: "ScrollView", View: "AnimatedView", useReducedMotion: () => false, useAnimatedStyle: style => style() },
@@ -199,6 +204,34 @@ test("Work keeps assigned tasks reachable without owner controls and opens the e
     { pathname: "/task/[id]", params: { id: "mine" } },
     { pathname: "/workflow/[id]", params: { id: "wf", runId: "older" } },
   ]);
+});
+
+for (const view of ["half", "full"]) test(`Inbox ${view} opens the selected thread from Resume, progress, updates and review cards`, async t => {
+  const { loadBrief, opened } = screens([], view);
+  const previous = useApp.getState();
+  const chat = { id: "chosen", botId: "pip", count: 2, title: "Second conversation", time: Date.now() };
+  const data = {
+    meta: { serverId: "a", capabilities: ["main-chat-v1"] }, bots: [{ id: "pip", name: "Pip" }],
+    chats: [chat, { ...chat, id: "main", title: "Main", main: true, time: 1 }],
+    live: { active: [], streams: {}, speakers: {}, requests: [] },
+  };
+  useApp.setState({ link: "online", synced: true, parts: data });
+  const screen = await mount(el(loadBrief()));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const tree = screen.root.root;
+  const row = () => tree.findByProps({ title: chat.title }).props.onPress();
+  row();
+  await act(async () => useApp.setState({ parts: { ...data, live: { ...data.live, active: [chat.id] } } }));
+  row();
+  const time = Date.now();
+  await act(async () => useApp.setState({ parts: { ...data, chats: [{ ...chat, unread: true, last: { role: "assistant", text: "Answer", time } }] } }));
+  await act(async () => tree.findByProps({ title: "While you were away" }).props.onPress());
+  tree.findAllByType("Tap").find(tap => tap.props.accessibilityLabel?.includes(chat.title)).props.onPress();
+  await act(async () => useApp.setState({ parts: { ...data, chats: [{ ...chat, inboxActions: [{ key: "one", kind: "form", at: 0, time }] }] } }));
+  await act(async () => tree.findByProps({ title: "Chat cards" }).props.onPress());
+  tree.findByProps({ title: "Review request" }).props.onPress();
+  const params = view === "full" ? { sheet: "1", expanded: "1" } : { sheet: "1" };
+  assert.deepEqual(opened, [...Array(3).fill({ id: chat.id, params }), { id: chat.id, params: { ...params, at: "0" } }]);
 });
 
 test("Review advances on resolution, keeps skipped items pending and routes protected requests through their own screens", async (t) => {
@@ -529,6 +562,7 @@ async function newChatPicker(t, inbox, bots, projects = [], pool = [], { default
   const record = method => async (...args) => { calls.push([method, ...args]); };
   const api = { createChat: record("one"), createGroupChat: record("group"), startProjectChat: record("project") };
   const NewChat = phoneModule("../src/features/chat/NewChat", { ...imports,
+    "./open": { inboxChatParams: () => ({ sheet: "1" }) },
     "react-native": { ...imports["react-native"], ActivityIndicator: "ActivityIndicator" },
     "expo-router": { useLocalSearchParams: () => ({ inbox, project }), router: { replace: () => {} } },
     "@/state/chatPrefs": { useChatPrefs: select => select({ defaultProject }) },
