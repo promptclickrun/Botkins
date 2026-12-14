@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import {
   Archive,
   Check,
@@ -316,6 +316,10 @@ function Editor({
   const workflows = useWorkflows();
   const taskPipeline = task?.pipelineId && task.stageId ? findPipeline(workflows, task.pipelineId) : null;
   const [saving, setSaving] = useState(false);
+  const navigation = useNavigation();
+  const closeAfterApproval = () => {
+    if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
+  };
   const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
   const [updateText, setUpdateText] = useState("");
   const [updateKind, setUpdateKind] = useState<"update" | "correction">("update");
@@ -484,6 +488,7 @@ function Editor({
     <StatusActions
       task={task}
       canReviewApi={canTaskRoles}
+      onApproved={closeAfterApproval}
       canEnableBypass={!readOnly && canOfferEnableBypassAndRetry(task, taskProject)}
       onBypassEnabled={() => setShipBypass("bypass")}
     />
@@ -516,7 +521,7 @@ function Editor({
         </View>
       )}
 
-      {task && taskPipeline && <TaskPipelinePanel task={task} pipeline={taskPipeline} bots={bots} people={people} readOnly={readOnly} />}
+      {task && taskPipeline && <TaskPipelinePanel task={task} pipeline={taskPipeline} bots={bots} people={people} readOnly={readOnly} onApproved={closeAfterApproval} />}
 
       {task?.status === "review" && revState && revState.reviewers.length > 0 && !task.gate && (
         <View style={{ padding: space.md, gap: space.xs, borderRadius: radius.md, backgroundColor: colors.sunken }}>
@@ -900,11 +905,13 @@ function Editor({
 function StatusActions({
   task,
   canReviewApi,
+  onApproved,
   canEnableBypass,
   onBypassEnabled,
 }: {
   task: BotTask;
   canReviewApi: boolean;
+  onApproved: () => void;
   canEnableBypass?: boolean;
   onBypassEnabled?: () => void;
 }) {
@@ -933,13 +940,18 @@ function StatusActions({
     }
     setRetryingBypass(false);
   };
-  const submitReview = (decision: "approved" | "changes_requested", done: string, feedback = "") =>
-    void attempt<unknown>(
-      canReviewApi
-        ? api.reviewTask(task.id, decision, feedback)
-        : api.moveTask(task.id, decision === "approved" ? "done" : "ready", feedback ? { note: feedback } : undefined),
-      done,
-    );
+  const [reviewing, setReviewing] = useState(false);
+  const submitReview = async (decision: "approved" | "changes_requested", done: string, feedback = "") => {
+    if (reviewing) return;
+    setReviewing(true);
+    const request = canReviewApi
+      ? api.reviewTask(task.id, decision, feedback)
+      : api.moveTask(task.id, decision === "approved" ? "done" : "ready", feedback ? { note: feedback } : undefined);
+    // Older hosts return void on a successful move, and attempt returns undefined on failure.
+    const ok = await attempt(request.then(() => true), done);
+    setReviewing(false);
+    if (ok && decision === "approved") onApproved();
+  };
 
   if (task.kind === "epic") {
     if (task.status === "done") return <Button title="Reopen epic" variant="secondary" wide onPress={() => move("later", "Epic reopened")} />;
@@ -950,7 +962,7 @@ function StatusActions({
     return (
       <View style={{ gap: space.sm }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
-          <Button title="Approve" icon={Check} onPress={() => submitReview("approved", "Approved")} style={{ flexGrow: 1 }} />
+          <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} style={{ flexGrow: 1 }} />
           <Button title="Request changes" variant="secondary" wrapLabel onPress={() => setAskingNote((v) => !v)} style={{ flexGrow: 1 }} />
         </View>
         {askingNote && (
@@ -966,9 +978,9 @@ function StatusActions({
               <Button title="Move to Later" variant="secondary" onPress={() => move("later", "Moved to Later", note.trim() ? { note: note.trim() } : undefined)} style={{ flex: 1 }} />
               <Button
                 title="Send back"
-                disabled={!note.trim()}
+                disabled={reviewing || !note.trim()}
                 onPress={() => {
-                  submitReview("changes_requested", "Sent back", note.trim());
+                  void submitReview("changes_requested", "Sent back", note.trim());
                   setAskingNote(false);
                   setNote("");
                 }}

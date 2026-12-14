@@ -437,7 +437,7 @@ export function TaskDrawer({
             </div>
           )}
           {current && current.kind !== "epic" && current.stageId && findPipeline(state.workflows, current.pipelineId) && (
-            <TaskPipelinePanel task={current} pipeline={findPipeline(state.workflows, current.pipelineId)!} state={state} people={people} openChat={openChat} fail={fail} />
+            <TaskPipelinePanel task={current} pipeline={findPipeline(state.workflows, current.pipelineId)!} state={state} people={people} openChat={openChat} fail={fail} onApproved={onClose} />
           )}
           {current?.status === "review" && revState && !current.gate && (
             <div className="task-review-summary">

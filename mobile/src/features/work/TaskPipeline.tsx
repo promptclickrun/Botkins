@@ -27,7 +27,7 @@ export function PipelineChips({ projectId, value, onChange, none = "None", disab
 }
 
 /** The stage strip, the gate's controls and the stage history of a task in a pipeline. */
-export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly }: { task: BotTask; pipeline: TaskPipeline; bots: readonly Bot[]; people: readonly PersonOption[]; readOnly: boolean }) {
+export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly, onApproved }: { task: BotTask; pipeline: TaskPipeline; bots: readonly Bot[]; people: readonly PersonOption[]; readOnly: boolean; onApproved: () => void }) {
   const { colors } = useTheme();
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState("");
@@ -42,6 +42,7 @@ export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly }: { 
     if (ok !== undefined) {
       setSending(false);
       setNote("");
+      if (decision === "approve") onApproved();
     }
   };
   const history = [...(task.stageHistory ?? [])].reverse().slice(0, 10);
