@@ -237,6 +237,7 @@ export class AgentPayments {
     const result = await bridge.paymentInspect(state.browserDeviceId, {
       tabId: state.tabId, origin: state.tabOrigin, phase, credentialType: state.credentialType,
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
+      ...(phase === "review" && state.claim && { claimedOrder: state.claim }),
     }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal }).catch(err => {
       if (phase !== "receipt" && INSPECTION_CODES.has(err?.code)) refuseInspection(state, err.code);
       throw err;
@@ -382,6 +383,15 @@ export class AgentPayments {
     const state = {
       ...ctx, wallet, controller, chatId: ctx.chat.id, botId: ctx.bot.id, manual, intent: manual ? "fill" : args.intent,
       merchantName: input.merchantName, browserSelector: input.browser,
+      // What the bot says it is buying. A page without item markers is checked
+      // against this; the page's own total must still equal the amount.
+      ...(!manual && Array.isArray(args.lineItems) && { claim: {
+        merchantName: input.merchantName, currency: input.currency, ...(typeof args.delivery === "string" && { delivery: args.delivery }),
+        lineItems: args.lineItems.map(({ name, quantity, unitAmount, unit_amount, variant, description, sku }) =>
+          ({ name, quantity, unitAmount: unitAmount ?? unit_amount, variant: variant ?? description ?? null, ...(sku && { sku }) })),
+        ...(Array.isArray(args.totals) && { totals: args.totals.map(({ type, displayText, display_text, amount }) =>
+          ({ type, displayText: displayText ?? display_text, amount })) }),
+      } }),
       ...(acp && { acp, networkId: acp.networkId, merchantHandle: args.merchant }),
       credentialType: input.credentialType, test: input.test === true, amount: input.amount, currency: input.currency,
       status: "created", handle: `pay_${randomUUID()}`, surfaceId: `payment_approval_${randomUUID()}`,

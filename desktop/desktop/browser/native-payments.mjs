@@ -24,6 +24,8 @@ function allowedProcessor(url, card, local) {
 function mirrored(buttons) {
   const [first] = buttons;
   const caption = el => el.innerText.trim().replace(/\s+/g, ' ');
+  // A <button> without a type attribute is a default submitter (el.type === 'submit').
+  // An explicit type=button/reset fails el.type; any other explicit type must say submit.
   if (!buttons.every(el => el.tagName === 'BUTTON' && el.type === 'submit' &&
     (first.form || (el.matches(':not([type]),[type="submit" i]') && !el.hasAttribute('form') && !el.closest('form'))) &&
     el.form === first.form && caption(el) === caption(first) &&
@@ -35,6 +37,18 @@ function mirrored(buttons) {
     if (buttons.every(el => node.contains(el))) return node;
   }
   return null;
+}
+
+// Choose the order submitters among caption-matched candidates by structure only.
+// One mirrored set wins over single, differently-captioned candidates such as a
+// "Pay with two cards" option. No caption lists or site selectors are involved.
+// Returns null when the choice is ambiguous.
+function submitGroup(buttons, equivalent) {
+  if (buttons.length < 2) return { buttons, shared: null };
+  // Payment options ("Pay with two cards", "Pay later") are already excluded by
+  // orderAction. Any remaining distinct action is a second submitter: refuse.
+  const whole = equivalent(buttons);
+  return whole ? { buttons, shared: whole } : null;
 }
 
 class CheckoutRefusal extends Error {}
@@ -52,7 +66,7 @@ function orderAction(el, currency) {
 
 // Serialized into a fresh isolated world. The remote object retains the inspected
 // nodes, not their values. A navigation destroys the object, even on a same-URL reload.
-function checkoutDocument({ href, origin, top, card, stripe, currency, decimals }, proof, equivalent, isAction) {
+function checkoutDocument({ href, origin, top, card, stripe, currency, decimals }, proof, equivalent, isAction, pick) {
   const doc = document;
   const live = () => document === doc && location.href === href && globalThis.origin === origin &&
     (window === window.top) === top && doc.readyState === "complete" && !doc.prerendering;
@@ -67,11 +81,11 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   const buttons = () => all("button,input[type=submit],[role=button]").filter((el) => visible(el) &&
     (isAction(el, currency) || el.matches('[data-testid="hosted-payment-submit-button"],[data-testid="pay-button"]')));
   const formOf = (el) => el?.form || el?.closest("form") || null;
-  const submitters = buttons();
-  const [button] = submitters;
   const reject = refusalCode => ({ inspect: () => ({ refusalCode }) });
-  const shared = submitters.length > 1 ? equivalent(submitters) : null;
-  if (submitters.length > 1 && !shared) return reject('multiple_submit_buttons');
+  const picked = pick(buttons(), equivalent);
+  if (!picked) return reject('multiple_submit_buttons');
+  const { buttons: submitters, shared } = picked;
+  const [button] = submitters;
   const sheetSelector = 'dialog[open],[role="dialog"],[aria-modal="true"]';
   const cardSheets = () => {
     if (!card) return [];
@@ -210,18 +224,35 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
         amounts.add(Number(amount));
       }
     }
+    // Marker-free structural checkout: the same rule as orderProof. Read only
+    // amounts whose label is exactly a total label, inside the mirrored scope.
+    if (!amounts.size && shared && currency === "USD") {
+      const own = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(" ").trim().replace(/\s+/g, " ");
+      const isTotal = s => /^(?:(?:order|grand) )?total(?: due)?:?$|^amount due:?$/i.test(s.trim());
+      for (const el of all("*", scope)) {
+        const t = own(el);
+        const m = t && visible(el) && t.match(/^(.*?)[\s:]*(?:US)?\$\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?$/);
+        if (!m) continue;
+        const prev = el.previousElementSibling;
+        const labelled = m[1] ? isTotal(m[1]) : (prev && visible(prev) && isTotal(label(prev))) || (el.parentElement && isTotal(own(el.parentElement)));
+        if (!labelled) continue;
+        if ((m[3] || "").length > decimals) return -1;
+        amounts.add(Number(m[2].replaceAll(",", "") + (m[3] || "").padEnd(decimals, "0")));
+      }
+    }
     const value = amounts.values().next().value;
     return amounts.size === 0 ? null : amounts.size === 1 && Number.isSafeInteger(value) ? value : -1;
   };
   const check = (expected) => {
     if (!live() || merchant() !== account) throw new Error();
     const now = fields();
-    const pay = buttons();
+    const current = pick(buttons(), equivalent);
+    const pay = current?.buttons || [];
     const currentSheets = cardSheets();
-    if ((group && !group.contains(button)) || (shared && sheet && !shared.contains(sheet)) ||
+    if (!current || (group && !group.contains(button)) || (shared && sheet && !shared.contains(sheet)) ||
         currentSheets.length !== sheets.length || currentSheets[0] !== sheet ||
         pay.length !== submitters.length || pay.some((el, i) => el !== submitters[i]) ||
-        (pay.length > 1 && equivalent(pay) !== shared) || controls.size !== now.size ||
+        current.shared !== shared || controls.size !== now.size ||
         (button && formOf(button) !== form) || children.some((el, i) => sources[i] &&
           (!visible(el) || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
     for (const [key, el] of controls) if (el !== now.get(key) || formOf(el) !== form) throw new Error();
@@ -338,8 +369,8 @@ function cardValues(fields, card) {
 const frameKey = f => [f.id, f.parentId, f.loaderId, f.securityOrigin, f.url, f.urlFragment].join("\n");
 // Only fixed source is serialized. All values travel as separate CDP arguments.
 const protectedMerchant = `function(href, origin) { return (${linkMerchant}).call(this, href, origin, ${prepareDocumentLink}); }`;
-const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}, ${orderAction}); }`;
-const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${nativeProof}, ${mirrored}, ${orderAction}); }`;
+const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}, ${orderAction}, ${submitGroup}); }`;
+const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${nativeProof}, ${mirrored}, ${orderAction}, ${submitGroup}); }`;
 
 class Checkout {
   constructor(engine, tab, args, card, signal) {
@@ -351,7 +382,9 @@ class Checkout {
     this.group = randomUUID();
     this.origin = args.origin;
     this.proof = { origin: args.origin, tabId: tab.id, expectedOrder: args.expectedOrder,
-      expectedAmount: args.expectedAmount, currency: args.currency };
+      expectedAmount: args.expectedAmount, currency: args.currency,
+      // Review only: the stated order, used solely when the page has no item markers.
+      ...(args.phase === "review" && args.claimedOrder && { claimedOrder: JSON.parse(JSON.stringify(args.claimedOrder)) }) };
     this.card = card;
     this.local = engine.allowPrivate && new URL(args.origin).protocol === "http:" ? args.origin : "";
     this.currency = (args.currency || "usd").toUpperCase();
