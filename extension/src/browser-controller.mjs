@@ -20,6 +20,7 @@
 import { DRIVER_VERSION } from "./dom-driver.mjs";
 import { viewTab, controlKey, clearEvents } from "./tab-view.mjs";
 import { pause, runSequence, stopped, untilReady, validateCondition } from "../../desktop/desktop/browser/execution.mjs";
+import { prepareDocumentLink } from "../../desktop/desktop/browser/link-webmcp.mjs";
 import { orderProof } from "../../desktop/desktop/browser/order-proof.mjs";
 import { destinationAllowed } from "./site.mjs";
 import {
@@ -148,7 +149,7 @@ function screenshotAbortedError(message) {
   return err;
 }
 
-// Zero-closure function serialized into world: "MAIN" to inspect WebMCP Link Pay Token tools.
+// Legacy page-provided implementations live in MAIN, not the extension world.
 async function WEBMCP_INSPECT_LPT_FUNC() {
   try {
     const mc = globalThis.navigator?.modelContext;
@@ -194,14 +195,22 @@ async function WEBMCP_INSPECT_LPT_FUNC() {
       ...(match && { merchantAccountId: match[0] }),
       merchantName: String(globalThis.document?.title || "").slice(0, 120),
     };
-  } catch (err) {
-    return { ok: false, webmcp: false, error: err instanceof Error ? err.message : String(err) };
+  } catch {
+    return { ok: false, webmcp: false };
   }
 }
 
-// Zero-closure function serialized into world: "MAIN" to invoke WebMCP set_link_pay_token.
-async function WEBMCP_SET_LPT_FUNC(token, guarded) {
+// A prepared document tool is used once, only in the extension's isolated world.
+// Legacy MAIN-world dispatch never receives or reads the prepared handle.
+async function WEBMCP_SET_LPT_FUNC(token, guarded, pin) {
   try {
+    if (pin) {
+      const handle = globalThis.__botkinsLinkPay;
+      if (handle?.pin !== pin) return { ok: false };
+      delete globalThis.__botkinsLinkPay;
+      const filled = await handle.apply(token);
+      return { ok: filled, filled };
+    }
     const mc = globalThis.navigator?.modelContext;
     if (!mc) return { ok: false, webmcp: false, code: "no_webmcp" };
     // Guarded fills cannot await a second page-provided tool discovery after
@@ -238,11 +247,11 @@ async function WEBMCP_SET_LPT_FUNC(token, guarded) {
         ? res.content[0].text
         : JSON.stringify(res ?? "");
     if (/required|error|invalid/i.test(text) && !/submitted/i.test(text)) {
-      return { ok: false, webmcp: true, code: "webmcp_rejected", error: text.slice(0, 200) };
+      return { ok: false, webmcp: true, code: "webmcp_rejected" };
     }
     return { ok: true, webmcp: true, filled: true, method: "webmcp" };
-  } catch (err) {
-    return { ok: false, webmcp: true, error: err instanceof Error ? err.message : String(err) };
+  } catch {
+    return { ok: false, webmcp: true };
   } finally {
     token = "";
   }
@@ -2103,6 +2112,41 @@ export class BrowserController {
     return { webMcpFrameIds, stripeFrameIds, frameMetaById };
   }
 
+  async findWebMcpLink(tabId, frameIds, frameMetaById, filling = false) {
+    const frames = frameIds.map(id => frameMetaById.get(id)).filter(f => f?.documentId);
+    if (!frames.length) return null;
+    const pin = filling ? crypto.randomUUID() : "";
+    try {
+      // Browser-provided tools are visible in ISOLATED. Keep each lookup and
+      // the eventual setter bound to the exact document, not a reusable frame ID.
+      const results = await Promise.all(frames.map(async frame => {
+        const [hit] = await this.executeScripting({ tabId, documentIds: [frame.documentId] }, {
+          world: "ISOLATED", func: prepareDocumentLink, args: [{ origin: frame.origin, href: frame.url }, pin],
+        });
+        if (hit?.frameId !== frame.frameId || hit.documentId !== frame.documentId || hit.result?.refused) throw new Error();
+        return hit.result?.account ? { frameId: frame.frameId, merchantAccountId: hit.result.account, pin } : null;
+      }));
+      const matches = results.filter(Boolean);
+      if (matches.length > 1) return { refused: true };
+      if (matches.length) return matches[0];
+
+      const legacy = await this.executeScripting({ tabId, documentIds: frames.map(f => f.documentId) }, {
+        world: "MAIN", func: WEBMCP_INSPECT_LPT_FUNC, args: [],
+      });
+      for (const { frameId, documentId, result } of legacy) {
+        if (!frames.some(f => f.frameId === frameId && f.documentId === documentId)) return { refused: true };
+        if (!result?.webmcp) continue;
+        if (result.supported || (filling && result.hasSetLpt)) {
+          return { frameId, merchantAccountId: result.merchantAccountId, merchantName: result.merchantName };
+        }
+        if (result.reason) return { refused: true };
+      }
+      return null;
+    } catch {
+      return { refused: true };
+    }
+  }
+
   async verifyPinnedFramesUnchanged(tabId, pinnedFrames, expectedTopOrigin = "") {
     const list = Array.isArray(pinnedFrames) ? pinnedFrames.filter(Boolean) : [];
     if (list.length === 0) return { ok: false, reason: "no_pinned_frames" };
@@ -2249,31 +2293,12 @@ export class BrowserController {
       return { supported: false };
     }
 
-    // 1. Prefer WebMCP in MAIN world, scoped strictly to verified same-origin or *.stripe.com frames.
-    if (webMcpFrameIds.length > 0) {
-      try {
-        const mcResults = await this.executeScripting(
-          { tabId: tab.id, frameIds: webMcpFrameIds },
-          { world: "MAIN", func: WEBMCP_INSPECT_LPT_FUNC, args: [] },
-        );
-        for (const frame of mcResults || []) {
-          const res = frame?.result;
-          if (res?.webmcp) {
-            if (res.supported && res.merchantAccountId) {
-              return inspect({
-                supported: true,
-                method: "webmcp",
-                merchantAccountId: res.merchantAccountId,
-                merchantName: res.merchantName || tab.title || "",
-                frameId: typeof frame.frameId === "number" ? frame.frameId : 0,
-              });
-            }
-            if (res.reason) {
-              return { supported: false, reason: res.reason };
-            }
-          }
-        }
-      } catch {}
+    // 1. Prefer WebMCP, scoped strictly to verified same-origin or *.stripe.com frames.
+    const link = await this.findWebMcpLink(tab.id, webMcpFrameIds, frameMetaById);
+    if (link?.refused) return { supported: false };
+    if (link) {
+      return inspect({ supported: true, method: "webmcp", merchantAccountId: link.merchantAccountId,
+        merchantName: link.merchantName || tab.title || "", frameId: link.frameId });
     }
 
     // 2. Fallback: inspect DOM strictly inside verified *.stripe.com frames.
@@ -2361,26 +2386,14 @@ export class BrowserController {
         };
 
         // Phase 1: Locate the single verified target frame WITHOUT sending the plaintext token.
-        let targetMethod = null;
-        let targetFrameId = null;
-        let account;
-
-        if (webMcpFrameIds.length > 0) {
-          try {
-            const mcInspect = await this.executeScripting(
-              { tabId: tab.id, frameIds: webMcpFrameIds },
-              { world: "MAIN", func: WEBMCP_INSPECT_LPT_FUNC, args: [] },
-            );
-            const hit = (mcInspect || []).find(
-              (f) => f?.result?.webmcp && (f.result.supported || f.result.hasSetLpt),
-            );
-            if (hit) {
-              targetMethod = "webmcp";
-              account = hit.result.merchantAccountId;
-              targetFrameId = typeof hit.frameId === "number" ? hit.frameId : webMcpFrameIds[0];
-            }
-          } catch {}
+        const link = await this.findWebMcpLink(tab.id, webMcpFrameIds, frameMetaById, true);
+        if (link?.refused || (link && (!topFrameMeta.documentId || topFrameMeta.origin !== approvedOrigin ||
+            currentOrigin !== approvedOrigin || tab.pendingUrl || (args.merchantAccountId && args.merchantAccountId !== link.merchantAccountId)))) {
+          return orderRefusal();
         }
+        let targetMethod = link ? "webmcp" : null;
+        let targetFrameId = link?.frameId ?? null;
+        let account = link?.merchantAccountId;
 
         if (targetMethod === null && stripeFrameIds.length > 0) {
           const { frames } = await this.execDriver(
@@ -2497,18 +2510,12 @@ export class BrowserController {
           return { ...orderRefusal(), secretTabProtected: true };
         }
         let filled = false;
-        const targetScriptOpts = targetFrameMeta.documentId
-          ? { tabId: tab.id, documentIds: [targetFrameMeta.documentId] }
-          : { tabId: tab.id, frameIds: [targetFrameMeta.frameId] };
-
         if (targetMethod === "webmcp") {
-          const mcResults = await this.executeScripting(targetScriptOpts, {
-            world: "MAIN",
-            func: WEBMCP_SET_LPT_FUNC,
-            args: [token, guard],
-          });
-          const hit = (mcResults || []).find((f) => f?.result?.ok === true && f.result.filled === true);
-          if (!hit) {
+          const [hit] = await this.executeScripting({ tabId: tab.id, documentIds: [targetFrameMeta.documentId] }, {
+            world: link.pin ? "ISOLATED" : "MAIN", func: WEBMCP_SET_LPT_FUNC, args: [token, guard, link.pin || ""],
+          }).catch(() => []);
+          if (hit?.frameId !== targetFrameId || hit.documentId !== targetFrameMeta.documentId ||
+              hit.result?.ok !== true || hit.result.filled !== true) {
             throw new Error("WebMCP set_link_pay_token failed in the verified checkout frame.");
           }
           filled = true;

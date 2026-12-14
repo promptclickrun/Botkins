@@ -921,6 +921,8 @@ export const CHANGES = {
   "protonPass.disconnect": () => "Proton Pass",
   // Link Agent Wallet / payments: never logs tokens or card values.
   "payments.connectStart": null,
+  "payments.acpConnect": null,
+  "payments.acpDisconnect": null,
   "payments.connectPoll": null,
   "payments.connectCancel": null,
   "payments.disconnect": null,

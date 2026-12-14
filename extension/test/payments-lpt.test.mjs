@@ -6,6 +6,7 @@
 //   raw browser_click on Pay/Submit refused; token value zeroed from args after fill.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createContext, runInContext } from "node:vm";
 import { BrowserController } from "../src/browser-controller.mjs";
 import { createDomDriver } from "../src/dom-driver.mjs";
 
@@ -241,18 +242,183 @@ test("DOM driver excludes subtotals, enforces strict currency matching, and surf
   assert.equal(noBtn.submitRefused, "no_submit_button");
 });
 
+// Run the actual serialized functions, with separate page and extension worlds.
+function webMcpFixture(t) {
+  const origin = "https://shop.example.com";
+  const tab = { id: 55, url: `${origin}/checkout` };
+  const frame = { frameId: 0, documentId: "doc-shop", url: tab.url };
+  const args = { tabId: tab.id, origin, merchantAccountId: "acct_fixture", expectedOrder: { amount: 3500 },
+    currency: "usd", expectedAmount: 3500, credentialType: "link_pay_token" };
+  const page = { origin, location: new URL(tab.url), window: {}, document: {}, navigator: {} };
+  const isolated = createContext({ ...page, document: {}, navigator: {} });
+  const main = createContext(page);
+  const get = { name: "get_link_pay_token_merchant", origin, source: page.window };
+  const set = { name: "set_link_pay_token", origin, source: page.window };
+  const events = [];
+  const mc = isolated.document.modelContext = {
+    async getTools() {
+      events.push("discover");
+      return [{ ...get, source: {} }, { ...set, origin: "https://unapproved.test" },
+        { ...set, name: "other_tool" }, get, set];
+    },
+    async executeTool(tool, data) {
+      if (tool === get && Object.keys(data).length === 0) {
+        events.push("merchant");
+        return JSON.stringify({ merchant_account_id: args.merchantAccountId });
+      }
+      if (tool !== set || Object.keys(data).length !== 1 || data.link_pay_token !== "fixture-only") {
+        events.push("unexpected");
+        throw new Error("Unexpected tool or arguments");
+      }
+      events.push("set");
+      return JSON.stringify({ success: true, text: data.link_pay_token });
+    },
+  };
+  const prevChrome = globalThis.chrome;
+  let echoed = false;
+  t.after(() => {
+    globalThis.chrome = prevChrome;
+    assert.equal(echoed, false, "the injected function must not echo a token to the extension");
+  });
+  globalThis.chrome = {
+    tabs: { get: async () => tab },
+    webNavigation: { getAllFrames: async () => [frame, { frameId: 9, documentId: "ad", url: "https://unapproved.test/" }] },
+    scripting: { executeScript: async ({ target, world, func, args }) => {
+      assert.deepEqual(target, { tabId: tab.id, documentIds: [frame.documentId] });
+      const result = await runInContext(`(${func})`, world === "ISOLATED" ? isolated : main)(...args);
+      echoed ||= JSON.stringify(result).includes("fixture-only");
+      return [{ ...frame, result: structuredClone(result) }];
+    } },
+  };
+  const controller = new BrowserController({ getSettings: async () => ({ enabled: true }) });
+  controller.readOrder = async (_tab, _frame, options) => {
+    events.push(options.phase);
+    return { verified: true, checkout: args.expectedOrder };
+  };
+  controller.execDriver = async (_id, action) => {
+    assert.equal(action, "markPaymentLocked");
+    return { frames: [{ result: { docToken: "doc-lock" } }] };
+  };
+  controller.markSecretTab = async () => { events.push("lock"); };
+  const fill = overrides => controller.runPaymentLptFill({ ...args, token: "fixture-only", ...overrides });
+  return { controller, args, frame, isolated, main, mc, get, set, events, fill };
+}
+
+test("document WebMCP retains the exact Link setter across the final isolated order check", async t => {
+  const { controller, args, events, fill } = webMcpFixture(t);
+  const inspected = await controller.runPaymentInspect({ ...args, phase: "review" });
+  assert.equal(inspected.method, "webmcp");
+  assert.equal(inspected.merchantAccountId, args.merchantAccountId);
+  assert.deepEqual(events, ["discover", "merchant", "quote"]);
+  assert.equal((await fill({ merchantAccountId: "acct_changed" })).submitRefused, "order_mismatch");
+  assert.ok(!events.includes("set"));
+  events.length = 0;
+  assert.deepEqual(await fill(), { filled: true, method: "webmcp", submitted: false, secretTabProtected: true });
+  assert.deepEqual(events, ["discover", "merchant", "check", "lock", "check", "set"]);
+});
+
+test("Chromium window descriptors work only in their original document", async t => {
+  const { get, set, isolated, events, fill } = webMcpFixture(t);
+  for (const tool of [get, set]) {
+    tool.window = tool.source;
+    delete tool.source;
+  }
+  const previous = isolated.document;
+  const execute = previous.modelContext.executeTool;
+  previous.modelContext.executeTool = async (tool, data) => {
+    const reply = await execute(tool, data);
+    isolated.document = { ...previous };
+    return reply;
+  };
+  assert.equal((await fill()).submitRefused, "order_mismatch");
+  assert.deepEqual(events, ["discover", "merchant"]);
+  previous.modelContext.executeTool = execute;
+  assert.equal((await fill()).filled, true);
+});
+
+test("WebMCP rejects ambiguous tools and failed merchant replies without falling through to legacy", async t => {
+  const { controller, args, mc, main, isolated, get, set, events } = webMcpFixture(t);
+  main.navigator.modelContext = { getTools() { events.push("legacy"); } };
+  const inspect = () => controller.runPaymentInspect({ ...args, phase: "review" });
+  for (const tools of [[get, set, set], [get, get, set], [get, { ...set, source: {} }], [get, { ...set, window: {} }],
+    [{ ...get, origin: "https://other.test" }, set]]) {
+    mc.getTools = async () => tools;
+    assert.deepEqual(await inspect(), { supported: false });
+  }
+  mc.getTools = async () => [get, set];
+  for (const reply of [{ isError: true }, { ok: false }, { success: false }]) {
+    mc.executeTool = async () => JSON.stringify({ ...reply, merchant_account_id: args.merchantAccountId });
+    assert.deepEqual(await inspect(), { supported: false });
+  }
+  mc.getTools = async () => {
+    isolated.document = { ...isolated.document };
+    return [];
+  };
+  assert.deepEqual(await inspect(), { supported: false });
+  assert.deepEqual(events, []);
+});
+
+test("WebMCP refuses changed origins, documents and stale setters before delivering a token", async t => {
+  const { controller, frame, set, events, fill } = webMcpFixture(t);
+  await assert.rejects(fill({ origin: "https://other.test" }), /approved checkout origin/);
+  assert.deepEqual(events, []);
+  controller.readOrder = async () => {
+    frame.documentId = "reloaded";
+    return { verified: true };
+  };
+  await assert.rejects(fill(), /frame identity changed/);
+  controller.readOrder = async () => {
+    set.source = {};
+    return { verified: true };
+  };
+  await assert.rejects(fill(), err => err.secretTabProtected && /WebMCP/.test(err.message));
+  assert.deepEqual(events, ["discover", "merchant", "discover", "merchant", "lock"]);
+});
+
+test("WebMCP never retries a rejected setter or echoes its error, including legacy callTool", async t => {
+  const { mc, isolated, main, get, set, fill, events } = webMcpFixture(t);
+  const execute = mc.executeTool;
+  mc.executeTool = async (tool, data) => {
+    if (tool === get) return execute(tool, data);
+    events.push("rejected");
+    return JSON.stringify({ isError: true, ok: true, text: data.link_pay_token });
+  };
+  const refused = err => err.secretTabProtected && /WebMCP/.test(err.message) && !err.message.includes("fixture-only");
+  await assert.rejects(fill(), refused);
+  assert.deepEqual(events, ["discover", "merchant", "check", "lock", "check", "rejected"]);
+  events.length = 0;
+  delete isolated.document.modelContext;
+  main.navigator.modelContext = {
+    listTools: () => ({ tools: [get, set] }),
+    callTool(name, data) {
+      events.push(name);
+      if (name === get.name) return "acct_fixture";
+      throw new Error(data.link_pay_token);
+    },
+  };
+  await assert.rejects(fill(), refused);
+  assert.deepEqual(events, [get.name, "check", "lock", "check", set.name]);
+});
+
 test("BrowserController scopes LPT to verified frames only (never allFrames), locks tab unconditionally, and survives MV3 SW restart (Crit #2, #3, High #5)", async () => {
   const SECRET_TOKEN = "lpt_SECRET_WEBMCP_77889900";
-  const executeCalls = [];
-  const webmcpTokensByFrame = new Map();
+  const filledFrames = [];
   let capturedDocToken = null;
   const sessionStore = new Map();
   const fakeTab = { id: 55, windowId: 1, url: "https://shop.example.com/checkout", title: "Demo Store", status: "complete" };
   const fakeFrames = [
-    { frameId: 0, url: "https://shop.example.com/checkout" },
-    { frameId: 10, url: "https://js.stripe.com/v3/elements-inner-link.html" },
-    { frameId: 99, url: "https://evil-ad.tracker.test/pixel.html" },
+    { frameId: 0, documentId: "shop", url: "https://shop.example.com/checkout" },
+    { frameId: 10, documentId: "stripe", url: "https://js.stripe.com/v3/elements-inner-link.html" },
+    { frameId: 99, documentId: "other", url: "https://evil-ad.tracker.test/pixel.html" },
   ];
+  const legacy = createContext({ navigator: { modelContext: { tools: [
+    { name: "get_link_pay_token_merchant", execute: () => "acct_1WebMcpDemo" },
+    { name: "set_link_pay_token", handler: ({ link_pay_token }) => {
+      assert.ok(link_pay_token === SECRET_TOKEN);
+      filledFrames.push(10);
+      return "Accepted";
+    } },
+  ] } } });
 
   const prevChrome = globalThis.chrome;
   globalThis.chrome = {
@@ -277,25 +443,21 @@ test("BrowserController scopes LPT to verified frames only (never allFrames), lo
     },
     debugger: { onDetach: { addListener: () => {} } },
     scripting: {
-      executeScript: async ({ target, func, args }) => {
-        executeCalls.push({ target, funcName: func?.name || null, cmd: args?.[0] || null });
+      executeScript: async ({ target, world, func, args }) => {
         // NEVER broadcast payment calls with allFrames: true
         assert.notEqual(target.allFrames, true, `executeScript must never use allFrames: true (got ${func?.name || args?.[0]})`);
-        const fids = target.frameIds || [0];
+        const fids = target.documentIds?.map(id => fakeFrames.find(f => f.documentId === id).frameId) || target.frameIds || [0];
         // Third-party evil iframe 99 must NEVER receive any payment inspect or fill script!
         assert.equal(fids.includes(99), false, `untrusted frame 99 must never be targeted (${func?.name || args?.[0]})`);
 
-        if (func?.name === "WEBMCP_INSPECT_LPT_FUNC") {
-          return fids.map((fid) =>
-            fid === 10
-              ? { frameId: 10, result: { ok: true, webmcp: true, supported: true, merchantAccountId: "acct_1WebMcpDemo", merchantName: "Demo Store" } }
-              : { frameId: fid, result: { ok: true, webmcp: false, supported: false } },
-          );
-        }
-        if (func?.name === "WEBMCP_SET_LPT_FUNC") {
-          assert.deepEqual(fids, [10], "LPT must be injected ONLY into the single verified target frame");
-          webmcpTokensByFrame.set(fids[0], args[0]);
-          return [{ frameId: 10, result: { ok: true, webmcp: true, filled: true, method: "webmcp" } }];
+        if (world === "ISOLATED" || world === "MAIN") {
+          assert.ok(target.documentIds);
+          if (args[0] === SECRET_TOKEN) assert.deepEqual(target.documentIds, ["stripe"]);
+          return Promise.all(fids.map(async fid => {
+            const frame = fakeFrames.find(f => f.frameId === fid);
+            const ctx = world === "MAIN" && fid === 10 ? legacy : createContext({ document: {} });
+            return { ...frame, result: await runInContext(`(${func})`, ctx)(...args) };
+          }));
         }
         if (args?.[0] === "verifyCheckoutTotal") {
           const expected = args?.[1]?.expectedAmount;
@@ -338,7 +500,7 @@ test("BrowserController scopes LPT to verified frames only (never allFrames), lo
     assert.equal(inspected.method, "webmcp");
     assert.equal(inspected.merchantAccountId, "acct_1WebMcpDemo");
 
-    // 2. Mismatched expectedAmount refuses BEFORE injecting LPT (webmcpTokensByFrame stays empty)
+    // 2. Mismatched expectedAmount refuses BEFORE injecting LPT.
     const refusedArgs = {
       tabId: 55,
       origin: "https://shop.example.com",
@@ -350,7 +512,7 @@ test("BrowserController scopes LPT to verified frames only (never allFrames), lo
     const refused = await controller.runPaymentLptFill(refusedArgs);
     assert.equal(refused.filled, false, "must refuse BEFORE injecting LPT on total mismatch");
     assert.equal(refused.submitRefused, "amount_mismatch");
-    assert.equal(webmcpTokensByFrame.size, 0, "no frame may receive LPT on total mismatch");
+    assert.deepEqual(filledFrames, [], "no frame may receive LPT on total mismatch");
     assert.equal(refusedArgs.token, undefined, "token must still be zeroed on pre-inject refusal");
 
     // 3. Matching expectedAmount injects LPT into frame 10 ONLY, locks tab, and submits
@@ -367,8 +529,7 @@ test("BrowserController scopes LPT to verified frames only (never allFrames), lo
     assert.equal(res.method, "webmcp");
     assert.equal(res.submitted, true);
     assert.equal(res.pageTotal, 3500);
-    assert.equal(webmcpTokensByFrame.get(10), SECRET_TOKEN);
-    assert.equal(webmcpTokensByFrame.has(99), false);
+    assert.deepEqual(filledFrames, [10]);
     assert.equal(fillArgs.token, undefined, "token must be zeroed and deleted from args");
     assert.equal(JSON.stringify(res).includes(SECRET_TOKEN), false, "token must never appear in fill result");
     assert.ok(capturedDocToken, "top frame must be stamped with a payment lock docToken");

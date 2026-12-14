@@ -1415,3 +1415,15 @@ turn in every chat using the Pi harness.
 `botkins pi disable <package>` turns one off and `botkins pi enable <package>`
 turns it back on. Desktop and paired phones offer the same controls in
 **Marketplace › Pi**.
+
+## Merchant checkout
+
+Botkins supports [Agentic Commerce Protocol checkout](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol/tree/main/spec/2026-04-17) quotes for merchants that issue an API key and serve `/checkout_sessions` over HTTPS. A store's public website alone does not grant API access.
+
+1. Run `botkins payments acp-connect <hostname>` with the exact merchant API hostname. Enter the merchant's quote-only key at the hidden prompt or supply it through standard input. Botkins saves it in the host vault. Never put the key in chat or command arguments.
+2. In a private owner chat, ask for a quote with the merchant's public item IDs and currency. Botkins can quote up to 20 distinct items, one unit each. The merchant tool creates a guest checkout and reads it back. It sends no buyer information or payment method.
+3. Review the estimate. If the merchant provides a supported checkout page on the same host, Botkins checks the quote again and opens that page for you. Finish there. A quote does not place an order. If terms change or a request fails, check the store before starting another session.
+
+Use `botkins payments acp-disconnect <hostname>` to remove the key. `merchant_discover` prefers a connected ACP merchant. Specify `protocol: "ucp"` to use Shopify UCP instead.
+
+WebMCP is separate from ACP. On a supported Link checkout, Botkins looks for `get_link_pay_token_merchant` and `set_link_pay_token` in the verified document. The browser must expose these tools. Botkins does not expose arbitrary page tools to the model. Payment review and Link approval still apply.

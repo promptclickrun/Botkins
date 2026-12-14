@@ -1,6 +1,8 @@
 // Link Agent Wallet / payments control-socket API (desktop/terminal/control.mjs adds them).
-// Tokens stay sealed inside Vault on the host and never cross the control socket.
+// Link tokens stay in the vault. ACP setup accepts a new key on the local
+// control socket; no call returns a saved key.
 import { ControlError } from "./socket.mjs";
+import { acpKey } from "../merchant-acp.mjs";
 
 const idText = (value) => {
   if (typeof value !== "string" || !value.trim() || value.trim().length > 120) {
@@ -21,8 +23,21 @@ const policySetting = (value) => {
   return clean === "default" ? null : clean;
 };
 
-export function paymentsApi({ handlers }) {
+export function paymentsApi({ handlers, workspace }) {
   return {
+    "payments.acpConnect": ([host, token]) => {
+      const key = acpKey(host);
+      if (!key || typeof token !== "string" || !/^[A-Za-z0-9._~+\/-]{1,4096}={0,2}$/.test(token)) throw new ControlError("Invalid ACP host or key.", "BAD_ARGUMENT");
+      if (workspace.vault.has(key)) throw new ControlError("Disconnect this ACP store before replacing its key.", "BAD_ARGUMENT");
+      workspace.vault.put(token, { label: `ACP ${host}`, owner: `acp:${host}`, kind: "acp" }, key);
+      return { host, connected: true };
+    },
+    "payments.acpDisconnect": ([host]) => {
+      const key = acpKey(host);
+      if (!key || !workspace.vault.remove(key)) throw new ControlError("Could not disconnect this ACP store.", "BAD_ARGUMENT");
+      workspace.merchant?.disconnectAcp(host);
+      return { host, connected: false };
+    },
     "payments.status": ([opts] = []) => handlers.linkWalletStatus({ refresh: opts?.refresh === true }),
     "payments.connectStart": () => handlers.linkWalletConnectStart(),
     "payments.connectPoll": ([id] = []) => handlers.linkWalletConnectPoll(typeof id === "string" ? id : undefined),

@@ -3,7 +3,8 @@
 import { CliError, ago, table, usage } from "../output.mjs";
 import { shownText } from "../../desktop/shown-text.mjs";
 import { formatMinorUnits } from "../../desktop/link-wallet.mjs";
-import { confirm } from "./input.mjs";
+import { confirm, secret } from "./input.mjs";
+import { acpKey } from "../../desktop/merchant-acp.mjs";
 
 const safe = shownText;
 const YES = { yes: { type: "boolean", about: "Do not ask first" } };
@@ -42,6 +43,27 @@ export const paymentsCommands = {
     details:
       "Connects your Link wallet via OAuth device flow (no client secret). Tokens stay sealed in the Botkins vault and are never printed or exposed to models.",
     commands: {
+      "acp-connect": {
+        summary: "Connect an ACP quote API with a merchant-issued key from hidden input or stdin",
+        usage: "botkins payments acp-connect <hostname>",
+        async run(context) {
+          const host = context.args[0]?.toLowerCase();
+          if (context.args.length !== 1 || !acpKey(host)) throw usage("Give only the merchant API hostname.");
+          const token = await secret(context, `ACP key for ${host}: `);
+          context.print(await context.client.call("payments.acpConnect", host, token), () => `Connected ${host} for ACP quotes.`);
+        },
+      },
+      "acp-disconnect": {
+        summary: "Remove the saved ACP key for one merchant",
+        usage: "botkins payments acp-disconnect <hostname> [--yes]", options: YES,
+        async run(context) {
+          const host = context.args[0]?.toLowerCase();
+          if (context.args.length !== 1 || !acpKey(host)) throw usage("Give only the merchant API hostname.");
+          if (await confirm(context, `Disconnect ${host} and remove its ACP key?`)) {
+            context.print(await context.client.call("payments.acpDisconnect", host), () => `Disconnected ${host}.`);
+          }
+        },
+      },
       connect: {
         summary: "Connect a Link wallet via OAuth device flow",
         usage: "botkins payments connect [--no-wait]",

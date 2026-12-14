@@ -6,6 +6,8 @@ import dns from "node:dns/promises";
 import https from "node:https";
 import { readFileSync } from "node:fs";
 import { MerchantTools } from "../desktop/merchant-tools.mjs";
+import { paymentsApi } from "../desktop/terminal/control-payments.mjs";
+import { paymentsCommands } from "../cli/commands/payments.mjs";
 
 const profile = JSON.parse(readFileSync(new URL("../desktop/merchant-ucp.json", import.meta.url)));
 const version = "2026-08-25";
@@ -59,6 +61,16 @@ function fixture(t) {
     const req = new EventEmitter();
     req.end = (body) => {
       const msg = body && JSON.parse(body);
+      if (server.acp) {
+        const response = structuredClone(server.acp);
+        server.change?.(options, response);
+        const stream = Readable.from([Buffer.from(JSON.stringify(response))]);
+        stream.statusCode = server.fail ?? (body ? 201 : 200);
+        stream.headers = { "content-type": "application/json" };
+        if (body) rpc.push(msg);
+        void callback(stream);
+        return;
+      }
       if (msg) rpc.push(msg);
       const name = msg?.params.name;
       const data = server.respond(name, msg?.params.arguments);
@@ -96,6 +108,84 @@ function fixture(t) {
   const prepare = async () => { await search(); await set(); };
   return { bot, chat, task, run, host, normal, ws, tools, server, handlers, use, requests, rpc, browserCalls, hidden, search, set, prepare };
 }
+
+async function acpFixture(t) {
+  const f = fixture(t);
+  const entries = new Map();
+  f.ws.merchant = f.host;
+  f.ws.vault = { has: key => entries.has(key), get: key => entries.get(key),
+    put: (value, meta, key) => entries.set(key, value), remove: key => entries.delete(key) };
+  const api = paymentsApi({ workspace: f.ws });
+  const cli = { args: [store], stdin: Readable.from(["fixture-only-key"]), options: { yes: true },
+    client: { call: (name, ...args) => api[name](args) }, print: data => assert.doesNotMatch(JSON.stringify(data), /fixture-only-key/) };
+  await paymentsCommands.payments.commands["acp-connect"].run(cli);
+  f.disconnect = () => paymentsCommands.payments.commands["acp-disconnect"].run(cli);
+  f.server.addresses = ["93.184.216.34"];
+  const totals = [{ type: "total", amount: 1299 }];
+  f.server.acp = { id: "privateCheckout", currency: "usd", status: "requires_escalation", continue_url: url,
+    line_items: [{ id: "line1", item: { id: "mug", unit_amount: 1299 }, quantity: 1, totals }], totals,
+    capabilities: { payment: { handlers: [{ name: "privateBuyer" }] } }, buyer: { email: "secret@example.com" } };
+  assert.equal((await f.use("discover", { store })).protocol, "acp");
+  f.quote = () => f.use("quote", { itemIds: ["mug"], currency: "USD" });
+  return f;
+}
+
+test("ACP creates once, compares fresh quotes and hands off to the buyer without ordering", async t => {
+  const f = await acpFixture(t);
+  await assert.rejects(f.use("cart", { action: "get" }));
+  await assert.rejects(f.use("quote", { itemIds: ["mug", "mug"], currency: "USD" }));
+  const quote = await f.quote();
+  assert.deepEqual(quote.totals, [{ type: "total", amount: 1299 }]);
+  assert.equal(quote.final, false);
+  assert.equal(quote.paymentHandlers, 1);
+  assert.deepEqual(await f.use("quote"), quote);
+  assert.equal((await f.use("continue")).submitted, false);
+  assert.deepEqual(f.rpc, [{ line_items: [{ id: "mug" }], currency: "usd", capabilities: {} }]);
+  assert.deepEqual(f.requests.map(r => r.method), ["POST", "GET", "GET", "GET"]);
+  assert.ok(f.requests[0].headers["Idempotency-Key"]);
+  for (const r of f.requests) {
+    assert.equal(r.hostname, store);
+    assert.equal(r.path, r.method === "POST" ? "/checkout_sessions" : "/checkout_sessions/privateCheckout");
+    assert.equal(r.headers["API-Version"], "2026-04-17");
+    assert.equal(r.headers.Authorization, "Bearer fixture-only-key");
+  }
+  await assert.rejects(f.use("continue"));
+});
+
+for (const [name, change] of Object.entries({
+  price: s => s.totals[0].amount++, substitution: s => s.line_items[0].item.id = "other",
+  quantity: s => s.line_items[0].quantity++, closed: s => s.status = "completed", expired: s => s.expires_at = "2000-01-01",
+  origin: s => s.continue_url = "https://shop.app/checkout/abc", identity: s => s.id = "another",
+})) test(`ACP stops after ${name} changes during readback`, async t => {
+  const f = await acpFixture(t);
+  f.server.change = (r, data) => { if (r.method === "GET") change(data); };
+  await assert.rejects(f.quote(), /ACP quote/);
+  await assert.rejects(f.quote(), /stopped/);
+  assert.equal(f.browserCalls.length, 0);
+});
+
+test("ACP never retries an uncertain create or follows a redirect", async t => {
+  const f = await acpFixture(t);
+  f.server.fail = 302;
+  await assert.rejects(f.quote());
+  await assert.rejects(f.quote(), /stopped/);
+  assert.equal(f.requests.length, 1);
+});
+
+test("ACP never sends a key to a private address", async t => {
+  const f = await acpFixture(t);
+  f.server.addresses.push("127.0.0.1");
+  await assert.rejects(f.quote());
+  assert.equal(f.requests.length, 0);
+});
+
+test("ACP disconnect disables existing handles and does not enable other hosts", async t => {
+  const f = await acpFixture(t);
+  await assert.rejects(f.use("discover", { store: `other.${store}`, protocol: "acp" }));
+  await f.disconnect();
+  await assert.rejects(f.quote(), /Discover this merchant/);
+  assert.equal(f.requests.length, 0);
+});
 
 test("only a private, live, interactive owner may use even a previously listed tool", async (t) => {
   const f = fixture(t);
