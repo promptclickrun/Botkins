@@ -1,19 +1,14 @@
 // Pure coordinate mapping and relay-aware frame pacing helpers for the mobile device simulator viewer.
-import { fitPicture } from "../remote/gestures";
+import { normalizedImagePoint } from "../../../../desktop/src/shared/simulatorInput";
 
 export function touchToNormalized(
   locationX: number,
   locationY: number,
   box: { width: number; height: number },
   frameSize: { width: number; height: number },
+  captured = false,
 ): { x: number; y: number } | null {
-  if (!box.width || !box.height || !frameSize.width || !frameSize.height) return null;
-  const fit = fitPicture(box, frameSize);
-  if (!fit.imageWidth || !fit.imageHeight) return null;
-  const x = (locationX - fit.left) / fit.imageWidth;
-  const y = (locationY - fit.top) / fit.imageHeight;
-  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
-  return { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)) };
+  return normalizedImagePoint(locationX, locationY, { ...box, left: 0, top: 0 }, frameSize.width, frameSize.height, captured);
 }
 
 export function simulatorFeedPlan(route: string | undefined) {
