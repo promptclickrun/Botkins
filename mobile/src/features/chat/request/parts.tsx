@@ -10,7 +10,7 @@ import Animated, { useAnimatedProps, useSharedValue, withTiming } from "react-na
 import Svg, { Circle } from "react-native-svg";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
 import type { CredentialRef } from "@/link/types";
-import { Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
+import { Button, FullTextScale, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf, measuredRowHeight, requestPages } from "./logic";
 
 export type Picked = { ref: CredentialRef; name: string };
@@ -33,13 +33,14 @@ export function useReveal() {
 
 function PageNav({ page, count, go, more = false, subject = "page" }: { page: number; count: number; go: (page: number) => void; more?: boolean; subject?: string }) {
   const { colors } = useTheme();
-  const style = { width: 48, height: 44, alignItems: "center", justifyContent: "center" } as const;
+  const full = useContext(FullTextScale);
+  const style = { width: 48, height: full ? 48 : 44, alignItems: "center", justifyContent: "center" } as const;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
       <Tap accessibilityRole="button" accessibilityLabel={`Previous ${subject}`} disabled={!page} onPress={() => go(page - 1)} style={style}>
         <ChevronLeft color={page ? colors.ink : colors.faint} size={21} />
       </Tap>
-      <T variant="footnote" color="muted" accessibilityLiveRegion="polite">{`${subject === "choices" ? "Choices" : "Page"} ${page + 1} of ${count}`}</T>
+      <T variant="footnote" color="muted" style={full ? { flexShrink: 1 } : undefined} accessibilityLiveRegion="polite">{`${subject === "choices" ? "Choices" : "Page"} ${page + 1} of ${count}`}</T>
       <Tap accessibilityRole="button" accessibilityLabel={`Next ${subject}`} disabled={more || page + 1 >= count} onPress={() => go(page + 1)} style={style}>
         <ChevronRight color={!more && page + 1 < count ? colors.ink : colors.faint} size={21} />
       </Tap>
@@ -512,8 +513,8 @@ export function Pair({ quiet, main }: { quiet: PairButton; main: PairButton }) {
   const { type } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  // A button's label is drawn with the phone's text size on top, up to 1.35 times (T).
-  const size = type.headline.fontSize * Math.min(Math.max(fontScale, 1), 1.35);
+  const full = useContext(FullTextScale);
+  const size = type.headline.fontSize * Math.max(1, full ? fontScale : Math.min(fontScale, 1.35));
   const side = fitsSideBySide(width, [quiet, main], size, emFor(type.headline.fontFamily), space.sm);
   return (
     <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ flexDirection: side ? "row" : "column", gap: space.sm }}>

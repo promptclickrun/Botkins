@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createElement as el, type ReactNode } from "react";
+import type { PairButton } from "../src/features/chat/request/parts";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 
@@ -47,6 +48,7 @@ function loadSurface(
     { id: "s_team", name: "Launch Ops", mine: false, can: "view" },
     { id: "s_secret", name: "Private Vault", mine: false, can: null },
   ],
+  wallet?: { ui: Record<string, unknown>; panel: unknown; send: (context: unknown) => Promise<unknown> },
 ) {
   const iconStubs = new Proxy(
     {},
@@ -55,7 +57,7 @@ function loadSurface(
     },
   );
   return phoneModule("../src/features/chat/A2uiSurface", {
-    "./WalletPanel": { WalletPanel: "WalletPanel" },
+    "./WalletPanel": wallet?.panel ?? { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": {
       BlurView: "BlurView",
@@ -108,6 +110,7 @@ function loadSurface(
       usePart: (key: string) => (key === "spaces" ? mockSpaces : undefined),
     },
     "@/state/link": {
+      walletActions: () => wallet?.send,
       chatA2uiAction: (...args: unknown[]) => {
         calls.actions.push(args);
         return Promise.resolve({ ok: true, idempotent: false, actionId: "a1", route: "bot", surface: {} });
@@ -150,6 +153,7 @@ function loadSurface(
           danger: "#ef4444",
         },
       }),
+      ...wallet?.ui,
     },
     "./navigate": {
       openChat: (id: string) => calls.openedChats.push(id),
@@ -166,6 +170,86 @@ function loadSurface(
     }) => ReturnType<typeof el>;
   };
 }
+
+test("Wallet chat and sheet use full-size controls and send only one explicit decision", async t => {
+  const calls = makeCalls();
+  const native = { Modal: "Modal", Text: "Text", View: "View", StyleSheet: { create: Object, hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 800, fontScale: 3 }) };
+  const theme = {
+    radius: { sm: 8, md: 12, lg: 14 }, space: { xs: 4, sm: 8, md: 12, lg: 16 },
+    useTheme: () => ({ colors: {}, type: new Proxy({}, { get: () => ({}) }), control: { button: { sm: 32, md: 40 } } }),
+  };
+  const text = phoneModule("../src/ui/Text", { "react-native": native, "./theme": theme });
+  const { Button } = phoneModule("../src/ui/Button", {
+    "react-native": { ...native, ActivityIndicator: "Spinner" }, "expo-linear-gradient": { LinearGradient: "Gradient" },
+    "./theme": theme, "./Tap": { Tap: "Tap" }, "./Text": text, "./Glass": { hasGlass: () => false }, "@/state/prefs": { usePrefs: () => false },
+  });
+  const ui = { ...theme, ...text, Button, Tap: "Tap" };
+  const panel = phoneModule("../src/features/chat/WalletPanel", {
+    "react-native": native, "@/ui": ui, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) },
+    "lucide-react-native": new Proxy({}, { get: (_, prop) => String(prop) }),
+    "./request/parts": {
+      Frame: ({ children, actions }: { children: ReactNode; actions: ReactNode }) => el("Frame", {}, children, actions),
+      Pair: ({ quiet, main }: { quiet: PairButton; main: PairButton }) => el("Pair", {}, quiet.render({}), main.render({})),
+    },
+  });
+  const view = { review: "order-1", total: "$5 USD", items: [], costs: [], cards: [
+    { key: "a", brand: "visa", last4: "0001", unavailable: "Missing code" }, { key: "b", brand: "visa", last4: "0002" },
+  ] };
+  const sent: unknown[] = [];
+  const { A2uiSurface } = loadSurface(calls, undefined, { ui, panel, send: async context => {
+    sent.push(context);
+    return { route: "payment", walletReview: view };
+  } });
+  const surface = makeSurface({ surfaceId: "payment_approval_test", components: [
+    { id: "root", component: "Column", children: ["payment_wallet", "payment_cancel"] },
+    { id: "payment_wallet", component: "Button", child: "yes", variant: "primary", action: { event: { name: "payment_wallet" } } },
+    { id: "yes", component: "Text", text: "Yes, review in Wallet" },
+    { id: "payment_cancel", component: "Button", child: "no", action: { event: { name: "payment_cancel" } }, confirm: { prompt: "Cancel this payment request?", confirmLabel: "Cancel request", tone: "negative" } },
+    { id: "no", component: "Text", text: "No, cancel" },
+  ] });
+  for (const rich of [true, false]) {
+    const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich }));
+    t.after(screen.unmount);
+    const tree = screen.root.root;
+    const button = (label: string) => tree.findAllByType("Tap" as never).find(node => node.props.accessibilityLabel === label)!;
+    const press = async (label: string, count = 1) => {
+      const node = button(label);
+      assert.ok(!node.props.disabled);
+      await act(async () => { for (let i = 0; i < count; i++) node.props.onPress(); });
+    };
+    for (const label of ["Yes, review in Wallet", "No, cancel", "Cancel request", "Keep request"]) {
+      const node = button(label);
+      assert.ok(node.props.style[0].minHeight >= 48);
+      assert.equal(node.props.hitSlop, 0);
+      const title = node.findByType("Text" as never);
+      assert.equal(title.props.maxFontSizeMultiplier, 0);
+      assert.equal(title.props.numberOfLines, undefined);
+      if (label === "No, cancel" || label === "Keep request") await press(label);
+    }
+    assert.equal(calls.actions.length, 0);
+    if (rich) {
+      for (const action of ["Pay $5 USD", "Deny", "Dismiss and deny purchase", "Back"]) {
+        await press("Yes, review in Wallet", 3);
+        assert.deepEqual(sent, [{ openWallet: true }]);
+        const [disabled, eligible] = tree.findAllByProps({ accessibilityRole: "radio" });
+        assert.equal(disabled.props.disabled, true);
+        assert.equal(button("Pay $5 USD").props.disabled, true);
+        if (action === "Pay $5 USD") {
+          await act(async () => eligible.props.onPress());
+          assert.equal(eligible.props.accessibilityState.checked, true);
+        }
+        if (action === "Back") await act(async () => tree.findByType("Modal" as never).props.onRequestClose());
+        else await press(action, 3);
+        assert.deepEqual(sent.splice(0), [{ openWallet: true }, action === "Pay $5 USD"
+          ? { review: "order-1", decision: "approve", card: "b" } : { review: "order-1", decision: "deny" }]);
+      }
+    }
+    await press("No, cancel");
+    await press("Cancel request", 3);
+    assert.equal(calls.actions.length, 1);
+    assert.partialDeepStrictEqual(calls.actions.shift()?.[1], { name: "payment_cancel", surfaceId: surface.surfaceId });
+  }
+});
 
 test("a follow-up can delete and replace a mounted chat surface", async (t) => {
   const { A2uiSurface } = loadSurface(makeCalls());
@@ -2074,4 +2158,3 @@ test("Mobile A2uiSurface preview mode isolates all host fallbacks while keeping 
   });
   assert.equal(tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox")!.findAllByType("Polyline" as never).length, 0);
 });
-

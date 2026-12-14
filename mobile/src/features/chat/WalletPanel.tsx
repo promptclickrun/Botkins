@@ -11,7 +11,10 @@ export function WalletPanel({ view, decide }: WalletSheet) {
   const insets = useSafeAreaInsets();
   const [selected, select] = useState(() => initialWalletCard(view));
   const [items, showItems] = useState(view.items.length <= 2);
-  const room = useWindowDimensions().height - insets.top - Math.max(insets.bottom, space.md) - 32;
+  const { height, fontScale } = useWindowDimensions();
+  const room = height - insets.top - Math.max(insets.bottom, space.md) - 32;
+  const amountRow = fontScale > 1.35 ? styles.stacked : styles.row;
+  const labelStyle = fontScale > 1.35 ? undefined : styles.flex;
   const inset = { backgroundColor: colors.sunken, borderRadius: radius.lg, paddingHorizontal: space.md, paddingVertical: space.sm };
   const pay = `Pay ${view.total}`;
   const [fees, showFees] = useState(false);
@@ -19,7 +22,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
   const disclosure = (title: string, expanded: boolean, toggle: () => void) => {
     const Chevron = expanded ? ChevronDown : ChevronRight;
     return (
-      <Tap style={[styles.row, inset]} accessibilityRole="button" accessibilityState={{ expanded }} onPress={toggle}>
+      <Tap style={[styles.row, inset]} hitSlop={0} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded }} onPress={toggle}>
         <T variant="headline" style={styles.flex}>{title}</T>
         <Chevron color={colors.muted} size={18} />
       </Tap>
@@ -33,8 +36,8 @@ export function WalletPanel({ view, decide }: WalletSheet) {
           <View style={{ width: 46, height: 5, borderRadius: radius.pill, backgroundColor: colors.lineStrong, alignSelf: "center", marginVertical: space.sm }} />
           <Frame review deny={deny} room={room} actions={
             <View style={{ gap: space.md }}>
-              <View style={[styles.row, inset]}>
-                <T variant="headline" style={styles.flex}>Total</T><T variant="title2">{view.total}</T>
+              <View style={[amountRow, inset]}>
+                <T variant="headline" style={labelStyle}>Total</T><T variant="title2">{view.total}</T>
               </View>
               <Pair quiet={{ label: "Deny", render: style => <Button variant="secondary" title="Deny" style={style} onPress={deny} /> }}
                 main={{ label: pay, render: style => <Button title={pay} wrapLabel disabled={!selected} style={style} onPress={() => decide(selected)} /> }} />
@@ -48,9 +51,9 @@ export function WalletPanel({ view, decide }: WalletSheet) {
             </View>
             {view.items.length > 1 && disclosure(`Items (${view.items.length})`, items, () => showItems(!items))}
             {items && view.items.map((item, index) => (
-              <View key={index} style={[styles.row, inset]}>
-                <ShoppingBag size={20} color={colors.ink} />
-                <View style={styles.flex}><T>{item.label}</T><T variant="subhead" color="muted">{item.detail}</T></View>
+              <View key={index} style={[amountRow, inset]}>
+                {fontScale <= 1.35 && <ShoppingBag size={20} color={colors.ink} />}
+                <View style={labelStyle}><T>{item.label}</T><T variant="subhead" color="muted">{item.detail}</T></View>
                 <T weight="600">{item.amount}</T>
               </View>
             ))}
@@ -60,7 +63,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
               const checked = selected === card.key;
               const Mark = checked ? CheckCircle2 : Circle;
               return (
-                <Tap key={card.key} accessibilityRole="radio" disabled={!!card.unavailable} preserveOpacity
+                <Tap key={card.key} hitSlop={0} accessibilityRole="radio" disabled={!!card.unavailable} preserveOpacity
                   accessibilityState={{ checked, disabled: !!card.unavailable }} onPress={() => select(card.key)}
                   style={[styles.row, inset]}>
                   <CreditCard color={colors.ink} size={20} />
@@ -74,7 +77,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
             })}
             {view.costs.length > 0 && disclosure("Taxes and fees", fees, () => showFees(!fees))}
             {fees && view.costs.map((row, index) => (
-              <View key={index} style={styles.row}><T style={styles.flex}>{row.label}</T><T>{row.amount}</T></View>
+              <View key={index} style={amountRow}><T style={labelStyle}>{row.label}</T><T>{row.amount}</T></View>
             ))}
           </Frame>
         </View>
@@ -87,5 +90,6 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   backdrop: { flex: 1, justifyContent: "flex-end", alignItems: "center", paddingHorizontal: space.sm },
   sheet: { width: "100%", maxWidth: 560, borderRadius: radius.xl, overflow: "hidden" },
-  row: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: space.md },
+  row: { flexDirection: "row", alignItems: "center", minHeight: 48, gap: space.md },
+  stacked: { gap: space.xs },
 });
