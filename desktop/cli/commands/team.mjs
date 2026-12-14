@@ -17,6 +17,7 @@ import { SCOPE_ACTIONS, SCOPES } from "../../desktop/link/team.mjs";
 import { shownText } from "../../desktop/shown-text.mjs";
 import { ago, CliError, EXIT, table, usage } from "../output.mjs";
 import { confirm, readAll } from "./input.mjs";
+import { externalAgentsTeamCommand } from "./external-agents.mjs";
 import { shellWord } from "./tools.mjs";
 
 // No short form: the same as in the commands of tools.
@@ -465,6 +466,8 @@ export const teamCommands = {
           },
         },
       },
+
+      external: externalAgentsTeamCommand,
     },
   },
 };

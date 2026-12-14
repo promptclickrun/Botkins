@@ -72,7 +72,7 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
     if (!send.ok) return send;
     const id = routes.originChat(event.conversationId);
     if (!id) return send;
-    const access = outboundAccess(event.sender?.id ?? principals.readProvenance(provenance).principalId, botId, true, id);
+    const access = outboundAccess(principals.readProvenance(provenance).principalId, botId, true, id);
     if (!access.ok || event.type !== "request") return access;
     return principals.recheck(provenance, "chat.write", { id });
   }
@@ -264,6 +264,10 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
       return routes.latestUpdate(caller(ctx).scope, requestId);
     },
     waitingTurns: () => routes.waitingTurns(),
+    openRequests: () => routes.openWaits().map(({ scope, ...item }) => {
+      const [principalId, botId] = JSON.parse(scope);
+      return { ...item, principalId, botId };
+    }),
     upload: (principalId, botId, bytes) => upload(hostContext(principalId, botId), bytes),
     attachment(ref, attachmentId) {
       validate(ref);

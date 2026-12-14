@@ -126,6 +126,21 @@ const POLICY = {
   botMemoryImportStatus: "owner",
   botMemoryImportConfirm: "owner",
   botMemoryImportCancel: "owner",
+  // External agents ("external-agents-v1"): strictly owner-device-only.
+  externalAgentsOverview: "owner",
+  externalAgentDetail: "owner",
+  externalAgentCreateInvitation: "owner",
+  externalAgentRevokeInvitation: "owner",
+  externalAgentSetRole: "owner",
+  externalAgentSetOverrides: "owner",
+  externalAgentSetSetup: "owner",
+  externalAgentRevoke: "owner",
+  externalAgentSaveRole: "owner",
+  externalAgentDeleteRole: "owner",
+  externalAgentIssueCredential: "owner",
+  externalAgentRotateCredential: "owner",
+  externalAgentRevokeCredential: "owner",
+  externalAgentAudit: "owner",
   // Owner relationships graph ("people-graph-v1"): strictly owner-only; peopleErase is OWNER_DEVICE_ONLY.
   peopleList: "owner",
   peopleRead: "owner",
@@ -1666,6 +1681,21 @@ export const OWNER_DEVICE_ONLY = new Set([
   // Opt-in phone geofence transitions (personal-continuity-spec.md §6.2 / §9): owner's phone only, never a gadget.
   "link.device.geofence",
   "peopleErase",
+  // External agents ("external-agents-v1"): creating invitations, credentials and standing access grants is strictly owner-device-only.
+  "externalAgentsOverview",
+  "externalAgentDetail",
+  "externalAgentCreateInvitation",
+  "externalAgentRevokeInvitation",
+  "externalAgentSetRole",
+  "externalAgentSetOverrides",
+  "externalAgentSetSetup",
+  "externalAgentRevoke",
+  "externalAgentSaveRole",
+  "externalAgentDeleteRole",
+  "externalAgentIssueCredential",
+  "externalAgentRotateCredential",
+  "externalAgentRevokeCredential",
+  "externalAgentAudit",
 ]);
 
 /** Whether a saved credential's reference ({ "$credential": id }) is anywhere in what was sent. */

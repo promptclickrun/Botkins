@@ -59,11 +59,7 @@ export function parseExternalByRef(by) {
 /** Reads an external principal record without touching SQLite when external agents are not enabled. */
 export function externalPrincipal(ws, principalId) {
   if (!ws?.inbox?.enabled || typeof principalId !== "string" || !principalId.trim()) return null;
-  try {
-    return ws.inbox.principals.principal(principalId.trim()) ?? null;
-  } catch {
-    return null;
-  }
+  return ws.inbox.principals.principal(principalId.trim());
 }
 
 export function activeExternalPrincipal(ws, principalId) {
@@ -73,11 +69,7 @@ export function activeExternalPrincipal(ws, principalId) {
 
 export function listActiveExternalPrincipals(ws) {
   if (!ws?.inbox?.enabled) return [];
-  try {
-    return ws.inbox.principals.listPrincipals().filter((p) => p.status === "active");
-  } catch {
-    return [];
-  }
+  return ws.inbox.principals.listPrincipals().filter((p) => p.status === "active");
 }
 
 export function externalActorName(ws, principalId) {
@@ -88,11 +80,7 @@ export function externalActorName(ws, principalId) {
 /** Returns the standard bounded AgentMessageFrom attribution marker for an external principal. */
 export function externalAttribution(ws, principalId) {
   if (!ws?.inbox?.enabled || typeof principalId !== "string" || !principalId.trim()) return null;
-  try {
-    return ws.inbox.principals.messageFrom(principalId.trim());
-  } catch {
-    return null;
-  }
+  return ws.inbox.principals.messageFrom(principalId.trim());
 }
 
 /**
@@ -116,7 +104,7 @@ export function findExternalPrincipalByRef(ws, ref, { allowName = true } = {}) {
   if (trimmed.toLowerCase().startsWith(EXTERNAL_PREFIX)) {
     const raw = trimmed.slice(EXTERNAL_PREFIX.length).trim();
     if (!raw) throw new Error("Name an external agent after external:.");
-    return findExternalPrincipalByRef(ws, { kind: "external", id: raw }) ?? (() => { throw new Error("Unknown external agent: " + raw); })();
+    return findExternalPrincipalByRef(ws, { kind: "external", id: raw });
   }
   const direct = externalPrincipal(ws, trimmed);
   if (direct) {
@@ -168,7 +156,8 @@ export function checkExternalAccess(ws, { principalId, botId, resource = null, p
 
   if (projectId) {
     const project = (ws.state.projects ?? []).find((p) => p.id === projectId) ?? null;
-    if (project && !canUseProject(ws.state, bot, project)) {
+    if (!project) return { ok: false, code: "not_found", reason: "This project no longer exists." };
+    if (!canUseProject(ws.state, bot, project)) {
       return { ok: false, code: "bot_project_denied", reason: bot.name + " has no access to " + project.name + "." };
     }
   }
@@ -189,29 +178,6 @@ export function checkExternalAccess(ws, { principalId, botId, resource = null, p
  * owner's chosen relay bot is never silently swapped.
  */
 export function resolveRelayBot(ws, { principalId, preferredBotIds = [], explicitBotId = null, projectId = null, resource = null }) {
-  if (!ws?.inbox?.enabled) {
-    return { ok: false, code: "not_enabled", reason: "External agents are not configured on this computer." };
-  }
-  const principal = externalPrincipal(ws, principalId);
-  if (!principal) return { ok: false, code: "not_found", reason: "That external agent no longer exists." };
-  if (principal.status !== "active") return { ok: false, code: "revoked", reason: "This external agent's access was revoked." };
-  if (Array.isArray(principal.credentials) && !principal.credentials.some((c) => c.status === "active")) {
-    return { ok: false, code: "revoked", reason: "This external agent has no active credentials." };
-  }
-
-  // Validate principal-level resource and project grants first so refusal reasons are exact.
-  const policy = ws.inbox.principals.effectivePolicy(principalId);
-  if (projectId) {
-    const projRead = decide(policy, principalId, "project.read", { id: projectId });
-    if (!projRead.ok) return { ok: false, code: projRead.code, reason: projRead.reason };
-  }
-  if (resource?.kind && resource?.id) {
-    for (const act of Array.isArray(resource.actions) ? resource.actions : []) {
-      const dec = decide(policy, principalId, `${resource.kind}.${act}`, { id: resource.id });
-      if (!dec.ok) return { ok: false, code: dec.code, reason: dec.reason };
-    }
-  }
-
   if (explicitBotId) {
     return checkExternalAccess(ws, { principalId, botId: explicitBotId, projectId, resource });
   }

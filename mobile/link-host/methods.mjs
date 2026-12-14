@@ -211,6 +211,27 @@ export const PERMISSIONS_METHODS = [
   "setSpaceToolScope",
 ];
 /**
+ * External agents ("external-agents-v1"): strictly owner-device-only management for
+ * `workspace.inbox.principals` (directory, invitations, templates/roles, per-bot & resource
+ * overrides, credentials and audit log). Never available to members, gadgets or browser extensions.
+ */
+export const EXTERNAL_AGENT_METHODS = [
+  "externalAgentsOverview",
+  "externalAgentDetail",
+  "externalAgentCreateInvitation",
+  "externalAgentRevokeInvitation",
+  "externalAgentSetRole",
+  "externalAgentSetOverrides",
+  "externalAgentSetSetup",
+  "externalAgentRevoke",
+  "externalAgentSaveRole",
+  "externalAgentDeleteRole",
+  "externalAgentIssueCredential",
+  "externalAgentRotateCredential",
+  "externalAgentRevokeCredential",
+  "externalAgentAudit",
+];
+/**
  * Calls an owner's own paired device (a phone, or this app used from another computer) makes on the
  * computer's behalf, that a team member never may: the node host, permissions scopes, and the tool servers' vault reset.
  * Each is "owner" in team.mjs, and test/owner-parity.test.mjs checks a member is refused every one.
@@ -314,6 +335,8 @@ export const REMOTE_METHODS = new Set([
   ...IMAGE_METHODS,
   // Live iOS Simulator & Android Emulator viewer/control ("simulators-v1", owner-only)
   ...SIMULATOR_METHODS,
+  // External agents ("external-agents-v1", strictly owner-device-only)
+  ...EXTERNAL_AGENT_METHODS,
   // The node host and the tool servers' vault reset ("node-remote-v1"): the owner's own devices only.
   ...OWNER_REMOTE_METHODS,
 ]);
@@ -840,6 +863,8 @@ function catalogArgs(method, args) {
  */
 export function remoteArgs(method, args, context = {}) {
   const { deviceId, uploads } = context;
+  const externalAgents = externalAgentArgs(method, args);
+  if (externalAgents) return externalAgents;
   if (RECIPE_DRAFT_METHODS.includes(method)) return recipeDraftArgs(method, args);
   if (method === "inboxTodos") {
     if (args.length !== 1) throw new Error("Use one to-do request.");
@@ -2114,6 +2139,195 @@ function peopleArgs(method, args) {
       const limit = optLimit(raw.limit, 25);
       if (limit !== undefined) opts.limit = limit;
       return [opts];
+    }
+    default:
+      return null;
+  }
+}
+
+/** External agents management calls ("external-agents-v1"), validated to bounded shapes. */
+function externalAgentArgs(method, args) {
+  if (!EXTERNAL_AGENT_METHODS.includes(method)) return null;
+  if (holdsRef(args)) refuse("A saved credential can't be used here.");
+  const BOT_GRANTS = ["view", "send", "receive", "delegate"];
+  const RESOURCE_ACTIONS = {
+    chats: ["read", "write"],
+    projects: ["read", "write"],
+    wiki: ["read", "write"],
+    tasks: ["read", "write"],
+    attachments: ["read", "write"],
+    workflows: ["read", "run"],
+  };
+  const MODES = ["none", "selected", "all", "allExcept"];
+  const CLIENTS = ["cli", "mcp", "sdk", "a2a"];
+  const PICKUPS = ["manual", "scheduled", "live"];
+  const reqId = (v, what) => {
+    if (typeof v !== "string" || !v.trim() || v.trim().length > 160 || /[\r\n\0]/.test(v)) refuse(`Choose a valid ${what}.`);
+    return v.trim();
+  };
+  const cleanIds = (list, label, star = false) => {
+    if (list === undefined) return [];
+    if (!Array.isArray(list) || list.length > 500) refuse(`${label} holds too many ids.`);
+    const out = [];
+    for (const raw of list) {
+      if (typeof raw !== "string" || !raw || raw.length > 200 || /[\r\n\0]/.test(raw)) refuse(`${label} holds an invalid id.`);
+      if (raw === "*" && !star) refuse(`${label} can't list "*".`);
+      if (!out.includes(raw)) out.push(raw);
+    }
+    return out;
+  };
+  const cleanSelector = (sel, label) => {
+    if (!plain(sel) || !within(sel, ["mode", "ids"])) refuse(`${label} must be { mode, ids }.`);
+    if (!MODES.includes(sel.mode)) refuse(`${label} has an invalid mode.`);
+    const ids = cleanIds(sel.ids, label);
+    return sel.mode === "selected" || sel.mode === "allExcept" ? { mode: sel.mode, ids } : { mode: sel.mode, ids: [] };
+  };
+  const cleanPolicy = (raw, partial) => {
+    if (raw === undefined || raw === null) return {};
+    if (!plain(raw) || !within(raw, ["bots", "resources", "deny"])) refuse("A policy holds only bots, resources and deny.");
+    const out = {};
+    if (raw.bots !== undefined) {
+      if (!plain(raw.bots) || !within(raw.bots, BOT_GRANTS)) refuse("Invalid bot grants.");
+      out.bots = {};
+      for (const grant of BOT_GRANTS) {
+        if (raw.bots[grant] !== undefined) out.bots[grant] = cleanSelector(raw.bots[grant], "bots." + grant);
+      }
+      if (partial && !Object.keys(out.bots).length) delete out.bots;
+    }
+    if (raw.resources !== undefined) {
+      if (!plain(raw.resources) || !within(raw.resources, Object.keys(RESOURCE_ACTIONS))) refuse("Invalid resource grants.");
+      out.resources = {};
+      for (const [kind, allowed] of Object.entries(RESOURCE_ACTIONS)) {
+        const entry = raw.resources[kind];
+        if (entry === undefined) continue;
+        if (!plain(entry) || !within(entry, ["mode", "ids", "actions"])) refuse(`resources.${kind} must be { mode, ids, actions }.`);
+        if (!MODES.includes(entry.mode)) refuse(`resources.${kind} has an invalid mode.`);
+        const actions = entry.actions === undefined ? [] : entry.actions;
+        if (!Array.isArray(actions) || actions.some((a) => !allowed.includes(a))) refuse(`resources.${kind} allows only ${allowed.join(" and ")}.`);
+        const ids = cleanIds(entry.ids, "resources." + kind);
+        out.resources[kind] = { mode: entry.mode, ids: entry.mode === "selected" || entry.mode === "allExcept" ? ids : [], actions: allowed.filter((a) => actions.includes(a)) };
+      }
+      if (partial && !Object.keys(out.resources).length) delete out.resources;
+    }
+    if (raw.deny !== undefined) {
+      if (!plain(raw.deny) || !within(raw.deny, ["bots", "resources"])) refuse("deny holds only bots and resources.");
+      const deny = {};
+      if (raw.deny.bots !== undefined) {
+        if (!plain(raw.deny.bots)) refuse("Invalid bot denies.");
+        const entries = Object.entries(raw.deny.bots);
+        if (entries.length > 500) refuse("Too many denied bots.");
+        deny.bots = {};
+        for (const [botId, grants] of entries) {
+          cleanIds([botId], "deny.bots", true);
+          if (!Array.isArray(grants) || !grants.length || grants.some((g) => g !== "*" && !BOT_GRANTS.includes(g))) refuse("Invalid denied bot grants.");
+          deny.bots[botId] = grants.includes("*") ? ["*"] : BOT_GRANTS.filter((g) => grants.includes(g));
+        }
+      }
+      if (raw.deny.resources !== undefined) {
+        if (!plain(raw.deny.resources) || !within(raw.deny.resources, Object.keys(RESOURCE_ACTIONS))) refuse("Invalid resource denies.");
+        deny.resources = {};
+        for (const [kind, ids] of Object.entries(raw.deny.resources)) {
+          const kept = cleanIds(ids, "deny.resources." + kind, true);
+          if (kept.length) deny.resources[kind] = kept.includes("*") ? ["*"] : kept;
+        }
+      }
+      out.deny = deny;
+    }
+    return out;
+  };
+  const cleanSetup = (raw) => {
+    if (raw === undefined || raw === null) return undefined;
+    if (!plain(raw) || !within(raw, ["client", "pickup", "intervalMinutes"])) refuse("Invalid setup preferences.");
+    const out = {};
+    if (raw.client !== undefined) {
+      if (!CLIENTS.includes(raw.client)) refuse("Choose cli, mcp, sdk or a2a.");
+      out.client = raw.client;
+    }
+    if (raw.pickup !== undefined) {
+      if (!PICKUPS.includes(raw.pickup)) refuse("Choose manual, scheduled or live.");
+      out.pickup = raw.pickup;
+    }
+    if (raw.intervalMinutes !== undefined && raw.intervalMinutes !== null) {
+      const n = Number(raw.intervalMinutes);
+      if (!Number.isInteger(n) || n < 5 || n > 60) refuse("Choose a schedule interval between 5 and 60 minutes.");
+      out.intervalMinutes = n;
+    }
+    return out;
+  };
+
+  switch (method) {
+    case "externalAgentsOverview":
+      if (args.length > 0) refuse("externalAgentsOverview takes no arguments.");
+      return [];
+    case "externalAgentDetail":
+    case "externalAgentRevoke":
+    case "externalAgentIssueCredential":
+      if (args.length !== 1) refuse("Choose an external agent.");
+      return [reqId(args[0], "external agent")];
+    case "externalAgentRevokeInvitation":
+      if (args.length !== 1) refuse("Choose an invitation.");
+      return [reqId(args[0], "invitation")];
+    case "externalAgentDeleteRole":
+      if (args.length !== 1) refuse("Choose a template or role.");
+      return [reqId(args[0], "template or role")];
+    case "externalAgentRotateCredential":
+    case "externalAgentRevokeCredential":
+      if (args.length !== 1) refuse("Choose a credential.");
+      return [reqId(args[0], "credential")];
+    case "externalAgentSetRole":
+      if (args.length !== 2) refuse("Choose an external agent and a template or role.");
+      return [reqId(args[0], "external agent"), reqId(args[1], "template or role")];
+    case "externalAgentSetOverrides":
+      if (args.length !== 2) refuse("Choose an external agent and its access overrides.");
+      return [reqId(args[0], "external agent"), cleanPolicy(args[1], true)];
+    case "externalAgentSetSetup": {
+      if (args.length !== 2) refuse("Choose an external agent and setup preferences.");
+      const setup = cleanSetup(args[1]);
+      if (!setup) refuse("Provide setup preferences.");
+      return [reqId(args[0], "external agent"), setup];
+    }
+    case "externalAgentCreateInvitation": {
+      if (args.length > 1) refuse("Provide one invitation object.");
+      const raw = args[0] === undefined || args[0] === null ? {} : args[0];
+      if (!plain(raw) || !within(raw, ["roleId", "overrides", "note", "ttlMs", "setup"])) refuse("Invalid invitation options.");
+      const out = {};
+      if (raw.roleId !== undefined) out.roleId = reqId(raw.roleId, "template or role");
+      if (raw.overrides !== undefined) out.overrides = cleanPolicy(raw.overrides, true);
+      if (raw.note !== undefined && raw.note !== null && raw.note !== "") {
+        if (typeof raw.note !== "string" || raw.note.length > 200 || /[\r\n\0]/.test(raw.note)) refuse("Give a note of up to 200 characters.");
+        out.note = raw.note.trim();
+      }
+      if (raw.ttlMs !== undefined) {
+        if (!Number.isInteger(raw.ttlMs) || raw.ttlMs < 10 * 60_000 || raw.ttlMs > 30 * 24 * 60 * 60_000) refuse("Invitation expiry must be between 10 minutes and 30 days.");
+        out.ttlMs = raw.ttlMs;
+      }
+      const setup = cleanSetup(raw.setup);
+      if (setup && Object.keys(setup).length) out.setup = setup;
+      return [out];
+    }
+    case "externalAgentSaveRole": {
+      if (args.length !== 1 || !plain(args[0]) || !within(args[0], ["id", "name", "policy"])) refuse("Give a template name and policy.");
+      const raw = args[0];
+      if (typeof raw.name !== "string" || !raw.name.trim() || raw.name.trim().length > 60 || /[\r\n\0]/.test(raw.name)) refuse("Give a template name of up to 60 characters.");
+      const out = { name: raw.name.trim(), policy: cleanPolicy(raw.policy, false) };
+      if (raw.id !== undefined && raw.id !== null && raw.id !== "") out.id = reqId(raw.id, "template or role");
+      return [out];
+    }
+    case "externalAgentAudit": {
+      if (args.length > 1) refuse("Invalid audit options.");
+      const raw = args[0] === undefined || args[0] === null ? {} : args[0];
+      if (!plain(raw) || !within(raw, ["principalId", "before", "limit"])) refuse("Invalid audit options.");
+      const out = {};
+      if (raw.principalId !== undefined && raw.principalId !== null && raw.principalId !== "") out.principalId = reqId(raw.principalId, "external agent");
+      if (raw.before !== undefined && raw.before !== null) {
+        if (!Number.isInteger(raw.before) || raw.before < 1) refuse("Invalid audit cursor.");
+        out.before = raw.before;
+      }
+      if (raw.limit !== undefined && raw.limit !== null) {
+        if (!Number.isInteger(raw.limit) || raw.limit < 1 || raw.limit > 500) refuse("Choose a limit between 1 and 500.");
+        out.limit = raw.limit;
+      }
+      return [out];
     }
     default:
       return null;

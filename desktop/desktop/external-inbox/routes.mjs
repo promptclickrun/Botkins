@@ -67,7 +67,7 @@ export class InboxRoutes {
   }
 
   openWaits() {
-    return this.db.prepare(`SELECT scope, requestId, json_extract(origin, '$.chatId') AS chatId FROM requests
+    return this.db.prepare(`SELECT scope, requestId, state, json_extract(origin, '$.chatId') AS chatId FROM requests
       WHERE finishedAt IS NULL AND requestedBy = 'bot' AND origin IS NOT NULL`).all();
   }
 

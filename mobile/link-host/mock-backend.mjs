@@ -1728,7 +1728,8 @@ export class MockBackend {
       workflows: () => this.state.workflows ?? [],
     });
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
-    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1");
+    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1", "external-agents-v1");
+    this.mockExternalAgents = this.seedExternalAgents();
     this.routineScopes = new Map();
     this.spaceScopes = new Map();
     this.mockRecipientGrants = [
@@ -1820,6 +1821,127 @@ export class MockBackend {
         return { status: "connected", tools: ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"] };
       },
     };
+  }
+  seedExternalAgents() {
+    const t = now();
+    const emptyRes = () => ({
+      chats: { mode: "none", ids: [], actions: [] },
+      projects: { mode: "none", ids: [], actions: [] },
+      wiki: { mode: "none", ids: [], actions: [] },
+      tasks: { mode: "none", ids: [], actions: [] },
+      attachments: { mode: "none", ids: [], actions: [] },
+      workflows: { mode: "none", ids: [], actions: [] },
+    });
+    const emptyPolicy = () => ({
+      bots: { view: { mode: "none", ids: [] }, send: { mode: "none", ids: [] }, receive: { mode: "none", ids: [] }, delegate: { mode: "none", ids: [] } },
+      resources: emptyRes(),
+      deny: { bots: {}, resources: {} },
+    });
+    const bot0 = this.state.bots[0]?.id ?? "pip";
+    const bot1 = this.state.bots[1]?.id ?? bot0;
+    const bot2 = this.state.bots[2]?.id ?? bot0;
+    const roles = [
+      { id: "xt_none", name: "No access", template: true, policy: emptyPolicy() },
+      {
+        id: "xt_messenger",
+        name: "Messenger",
+        template: true,
+        policy: { ...emptyPolicy(), bots: { view: { mode: "selected", ids: [] }, send: { mode: "selected", ids: [] }, receive: { mode: "selected", ids: [] }, delegate: { mode: "none", ids: [] } } },
+      },
+      {
+        id: "xt_collaborator",
+        name: "Collaborator",
+        template: true,
+        policy: {
+          bots: { view: { mode: "selected", ids: [] }, send: { mode: "selected", ids: [] }, receive: { mode: "selected", ids: [] }, delegate: { mode: "selected", ids: [] } },
+          resources: {
+            ...emptyRes(),
+            chats: { mode: "selected", ids: [], actions: ["read"] },
+            projects: { mode: "selected", ids: [], actions: ["read"] },
+            tasks: { mode: "selected", ids: [], actions: ["read"] },
+            attachments: { mode: "selected", ids: [], actions: ["read"] },
+          },
+          deny: { bots: {}, resources: {} },
+        },
+      },
+    ];
+    const principals = [
+      {
+        id: "agent_11111111111111111111111111111111",
+        profile: { name: "Juniper", source: "CLI" },
+        roleId: "xt_messenger",
+        overrides: {
+          bots: {
+            view: { mode: "selected", ids: [bot0, bot1].filter((v, i, a) => a.indexOf(v) === i) },
+            send: { mode: "selected", ids: [bot0] },
+            receive: { mode: "selected", ids: [bot0, bot1].filter((v, i, a) => a.indexOf(v) === i) },
+            delegate: { mode: "none", ids: [] },
+          },
+          deny: bot2 !== bot0 && bot2 !== bot1 ? { bots: { [bot2]: ["*"] } } : { bots: {} },
+        },
+        status: "active",
+        origin: "invitation",
+        createdAt: t - 3 * 24 * 60 * 60_000,
+        updatedAt: t - 15 * MIN,
+        credentials: [{ id: "xc_111111111111111111111111", status: "active", createdAt: t - 3 * 24 * 60 * 60_000 }],
+        setup: { client: "cli", pickup: "scheduled", intervalMinutes: 10 },
+        webhooks: [],
+        queuedItems: [{ requestId: "req_demo_24", botId: bot0, botName: this.state.bots[0]?.name ?? bot0, chatTitle: "Launch copy", state: "queued", at: t - 13 * MIN }],
+      },
+      {
+        id: "agent_22222222222222222222222222222222",
+        profile: { name: "Slate", source: "MCP" },
+        roleId: "xt_collaborator",
+        overrides: {
+          bots: { view: { mode: "selected", ids: [bot0] }, send: { mode: "selected", ids: [bot0] }, receive: { mode: "selected", ids: [bot0] }, delegate: { mode: "none", ids: [] } },
+        },
+        status: "active",
+        origin: "invitation",
+        createdAt: t - 2 * 24 * 60 * 60_000,
+        updatedAt: t - 4 * MIN,
+        credentials: [{ id: "xc_222222222222222222222222", status: "active", createdAt: t - 2 * 24 * 60 * 60_000 }],
+        setup: { client: "mcp", pickup: "live" },
+        webhooks: [{ subscriptionId: "sub_demo_1", botId: bot0, threadId: "", attempts: 0, hasPending: false }],
+        queuedItems: [],
+      },
+      {
+        id: "agent_33333333333333333333333333333333",
+        profile: { name: "Finch", source: "SDK" },
+        roleId: "xt_messenger",
+        overrides: {
+          bots: { view: { mode: "selected", ids: [bot0] }, send: { mode: "selected", ids: [bot0] }, receive: { mode: "selected", ids: [bot0] }, delegate: { mode: "none", ids: [] } },
+        },
+        status: "active",
+        origin: "invitation",
+        createdAt: t - 5 * 24 * 60 * 60_000,
+        updatedAt: t - 24 * 60 * 60_000,
+        credentials: [{ id: "xc_333333333333333333333333", status: "active", createdAt: t - 5 * 24 * 60 * 60_000 }],
+        setup: { client: "sdk", pickup: "manual" },
+        webhooks: [],
+        queuedItems: [],
+      },
+      {
+        id: "agent_44444444444444444444444444444444",
+        profile: { name: "Bramble", source: "CLI" },
+        roleId: "xt_none",
+        overrides: {},
+        status: "revoked",
+        origin: "invitation",
+        createdAt: t - 14 * 24 * 60 * 60_000,
+        updatedAt: t - 6 * 24 * 60 * 60_000,
+        revokedAt: t - 6 * 24 * 60 * 60_000,
+        credentials: [{ id: "xc_444444444444444444444444", status: "revoked", createdAt: t - 14 * 24 * 60 * 60_000, endedAt: t - 6 * 24 * 60 * 60_000 }],
+        setup: { client: "cli", pickup: "manual" },
+        webhooks: [],
+        queuedItems: [],
+      },
+    ];
+    const audit = [
+      { seq: 3, at: t - 15 * MIN, actor: { kind: "owner" }, action: "principal.overrides", principalId: principals[0].id, detail: {} },
+      { seq: 2, at: t - 2 * 24 * 60 * 60_000, actor: { kind: "external", principalId: principals[1].id }, action: "principal.enroll", principalId: principals[1].id, detail: {} },
+      { seq: 1, at: t - 6 * 24 * 60 * 60_000, actor: { kind: "owner" }, action: "principal.revoke", principalId: principals[3].id, detail: {} },
+    ];
+    return { roles, principals, invitations: [], audit, seq: 4 };
   }
   seedChannels() {
     const t = now();
@@ -3314,6 +3436,198 @@ export class MockBackend {
         recipients: { count: this.mockRecipientGrants.length },
         codes: { count: this.mockOtpHandles.length },
       };
+    },
+    externalAgentsOverview() {
+      const store = this.mockExternalAgents;
+      const roleById = new Map(store.roles.map((r) => [r.id, r]));
+      const mergePolicy = (rolePolicy, overrides, status) => {
+        const empty = store.roles[0].policy;
+        if (status === "revoked") return structuredClone(empty);
+        const base = structuredClone(rolePolicy ?? empty);
+        for (const g of ["view", "send", "receive", "delegate"]) {
+          if (overrides?.bots?.[g]) base.bots[g] = { mode: overrides.bots[g].mode, ids: [...(overrides.bots[g].ids ?? [])] };
+        }
+        for (const k of ["chats", "projects", "wiki", "tasks", "attachments", "workflows"]) {
+          if (overrides?.resources?.[k]) base.resources[k] = { mode: overrides.resources[k].mode, ids: [...(overrides.resources[k].ids ?? [])], actions: [...(overrides.resources[k].actions ?? [])] };
+        }
+        base.deny = { bots: { ...(base.deny?.bots ?? {}), ...(overrides?.deny?.bots ?? {}) }, resources: { ...(base.deny?.resources ?? {}), ...(overrides?.deny?.resources ?? {}) } };
+        return base;
+      };
+      const botIds = this.state.bots.map((b) => b.id);
+      const countBots = (eff) => botIds.filter((id) => {
+        const deny = [...(eff.deny?.bots?.[id] ?? []), ...(eff.deny?.bots?.["*"] ?? [])];
+        if (deny.includes("*")) return false;
+        return ["view", "send", "receive", "delegate"].some((g) => {
+          if (deny.includes(g)) return false;
+          const s = eff.bots[g];
+          return s.mode === "all" || (s.mode === "selected" && s.ids.includes(id)) || (s.mode === "allExcept" && !s.ids.includes(id));
+        });
+      }).length;
+      const summarize = (p) => {
+        const role = roleById.get(p.roleId);
+        const effective = mergePolicy(role?.policy, p.overrides, p.status);
+        const latestEvent = store.audit.find((a) => a.principalId === p.id) ?? null;
+        const pickup = p.setup?.pickup ?? "manual";
+        const webhooks = p.webhooks?.length ?? 0;
+        return {
+          id: p.id,
+          profile: { ...p.profile },
+          roleId: p.roleId,
+          roleName: role?.name ?? p.roleId,
+          overrides: structuredClone(p.overrides ?? {}),
+          effective,
+          status: p.status,
+          origin: p.origin,
+          createdAt: p.createdAt,
+          updatedAt: p.updatedAt,
+          ...(p.revokedAt ? { revokedAt: p.revokedAt } : {}),
+          lastActivityAt: latestEvent?.at ?? p.updatedAt ?? null,
+          activeCredentials: p.credentials.filter((c) => c.status === "active").length,
+          delivery: {
+            observed: webhooks > 0 ? "live" : pickup,
+            webhooks,
+            queued: p.queuedItems?.length ?? 0,
+            client: p.setup?.client ?? "cli",
+            pickup,
+            ...(p.setup?.intervalMinutes ? { intervalMinutes: p.setup.intervalMinutes } : {}),
+          },
+          queuedItems: [...(p.queuedItems ?? [])],
+          botCount: countBots(effective),
+          latestEvent,
+        };
+      };
+      return {
+        listener: { active: true, port: 4789, discoveryPath: "/.well-known/botkins-external", enrollPath: "/v1/enroll", inboxPath: "/v1/inbox", mcpPath: "/mcp" },
+        roles: store.roles.map((r) => structuredClone(r)),
+        principals: store.principals.map(summarize),
+        invitations: store.invitations.map((inv) => ({ ...inv, roleName: roleById.get(inv.roleId)?.name ?? inv.roleId })),
+        resources: {
+          bots: this.state.bots.map((b) => ({ id: b.id, name: b.name, role: b.role })),
+          chats: (this.state.chats ?? []).map((c) => ({ id: c.id, title: c.title || "Chat", botId: c.botId, shared: Array.isArray(c.botIds) && c.botIds.length > 1 })),
+          projects: (this.state.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
+          wiki: (this.wikiPages ?? []).map((p) => ({ path: p.path, title: p.title || p.path })),
+          tasks: (this.state.tasks ?? []).map((t) => ({ id: t.id, title: t.title, status: t.status })),
+          workflows: (this.state.workflows ?? []).map((w) => ({ id: w.id, name: w.name })),
+        },
+      };
+    },
+    externalAgentDetail(id) {
+      const overview = this.handlers.externalAgentsOverview.call(this);
+      const principal = overview.principals.find((p) => p.id === id);
+      const raw = this.mockExternalAgents.principals.find((p) => p.id === id);
+      if (!principal || !raw) throw new Error("There is no external agent " + id + ".");
+      return {
+        principal,
+        credentials: raw.credentials.map((c) => ({ ...c })),
+        audit: this.mockExternalAgents.audit.filter((a) => a.principalId === id),
+        webhooks: [...(raw.webhooks ?? [])],
+      };
+    },
+    externalAgentCreateInvitation(input = {}) {
+      const store = this.mockExternalAgents;
+      const roleId = input.roleId ?? "xt_messenger";
+      const role = store.roles.find((r) => r.id === roleId);
+      if (!role) throw new Error("Unknown external agent template.");
+      const id = "xi_" + Math.random().toString(16).slice(2, 26).padEnd(24, "0");
+      const setup = { client: input.setup?.client ?? "cli", pickup: input.setup?.pickup ?? "scheduled", ...(input.setup?.intervalMinutes ? { intervalMinutes: input.setup.intervalMinutes } : {}) };
+      const inv = { id, roleId, overrides: input.overrides ?? {}, ...(input.note ? { note: input.note } : {}), createdAt: now(), expiresAt: now() + (input.ttlMs ?? 24 * 60 * 60_000), state: "open", setup };
+      store.invitations.unshift(inv);
+      store.audit.unshift({ seq: store.seq++, at: now(), actor: { kind: "owner" }, action: "invitation.create", target: id, detail: { roleId } });
+      return { invitation: { ...inv, roleName: role.name }, code: "bkinv1_demo_" + id.slice(3), setup };
+    },
+    externalAgentRevokeInvitation(id) {
+      const inv = this.mockExternalAgents.invitations.find((item) => item.id === id);
+      if (!inv) throw new Error("There is no invitation " + id + ".");
+      inv.state = "revoked";
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "invitation.revoke", target: id, detail: {} });
+      return this.handlers.externalAgentsOverview.call(this);
+    },
+    externalAgentSetRole(id, roleId) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p) throw new Error("There is no external agent " + id + ".");
+      if (!this.mockExternalAgents.roles.some((r) => r.id === roleId)) throw new Error("Unknown template.");
+      p.roleId = roleId;
+      p.updatedAt = now();
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "principal.role", principalId: id, detail: { roleId } });
+      return this.handlers.externalAgentDetail.call(this, id);
+    },
+    externalAgentSetOverrides(id, overrides) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p) throw new Error("There is no external agent " + id + ".");
+      p.overrides = structuredClone(overrides ?? {});
+      p.updatedAt = now();
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "principal.overrides", principalId: id, detail: {} });
+      return this.handlers.externalAgentDetail.call(this, id);
+    },
+    externalAgentSetSetup(id, setup) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p) throw new Error("There is no external agent " + id + ".");
+      p.setup = { ...(p.setup ?? {}), ...setup };
+      return this.handlers.externalAgentDetail.call(this, id);
+    },
+    externalAgentRevoke(id) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p) throw new Error("There is no external agent " + id + ".");
+      p.status = "revoked";
+      p.revokedAt = now();
+      p.updatedAt = now();
+      p.webhooks = [];
+      for (const c of p.credentials) if (c.status === "active") { c.status = "revoked"; c.endedAt = now(); }
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "principal.revoke", principalId: id, detail: {} });
+      return this.handlers.externalAgentsOverview.call(this);
+    },
+    externalAgentSaveRole(input) {
+      const store = this.mockExternalAgents;
+      const existing = input.id ? store.roles.find((r) => r.id === input.id) : null;
+      if (existing?.template) throw new Error("Built-in templates can't be changed.");
+      const role = existing
+        ? Object.assign(existing, { name: input.name, policy: structuredClone(input.policy), updatedAt: now() })
+        : { id: "xr_" + Math.random().toString(16).slice(2, 18), name: input.name, policy: structuredClone(input.policy), createdAt: now(), updatedAt: now() };
+      if (!existing) store.roles.push(role);
+      store.audit.unshift({ seq: store.seq++, at: now(), actor: { kind: "owner" }, action: "role.save", target: role.id, detail: { name: role.name } });
+      return { role: structuredClone(role), roles: store.roles.map((r) => structuredClone(r)) };
+    },
+    externalAgentDeleteRole(roleId) {
+      const store = this.mockExternalAgents;
+      const role = store.roles.find((r) => r.id === roleId);
+      if (!role || role.template) throw new Error("Built-in templates can't be deleted.");
+      if (store.principals.some((p) => p.roleId === roleId)) throw new Error("This template is still assigned to an agent.");
+      store.roles = store.roles.filter((r) => r.id !== roleId);
+      store.audit.unshift({ seq: store.seq++, at: now(), actor: { kind: "owner" }, action: "role.delete", target: roleId, detail: {} });
+      return { roles: store.roles.map((r) => structuredClone(r)) };
+    },
+    externalAgentIssueCredential(id) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p || p.status !== "active") throw new Error("Only an active agent can receive a credential.");
+      const credentialId = "xc_" + Math.random().toString(16).slice(2, 26).padEnd(24, "0");
+      p.credentials.push({ id: credentialId, status: "active", createdAt: now() });
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "credential.issue", principalId: id, target: credentialId, detail: {} });
+      return { principalId: id, credentialId, token: `bkx1.${credentialId}.demo_secret` };
+    },
+    externalAgentRotateCredential(credentialId) {
+      const p = this.mockExternalAgents.principals.find((item) => item.credentials.some((c) => c.id === credentialId));
+      const old = p?.credentials.find((c) => c.id === credentialId);
+      if (!p || !old || old.status !== "active") throw new Error("Only an active credential can be rotated.");
+      const nextId = "xc_" + Math.random().toString(16).slice(2, 26).padEnd(24, "0");
+      old.status = "rotated";
+      old.replacedBy = nextId;
+      old.endedAt = now();
+      p.credentials.push({ id: nextId, status: "active", createdAt: now() });
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "credential.rotate", principalId: p.id, target: credentialId, detail: { replacedBy: nextId } });
+      return { principalId: p.id, credentialId: nextId, token: `bkx1.${nextId}.demo_secret` };
+    },
+    externalAgentRevokeCredential(credentialId) {
+      const p = this.mockExternalAgents.principals.find((item) => item.credentials.some((c) => c.id === credentialId));
+      const c = p?.credentials.find((item) => item.id === credentialId);
+      if (!p || !c) throw new Error("There is no credential " + credentialId + ".");
+      c.status = "revoked";
+      c.endedAt = now();
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "credential.revoke", principalId: p.id, target: credentialId, detail: {} });
+      return this.handlers.externalAgentDetail.call(this, p.id);
+    },
+    externalAgentAudit(opts = {}) {
+      const list = this.mockExternalAgents.audit.filter((a) => (!opts?.principalId || a.principalId === opts.principalId) && (!opts?.before || a.seq < opts.before));
+      return list.slice(0, opts?.limit ?? 100);
     },
     routineToolScopes(routineId = null) {
       const baseConnectors = [

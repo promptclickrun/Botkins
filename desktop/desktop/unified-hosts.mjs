@@ -1309,11 +1309,29 @@ const HOST_SCOPED_CALLS = new Set([
   "setRoutineToolScope",
   "spaceToolScopes",
   "setSpaceToolScope",
+  "externalAgentsOverview",
+  "externalAgentDetail",
+  "externalAgentCreateInvitation",
+  "externalAgentRevokeInvitation",
+  "externalAgentSetRole",
+  "externalAgentSetOverrides",
+  "externalAgentSetSetup",
+  "externalAgentRevoke",
+  "externalAgentSaveRole",
+  "externalAgentDeleteRole",
+  "externalAgentIssueCredential",
+  "externalAgentRotateCredential",
+  "externalAgentRevokeCredential",
+  "externalAgentAudit",
 ]);
 
 // Host-level settings route before scanning arguments. Names and form values are never routes.
 const SETTINGS_ONLY = new Set([
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
+  "externalAgentsOverview", "externalAgentDetail", "externalAgentCreateInvitation", "externalAgentRevokeInvitation",
+  "externalAgentSetRole", "externalAgentSetOverrides", "externalAgentSetSetup", "externalAgentRevoke",
+  "externalAgentSaveRole", "externalAgentDeleteRole", "externalAgentIssueCredential", "externalAgentRotateCredential",
+  "externalAgentRevokeCredential", "externalAgentAudit",
   ...OWNER_CALLS.filter((name) => {
     const { capability } = ownerRoute(name);
     // Grants and audit can name scoped entities, unlike host-level vault forms.
