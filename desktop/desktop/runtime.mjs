@@ -2362,6 +2362,15 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     const { serveWorkspace } = await import("./headless/workspace.mjs");
     closeWorkspaceSocket = await serveWorkspace(workspaceSocket, linkBackend);
   } else listening = link.start().then(announce, (error) => console.error("Phone link:", error.message));
+  let external;
+  const externalPort = process.env.BOTKINS_EXTERNAL_PORT;
+  if (externalPort && !trial) {
+    try {
+      if (!/^[1-9]\d{0,4}$/.test(externalPort) || Number(externalPort) > 65535) throw new Error("Invalid BOTKINS_EXTERNAL_PORT.");
+      const { listenExternal } = await import("./external-agents/transport.mjs");
+      external = await listenExternal(workspace, Number(externalPort));
+    } catch (error) { console.error("External Inbox unavailable:", error.message); }
+  }
   /** What the app's own view shows of this computer: the workspace, the team, the owner's chat sections, and a number that goes up when a phone changes. */
   // `spaces` is the owner's own list, as the link makes one for every person. A link from before
   // spaces makes none, and the window then has no `spaces`, which is how it knows.
@@ -2523,6 +2532,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       // A routine's script stops with Botkins; its run is ended when Botkins opens again.
       routines.stopScripts();
       closeWorkspaceSocket?.();
+      const externalClosed = external?.close();
       workspace.interactions.cancel(undefined, { detached: true, keep: true });
       workspace.connects.close();
       // MCP programs are stopped and their lists drained (at most 5 s) before Botkins exits.
@@ -2533,7 +2543,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       for (const timer of checking) clearTimeout(timer);
       voiceDesk.close();
       workspace.flushSave();
-      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed, mcpClosed]).then((results) => {
+      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed, mcpClosed, externalClosed]).then((results) => {
         // Turns that ended while everything stopped wrote with `save`; anything still waiting goes now.
         workspace.close();
         return results;

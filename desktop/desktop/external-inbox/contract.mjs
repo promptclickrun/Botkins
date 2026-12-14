@@ -17,7 +17,7 @@ export function parse(schema, value) {
   return result.data;
 }
 
-const ref = z.string().min(1).max(256).regex(/^[^\s\x00-\x1f\x7f]+$/u);
+export const ref = z.string().min(1).max(256).regex(/^[^\s\x00-\x1f\x7f]+$/u);
 export const id = z.uuidv4();
 const origin = z.strictObject({ chatId: ref, turnId: ref, unattended: z.boolean() });
 const context = z.object({ principalId: ref, botId: ref, actor: z.enum(["external", "bot"]), origin: origin.optional() });
@@ -46,7 +46,7 @@ const attachments = z.array(z.strictObject({
 const request = z.strictObject({
   ...base, type: z.literal("request"), conversationId: id.optional(), threadId: id.optional(), text, attachments,
 });
-const commands = z.discriminatedUnion("type", [
+export const commands = z.discriminatedUnion("type", [
   request,
   z.strictObject({ ...target, type: z.literal("claim"), leaseMs }),
   z.strictObject({ ...leased, type: z.literal("renew"), leaseMs }),
