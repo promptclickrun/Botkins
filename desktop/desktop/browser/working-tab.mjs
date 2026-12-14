@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { cleanEvents, MAX_TEXT } from "../link/input.mjs";
 import { Failure } from "../link/tools.mjs";
-import { WorkingPage } from "./working-page.mjs";
+import { WorkingPage, PairedPage } from "./working-page.mjs";
 
 const paused = () => new Failure("Browser and computer tools are paused for the owner. Wait for Hand back.");
 const changed = () => new Failure("The working tab changed. Show browser again.");
@@ -70,7 +70,9 @@ export class WorkingTab {
     if (!browser || !Number.isSafeInteger(tabId) || tabId < 0) { this.source = null; return; }
     const native = browser === "native";
     if (this.source?.browser === browser && this.source.tabId === tabId && (!native || this.source.page.live())) return;
-    this.source = { browser, tabId, ...(native ? { page: new WorkingPage(this.engine, tabId) } : { label: String(label || "Paired browser").slice(0, 80) }) };
+    const transport = !native && this.pairedTransport?.(browser, tabId);
+    const page = native ? new WorkingPage(this.engine, tabId) : transport ? new PairedPage(transport) : null;
+    this.source = { browser, tabId, ...(page ? { page } : { label: String(label || "Paired browser").slice(0, 80) }) };
   }
 
   async run(name, work, epoch = this.epoch) {

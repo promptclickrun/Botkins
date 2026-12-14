@@ -119,6 +119,34 @@ test('only a requested tab is captured; pinned session, input validation, dedupl
   assert.ok(calls.every(c => c.options.sessionId === 'synthetic'));
 });
 
+test('paired viewer uses only the pinned extension channel, deduplicates frames and checks the exclusive lease', async () => {
+  const { workingTab, request, calls } = setup();
+  const actions = [];
+  let online = true;
+  workingTab.pairedTransport = (browser, tabId) => {
+    assert.equal(browser, 'extension-1'); assert.equal(tabId, 11);
+    const send = async ({ action }) => {
+      actions.push(action);
+      return action === 'frame' ? { jpeg: '/9gBAv/Z', width: 800, height: 600 } : { ok: true };
+    };
+    send.available = () => online;
+    return send;
+  };
+  workingTab.target('extension-1', 11);
+  const first = await request('show');
+  assert.ok(first.frame.jpeg);
+  assert.equal((await request('frame',{after:first.frame.seq})).frame.jpeg, undefined);
+  const events = [{ type: 'click', x:.25, y:.5 }];
+  await assert.rejects(request('input', { events }));
+  const { lease } = await request('take');
+  await request('input', { lease, events });
+  await request('back', { lease, confirmed: true });
+  assert.deepEqual(actions, ['frame','frame','input','release','back']);
+  online = false;
+  await assert.rejects(request('frame'), /disconnect|closed|available/);
+  assert.deepEqual(calls, []);
+});
+
 test('lost viewer never resumes bots or allows replay; extension hands off locally without display capture', async () => {
   const { ws, workingTab, request, calls } = setup();
   workingTab.target('browser-device', 12, 'Fixture browser');

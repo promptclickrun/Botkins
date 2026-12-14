@@ -297,7 +297,8 @@ async function handoff(ctx, state, browser) {
   allowed("browser_open");
   allowed("browser_tabs");
   const { browsers } = await invoke("browser_list", {});
-  const choices = browsers.filter((d) => d.connected && d.enabled !== false && d.visible !== false && !d.headless && (!browser || browser === d.id));
+  const choices = browsers.filter((d) => d.connected && d.enabled !== false && (!browser || browser === d.id) &&
+    ((d.visible !== false && !d.headless) || (d.id === "native" && ctx.ws.workingTab && ctx.ws.canControlBrowser?.())));
   check(choices.length === 1 && /^[\w-]{1,128}$/.test(choices[0].id), "Choose one connected visible browser by its browser_list ID.");
   const device = choices[0].id;
   const { url } = await quote(ctx, state);

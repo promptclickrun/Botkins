@@ -467,6 +467,14 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
   });
   const workingTab = new WorkingTab(nativeBrowser);
+  workingTab.pairedTransport = (deviceId, tabId) => {
+    const available = () => !!link?.browser?.workingTab && link.browserDevices().some(d =>
+      d.id === deviceId && d.tabViewV1 === true && d.connected && d.enabled !== false);
+    if (!available()) return null;
+    const send = (args) => link.browser.workingTab(deviceId, { ...args, tabId });
+    send.available = available;
+    return send;
+  };
   const browserRouter = new BrowserRouter({
     extension: () => (link ? {
       tools: () => link.browserTools(),
@@ -574,6 +582,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     cliUpdateAutoCheck: !trial,
   });
   guardWorkingTools(workspace, workingTab, browserRouter);
+  workspace.canControlBrowser = () => link?.screen?.mode?.() === "control";
   if (!trial) {
     setTimeout(() => void workspace.cliUpdates?.checkAll({ force: false }).catch(() => {}), 2000).unref?.();
   }

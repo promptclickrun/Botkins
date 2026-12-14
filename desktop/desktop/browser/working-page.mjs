@@ -13,6 +13,37 @@ const keys = {
 };
 const masks = { alt: 1, ctrl: 2, cmd: 4, super: 4, shift: 8 };
 
+// These live frames belong to the owner, never to the model or file store.
+export class PairedPage {
+  constructor(send) { this.send = send; this.seq = 0; this.nextFrame = 0; }
+  live() { return this.send.available(); }
+  check() { if (!this.live()) throw new Failure("The paired browser disconnected. Reconnect it and show the browser again."); }
+  async frame(after, check) {
+    if (this.capturing) throw new Failure("A browser picture is already on the way.");
+    this.capturing = true;
+    try {
+      if (this.nextFrame > Date.now()) await delay(this.nextFrame - Date.now());
+      check();
+      this.check();
+      const { jpeg, width, height } = await this.send({ action: "frame" });
+      check();
+      const hash = createHash("sha256").update(jpeg).digest("hex");
+      if (hash !== this.hash) { this.hash = hash; this.seq++; }
+      this.nextFrame = Date.now() + (after === this.seq ? 550 : 120);
+      return { display: "working-tab", seq: this.seq, width, height, ...(this.seq !== after && { jpeg }) };
+    } finally { this.capturing = false; }
+  }
+  async input(events, check) {
+    this.check();
+    check();
+    if (!this.seq) throw new Failure("Wait for the first picture.");
+    await this.send({ action: "input", events });
+    this.nextFrame = 0;
+  }
+  async release() { if (this.live()) await this.send({ action: "release" }); }
+  async handBack() { this.check(); await this.send({ action: "back" }); }
+}
+
 export class WorkingPage {
   constructor(engine, tabId) {
     this.engine = engine;
