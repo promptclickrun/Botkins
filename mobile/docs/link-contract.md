@@ -768,6 +768,8 @@ A project can have a Coordinator: a built-in role that any bot with access to th
 
 ### Task live updates ("task-interject-v1")
 
+Task messages keep their original `text`. Optional display fields include `taskTitle` at delivery, `taskUpdate: true` for live updates, `taskSpec: { title, sender? }` for a completed Spec reply, and `taskResult` for review, failure and completion notices. Desktop and phone fold supporting material in chat. Older clients can still show the text. These fields grant no permissions and do not change delivery.
+
 Allows the owner, task creator, orchestrator, and reviewers to send live updates or corrections into a Task Board job and edit safe fields on a running task.
 
 - `interjectTask(id, text, options?)` → `{ id, update, delivery, deliveryNote? }`. `text` is 1 to 4,000 characters; `options.kind` is `"update"` (default) or `"correction"`. Persists `BotTask.updates[]` (`{ id, seq, at, by, byName, byRole, roleDesc?, text, kind, delivery, deliveryNote? }`) and appends to `BotTask.history[]`.

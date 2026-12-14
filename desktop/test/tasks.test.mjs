@@ -9,6 +9,7 @@ import { uploadReferences } from "../desktop/upload-references.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
 import { chatPart } from "../desktop/link/parts.mjs";
 import { callDividers } from "../src/shared/agentCalls.ts";
+import { taskChatCard } from "../src/shared/taskChatCard.ts";
 
 function setup(t, reply = (prompt) => "Done: " + prompt.split("\n")[2]) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-tasks-"));
@@ -399,6 +400,7 @@ test("auto-accept bot-created task goes straight to done and notifies creator", 
   assert.equal(notified[0].chatId, creatorChatId);
   const msg = ws.chat(creatorChatId).messages.at(-1);
   assert.equal(msg.taskResult?.autoAccepted, true);
+  assert.equal(taskChatCard(msg).label, "Completed");
   assert.match(msg.text, /auto-accepted/);
 });
 
@@ -710,6 +712,12 @@ test("orchestrated review runs immediately in a dedicated review chat even while
   assert.notEqual(reviewChatId, mainChatId, "review ran in a dedicated chat instead of blocking on main chat");
   assert.equal(ws.state.runs.filter((r) => r.chatId === reviewChatId && r.taskReviewId === taskId).length, 1);
   assert.match(reviewPrompts[0], new RegExp(taskId));
+  const review = taskChatCard(ws.chat(reviewChatId).messages.find(m => m.role === "user"));
+  assert.equal(review.label, "Ready for review");
+  assert.equal(review.sections[0].text, "Implemented the feature cleanly.");
+  const assignment = taskChatCard(ws.chat(tasks.get(taskId).chatId).messages.find(m => m.role === "user"));
+  assert.equal(assignment.sender, ws.bot(pip).name);
+  assert.equal(assignment.title, "Build dashboard");
 
   ws.active.delete(mainChatId);
 });

@@ -6,6 +6,8 @@ import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/mode
 import { callDividers, dividerSlot } from "./shared/agentCalls";
 import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
+import { taskChatCard } from "./shared/taskChatCard";
+import { TaskMessageCard } from "./TaskMessageCard";
 import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import { detectClientTimeZone } from "./shared/timezones";
@@ -1539,8 +1541,13 @@ function ChatViewBody({
 
   /** A row this far from the newest is settled: its text is drawn only near the screen (transcript.css). */
   const settledAt = (entryIndex?: number) => (entryIndex !== undefined && entryIndex < displayEntries.length - SETTLED_AFTER ? "" : undefined);
-  const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) =>
-    isAgentMessage(m) ? (
+  const taskMessage = (m: Message) => {
+    const card = taskChatCard(m);
+    return card && <TaskMessageCard card={card} recipient={bot.name} time={m.time} files={files} onToggle={disclosed} />;
+  };
+  const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) => {
+    const card = taskMessage(m);
+    return !card && isAgentMessage(m) ? (
       <IncomingAgentMessage
         key={`timeline-message-${index}`}
         id={`message-${chat.id}-${loadedFrom + index}`}
@@ -1566,11 +1573,11 @@ function ChatViewBody({
       data-mid={`${chat.id}-${loadedFrom + index}`}
       data-entry-index={entryIndex}
       data-settled={settledAt(entryIndex)}
-      className={messageClass(m, chat.messages, index)}
+      className={card ? "task-message" : messageClass(m, chat.messages, index)}
       key={`timeline-message-${index}`}
       onContextMenu={e => messageMenu(e, m, loadedFrom + index)}
     >
-      {m.role === "assistant" ? (
+      {card ? null : m.role === "assistant" ? (
         <b className="speaker">
           <BotAvatar bot={state.bots.find((b) => b.id === m.botId) ?? bot} size={22} />
           <span className="speaker-name">{m.botId ? nameOf(m) : bot.name}</span>
@@ -1580,7 +1587,7 @@ function ChatViewBody({
       ) : <b className="command-label">Command output</b>}
       {m.answer && <small className="answer-label">{m.answer.title}</small>}
       {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
-      {m.actionCard ? (
+      {card ?? (m.actionCard ? (
         <WorkflowActionCard
           chatId={chat.id}
           card={m.actionCard}
@@ -1595,7 +1602,7 @@ function ChatViewBody({
           : null
       ) : (
         sentText(m)
-      )}
+      ))}
       {!!m.a2uiSurfaces?.length &&
         m.a2uiSurfaces.map((surface) => (
           <A2uiSurface
@@ -1617,6 +1624,7 @@ function ChatViewBody({
       {footer ?? restFooter(m, index)}
     </article>
   );
+  };
 
   const renderTimeline = (run: NonNullable<typeof latest>, entryIndex?: number) => {
     const live = run.status === "Working";
@@ -1937,12 +1945,13 @@ function ChatViewBody({
       prev.botId === m.botId &&
       (!prev.interim || isVoiceTranscriptInterim(prev)) &&
       !messageTimelineOwner(prev);
+    const card = taskMessage(m);
     return (
       <>
         {(m.text || m.actionCard || !!m.a2uiSurfaces?.length || m.role !== "assistant") && (
           m.projectCard ? (
             <ProjectResultCard id={`message-${chat.id}-${loadedFrom + i}`} card={m.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
-          ) : isAgentMessage(m) ? (
+          ) : !card && isAgentMessage(m) ? (
             <IncomingAgentMessage
               id={`message-${chat.id}-${loadedFrom + i}`}
               message={m}
@@ -1966,10 +1975,10 @@ function ChatViewBody({
             data-mid={`${chat.id}-${loadedFrom + i}`}
             data-entry-index={entryIndex}
             data-settled={settledAt(entryIndex)}
-            className={messageClass(m, chat.messages, i)}
+            className={card ? "task-message" : messageClass(m, chat.messages, i)}
             onContextMenu={e => messageMenu(e, m, loadedFrom + i)}
           >
-            {interim ? (
+            {card ? null : interim ? (
               <>
                 {m.text.trim() && <InterimUpdate text={m.text} files={files} onToggle={disclosed} />}
                 {m.actionCard && (
@@ -2014,7 +2023,7 @@ function ChatViewBody({
             )}
             {!interim && <>
               {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
-              {m.actionCard ? (
+              {card ?? (m.actionCard ? (
                 <WorkflowActionCard
                   chatId={chat.id}
                   card={m.actionCard}
@@ -2029,7 +2038,7 @@ function ChatViewBody({
                   : null
               ) : (
                 sentText(m)
-              )}
+              ))}
               {!!m.a2uiSurfaces?.length &&
                 m.a2uiSurfaces.map((surface) => (
                   <A2uiSurface
@@ -2342,9 +2351,10 @@ function ChatViewBody({
                   textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
                 };
               }
+              const card = taskMessage(message);
               return message.projectCard ? (
                 <ProjectResultCard key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} card={message.projectCard} bots={state.bots} openChat={openChat} openTask={openTask} />
-              ) : isAgentMessage(message) ? (
+              ) : !card && isAgentMessage(message) ? (
                 <IncomingAgentMessage
                   key={historic.from + i}
                   id={`message-${chat.id}-${historic.from + i}`}
@@ -2363,15 +2373,15 @@ function ChatViewBody({
                   {answerReceiptLabel(message)}
                 </div>
               ) : (
-                <article key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} className={messageClass(message, historic.messages, i)} onContextMenu={e => messageMenu(e, message, historic.from + i)}>
-                  {message.role === "user" && personLabel(message, historic.messages, i)}
+                <article key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} className={card ? "task-message" : messageClass(message, historic.messages, i)} onContextMenu={e => messageMenu(e, message, historic.from + i)}>
+                  {!card && message.role === "user" && personLabel(message, historic.messages, i)}
                   {message.role === "assistant" && !rawHistoric.interim && message.runId && externalRuns.has(message.runId) && (
                     <b className="speaker">
                       <BotAvatar bot={speakerOf(message.botId)} size={22} animated={false} />
                       <span className="speaker-name">{speakerOf(message.botId).name}</span>
                     </b>
                   )}
-                  {message.actionCard ? (
+                  {card ?? (message.actionCard ? (
                     <WorkflowActionCard
                       chatId={chat.id}
                       card={message.actionCard}
@@ -2384,7 +2394,7 @@ function ChatViewBody({
                       : null
                   ) : (
                     sentText(message)
-                  )}
+                  ))}
                   {!!message.a2uiSurfaces?.length &&
                     message.a2uiSurfaces.map((surface) => (
                       <A2uiSurface

@@ -1,4 +1,5 @@
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { TaskMessageFields } from "./shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "./shared/recipeDrafts";
 export type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "./shared/recipeDrafts";
@@ -370,7 +371,7 @@ export type ChatExportFormat = "md" | "txt" | "csv";
 export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; includeTools?: boolean; timeZone?: string };
 /** The agent a person picked for one message in a project chat, and the model for it ("project-chat-v1"). */
 export type MessageAgent = { botId: string; model?: ModelChoice };
-export type Message = {
+export type Message = TaskMessageFields & {
   /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
   projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to. */

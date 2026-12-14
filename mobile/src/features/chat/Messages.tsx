@@ -38,6 +38,8 @@ import { WorkflowActionCard } from "./WorkflowActionCard";
 import { A2uiSurface } from "./A2uiSurface";
 import { readAloudText } from "./readAloudText";
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
+import { taskChatCard } from "../../../../desktop/src/shared/taskChatCard";
+import { TaskMessageCard } from "./TaskMessageCard";
 import { ProjectResultCard } from "@/features/projects/ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { useChatPeople } from "./ChatPeopleLook";
@@ -418,10 +420,10 @@ function AgentCaption({ agent, routed, bots }: { agent: NonNullable<Message["age
   );
 }
 
-export function UserBubble({ message, index, timestamps, id, chatId = "", actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0, agentBots }: { /** A project chat's bots: the message shows who it went to. */ agentBots?: Map<string, Bot>; message: Message; index: number; timestamps: boolean; id: string; chatId?: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
+export function UserBubble({ message, index, timestamps, id, chatId = "", actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0, agentBots, taskCard }: { /** A project chat's bots: the message shows who it went to. */ agentBots?: Map<string, Bot>; message: Message; index: number; timestamps: boolean; id: string; chatId?: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; taskCard?: ReactNode; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
   const { colors, dark } = useTheme();
-  const left = side === "left";
-  const end = left ? "flex-start" : "flex-end";
+  const left = !taskCard && side === "left";
+  const end = left || taskCard ? "flex-start" : "flex-end";
   const corner = left ? { borderTopLeftRadius: first ? 6 : 20 } : { borderBottomRightRadius: 6 };
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
@@ -449,8 +451,8 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   // An answer to a bot's request shows the request it answered above it, as a quote does.
   const above = message.quote || message.answer?.title;
   const column = (
-    <View style={left ? { flex: 1, minWidth: 0, alignItems: end, gap: 4 } : { alignItems: end, gap: 4, paddingLeft: "16%" }}>
-      {!!agentBots && !!message.agent && <AgentCaption agent={message.agent} routed={message.routed} bots={agentBots} />}
+    <View style={taskCard ? { gap: space.sm } : left ? { flex: 1, minWidth: 0, alignItems: end, gap: 4 } : { alignItems: end, gap: 4, paddingLeft: "16%" }}>
+      {!taskCard && !!agentBots && !!message.agent && <AgentCaption agent={message.agent} routed={message.routed} bots={agentBots} />}
       {left && first && !!speaker && (
         <T variant="footnote" weight="500" numberOfLines={1} style={{ color: accentOf(person?.id ?? authorOf(message), dark) }}>
           {speaker}
@@ -545,8 +547,8 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
           })}
         </View>
       )}
-      {!!rest &&
-        (selecting ? (
+      {(!!rest || !!taskCard) &&
+        (selecting && rest ? (
           <View {...selectionTouch} style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
             <SelectableText text={rest} markdown={false} color={colors.onBubble} onDone={() => useSelecting.getState().id === id && select(null)} />
             {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
@@ -554,16 +556,16 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
         ) : (
           <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
-              <View style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
-                <Markdown text={rest} inline color={colors.onBubble} paths={paths} highlight={false} wrapCode={false} promptTags={message.promptTags} tagAction={message.mentions?.length ? tagAction : undefined} />
-                {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
+              <View style={taskCard ? undefined : { backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
+                {taskCard ?? <Markdown text={rest} inline color={colors.onBubble} paths={paths} highlight={false} wrapCode={false} promptTags={message.promptTags} tagAction={message.mentions?.length ? tagAction : undefined} />}
+                {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={taskCard ? { borderRadius: radius.lg } : { borderRadius: 20, ...corner }} />}
               </View>
             </DoubleTap>
           </MessageHold>
         ))}
       {media.length > 0 && <ArtifactChips items={media} align={end} />}
       <Reactions message={message} />
-      {timestamps && <Stamp time={message.time} align={end} />}
+      {timestamps && !taskCard && <Stamp time={message.time} align={end} />}
     </View>
   );
   // Someone else's: their badge at the top left (room kept for it under the first), then the column.
@@ -576,7 +578,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
     column
   );
   // A message with no words of its own (a file, a card) still opens the drawer, to react or reply.
-  if (rest || !actions) return bubble;
+  if (rest || taskCard || !actions) return bubble;
   const fallbackText = message.text ?? "";
   return <MessageHold onHold={() => holdMenu(message, index, actions, { copy: copyText(fallbackText), copyFormat: fallbackText ? copyInFormat(fallbackText, speaker ? "Message from " + speaker : "Message") : undefined })}>{bubble}</MessageHold>;
 }
@@ -620,16 +622,16 @@ function ReadAloud({ id, text, botId }: { id: string; text: string; botId?: stri
 }
 
 /** A bot's reply. A hold opens its drawer: reactions, Turn activity (when the turn did work), Reply, Fork from here, Mark unread, Pin message, Copy message, Read aloud (or Stop reading), Select text and Share. */
-function Reply({ message, index, id, botId, bot, title, markdown, actions, activity, paths, parts }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; bot?: Bot; title?: string; markdown: boolean; actions?: MessageActions; activity?: MessageMenuActions["activity"]; paths?: PathLinks; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
+function Reply({ message, index, id, botId, bot, title, markdown, actions, activity, paths, parts, taskCard }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; bot?: Bot; title?: string; markdown: boolean; actions?: MessageActions; activity?: MessageMenuActions["activity"]; paths?: PathLinks; taskCard?: ReactNode; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
   const { colors } = useTheme();
   const { agentMessages, agentBubbleColor, highlight, wrapCode } = useFeedLook();
   const feedWidth = useFeedWidth();
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
-  const asBubble = agentMessages === "bubbles" && !!message.text.trim();
+  const asBubble = !taskCard && agentMessages === "bubbles" && !!message.text.trim();
   const bubble = asBubble ? resolveAgentBubble(bot?.bubbleColor, agentBubbleColor, colors.surface, colors.ink) : null;
   const textColor = bubble?.isCustom ? bubble.textColor : undefined;
-  const fits = bubbleFitsContent(message.text, !!parts?.some((part) => part.kind !== "text"));
+  const fits = bubble && bubbleFitsContent(message.text, !!parts?.some((part) => part.kind !== "text"));
   // On the canvas a reply's text is as wide as the list's rows, so a table in it is drawn once. A bubble's width is its own.
   const tableWidth = bubble || feedWidth <= 0 ? undefined : feedWidth;
   const wrapBubble = (body: ReactNode) =>
@@ -690,9 +692,10 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
               const allVisual = visualMediaFromParts(parts);
               return (
                 <View style={{ gap: space.md }}>
+                  {taskCard}
                   {display.map((part, at) =>
                     part.kind === "text" ? (
-                      <Markdown key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id + ":" + at} width={tableWidth} />
+                      !taskCard && <Markdown key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id + ":" + at} width={tableWidth} />
                     ) : part.kind === "gallery" ? (
                       <MediaCarousel key={`g:${at}:${part.items[0]?.id ?? at}`} items={part.items} allItems={allVisual} />
                     ) : (
@@ -703,7 +706,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
               );
             })()
           ) : (
-            <Markdown text={message.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} width={tableWidth} />
+            taskCard ?? <Markdown text={message.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} width={tableWidth} />
           ),
         )}
       </DoubleTap>
@@ -766,11 +769,23 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   const links = useMessageLinks(chatId, message.text ?? "", message.role !== "command" && !(latest && run?.status === "Working"));
   // A project's result card ("project-coordinator-v1"): Botkins' notice about a thread or a task, never a bot's reply.
   if (message.projectCard) return <ProjectResultCard card={message.projectCard} bots={bots} onOpenChat={onOpenChat} />;
+  const task = taskChatCard(message);
+  const recipient = message.agent?.botId ?? (group ? undefined : chatBot);
+  const taskCard = task && (
+    <TaskMessageCard
+      id={chatId + ":" + item.key}
+      card={task}
+      recipient={recipient ? bots.get(recipient)?.name : undefined}
+      time={message.time}
+      links={links}
+      hold={holdFold}
+    />
+  );
   if (message.role === "user") {
-    if (isAgentMessage(message)) {
+    if (!taskCard && isAgentMessage(message)) {
       return <IncomingAgentMessage message={message} bots={bots} calledBotId={chatBot} />;
     }
-    if (item.receipt || isAnswerReceipt(message)) {
+    if (!taskCard && (item.receipt || isAnswerReceipt(message))) {
       const label = answerReceiptLabel(message);
       return (
         <View style={{ alignSelf: "flex-end", paddingVertical: 2, paddingHorizontal: 4 }} accessible accessibilityLabel={label}>
@@ -784,8 +799,8 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     const author = authorOf(message);
     const person = side === "left" ? (people.get(author) ?? { id: author, name: personTag(message, undefined, me, people) }) : undefined;
     return (
-      <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps}>
-        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={projectChat ? bots : undefined} />
+      <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
+        <UserBubble message={message} index={item.index} timestamps={timestamps} id={chatId + ":" + item.key} chatId={chatId} actions={actions} paths={links.paths} media={links.media} taskCard={taskCard} side={side} speaker={personTag(message, run, me, people)} person={person} first={!continues} highlightSeq={highlightSeq} agentBots={projectChat ? bots : undefined} />
       </SwipeRow>
     );
   }
@@ -822,7 +837,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   // A group chat's turn keeps its work line under its last reply; any other turn draws its work in place (turn.ts).
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>
-      {(group || item.externalReply) && <Speaker bot={message.botId || item.externalReply ? speakerBot : undefined} />}
+      {!taskCard && (group || item.externalReply) && <Speaker bot={message.botId || item.externalReply ? speakerBot : undefined} />}
       {message.actionCard ? (
         <CardHold message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || message.actionCard.title} title={message.actionCard.title || exportTitle}>
           <WorkflowActionCard chatId={chatId} card={message.actionCard} rich={rich} onOpenChat={onOpenChat} />
@@ -830,8 +845,8 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       ) : message.voiceCaption ? (
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
-        <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps}>
-          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} />
+        <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
+          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} taskCard={taskCard} />
         </SwipeRow>
       )}
       {!!message.a2uiSurfaces?.length &&
@@ -864,7 +879,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         itemKey={item.key}
         message={message}
         speaker={speaker}
-        timestamps={timestamps}
+        timestamps={timestamps && !taskCard}
         fold={item.fold}
         holdFold={holdFold}
       />

@@ -1783,6 +1783,7 @@ export class Tasks {
         const turn = this.ws.send(chatId, prompt, {
           title: reviewTitle,
           taskReviewId: task.id,
+          taskResult: notice.taskResult,
         });
         turn.catch((error) => console.error("Task review notify:", error.message));
         this.ws.events?.emit("task.creatorNotified", { task, chatId, autoAccepted: false, mode: "turn" });
@@ -1798,6 +1799,7 @@ export class Tasks {
         steer: false,
         title: reviewTitle,
         taskReviewId: task.id,
+        taskResult: notice.taskResult,
         text: prompt,
         attachments: [],
       });
