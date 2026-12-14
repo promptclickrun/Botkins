@@ -717,6 +717,9 @@ export function TaskDrawer({
                   Assignee
                   <select value={encodeActor(assignee)} disabled={currentRunning} onChange={(e) => setAssignee(decodeActor(e.target.value))}>
                     <option value="">Unassigned</option>
+                    {assignee?.kind === "external" && !external.some(a => a.id === assignee.id) && (
+                      <option value={encodeActor(assignee)} disabled>{actorDisplayName(assignee, state.bots, people)} (unavailable)</option>
+                    )}
                     {directory.error && <option disabled>{directory.error}</option>}
                     {externalOptions}
                     <optgroup label="Bots">

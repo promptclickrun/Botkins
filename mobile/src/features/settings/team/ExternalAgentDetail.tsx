@@ -16,37 +16,33 @@ import {
   buildSetupGuide,
   cloneExternalPolicy,
   deliveryStatusBadge,
+  threadActivity,
+  activityLabel,
   diffPolicySummary,
   EXTERNAL_AGENTS_CAPABILITY,
-  EXTERNAL_CLIENT_OPTIONS,
+  clientOptions,
+  supportedPickup,
   EXTERNAL_CLOSED_CLIENT_NOTE,
   EXTERNAL_OWNER_BOUNDARY_NOTE,
-  EXTERNAL_PICKUP_OPTIONS,
-  EXTERNAL_RESOURCE_ACTION_LABELS,
-  EXTERNAL_RESOURCE_KINDS,
+  pickupOptions,
   EXTERNAL_TEMPLATE_NOTES,
   policyAsOverrides,
   policyBotMode,
   refreshExternalAgentDetail,
   refreshExternalAgentsOverview,
-  resourceEnabled,
-  resourceSummary,
   revokeImpactText,
   setExternalAgentDetail,
   setExternalAgentsOverview,
-  setResourceGrant,
   toggleIncludeFutureBots,
-  toggleResourceEnabled,
-  toggleResourceId,
   useExternalAgentsStore,
   type ExternalClientKind,
   type ExternalIssuedCredential,
   type ExternalPickupMode,
   type ExternalPolicy,
-  type ExternalResourceKind,
   type ExternalUiSelectorMode,
 } from "@/state/externalAgents";
-import { Badge, Button, EmptyState, Field, Group, IconButton, Label, LoadingGrid, Page, Row, Segmented, space, switchColors, T, useOnShow, useTheme } from "@/ui";
+import { Badge, Button, EmptyState, Group, IconButton, Label, LoadingGrid, Page, Row, Segmented, space, switchColors, T, useOnShow, useTheme } from "@/ui";
+import { ExternalAgentResourceEditor, scheduledIntervalOptions } from "./ExternalAgentResourceEditor";
 
 type DetailTab = "bots" | "resources" | "availability" | "setup" | "history";
 
@@ -98,7 +94,6 @@ function AgentDetailBody({
   const [tab, setTab] = useState<DetailTab>(initialTab);
   const [draft, setDraft] = useState<ExternalPolicy | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [wikiInput, setWikiInput] = useState("");
   const [issuedToken, setIssuedToken] = useState<ExternalIssuedCredential | null>(null);
   const [revealToken, setRevealToken] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -151,7 +146,7 @@ function AgentDetailBody({
   const { mode, includeFutureBots } = policyBotMode(draft);
   const diff = diffPolicySummary(principal.effective, draft, bots);
   const dirty = diff.length > 0;
-  const badge = deliveryStatusBadge(principal.delivery);
+  const badge = deliveryStatusBadge(online ? principal.delivery : { ...principal.delivery, observed: "unverified" });
   const guide = buildSetupGuide({
     name: principal.profile.name,
     client: principal.delivery.client,
@@ -231,25 +226,6 @@ function AgentDetailBody({
         },
       ],
     );
-  };
-
-  const itemsFor = (kind: ExternalResourceKind): { id: string; label: string }[] => {
-    const r = overview?.resources;
-    if (!r) return [];
-    switch (kind) {
-      case "chats":
-        return r.chats.map((c) => ({ id: c.id, label: c.title }));
-      case "projects":
-        return r.projects.map((p) => ({ id: p.id, label: p.name }));
-      case "wiki":
-        return r.wiki.map((w) => ({ id: w.path, label: w.title === w.path ? w.path : `${w.title} (${w.path})` }));
-      case "tasks":
-        return r.tasks.map((t) => ({ id: t.id, label: t.title }));
-      case "workflows":
-        return r.workflows.map((w) => ({ id: w.id, label: w.name }));
-      case "attachments":
-        return [];
-    }
   };
 
   return (
@@ -387,106 +363,14 @@ function AgentDetailBody({
 
       {tab === "resources" && (
         <>
-          <T variant="subhead" color="muted" style={{ paddingHorizontal: space.xs }}>
-            {principal.profile.name} can only read its own threads. Additional access starts off.
-          </T>
-
-          {EXTERNAL_RESOURCE_KINDS.map((kind) => {
-            const grant = draft.resources[kind.id];
-            const on = resourceEnabled(grant);
-            const items = itemsFor(kind.id);
-            return (
-              <Group key={kind.id}>
-                <Row
-                  title={kind.label}
-                  subtitle={on ? resourceSummary(grant) : kind.help}
-                  subtitleLines={2}
-                  trailing={
-                    <Switch
-                      accessibilityLabel={kind.label}
-                      value={on}
-                      disabled={!online || revoked}
-                      onValueChange={(checked) => setDraft(toggleResourceEnabled(draft, kind.id, checked))}
-                      {...switchColors(colors, on)}
-                    />
-                  }
-                />
-                {on && (
-                  <View style={{ paddingHorizontal: space.md, paddingBottom: space.md, gap: space.sm }}>
-                    <Segmented
-                      value={grant.mode}
-                      onChange={(v) => setDraft(setResourceGrant(draft, kind.id, { mode: v as ExternalUiSelectorMode }))}
-                      options={[
-                        { value: "selected", label: "Selected" },
-                        { value: "all", label: "All" },
-                        { value: "allExcept", label: "All except" },
-                      ]}
-                    />
-                    {kind.actions.map((action) => {
-                      const has = grant.actions.includes(action);
-                      return (
-                        <Row
-                          key={action}
-                          title={EXTERNAL_RESOURCE_ACTION_LABELS[action] ?? action}
-                          trailing={
-                            <Switch
-                              accessibilityLabel={`${kind.label}: ${EXTERNAL_RESOURCE_ACTION_LABELS[action] ?? action}`}
-                              value={has}
-                              disabled={!online || revoked}
-                              onValueChange={(checked) => {
-                                const nextActions = checked
-                                  ? [...new Set([...grant.actions, action])]
-                                  : grant.actions.filter((a) => a !== action);
-                                setDraft(setResourceGrant(draft, kind.id, { actions: nextActions }));
-                              }}
-                              {...switchColors(colors, has)}
-                            />
-                          }
-                        />
-                      );
-                    })}
-                    {(grant.mode === "selected" || grant.mode === "allExcept") &&
-                      items.map((item) => {
-                        const picked = grant.ids.includes(item.id);
-                        return (
-                          <Row
-                            key={item.id}
-                            title={item.label}
-                            trailing={picked ? <Check size={17} color={colors.accent} /> : undefined}
-                            disabled={!online || revoked}
-                            onPress={() => setDraft(toggleResourceId(draft, kind.id, item.id, !picked))}
-                          />
-                        );
-                      })}
-                    {kind.id === "wiki" && (grant.mode === "selected" || grant.mode === "allExcept") && !revoked && (
-                      <View style={{ gap: space.xs }}>
-                        <Field
-                          placeholder="Add wiki page or folder/ (e.g. plans/)"
-                          value={wikiInput}
-                          onChangeText={setWikiInput}
-                        />
-                        <Button
-                          title="Add wiki path"
-                          variant="secondary"
-                          disabled={!wikiInput.trim()}
-                          onPress={() => {
-                            const raw = wikiInput.trim();
-                            if (!raw) return;
-                            setDraft(toggleResourceId(draft, "wiki", raw, true));
-                            setWikiInput("");
-                          }}
-                        />
-                      </View>
-                    )}
-                  </View>
-                )}
-              </Group>
-            );
-          })}
-
-          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-            {EXTERNAL_OWNER_BOUNDARY_NOTE}
-          </T>
+          <ExternalAgentResourceEditor
+            intro={`${principal.profile.name} can only read its own threads. Additional access starts off.`}
+            policy={draft}
+            resources={overview?.resources}
+            disabled={!online || revoked}
+            onChange={setDraft}
+            footer={EXTERNAL_OWNER_BOUNDARY_NOTE}
+          />
 
           {!revoked && (
             <Button
@@ -505,7 +389,7 @@ function AgentDetailBody({
         <>
           <Group>
             <Row
-              title="Last activity"
+              title="Last change"
               value={principal.lastActivityAt ? ago(principal.lastActivityAt) : "Never"}
             />
             <Row
@@ -528,7 +412,7 @@ function AgentDetailBody({
               }
             />
             <Row
-              title="Queued requests"
+              title="Open requests"
               value={String(principal.queuedItems.length)}
             />
             {principal.queuedItems.map((item) => (
@@ -536,17 +420,30 @@ function AgentDetailBody({
                 key={item.requestId}
                 title={item.chatTitle || item.requestId}
                 subtitle={item.botName || item.botId}
-                trailing={<Badge label="Queued" tone="neutral" />}
+                trailing={<Badge label={(item.state ?? "pending").replaceAll("_", " ")} tone="neutral" />}
               />
             ))}
           </Group>
 
+          <Button title="Refresh activity" disabled={!online || busy || dirty} onPress={() => void refreshExternalAgentDetail(id)} />
+          {threadActivity(detail.activity).map(thread => (
+            <View key={thread.id} style={{ gap: space.xs }}>
+              <Label>{thread.title}</Label>
+              <Group>
+                {thread.items.map(item => (
+                  <Row key={item.eventId} title={`${item.actor} · ${ago(item.at)}`}
+                    subtitle={[item.text, ...item.attachments.map(name => `Attachment: ${name}`), item.decision && "Answer in Inbox."].filter(Boolean).join("\n")}
+                    subtitleLines={0} trailing={<Badge label={activityLabel(item)} tone="neutral" />} />
+                ))}
+              </Group>
+            </View>
+          ))}
           <View style={{ gap: space.xs }}>
-            <Label>Delivery modes</Label>
+            <Label>Pickup preference</Label>
             <Group>
-              {EXTERNAL_PICKUP_OPTIONS.map((opt) => {
+              <Row title="Registered webhooks" value={String(detail.webhooks.length)} />
+              {pickupOptions(principal.delivery.client, overview?.listener).map((opt) => {
                 const selected = principal.delivery.pickup === opt.id;
-                const liveNow = opt.id === "live" && detail.webhooks.length > 0;
                 return (
                   <Row
                     key={opt.id}
@@ -555,7 +452,6 @@ function AgentDetailBody({
                     subtitleLines={2}
                     trailing={
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        {liveNow && <Badge label={`${detail.webhooks.length} webhook`} tone="success" />}
                         {selected && <Check size={18} color={colors.accent} />}
                       </View>
                     }
@@ -569,6 +465,23 @@ function AgentDetailBody({
               {EXTERNAL_CLOSED_CLIENT_NOTE}
             </T>
           </View>
+
+          {principal.delivery.pickup === "scheduled" && !revoked && (
+            <View
+              style={{ gap: space.xs, opacity: !online || busy ? 0.5 : 1 }}
+              pointerEvents={!online || busy ? "none" : "auto"}
+            >
+              <Label>Expected check interval</Label>
+              <Segmented
+                value={String(principal.delivery.intervalMinutes ?? 10)}
+                onChange={(v) => {
+                  if (!online || busy || revoked) return;
+                  updateSetup({ intervalMinutes: Number(v) });
+                }}
+                options={scheduledIntervalOptions(principal.delivery.intervalMinutes)}
+              />
+            </View>
+          )}
         </>
       )}
 
@@ -578,8 +491,8 @@ function AgentDetailBody({
             <Label>Client interface</Label>
             <Segmented
               value={principal.delivery.client}
-              onChange={(v) => updateSetup({ client: v as ExternalClientKind })}
-              options={EXTERNAL_CLIENT_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }))}
+              onChange={(v) => updateSetup({ client: v as ExternalClientKind, pickup: supportedPickup(v as ExternalClientKind, principal.delivery.pickup, overview?.listener) })}
+              options={clientOptions(overview?.listener).map((opt) => ({ value: opt.id, label: opt.label }))}
             />
           </View>
 
@@ -592,7 +505,7 @@ function AgentDetailBody({
                 subtitleLines={3}
                 trailing={
                   idx === 2 ? (
-                    <Badge label={revoked ? "Revoked" : "Connected"} tone={revoked ? "danger" : "success"} />
+                    <Badge label={revoked ? "Revoked" : badge.label} tone={revoked ? "danger" : badge.tone === "ok" ? "success" : "neutral"} />
                   ) : undefined
                 }
               />

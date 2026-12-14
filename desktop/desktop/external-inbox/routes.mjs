@@ -77,6 +77,15 @@ export class InboxRoutes {
     return row && JSON.parse(row.data);
   }
 
+  activity(scopes) {
+    const rows = this.db.prepare(`SELECT e.data, e.scope, r.finishedAt FROM events e
+      JOIN requests r USING(requestId) JOIN conversations c USING(conversationId)
+      WHERE e.scope IN (SELECT value FROM json_each(?)) AND c.removed = 0
+      AND json_extract(e.data, '$.type') NOT IN ('claim', 'acknowledge', 'renew')
+      ORDER BY e.seq DESC LIMIT 30`).all(JSON.stringify(scopes));
+    return rows.map(row => ({ event: JSON.parse(row.data), botId: JSON.parse(row.scope)[1], open: row.finishedAt === null }));
+  }
+
   waitingTurns() {
     return this.db.prepare(`SELECT json_extract(origin, '$.turnId') AS id FROM requests r
       WHERE origin IS NOT NULL AND (finishedAt IS NULL OR EXISTS (

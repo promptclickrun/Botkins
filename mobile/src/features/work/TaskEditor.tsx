@@ -33,6 +33,7 @@ import type {
 import { useBots, useCapability, useMember, usePart, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { externalActors, type ExternalChoice } from "../../../../desktop/src/shared/externalActors";
+import type { ExternalPrincipalSummary } from "../../../../desktop/src/shared/externalAgents";
 import { useExternalActors } from "./useExternalActors";
 import { showToast, useApp } from "@/state/store";
 import { ago } from "@/state/time";
@@ -117,9 +118,33 @@ export default function TaskEditor() {
   );
 }
 
+export type UnavailableExternalActor = {
+  id: string;
+  name: string;
+  label: string;
+  revoked: boolean;
+};
+
+/** Describes an existing external actor that is not among the currently eligible choices. */
+export function unavailableExternalActor(
+  id: string,
+  directory: readonly ExternalPrincipalSummary[],
+): UnavailableExternalActor {
+  const entry = directory.find((p) => p.id === id);
+  const revoked = entry?.status === "revoked";
+  const name = entry?.profile.name?.trim() || (id ? `External agent ${id.slice(-8)}` : "External agent");
+  return {
+    id,
+    name,
+    label: `${name} (${revoked ? "revoked" : "unavailable"})`,
+    revoked,
+  };
+}
+
 /** Horizontal Actor chip picker (bots + people + optional none). */
 function ActorChips({
   external = [],
+  externalDirectory = [],
   bots,
   people,
   value,
@@ -131,10 +156,15 @@ function ActorChips({
   people: readonly PersonOption[];
   value: TaskActor | null;
   external?: ExternalChoice[];
+  externalDirectory?: readonly ExternalPrincipalSummary[];
   onChange: (actor: TaskActor | null) => void;
   none?: string;
   disabled?: boolean;
 }) {
+  const unavailable =
+    value?.kind === "external" && !external.some((agent) => agent.id === value.id)
+      ? unavailableExternalActor(value.id, externalDirectory)
+      : null;
   return (
     <ScrollView
       horizontal
@@ -145,8 +175,24 @@ function ActorChips({
       pointerEvents={disabled ? "none" : "auto"}
     >
       {!!none && <Chip label={none} selected={value === null} onPress={() => onChange(null)} />}
-      {external.map(agent => <Chip key={agent.id} label={`${agent.name} (external)`}
-        selected={value?.kind === "external" && value.id === agent.id} onPress={() => onChange({ kind: "external", id: agent.id })} />)}
+      {unavailable && (
+        <Chip
+          key={"external:unavailable:" + unavailable.id}
+          label={unavailable.label}
+          icon={CircleAlert}
+          selected
+          accessibilityLabel={unavailable.label}
+          onPress={() => {}}
+        />
+      )}
+      {external.map((agent) => (
+        <Chip
+          key={"external:" + agent.id}
+          label={`${agent.name} (external)`}
+          selected={value?.kind === "external" && value.id === agent.id}
+          onPress={() => onChange({ kind: "external", id: agent.id })}
+        />
+      ))}
       {bots.map((bot) => (
         <Chip
           key={"bot:" + bot.id}
@@ -169,9 +215,10 @@ function ActorChips({
   );
 }
 
-/** Multi-select reviewer chip picker (bots + people). */
+/** Multi-select reviewer chip picker (bots + people + external agents with confirmed removal for unavailable ones). */
 function ReviewerChips({
   external,
+  externalDirectory = [],
   bots,
   people,
   values,
@@ -182,13 +229,56 @@ function ReviewerChips({
   people: readonly PersonOption[];
   values: TaskActor[];
   external: ExternalChoice[];
+  externalDirectory?: readonly ExternalPrincipalSummary[];
   onChange: (next: TaskActor[]) => void;
   disabled?: boolean;
 }) {
+  const unavailable = values
+    .filter((r) => r.kind === "external" && !external.some((agent) => agent.id === r.id))
+    .map((actor) => ({ actor, info: unavailableExternalActor(actor.id, externalDirectory) }));
+
   const toggle = (actor: TaskActor) => {
     const exists = values.some((r) => sameActor(r, actor));
     onChange(exists ? values.filter((r) => !sameActor(r, actor)) : [...values, actor]);
   };
+
+  const askRemoveUnavailable = (actor: TaskActor, info: UnavailableExternalActor) => {
+    Alert.alert(
+      `Remove ${info.name}?`,
+      info.revoked
+        ? `${info.name} is revoked and can no longer review this task. It will be removed from reviewers when you save.`
+        : `${info.name} is unavailable for this task. It will be removed from reviewers when you save.`,
+      [
+        { text: "Keep reviewer", style: "cancel" },
+        {
+          text: "Remove reviewer",
+          style: "destructive",
+          onPress: () => onChange(values.filter((r) => !sameActor(r, actor))),
+        },
+      ],
+    );
+  };
+
+  const handleAutoAccept = () => {
+    if (unavailable.length === 0) {
+      onChange([]);
+      return;
+    }
+    const names = unavailable.map((item) => item.info.name).join(", ");
+    Alert.alert(
+      unavailable.length === 1 ? `Remove ${names}?` : "Remove unavailable reviewers?",
+      `Switching to auto-accept removes ${names} and clears the reviewer list when you save.`,
+      [
+        { text: "Keep reviewers", style: "cancel" },
+        {
+          text: "Remove reviewers",
+          style: "destructive",
+          onPress: () => onChange([]),
+        },
+      ],
+    );
+  };
+
   return (
     <ScrollView
       horizontal
@@ -198,10 +288,27 @@ function ReviewerChips({
       contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
       pointerEvents={disabled ? "none" : "auto"}
     >
-      <Chip label="Auto-accept" selected={values.length === 0} onPress={() => onChange([])} />
-      {external.map(agent => {
+      <Chip label="Auto-accept" selected={values.length === 0} onPress={handleAutoAccept} />
+      {unavailable.map(({ actor, info }) => (
+        <Chip
+          key={"external:unavailable:" + info.id}
+          label={info.label}
+          icon={CircleAlert}
+          selected
+          accessibilityLabel={`Remove reviewer ${info.label}`}
+          onPress={() => askRemoveUnavailable(actor, info)}
+        />
+      ))}
+      {external.map((agent) => {
         const actor: TaskActor = { kind: "external", id: agent.id };
-        return <Chip key={agent.id} label={`${agent.name} (external)`} selected={values.some(r => sameActor(r, actor))} onPress={() => toggle(actor)} />;
+        return (
+          <Chip
+            key={"external:" + agent.id}
+            label={`${agent.name} (external)`}
+            selected={values.some((r) => sameActor(r, actor))}
+            onPress={() => toggle(actor)}
+          />
+        );
       })}
       {people.map((person) => {
         const actor: TaskActor = { kind: "person", id: person.id };
@@ -314,7 +421,27 @@ function Editor({
   const [projectId, setProjectId] = useState<string | null>(
     task ? (task.projectId ?? null) : (initialProjectId ?? parentEpicInit?.projectId ?? null),
   );
-  const external = externalActors(useExternalActors(), bots, "tasks", task?.id, projectId);
+  const externalDirectory = useExternalActors();
+  const external = useMemo(
+    () => externalActors(externalDirectory, bots, "tasks", task?.id, projectId),
+    [externalDirectory, bots, task?.id, projectId],
+  );
+  const assigneeUnavailable =
+    assignee?.kind === "external" && !external.some((agent) => agent.id === assignee.id)
+      ? unavailableExternalActor(assignee.id, externalDirectory)
+      : null;
+  const unavailableReviewers = reviewers
+    .filter((r) => r.kind === "external" && !external.some((agent) => agent.id === r.id))
+    .map((r) => unavailableExternalActor(r.id, externalDirectory));
+  const displayActor = (actor: TaskActor | null | undefined) => {
+    if (actor?.kind === "external") {
+      const entry = externalDirectory.find((p) => p.id === actor.id);
+      if (entry?.profile.name?.trim()) {
+        return entry.status === "revoked" ? `${entry.profile.name.trim()} (revoked)` : entry.profile.name.trim();
+      }
+    }
+    return actorDisplayName(actor, bots, people);
+  };
   const [parentId, setParentId] = useState<string | null>(
     task ? (task.parentId ?? null) : initialKind === "epic" ? null : initialParentId,
   );
@@ -547,7 +674,7 @@ function Editor({
               return (
                 <Badge
                   key={actorKey(r)}
-                  label={`${actorDisplayName(r, bots, people)} · ${dec ? (dec.decision === "approved" ? "Approved" : "Changes") : "Pending"}`}
+                  label={`${displayActor(r)} · ${dec ? (dec.decision === "approved" ? "Approved" : "Changes") : "Pending"}`}
                   tone={dec?.decision === "approved" ? "success" : dec?.decision === "changes_requested" ? "danger" : "neutral"}
                 />
               );
@@ -658,19 +785,60 @@ function Editor({
       {!isEpic && (
         <View>
           <Label>Assignee</Label>
-          <ActorChips external={external} bots={shownBots} people={people} value={assignee} onChange={setAssignee} none="Unassigned" disabled={structureLocked} />
+          <ActorChips
+            external={external}
+            externalDirectory={externalDirectory}
+            bots={shownBots}
+            people={people}
+            value={assignee}
+            onChange={setAssignee}
+            none="Unassigned"
+            disabled={structureLocked}
+          />
+          {assigneeUnavailable && (
+            <T variant="footnote" color="danger" style={{ paddingHorizontal: space.xs, marginTop: space.xs }}>
+              {structureLocked
+                ? `${assigneeUnavailable.name} is ${assigneeUnavailable.revoked ? "revoked" : "unavailable"} for this task.`
+                : assigneeUnavailable.revoked
+                  ? `${assigneeUnavailable.name} is revoked and can no longer work on this task. Choose another assignee or unassign.`
+                  : `${assigneeUnavailable.name} is unavailable for this task. Choose another assignee or unassign.`}
+            </T>
+          )}
         </View>
       )}
 
       <View>
         <Label>Orchestrator</Label>
-        <ActorChips bots={shownBots} people={people} value={orchestrator} onChange={setOrchestrator} none="None" disabled={locked} />
+        <ActorChips
+          externalDirectory={externalDirectory}
+          bots={shownBots}
+          people={people}
+          value={orchestrator}
+          onChange={setOrchestrator}
+          none="None"
+          disabled={locked}
+        />
       </View>
 
       {!isEpic && (
         <View style={{ gap: space.sm }}>
           <Label>Reviewers</Label>
-          <ReviewerChips external={external} bots={shownBots} people={people} values={reviewers} onChange={setReviewers} disabled={locked} />
+          <ReviewerChips
+            external={external}
+            externalDirectory={externalDirectory}
+            bots={shownBots}
+            people={people}
+            values={reviewers}
+            onChange={setReviewers}
+            disabled={locked}
+          />
+          {unavailableReviewers.length > 0 && (
+            <T variant="footnote" color="danger" style={{ paddingHorizontal: space.xs }}>
+              {locked
+                ? `${unavailableReviewers.map((u) => u.label).join(", ")} can no longer review this task.`
+                : "Tap a revoked or unavailable external reviewer to remove it."}
+            </T>
+          )}
           {reviewers.length > 1 && (
             <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
               <Segmented options={REVIEW_RULES} value={reviewRule} onChange={setReviewRule} />
@@ -884,7 +1052,7 @@ function Editor({
                   key={child.id}
                   leading={<IconTile icon={CheckSquare} color={colors.accent} size={32} />}
                   title={child.title}
-                  subtitle={`${actorDisplayName(effectiveAssignee(child), bots, people)} · ${STATUS_LABEL[child.status]}`}
+                  subtitle={`${displayActor(effectiveAssignee(child))} · ${STATUS_LABEL[child.status]}`}
                   chevron
                   onPress={() => router.push({ pathname: "/task/[id]", params: { id: child.id } })}
                 />

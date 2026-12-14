@@ -29,15 +29,19 @@ import {
   cloneExternalPolicy,
   countAccessibleBots,
   deliveryStatusBadge,
+  threadActivity,
+  activityLabel,
   diffPolicySummary,
   emptyExternalPolicy,
   EXTERNAL_AGENTS_CAPABILITY,
   EXTERNAL_BOT_GRANT_LABELS,
   EXTERNAL_BOT_GRANTS,
-  EXTERNAL_CLIENT_OPTIONS,
+  clientOptions,
+  supportedPickup,
+  scheduledIntervals,
   EXTERNAL_CLOSED_CLIENT_NOTE,
   EXTERNAL_OWNER_BOUNDARY_NOTE,
-  EXTERNAL_PICKUP_OPTIONS,
+  pickupOptions,
   EXTERNAL_RESOURCE_ACTION_LABELS,
   EXTERNAL_RESOURCE_KINDS,
   EXTERNAL_TEMPLATE_NOTES,
@@ -107,7 +111,8 @@ export default function ExternalAgentsSettings({ state }: { state: State }) {
   const remote = state.remote?.using;
   const hostName = remote?.name || "This computer";
   const hostId = remote?.id;
-  const supported = !remote || remote.capabilities.includes(EXTERNAL_AGENTS_CAPABILITY);
+  const offline = remote && remote.state !== "online";
+  const supported = !remote || (!offline && remote.capabilities.includes(EXTERNAL_AGENTS_CAPABILITY));
 
   const [overview, setOverview] = useState<ExternalAgentsOverview>();
   const [loading, setLoading] = useState(supported);
@@ -150,6 +155,7 @@ export default function ExternalAgentsSettings({ state }: { state: State }) {
     };
   }, [loadOverview, supported]);
 
+  if (offline) return <p role="status">Reconnect to {remote.name} to check external agents.</p>;
   if (outdated && remote) {
     return <UpdateHost name={remote.name} hostId={remote.id} what="manage external agents from here" />;
   }
@@ -316,9 +322,9 @@ function DirectoryView({
             const badge = deliveryStatusBadge(agent.delivery);
             const botsText = agent.botCount === 1 ? "1 bot" : `${agent.botCount} bots`;
             const activityText = agent.delivery.webhooks > 0
-              ? "Subscribed"
+              ? "Webhook registered"
               : agent.lastActivityAt
-                ? `Last activity ${when(agent.lastActivityAt)}`
+                 ? `Last change ${when(agent.lastActivityAt)}`
                 : "No activity yet";
             return (
               <button
@@ -334,7 +340,7 @@ function DirectoryView({
                   <span className="set-name">{agent.profile.name}</span>
                   <small>
                     {botsText} · {activityText}
-                    {agent.delivery.queued > 0 ? ` · ${agent.delivery.queued} queued` : ""}
+                    {agent.delivery.queued > 0 ? ` · ${agent.delivery.queued} open` : ""}
                   </small>
                 </div>
                 <div className="set-control ext-dir-trail">
@@ -656,14 +662,17 @@ function ConnectWizard({
               <small>Choose a supported client interface.</small>
             </div>
             <div className="ext-seg" role="radiogroup" aria-label="Connection interface">
-              {EXTERNAL_CLIENT_OPTIONS.map((opt) => (
+              {clientOptions(overview.listener).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   role="radio"
                   aria-checked={client === opt.id}
                   className={client === opt.id ? "active" : ""}
-                  onClick={() => setClient(opt.id)}
+                  onClick={() => {
+                    setClient(opt.id);
+                    setPickup(supportedPickup(opt.id, pickup, overview.listener));
+                  }}
                 >
                   {opt.label}
                 </button>
@@ -677,7 +686,7 @@ function ConnectWizard({
               <small>How this client will read its Inbox.</small>
             </div>
             <div className="ext-radio-list" role="radiogroup" aria-label="Pickup mode">
-              {EXTERNAL_PICKUP_OPTIONS.map((opt) => (
+              {pickupOptions(client, overview.listener).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -700,10 +709,7 @@ function ConnectWizard({
             <Row label="Check cadence" help="Recommended interval for client polling scripts.">
               {(id) => (
                 <select id={id} value={intervalMinutes} onChange={(e) => setIntervalMinutes(Number(e.target.value))}>
-                  <option value={5}>Every 5 minutes</option>
-                  <option value={10}>Every 5–10 minutes</option>
-                  <option value={15}>Every 15 minutes</option>
-                  <option value={30}>Every 30 minutes</option>
+                  {scheduledIntervals().map(n => <option key={n} value={n}>Every {n} minutes</option>)}
                 </select>
               )}
             </Row>
@@ -1151,7 +1157,7 @@ function AgentDetailView({
           <Group title="Availability">
             <div className="set-row">
               <div className="set-label">
-                <strong>Last activity</strong>
+                <strong>Last change</strong>
                 <small>{principal.lastActivityAt ? when(principal.lastActivityAt) : "No activity recorded yet."}</small>
               </div>
               <div className="set-control">
@@ -1175,18 +1181,14 @@ function AgentDetailView({
             </div>
             <div className="set-row">
               <div className="set-label">
-                <strong>Queued requests</strong>
+                <strong>Open requests</strong>
                 <small>
                   {principal.queuedItems.length === 0
                     ? "No requests waiting in this agent's Inbox."
-                    : `${principal.queuedItems.length} request(s) waiting for pickup.`}
+                    : `${principal.queuedItems.length} awaiting completion.`}
                 </small>
               </div>
-              {principal.queuedItems.length > 0 && (
-                <div className="set-control">
-                  <span className="ext-pill">Queued</span>
-                </div>
-              )}
+              <button type="button" className="set-button" disabled={busy || dirty} onClick={() => void loadDetail()}>Refresh activity</button>
             </div>
             {principal.queuedItems.map((item) => (
               <div className="set-row" key={item.requestId}>
@@ -1198,16 +1200,31 @@ function AgentDetailView({
                   </small>
                 </div>
                 <div className="set-control">
-                  <span className="ext-pill">Queued</span>
+                  <span className="ext-pill">{(item.state ?? "pending").replaceAll("_", " ")}</span>
                 </div>
               </div>
             ))}
           </Group>
 
-          <Group title="Delivery modes" footer={EXTERNAL_CLOSED_CLIENT_NOTE}>
-            {EXTERNAL_PICKUP_OPTIONS.map((opt) => {
+          {threadActivity(detail.activity).map(thread => (
+            <Group key={thread.id} title={thread.title}>
+              {thread.items.map(item => (
+                <div className="set-row" key={item.eventId}>
+                  <div className="set-label">
+                    <strong>{item.actor} · {when(item.at)}</strong>
+                    <small>{item.text}</small>
+                    {item.attachments.map((name, i) => <small key={i}>Attachment: {name}</small>)}
+                    {item.decision && <small>Answer in Inbox.</small>}
+                  </div>
+                  <span className="ext-pill">{activityLabel(item)}</span>
+                </div>
+              ))}
+            </Group>
+          ))}
+          <Group title="Pickup preference" footer={EXTERNAL_CLOSED_CLIENT_NOTE}>
+            <div className="set-row"><span>Registered webhooks</span><span>{detail.webhooks.length}</span></div>
+            {pickupOptions(principal.delivery.client, overview.listener).map((opt) => {
               const selected = principal.delivery.pickup === opt.id;
-              const liveNow = opt.id === "live" && detail.webhooks.length > 0;
               return (
                 <button
                   key={opt.id}
@@ -1224,7 +1241,6 @@ function AgentDetailView({
                     {opt.id === "scheduled" && selected && principal.delivery.intervalMinutes && (
                       <span className="ext-count-label">Every {principal.delivery.intervalMinutes} min</span>
                     )}
-                    {liveNow && <span className="ext-pill ok">{detail.webhooks.length} webhook</span>}
                     {selected && <Check size={16} aria-hidden="true" />}
                   </div>
                 </button>
@@ -1239,10 +1255,7 @@ function AgentDetailView({
                     disabled={busy}
                     onChange={(e) => updateSetup({ intervalMinutes: Number(e.target.value) })}
                   >
-                    <option value={5}>Every 5 minutes</option>
-                    <option value={10}>Every 5–10 minutes</option>
-                    <option value={15}>Every 15 minutes</option>
-                    <option value={30}>Every 30 minutes</option>
+                    {scheduledIntervals(principal.delivery.intervalMinutes).map(n => <option key={n} value={n}>Every {n} minutes</option>)}
                   </select>
                 )}
               </Row>
@@ -1301,7 +1314,7 @@ function AgentDetailView({
                 <small>{guide.headline}</small>
               </div>
               <div className="ext-seg" role="radiogroup" aria-label="Client interface">
-                {EXTERNAL_CLIENT_OPTIONS.map((opt) => (
+                {clientOptions(overview.listener).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
@@ -1309,7 +1322,7 @@ function AgentDetailView({
                     aria-checked={principal.delivery.client === opt.id}
                     disabled={busy || revoked}
                     className={principal.delivery.client === opt.id ? "active" : ""}
-                    onClick={() => updateSetup({ client: opt.id })}
+                    onClick={() => updateSetup({ client: opt.id, pickup: supportedPickup(opt.id, principal.delivery.pickup, overview.listener) })}
                   >
                     {opt.label}
                   </button>
@@ -1324,8 +1337,8 @@ function AgentDetailView({
                 </div>
                 {idx === 2 && (
                   <div className="set-control">
-                    <span className={"ext-pill" + (!revoked ? " ok" : " danger")}>
-                      {revoked ? "Revoked" : "Connected"}
+                    <span className={"ext-pill" + (revoked ? " danger" : badge.tone === "ok" ? " ok" : "")}>
+                      {revoked ? "Revoked" : badge.label}
                     </span>
                   </div>
                 )}

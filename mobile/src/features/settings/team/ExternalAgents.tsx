@@ -155,12 +155,12 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
             />
           ) : (
             active.map((agent) => {
-              const badge = deliveryStatusBadge(agent.delivery);
+              const badge = deliveryStatusBadge(online ? agent.delivery : { ...agent.delivery, observed: "unverified" });
               const botsText = agent.botCount === 1 ? "1 bot" : `${agent.botCount} bots`;
               const activityText = agent.delivery.webhooks > 0
-                ? "Subscribed"
+                ? "Webhook registered"
                 : agent.lastActivityAt
-                  ? `Last activity ${ago(agent.lastActivityAt)}`
+                  ? `Last change ${ago(agent.lastActivityAt)}`
                   : "No activity yet";
               return (
                 <Row
@@ -182,7 +182,7 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
                     </View>
                   }
                   title={agent.profile.name}
-                  subtitle={`${botsText} · ${activityText}${agent.delivery.queued > 0 ? ` · ${agent.delivery.queued} queued` : ""}`}
+                  subtitle={`${botsText} · ${activityText}${agent.delivery.queued > 0 ? ` · ${agent.delivery.queued} open` : ""}`}
                   subtitleLines={2}
                   trailing={<Badge label={badge.label} tone={badge.tone === "ok" ? "success" : "neutral"} />}
                   chevron

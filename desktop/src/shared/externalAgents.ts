@@ -5,7 +5,7 @@ export type ExternalBotGrant = "view" | "send" | "receive" | "delegate";
 export type ExternalResourceKind = "chats" | "projects" | "wiki" | "tasks" | "attachments" | "workflows";
 export type ExternalSelectorMode = "none" | "selected" | "all" | "allExcept";
 export type ExternalUiSelectorMode = "selected" | "all" | "allExcept";
-export type ExternalClientKind = "cli" | "mcp" | "sdk" | "a2a";
+export type ExternalClientKind = "cli" | "mcp" | "sdk" | "a2a" | "json";
 export type ExternalPickupMode = "manual" | "scheduled" | "live";
 
 export type ExternalSelector = { mode: ExternalSelectorMode; ids: string[] };
@@ -69,7 +69,8 @@ export type ExternalSetupPrefs = {
 };
 
 export type ExternalDeliveryStatus = {
-  observed: ExternalPickupMode;
+  observed: "offline" | "unverified" | "live" | "disconnected";
+  streams?: number;
   webhooks: number;
   queued: number;
   client: ExternalClientKind;
@@ -122,6 +123,7 @@ export type ExternalInvitationSummary = {
 
 export type ExternalListenerInfo = {
   active: boolean;
+  stream?: boolean;
   port?: number;
   discoveryPath: "/.well-known/botkins-external";
   enrollPath: "/v1/enroll";
@@ -156,10 +158,38 @@ export type ExternalWebhookSummary = {
 
 export type ExternalAgentDetail = {
   principal: ExternalPrincipalSummary;
+  activity?: ExternalThreadEvent[];
   credentials: ExternalCredential[];
   audit: ExternalAuditEvent[];
   webhooks: ExternalWebhookSummary[];
 };
+
+export type ExternalThreadEvent = {
+  eventId: string;
+  threadId: string;
+  actor: string;
+  at: number;
+  type: string;
+  text: string;
+  attachments: string[];
+  decision?: boolean;
+};
+
+export function threadActivity(activity: ExternalThreadEvent[] = []) {
+  const byThread = new Map<string, ExternalThreadEvent[]>();
+  for (const item of activity) {
+    const items = byThread.get(item.threadId) ?? [];
+    items.unshift(item);
+    byThread.set(item.threadId, items);
+  }
+  return Array.from(byThread, ([id, items]) => ({ id, title: `Thread ${id.slice(0, 8)}`, items }));
+}
+
+export function activityLabel(event: ExternalThreadEvent) {
+  if (event.decision) return "Needs your decision";
+  const labels: Record<string, string> = { request: "Request", progress: "In progress", reply: "Reply", complete: "Completed", fail: "Failed", decline: "Declined", cancel: "Cancelled" };
+  return labels[event.type] ?? event.type;
+}
 
 export type ExternalCreatedInvitation = {
   invitation: ExternalInvitationSummary;
@@ -215,13 +245,39 @@ export const EXTERNAL_CLIENT_OPTIONS: readonly { id: ExternalClientKind; label: 
   { id: "mcp", label: "MCP", help: "Remote MCP over private HTTPS (/mcp)." },
   { id: "sdk", label: "SDK", help: "TypeScript or Python Inbox client." },
   { id: "a2a", label: "A2A", help: "Interoperable Agent-to-Agent endpoint." },
+  { id: "json", label: "JSON", help: "Inbox HTTP API with optional event streaming." },
 ];
 
 export const EXTERNAL_PICKUP_OPTIONS: readonly { id: ExternalPickupMode; label: string; connectHelp: string; availabilityHelp: string }[] = [
   { id: "manual", label: "Manual", connectHelp: "Check on demand.", availabilityHelp: "Waits for someone to check." },
-  { id: "scheduled", label: "Scheduled", connectHelp: "The client runs its own schedule.", availabilityHelp: "The external client checks periodically." },
-  { id: "live", label: "Live", connectHelp: "Requires subscription or webhook support.", availabilityHelp: "If disconnected, messages stay in the Inbox." },
+  { id: "scheduled", label: "Scheduled", connectHelp: "Set up a schedule on the client.", availabilityHelp: "Saving this preference does not install a schedule." },
+  { id: "live", label: "Live", connectHelp: "Subscribe to the Inbox event stream.", availabilityHelp: "The client must open an event stream." },
 ];
+
+type Listener = Pick<ExternalListenerInfo, "active" | "stream" | "port">;
+
+export function scheduledIntervals(current?: number) {
+  const values = [5, 10, 15, 30];
+  if (current && Number.isInteger(current) && current >= 5 && current <= 60 && !values.includes(current)) {
+    values.push(current);
+    values.sort((a, b) => a - b);
+  }
+  return values;
+}
+
+export function clientOptions(listener?: Listener) {
+  return EXTERNAL_CLIENT_OPTIONS.filter(c => c.id !== "json" || listener?.stream !== undefined);
+}
+
+export function pickupOptions(client: ExternalClientKind, listener?: Listener) {
+  return EXTERNAL_PICKUP_OPTIONS.filter(option => option.id === "manual" ||
+    (option.id === "scheduled" && (client === "cli" || client === "sdk")) ||
+    (option.id === "live" && client === "json" && listener?.active && listener.stream));
+}
+
+export function supportedPickup(client: ExternalClientKind, pickup: ExternalPickupMode, listener?: Listener) {
+  return pickupOptions(client, listener).some(option => option.id === pickup) ? pickup : "manual";
+}
 
 export const INVITATION_EXPIRY_OPTIONS: readonly { label: string; ms: number }[] = [
   { label: "1 hour", ms: 60 * 60_000 },
@@ -588,17 +644,21 @@ export function diffPolicySummary(
     const prev = resourceSummary(before.resources[kind.id]);
     const next = resourceSummary(after.resources[kind.id]);
     if (prev !== next) notes.push(`${kind.label}: ${prev} → ${next}`);
+    else if (before.resources[kind.id].ids.some(id => !after.resources[kind.id].ids.includes(id))) {
+      notes.push(`${kind.label}: selected items changed.`);
+    }
   }
   return notes;
 }
 
-export function deliveryStatusBadge(delivery: Pick<ExternalDeliveryStatus, "observed" | "webhooks">): {
-  label: "Live" | "Scheduled" | "Manual";
+export function deliveryStatusBadge(delivery: Pick<ExternalDeliveryStatus, "observed" | "webhooks" | "streams">): {
+  label: string;
   tone: "ok" | "neutral";
 } {
-  if (delivery.observed === "live" || delivery.webhooks > 0) return { label: "Live", tone: "ok" };
-  if (delivery.observed === "scheduled") return { label: "Scheduled", tone: "neutral" };
-  return { label: "Manual", tone: "neutral" };
+  if (delivery.observed === "live" && (delivery.streams ?? 0) > 0) return { label: "Live", tone: "ok" };
+  if (delivery.observed === "offline") return { label: "Listener off", tone: "neutral" };
+  if (delivery.observed === "disconnected") return { label: "Disconnected", tone: "neutral" };
+  return { label: "Unverified", tone: "neutral" };
 }
 
 export function auditActionLabel(action: string): string {
@@ -650,7 +710,7 @@ export function buildSetupGuide(input: {
   client: ExternalClientKind;
   pickup: ExternalPickupMode;
   intervalMinutes?: number;
-  listener?: ExternalListenerInfo;
+  listener?: Listener;
   hostName?: string;
 }): {
   headline: string;
@@ -659,92 +719,36 @@ export function buildSetupGuide(input: {
   copyText: string;
 } {
   const name = input.name.trim() || "External agent";
-  const safeName = name.replace(/"/g, "");
   const clientLabel = EXTERNAL_CLIENT_OPTIONS.find((c) => c.id === input.client)?.label ?? "CLI";
-  const pickupLabel = EXTERNAL_PICKUP_OPTIONS.find((p) => p.id === input.pickup)?.label ?? "Scheduled";
-  const interval = input.intervalMinutes && input.intervalMinutes >= 5 && input.intervalMinutes <= 10 ? input.intervalMinutes : 10;
-  const originHint = "https://<your-private-botkins-origin>";
-  const listenerLine = input.listener?.active
-    ? `Host listener is active on 127.0.0.1:${input.listener.port} (${input.listener.discoveryPath}). Expose it only over private HTTPS (TLS reverse proxy or Tailscale).`
-    : `Start the host with BOTKINS_EXTERNAL_PORT=<port> and expose it over private HTTPS before enrolling.`;
-
-  const step2 = input.pickup === "live"
-    ? {
-        title: "2. Connect stream or webhook",
-        detail: "Subscribe via POST /v1/inbox/subscribe (SSE stream or pre-configured webhook). If disconnected, messages stay in the Inbox.",
-      }
-    : input.pickup === "manual"
-      ? {
-          title: "2. Check the Inbox on demand",
-          detail: "Run a poll or read whenever you want this agent to check for new work.",
-        }
-      : {
-          title: "2. Schedule Inbox checks",
-          detail: `Set the client to check every ${interval === 5 ? "5" : `5 to ${interval}`} minutes. Without a scheduler, check manually.`,
-        };
-
-  const steps = [
-    {
-      title: "1. Add a separate profile",
-      detail: "Use the private invitation in the client. Keep any existing profiles.",
-    },
-    step2,
-    {
-      title: "3. Verify pickup",
-      detail: "Send a test request. Check for a reply here.",
-    },
-  ];
-
-  const note = input.pickup === "live"
-    ? "Live delivery uses the Inbox event stream or pre-configured webhooks. Disconnected clients resume from their Inbox checkpoint."
-    : "This client has no live listener. A schedule runs only while the client supports it.";
-
-  let snippet = "";
-  if (input.client === "cli") {
-    snippet = [
-      `# Save the private invitation code to a private file (chmod 600), then connect:`,
-      `botkins-inbox connect ${originHint} "${safeName}" < invitation.txt`,
-      `botkins-inbox bots`,
-      input.pickup === "scheduled"
-        ? `botkins-inbox guide <bot-id> --minutes ${interval}`
-        : `botkins-inbox poll <bot-id>`,
-    ].join("\n");
-  } else if (input.client === "mcp") {
-    snippet = [
-      `# Discover endpoints at ${originHint}/.well-known/botkins-external`,
-      `# Enroll once with POST ${originHint}/v1/enroll using the private invitation code`,
-      `# Connect your MCP client to ${originHint}/mcp with Authorization: Bearer <token>`,
-    ].join("\n");
-  } else if (input.client === "sdk") {
-    snippet = [
-      `# TypeScript / Python SDK (integrations/inbox):`,
-      `# Enroll once with Inbox.connect("${originHint}", code, { name: "${safeName}" })`,
-      `# Then open the saved private home (~/.botkins-inbox or BOTKINS_INBOX_HOME) and poll(botId, deliver)`,
-    ].join("\n");
-  } else {
-    snippet = [
-      `# A2A client: discover ${originHint}/.well-known/botkins-external`,
-      `# Enroll once at POST ${originHint}/v1/enroll, then authenticate requests with Bearer <token>`,
-    ].join("\n");
-  }
-
-  const copyText = [
-    `Set up ${name}${input.hostName ? ` on ${input.hostName}` : ""}`,
-    `${clientLabel} · ${pickupLabel} pickup`,
-    "",
-    ...steps.map((s) => `${s.title}\n${s.detail}`),
-    "",
-    listenerLine,
-    "",
-    snippet,
-    "",
-    note,
-  ].join("\n");
-
-  return {
-    headline: `${clientLabel} · ${pickupLabel} pickup`,
-    steps,
-    note,
-    copyText,
+  const pickup = supportedPickup(input.client, input.pickup, input.listener);
+  const pickupLabel = EXTERNAL_PICKUP_OPTIONS.find(p => p.id === pickup)?.label;
+  const interval = input.intervalMinutes && Number.isInteger(input.intervalMinutes) && input.intervalMinutes >= 5 && input.intervalMinutes <= 60 ? input.intervalMinutes : 10;
+  const headline = input.client === "a2a" ? "A2A · Call Botkins" : `${clientLabel} · ${pickupLabel} pickup`;
+  const host = input.listener?.active
+    ? `Use a private HTTPS proxy to the listener at 127.0.0.1:${input.listener.port}.`
+    : "First set BOTKINS_EXTERNAL_PORT on the host, restart Botkins and connect the loopback listener to a private HTTPS proxy.";
+  const enrollment = "POST /v1/enroll once with the invitation code and profile.name in JSON. Store the returned token privately. Use Authorization: Bearer <token> on subsequent requests.";
+  const instructions = {
+    cli: ["Set BOTKINS_INBOX_HOME to a separate private directory. Replace the example origin and name. Run botkins-inbox connect https://agents.example.org Example < invitation.txt with the invitation in a private file. Run botkins-inbox bots to find the bot ID.",
+      pickup === "scheduled" ? `Run botkins-inbox guide BOT_ID --minutes ${interval}. Use the client's scheduler to run botkins-inbox poll BOT_ID --json every ${interval} minutes.` : "Run botkins-inbox poll BOT_ID --json on demand."],
+    sdk: ["Use Inbox.connect(origin, code, profile) once with a private BOTKINS_INBOX_HOME. Reopen with Inbox.open() and call poll(botId, deliver).",
+      pickup === "scheduled" ? `Schedule the poll example in integrations/inbox/examples every ${interval} minutes on the client. Avoid overlapping runs.` : "Run the TypeScript or Python poll example in integrations/inbox/examples with the bot ID."],
+    mcp: [enrollment, "Initialize a stateless Streamable HTTP client at /mcp. Call inbox_bots, then inbox_available with a botId. Use inbox_read with your last processed cursor after a disconnect."],
+    json: [enrollment, pickup === "live"
+      ? 'POST /v1/inbox/subscribe with {"botId":"BOT_ID","modes":["stream"]}. Read SSE events. Reconnect with the last processed cursor.'
+      : "POST /v1/inbox/read with botId and your last processed cursor. Use /v1/inbox/available to check for work."],
+    a2a: [enrollment, "After enrollment, authenticate GET /.well-known/agent-card.json and POST /a2a with that bearer token. Select a skill and send message/send using A2A 0.3.0 JSON-RPC. Check the task with tasks/get."],
   };
+  const [connect, check] = instructions[input.client];
+  const steps = [
+    { title: "1. Check the host", detail: `${host} Check GET /.well-known/botkins-external for supported endpoints.` },
+    { title: "2. Enroll a separate profile", detail: connect },
+    { title: input.client === "a2a" ? "3. Call a Botkins bot" : "3. Check for work", detail: check },
+  ];
+  const note = input.client === "a2a"
+    ? "For the opposite direction, configure a remote peer on the Botkins host with BOTKINS_A2A_PEERS_FILE and restart it. Use a separate credential for the remote endpoint. Enrollment alone does not configure that peer."
+    : pickup === "scheduled" ? "This guide does not install a schedule. An empty check should end silently without a model call."
+    : "Send a test request and confirm the reply in its original thread. Saving a preference does not start a client.";
+  const copyText = [`Set up ${name}${input.hostName ? ` on ${input.hostName}` : ""}`, headline, ...steps.map(s => `${s.title}\n${s.detail}`), note].join("\n\n");
+  return { headline, steps, note, copyText };
 }

@@ -7,6 +7,8 @@ import {
   applyBotSelectorMode,
   botAccessSummary,
   buildSetupGuide,
+  deliveryStatusBadge,
+  diffPolicySummary,
   diffPolicySummary,
   emptyExternalPolicy,
   EXTERNAL_AGENTS_CAPABILITY,
@@ -80,11 +82,38 @@ test("shared external-agent policy helpers enforce explicit denies over future-b
   const impact = revokeImpactText({
     profile: { name: "Juniper" },
     botCount: 2,
-    delivery: { observed: "scheduled", webhooks: 0, queued: 1, client: "cli", pickup: "scheduled" },
+    delivery: { observed: "unverified", webhooks: 0, queued: 1, client: "cli", pickup: "scheduled" },
   });
   assert.equal(impact.title, "Revoke Juniper’s access?");
   assert.match(impact.body, /2 bots/);
   assert.match(impact.body, /queued request/);
+});
+
+test("same-size resource changes require access review", () => {
+  const a = emptyExternalPolicy(), b = emptyExternalPolicy();
+  a.resources.tasks = { mode: "selected", actions: ["read"], ids: ["first"] };
+  b.resources.tasks = { ...a.resources.tasks, ids: ["second"] };
+  assert.match(diffPolicySummary(a, b, []).join(" "), /Tasks/);
+});
+
+test("phone status and guide distinguish a saved preference from a real connection", () => {
+  for (const observed of ["unverified", "offline", "disconnected"] as const) {
+    assert.equal(deliveryStatusBadge({ observed, webhooks: 1, streams: 0 }).tone, "neutral");
+  }
+  assert.equal(deliveryStatusBadge({ observed: "live", webhooks: 0, streams: 1 }).tone, "ok");
+  assert.equal(deliveryStatusBadge({ observed: "live", webhooks: 1 }).tone, "neutral");
+  const cli = buildSetupGuide({ name: "Example", client: "cli", pickup: "live", listener: { active: false } });
+  assert.doesNotMatch(cli.headline, /Live/);
+  assert.match(cli.steps[0].detail, /BOTKINS_EXTERNAL_PORT/);
+  for (const minutes of [5, 15, 30, 60]) {
+    const guide = buildSetupGuide({ name: "Example", client: "cli", pickup: "scheduled", intervalMinutes: minutes });
+    assert.match(guide.copyText, new RegExp(`--minutes ${minutes}\\b`));
+  }
+  const a2a = buildSetupGuide({ name: "Example", client: "a2a", pickup: "manual" });
+  assert.match(a2a.copyText, /GET \/\.well-known\/agent-card\.json/);
+  assert.match(a2a.copyText, /POST \/a2a/);
+  assert.match(a2a.copyText, /Bearer/);
+  assert.match(a2a.copyText, /BOTKINS_A2A_PEERS_FILE/);
 });
 
 test("phone settings bind all external-agent methods to the selected computer and restrict routes to owners", () => {

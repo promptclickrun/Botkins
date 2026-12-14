@@ -16,22 +16,19 @@ import {
   EXTERNAL_AGENTS_CAPABILITY,
   EXTERNAL_BOT_GRANT_LABELS,
   EXTERNAL_BOT_GRANTS,
-  EXTERNAL_CLIENT_OPTIONS,
+  clientOptions,
+  supportedPickup,
   EXTERNAL_OWNER_BOUNDARY_NOTE,
-  EXTERNAL_PICKUP_OPTIONS,
-  EXTERNAL_RESOURCE_KINDS,
+  pickupOptions,
   EXTERNAL_TEMPLATE_NOTES,
   INVITATION_EXPIRY_OPTIONS,
   isBotFullyDenied,
   policyAsOverrides,
   policyBotMode,
   refreshExternalAgentsOverview,
-  resourceEnabled,
-  resourceSummary,
   toggleBotExplicitDeny,
   toggleBotGrant,
   toggleIncludeFutureBots,
-  toggleResourceEnabled,
   useExternalAgentsStore,
   type ExternalClientKind,
   type ExternalCreatedInvitation,
@@ -40,6 +37,7 @@ import {
   type ExternalUiSelectorMode,
 } from "@/state/externalAgents";
 import { Badge, Button, EmptyState, Field, Group, Label, Page, Row, Segmented, space, switchColors, T, useTheme } from "@/ui";
+import { ExternalAgentResourceEditor, scheduledIntervalOptions } from "./ExternalAgentResourceEditor";
 
 export default function ExternalAgentConnect() {
   const gate = useGate();
@@ -209,8 +207,11 @@ function ConnectBody({ online, hostName }: { online: boolean; hostName: string }
             <Label>Connection</Label>
             <Segmented
               value={client}
-              onChange={(v) => setClient(v as ExternalClientKind)}
-              options={EXTERNAL_CLIENT_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }))}
+              onChange={(v) => {
+                setClient(v as ExternalClientKind);
+                setPickup(supportedPickup(v as ExternalClientKind, pickup, overview?.listener));
+              }}
+              options={clientOptions(overview?.listener).map((opt) => ({ value: opt.id, label: opt.label }))}
             />
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
               Choose a supported client interface.
@@ -220,7 +221,7 @@ function ConnectBody({ online, hostName }: { online: boolean; hostName: string }
           <View style={{ gap: space.xs }}>
             <Label>Pickup</Label>
             <Group>
-              {EXTERNAL_PICKUP_OPTIONS.map((opt) => (
+              {pickupOptions(client, overview?.listener).map((opt) => (
                 <Row
                   key={opt.id}
                   title={opt.label}
@@ -238,12 +239,7 @@ function ConnectBody({ online, hostName }: { online: boolean; hostName: string }
               <Segmented
                 value={String(intervalMinutes)}
                 onChange={(v) => setIntervalMinutes(Number(v))}
-                options={[
-                  { value: "5", label: "5m" },
-                  { value: "10", label: "10m" },
-                  { value: "15", label: "15m" },
-                  { value: "30", label: "30m" },
-                ]}
+                options={scheduledIntervalOptions()}
               />
             </View>
           )}
@@ -343,33 +339,14 @@ function ConnectBody({ online, hostName }: { online: boolean; hostName: string }
             </Group>
           </View>
 
-          <View style={{ gap: space.xs }}>
-            <Label>Resource access</Label>
-            <Group>
-              {EXTERNAL_RESOURCE_KINDS.map((kind) => {
-                const on = resourceEnabled(policy.resources[kind.id]);
-                return (
-                  <Row
-                    key={kind.id}
-                    title={kind.label}
-                    subtitle={on ? resourceSummary(policy.resources[kind.id]) : kind.help}
-                    subtitleLines={2}
-                    trailing={
-                      <Switch
-                        accessibilityLabel={kind.label}
-                        value={on}
-                        onValueChange={(checked) => setPolicy(toggleResourceEnabled(policy, kind.id, checked))}
-                        {...switchColors(colors, on)}
-                      />
-                    }
-                  />
-                );
-              })}
-            </Group>
-            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              Additional access starts off. {EXTERNAL_OWNER_BOUNDARY_NOTE}
-            </T>
-          </View>
+          <ExternalAgentResourceEditor
+            label="Resource access"
+            policy={policy}
+            resources={overview?.resources}
+            disabled={!online || busy}
+            onChange={setPolicy}
+            footer={`Additional access starts off. ${EXTERNAL_OWNER_BOUNDARY_NOTE}`}
+          />
 
           <View style={{ gap: space.sm }}>
             <Button

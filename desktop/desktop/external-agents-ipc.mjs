@@ -7,7 +7,7 @@ import { BOT_GRANTS } from "./external-agents/policy.mjs";
 import { ownerActor } from "./external-agents/principals.mjs";
 
 const UI_PREFS_FILE = "external-agents-ui.json";
-const VALID_CLIENTS = new Set(["cli", "mcp", "sdk", "a2a"]);
+const VALID_CLIENTS = new Set(["cli", "mcp", "sdk", "a2a", "json"]);
 const VALID_PICKUPS = new Set(["manual", "scheduled", "live"]);
 
 function cleanSetup(raw, fallback = null) {
@@ -19,10 +19,12 @@ function cleanSetup(raw, fallback = null) {
   else if (fallback?.client) out.client = fallback.client;
   if (VALID_PICKUPS.has(raw.pickup)) out.pickup = raw.pickup;
   else if (fallback?.pickup) out.pickup = fallback.pickup;
+  if ((out.pickup === "live" && out.client !== "json") || (out.pickup === "scheduled" && !["cli", "sdk"].includes(out.client))) out.pickup = "manual";
+  if (out.pickup !== "scheduled") return out;
   if (Number.isInteger(raw.intervalMinutes) && raw.intervalMinutes >= 5 && raw.intervalMinutes <= 60) {
     out.intervalMinutes = raw.intervalMinutes;
-  } else if (out.pickup === "scheduled" && fallback?.intervalMinutes) {
-    out.intervalMinutes = fallback.intervalMinutes;
+  } else {
+    out.intervalMinutes = fallback?.intervalMinutes ?? 10;
   }
   return out;
 }
@@ -135,9 +137,10 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
 
   const listenerInfo = () => {
     const ext = getExternal?.();
-    const port = Number.isInteger(ext?.port) && ext.port > 0 ? ext.port : undefined;
+    const port = ext?.active !== false && Number.isInteger(ext?.port) && ext.port > 0 ? ext.port : undefined;
     return {
       active: Boolean(port),
+      stream: Boolean(port && ext.streamStatus),
       ...(port ? { port } : {}),
       discoveryPath: "/.well-known/botkins-external",
       enrollPath: "/v1/enroll",
@@ -145,6 +148,15 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
       mcpPath: "/mcp",
     };
   };
+
+  function validateSetup(change, previous) {
+    if (change?.client !== undefined && !VALID_CLIENTS.has(change.client)) throw new Error("Choose a supported client.");
+    const setup = cleanSetup({ ...previous, ...change });
+    if (change?.pickup !== undefined && change.pickup !== setup.pickup) throw new Error("Choose a pickup mode supported by this client.");
+    if (setup.pickup === "live" && !listenerInfo().stream) throw new Error("Start the external listener before choosing live pickup.");
+    if (change?.intervalMinutes !== undefined && change.intervalMinutes !== setup.intervalMinutes) throw new Error("Choose scheduled pickup and a whole interval from 5 to 60 minutes.");
+    return setup;
+  }
 
   function buildOverview() {
     const store = principalsStore();
@@ -156,6 +168,7 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
     const webhooks = safeWebhooks(workspace);
     const pending = safePending(workspace);
     const resources = resourceCatalog(workspace);
+    const listener = listenerInfo();
     const botIds = resources.bots.map((b) => b.id);
 
     const invitationSetupByPrincipal = new Map();
@@ -179,7 +192,8 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
       const savedSetup = cleanSetup(uiPrefs.principals[p.id] ?? invitationSetupByPrincipal.get(p.id), { client: "cli", pickup: "manual" });
       const pickup = savedSetup.pickup ?? "manual";
       const client = savedSetup.client ?? "cli";
-      const observed = ownWebhooks.length > 0 ? "live" : pickup;
+      const connection = !listener.active ? { observed: "offline", streams: 0 }
+        : getExternal()?.streamStatus?.(p.id) ?? { observed: "unverified", streams: 0 };
       return {
         id: p.id,
         profile: { ...p.profile },
@@ -195,7 +209,7 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
         lastActivityAt: latestEvent?.at ?? p.updatedAt ?? null,
         activeCredentials: (p.credentials ?? []).filter((c) => c.status === "active").length,
         delivery: {
-          observed,
+          ...connection,
           webhooks: ownWebhooks.length,
           queued: ownQueued.length,
           client,
@@ -209,7 +223,7 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
     });
 
     return {
-      listener: listenerInfo(),
+      listener,
       roles,
       principals,
       invitations,
@@ -227,8 +241,17 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
     const webhooks = safeWebhooks(workspace)
       .filter((w) => w.principalId === principalId)
       .map(({ principalId: _pid, ...rest }) => rest);
+    const bots = new Map(overview.resources.bots.map(b => [b.id, b.name]));
+    const activity = workspace.inbox.service.host.activity(principalId, [...bots.keys()]).map(({ event, botId, open }) => ({
+      eventId: event.eventId, threadId: event.threadId, type: event.type, at: event.at,
+      actor: event.sender.kind === "external" ? principal.profile.name : bots.get(botId),
+      text: workspace.scrubOutput(event.message?.text ?? "").slice(0, 500),
+      attachments: (event.message?.attachments ?? []).map(file => workspace.scrubOutput(file.name)),
+      decision: open && !!event.message?.choices,
+    }));
     return {
       principal,
+      activity,
       credentials: raw.credentials ?? [],
       audit: store.auditLog({ principalId, limit: 100 }),
       webhooks,
@@ -241,6 +264,7 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
     externalAgentCreateInvitation: (input = {}) => {
       const store = principalsStore();
       const { roleId, overrides, note, ttlMs, setup: rawSetup } = input && typeof input === "object" ? input : {};
+      const setup = validateSetup(rawSetup, { client: "cli", pickup: "scheduled", intervalMinutes: 10 });
       const { invitation, code } = store.createInvitation(
         {
           ...(roleId !== undefined && { roleId }),
@@ -250,7 +274,6 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
         },
         actor(),
       );
-      const setup = cleanSetup(rawSetup, { client: "cli", pickup: "scheduled", intervalMinutes: 10 });
       const uiPrefs = readUiPrefs(workspace.dir);
       uiPrefs.invitations[invitation.id] = setup;
       writeUiPrefs(workspace.dir, uiPrefs);
@@ -281,8 +304,9 @@ export function externalAgentHandlers({ workspace, getExternal = () => null, not
       const store = principalsStore();
       if (!store.principal(principalId)) throw new Error("There is no external agent " + principalId + ".");
       const uiPrefs = readUiPrefs(workspace.dir);
-      const prev = uiPrefs.principals[principalId] ?? { client: "cli", pickup: "manual" };
-      uiPrefs.principals[principalId] = cleanSetup({ ...prev, ...setup }, { client: "cli", pickup: "manual" });
+      const invitation = store.listInvitations().find(inv => inv.principalId === principalId);
+      const prev = uiPrefs.principals[principalId] ?? uiPrefs.invitations[invitation?.id] ?? { client: "cli", pickup: "manual" };
+      uiPrefs.principals[principalId] = validateSetup(setup, prev);
       writeUiPrefs(workspace.dir, uiPrefs);
       notify();
       return buildDetail(principalId);

@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Linking, Modal, View } from "react-native";
 import type { WorkflowGithubCatalog, WorkflowGithubDelivery, WorkflowGithubStatus, WorkflowNode, WorkflowRun, WorkflowTriggerKind } from "@/link/types";
 import { useBots, useCapability, useChats, useModelsFor, usePart, useRoutines, useWorkflows } from "@/state/hooks";
-import { externalActors, workflowTarget } from "../../../../desktop/src/shared/externalActors";
+import { externalActors, workflowTarget, type ExternalChoice } from "../../../../desktop/src/shared/externalActors";
+import type { ExternalPrincipalSummary } from "../../../../desktop/src/shared/externalAgents";
 import { useExternalActors } from "../work/useExternalActors";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
@@ -1165,6 +1166,38 @@ function GithubOutputEditor({
   );
 }
 
+export type WorkflowExternalFallback = {
+  id: string;
+  value: string;
+  name: string;
+  label: string;
+  revoked: boolean;
+};
+
+/** Fallback choice when a workflow agent step references an external actor no longer eligible for this workflow. */
+export function unavailableWorkflowExternalActor(
+  externalId: string | undefined,
+  savedName: unknown,
+  targets: readonly ExternalChoice[],
+  directory: readonly ExternalPrincipalSummary[],
+): WorkflowExternalFallback | null {
+  if (!externalId || targets.some((agent) => agent.id === externalId)) return null;
+  const entry = directory.find((p) => p.id === externalId);
+  const revoked = entry?.status === "revoked";
+  const saved = typeof savedName === "string" ? savedName.trim() : "";
+  const name = entry?.profile.name?.trim() || saved;
+  const label = name
+    ? `${name} (${revoked ? "revoked" : "unavailable"})`
+    : "External agent unavailable";
+  return {
+    id: externalId,
+    value: `external:${externalId}`,
+    name: name || "This external agent",
+    label,
+    revoked,
+  };
+}
+
 function AskEditor({
   workflowId,
   node,
@@ -1189,21 +1222,40 @@ function AskEditor({
   const cfg = node.config ?? {};
   const bots = useBots();
   // The step's bot runs it on its own computer, with that computer's models.
-  const workflow = useWorkflows().find(w => w.id === workflowId);
-  const directory = useExternalActors(isOwner && node.kind === "agent" && !cfg.credentials?.length);
-  const targets = externalActors(directory, bots, "workflows", workflowId, workflow?.projectId);
+  const workflow = useWorkflows().find((w) => w.id === workflowId);
   const externalId = cfg.actor?.kind === "external" ? cfg.actor.id : undefined;
+  const hasCredentials = Array.isArray(cfg.credentials) && cfg.credentials.length > 0;
+  const directory = useExternalActors(isOwner && node.kind === "agent" && (!hasCredentials || !!externalId));
+  const targets = hasCredentials ? [] : externalActors(directory, bots, "workflows", workflowId, workflow?.projectId);
+  const unavailableExternal = unavailableWorkflowExternalActor(externalId, cfg.externalAgentName, targets, directory);
   const { value: models } = useModelsFor(bots.find((b) => b.id === cfg.botId)?.hostId);
   const outputs: { name: string; type?: string; choices?: string[] }[] = Array.isArray(cfg.outputFields) ? cfg.outputFields : [];
   const setOutputs = (next: typeof outputs) => setConfig({ outputFields: next });
   return (
     <View style={{ gap: space.lg }}>
       {node.kind === "agent" ? (
-        <Choice label="Teammate" options={[
-          ...bots.map(b => ({ value: b.id, label: b.name })),
-          ...targets.map(a => ({ value: `external:${a.id}`, label: `${a.name} (external)` })),
-        ]} value={externalId ? `external:${externalId}` : cfg.botId ?? bots.find(b => b.name === cfg.botName)?.id}
-          onChange={(value: string) => setConfig({ ...workflowTarget(value, targets), botName: bots.find(b => b.id === value)?.name })} />
+        <View style={{ gap: space.xs }}>
+          <Choice
+            label="Teammate"
+            options={[
+              ...bots.map((b) => ({ value: b.id, label: b.name })),
+              ...(unavailableExternal ? [{ value: unavailableExternal.value, label: unavailableExternal.label }] : []),
+              ...targets.map((a) => ({ value: `external:${a.id}`, label: `${a.name} (external)` })),
+            ]}
+            value={externalId ? `external:${externalId}` : cfg.botId ?? bots.find((b) => b.name === cfg.botName)?.id}
+            onChange={(value: string) => {
+              if (unavailableExternal && value === unavailableExternal.value) return;
+              setConfig({ ...workflowTarget(value, targets), botName: bots.find((b) => b.id === value)?.name });
+            }}
+          />
+          {unavailableExternal && (
+            <T variant="footnote" color="danger">
+              {unavailableExternal.revoked
+                ? `${unavailableExternal.name} is revoked and can no longer run this step. Choose another teammate.`
+                : `${unavailableExternal.name} is unavailable for this workflow. Choose another teammate.`}
+            </T>
+          )}
+        </View>
       ) : (() => {
         const rawModel =
           typeof cfg.model === "string"

@@ -14,22 +14,19 @@ import {
   EXTERNAL_BOT_GRANT_LABELS,
   EXTERNAL_BOT_GRANTS,
   EXTERNAL_OWNER_BOUNDARY_NOTE,
-  EXTERNAL_RESOURCE_KINDS,
   isBotFullyDenied,
   policyBotMode,
   refreshExternalAgentsOverview,
-  resourceEnabled,
-  resourceSummary,
   setExternalAgentsOverview,
   toggleBotExplicitDeny,
   toggleBotGrant,
   toggleIncludeFutureBots,
-  toggleResourceEnabled,
   useExternalAgentsStore,
   type ExternalPolicy,
   type ExternalUiSelectorMode,
 } from "@/state/externalAgents";
 import { Button, EmptyState, Field, Group, Label, Page, Row, Segmented, space, switchColors, T, useTheme } from "@/ui";
+import { ExternalAgentResourceEditor } from "./ExternalAgentResourceEditor";
 
 export default function ExternalAgentRoleEditor() {
   const gate = useGate();
@@ -204,33 +201,14 @@ function RoleEditorBody({ id, online }: { id: string; online: boolean }) {
         </Group>
       </View>
 
-      <View style={{ gap: space.xs }}>
-        <Label>Resource access</Label>
-        <Group>
-          {EXTERNAL_RESOURCE_KINDS.map((kind) => {
-            const on = resourceEnabled(policy.resources[kind.id]);
-            return (
-              <Row
-                key={kind.id}
-                title={kind.label}
-                subtitle={on ? resourceSummary(policy.resources[kind.id]) : kind.help}
-                subtitleLines={2}
-                trailing={
-                  <Switch
-                    accessibilityLabel={kind.label}
-                    value={on}
-                    onValueChange={(checked) => setPolicy(toggleResourceEnabled(policy, kind.id, checked))}
-                    {...switchColors(colors, on)}
-                  />
-                }
-              />
-            );
-          })}
-        </Group>
-        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          {EXTERNAL_OWNER_BOUNDARY_NOTE}
-        </T>
-      </View>
+      <ExternalAgentResourceEditor
+        label="Resource access"
+        policy={policy}
+        resources={overview?.resources}
+        disabled={!online || busy}
+        onChange={setPolicy}
+        footer={EXTERNAL_OWNER_BOUNDARY_NOTE}
+      />
 
       <View style={{ gap: space.sm }}>
         <Button

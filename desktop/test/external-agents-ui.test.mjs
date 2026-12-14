@@ -46,6 +46,7 @@ function makeStubWorkspace(t) {
       host: {
         webhooks: { all: () => [] },
         openRequests: () => [],
+        activity: () => [],
       },
     },
   };
@@ -103,7 +104,12 @@ test("owner runtime handlers manage invitations, enrollment, policy overrides, t
   assert.equal(detail.principal.profile.name, "Juniper");
   assert.equal(detail.principal.botCount, 2);
   assert.equal(detail.principal.delivery.client, "cli");
-  assert.equal(detail.principal.delivery.observed, "scheduled");
+  assert.equal(detail.principal.delivery.observed, "unverified");
+  assert.equal(detail.principal.delivery.pickup, "scheduled");
+  const offline = externalAgentHandlers({ workspace });
+  assert.equal(offline.externalAgentDetail(pid).principal.delivery.observed, "offline");
+  assert.throws(() => offline.externalAgentSetSetup(pid, { client: "json", pickup: "live" }), /listener/);
+  assert.throws(() => handlers.externalAgentSetSetup(pid, { client: "cli", pickup: "live" }), /pickup/);
   assert.equal(detail.principal.delivery.intervalMinutes, 10);
   assert.equal(JSON.stringify(detail).includes(enrolled.token), false);
 
@@ -133,7 +139,8 @@ test("owner runtime handlers manage invitations, enrollment, policy overrides, t
   // Update setup preference & overrides.
   const afterSetup = handlers.externalAgentSetSetup(pid, { client: "mcp", pickup: "manual" });
   assert.equal(afterSetup.principal.delivery.client, "mcp");
-  assert.equal(afterSetup.principal.delivery.observed, "manual");
+  assert.equal(afterSetup.principal.delivery.observed, "unverified");
+  assert.equal(afterSetup.principal.delivery.pickup, "manual");
 
   // Issue, rotate, and revoke credentials — tokens are returned once, never in detail/audit.
   const issued = handlers.externalAgentIssueCredential(pid);
@@ -209,7 +216,7 @@ test("CLI control socket and `botkins team external` enforce explicit confirmati
   const handlers = externalAgentHandlers({ workspace, getExternal: () => null });
   const socketApi = externalAgentsApi({ handlers });
 
-  const created = socketApi["team.external.invite"]([{ roleId: "Messenger", note: "Slate", setup: { client: "mcp", pickup: "live" } }]);
+  const created = socketApi["team.external.invite"]([{ roleId: "Messenger", note: "Slate", setup: { client: "mcp", pickup: "manual" } }]);
   assert.match(created.code, /^bkinv1_/);
 
   // Socket refuses invitation revoke without agreed: true.
