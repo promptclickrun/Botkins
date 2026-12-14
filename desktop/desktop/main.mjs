@@ -1018,6 +1018,11 @@ else
       // Other computers' Botkins this app uses (Settings › Computers and teams, the first launch and the switcher). A phone can't make these calls.
       remoteHosts: () => ({ using: remote.inUse(), unified: remote.isUnified(), unifiedEnabled: remote.unifiedEnabled(), hosts: remote.list(), selection: remote.selection }),
       remoteScreen: (hostId, viewerId, operation, ...args) => {
+        if (operation === "tab" && hostId === LOCAL_HOST_ID) {
+          if (remote.inUse() && args[0] !== "stop") throw new Error("Choose this computer first.");
+          const tab = runtime.link.screen.tab;
+          return tab.call(tab.local, args[0], args[1]);
+        }
         if (operation === "start" && hostId === runtime.link.status().serverId) throw new Error("This is the computer you are using. Choose This computer to manage screen sharing.");
         return remote.screenRequest(hostId, viewerId, operation, ...args);
       },

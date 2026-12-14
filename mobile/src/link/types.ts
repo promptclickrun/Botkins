@@ -4558,6 +4558,7 @@ export type Calls = {
   /** The newest picture of a display. With `after`, waits a moment for a change and leaves `jpeg` out when there is none. */
   "link.screen.frame"(options: { display?: string; maxWidth?: number; quality?: number; after?: number; wait?: boolean }): ScreenFrame;
   "link.screen.input"(display: string, events: ScreenInput[]): void;
+  "link.screen.tab"(...args: Parameters<import("../../../desktop/src/shared/tabViewer").TabCall>): import("../../../desktop/src/shared/tabViewer").TabStatus | void;
   /** The phone stopped watching. */
   "link.screen.stop"(): void;
   /**

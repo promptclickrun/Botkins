@@ -1148,7 +1148,9 @@ export class RemoteHosts {
     viewer.abort.abort();
     this.screenStops ??= new Map();
     const previous = this.screenStops.get(viewer.hostId);
-    const stopping = Promise.resolve(previous).then(() => viewer.client.callWithSignal("link.screen.stop", AbortSignal.timeout(5000))).catch(() => {});
+    const stopping = Promise.resolve(previous).then(() => viewer.tabId
+      ? viewer.client.callWithSignal("link.screen.tab", AbortSignal.timeout(5000), "stop", { id: viewer.tabId })
+      : viewer.client.callWithSignal("link.screen.stop", AbortSignal.timeout(5000))).catch(() => {});
     this.screenStops.set(viewer.hostId, stopping);
     stopping.finally(() => { if (this.screenStops.get(viewer.hostId) === stopping) this.screenStops.delete(viewer.hostId); });
     return stopping;
@@ -1160,13 +1162,20 @@ export class RemoteHosts {
     if (!client) throw new Error("That computer is no longer selected.");
     if (this.find(hostId).member) throw new Error("Only an owner device can view this computer.");
     if (typeof id !== "string" || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id)) throw new Error("Invalid screen viewer.");
-    if (operation === "start") {
+    const tab = operation === "tab";
+    if (tab && !(slot?.parts ?? this.parts)?.meta?.capabilities?.includes("screen-tab-v1")) throw new Error(updateHost(this.find(hostId).name));
+    if (operation === "start" || (tab && args[0] === "show")) {
       const previous = this.stopScreen();
-      const viewer = { hostId, id, client, abort: new AbortController() };
+      const viewer = { hostId, id, client, tab, abort: new AbortController() };
       this.screenViewer = viewer;
       try {
-        await previous;
+        await Promise.all([previous, this.screenStops?.get(hostId)]);
         viewer.abort.signal.throwIfAborted();
+        if (tab) {
+          const result = await client.callWithSignal("link.screen.tab", viewer.abort.signal, "show", {});
+          viewer.tabId = result.id;
+          return result;
+        }
         return await client.callWithSignal("link.screen.info", viewer.abort.signal);
       } catch (error) {
         if (this.screenViewer === viewer) this.stopScreen();
@@ -1174,12 +1183,16 @@ export class RemoteHosts {
       }
     }
     const viewer = this.screenViewer;
-    if (!viewer || id !== viewer.id || viewer.client !== client) {
+    if (!viewer || id !== viewer.id || viewer.client !== client || viewer.tab !== tab) {
       if (operation === "stop") return;
       throw new Error("This screen viewer has closed.");
     }
     const call = (method, ...values) => client.callWithSignal(method, viewer.abort.signal, ...values);
     switch (operation) {
+      case "tab":
+        if (!viewer.tabId || args[1]?.id !== viewer.tabId) throw new Error("This browser viewer has closed.");
+        if (args[0] === "stop") return this.stopScreen();
+        return call("link.screen.tab", args[0], args[1]);
       case "stop": return this.stopScreen();
       case "frame": return call("link.screen.frame", args[0]);
       case "openVideo": return call("link.screen.video.open", id, args[0]);

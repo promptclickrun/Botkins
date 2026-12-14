@@ -3,17 +3,32 @@ import { Maximize2, Monitor, MousePointer2, X } from "lucide-react";
 import { Modal } from "./WikiDialogs";
 import { errorText } from "./SettingsRows";
 import { playComputerVideo, videoFormats } from "./computerVideo";
+import { HAND_BACK, TAB_CAPABILITY, tabViewer, type TabView } from "./shared/tabViewer";
+import { UpdateHost } from "./UpdateHost";
 import type { ComputerScreenInfo, ComputerScreenInput, State } from "./types";
 
 type Host = NonNullable<NonNullable<State["remote"]>["using"]>;
 type Point = { x: number; y: number };
 type Send = (event: ComputerScreenInput) => void;
 
+const local: Host = { id: "local", name: "This computer", state: "online", capabilities: [TAB_CAPABILITY], route: null, version: null };
+
+export function BrowserButton({ host = local }: { host?: Host }) {
+  const [opened, setOpened] = useState<string>();
+  if (host.member || host.state !== "online") return null;
+  if (!host.capabilities.includes(TAB_CAPABILITY)) return <UpdateHost name={host.name} hostId={host.id} what="show the working browser tab" />;
+  return <>
+    <button className="set-button" onClick={() => setOpened(host.id)}>Show browser</button>
+    {opened === host.id && <ComputerScreen key={opened} host={host} browser close={() => setOpened(undefined)} />}
+  </>;
+}
+
 export function ComputerScreenGate({ host, open }: { host: Host; open: () => void }) {
   return <div className="int-section pane-screen">
     <p className="pane-screen-note">{host.member ? "Only an owner device can view this computer." : host.state === "online"
       ? "View the screen shared by " + host.name + "." : host.name + " is offline."}</p>
     {!host.member && host.state === "online" && <button className="set-button" onClick={open}><Monitor size={15} /> Open computer</button>}
+    <BrowserButton key={host.id} host={host} />
   </div>;
 }
 
@@ -24,7 +39,12 @@ const namedKeys: Record<string, string> = { Enter: "enter", Tab: "tab", Escape: 
  * the chat, or `inline` in the side pane's Computer tab (ComputerPanel.tsx), where `full` opens the
  * dialog in its place.
  */
-export default function ComputerScreen({ host, close, inline, full }: { host: Host; close: () => void; inline?: boolean; full?: () => void }) {
+export default function ComputerScreen({ host, close, inline, full, browser = false }: { host: Host; close: () => void; inline?: boolean; full?: () => void; browser?: boolean }) {
+  const [tab, setTab] = useState<TabView>();
+  const [showTab, setShowTab] = useState(browser);
+  const [confirmBack, setConfirmBack] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const viewer = useRef<ReturnType<typeof tabViewer> | null>(null);
   const [info, setInfo] = useState<ComputerScreenInfo>();
   const [wanted, select] = useState("");
   const [retry, setRetry] = useState(0);
@@ -56,6 +76,20 @@ export default function ComputerScreen({ host, close, inline, full }: { host: Ho
     let sending = false;
     setError(""); setReady(false); setControl(false); setJpeg(""); setInfo(undefined);
     drag.current = null; lastClick.current = null;
+    setConfirmBack(false);
+    if (stopped) { setTab(undefined); return; }
+    if (showTab) {
+      setTab(undefined);
+      const session = tabViewer((action, options) => api(host.id, id, "tab", action, options), state => {
+        setTab(state);
+        setControl(!!state.controlling && !!state.picture);
+        setJpeg(state.picture?.uri ?? "");
+        if (!state.picture) setReady(false);
+      });
+      viewer.current = session;
+      send.current = session.input;
+      return () => { session.stop(); viewer.current = null; send.current = null; };
+    }
     async function view() {
       const status = await api(host.id, id, "start");
       signal.throwIfAborted();
@@ -111,10 +145,10 @@ export default function ComputerScreen({ host, close, inline, full }: { host: Ho
       }
     });
     return () => { abort.abort(); pending = []; send.current = null; void stop(); };
-  }, [host.id, host.name, wanted, retry]);
+  }, [host.id, wanted, retry, showTab, stopped]);
 
   function point(e: { clientX: number; clientY: number }, clamp = false): Point | null {
-    if (!control || !display || !ready || !stage.current) return null;
+    if (!control || (!showTab && !display) || !ready || !stage.current) return null;
     const box = stage.current.getBoundingClientRect();
     const width = jpeg ? picture.current?.naturalWidth : film.current?.videoWidth;
     const height = jpeg ? picture.current?.naturalHeight : film.current?.videoHeight;
@@ -155,7 +189,7 @@ export default function ComputerScreen({ host, close, inline, full }: { host: Ho
   }
   function key(e: KeyboardEvent) {
     if (!control || !ready || e.nativeEvent.isComposing) return;
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); release(); setControl(false); return; }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); release(); if (showTab) stage.current?.blur(); else setControl(false); return; }
     const printable = Array.from(e.key).length === 1;
     const name = namedKeys[e.key] ?? (printable ? e.key : null);
     if (!name) return;
@@ -170,13 +204,27 @@ export default function ComputerScreen({ host, close, inline, full }: { host: Ho
   }
   const view = <>
     <header><Monitor size={19} /><h2>{host.name}</h2>
+      {stopped && <button className="set-button" onClick={() => setStopped(false)}>Show screen</button>}
+      {!showTab && !host.member && host.capabilities?.includes(TAB_CAPABILITY) && <button className="set-button" onClick={() => { release(); setStopped(false); setShowTab(true); }}>Show browser</button>}
+      {showTab && <>
+        {tab?.canTake && <button className="set-button primary" disabled={!!tab.picture && !ready} onClick={() => { void viewer.current?.take(); stage.current?.focus(); }}>Take control</button>}
+        {tab?.controlling && !confirmBack && <button className="set-button primary" onClick={() => setConfirmBack(true)}>Hand back</button>}
+        <button className="set-button" onClick={() => { viewer.current?.stop(); if (inline) { setStopped(true); setShowTab(false); } else close(); }}>Stop</button>
+      </>}
       {info && info.displays.length > 1 && <select aria-label="Display" value={display?.id} onChange={e => { release(); select(e.target.value); }}>{info.displays.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select>}
       {control && <button className="set-button" aria-label="Send Escape to remote computer" onClick={() => { send.current?.({ type: "key", key: "escape" }); stage.current?.focus(); }}>Send Esc</button>}
       {info?.canControl && <button className="set-button" disabled={!ready} aria-label="Control" aria-pressed={control} onClick={() => { release(); setControl(!control); if (!control) stage.current?.focus(); }}><MousePointer2 size={15} /> {control ? "Controlling" : "Control"}</button>}
-      {inline
+      {!showTab && (inline
         ? full && <button className="pane-tool" aria-label="Full size" title="Full size" onClick={full}><Maximize2 size={16} /></button>
-        : <button className="pane-tool" aria-label="Close computer" onClick={close}><X size={18} /></button>}</header>
-    <div className={"computer-stage" + (control ? " controlling" : "")} ref={stage} tabIndex={0} aria-label="Shared desktop"
+        : <button className="pane-tool" aria-label="Close computer" onClick={close}><X size={18} /></button>)}</header>
+    {showTab && <footer role="status">{tab?.message ?? "Connecting to browser…"} {tab?.error}
+      {tab?.controlling && confirmBack && <>{HAND_BACK}
+        <button className="set-button" onClick={() => setConfirmBack(false)}>Cancel</button>
+        <button className="set-button primary" onClick={() => { setConfirmBack(false); void viewer.current?.back(); }}>Confirm hand back</button>
+      </>}
+      {tab?.disconnected && <button className="set-button" onClick={() => setRetry(n => n + 1)}>Reconnect</button>}
+    </footer>}
+    {!stopped && (!showTab || !!tab?.picture) && <div className={"computer-stage" + (control ? " controlling" : "")} ref={stage} tabIndex={0} aria-label={showTab ? "Working browser tab" : "Shared desktop"}
       onPointerDown={e => {
         if (e.button !== 0 || drag.current) return;
         const at = point(e); if (!at) return;
@@ -186,10 +234,10 @@ export default function ComputerScreen({ host, close, inline, full }: { host: Ho
       onContextMenu={e => { e.preventDefault(); const at = point(e); if (at) send.current?.({ type: "rightClick", ...at }); }}
       onWheel={e => { const at = point(e); if (at) { const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? e.currentTarget.clientHeight : 1; send.current?.({ type: "scroll", ...at, dx: e.deltaX * unit, dy: e.deltaY * unit }); } }}
       onKeyDown={key} onPaste={e => { if (control && ready) { e.preventDefault(); send.current?.({ type: "text", text: e.clipboardData.getData("text/plain") }); } }}>
-      <video ref={film} muted playsInline autoPlay hidden={!!jpeg} />
-      {jpeg && <img ref={picture} src={jpeg} alt={"Desktop of " + host.name} draggable={false} onLoad={() => setReady(true)} />}
+      {!showTab && <video ref={film} muted playsInline autoPlay hidden={!!jpeg} />}
+      {jpeg && <img ref={picture} src={jpeg} alt={(showTab ? "Browser on " : "Desktop of ") + host.name} draggable={false} onLoad={() => setReady(true)} />}
       {!ready && !error && <p role="status">Connecting to the screen…</p>}
-    </div>
+    </div>}
     {error && <footer role="alert">{error} <button className="set-button" onClick={() => setRetry(n => n + 1)}>Try again</button></footer>}
   </>;
   return inline

@@ -123,7 +123,7 @@ function Body({ panel, chatId }: { panel: PanePanel; chatId: string }) {
       </View>
     );
   }
-  if (panel.kind === "screen") return <PaneScreen />;
+  if (panel.kind === "screen") return <PaneScreen chatId={chatId} />;
   if (panel.kind === "device") return <PaneDevice panel={panel} chatId={chatId} />;
   return <EmptyState title="Nothing to show" />;
 }

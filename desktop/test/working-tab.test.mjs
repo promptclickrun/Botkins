@@ -6,6 +6,7 @@ import { NativeBrowserEngine } from '../desktop/browser/native-engine.mjs';
 import { findChromiumExecutable } from '../desktop/browser/chromium.mjs';
 import { Screen } from '../desktop/link/screen.mjs';
 import { authorize } from '../desktop/link/team.mjs';
+import { tabViewer } from '../src/shared/tabViewer.ts';
 
 test('only owner phones and desktops can use the working tab', () => {
   const who = { kind: 'owner' };
@@ -135,6 +136,43 @@ test('lost viewer never resumes bots or allows replay; extension hands off local
   await assert.rejects(request('back', { lease, confirmed: true }, 'next'));
   await request('back', { lease: next.lease, confirmed: true }, 'next');
   assert.deepEqual(calls, []);
+});
+
+test('local viewer obeys grants, clears on stop, reconnects paused and uses a new lease', async t => {
+  const { workingTab, calls } = setup();
+  let mode = 'view';
+  const screen = new Screen({ workingTab, mode: () => mode, dirs: [] });
+  t.after(() => screen.dispose());
+  const connect = async () => {
+    const opened = Promise.withResolvers();
+    let view;
+    const viewer = tabViewer((action, options) => screen.tab.call(screen.tab.local, action, options), state => { view = state; opened.resolve(); });
+    t.after(viewer.stop);
+    await opened.promise;
+    return { ...viewer, state: () => view };
+  };
+  const watch = await connect();
+  assert.ok(watch.state().picture);
+  assert.equal(watch.state().canTake, false);
+  await watch.take();
+  assert.equal(workingTab.paused, false);
+  watch.stop();
+  mode = 'control';
+  const first = await connect();
+  await first.take();
+  const lease = workingTab.viewer.lease;
+  assert.ok(lease);
+  await first.input({ type: 'click', x: .25, y: .25 });
+  first.stop();
+  const next = await connect();
+  assert.match(next.state().message, /paused/);
+  await next.input({ type: 'click', x: .5, y: .5 });
+  assert.equal(calls.filter(c => c.params.type === 'mousePressed').length, 1);
+  await next.take();
+  assert.notEqual(workingTab.viewer.lease, lease);
+  await next.back();
+  assert.equal(workingTab.paused, false);
+  assert.equal(next.state().canTake, true);
 });
 
 test('headless Chromium: first frame without a display, input through its pipe, idle pin, private entry and hand back', async t => {
