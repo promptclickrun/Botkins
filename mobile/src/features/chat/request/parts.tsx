@@ -83,6 +83,9 @@ export function Frame({ children, actions, room, review = false, deny }: { child
   const [tightAt, setTightAt] = useState<number>();
   const over = actionsHeight > room * 0.45;
   const tight = over || tightAt === room;
+  const full = useContext(FullTextScale);
+  const { fontScale } = useWindowDimensions();
+  const stackReview = full && fontScale > 1.35;
   useEffect(() => {
     if (over) setTightAt(room);
   }, [over, room]);
@@ -131,9 +134,9 @@ export function Frame({ children, actions, room, review = false, deny }: { child
   const footer = <>
     {pages.length > 1 && <PageNav page={page} count={pages.length} go={navigate} more={readMore} />}
     {review && !measuring && (!last || readMore) ? (
-      <View style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-end", minHeight: readMore ? actionsHeight : undefined }}>
-        {deny && <Button title="Deny" variant="secondary" style={{ borderRadius: radius.pill }} onPress={deny} />}
-        <Button title="Continue review" wrapLabel style={{ flex: 1, borderRadius: radius.pill }} onPress={advance} />
+      <View style={{ flexDirection: stackReview ? "column" : "row", gap: space.sm, alignItems: "flex-end", minHeight: readMore ? actionsHeight : undefined }}>
+        {deny && <Button title="Deny" wide={stackReview} variant="secondary" style={{ borderRadius: radius.pill }} onPress={deny} />}
+        <Button title="Continue review" wide={stackReview} wrapLabel style={{ flex: stackReview ? undefined : 1, borderRadius: radius.pill }} onPress={advance} />
       </View>
     ) : buttons}
   </>;

@@ -646,7 +646,7 @@ export function A2uiSurface(props: Props) {
   // A follow-up can delete a card while its message stays mounted. Retire its effects with it.
   if (props.surface.deleted) return null;
   const walletCard = props.surface.surfaceId.startsWith("payment_approval_") && props.surface.components.some(c => c.id === "payment_wallet");
-  const card = <LiveA2uiSurface {...props} walletCard={walletCard} />;
+  const card = <LiveA2uiSurface key={walletCard ? props.surface.surfaceId : undefined} {...props} walletCard={walletCard} />;
   return walletCard ? <FullTextScale.Provider value>{card}</FullTextScale.Provider> : card;
 }
 
@@ -695,6 +695,7 @@ function LiveA2uiSurface({ chatId, surface, rich, walletCard, preview = false, p
   const [wallet, setWallet] = useState<WalletSheet | null>(null);
   const panel = wallet && walletCard && <WalletPanel {...wallet} />;
   const walletBusy = useRef(false);
+  const [walletDone, setWalletDone] = useState(false);
   const confirmButtons = walletCard ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
@@ -1203,7 +1204,7 @@ function LiveA2uiSurface({ chatId, surface, rich, walletCard, preview = false, p
         setBusyId(null);
       }
     }
-    if (!actionObj.event || busyId || walletBusy.current) return false;
+    if (!actionObj.event || busyId || walletBusy.current || walletDone) return false;
 
     const checkErrors = evaluateChecks(comp, activeModel, ctx);
     if (checkErrors.length) {
@@ -1236,6 +1237,8 @@ function LiveA2uiSurface({ chatId, surface, rich, walletCard, preview = false, p
       if (onAction) await onAction(chatId, payload);
       else if (walletCard && resolved.name === "payment_wallet" && comp.id === resolved.name) {
         await reviewWallet(walletActions(chatId, payload), setWallet);
+        // A burst can hit the underlying review button before the host replaces this card.
+        setWalletDone(true);
         markOptimisticButton(comp.id, null);
         return true;
       } else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
@@ -1255,6 +1258,7 @@ function LiveA2uiSurface({ chatId, surface, rich, walletCard, preview = false, p
           markOptimisticButton(comp.id, null);
           return false;
         }
+        if (walletCard && resolved.name === "payment_cancel") setWalletDone(true);
       }
       markOptimisticButton(comp.id, "sent");
       haptic?.success?.();
@@ -1349,7 +1353,7 @@ function LiveA2uiSurface({ chatId, surface, rich, walletCard, preview = false, p
                         size="sm"
                         style={{ borderRadius: 999 }}
                         loading={busyId === act.componentId}
-                        disabled={busyId !== null}
+                        disabled={busyId !== null || walletDone}
                         accessibilityLabel={activeConfirm.confirmLabel}
                         onPress={() => {
                           setPendingConfirm((prev) => {
@@ -1385,7 +1389,7 @@ function LiveA2uiSurface({ chatId, surface, rich, walletCard, preview = false, p
                   variant={act.variant === "primary" ? "primary" : "secondary"}
                   size="sm"
                   loading={busyId === act.componentId}
-                  disabled={!isClientNav && busyId !== null}
+                  disabled={!isClientNav && (busyId !== null || walletDone)}
                   accessibilityLabel={act.label}
                   onPress={() => {
                     if (confirmCfg) {
@@ -6489,7 +6493,7 @@ function LiveA2uiSurface({ chatId, surface, rich, walletCard, preview = false, p
         const hasModalOpener = typeof ctx.modalOpener === "function";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         const answered = !hasModalOpener && Boolean(a2uiActionReceipt(surface, comp.id, comp.action, ctx));
-        const disabled = answered || (!hasModalOpener && !isClientNav && busyId !== null) || checkErrs.length > 0;
+        const disabled = answered || (!hasModalOpener && !isClientNav && (busyId !== null || walletDone)) || checkErrs.length > 0;
         const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
         const optState = optimisticButtons[comp.id];
         const confirmCfg =

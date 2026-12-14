@@ -4,8 +4,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { act, createElement as el, type ReactNode } from "react";
-import type { PairButton } from "../src/features/chat/request/parts";
+import { act, createElement as el } from "react";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 
@@ -184,13 +183,15 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     "./theme": theme, "./Tap": { Tap: "Tap" }, "./Text": text, "./Glass": { hasGlass: () => false }, "@/state/prefs": { usePrefs: () => false },
   });
   const ui = { ...theme, ...text, Button, Tap: "Tap" };
+  const icons = new Proxy({}, { get: (_, prop) => String(prop) });
+  const parts = phoneModule("../src/features/chat/request/parts", {
+    "react-native": { ...native, ScrollView: "ScrollView" }, "@/ui": ui, "lucide-react-native": icons,
+    "react-native-reanimated": { createAnimatedComponent: (component: string) => component },
+    "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
+  });
   const panel = phoneModule("../src/features/chat/WalletPanel", {
     "react-native": native, "@/ui": ui, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) },
-    "lucide-react-native": new Proxy({}, { get: (_, prop) => String(prop) }),
-    "./request/parts": {
-      Frame: ({ children, actions }: { children: ReactNode; actions: ReactNode }) => el("Frame", {}, children, actions),
-      Pair: ({ quiet, main }: { quiet: PairButton; main: PairButton }) => el("Pair", {}, quiet.render({}), main.render({})),
-    },
+    "lucide-react-native": icons, "./request/parts": parts,
   });
   const view = { review: "order-1", total: "$5 USD", items: [], costs: [], cards: [
     { key: "a", brand: "visa", last4: "0001", unavailable: "Missing code" }, { key: "b", brand: "visa", last4: "0002" },
@@ -208,7 +209,8 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     { id: "no", component: "Text", text: "No, cancel" },
   ] });
   for (const rich of [true, false]) {
-    const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich }));
+    const renderOrder = (surfaceId: string) => el(A2uiSurface, { chatId: "test", surface: { ...surface, surfaceId }, rich });
+    const screen = await mount(renderOrder(surface.surfaceId));
     t.after(screen.unmount);
     const tree = screen.root.root;
     const button = (label: string) => tree.findAllByType("Tap" as never).find(node => node.props.accessibilityLabel === label)!;
@@ -229,8 +231,17 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     assert.equal(calls.actions.length, 0);
     if (rich) {
       for (const action of ["Pay $5 USD", "Deny", "Dismiss and deny purchase", "Back"]) {
+        await act(async () => screen.root.update(renderOrder(`payment_approval_${action}`)));
         await press("Yes, review in Wallet", 3);
         assert.deepEqual(sent, [{ openWallet: true }]);
+        const sheet = tree.findByType("Modal" as never);
+        await act(async () => {
+          for (const row of sheet.findAllByType("View" as never)) {
+            row.props.onLayout?.({ nativeEvent: { layout: { width: 300, height: row.props.pointerEvents ? 360 : 80 } } });
+          }
+        });
+        assert.equal(button("Continue review").props.style[1].alignSelf, "stretch");
+        await press("Continue review");
         const [disabled, eligible] = tree.findAllByProps({ accessibilityRole: "radio" });
         assert.equal(disabled.props.disabled, true);
         assert.equal(button("Pay $5 USD").props.disabled, true);
@@ -240,12 +251,16 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
         }
         if (action === "Back") await act(async () => tree.findByType("Modal" as never).props.onRequestClose());
         else await press(action, 3);
+        assert.equal(button("Yes, review in Wallet").props.disabled, true);
+        assert.equal(button("No, cancel").props.disabled, true);
         assert.deepEqual(sent.splice(0), [{ openWallet: true }, action === "Pay $5 USD"
           ? { review: "order-1", decision: "approve", card: "b" } : { review: "order-1", decision: "deny" }]);
       }
+      await act(async () => screen.root.update(renderOrder(surface.surfaceId)));
     }
     await press("No, cancel");
     await press("Cancel request", 3);
+    assert.equal(button("Yes, review in Wallet").props.disabled, true);
     assert.equal(calls.actions.length, 1);
     assert.partialDeepStrictEqual(calls.actions.shift()?.[1], { name: "payment_cancel", surfaceId: surface.surfaceId });
   }
