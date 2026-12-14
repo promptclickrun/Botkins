@@ -89,6 +89,10 @@ Pair the phone app, and your team goes with you.
 - **Control computer.** Open the live desktop from Home or a screen your bot shows in chat. Use the trackpad, touch, keyboard, and clipboard with an owner check and the access level you choose.
 - **Use it away from home.** Turn on the relay, and your phone reaches your computer from any network.
 
+### Review a checkout
+
+In a private chat, you can ask for a quote from a [connected ACP merchant](desktop/docs/terminal.md#merchant-checkout). Botkins checks the quote again before it opens the store for you. You finish the purchase. On supported Link checkouts, the built-in browser and extension can use the store's WebMCP tools after you approve the payment.
+
 ### Use Botkins anywhere
 
 - **macOS, Windows and Linux.** Signed and notarized on Mac. Updates check GitHub Releases.

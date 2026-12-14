@@ -1,6 +1,7 @@
 // Host-only checkout. No browser_* dispatch, general page script or caller-selected
 // selector participates. Keep the processor list in sync with extension/src/payment-allowlist.mjs.
 import { createHash, randomUUID } from "node:crypto";
+import { prepareDocumentLink } from "./link-webmcp.mjs";
 import { orderProof } from "./order-proof.mjs";
 import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin } from "./policy.mjs";
 
@@ -224,8 +225,12 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
 
 // The merchant's WebMCP implementation lives in the main world. Only these two
 // fixed Link operations can be used. Never return a tool's text or exception.
-async function linkMerchant(href) {
+async function linkMerchant(href, origin, prepare) {
   if (this !== document || location.href !== href) throw new Error();
+  const current = await prepare({ href, origin });
+  if (current?.refused) throw new Error();
+  if (current) return current;
+  // Legacy navigator.modelContext implementations dispatch by name or callback.
   const mc = navigator.modelContext;
   const tools = await (mc?.getTools?.() ?? mc?.tools ?? mc?.listTools?.());
   const list = Array.isArray(tools) ? tools : tools?.tools;
@@ -266,6 +271,7 @@ function cardValues(fields, card) {
 const frameKey = f => [f.id, f.parentId, f.loaderId, f.securityOrigin, f.url, f.urlFragment].join("\n");
 // Only fixed source is serialized. All values travel as separate CDP arguments.
 const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${orderProof}); }`;
+const protectedMerchant = `function(href, origin) { return (${linkMerchant}).call(this, href, origin, ${prepareDocumentLink}); }`;
 
 class Checkout {
   constructor(engine, tab, args, card, signal) {
@@ -370,7 +376,7 @@ class Checkout {
       const { object } = await this.send(sessionId, "DOM.resolveNode", { backendNodeId: node.backendNodeId, objectGroup: this.group });
       if (!object.objectId) throw new Error();
       f.merchant = async () => {
-        const objectId = await this.invoke(sessionId, { objectId: object.objectId }, linkMerchant, [href], false);
+        const objectId = await this.invoke(sessionId, { objectId: object.objectId }, protectedMerchant, [href, origin], false);
         const account = await this.invoke(sessionId, { objectId }, function() { return this.account; });
         if (account !== null && (typeof account !== "string" || !ACCOUNT.test(account))) throw new Error();
         f.apply = token => this.invoke(sessionId, { objectId }, function(value) { return this.apply(value); }, [token]);

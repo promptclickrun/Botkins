@@ -149,6 +149,44 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     assert.deepEqual(await observe("[inputs, clicks]"), [1, 0]);
   });
 
+  it("uses only the current document's two Link tool objects and decodes Chromium replies", async t => {
+    const { engine, args, observe } = await fixture(t, `${total}${pay}<script>
+      const get = { name: 'get_link_pay_token_merchant', origin, source: window };
+      const set = { name: 'set_link_pay_token', origin, source: window };
+      window.unexpected = 0;
+      Object.defineProperty(navigator, 'modelContext', { get() { unexpected++; } });
+      Object.defineProperty(document, 'modelContext', { value: {
+        async getTools() {
+          return [{ ...set, source: null }, { ...get, origin: 'https://other.test' },
+            { name: 'other', origin, window }, get, set];
+        },
+        async executeTool(tool, args) {
+          if (tool === get && !Object.keys(args).length) {
+            return JSON.stringify({ content: [{ type: 'text', text: 'acct_fixture' }] });
+          }
+          if (tool === set && Object.keys(args).length === 1 && args.link_pay_token === 'fixture-only') {
+            inputs++;
+            return JSON.stringify({ isError: false, text: args.link_pay_token });
+          }
+          unexpected++;
+          throw new Error('Unexpected tool');
+        }
+      } });
+    </script>`);
+    const link = { ...args, credentialType: "link_pay_token" };
+    const inspected = await engine.paymentInspect({ ...link, phase: "review" });
+    assert.equal(inspected.method, "webmcp");
+    const pinned = reviewed(link, inspected);
+    const fill = () => engine.paymentLptFill({ ...pinned, token: "fixture-only", merchantAccountId: "acct_fixture" });
+    await observe(`set.source = null`);
+    await assert.rejects(fill(), refused);
+    assert.deepEqual(await observe("[inputs, clicks]"), [0, 0]);
+    await observe(`set.source = window; unexpected = 0`);
+    assert.deepEqual(await fill(), { method: "webmcp", filled: true, submitted: false,
+      pageTotal: 1234, secretTabProtected: true });
+    assert.deepEqual(await observe("[inputs, clicks, unexpected]"), [1, 0, 0]);
+  });
+
   it("rejects stale listings, wrong origins, restricted callers and replaced frame documents", async t => {
     const { engine, args, observe } = await fixture(t, `${total}<iframe src="/fields"></iframe>${pay}`);
     const review = { ...args, phase: "review" };
