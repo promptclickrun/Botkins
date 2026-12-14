@@ -61,6 +61,59 @@ async function fixture(t, html) {
 }
 
 describe("Protected native checkout in isolated Chromium", { skip: !executable }, () => {
+  it("pins mirrored submitters and fills only the open card sheet", async t => {
+    const place = '<button type="submit">Place order</button>';
+    const { engine, args, observe } = await fixture(t, `<form method="post" onsubmit="event.preventDefault(); clicks++">
+      ${place}${total}<input id="cvv"><dialog open><input id="number"><input id="expirationDate"><input id="cvv"></dialog>${place}</form>`);
+    const review = { ...args, phase: "review" };
+    const pinned = reviewed(args, await engine.paymentInspect(review));
+    const submit = () => engine.paymentCardFill({ ...pinned, card: card(), submit: true });
+    await observe(`document.querySelector('button:last-child').setAttribute('formaction','/different')`);
+    assert.equal((await engine.paymentInspect(review)).refusalCode, 'multiple_submit_buttons');
+    await observe(`document.querySelector('button:last-child').removeAttribute('formaction')`);
+    assert.equal((await submit()).submitted, true);
+    assert.deepEqual(await observe(`[inputs,clicks,document.querySelector('form > input').value === '',[...document.querySelectorAll('dialog input')].every(el=>!!el.value)]`), [3,1,true,true]);
+  });
+
+  it("distinguishes saved-card only, ambiguous fields and unrelated submitters", async t => {
+    const { engine, args, observe } = await fixture(t, `${total}<input id="cvv">${pay}`);
+    const reason = async () => (await engine.paymentInspect({ ...args, phase: 'review' })).refusalCode;
+    assert.equal(await reason(), 'saved_card_only');
+    await observe(`document.querySelector('#cvv').hidden = true`);
+    assert.equal(await reason(), 'no_card_fields');
+    await observe(`document.querySelector('#cvv').hidden = false`);
+    await observe(`document.querySelector('main').insertAdjacentHTML('beforeend','${fields}')`);
+    assert.equal(await reason(), 'duplicate_fields');
+    await observe(`document.querySelector('#cvv').remove(); document.querySelector('main').insertAdjacentHTML('beforeend','${pay}')`);
+    assert.equal(await reason(), 'multiple_submit_buttons');
+    assert.deepEqual(await observe('[inputs,clicks]'), [0,0]);
+  });
+  it("fills a formless card sheet and clicks only the pinned submitter", async t => {
+    const place = '<button type="submit">Place order</button>';
+    const { engine, args, observe } = await fixture(t, `${place}${total}<input id="cvv">${place}
+      <div role="dialog" hidden><input id="number"><input id="expirationDate"><input id="cvv"></div>
+      <script>document.querySelectorAll('button').forEach((b,i) => b.addEventListener('click', () => clicks += i + 1))</script>`);
+    const review = { ...args, phase: 'review' };
+    assert.equal((await engine.paymentInspect(review)).refusalCode, 'saved_card_only');
+    await observe(`document.querySelector('[role=dialog]').hidden = false`);
+    const pinned = reviewed(args, await engine.paymentInspect(review));
+    const fill = () => engine.paymentCardFill({ ...pinned, card: card(), submit: true });
+    for (const attr of ['value','name','formaction','formtarget']) {
+      await observe(`document.querySelectorAll('button')[1].setAttribute('${attr}','different')`);
+      await assert.rejects(fill(), refused);
+      await observe(`document.querySelectorAll('button')[1].removeAttribute('${attr}')`);
+    }
+    assert.deepEqual(await observe('[document.forms.length, inputs, clicks]'), [0,0,0]);
+    assert.equal((await fill()).submitted, true);
+    assert.deepEqual(await observe(`[inputs, clicks, document.querySelector('main > input').value === '', [...document.querySelectorAll('[role=dialog] input')].every(el=>!!el.value)]`), [3,1,true,true]);
+  });
+
+  it("keeps hosted fields inside nested sheet wrappers and ignores unrelated dialogs", async t => {
+    const { engine, args } = await fixture(t, `<form>${total}<input id="cvv"><dialog open>Help</dialog>
+      <div aria-modal="true"><div role="dialog"><iframe src="/fields"></iframe></div></div>${pay}</form>`);
+    reviewed(args, await engine.paymentInspect({ ...args, phase: "review" }));
+  });
+
   it("fills the inspected frame and locks the entire browser against any later submit", async t => {
     const { engine, args, open, observe } = await fixture(t, `<form>${total}<iframe src="/fields"></iframe>${pay}</form>`);
     const other = await open();

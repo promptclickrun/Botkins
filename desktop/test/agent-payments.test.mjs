@@ -644,6 +644,15 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
     context: LONG_CONTEXT,
     totals: [{ type: "total", displayText: "Total", amount: 3500 }],
   });
+  const inspect = fakeBrowserBridge.paymentInspect;
+  for (const [refusalCode, expected] of [["duplicate_fields", "duplicate_fields"], ["untrusted-value", "checkout_unverified"]]) {
+    fakeBrowserBridge.paymentInspect = async () => ({ supported: false, refusalCode });
+    await assert.rejects(requestPurchase(), err => err.code === expected && !err.message.includes("untrusted-value"));
+    const rows = wallet.listAudit({ limit: 50 });
+    assert.ok(rows.some(row => row.action === `refused_${expected}`));
+    assert.ok(!JSON.stringify(rows).includes("untrusted-value"));
+  }
+  fakeBrowserBridge.paymentInspect = inspect;
   const reqOut = await requestPurchase();
   const parsedReq = JSON.parse(reqOut);
   assert.ok(parsedReq.handle.startsWith("pay_"));
@@ -2618,5 +2627,4 @@ test("Real Link test-mode SpendRequest fixture (no test/livemode fields) passes 
   assert.equal(fillAudit.providerModeConfirmed, false);
   assert.equal(fillAudit.mode, "unconfirmed_test");
 });
-
 
