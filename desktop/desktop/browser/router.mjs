@@ -6,7 +6,7 @@
 //    is switched on by the host owner.
 //
 // Security boundaries:
-// - Native credential fill is owner-interactive only. Payment methods require a paired extension.
+// - Protected fills have host-only entry points. Never expose them through `call()`.
 // - Unattended runs (routines, tasks, workflows, helpers, subagents, panel refreshes) cannot use
 //   the native engine, nor can they call `browser_eval` or `browser_cdp`.
 // - Member/shared turns are denied at both tool listing and call execution.
@@ -140,38 +140,48 @@ export class BrowserRouter {
     return ext.secureFill(deviceId, payload, options);
   }
 
-  /** Dedicated checkout inspection path — paired browser extensions only. */
+  async _nativePayment(method, payload, options) {
+    if (options?.member) throw new Error("Browser tools are restricted to the host owner.");
+    if (options?.unattended) throw new Error("The built-in browser is only available in interactive owner chats.");
+    if (!this._isNativeOn()) throw new Error("The built-in browser is turned off.");
+    if (typeof this.nativeEngine[method] !== "function") {
+      throw new Error("Update the built-in browser or use a paired Chromium extension for checkout.");
+    }
+    return this.nativeEngine[method](payload, options);
+  }
+
   paymentInspect(deviceId, payload, options) {
+    if (deviceId === "native") return this._nativePayment("paymentInspect", payload, options);
     const ext = this._extensionBridge();
     if (!ext || typeof ext.paymentInspect !== "function") {
       return Promise.reject(new Error("No connected Botkins Chromium extension is available for payment checkout inspection."));
     }
     if (isNativeSelector(deviceId)) {
-      return Promise.reject(new Error("Agent payments are only supported on paired browser extensions, not the built-in browser."));
+      return Promise.reject(new Error('Use the exact browser ID "native" for built-in checkout.'));
     }
     return ext.paymentInspect(deviceId, payload, options);
   }
 
-  /** Dedicated Link Pay Token fill path — paired browser extensions only. */
   paymentLptFill(deviceId, payload, options) {
+    if (deviceId === "native") return this._nativePayment("paymentLptFill", payload, options);
     const ext = this._extensionBridge();
     if (!ext || typeof ext.paymentLptFill !== "function") {
       return Promise.reject(new Error("No connected Botkins Chromium extension is available for Link Pay Token checkout."));
     }
     if (isNativeSelector(deviceId)) {
-      return Promise.reject(new Error("Agent payments are only supported on paired browser extensions, not the built-in browser."));
+      return Promise.reject(new Error('Use the exact browser ID "native" for built-in checkout.'));
     }
     return ext.paymentLptFill(deviceId, payload, options);
   }
 
-  /** Dedicated virtual card iframe fill path — paired browser extensions only. */
   paymentCardFill(deviceId, payload, options) {
+    if (deviceId === "native") return this._nativePayment("paymentCardFill", payload, options);
     const ext = this._extensionBridge();
     if (!ext || typeof ext.paymentCardFill !== "function") {
       return Promise.reject(new Error("No connected Botkins Chromium extension is available for virtual card checkout."));
     }
     if (isNativeSelector(deviceId)) {
-      return Promise.reject(new Error("Agent payments are only supported on paired browser extensions, not the built-in browser."));
+      return Promise.reject(new Error('Use the exact browser ID "native" for built-in checkout.'));
     }
     return ext.paymentCardFill(deviceId, payload, options);
   }

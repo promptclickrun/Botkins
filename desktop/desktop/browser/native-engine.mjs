@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { attachPipeClient } from "./cdp-pipe.mjs";
 import { inspectTarget, pause, runSequence, untilReady, validateCondition } from "./execution.mjs";
 export { validateBatchSteps } from "./execution.mjs";
+import { NativePayments } from "./native-payments.mjs";
 import {
   buildChromiumArgs,
   parseExtraChromiumArgs,
@@ -176,6 +177,7 @@ export class NativeBrowserEngine {
     this.nextTabId = 1;
     this.activeTabId = null;
     this.inFlight = 0;
+    this.payments = new NativePayments(this);
     this.lastUsedAt = 0;
     this.idleTimer = null;
   }
@@ -441,7 +443,11 @@ export class NativeBrowserEngine {
 
       const offEvents = this.cdp.onEvent(
         (method, params) => {
-          if (method === "Page.frameNavigated" && !params?.frame?.parentId) {
+          if (method === "Page.frameStartedLoading" && params.frameId === tab.targetId) {
+            tab.paymentNavigating = true;
+          } else if (method === "Page.frameStoppedLoading" && params.frameId === tab.targetId) {
+            tab.paymentNavigating = false;
+          } else if (method === "Page.frameNavigated" && !params?.frame?.parentId) {
             tab.url = params.frame.url || tab.url;
             tab.refMap.clear();
             tab.navigationVersion++;
@@ -614,6 +620,8 @@ export class NativeBrowserEngine {
   }
 
   async call(name, args = {}, { chatId, signal } = {}) {
+    if (name === "browser_tabs" && this.payments.locked) return this.payments.redactedTabs();
+    this.payments.assertAvailable();
     this.inFlight++;
     this._touch();
     try {
@@ -661,7 +669,9 @@ export class NativeBrowserEngine {
     await this.ensureStarted(signal);
     const tabs = [];
     for (const tab of this.tabsById.values()) {
+      const version = tab.navigationVersion;
       tabs.push(await this._refreshTabMeta(tab, signal));
+      tab.paymentListedVersion = version;
     }
     return { browser: "native", kind: "native", tabs };
   }
@@ -831,7 +841,15 @@ export class NativeBrowserEngine {
     return tab?.secretLock ? { ...tab.secretLock } : null;
   }
 
-  async bindTab(tabId, expectedOrigin, { allowLocalHttp = false, signal } = {}) {
+  paymentInspect(payload, options) { return this.payments.run("inspect", payload, options); }
+  paymentLptFill(payload, options) { return this.payments.run("link_pay_token", payload, options); }
+  paymentCardFill(payload, options) { return this.payments.run("card", payload, options); }
+
+  async bindTab(tabId, expectedOrigin, options) {
+    return this.payments.withCredentialAccess(() => this._bindTab(tabId, expectedOrigin, options));
+  }
+
+  async _bindTab(tabId, expectedOrigin, { allowLocalHttp = false, signal } = {}) {
     const tab = await this._resolveTab(tabId, signal);
     const { executionContextId } = await this._getIsolatedWorld(tab, signal);
     const res = await this.cdp.send(
@@ -868,7 +886,11 @@ export class NativeBrowserEngine {
     };
   }
 
-  async secureFill(payload, { signal } = {}) {
+  async secureFill(payload, options) {
+    return this.payments.withCredentialAccess(() => this._secureFill(payload, options));
+  }
+
+  async _secureFill(payload, { signal } = {}) {
     const tab = await this._resolveTab(payload?.tabId, signal);
     this._touch();
     const expectedOrigin = String(payload?.origin || "").trim();
@@ -1498,6 +1520,7 @@ export class NativeBrowserEngine {
     }
     const expression = String(args?.expression || "");
     if (!expression.trim()) throw new Error("browser_eval requires a JavaScript `expression`.");
+    this.payments.markScripted();
     const res = await this.cdp.send(
       "Runtime.evaluate",
       {
@@ -1528,6 +1551,7 @@ export class NativeBrowserEngine {
     if (method === "Page.navigate" && params.url) {
       await assertSafeNavigationUrl(params.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
     }
+    this.payments.markScripted();
     const result = await this.cdp.send(method, params, { sessionId: tab.sessionId, signal });
     return { tabId: tab.id, method, result };
   }
