@@ -11,7 +11,7 @@ import Svg, { Circle } from "react-native-svg";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
 import type { CredentialRef } from "@/link/types";
 import { Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
-import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf, requestPages } from "./logic";
+import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf, measuredRowHeight, requestPages } from "./logic";
 
 export type Picked = { ref: CredentialRef; name: string };
 
@@ -165,10 +165,13 @@ export function Frame({ children, actions, room, review = false, deny }: { child
             const hidden = heights[key] === 0 || i < pages[page] || i >= (pages[page + 1] ?? rows.length);
             return (
               <View key={key} pointerEvents={hidden ? "none" : "auto"} accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
-                style={hidden ? { position: "absolute", left: space.lg, right: space.lg, top: 0, height: 0, overflow: "hidden" } : undefined}>
+                style={hidden ? { position: "absolute", left: space.lg, right: space.lg, top: 0, opacity: 0 } : undefined}>
                 <View onLayout={event => {
-                  const height = Math.ceil(event.nativeEvent.layout.height);
-                  setHeights(old => old[key] === height ? old : { ...old, [key]: height });
+                  const measured = event.nativeEvent.layout.height;
+                  setHeights(old => {
+                    const height = measuredRowHeight(old[key], measured, hidden);
+                    return old[key] === height ? old : { ...old, [key]: height };
+                  });
                 }}>
                   <RevealContext.Provider value={{ ...revealer, focus: view => { setAnchor(i); revealer.focus(view); } }}>{row}</RevealContext.Provider>
                 </View>

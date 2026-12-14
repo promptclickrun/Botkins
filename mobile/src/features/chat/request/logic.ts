@@ -48,6 +48,11 @@ export function reviewBlocks(text: string) {
   return blocks;
 }
 
+/** A collapsed off-page layout is not a measurement of the row's content. */
+export function measuredRowHeight(previous: number | undefined, height: number, hidden: boolean) {
+  return hidden && height === 0 && previous !== undefined ? previous : Math.ceil(height);
+}
+
 /** Keep rows intact. Only a single row taller than the viewport needs a scroll fallback. */
 export function requestPages(heights: number[], available: number, gap: number, navigation: number) {
   const total = heights.reduce((sum, height) => height ? sum + height + gap : sum, -gap);
