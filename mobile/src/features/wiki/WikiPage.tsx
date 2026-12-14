@@ -8,7 +8,7 @@ import { Alert, Linking, Modal, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import type { WikiPage as Page_, WikiTree, WikiVersion } from "@/link/types";
 import { isConversation, useOnline } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, startBotThread } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { EmptyState, Group, Label, Loading, Page, Row, Sheet, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
 import { forgetPage, loadPage, moveCached, useCanReadPage, useWikiPage, useWikiTree } from "./data";
@@ -226,7 +226,7 @@ async function askAbout(page: Page_) {
   const bot = bots?.[0];
   if (!bot) return showToast("Add a bot first", "info");
   const latest = (chats ?? []).filter((chat) => chat.botId === bot.id && !chat.botIds && isConversation(chat)).sort((a, b) => b.time - a.time)[0];
-  const id = latest?.id ?? (await attempt(api.createChat(bot.id)));
+  const id = latest?.id ?? (await attempt(startBotThread(bot.id)));
   if (!id) return;
   openChat(id, { draft: "About the wiki page “" + page.title + "” (" + page.path + "): " });
 }

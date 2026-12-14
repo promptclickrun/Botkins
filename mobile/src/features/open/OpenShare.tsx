@@ -11,7 +11,7 @@ import { upload } from "@/features/chat/uploads";
 import { homeBots, homeChat } from "@/features/home/homeBot";
 import type { UploadedFile } from "@/link/types";
 import { useBots, useCan, useCapability, useChats, useOnline } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, startBotThread } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { idForHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Group, Label, Loading, Page, radius, Row, space, T, useTheme } from "@/ui";
@@ -117,7 +117,7 @@ export default function OpenShare() {
         setProgress("Opening chat…");
         chatId = mainCap
           ? await attempt(api.mainChat(selectedBotId))
-          : await attempt(api.createChat(selectedBotId));
+          : await attempt(startBotThread(selectedBotId));
       }
       if (!chatId) {
         setSending(false);

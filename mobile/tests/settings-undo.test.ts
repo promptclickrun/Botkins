@@ -4,6 +4,7 @@ import { makeChange, restoreLatest, type Change } from "../src/features/settings
 import { act, createElement } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { create } from "zustand";
+import { scopeId } from "../src/state/unified";
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -90,7 +91,7 @@ function phone() {
   return { open, rejectNext, errors, useApp };
 }
 
-test("Chat settings let a member choose the Inbox pin view on this phone and undo it", async t => {
+async function chatSettings(t, projects = []) {
   const { open } = phone();
   const { chat, changes, prefs, ready } = open();
   await ready;
@@ -98,12 +99,36 @@ test("Chat settings let a member choose the Inbox pin view on this phone and und
     "@react-native-menu/menu": { MenuView: "Menu" }, "react-native": { View: "View" },
     "expo-router": {}, "lucide-react-native": { ChevronsUpDown: "Arrows" },
     "@/state/hooks": { useSettings: () => ({}), usePart: key => key === "meta" ? { you: { kind: "member" }, capabilities: [] } : undefined,
-      useOnline: () => false, useCan: () => false },
+      useOnline: () => false, useCan: () => false, useThreadProjects: () => projects },
     "@/state/chatPrefs": chat, "@/state/prefs": prefs, "./changes": changes, "./Settings": {}, "@/state/link": {},
     "@/ui": { Group: "Group", Label: "Label", Row: "Row", Page: "Page", useTheme: () => ({ colors: {} }) },
   });
   const screen = await mount(createElement(Chat));
   t.after(() => screen.unmount());
+  return { screen, open, chat, changes };
+}
+
+test("Chat settings save one computer-qualified default on this phone and let No project clear it", async t => {
+  const projects = ["A", "B"].map(host => ({ id: "p", name: "Work", ref: scopeId(host, "p"), hostName: host }));
+  const { screen, open, changes } = await chatSettings(t, projects);
+  const menus = () => screen.root.root.findAllByType("Menu").map(m => m.props);
+  const menu = () => menus()[menus().findIndex(m => m.title === "Pinned bots in Inbox") - 1];
+  assert.equal(menu().title, "Default project");
+  const choose = index => act(async () => { menu().onPressAction({ nativeEvent: { event: menu().actions[index].id } }); await settle(); });
+  assert.deepEqual(menu().actions.map(a => a.title), ["No project", "Work · A", "Work · B"]);
+  await choose(2);
+  const restarted = open();
+  await restarted.ready;
+  assert.equal(restarted.chat.useChatPrefs.getState().defaultProject, scopeId("B", "p"));
+  assert.equal(menu().actions[2].state, "on");
+  await choose(0);
+  assert.equal(menu().actions[0].state, "on");
+  await act(async () => { changes.undoChange(changes.useChanges.getState().items[0]); await settle(); });
+  assert.equal(menu().actions[2].state, "on");
+});
+
+test("Chat settings let a member choose the Inbox pin view on this phone and undo it", async t => {
+  const { screen, chat, changes } = await chatSettings(t);
   const menu = () => screen.root.root.findAllByType("Menu").find(m => m.props.title === "Pinned bots in Inbox")!;
   assert.deepEqual(menu().props.actions.map(a => [a.title, a.state]), [["Half chat", "on"], ["Full chat", "off"]]);
   await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "full" } }); await settle(); });

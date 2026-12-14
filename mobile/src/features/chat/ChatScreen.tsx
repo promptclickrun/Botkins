@@ -22,7 +22,7 @@ import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, P
 import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
-import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage } from "@/state/link";
+import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage, startBotThread } from "@/state/link";
 import { parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -238,7 +238,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
         if (action.startsWith("changes") && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
         else if (action === "new" && bot)
-          void attempt(api.createChat(bot.id)).then((id) => id && (onOpen ? onOpen(id) : router.replace({ pathname: "/chat/[id]", params: { id } })));
+          void attempt(startBotThread(bot.id)).then((id) => id && (onOpen ? onOpen(id) : router.replace({ pathname: "/chat/[id]", params: { id } })));
         else if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }), chat.pinned ? "Unpinned" : "Pinned");
         else if (action === "rename") rename();
         else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
@@ -1267,7 +1267,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
-  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}
@@ -1386,7 +1386,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               room={room} viewport={viewport}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
-                  <Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={settings} onPick={pick} />
+                  <Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={picker.settings} onPick={pick} />
                 </View>
               )}
             />

@@ -13,7 +13,7 @@ import { openBotChat } from "@/features/chat/open";
 import { useWorkAccess } from "./useWorkAccess";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, startBotThread } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, space, T, useTheme } from "@/ui";
@@ -81,7 +81,7 @@ export default function Search() {
 
   const start = async () => {
     if (!quick) return;
-    const id = await attempt(api.createChat(quick.botId));
+    const id = await attempt(startBotThread(quick.botId));
     if (!id) return;
     api.send(id, quick.prompt);
     router.back();

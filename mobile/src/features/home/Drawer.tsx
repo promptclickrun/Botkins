@@ -12,7 +12,7 @@ import { openChat } from "@/features/chat/navigate";
 import { isUnreadChat } from "@/features/chat/unread";
 import { computerActions } from "@/state/computers";
 import { useBots, useCan, useChats } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useProfileHosts } from "@/state/profile";
 import { useApp } from "@/state/store";
@@ -242,7 +242,7 @@ export default function Drawer() {
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: space.sm }}>
             {canChat && bot && (
               <Tap
-                onPress={go(() => void attempt(api.createChat(bot.id)).then((id) => id && openChat(id)))}
+                onPress={go(() => void attempt(startBotThread(bot.id)).then((id) => id && openChat(id)))}
                 feel="select"
                 accessibilityRole="button"
                 accessibilityLabel={"New thread with " + bot.name}

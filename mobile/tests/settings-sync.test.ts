@@ -192,6 +192,8 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(chatStore.getState().timestamps, true);
 
   // User changes on mobile push back to the host.
+  chatStub.setChatPrefs({ defaultProject: "rh~work~p" });
+  assert.equal(pushed.length, 0, "the default project stays on this phone");
   prefsStub.setPrefs({ mode: "light", backdrop: "grid", thinkingStyle: "current", avatarAnimations: false });
   chatStub.setChatPrefs({ work: "off", updates: true });
   assert.equal(pushed.length, 2);
