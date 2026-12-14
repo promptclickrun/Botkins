@@ -223,6 +223,8 @@ test("errors arrive as one plain sentence; what a store adds beyond labels is dr
 });
 
 test("payment-card and id-card entries save multi-field secrets encrypted, expose only safe metadata, and resolve per-field references", async (t) => {
+  // Keep the short test values out of timestamps on disk, in lists and in search results.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
   const { dir, store, saved } = real(t);
   const PAN = "4111222233334444";
   const CVV = "842";
@@ -270,8 +272,7 @@ test("payment-card and id-card entries save multi-field secrets encrypted, expos
   );
 
   // Neither PAN, CVV, PIN, DL number, nor audit number appear in disk JSON or list().
-  // Strip numeric timestamps so a 3-digit CVV like "842" never collides with Date.now() (e.g. 1796842...).
-  const rawDisk = readFileSync(join(dir, "credentials.json"), "utf8").replace(/"(?:createdAt|updatedAt|lastUsedAt)":\s*\d+/g, "");
+  const rawDisk = readFileSync(join(dir, "credentials.json"), "utf8");
   for (const secret of [PAN, CVV, PIN, DL_NUM, DOC_NUM]) {
     assert.ok(!rawDisk.includes(secret), "credentials.json must not contain plaintext " + secret);
   }

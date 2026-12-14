@@ -1,9 +1,6 @@
-// Pull request presentation on the phone. The logic is the computer's shared file
-// (desktop/src/shared/pullRequest.ts), re-exported at src/features/pane/pullRequest.ts; the shared
-// cases run here too, as that folder's rules ask, and this file checks the phone's own pieces.
+// Phone-specific pull request links, patches and state presentation.
 import assert from "node:assert/strict";
 import test from "node:test";
-import "../../desktop/test/pull-request.test.mjs";
 import { patchRows } from "../link-host/pr-review.mjs";
 import { pullRequestUrl } from "../link-host/pr-url.mjs";
 import { diffLines, pullRequestLinksIn, pullRequestUrlOf, stateOf } from "../src/features/pane/pullRequest";

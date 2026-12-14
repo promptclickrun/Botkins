@@ -1,17 +1,5 @@
-# Fast, path-filtered tests on pull requests; full heavy matrix on nightly schedule and manual dispatch.
-#
-# Pull requests run only the fast checks for the areas the PR actually touches:
-#   - desktop (ubuntu-latest): desktop/ or profiles/ changed (typecheck, build, unit tests, profiles, root tests)
-#   - mobile: mobile/ or desktop/src/shared/ changed (typecheck, unit tests)
-#   - relay: mobile/relay/ changed (wrangler dev tests)
-#   - docker image / display e2e / real runtime / macOS e2e: on a PR, only if the PR modifies
-#     Dockerfiles, compose, runtime/provider hooks, or terminal macOS e2e scripts — otherwise they run
-#     on the nightly schedule and on manual dispatch (workflow_dispatch) before a release.
-#
-# Pushing to main does NOT re-run the entire PR suite on every merge; PR checks + nightly/manual full
-# runs + release.yml cover it without burning 20+ minutes of duplicate runners per merge.
-#
-# No job uses a secret, so a pull request from a fork runs the same checks.
+# Pull requests run the affected suites in parallel. See .github/scripts/ci-plan.mjs.
+# Nightly and manual full runs add the complete Mac and end-to-end matrix.
 name: Tests
 
 on:
@@ -39,73 +27,83 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      desktop: ${{ steps.filter.outputs.desktop }}
-      desktop_macos: ${{ steps.filter.outputs.desktop_macos }}
-      mobile: ${{ steps.filter.outputs.mobile }}
-      relay: ${{ steps.filter.outputs.relay }}
-      docker: ${{ steps.filter.outputs.docker }}
-      runtime: ${{ steps.filter.outputs.runtime }}
-      terminal_macos: ${{ steps.filter.outputs.terminal_macos }}
+      packages: ${{ steps.plan.outputs.packages }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      mac: ${{ steps.plan.outputs.mac }}
+      terminal: ${{ steps.plan.outputs.terminal }}
+      update: ${{ steps.plan.outputs.update }}
+      relay: ${{ steps.plan.outputs.relay }}
+      docker: ${{ steps.plan.outputs.docker }}
+      runtime: ${{ steps.plan.outputs.runtime }}
+      full: ${{ steps.plan.outputs.full }}
     steps:
       - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
         with:
-          fetch-depth: 0
-      - id: filter
-        shell: bash
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test .github/scripts/ci-plan.test.mjs
+      - id: plan
         env:
-          # Through the environment, never interpolated into the script: a title is anyone's text.
           PR_TITLE: ${{ github.event.pull_request.title }}
+          FULL: ${{ inputs.full }}
+        run: node .github/scripts/ci-plan.mjs
+
+  tests:
+    name: ${{ matrix.package }} tests (${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.packages != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.packages) }}
+        shard: ["1/3", "2/3", "3/3"]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        env:
+          # Electron is only launched in the build and profile job.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - if: matrix.package == 'desktop'
+        working-directory: mobile/relay
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - if: matrix.package == 'mobile' && matrix.shard == '1/3'
+        run: npm run typecheck
+      - name: Run this partition of the package tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          PACKAGE: ${{ matrix.package }}
+          DESKTOP: ${{ needs.changes.outputs.desktop }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: |
-          # Schedule or workflow_dispatch runs the full suite unless explicitly unchecked.
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "desktop=true" >> "$GITHUB_OUTPUT"
-            echo "desktop_macos=true" >> "$GITHUB_OUTPUT"
-            echo "mobile=true" >> "$GITHUB_OUTPUT"
-            echo "relay=true" >> "$GITHUB_OUTPUT"
-            echo "docker=true" >> "$GITHUB_OUTPUT"
-            echo "runtime=true" >> "$GITHUB_OUTPUT"
-            echo "terminal_macos=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          shopt -s extglob
+          if [[ "$PACKAGE" == mobile ]]; then
+            files=(tests/*.test.ts)
+            # This one file just imports desktop suites verbatim.
+            if [[ "$DESKTOP" == true ]]; then files=(tests/!(desktop-shared).test.ts); fi
+            node --import tsx --test --test-shard="$SHARD" "${files[@]}"
+          else
+            # The form and root tests each run once with their required host below.
+            node --test --test-shard="$SHARD" test/!(form-browser|terminal-root).test.mjs
           fi
-
-          BASE="${{ github.event.pull_request.base.sha }}"
-          HEAD="${{ github.event.pull_request.head.sha }}"
-          FILES=$(git diff --name-only "$BASE" "$HEAD")
-          echo "Changed files:"
-          echo "$FILES"
-
-          has() { echo "$FILES" | grep -qE "$1"; }
-
-          # Skip CI for pure docs / markdown changes or pure release version-bump PRs (Release X.Y.Z touching only package*.json).
-          CODE_FILES=$(echo "$FILES" | grep -vE '(\.md$|^docs/|^LICENSE$)' || true)
-          if [ -z "$CODE_FILES" ] && ! has '^\.github/workflows/tests\.yml$'; then
-            for k in desktop desktop_macos mobile relay docker runtime terminal_macos; do
-              echo "$k=false" >> "$GITHUB_OUTPUT"
-            done
-            exit 0
-          fi
-          if echo "$PR_TITLE" | grep -qE '^Release [0-9]+\.[0-9]+\.[0-9]+' && [ -z "$(echo "$FILES" | grep -vE '^desktop/package(-lock)?\.json$' || true)" ]; then
-            for k in desktop desktop_macos mobile relay docker runtime terminal_macos; do
-              echo "$k=false" >> "$GITHUB_OUTPUT"
-            done
-            exit 0
-          fi
-
-          if has '^(desktop/|profiles/|\.github/workflows/tests\.yml$)'; then echo "desktop=true"; else echo "desktop=false"; fi >> "$GITHUB_OUTPUT"
-          if has '^(desktop/desktop/(mactools|startup|service|terminal)|desktop/scripts/package|desktop/test/terminal-e2e/macos|\.github/workflows/tests\.yml$)'; then echo "desktop_macos=true"; else echo "desktop_macos=false"; fi >> "$GITHUB_OUTPUT"
-          if has '^(mobile/|desktop/src/shared/|\.github/workflows/tests\.yml$)'; then echo "mobile=true"; else echo "mobile=false"; fi >> "$GITHUB_OUTPUT"
-          if has '^(mobile/relay/|\.github/workflows/tests\.yml$)'; then echo "relay=true"; else echo "relay=false"; fi >> "$GITHUB_OUTPUT"
-          if has '^(desktop/Dockerfile|desktop/docker-compose\.yml|desktop/\.dockerignore|desktop/test/display-e2e/|desktop/desktop/headless/|\.github/scripts/check-image\.sh$)'; then echo "docker=true"; else echo "docker=false"; fi >> "$GITHUB_OUTPUT"
-          if has '^(desktop/desktop/(providers/|plugins|plugin-runtime|interactions|tool-policy|secure-input)|desktop/test/(hook-changed-args|skill-allowed-tools|bot-shell|secure-request)-live\.mjs$)'; then echo "runtime=true"; else echo "runtime=false"; fi >> "$GITHUB_OUTPUT"
-          if has '^(desktop/desktop/(service|startup|terminal|updates|headless)|desktop/scripts/package-terminal|desktop/test/terminal-e2e/macos)'; then echo "terminal_macos=true"; else echo "terminal_macos=false"; fi >> "$GITHUB_OUTPUT"
 
   desktop:
-    name: Desktop and terminal host (ubuntu-latest)
+    name: Desktop build and integrations
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: desktop
@@ -115,18 +113,20 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
-      # Two of the host's tests run the self-hosted relay (mobile/relay/node), which has its own packages.
-      - run: npm ci --omit=dev --ignore-scripts
-        working-directory: mobile/relay
-      # Type-checks the window's code and bundles it.
+          cache-dependency-path: |
+            desktop/package-lock.json
+            mobile/relay/package-lock.json
+            profiles/package-lock.json
+      - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - run: npm test
+      - run: npm run check:gates
+      # Profile link tests start the Node relay in this job, too.
+      - working-directory: mobile/relay
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Verify profile enrollment and host continuity
         working-directory: profiles
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npm test
           npm run test:link
           npm run test:browser
@@ -134,15 +134,12 @@ jobs:
       - name: Fill a secure form on a Linux screen
         run: xvfb-run -a node --test test/form-browser.test.mjs
       - name: The tests that need root
-        run: |
-          if [ -f test/terminal-root.test.mjs ]; then
-            sudo env "PATH=$PATH" node --test test/terminal-root.test.mjs
-          fi
+        run: sudo env "PATH=$PATH" node --test test/terminal-root.test.mjs
 
   desktop-macos:
     name: Desktop and terminal host (macos-latest)
     needs: changes
-    if: needs.changes.outputs.desktop_macos == 'true'
+    if: needs.changes.outputs.mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     defaults:
@@ -155,36 +152,17 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
-      - run: npm ci --omit=dev --ignore-scripts
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
         working-directory: mobile/relay
-      - run: npm run build
-      - run: npm test
-      - name: The tests that need root
+      - if: needs.changes.outputs.full == 'true'
+        run: npm run build && npm test
+      - name: Check Mac behavior and terminal commands
+        if: needs.changes.outputs.full != 'true'
         run: |
-          if [ -f test/terminal-root.test.mjs ]; then
-            sudo env "PATH=$PATH" node --test test/terminal-root.test.mjs
-          fi
-
-  mobile:
-    name: Phone app
-    needs: changes
-    if: needs.changes.outputs.mobile == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: mobile
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: mobile/package-lock.json
-      - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npm test
+          node --test test/{mac*,startup,updates,electron-node,release-draft,terminal-*,harness-ahead,plugin-reading,plugins-manager,provider-signin,workspace-files}.test.mjs
+      - name: The tests that need root
+        run: sudo env "PATH=$PATH" node --test test/terminal-root.test.mjs
 
   relay:
     name: Relay
@@ -296,7 +274,7 @@ jobs:
   terminal-macos:
     name: Terminal host on macOS, end to end
     needs: changes
-    if: needs.changes.outputs.terminal_macos == 'true'
+    if: needs.changes.outputs.terminal == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     defaults:
@@ -313,8 +291,10 @@ jobs:
       - name: Install as a launchd job, pair a stand-in phone, restart, kill, stop and refresh
         run: bash test/terminal-e2e/macos.sh --no-relay
       - name: GnuPG, from the runner's image or from Homebrew
+        if: needs.changes.outputs.update == 'true'
         run: command -v gpg || brew install gnupg
       - name: An update between versions, from the packaged file, started from the running service
+        if: needs.changes.outputs.update == 'true'
         run: |
           if ! bash test/terminal-e2e/macos-update.sh; then
             echo "::warning::The macOS update check failed once. It gets one more try, because launchd can start a job late on a busy machine."
