@@ -10,7 +10,7 @@ import { A2UI_BOTKINS_CATALOG_VERSION } from "./link/a2ui.mjs";
 import { A2UI_RECIPE_LIMITS, canonicalRecipeJson, formatRecipeErrors, parseRecipeId, validateRecipe } from "./link/a2ui-recipe.mjs";
 import { computeRecipeDigest, matchingLocalCards, recipeAccess } from "./a2ui-recipes.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
-import { readRecipePreferences } from "./recipe-preferences.mjs";
+import { readRecipePreferences, readRecipeSettings } from "./recipe-preferences.mjs";
 
 export function canUseRecipeLibrary(ws, bot, chat, task) {
   return !ws.policyFor || ["always", "deferred"].includes(ws.policyFor(bot, chat, task?.run, task, "recipe_library"));
@@ -86,6 +86,12 @@ export function requireRecipeEvent(ws, chat, surface, action) {
       !recipeAccess(ws, surface.recipe.recipeId, { botId: surface.ownerBotId })) {
     throw new Error("This action is not available on this recipe card.");
   }
+  // A card rendered before the owner linked this button has no grant. Don't silently
+  // turn a stale workflow request into an ordinary message to the bot.
+  if (surface.recipeRequest?.source !== source.id && surface.recipe.recipeId.startsWith("local/")) {
+    const { binding } = readRecipeSettings(ws, surface.recipe.recipeId);
+    if (binding?.source === source.id && binding.event === action.name) throw new Error("Use a new card for this workflow request.");
+  }
   return source.id;
 }
 
@@ -149,7 +155,7 @@ export async function changeRecipe(ws, bot, chat, run, task, op, args) {
   const scope = { botId: bot.id };
   if (!recipeAccess(ws, id, scope)) throw new Error("Recipe not available.");
   const market = ws.recipeMarket ?? new RecipeMarketHost({ dir: ws.dir, workspace: ws });
-  const { reviewToken, envelope, sha256, existingSha256: current } = market.draftPreview(canonicalRecipeJson(recipe));
+  const { reviewToken, envelope, sha256, existingSha256: current } = market.draftReviews.preview(canonicalRecipeJson(recipe), { agent: true });
   const preferences = readRecipePreferences(ws, id);
   if (args.ifMatch !== undefined && typeof args.ifMatch !== "string") throw new Error("Use the current sha256 for ifMatch.");
   const ifMatch = args.ifMatch?.trim().toLowerCase();

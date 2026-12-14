@@ -299,12 +299,13 @@ export function RecipeDetailView({
 
   const handleUninstall = async () => {
     if (!preview || typeof api["market.recipeUninstall"] !== "function") return;
+    if (!window.confirm(`Uninstall ${preview.id} from ${hostLabel}? This removes any linked workflow shortcut.`)) return;
     setBusy(true);
     setError("");
     setStatusNote("");
     try {
       await api["market.recipeUninstall"](preview.id);
-      setStatusNote(`Removed from ${hostLabel}. Cards already in chats keep working.`);
+      setStatusNote(`Removed from ${hostLabel}. Existing cards can no longer request a linked workflow.`);
       onChanged();
       await loadPreview();
     } catch (err) {

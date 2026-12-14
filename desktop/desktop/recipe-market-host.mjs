@@ -3,10 +3,10 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, sign, verify } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { getRecipe, loadBuiltinRecipes, resolveRecipeId } from "./a2ui-recipes.mjs";
+import { getRecipe, loadBuiltinRecipes, resolveRecipeId, uninstallLocalRecipe } from "./a2ui-recipes.mjs";
 import { isLocalRecipeId, validateRecipe } from "./link/a2ui-recipe.mjs";
 import { checkedRecipe, recipeDraftArgs, RecipeDraftReviews } from "./link/recipe-drafts.mjs";
-import { readRecipePreferences, saveReviewedRecipe } from "./recipe-preferences.mjs";
+import { readRecipeSettings, saveReviewedRecipe, writeRecipePreferences } from "./recipe-preferences.mjs";
 import {
   CURRENT_A2UI_CATALOG_VERSION,
   RECIPE_MARKET,
@@ -123,11 +123,12 @@ export class RecipeMarketHost {
     this.draftReviews = new RecipeDraftReviews({
       hostId: () => this.hostId, now, catalogVersion: hostCatalogVersion,
       bots: () => workspace.state?.bots ?? [],
+      workflows: () => workspace.workflows?.list() ?? [],
       current: (id) => {
         const current = getRecipe(workspace, id);
         if (!current) return null;
         if (current.readOnly || current.envelope.id !== id) throw new Error("Choose another name for this local recipe.");
-        return { sha256: current.sha256, preferences: readRecipePreferences(workspace, id) };
+        return { sha256: current.sha256, preferences: readRecipeSettings(workspace, id) };
       },
     });
     /** token -> { token, hostId, actor, id, version, sha256, bytes, rawBytes, entry, recipe, createdAt, expiresAt } */
@@ -433,7 +434,8 @@ export class RecipeMarketHost {
         ? versionOrOpts.clientCatalogVersion
         : this.hostCatalogVersion;
 
-    const catalog = await this.fetchCatalog({ forceRefresh: false });
+    // The owner must be able to inspect and remove a local workflow link offline.
+    const catalog = isLocalRecipeId(id) ? { recipes: [] } : await this.fetchCatalog({ forceRefresh: false });
     const matching = catalog.recipes.filter((r) => r.id === id && (!version || r.version === version));
     if (!matching.length) {
       // Allow previewing an already-installed delisted/local recipe without issuing a marketplace install token.
@@ -642,8 +644,14 @@ export class RecipeMarketHost {
    * Link RPC: `market.recipeUninstall(id, actor)`
    * Removes an installed recipe from `<ws.dir>/a2ui-recipes/` without affecting existing chat surfaces.
    */
-  uninstall(id, _actor = "owner") {
+  uninstall(id, actor = "owner") {
     if (!parseRecipeId(id)) throw new Error(`Invalid recipe id "${String(id)}".`);
+    if (actor !== "owner") throw new Error("Only the owner can uninstall a recipe.");
+    if (isLocalRecipeId(id)) {
+      const preferences = readRecipeSettings(this.workspace, id);
+      if (preferences.binding) writeRecipePreferences(this.workspace, id, preferences);
+      if (uninstallLocalRecipe(this.workspace, id)) return { id, removed: true };
+    }
     const { recipePath, metaPath, flatPath } = recipeStoragePaths(this.recipesDir, id);
     let removed = false;
     for (const target of [recipePath, metaPath]) {

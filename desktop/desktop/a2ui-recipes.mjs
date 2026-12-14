@@ -420,6 +420,17 @@ export function pinnedStudioRecipe(ws, surface) {
   throw new Error("This version of the recipe is not available.");
 }
 
+// Existing cards can still read their immutable display blobs, but no active digest
+// remains to authorize a workflow request.
+export function uninstallLocalRecipe(ws, id) {
+  const dir = storeDirFor(ws);
+  const index = readLocalIndex(dir);
+  if (!isLocalRecipeId(id) || index.recipes[id]?.source !== "local") return false;
+  delete index.recipes[id];
+  writeLocalIndex(dir, index);
+  return true;
+}
+
 /**
  * Validates and saves a private `local/<slug>` draft recipe into `<ws.dir>/a2ui-recipes/`.
  * Enforces read-only built-ins/installed releases, `ifMatch` digest locking on updates,

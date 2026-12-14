@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
-import { a2uiTools, handleChatA2uiAction, handleChatA2uiPatchData } from "../desktop/a2ui-host.mjs";
+import { a2uiTools, findChatSurface, handleChatA2uiAction, handleChatA2uiPatchData } from "../desktop/a2ui-host.mjs";
+import { RecipeMarketHost } from "../desktop/recipe-market-host.mjs";
+import { confirmRecipeWorkflow } from "../desktop/recipe-workflow.mjs";
 import { getRecipe, saveLocalRecipe } from "../desktop/a2ui-recipes.mjs";
 import { writeRecipePreferences } from "../desktop/recipe-preferences.mjs";
 import { recipeSuggestions } from "../desktop/recipe-agent.mjs";
@@ -221,6 +223,146 @@ test("Only a live private owner turn can design, save, import or publish, includ
   ws.interactions.request = () => { task.ended = true; return { action: "approve", reviewed: true }; };
   await assert.rejects(call({ op: "import" }), /active|owner/i);
   assert.equal(getRecipe(ws, envelope.id), null);
+});
+
+function workflowFixture(t, event = "request_flow") {
+  const fixture = setup(t);
+  const { ws, chat, render } = fixture;
+  const runs = [];
+  const wf = { id: "wf_local", name: "Check deliveries", enabled: true, updatedAt: 1,
+    nodes: [{ kind: "trigger", triggerKind: "chat", id: "other" }, { id: "manual", kind: "trigger", triggerKind: "manual" }] };
+  const list = [wf, { ...wf, id: "paused", enabled: false }, { ...wf, id: "automatic", nodes: wf.nodes.slice(0, 1) },
+    { ...wf, id: "required", nodes: [{ ...wf.nodes[1], config: { inputs: [{ name: "host", required: true }] } }] }];
+  ws.workflows = { list: () => list, get: id => list.find(w => w.id === id), runManual: (...args) => { runs.push(args); return { id: "fixture" }; } };
+  const market = ws.recipeMarket = new RecipeMarketHost({ dir: ws.dir, workspace: ws });
+  const envelope = card(event);
+  const selection = { source: "button", event, workflowId: wf.id };
+  const review = () => market.draftPreview(JSON.stringify(envelope));
+  function install(options = { workflow: selection }) {
+    const preview = review();
+    return market.draftInstall(preview.reviewToken, { ifMatch: preview.existingSha256, ...options });
+  }
+  const show = () => render({ recipe: envelope.id, dataModel: envelope.sampleData, surfaceId: "view", allowMembers: true });
+  const tap = (extra, actor) => handleChatA2uiAction(ws, chat.id, { surfaceId: "view", name: event, sourceComponentId: "button", ...extra }, actor);
+  const confirm = (token, approved = true, actor = "owner") => confirmRecipeWorkflow(ws, findChatSurface, chat.id, token, approved, actor);
+  return { ...fixture, market, wf, list, runs, envelope, selection, review, install, show, tap, confirm };
+}
+
+test("Owner picks one visible button and a reviewed local manual workflow, never an agent or a recipe", async t => {
+  const { wf, selection, market, review, install, envelope, call, reviews } = workflowFixture(t);
+  assert.deepEqual(review().workflowChoices, { events: [{ source: "button", event: "request_flow" }], workflows: [{ id: wf.id, name: wf.name }] });
+  for (const patch of [{ source: "label" }, { event: "other" }, { inputs: {} }, ...["paused", "automatic", "required", "remote"].map(workflowId => ({ workflowId }))]) {
+    assert.throws(() => install({ workflow: { ...selection, ...patch } }));
+  }
+  const prior = review();
+  wf.updatedAt++;
+  assert.throws(() => market.draftInstall(prior.reviewToken, { workflow: selection }), /again/);
+  const agent = market.draftReviews.preview(JSON.stringify(envelope), { agent: true });
+  assert.equal(agent.workflowChoices, undefined);
+  assert.throws(() => market.draftInstall(agent.reviewToken, { workflow: selection }));
+  assert.throws(() => market.draftPreview(JSON.stringify({ ...envelope, workflow: selection })));
+  assert.throws(() => market.draftInstall(review().reviewToken, { workflow: selection }, "member:a"));
+  envelope.studio = { conditions: [{ component: "button", path: "/status", op: "equals", value: "hidden" }] };
+  assert.throws(() => install());
+  delete envelope.studio;
+  const saved = install();
+  assert.deepEqual(await market.draftExport(saved.id), envelope);
+  market.fetchCatalog = () => assert.fail("No network needed to remove a private workflow link");
+  assert.equal((await market.preview(saved.id)).installed, true);
+  assert.doesNotMatch(JSON.stringify(await call({ op: "get", id: saved.id })), /wf_local|Check deliveries|binding/);
+  await assert.rejects(call({ op: "save", envelope, ifMatch: saved.sha256 }), /Card Studio/);
+  assert.equal(reviews.length, 0);
+});
+
+test("A mapped event only asks. Native confirmation consumes one ticket with zero supplied inputs", t => {
+  const { install, show, tap, confirm, turns, runs, run } = workflowFixture(t, "ask_delivery");
+  install();
+  assert.doesNotMatch(JSON.stringify(show()), /wf_local|Check deliveries|grant/);
+  for (const actor of ["agent", "member:a"]) assert.throws(() => tap({}, actor));
+  assert.throws(() => tap({ sourceComponentId: "button:fake" }));
+  assert.throws(() => confirm("fake"));
+  const { request, route } = tap({ workflowId: "different", approved: true, context: { inputs: { dest: "data" } }, dataModel: { status: "ignored" }, userMessage: "ignored" });
+  assert.equal(route, "recipeWorkflow");
+  assert.equal(request.name, "Check deliveries");
+  assert.equal(request.id, "wf_local");
+  assert.equal(run.a2uiSurfaces[0].dataModel.status, "In transit");
+  assert.doesNotMatch(JSON.stringify(run), /wf_local|Check deliveries|token/);
+  assert.deepEqual(confirm(request.token, false), { started: false });
+  assert.throws(() => confirm(request.token));
+  const { token } = tap().request;
+  assert.throws(() => confirm(token, true, "member:a"));
+  assert.throws(() => confirm(token, true, "agent"));
+  assert.deepEqual(runs, []);
+  assert.deepEqual(confirm(token), { started: true });
+  assert.throws(() => confirm(token));
+  assert.equal(tap({ actionId: "retry" }).idempotent, true);
+  assert.deepEqual(runs, [["wf_local", { triggerNodeId: "manual", inputs: {} }]]);
+  assert.deepEqual(turns, []);
+});
+
+test("A workflow ticket expires and cannot change chats", t => {
+  const f = workflowFixture(t);
+  f.install();
+  f.show();
+  const { token } = f.tap().request;
+  assert.throws(() => confirmRecipeWorkflow(f.ws, findChatSurface, "other", token, true, "owner"));
+  assert.throws(() => f.confirm(token));
+  const pending = f.tap().request;
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 120_001);
+  assert.throws(() => f.confirm(pending.token), /expired/);
+  assert.deepEqual(f.runs, []);
+});
+
+test("Recheck the original grant, chat, active digest, access and workflow after confirmation", t => {
+  for (const revoke of [
+    f => f.wf.enabled = false, f => f.wf.updatedAt++, f => f.wf.name = "Changed", f => f.wf.nodes.pop(),
+    f => f.list.shift(), f => f.invited.push("member"), f => f.ws.policyFor = () => "off",
+    f => f.ws.accessForTurn = () => ({ agent: true }), f => f.install({}), f => f.install(),
+    f => f.install({ botIds: ["b2"] }), f => f.market.uninstall(f.envelope.id),
+    f => saveLocalRecipe(f.ws, { envelope: { ...f.envelope, title: "New" }, ifMatch: f.saved.sha256 }),
+  ]) {
+    const f = workflowFixture(t);
+    f.saved = f.install();
+    f.show();
+    const { token } = f.tap().request;
+    revoke(f);
+    assert.throws(() => f.confirm(token), String(revoke));
+    assert.throws(() => f.tap(), String(revoke));
+    assert.deepEqual(f.runs, []);
+    assert.deepEqual(f.turns, []);
+  }
+});
+
+test("Workflow requests reject previous cards, agent-origin renders and buttons hidden by a live data patch", t => {
+  const old = workflowFixture(t);
+  old.install({});
+  old.show();
+  old.install();
+  assert.throws(() => old.tap(), /new card/);
+  const agent = workflowFixture(t);
+  agent.install();
+  agent.run.agentOrigin = { kind: "agent" };
+  agent.show();
+  assert.throws(() => agent.tap(), /owner/);
+  const live = workflowFixture(t);
+  live.envelope.studio = { conditions: [{ component: "button", path: "/status", op: "equals", value: "In transit" }] };
+  live.install();
+  live.show();
+  const { token } = live.tap().request;
+  handleChatA2uiPatchData(live.ws, live.chat.id, { surfaceId: "view", path: "/status", value: "Finished" });
+  assert.throws(() => live.confirm(token), /changed/);
+  assert.throws(() => live.tap({ dataModel: live.envelope.sampleData }));
+  for (const f of [old, agent, live]) assert.deepEqual([...f.turns, ...f.runs], []);
+});
+
+test("An unmapped request_flow retains ordinary recipe behavior", t => {
+  const { install, show, tap, turns, runs } = workflowFixture(t);
+  install({});
+  show();
+  assert.equal(tap({ workflowId: "wf_local", approved: true }).route, "bot");
+  assert.equal(turns[0][2].recipeEvent, true);
+  assert.deepEqual(runs, []);
 });
 
 test("Recipe events are declared input, not built-in actions, instructions, or workflow triggers", t => {

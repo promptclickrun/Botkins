@@ -4,10 +4,8 @@ import { errorText } from "./SettingsRows";
 import { needsUpdate, UpdateHost } from "./UpdateHost";
 import { memberTeam } from "./teamAccess";
 import { designMessage, studioFile, type StudioInput } from "./recipeStudio";
-import type { State } from "./types";
+import type { State, MarketRecipeDraftPreview as Review, MarketRecipeDraftInstallOptions as Options } from "./types";
 
-type Review = { reviewToken: string; envelope: unknown; sha256: string; existingSha256?: string };
-type Options = { botIds?: string[]; usage?: string; ifMatch?: string };
 type StudioApi = {
   onOpenRecipe?(listener: () => void): () => void;
   takeOpenRecipe?(): Promise<StudioInput | null>;
@@ -42,16 +40,22 @@ export default function RecipeStudio(props: Props) {
     void take();
     return () => { off?.(); window.removeEventListener("studio-files", files); };
   }, []);
-  return request ? <ReviewDialog {...props} {...request} close={() => setRequest(undefined)} /> : null;
+  const remote = props.state.remote;
+  return request ? <ReviewDialog key={`${remote?.using?.id}:${remote?.settingsHost}`} {...props} {...request} close={() => setRequest(undefined)} /> : null;
 }
 
 function ReviewDialog({ state, compose, read, close }: Props & Request & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const remote = state.remote?.using;
+  const remote = state.remote?.settingsView?.host ?? state.remote?.using;
   const member = !!remote?.member || !!memberTeam(state);
   const host = remote?.name || "this computer";
   const [input, setInput] = useState<StudioInput>();
   const [review, setReview] = useState<Review>();
+  const [source, setSource] = useState("");
+  const [workflowId, setWorkflowId] = useState("");
+  const supported = !remote || remote.capabilities?.includes("a2ui-recipe-workflows-v1");
+  const choices = supported && !member ? review?.workflowChoices : undefined;
+  const button = choices?.events.find(b => b.source === source);
   const [usage, setUsage] = useState("");
   const [bots, setBots] = useState<string[]>([]);
   const [all, setAll] = useState(false);
@@ -79,7 +83,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
   const conflict = !!review?.existingSha256;
   const known = (id: string) => state.bots.some(b => b.id === id);
   const ready = design ? compose && known(bot) && message.trim() : !review ||
-    ((!conflict || replace) && (all || (bots.length > 0 && bots.every(known))));
+    ((!source || (button && workflowId)) && (!conflict || replace) && (all || (bots.length > 0 && bots.every(known))));
 
   async function proceed() {
     if (!input || !ready || busy || member || outdated) return;
@@ -103,6 +107,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
         return;
       }
       const result = await install(review.reviewToken, {
+        ...(button && workflowId && { workflow: { ...button, workflowId } }),
         ...(!all && { botIds: bots }),
         ...(usage.trim() && { usage: usage.trim() }),
         ...(review.existingSha256 && { ifMatch: review.existingSha256 }),
@@ -113,6 +118,8 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
       setError(errorText(e));
       // A stale review must never silently authorize a different replacement.
       setReview(undefined);
+      setSource("");
+      setWorkflowId("");
       setReplace(false);
     } finally { setBusy(false); }
   }
@@ -121,7 +128,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <h2 id="studio-heading">{installed ? "Recipe installed" : design ? "Review design request" : "Import recipe"}</h2>
     <div className="studio-review-body">
-    {installed ? <p role="status">{installed} is ready on {host}.</p> : input ? <>
+    {member ? null : installed ? <p role="status">{installed} is ready on {host}.</p> : input ? <>
       <div><strong>{input.title}</strong><div className="muted">{input.id} · Sample data only. Actions stay in this preview.</div></div>
       <div className="market-recipe-preview-stage">
         <A2uiSurfaceView chatId="preview" surface={input.surface} preview />
@@ -141,7 +148,22 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
             <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />All permitted bots</label>
             {!all && state.bots.map(b => <label key={b.id}><input type="checkbox" checked={bots.includes(b.id)} onChange={e => setBots(e.target.checked ? [...bots, b.id] : bots.filter(id => id !== b.id))} />{b.name}</label>)}
           </fieldset>
-          {conflict && <label><input type="checkbox" checked={replace} disabled={busy} onChange={e => setReplace(e.target.checked)} />Replace the installed {input.id} and its bot settings</label>}
+          {remote && !supported ? <UpdateHost name={host} hostId={remote.id} what="link a workflow" /> : choices && (
+            <fieldset disabled={busy}><legend>Link a workflow (optional)</legend>
+              {choices.workflows.length ? <>
+                <label>Button event<select value={source} onChange={e => { setSource(e.target.value); setWorkflowId(""); }}>
+                  <option value="">No workflow</option>
+                  {choices.events.map(b => <option key={b.source} value={b.source}>{b.event} · {b.source}</option>)}
+                </select></label>
+                {button && <label>Manual workflow<select value={workflowId} onChange={e => setWorkflowId(e.target.value)}>
+                  <option value="">Choose a workflow</option>
+                  {choices.workflows.map(w => <option key={w.id} value={w.id}>{w.name} · {w.id}</option>)}
+                </select></label>}
+                <div className="muted">Only this version can ask. You confirm each run. No card data is sent to the workflow.</div>
+              </> : <div className="muted">Enable a manual workflow with no required inputs on {host} to link a button.</div>}
+            </fieldset>
+          )}
+          {conflict && <label><input type="checkbox" checked={replace} disabled={busy} onChange={e => setReplace(e.target.checked)} />Replace {input.id}, its bot settings and any previous workflow link</label>}
         </>}
       </>}
     </> : !error && <p role="status">Checking recipe…</p>}
@@ -149,7 +171,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
     </div>
     <div className="market-recipe-detail-actions">
       <button className="btn" disabled={busy} onClick={close}>{installed || (!input && error) ? "Close" : "Cancel"}</button>
-      {input && !installed && !outdated && <button className="btn primary" disabled={busy || !ready} onClick={() => void proceed()}>
+      {input && !member && !installed && !outdated && <button className="btn primary" disabled={busy || !ready} onClick={() => void proceed()}>
         {busy ? "Working…" : design ? "Open draft" : !review ? "Check on host" : conflict ? "Replace recipe" : "Install recipe"}
       </button>}
     </div>

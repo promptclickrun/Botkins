@@ -597,7 +597,8 @@ export type ChatA2uiActionResult = {
   ok: true;
   idempotent: boolean;
   actionId: string;
-  route: "builtin" | "workflow" | "bot" | "payment";
+  route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow";
+  request?: import("../../../desktop/src/shared/recipeDrafts").RecipeWorkflowRequest;
   reviewUrl?: string;
   state?: "dispatched" | "dismissed";
   chatId?: string;
@@ -3910,6 +3911,7 @@ export type Calls = {
   reactToMessage(chatId: string, index: number, time: number | null, emoji: string): NonNullable<Message["reactions"]>;
   "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): ChatCardActionResult;
   "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): ChatA2uiActionResult;
+  "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): { started: boolean };
   "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): ChatA2uiFunctionResult;
   "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): ChatA2uiPatchDataResult;
   forkChat(chatId: string, messageIndex: number): string;

@@ -568,6 +568,7 @@ for (const name of [
   "reactToMessage",
   "chat.cardAction",
   "chat.a2uiAction",
+  "chat.confirmRecipeWorkflow",
   "chat.a2uiFunction",
   "chat.a2uiPatchData",
   "showEmojiPanel",

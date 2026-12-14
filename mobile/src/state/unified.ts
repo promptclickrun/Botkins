@@ -1095,6 +1095,7 @@ export type MobileRouteResult =
   | { kind: "unavailable"; hostId: string; error: string };
 
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "chat.confirmRecipeWorkflow",
   "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
   "workflowRespondApproval", "reviewTask", "taskStageGate", "moveTask",
   "spaces.dbQuery",

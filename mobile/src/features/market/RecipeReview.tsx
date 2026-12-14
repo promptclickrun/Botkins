@@ -8,16 +8,9 @@ import { callHost } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { exportBotIdForHost } from "@/state/unified";
 import { Button, Field, Group, Loading, Page, Row, space, T } from "@/ui";
-import type { A2uiRecipeEnvelope } from "../../../link-host/a2ui-recipe.mjs";
+import type { MarketRecipeDraftPreview as Review } from "@/link/types";
 import { loadRecipes, recipeHost } from "./data";
 import { clearDraft, pendingDraft, samplePreview } from "./recipeIntent";
-
-type Review = {
-  reviewToken: string;
-  sha256: string;
-  existingSha256?: string;
-  envelope: A2uiRecipeEnvelope;
-};
 
 export function useStudioHost() {
   const host = useApp(recipeHost);
@@ -53,6 +46,11 @@ function ReviewRequest({ request }: { request?: string }) {
 
 function ReviewForm({ host, name, raw, prompt }: { host: string; name?: string; raw: string; prompt?: string }) {
   const [review, setReview] = useState<Review>();
+  const supported = useHostCapability("a2ui-recipe-workflows-v1", host);
+  const [source, setSource] = useState("");
+  const [workflowId, setWorkflowId] = useState("");
+  const choices = supported ? review?.workflowChoices : undefined;
+  const button = choices?.events.find(b => b.source === source);
   const sample = useMemo(() => {
     try {
       return samplePreview(review ? JSON.stringify(review.envelope) : raw);
@@ -75,6 +73,7 @@ function ReviewForm({ host, name, raw, prompt }: { host: string; name?: string; 
   const bots = useBots().map(({ id, name }) => ({ name, id: exportBotIdForHost(id, { exportHostId: host, primaryId }) })).filter((bot) => bot.id);
   const selected = ids.filter((id) => bots.some((b) => b.id === id));
   const invalidScope = restricted && !selected.length;
+  const incomplete = !!source && (!button || !workflowId);
   const computer = name || "your computer";
 
   useEffect(() => {
@@ -97,11 +96,12 @@ function ReviewForm({ host, name, raw, prompt }: { host: string; name?: string; 
   }
 
   async function install() {
-    if (!active.current || installing.current || busy || !review || invalidScope || prompt) return;
+    if (!active.current || installing.current || busy || !review || invalidScope || incomplete || prompt) return;
     installing.current = true;
     setBusy(true);
     try {
       await callHost(host, "market.recipeDraftInstall", review.reviewToken, {
+        ...(button && workflowId && { workflow: { ...button, workflowId } }),
         ...(review.existingSha256 ? { ifMatch: review.existingSha256 } : {}),
         ...(usage.trim() ? { usage: usage.trim() } : {}),
         ...(restricted ? { botIds: selected } : {}),
@@ -111,6 +111,8 @@ function ReviewForm({ host, name, raw, prompt }: { host: string; name?: string; 
     } catch (e) {
       installing.current = false;
       setReview(undefined);
+      setSource("");
+      setWorkflowId("");
       setError(e instanceof Error ? e.message : "Couldn't install. Review the latest version before trying again.");
     } finally {
       setBusy(false);
@@ -174,9 +176,27 @@ function ReviewForm({ host, name, raw, prompt }: { host: string; name?: string; 
             ))}
           </Group>
           {invalidScope && <T variant="footnote">Select a bot on {computer} or turn off the limit.</T>}
+          {!supported ? <T variant="footnote" color="ink2">Update Botkins on {computer} to link a workflow.</T> : choices && <>
+            <T variant="headline" accessibilityRole="header">Link a workflow (optional)</T>
+            {choices.workflows.length ? <>
+              <T variant="footnote" color="ink2">Only this version can ask. You confirm each run. No card data is sent to the workflow.</T>
+              <Group>
+                <Row title="No workflow" disabled={busy} value={!source ? "Selected" : undefined} chevron={false}
+                  onPress={() => { setSource(""); setWorkflowId(""); }} />
+                {choices.events.map(b => <Row key={b.source} title={b.event} subtitle={b.source} titleLines={0} subtitleLines={0}
+                  disabled={busy} value={source === b.source ? "Selected" : undefined} chevron={false}
+                  onPress={() => { setSource(b.source); setWorkflowId(""); }} />)}
+              </Group>
+              {button && <>
+                <T variant="headline" accessibilityRole="header">Manual workflow</T>
+                <Group>{choices.workflows.map(w => <Row key={w.id} title={w.name} subtitle={w.id} titleLines={0} subtitleLines={0}
+                  disabled={busy} value={workflowId === w.id ? "Selected" : undefined} chevron={false} onPress={() => setWorkflowId(w.id)} />)}</Group>
+              </>}
+            </> : <T variant="footnote" color="ink2">Enable a manual workflow with no required inputs on {computer} to link a button.</T>}
+          </>}
           {!!existingSha256 && <T variant="footnote" selectable>{`${envelope.id} already exists. Replace ${existingSha256.slice(0, 12)} with ${review.sha256.slice(0, 12)} and the settings above?`}</T>}
-          <Button wide disabled={busy || invalidScope} title={busy ? "Installing…" : existingSha256 ? "Replace recipe" : "Install recipe"}
-            onPress={() => existingSha256 ? Alert.alert("Replace recipe?", `Replace ${envelope.id} and its settings on ${computer}?`, [
+          <Button wide disabled={busy || invalidScope || incomplete} title={busy ? "Installing…" : existingSha256 ? "Replace recipe" : "Install recipe"}
+            onPress={() => existingSha256 ? Alert.alert("Replace recipe?", `Replace ${envelope.id}, its bot settings and any previous workflow link on ${computer}?`, [
               { text: "Cancel", style: "cancel" }, { text: "Replace", style: "destructive", onPress: install },
             ]) : void install()} />
         </>

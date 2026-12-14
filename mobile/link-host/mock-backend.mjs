@@ -1719,11 +1719,12 @@ export class MockBackend {
     this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "a2ui-catalog-v3", "a2ui-recipes-market-v1");
     this.demoRecipesInstalled = new Map();
     this.demoRecipeTokens = new Map();
-    this.capabilities.push("a2ui-recipe-drafts-v1");
+    this.capabilities.push("a2ui-recipe-drafts-v1", "a2ui-recipe-workflows-v1");
     this.demoDrafts = new Map();
     this.draftReviews = new RecipeDraftReviews({
       hostId: () => this.serverId || "mock-host", catalogVersion: 3,
       current: (id) => this.demoDrafts.get(id) ?? null, bots: () => this.state.bots,
+      workflows: () => this.state.workflows ?? [],
     });
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
     this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1");
@@ -2306,7 +2307,8 @@ export class MockBackend {
     });
   }
   async call(method, args, context = {}) {
-    if (RECIPE_DRAFT_METHODS.includes(method) && context.principal?.kind !== "owner") throw new Error("Only the owner can use Card Studio.");
+    if ((RECIPE_DRAFT_METHODS.includes(method) || method === "chat.confirmRecipeWorkflow") &&
+        (context.principal?.kind !== "owner" || context.gadget || context.browser)) throw new Error("Only the owner can use Card Studio.");
     this.callContexts.push({ method, principal: context.principal ? structuredClone(context.principal) : null });
     if (this.callContexts.length > 100) this.callContexts.shift();
     const fn = this.handlers[method];
@@ -4219,6 +4221,9 @@ export class MockBackend {
       this.send(newChatId, prompt);
       this.emit?.();
       return { ok: true, state: "dispatched", chatId: newChatId, botId: bot.id, botName: bot.name, alreadyDispatched: false, card: next };
+    },
+    "chat.confirmRecipeWorkflow"() {
+      throw new Error("The demo computer cannot start workflows from cards.");
     },
     "chat.a2uiAction"(chatId, payload) {
       const chat = this.chat(chatId);

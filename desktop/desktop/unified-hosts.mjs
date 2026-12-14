@@ -1333,6 +1333,7 @@ const SETTINGS_ONLY = new Set([
  *   - `{ kind: "fanout", calls: [{ hostId, name, args }] }` (for multi-host batches like `markChatsRead` / `reorderBots`)
  */
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "chat.confirmRecipeWorkflow",
   "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
   "workflowRespondApproval", "reviewTask", "taskStageGate", "moveTask",
   "spaces.dbQuery",

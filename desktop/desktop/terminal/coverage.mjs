@@ -123,6 +123,7 @@ export const WORKSPACE = {
   reactToMessage: cmd("chats react"),
   "chat.cardAction": cmd("chats card"),
   "chat.a2uiAction": no("window's own"),
+  "chat.confirmRecipeWorkflow": no("person"),
   "chat.a2uiFunction": no("window's own"),
   "chat.a2uiPatchData": no("window's own"),
   forkChat: cmd("chats fork"),

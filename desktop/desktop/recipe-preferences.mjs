@@ -13,6 +13,11 @@ function preferencePath(ws, id) {
 }
 
 export function readRecipePreferences(ws, id) {
+  return recipePreferences(readRecipeSettings(ws, id));
+}
+
+// Agent saves and recipe exports must not receive or carry forward a workflow grant.
+export function readRecipeSettings(ws, id) {
   if (!ws?.dir) return recipePreferences({});
   let saved;
   try {
@@ -24,7 +29,7 @@ export function readRecipePreferences(ws, id) {
   // If interrupted between the two renames, the active blob determines which scope applies.
   if (saved?.pending) saved = getRecipe(ws, id)?.sha256 === saved.sha256 ? saved.next : saved.previous;
   if (!Array.isArray(saved?.botIds)) throw new Error("Review this recipe's bot access before using it.");
-  return recipePreferences(saved);
+  return { ...recipePreferences(saved), ...(saved.binding && { binding: saved.binding }) };
 }
 
 function store(ws, id, record) {
@@ -40,10 +45,10 @@ export function writeRecipePreferences(ws, id, preferences) {
 export function saveReviewedRecipe(ws, { envelope, sha256, ifMatch, preferences }) {
   const { id } = envelope;
   if (sha256 === ifMatch) {
-    writeRecipePreferences(ws, id, preferences);
+    store(ws, id, preferences);
     return { id, sha256 };
   }
-  const previous = readRecipePreferences(ws, id);
+  const previous = readRecipeSettings(ws, id);
   // Stage the restriction before making a new blob visible. Never expose an unscoped draft
   // on a failed preferences write or widen the old draft if the index write fails.
   store(ws, id, { pending: true, sha256, previous, next: preferences });
@@ -52,6 +57,6 @@ export function saveReviewedRecipe(ws, { envelope, sha256, ifMatch, preferences 
     saved = saveLocalRecipe(ws, { envelope, ifMatch });
     return { id: saved.id, sha256: saved.sha256 };
   } finally {
-    try { writeRecipePreferences(ws, id, saved ? preferences : previous); } catch { /* The staged record remains valid. */ }
+    try { store(ws, id, saved ? preferences : previous); } catch { /* The staged record remains valid. */ }
   }
 }

@@ -296,7 +296,7 @@ function RecipeDetail() {
     try {
       await api["market.recipeUninstall"](preview.id);
       await loadRecipes(true);
-      setNotice("Removed. Cards already in chats keep working.");
+      setNotice("Removed. Existing cards can no longer request a linked workflow.");
       await fetchPreview();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Uninstall failed.");
@@ -406,7 +406,7 @@ function RecipeDetail() {
                 variant="secondary"
                 disabled={busy}
                 wide
-                onPress={() => Alert.alert("Uninstall recipe?", "Cards already in chats will keep working.", [
+                onPress={() => Alert.alert("Uninstall recipe?", `Uninstall ${preview.id}? This removes any linked workflow shortcut.`, [
                   { text: "Cancel", style: "cancel" }, { text: "Uninstall", style: "destructive", onPress: handleUninstall },
                 ])}
               />

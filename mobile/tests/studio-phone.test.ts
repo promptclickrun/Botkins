@@ -56,13 +56,14 @@ async function screen({ prompt, member = false, supported = true }: { prompt?: s
     "@/features/chat/A2uiSurface": { A2uiSurface: "Surface" },
     "@/state/hooks": {
       useBots: () => [{ id: scopeId("other", "a"), name: "Wrong" }, { id: scopeId("studio", "b"), name: "Right" }],
-      useHostCapability: (cap: string) => supported && cap === "a2ui-recipe-drafts-v1", useHostMember: () => member,
+      useHostCapability: (cap: string) => supported && ["a2ui-recipe-drafts-v1", "a2ui-recipe-workflows-v1"].includes(cap), useHostMember: () => member,
       useListHostMeta: () => ({ name: "Studio" }),
     },
     "@/state/store": { useApp: (select: Function) => select({ unified: true, pairing: { serverId: "other" }, settingsHostId: "studio", synced: true }) },
     "@/state/link": { callHost: async (...args: unknown[]) => {
       calls.push(args);
-      if (args[1] === "market.recipeDraftPreview") return { envelope: recipe, reviewToken: `token${++version}`, sha256: "new", existingSha256: `old${version}` };
+      if (args[1] === "market.recipeDraftPreview") return { envelope: recipe, reviewToken: `token${++version}`, sha256: "new", existingSha256: `old${version}`,
+        workflowChoices: { events: [{ source: "check", event: "request_flow" }], workflows: [{ id: "wf", name: "Check flights" }] } };
       if (version === 1) throw new Error("Changed on computer");
       return { id: recipe.id, sha256: "new" };
     } },
@@ -97,6 +98,26 @@ test("rich preview stays local, replacement needs confirmation and a new token a
   await s.confirm();
   assert.deepEqual(s.calls[3], ["studio", "market.recipeDraftInstall", "token2", { ifMatch: "old2", usage: "Flights", botIds: ["b"] }]);
   assert.ok(s.root.findByProps({ title: "Done" }));
+  await s.unmount();
+});
+
+test("a phone owner chooses a button and workflow only after review and stale choices do not carry over", async () => {
+  const s = await screen();
+  assert.equal(s.root.findAllByProps({ title: "request_flow" }).length, 0);
+  await s.press("Check recipe");
+  assert.equal(s.root.findByProps({ title: "No workflow" }).props.value, "Selected");
+  await s.press("request_flow");
+  assert.equal(s.root.findByProps({ title: "Replace recipe" }).props.disabled, true);
+  await s.press("Check flights");
+  await s.press("Replace recipe");
+  assert.equal(s.calls.length, 1);
+  await s.confirm();
+  assert.deepEqual(s.calls[1], ["studio", "market.recipeDraftInstall", "token1", {
+    ifMatch: "old1", workflow: { source: "check", event: "request_flow", workflowId: "wf" },
+  }]);
+  await s.press("Review again");
+  assert.equal(s.root.findByProps({ title: "No workflow" }).props.value, "Selected");
+  assert.equal(s.root.findAllByProps({ title: "Check flights" }).length, 0);
   await s.unmount();
 });
 

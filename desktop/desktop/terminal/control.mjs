@@ -1272,6 +1272,10 @@ export function controlApi(service) {
     if (typeof args[0] === "string" && args[0].startsWith("local/")) throw new Error("Preview a private recipe on the owner's phone or computer.");
     return handlers["market.recipePreview"](...args);
   };
+  api["market.recipeUninstall"] = (args) => {
+    if (typeof args[0] !== "string" || args[0].startsWith("local/")) throw new Error("Remove a private recipe on the owner's phone or computer.");
+    return handlers["market.recipeUninstall"](args[0]);
+  };
   // The other plugin calls go by their own names ("plugins.browse", …), as a phone makes them.
   for (const name of Object.keys(handlers)) {
     if (Object.hasOwn(api, name) || RECIPE_DRAFT_METHODS.includes(name)) continue;

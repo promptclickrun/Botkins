@@ -55,11 +55,12 @@ const ADD = "Give it an entry in desktop/desktop/terminal/coverage.mjs: the comm
 test("every call the app's window can make has a command or a reason from the list", { skip }, async (t) => {
   const { client } = await service(t);
   const { workspace, control } = await client.call("methods");
-  for (const name of ["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"]) {
+  for (const name of ["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport", "chat.confirmRecipeWorkflow"]) {
     assert.ok(workspace.includes(name), name);
     assert.ok(!control.includes(name), `${name} requires an owner device, not the control socket`);
   }
   await assert.rejects(client.call("market.recipePreview", "local/demo"), /owner/i);
+  await assert.rejects(client.call("market.recipeUninstall", "local/demo"), /owner/i);
   assert.ok(workspace.length > 200, "the service says what it can do");
   assert.deepEqual(missing(workspace, WORKSPACE), [], "These calls of the app have no entry. " + ADD);
   assert.deepEqual(gone(workspace, WORKSPACE), [], "These entries name calls that the app no longer has. Take them out.");

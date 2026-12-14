@@ -302,6 +302,7 @@ export const REMOTE_METHODS = new Set([
   // Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1")
   ...RECIPE_MARKET_METHODS,
   ...RECIPE_DRAFT_METHODS,
+  "chat.confirmRecipeWorkflow",
   ...MCP_CATALOG_METHODS,
   ...PI_PACKAGE_METHODS,
   ...COMPOSIO_METHODS,
@@ -1017,6 +1018,13 @@ export function remoteArgs(method, args, context = {}) {
       throw new Error("Choose a chat, action card, and valid action (dispatch or dismiss).");
     }
     return [chatId, typeof target === "string" ? target.trim() : target, action];
+  }
+  if (method === "chat.confirmRecipeWorkflow") {
+    const [chatId, token, approved] = args;
+    if (args.length !== 3 || !clean(chatId) || typeof token !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(token) || typeof approved !== "boolean") {
+      throw new Error("Confirm the workflow request in the app.");
+    }
+    return [chatId, token, approved];
   }
   if (method === "chat.a2uiAction") {
     const [chatId, payload] = args;

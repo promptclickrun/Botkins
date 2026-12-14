@@ -31,6 +31,7 @@ const FOR_A_PERSON = {
   setBotProactive: 2, proactiveAct: 3, reactToMessage: 4, "chat.a2uiAction": 2, "chat.a2uiFunction": 2, "chat.a2uiPatchData": 2,
   "market.recipePreview": 2, "market.recipeInstall": 2, "market.recipeUninstall": 1,
   "market.recipeDraftPreview": 1, "market.recipeDraftInstall": 2, "market.recipeDraftExport": 1,
+  "chat.confirmRecipeWorkflow": 3,
   // A chat's transcript is the caller's view of it: a member only of a chat they are in.
   exportChatText: 2,
   // Task moves, review decisions, and interjects stamp the calling person ("owner" or member id).
@@ -79,8 +80,14 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
-    if (RECIPE_DRAFT_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+    if ((RECIPE_DRAFT_METHODS.includes(name) || name === "chat.confirmRecipeWorkflow" ||
+        (name === "market.recipeUninstall" && checked[0]?.startsWith?.("local/"))) &&
+        (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can use Card Studio from a phone or computer.");
+    }
+    if ((name === "chat.cardAction" && checked[2] === "a2ui" && principal?.kind !== "owner") ||
+        (name === "chat.a2uiAction" && principal?.kind !== "owner" && principal?.kind !== "member")) {
+      throw new Error("Only the owner can use this card action.");
     }
     if (name === "inboxTodos") {
       if (checked.length !== 1 || (principal?.kind === "member" && (!principal.memberId || principal.memberId === "owner"))) throw new Error("Choose your own list.");

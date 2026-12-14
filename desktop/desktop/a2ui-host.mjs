@@ -35,6 +35,7 @@ import {
 import { getRecipe, listRecipes, pinnedStudioRecipe, recipeAccess } from "./a2ui-recipes.mjs";
 import { canUseRecipeLibrary, changeRecipe, checkRecipeEvents, privateRecipeChat, requireRecipeEvent, requireRecipeOwner } from "./recipe-agent.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
+import { recipeRequestMarker, requestRecipeWorkflow } from "./recipe-workflow.mjs";
 import { turnLive } from "./child-work.mjs";
 import { invalidateCardPositions } from "./inbox-actions.mjs";
 
@@ -308,6 +309,7 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
     next.promptAt = next.updatedAt;
     const prev = existingEntries.get(id);
     if (extra.recipeProvenance && result.createdIds.includes(id)) next.recipe = { ...extra.recipeProvenance };
+    if (extra.recipeRequest && result.createdIds.includes(id)) next.recipeRequest = extra.recipeRequest;
     if (prev) {
       const list = prev.container.a2uiSurfaces;
       const idx = list.findIndex((s) => s.surfaceId === id);
@@ -505,6 +507,7 @@ export function applyBotA2uiRecipe(ws, bot, chat, run, args = {}) {
   const res = applyBotA2uiMessages(ws, bot, chat, run, expanded.messages, {
     allowMembers: args?.allowMembers === true,
     recipeProvenance: provenance,
+    recipeRequest: recipeRequestMarker(ws, record, chat, run),
   });
   return {
     ...res,
@@ -1102,6 +1105,9 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
   const surface = found.surface;
 
   const recipeSource = surface.recipe && requireRecipeEvent(ws, chat, surface, action);
+  if (surface.recipeRequest && recipeSource === surface.recipeRequest.source) {
+    return requestRecipeWorkflow(ws, chat, surface, action, actor);
+  }
   if (paymentSurface(surface.surfaceId) || action.name.toLowerCase().startsWith("payment_")) {
     if (actor !== "owner" || !surface.hostPayment || !paymentSurface(surface.surfaceId) || !ws.agentPayments) {
       throw new Error("Only the owner can use a trusted Link review.");

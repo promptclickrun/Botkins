@@ -171,6 +171,7 @@ const POLICY = {
   reactToMessage: ["agents", "chat"],
   "chat.cardAction": "owner",
   "chat.a2uiAction": ["agents", "chat"],
+  "chat.confirmRecipeWorkflow": "owner",
   "chat.a2uiFunction": ["agents", "chat"],
   "chat.a2uiPatchData": ["agents", "chat"],
   forkChat: ["agents", "chat"],
@@ -1627,6 +1628,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
  */
 export const OWNER_DEVICE_ONLY = new Set([
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
+  "chat.confirmRecipeWorkflow",
   "link.screen.tab",
   "inboxTodos",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
@@ -1685,7 +1687,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
       return "Open the Teamwork request on the owner's computer or paired phone.";
     // What an owner's own phone or computer may do for the computer itself, a gadget may not.
     if (OWNER_DEVICE_ONLY.has(method)) return "Do that from your phone or computer.";
-    if (method === "market.recipePreview" && typeof args[0] === "string" && args[0].startsWith("local/")) return "Do that from your phone or computer.";
+    if (["market.recipePreview", "market.recipeUninstall"].includes(method) && typeof args[0] === "string" && args[0].startsWith("local/")) return "Do that from your phone or computer.";
     // A gadget never names a saved credential (an MCP server's header, a provider token, an answer filled from the vault).
     if (namesCredential(args)) return "Do that from your phone or computer.";
     // It may approve a credential or recipient send once, as it answers any approval; a standing grant is made on a phone or computer.

@@ -20,11 +20,22 @@ export type A2uiRecipeEnvelope = {
   };
 };
 
+export type RecipeButton = { source: string; event: string };
+export type RecipeWorkflowRequest = { token: string; name: string; id: string };
+
+export function recipeWorkflowPrompt({ name, id }: RecipeWorkflowRequest) {
+  return `Run the workflow “${name}” now?\n\nWorkflow ID: ${id}\nThis run uses no card data.`;
+}
+
 export type MarketRecipeDraftPreview = {
   reviewToken: string;
   envelope: A2uiRecipeEnvelope;
   sha256: string;
   existingSha256?: string;
+  workflowChoices?: { events: RecipeButton[]; workflows: { id: string; name: string }[] };
 };
-export type MarketRecipeDraftInstallOptions = { usage?: string | null; botIds?: string[]; ifMatch?: string };
+export type MarketRecipeDraftInstallOptions = {
+  usage?: string | null; botIds?: string[]; ifMatch?: string;
+  workflow?: RecipeButton & { workflowId: string };
+};
 export type MarketRecipeDraftInstallResult = { id: string; sha256: string };

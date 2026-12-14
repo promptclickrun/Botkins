@@ -8,6 +8,11 @@ test("Card Studio never routes by usage or sends scoped bot IDs to another compu
   const phone = { primaryId: "one", poolIds: ["one", "two"], settingsHostId: "two" };
   const desktop = { availableHostIds: phone.poolIds, settingsHost: "two" };
   const usage = scopeId("one", "note");
+  const method = "chat.confirmRecipeWorkflow";
+  const args = [scopeId("one", "chat"), "x".repeat(32), true];
+  const plain = ["chat", ...args.slice(1)];
+  assert.deepEqual(routeMobileCall(method, args, phone), { kind: "single", hostId: "one", args: plain });
+  assert.deepEqual(routeUnifiedCall(method, args, desktop), { kind: "remote", name: method, hostId: "one", args: plain });
   for (const name of ["market.recipeDraftPreview", "market.recipeDraftExport", "market.recipeDraftInstall"]) {
     const args = name.endsWith("Install") ? ["token", { usage, botIds: [scopeId("two", "a")] }] : ["item"];
     const expected = name.endsWith("Install") ? ["token", { usage, botIds: ["a"] }] : args;
