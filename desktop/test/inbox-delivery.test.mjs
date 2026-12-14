@@ -26,6 +26,112 @@ const cmd = (type, fields) => ({ version: 1, idempotencyKey: randomUUID(), type,
 const request = (text, extra) => cmd("request", { text, ...extra });
 const forbidden = { code: "FORBIDDEN" };
 
+test("send-only requests run once after restart and settle without publishing a reply", async t => {
+  const dir = tempDir(t);
+  const fake = fakeClient(async (_id, _options, session) => {
+    assert.ok(!session.toolNames().includes("inbox_reply"));
+    const file = JSON.parse(await session.tool("inbox_attachment", { attachmentId: job.attachmentIds[0] }));
+    assert.equal(Buffer.from(file.base64, "base64").toString(), "inbound");
+    return { data: { content: "local only" } };
+  });
+  let ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => ws.close());
+  ws.state.settings.toolLoading = "always";
+  const a = enroll(ws.inbox.principals);
+  const { principalId } = a;
+  ws.inbox.principals.setPrincipalOverrides(principalId, { ...grants, deny: { bots: { pip: ["receive", "view"] } } }, owner);
+  const { external } = ws.inbox.service;
+  const attachment = external.upload(a, "pip", Buffer.from("inbound"));
+  const send = request("@Pip process", { attachments: [{ ...attachment, name: "note.txt", mediaType: "text/plain" }] });
+  const job = external.mutate(a, "pip", send);
+  assert.throws(() => external.read(a, "pip"), forbidden);
+  ws.save();
+  ws.close();
+  ws = new Workspace(dir, fake.client, () => {});
+  ws.resumeActive();
+  const { host, external: api } = ws.inbox.service;
+  assert.equal(host.pending().length, 1);
+  await until(() => !host.pending().length, "send-only work settled locally");
+  assert.equal(fake.log.sent.length, 1);
+  ws.inbox.principals.setPrincipalOverrides(principalId, grants, owner);
+  const user = ws.inbox.principals.authenticate(ws.inbox.principals.issueCredential(principalId, owner).token).caller;
+  assert.deepEqual(api.mutate(user, "pip", send), job);
+  ws.inbox.pump();
+  assert.equal(api.get(user, "pip", job.requestId).state, "completed", ws.state.runs[0].detail);
+  assert.deepEqual(api.read(user, "pip").events.filter(e => e.sender.kind === "bot" && e.message), []);
+  assert.deepEqual(host.waitingTurns(), []);
+  assert.equal(fake.log.sent.length, 1);
+});
+
+test("receive-only clients can read but cannot start work or accept a request that needs a return channel", async t => {
+  const dir = tempDir(t);
+  const fake = fakeClient();
+  let ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => ws.close());
+  const a = enroll(ws.inbox.principals);
+  const { principalId } = a;
+  const { external, host } = ws.inbox.service;
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Check the Inbox");
+  const who = { principalId, botId: "pip", origin: { chatId, turnId: ws.state.runs[0].id, unattended: false } };
+  const earlier = host.send(who, request("@Gus earlier"));
+  ws.inbox.principals.setPrincipalOverrides(principalId, { ...grants, deny: { bots: { pip: ["send"] } } }, owner);
+  assert.equal(external.available(a, "pip")[0].message.text, "@Gus earlier");
+  assert.throws(() => external.mutate(a, "pip", cmd("claim", { requestId: earlier.requestId })), forbidden);
+  assert.throws(() => external.mutate(a, "pip", request("@Pip forbidden")), forbidden);
+  host.cancel({ ...who, chatId }, cmd("cancel", { requestId: earlier.requestId }));
+  assert.throws(() => host.send(who, request("@Gus must answer")), forbidden);
+  assert.deepEqual(host.waitingTurns(), []);
+  ws.close();
+  ws = new Workspace(dir, fake.client, () => {});
+  ws.inbox.principals.setPrincipalOverrides(principalId, grants, owner);
+  ws.resumeActive();
+  ws.inbox.pump();
+  const user = ws.inbox.principals.authenticate(ws.inbox.principals.issueCredential(principalId, owner).token).caller;
+  assert.deepEqual(ws.inbox.service.external.read(user, "pip").events.map(e => e.type), ["request", "cancel"]);
+  assert.deepEqual(ws.inbox.waitingTurns(), []);
+  assert.equal(fake.log.sent.length, 1);
+});
+
+test("reply access cannot expand after admission and is rechecked before publishing", async t => {
+  const dir = tempDir(t);
+  const held = Promise.withResolvers();
+  const fake = fakeClient(async () => {
+    await held.promise;
+    return { data: { content: "private result" } };
+  });
+  let ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => { held.resolve(); ws.close(); });
+  const a = enroll(ws.inbox.principals);
+  const sendOnly = { ...grants, deny: { bots: { pip: ["receive"] } } };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, sendOnly, owner);
+  const first = ws.inbox.service.external.mutate(a, "pip", request("@Pip one way"));
+  ws.close();
+  ws = new Workspace(dir, fake.client, () => {});
+  const p = ws.inbox.principals;
+  p.setPrincipalOverrides(a.principalId, grants, owner);
+  const user = p.authenticate(p.issueCredential(a.principalId, owner).token).caller;
+  const { external, host } = ws.inbox.service;
+  const second = external.mutate(user, "pip", request("@Pip two way"));
+  ws.resumeActive();
+  await until(() => fake.log.sent.length === 2);
+  const work = host.pending();
+  const one = work.find(item => item.ref.requestId === first.requestId);
+  const two = work.find(item => item.ref.requestId === second.requestId);
+  const reply = ({ ref, leaseId }) => host.respond(ref, cmd("reply", { requestId: ref.requestId, leaseId, text: "@Gus private" }));
+  assert.throws(() => reply(one), forbidden);
+  assert.ok(host.validate(two.ref).canReply);
+  p.setPrincipalOverrides(a.principalId, sendOnly, owner);
+  assert.throws(() => reply(two), forbidden);
+  held.resolve();
+  await until(() => !ws.active.size && !host.pending().length);
+  p.setPrincipalOverrides(a.principalId, grants, owner);
+  ws.inbox.pump();
+  assert.ok([first, second].every(job => external.get(user, "pip", job.requestId).state === "completed"));
+  assert.ok(external.read(user, "pip").events.every(e => e.sender.kind !== "bot" || !e.message));
+  assert.equal(fake.log.sent.length, 2);
+});
+
 test("the service checks both directions, the actual attachment and its uploader across restarts", t => {
   const dataDir = tempDir(t);
   const principals = createExternalPrincipals({ dataDir });

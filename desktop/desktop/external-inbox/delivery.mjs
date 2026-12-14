@@ -194,7 +194,7 @@ export class InboxDelivery {
     const completed = run.status === "Completed";
     const message = chat.messages.findLast(m => m.role === "assistant" && m.runId === run.id && !m.interim);
     let text = completed ? message?.text?.trim() : "The bot could not finish this request.";
-    if (text === "[SILENT]") text = undefined;
+    if (text === "[SILENT]" || !this.service.host.validate(ref).canReply) text = undefined;
     if (text && !mentioned(text, name)) text = `@${name} ${text}`;
     if (text && Buffer.byteLength(text) > 65536) text = Buffer.from(text).subarray(0, 65532).toString();
     this.service.host.respond(ref, command(completed ? "complete" : "fail", ref, {

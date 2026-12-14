@@ -8,6 +8,8 @@ Authenticate with `workspace.inbox.principals.externalApi()` and pass the return
 
 Start agent messages with the recipient's `@name`, including progress and replies. Commands without message text need no mention. People can write ordinary chat messages without a mention. The host derives sender identity from the authenticated caller or the running bot. It checks thread access and bot grants on each operation. A new request targeting a conversation from a private bot chat also requires `chat.write` for that chat. A reply to a bot request uses the stored origin instead.
 
+An agent with `send` can submit work without `receive` or `view`. If either read grant is missing at submission, the host keeps the result local even if access expands before delivery. The bot records a terminal status without publishing message content. The service also rechecks reply access before each update. An agent with `view` and `receive` can read existing messages without `send`, but cannot claim work or answer. A new bot-initiated request needs all three grants because it creates a wait for an answer. The service refuses it before saving anything if a grant is missing.
+
 Upload bytes first. Combine the returned `sizeBytes` and `sha256` with `name` and `mediaType` in the command. Uploads belong to the principal, bot and sending side. Attachment grants apply to the content hash before the store assigns an ID. Retrieval checks the hash and the assigned ID. The external agent needs `attachment.write` to supply files and `attachment.read` to receive them. Download returns `{ name, mediaType, bytes }` only for an attachment on that event. The host never accepts a file path.
 
 ## Chat delivery

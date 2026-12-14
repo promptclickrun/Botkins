@@ -45,7 +45,7 @@ export function inboxTools(ws, bot, chat, run, task, catalog = false) {
         if (!Number.isSafeInteger(offset) || offset < 0 || offset > bytes.length) throw new Error("Invalid attachment offset.");
         return { name, mediaType, sizeBytes: bytes.length, base64: bytes.subarray(offset, offset + 12288).toString("base64") };
       }));
-    if (catalog || !run.childOf) tools.push(tool("inbox_reply", "Send progress or a reply on this request. Start with @ and the agent's name. Your final answer completes it.",
+    if (catalog || delivery.service.host.validate(ref).canReply) tools.push(tool("inbox_reply", "Send progress or a reply on this request. Start with @ and the agent's name. Your final answer completes it.",
       { type: { enum: ["progress", "reply"], type: "string" }, text: string, idempotencyKey: key, attachments },
       ["type", "text", "idempotencyKey"], (host, { type, text, idempotencyKey, attachments }) => {
         if (type !== "reply" && type !== "progress") throw new Error("Choose progress or reply.");
@@ -54,18 +54,20 @@ export function inboxTools(ws, bot, chat, run, task, catalog = false) {
       }));
     if (!catalog) return tools;
   }
-  const targets = catalog ? [] : recipients();
-  if (!catalog && !targets.length) return [];
+  const available = catalog ? [] : recipients();
+  if (!catalog && !available.length) return [];
+  const canRequest = p => delivery.service.host.canRequest(p.id, bot.id);
+  const targets = available.filter(canRequest);
   const target = name => {
     const matches = recipients().filter(p => name?.toLowerCase() === "@" + p.profile.name.toLowerCase());
     if (matches.length !== 1) throw new Error("Choose one available external agent by @name.");
     return matches[0].id;
   };
-  tools.push(tool("inbox_send", "Send a request to an external agent. Start the text with @name. Results resume this chat automatically. Do not wait or poll." +
+  if (catalog || targets.length) tools.push(tool("inbox_send", "Send a request to an external agent. Start the text with @name. Results resume this chat automatically. Do not wait or poll." +
     (targets.length ? " Available: " + targets.map(p => "@" + p.profile.name).join(", ") : ""),
     { text: string, idempotencyKey: key, threadId: string, conversationId: string, attachments }, ["text", "idempotencyKey"],
     (host, { text, idempotencyKey, threadId, conversationId, attachments }) => {
-      const matches = recipients().filter(p => mentioned(text, p.profile.name));
+      const matches = recipients().filter(p => mentioned(text, p.profile.name) && canRequest(p));
       if (matches.length !== 1) throw new Error("Start with one available agent's @name.");
       const principalId = matches[0].id;
       const origin = { chatId: chat.id, turnId: run.id, unattended: isBackgroundTurn(chat, run) || !!(run.taskId || run.workflowRunId) };

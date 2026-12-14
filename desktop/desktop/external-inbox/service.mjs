@@ -44,6 +44,13 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     if (!botName(botId)) missing();
     return context(principalId, botId);
   }
+  function outboundAccess(principalId, botId, needsReply = false) {
+    const receive = principals.mayReceive(principalId, botId);
+    if (!receive.ok) return receive;
+    const policy = principals.effectivePolicy(principalId);
+    const view = decide(policy, principalId, "bot.view", { botId });
+    return view.ok && needsReply ? decide(policy, principalId, "bot.send", { botId }) : view;
+  }
   function resource(ctx, action, id) {
     check(decide(principals.effectivePolicy(ctx.principalId), ctx.principalId, action, { id }));
   }
@@ -84,6 +91,8 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
       if (provenance) {
         check(canDeliver(provenance, { type: cmd.type, conversationId: receipt.conversationId }, ctx.botId));
         routes.record(receipt.eventId, provenance);
+        // Later grants must not turn a one-way submission into a request for a reply.
+        if (cmd.type === "request" && !outboundAccess(ctx.principalId, ctx.botId).ok) routes.keepLocal(receipt.requestId);
       }
       if (ctx.origin) routes.bind(receipt.conversationId, ctx.origin.chatId);
       appended = true;
@@ -111,18 +120,23 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
 
   function validate(ref) {
     const { principalId, botId, requestId, eventId } = ref;
-    const ctx = hostContext(principalId, botId);
+    if (!botName(botId)) missing();
+    const ctx = context(principalId, botId);
     const row = routes.event(caller(ctx).scope, eventId);
     if (!row?.provenance || row.event.requestId !== requestId || row.event.threadId !== ref.threadId ||
         row.event.conversationId !== ref.conversationId) missing();
     check(canDeliver(row.provenance, row.event, botId));
     const status = store.wait(ctx, requestId);
     if (status.state === "cancelled") throw new InboxError("INVALID_STATE", "The request was cancelled.");
-    return { ...row, status };
+    const canReply = status.requestedBy === "external" && !row.localOnly && outboundAccess(principalId, botId).ok;
+    return { ...row, status, canReply };
   }
   const host = Object.freeze({
+    canRequest: (principalId, botId) => !!botName(botId) && outboundAccess(principalId, botId, true).ok,
     send({ principalId, botId, origin }, input) {
-      const ctx = hostContext(principalId, botId);
+      check(outboundAccess(principalId, botId, true));
+      if (!botName(botId)) missing();
+      const ctx = context(principalId, botId);
       const cmd = command(input);
       if (cmd.type !== "request" || !origin) throw new InboxError("INVALID_INPUT", "Send a request from a chat turn.");
       return mutate({ ...ctx, origin }, cmd);
@@ -134,9 +148,12 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
       return mutate(ctx, cmd);
     },
     respond(ref, input) {
-      const { status } = validate(ref);
+      const { status, canReply } = validate(ref);
       const cmd = command(input);
       if (status.requestedBy !== "external" || cmd.requestId !== ref.requestId) missing();
+      if ((cmd.text || cmd.attachments?.length) && !canReply) {
+        throw new InboxError("FORBIDDEN", "This request cannot receive a reply.");
+      }
       return mutate(context(ref.principalId, ref.botId), cmd);
     },
     wait: (principalId, botId, requestId) => store.wait(hostContext(principalId, botId), requestId),
@@ -144,13 +161,13 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     upload: (principalId, botId, bytes) => upload(hostContext(principalId, botId), bytes),
     attachment(ref, attachmentId) {
       validate(ref);
-      return attachment(hostContext(ref.principalId, ref.botId), ref.eventId, attachmentId, ref.requestId);
+      return attachment(context(ref.principalId, ref.botId), ref.eventId, attachmentId, ref.requestId);
     },
     validate,
     pending() {
       return routes.pending().flatMap(({ event, provenance, botId, ...work }) => {
         const principalId = event.sender.id;
-        if (!botName(botId) || !principals.mayReceive(principalId, botId).ok || !canDeliver(provenance, event, botId).ok) return [];
+        if (!botName(botId) || !canDeliver(provenance, event, botId).ok) return [];
         const { eventId, requestId, conversationId, threadId, requestMessageId } = event;
         const ref = { principalId, botId, eventId, requestId, conversationId, threadId, requestMessageId };
         return [{ ...work, event, ref, chatId: routes.chatOf(conversationId) }];

@@ -10,6 +10,9 @@ export class InboxRoutes {
       CREATE TABLE IF NOT EXISTS inbox_senders (
         eventId TEXT PRIMARY KEY REFERENCES events(eventId) ON DELETE CASCADE, provenance TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS inbox_local_only (
+        requestId TEXT PRIMARY KEY REFERENCES requests(requestId) ON DELETE CASCADE
+      ) STRICT;
     `);
   }
 
@@ -32,10 +35,15 @@ export class InboxRoutes {
     this.db.prepare("INSERT INTO inbox_senders VALUES (?, ?)").run(eventId, provenance);
   }
 
+  keepLocal(requestId) {
+    this.db.prepare("INSERT INTO inbox_local_only VALUES (?)").run(requestId);
+  }
+
   event(scope, eventId) {
-    const row = this.db.prepare(`SELECT e.data, provenance, r.leaseId FROM events e LEFT JOIN inbox_senders USING(eventId)
-      JOIN requests r USING(requestId) WHERE e.scope = ? AND eventId = ?`).get(scope, eventId);
-    if (row) return { event: JSON.parse(row.data), provenance: row.provenance, leaseId: row.leaseId };
+    const row = this.db.prepare(`SELECT e.data, provenance, r.leaseId, local.requestId AS localOnly
+      FROM events e LEFT JOIN inbox_senders USING(eventId) JOIN requests r USING(requestId)
+      LEFT JOIN inbox_local_only local USING(requestId) WHERE e.scope = ? AND eventId = ?`).get(scope, eventId);
+    if (row) return { event: JSON.parse(row.data), provenance: row.provenance, leaseId: row.leaseId, localOnly: !!row.localOnly };
   }
 
   // The host is the only bot-side consumer. Recover its existing lease even before expiry.
