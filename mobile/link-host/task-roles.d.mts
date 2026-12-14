@@ -2,10 +2,10 @@ export declare const TASK_ROLES_CAPABILITY: "task-roles-v1";
 export declare const TASK_INTERJECT_CAPABILITY: "task-interject-v1";
 export declare const TASK_UPDATE_KINDS: readonly ["update", "correction", "details", "priority", "title", "attachments", "target_date", "reviewers", "gate", "send_back"];
 export declare const MAX_TASK_UPDATE_CHARS: 4000;
-export declare const ACTOR_KINDS: readonly ["bot", "person"];
+export declare const ACTOR_KINDS: readonly ["bot", "person", "external"];
 export declare const REVIEW_RULES: readonly ["all", "any"];
 
-export type ActorKind = "bot" | "person";
+export type ActorKind = "bot" | "person" | "external";
 export type Actor = { kind: ActorKind; id: string };
 export type TaskReviewRule = "all" | "any";
 export type TaskReviewDecision = {

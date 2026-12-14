@@ -189,6 +189,8 @@ export class InboxDelivery {
     }
   }
   deliver({ ref, event, origin, chatId, leaseId, ...status }) {
+    // These wakes belong to durable board and workflow dispatches, never a chat turn.
+    if (/^ext-(task|review|wf):/.test(origin?.turnId ?? "")) return;
     const ws = this.ws, { host } = this.service;
     const prior = ws.state.runs.find(run => run.inbox?.eventId === ref.eventId);
     if (prior) {

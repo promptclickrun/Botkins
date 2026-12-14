@@ -129,6 +129,11 @@ export function projectsApi({ workspace, handlers, bot, sentFrom = () => null })
   const resolveActor = (ref, what = "actor") => {
     if (ref === undefined) return undefined;
     if (ref === null || ref === "") return null;
+    if (ref?.kind === "external" || (typeof ref === "string" && ref.startsWith("external:"))) {
+      if (!["assignee", "reviewer", "actor"].includes(what)) throw new ControlError("External agents cannot orchestrate or verify a pipeline.", "BAD_ARGUMENT");
+      const id = text(typeof ref === "string" ? ref.slice(9) : ref.id, 200, "an external agent ID");
+      return workspace.tasks.checkActor({ kind: "external", id }, what);
+    }
     if (typeof ref === "object" && !Array.isArray(ref)) {
       if (ref.kind === "bot") return { kind: "bot", id: bot(ref.id).id };
       if (ref.kind === "person") {

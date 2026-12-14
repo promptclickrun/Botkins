@@ -1117,6 +1117,8 @@ export class Workspace {
       if (!this.active.has(chatId)) this.drain(chatId);
     }
     this.childWork.recover();
+    this.tasks.recoverExternal();
+    this.workflows.recoverExternal();
     this.inbox.recover();
     return turns;
   }
@@ -1160,6 +1162,8 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    this.tasks.close();
+    this.workflows.close();
     this.inbox.close();
     if (this.priceTimer) clearInterval(this.priceTimer);
     if (this.tracePruneTimer) clearInterval(this.tracePruneTimer);
