@@ -37,7 +37,7 @@ function loadMobileSurface(opts: {
   const width = opts.width ?? 375;
   const useTheme = () => {
     const { theme, mode } = opts.appearance ?? { theme: themeById("ink"), mode: "light" };
-    return { dark: mode === "dark", mono: theme.mono, colors: theme[mode], type: { footnote: {}, caption: {}, subhead: {} } };
+    return { dark: mode === "dark", mono: theme.mono, colors: theme[mode], type: { footnote: {}, caption: {}, subhead: {}, title2: {}, callout: {} } };
   };
   const haptic = { tap() {}, select() {}, success() {}, warn() {} };
   const { T } = phoneModule("../src/ui/Text", { "react-native": { Text: "Text" }, "./theme": { useTheme } });
@@ -54,6 +54,7 @@ function loadMobileSurface(opts: {
     },
   });
   return phoneModule("../src/features/chat/A2uiSurface", {
+    "./WalletPanel": { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": { BlurView: "BlurView" },
     "expo-clipboard": { setStringAsync: async () => true },
@@ -157,6 +158,31 @@ function findTapByText(root: any, label: string) {
     return collectText(node).includes(label);
   });
 }
+
+test("long choices page without sending and preserve the selection when returning", async () => {
+  const surfaceId = "long-list";
+  const options = Array.from({ length: 9 }, (_, i) => ({ id: `album${i}`, label: `Album ${i}` }));
+  const { surfaces } = applyA2uiMessages([], [{ version: "1.0", createSurface: {
+    surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID, components: [{
+      id: "root", component: "QuestionCard", questions: [{ id: "album", prompt: "Which album?", options }],
+    }],
+  } }]);
+  const actions: A2uiActionPayload[] = [];
+  const { A2uiSurface } = loadMobileSurface({ onAction: (_, payload) => actions.push(payload) });
+  const { root, unmount } = await mount(el(A2uiSurface as never, { surface: surfaces.get(surfaceId), chatId: "album", rich: true }));
+  const page = (label: string) => act(async () => root.root.findByProps({ accessibilityLabel: label }).props.onPress());
+  assert.equal(findTapByText(root, "Album 8"), undefined);
+  await page("Next choices");
+  await page("Next choices");
+  await act(async () => findTapByText(root, "Album 8").props.onPress());
+  await page("Previous choices");
+  await page("Next choices");
+  assert.equal(findTapByText(root, "Album 8").props.accessibilityState.checked, true);
+  assert.equal(actions.length, 0);
+  await act(async () => findTapByText(root, "Send").props.onPress());
+  assert.deepEqual(actions[0].context?.answers, { album: { optionId: "album8" } });
+  await unmount();
+});
 
 test("unbound answers survive remounts, and only a successful Send closes the question", async () => {
   const surfaceId = "review";

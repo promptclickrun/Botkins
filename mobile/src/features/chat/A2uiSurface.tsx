@@ -6985,6 +6985,29 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
 
   const renderRootContent = () => {
     const startDepth = effectiveRootId === "root" ? 0 : 1;
+    if (surface.surfaceId.startsWith("payment_approval_") && effectiveRootComp?.component === "Column" && Array.isArray(effectiveRootComp.children)) {
+      const ids = effectiveRootComp.children.map(String);
+      const details = ids.filter(id => id.startsWith("item_") || id.startsWith("cost_"));
+      const actions = ["payment_cancel", "payment_wallet", "payment_review", "payment_show_browser"];
+      const ctx = { scopePath: "" };
+      const pageKey = `order:${surface.surfaceId}`;
+      const count = Math.ceil(details.length / 3);
+      const page = Math.max(0, Math.min(choicePages[pageKey] ?? 0, count - 1));
+      const move = (next: number) => setChoicePages(old => ({ ...old, [pageKey]: next }));
+      return <View style={{ gap: space.md }}>
+        {renderChildren(ids.filter(id => ["title", "site", "status"].includes(id)), ctx, startDepth)}
+        {count > 0 && <View style={{ borderRadius: radius.lg, backgroundColor: colors.sunken, paddingHorizontal: space.md }}>
+          {details.slice(page * 3, page * 3 + 3).map((id, index) => <View key={id} style={{ paddingVertical: space.md, borderTopWidth: index ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.lineStrong }}>{renderNode(id, ctx, startDepth + 1)}</View>)}
+          {count > 1 && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <Tap accessibilityRole="button" accessibilityLabel="Previous items" disabled={!page} onPress={() => move(page - 1)} style={{ padding: 12 }}><ArrowLeft size={20} color={page ? colors.ink : colors.faint} /></Tap>
+            <T variant="footnote" color="muted">{`Page ${page + 1} of ${count}`}</T>
+            <Tap accessibilityRole="button" accessibilityLabel="Next items" disabled={page + 1 === count} onPress={() => move(page + 1)} style={{ padding: 12 }}><ArrowRight size={20} color={page + 1 < count ? colors.ink : colors.faint} /></Tap>
+          </View>}
+        </View>}
+        {renderChildren(ids.filter(id => !["title", "site", "status"].includes(id) && !details.includes(id) && !actions.includes(id)), ctx, startDepth)}
+        {renderChildren(actions.filter(id => ids.includes(id)), ctx, startDepth)}
+      </View>;
+    }
     return renderNode(effectiveRootId, { scopePath: "", isRoot: true }, startDepth);
   };
 

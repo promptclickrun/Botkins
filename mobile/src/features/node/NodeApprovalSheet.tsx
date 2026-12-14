@@ -219,7 +219,7 @@ export default function NodeApprovalSheet() {
       <View onLayout={event => setHeight(event.nativeEvent.layout.height)} style={{ flex: 1, justifyContent: "flex-end" }}>
         <View style={{ flexShrink: 1, borderRadius: radius.xl, backgroundColor: colors.raised, overflow: "hidden" }}>
           <View style={{ width: 46, height: 5, borderRadius: radius.pill, backgroundColor: colors.lineStrong, alignSelf: "center", marginVertical: space.sm }} />
-          <Frame key={request.id} review room={Math.max(100, height - 2 * space.sm - 5)} actions={actions}>
+          <Frame key={request.id} review deny={() => void respond({ action: "deny" }, "deny")} room={Math.max(100, height - 2 * space.sm - 5)} actions={actions}>
             {header}
             <T variant="title2" selectable>{shownText(request.title)}</T>
             {!!request.label && <T variant="subhead" color="muted" selectable>{shownText(request.label, { lines: true })}</T>}

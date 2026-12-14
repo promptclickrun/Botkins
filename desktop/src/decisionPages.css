@@ -1,0 +1,160 @@
+:is(section, div).decision-sheet {
+  --decision-inset: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--blg-shadow, var(--shadow));
+  border-radius: 26px;
+  padding: 8px 18px 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: calc(14px * var(--text-scale));
+  line-height: 1.4;
+}
+.decision-sheet::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 42px;
+  height: 4px;
+  margin: 0 auto;
+  border-radius: 4px;
+  background: var(--line-strong);
+}
+.decision-sheet .decision-pages {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  max-height: min(var(--decision-room, 100vh), 50vh, 460px);
+  min-width: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: auto;
+}
+.decision-pages > [data-page-group] { display: contents; }
+.decision-pages > pre[data-page-group] > span {
+  padding: 4px 12px;
+  background: var(--decision-inset);
+  user-select: text;
+  white-space: pre-wrap;
+}
+.decision-pages > :not([data-page-group]), .decision-pages > [data-page-group] > * {
+  flex: none;
+  margin: 0;
+  min-width: 0;
+  padding-block: 5px;
+}
+.decision-sheet .decision-pages [data-off-page] {
+  position: absolute;
+  visibility: hidden;
+  inset: auto 0 100%;
+  pointer-events: none;
+}
+.decision-pages:focus-visible, .decision-pages :focus-visible { outline-offset: -2px; }
+.decision-nav, .decision-nav button, .decision-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.decision-nav {
+  flex: none;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+}
+.decision-nav button {
+  min-height: 34px;
+  background: transparent;
+  color: var(--accent-text);
+  border: 0;
+  font: inherit;
+  padding: 4px;
+}
+.decision-nav button:disabled { visibility: hidden; }
+.decision-sheet .request-controls button:disabled { background: var(--sunken); color: var(--muted); }
+.decision-context { color: var(--muted); font-size: calc(13px * var(--text-scale)); }
+.decision-context strong { color: var(--ink); }
+.decision-sheet :is(.request-title, .a2ui-qc-title, .a2ui-botkins-card-title, .decision-merchant) {
+  font: 700 calc(21px * var(--text-scale)) / 1.2 var(--font-body);
+  letter-spacing: -.02em;
+}
+.decision-sheet :is(.request-controls, .decision-actions, .a2ui-qc-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 0 0;
+}
+.decision-sheet :is(.request-controls, .decision-actions, .a2ui-qc-actions) > button {
+  flex: 1 1 90px;
+  min-width: 0;
+  min-height: 42px;
+  height: auto;
+  border-radius: 99px;
+  padding: 8px 12px;
+  font-family: var(--font-body);
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.decision-sheet :is(.request-controls, .decision-actions, .a2ui-qc-actions) > button:not(.primary, .a2ui-qc-btn-primary) {
+  background: var(--decision-inset);
+  color: var(--ink);
+  border-color: transparent;
+}
+.decision-sheet :is(.request-controls, .decision-actions, .a2ui-qc-actions) > :is(.primary, .a2ui-qc-btn-primary) { flex-grow: 1.3; }
+.decision-sheet :is(.ask-option, .a2ui-qc-option, .answer-options button, .decision-item) {
+  background: var(--decision-inset);
+  border: none;
+  border-radius: 0;
+  box-shadow: inset 0 -1px var(--line-strong);
+  min-height: 46px;
+  padding: 10px 14px;
+  align-items: center;
+  font-size: calc(15px * var(--text-scale));
+  text-align: left;
+}
+.decision-sheet .decision-pages :is([data-page-group] > *, .decision-item):is(:first-child, [data-off-page] + *) {
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+}
+.decision-sheet .decision-pages :is([data-page-group] > *, .decision-item):is(:last-child, :has(+ [data-off-page], + .a2ui-qc-custom)) {
+  border-bottom-left-radius: 16px;
+  border-bottom-right-radius: 16px;
+  box-shadow: none;
+}
+.decision-sheet :is(.ask-option, .a2ui-qc-option):hover { background: var(--active); }
+.decision-sheet .answer-options button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.decision-sheet :is(.ask-mark, .a2ui-qc-indicator) { order: 1; margin-left: auto; border-color: var(--muted); }
+.decision-sheet :is(.ask-custom, .a2ui-qc-custom, .scred-field, .request-scroll > label, .decision-summary) {
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--decision-inset);
+  border: none;
+}
+.decision-sheet :is(.scred-field, .request-scroll > label, .a2ui-qc-custom) {
+  border-top: 6px solid var(--surface);
+  background-clip: padding-box;
+}
+.decision-sheet .ask-custom:has(svg) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.decision-sheet .ask-custom:has(svg) textarea {
+  padding: 4px 0;
+  background: transparent;
+  border: none;
+  font-size: calc(14px * var(--text-scale));
+  color: var(--ink);
+}
+.decision-sheet .ask-custom textarea::placeholder { color: var(--muted); }
+.decision-sheet .decision-merchant > p { font: inherit; margin: 0; }
+.decision-sheet .decision-actions > .a2ui-confirm-inline { flex-basis: 100%; }
+@media (max-height: 630px) {
+  .decision-sheet .decision-pages { max-height: min(var(--decision-room, 100vh), 40vh); }
+  .decision-sheet:is(section, div) { padding: 6px 12px 10px; }
+}

@@ -1148,8 +1148,18 @@
   background: color-mix(in srgb, var(--sunken) 55%, var(--surface));
   transition: background-color 180ms ease, border-color 180ms ease;
 }
-.a2ui-approval-card.status-pending {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+.a2ui-surface:has(> .decision-sheet) {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+}
+.a2ui-surface > .decision-sheet {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 600px;
+  margin-inline: auto;
+  border-radius: 26px;
+  background: var(--surface);
 }
 .a2ui-approval-card.status-approved {
   background: color-mix(in srgb, #10b981 8%, var(--surface));

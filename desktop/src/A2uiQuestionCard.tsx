@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { DecisionPages, focusDecisionField } from "./DecisionPages";
 import { Check, CheckCircle2, RotateCcw, X } from "lucide-react";
 import "./a2uiQuestionCard.css";
 
@@ -27,6 +28,7 @@ export interface A2uiQuestionAnswer {
 export type A2uiQuestionAnswersMap = Record<string, A2uiQuestionAnswer>;
 
 export interface A2uiQuestionCardProps {
+  context?: ReactNode;
   id: string;
   questions: A2uiQuestionItem[];
   activeIndex: number;
@@ -72,6 +74,7 @@ function formatAnswerLabel(q: A2uiQuestionItem, answer: A2uiQuestionAnswer | und
 }
 
 export default function A2uiQuestionCard({
+  context,
   id,
   questions,
   activeIndex,
@@ -124,16 +127,17 @@ export default function A2uiQuestionCard({
     const ans = answers[current.id];
     const focusTarget = () => {
       if (ans?.customText && ans.customText.trim() && !ans.optionId && customInputRef.current) {
-        customInputRef.current.focus();
+        focusDecisionField(customInputRef.current);
         return;
       }
       const pickedIdx = ans?.optionId ? current.options.findIndex((o) => o.id === ans.optionId) : -1;
       const targetIdx = pickedIdx >= 0 ? pickedIdx : 0;
       const el = radioRefs.current[targetIdx] ?? customInputRef.current;
-      el?.focus();
+      focusDecisionField(el);
     };
     if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-      window.requestAnimationFrame(focusTarget);
+      const frame = window.requestAnimationFrame(focusTarget);
+      return () => window.cancelAnimationFrame(frame);
     } else {
       focusTarget();
     }
@@ -254,13 +258,20 @@ export default function A2uiQuestionCard({
       }
     }
 
+    if (target instanceof HTMLInputElement && target.type === "radio" && ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(e.key)) {
+      e.preventDefault();
+      const delta = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+      const idx = (radioRefs.current.indexOf(target) + delta + current.options.length) % current.options.length;
+      selectOption(current.options[idx].id);
+      focusDecisionField(radioRefs.current[idx]);
+    }
     if (!inTextInput && !e.metaKey && !e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key)) {
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < current.options.length) {
         e.preventDefault();
         const opt = current.options[idx];
         selectOption(opt.id);
-        radioRefs.current[idx]?.focus();
+        focusDecisionField(radioRefs.current[idx]);
       }
     }
   };
@@ -342,7 +353,7 @@ export default function A2uiQuestionCard({
 
   return (
     <div
-      className="a2ui-question-card"
+      className="a2ui-question-card decision-sheet"
       data-slot="root"
       data-step={clampedStep}
       data-last-step={isLastStep ? "true" : undefined}
@@ -352,6 +363,7 @@ export default function A2uiQuestionCard({
       onKeyDown={handleRootKeyDown}
       style={style}
     >
+      {context}
       <div className="a2ui-qc-header" data-slot="header">
         <div className="a2ui-qc-heading-wrap">
           <div id={titleId} className="a2ui-qc-title" data-slot="title">
@@ -378,7 +390,9 @@ export default function A2uiQuestionCard({
       </div>
 
       <div className="a2ui-qc-content" data-slot="content">
+        <DecisionPages key={current.id} label={current.prompt}>
         <div
+          data-page-group=""
           className="a2ui-qc-options"
           data-slot="options"
           role="radiogroup"
@@ -449,6 +463,7 @@ export default function A2uiQuestionCard({
             </div>
           )}
         </div>
+        </DecisionPages>
       </div>
 
       <div className="a2ui-qc-footer" data-slot="footer">

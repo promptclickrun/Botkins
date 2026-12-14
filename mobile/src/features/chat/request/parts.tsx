@@ -31,24 +31,24 @@ export function useReveal() {
   return { ref, onFocus: () => revealer.focus(ref.current), onBlur: () => revealer.blur(ref.current) };
 }
 
-function PageNav({ page, count, go }: { page: number; count: number; go: (page: number) => void }) {
+function PageNav({ page, count, go, more = false, subject = "page" }: { page: number; count: number; go: (page: number) => void; more?: boolean; subject?: string }) {
   const { colors } = useTheme();
   const style = { width: 48, height: 44, alignItems: "center", justifyContent: "center" } as const;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-      <Tap accessibilityRole="button" accessibilityLabel="Previous page" disabled={!page} onPress={() => go(page - 1)} style={style}>
+      <Tap accessibilityRole="button" accessibilityLabel={`Previous ${subject}`} disabled={!page} onPress={() => go(page - 1)} style={style}>
         <ChevronLeft color={page ? colors.ink : colors.faint} size={21} />
       </Tap>
-      <T variant="footnote" color="muted" accessibilityLiveRegion="polite">{`Page ${page + 1} of ${count}`}</T>
-      <Tap accessibilityRole="button" accessibilityLabel="Next page" disabled={page + 1 >= count} onPress={() => go(page + 1)} style={style}>
-        <ChevronRight color={page + 1 < count ? colors.ink : colors.faint} size={21} />
+      <T variant="footnote" color="muted" accessibilityLiveRegion="polite">{`${subject === "choices" ? "Choices" : "Page"} ${page + 1} of ${count}`}</T>
+      <Tap accessibilityRole="button" accessibilityLabel={`Next ${subject}`} disabled={more || page + 1 >= count} onPress={() => go(page + 1)} style={style}>
+        <ChevronRight color={!more && page + 1 < count ? colors.ink : colors.faint} size={21} />
       </Tap>
     </View>
   );
 }
 
 /** Keep native inputs mounted across pages. The anchor follows the focused row on keyboard resize. */
-export function Frame({ children, actions, room, review = false }: { children: ReactNode; actions?: ReactNode; room: number; review?: boolean }) {
+export function Frame({ children, actions, room, review = false, deny }: { children: ReactNode; actions?: ReactNode; room: number; review?: boolean; deny?: () => void }) {
   const { colors } = useTheme();
   const scroll = useRef<ScrollViewInstance>(null);
   const content = useRef<ViewInstance>(null);
@@ -58,6 +58,7 @@ export function Frame({ children, actions, room, review = false }: { children: R
   const contentHeight = useRef(0);
   const flashed = useRef(false);
   const [overflow, setOverflow] = useState(false);
+  const [more, setMore] = useState(false);
   const [actionsHeight, setActionsHeight] = useState(0);
   const [heights, setHeights] = useState<Record<string, number>>({});
   const [anchor, setAnchor] = useState(0);
@@ -72,6 +73,7 @@ export function Frame({ children, actions, room, review = false }: { children: R
     if (focused.current) Keyboard.dismiss();
     focused.current = null;
     setAnchor(pages[next]);
+    offset.current = 0;
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   // The room at which the buttons last went into the scroll. Moving them remounts them, and a Pair
@@ -109,6 +111,7 @@ export function Frame({ children, actions, room, review = false }: { children: R
   const measure = () => {
     const over = contentHeight.current > viewport.current + 1;
     setOverflow(over);
+    if (review) setMore(contentHeight.current > viewport.current + offset.current + 1);
     // Not while the card is folded (no height): the flash would be missed.
     if (over && viewport.current > 0 && !flashed.current) {
       // Says once that there is more below.
@@ -119,9 +122,19 @@ export function Frame({ children, actions, room, review = false }: { children: R
 
   const measuring = review && (!actionsHeight || keys.some(key => heights[key] === undefined));
   const buttons = actions ? <View pointerEvents={measuring ? "none" : "auto"} accessibilityElementsHidden={measuring} importantForAccessibility={measuring ? "no-hide-descendants" : "auto"} style={{ opacity: measuring ? 0 : 1 }} onLayout={(event) => setActionsHeight(Math.ceil(event.nativeEvent.layout.height))}>{actions}</View> : null;
+  const readMore = review && more && !tight;
+  const advance = () => {
+    if (readMore) scroll.current?.scrollTo({ y: offset.current + Math.max(1, viewport.current - 30), animated: false });
+    else navigate(page + 1);
+  };
   const footer = <>
-    {pages.length > 1 && <PageNav page={page} count={pages.length} go={navigate} />}
-    {review && !last ? <Button title="Continue review" wide onPress={() => navigate(page + 1)} /> : buttons}
+    {pages.length > 1 && <PageNav page={page} count={pages.length} go={navigate} more={readMore} />}
+    {review && !measuring && (!last || readMore) ? (
+      <View style={{ flexDirection: "row", gap: space.sm, alignItems: "flex-end", minHeight: readMore ? actionsHeight : undefined }}>
+        {deny && <Button title="Deny" variant="secondary" style={{ borderRadius: radius.pill }} onPress={deny} />}
+        <Button title="Continue review" wrapLabel style={{ flex: 1, borderRadius: radius.pill }} onPress={advance} />
+      </View>
+    ) : buttons}
   </>;
   return (
     <RevealContext.Provider value={revealer}>
@@ -133,6 +146,7 @@ export function Frame({ children, actions, room, review = false }: { children: R
         scrollEventThrottle={32}
         onScroll={(event) => {
           offset.current = event.nativeEvent.contentOffset.y;
+          if (review) measure();
         }}
         onLayout={(event) => {
           viewport.current = event.nativeEvent.layout.height;
@@ -184,7 +198,7 @@ export function ChoiceGroup({ children, multiple, label, limit = 4 }: { children
           <View key={i} style={{ marginHorizontal: space.md, borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.lineStrong }}>{item}</View>
         ))}
       </View>
-      {count > 1 && <PageNav page={page} count={count} go={setIndex} />}
+      {count > 1 && <PageNav page={page} count={count} go={setIndex} subject="choices" />}
     </View>
   );
 }

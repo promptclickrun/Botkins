@@ -126,6 +126,7 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
     <Frame
       room={room}
       review
+      deny={() => void respond({ action: "deny" }, "deny")}
       actions={
         missing ? <Button title="Deny" variant="secondary" disabled={!!busy} onPress={() => void respond({ action: "deny" }, "deny")} /> : <View style={{ gap: space.xs }}>
           <Pair
@@ -143,8 +144,9 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
             <Button title="Always deny" variant="secondary" wide loading={busy === "deny_always"} disabled={!!busy} onPress={() => void respond({ action: "deny_always" }, "deny_always")} />
           )}
           {!check && (request.dispatch || !!request.remember) && !!words.remember && (
-            <Button
-              title={words.remember}
+          <Button
+            title={words.remember}
+            wrapLabel
               variant="ghost"
               size="sm"
               wide
@@ -376,7 +378,7 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
             main={{
               label: mainLabel,
               extra: secret ? ICON_EXTRA : 0,
-              render: (style) => <Button title={mainLabel} icon={secret ? Lock : undefined} accessibilityLabel={secret ? "Send answer privately" : undefined} style={style} loading={busy === "send"} disabled={!current || !!busy} onPress={next} />,
+              render: (style) => <Button title={mainLabel} wrapLabel icon={secret ? Lock : undefined} accessibilityLabel={secret ? "Send answer privately" : undefined} style={style} loading={busy === "send"} disabled={!current || !!busy} onPress={next} />,
             }}
           />
           {many && step.skippable && <Button title="Skip" variant="ghost" size="sm" wide disabled={!!busy} onPress={skip} />}

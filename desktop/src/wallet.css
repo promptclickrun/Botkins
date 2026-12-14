@@ -1,3 +1,12 @@
+dialog.bot-sheet:has(.wallet-review) {
+  width: min(480px, calc(100vw - 24px));
+  padding: 0;
+  border-radius: 26px;
+  font-family: var(--font-body);
+}
+dialog.bot-sheet:has(.wallet-review) .sectionhead { display: none; }
+.botform:has(.wallet-review) { gap: 0; grid-template-columns: minmax(0, 1fr); }
+.botform .wallet-review.decision-sheet { border: none; box-shadow: none; padding-bottom: 0; }
 .wallet-review {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -5,16 +14,21 @@
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
-.wallet-review > * { padding: 12px 0; }
-.wallet-review > * + * { border-top: 1px solid var(--line); }
+.wallet-review .wallet-merchant { padding: 12px 0; }
+.botform-foot:has(.wallet-total) {
+  margin: 0;
+  padding: 12px 18px 18px;
+  border: none;
+  flex-wrap: wrap;
+}
+.botform-foot:has(.wallet-total) .set-button { flex: 1 1 100px; border-radius: 99px; min-height: 44px; white-space: normal; }
 .wallet-merchant strong, .wallet-total { display: block; font-size: calc(18px * var(--text-scale)); }
-.wallet-total { margin-right: auto; }
+.wallet-total { display: flex; justify-content: space-between; flex-wrap: wrap; flex: 1 0 100%; padding: 10px 12px; background: var(--sunken); border-radius: 16px; }
+.wallet-review .decision-summary { margin-block: 6px; }
+.wallet-review .decision-item:has(+ .decision-summary) { border-radius: 16px; box-shadow: none; }
 .wallet-review small { display: block; color: var(--muted); font-size: calc(13px * var(--text-scale)); }
-.wallet-review summary, .wallet-review legend { font-weight: 600; }
-.wallet-review summary { cursor: pointer; line-height: 2; }
-.wallet-review details div { display: flex; justify-content: space-between; gap: 12px; padding-top: 8px; }
-.wallet-review fieldset { border: 0; margin: 0; min-width: 0; }
-.wallet-review legend { padding: 0; }
+.wallet-review button[aria-expanded] { font: inherit; font-weight: 600; cursor: pointer; background: transparent; color: var(--accent-text); border: 0; min-height: 38px; text-align: left; }
+.wallet-review div.decision-item { display: flex; justify-content: space-between; gap: 12px; }
 .wallet-review label {
   display: flex;
   gap: 10px;
