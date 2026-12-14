@@ -18,18 +18,20 @@ export class InboxDelivery {
   }
 
   get enabled() { return !!this.identity || existsSync(join(this.ws.dir, PRINCIPALS_DB)); }
+  // Reconcile persisted waits before the first policy edit after restart.
+  connect() {
+    this.identity ??= createExternalPrincipals({ dataDir: this.ws.dir, onChange: () => this.schedule() });
+    this.open = createInboxService({ dataDir: this.ws.dir, principals: this.identity,
+      botName: id => this.ws.state.bots.find(bot => bot.id === id)?.name });
+    this.open.host.subscribe(() => this.schedule());
+    this.ws.events.on("turn", this.onTurn);
+  }
   get principals() {
-    return this.identity ??= createExternalPrincipals({ dataDir: this.ws.dir, onChange: () => {
-      if (this.open) this.schedule();
-    } });
+    if (!this.open) this.connect();
+    return this.identity;
   }
   get service() {
-    if (!this.open) {
-      this.open = createInboxService({ dataDir: this.ws.dir, principals: this.principals,
-        botName: id => this.ws.state.bots.find(bot => bot.id === id)?.name });
-      this.open.host.subscribe(() => this.schedule());
-      this.ws.events.on("turn", this.onTurn);
-    }
+    if (!this.open) this.connect();
     return this.open;
   }
   close() {

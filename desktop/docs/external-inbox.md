@@ -18,7 +18,9 @@ Upload bytes first. Combine the returned `sizeBytes` and `sha256` with `name` an
 
 An incoming request stays in SQLite until the conversation is idle. It gets its own turn. `inbox_attachment` reads the current message's files in chunks. `inbox_reply` sends progress and intermediate replies. The final answer completes the request. Local `ask_teammate` calls use `@name` and a fresh session under the initiating agent's grants. The host checks the delegation chain before sending and accepting the result. A permission decision still goes to the owner. Ordinary Inbox turns do not mark a chat unread or notify the owner.
 
-The service stores sealed sender records alongside events in `external-inbox.db`. Chat deletion retires bound conversations. Cancellation clears pending wakes. Revocation blocks further delivery and tool use. No model, worker or polling loop waits for an offline agent.
+The service stores sealed sender records alongside events in `external-inbox.db`. Chat deletion retires bound conversations. Cancellation clears pending wakes. No model, worker or polling loop waits for an offline agent.
+
+The host rechecks outstanding waits when the Inbox opens and after each committed access change. If an agent can no longer answer a bot request, the host cancels the open request. For an already completed request, it discards unauthorized wakes and keeps the recorded outcome. Restoring access cannot replay those results. A fresh request can use the same thread.
 
 ## Caller and scope
 

@@ -149,6 +149,13 @@ export class InboxStore {
     found(result.changes);
   }
 
+  /** @param {unknown} context @param {string} eventId */
+  discardResume(context, eventId) {
+    const { scope } = caller(context, true);
+    this.#db.prepare("UPDATE events SET resume = 0 WHERE scope = ? AND eventId = ? AND resume = 1")
+      .run(scope, parse(id, eventId));
+  }
+
   // An earlier cursor can still exist when a later request has been purged.
   // Invalidate both affected streams rather than silently jumping over that gap.
   /** @param {string} scope @param {Row[]} rows */

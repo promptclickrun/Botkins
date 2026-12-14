@@ -76,10 +76,11 @@ test("receive-only clients can read but cannot start work or accept a request th
   const who = { principalId, botId: "pip", origin: { chatId, turnId: ws.state.runs[0].id, unattended: false } };
   const earlier = host.send(who, request("@Gus earlier"));
   ws.inbox.principals.setPrincipalOverrides(principalId, { ...grants, deny: { bots: { pip: ["send"] } } }, owner);
-  assert.equal(external.available(a, "pip")[0].message.text, "@Gus earlier");
+  assert.equal(external.read(a, "pip").events[0].message.text, "@Gus earlier");
+  assert.deepEqual(external.available(a, "pip"), []);
+  assert.equal(external.get(a, "pip", earlier.requestId).state, "cancelled");
   assert.throws(() => external.mutate(a, "pip", cmd("claim", { requestId: earlier.requestId })), forbidden);
   assert.throws(() => external.mutate(a, "pip", request("@Pip forbidden")), forbidden);
-  host.cancel({ ...who, chatId }, cmd("cancel", { requestId: earlier.requestId }));
   assert.throws(() => host.send(who, request("@Gus must answer")), forbidden);
   assert.deepEqual(host.waitingTurns(), []);
   ws.close();
@@ -351,6 +352,88 @@ test("cancelling an outbound request drops a pending reply; deleting its chat re
   ws.inbox.pump();
   assert.equal(host.pending().length, 0);
   assert.equal(fake.log.sent.length, 1);
+});
+
+test("a withdrawn send grant retires committed results before restart without dropping another agent's wake", async t => {
+  const dir = tempDir(t);
+  const fake = fakeClient();
+  let ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => ws.close());
+  const p = ws.inbox.principals;
+  const a = enroll(p), b = enroll(p, "Pat");
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Check with both agents");
+  const origin = { chatId, turnId: ws.state.runs[0].id, unattended: false };
+  const { host, external } = ws.inbox.service;
+  const send = (user, text) => host.send({ principalId: user.principalId, botId: "pip", origin }, request(text));
+  const stale = send(a, "@Gus old");
+  const valid = send(b, "@Pat current");
+  answer(external, a, stale);
+  answer(external, b, valid);
+  p.setPrincipalOverrides(a.principalId, { ...grants, deny: { bots: { pip: ["send"] } } }, owner);
+  ws.close();
+
+  ws = new Workspace(dir, fake.client, () => {});
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, grants, owner);
+  ws.resumeActive();
+  await until(() => !ws.active.size && !ws.inbox.waitingTurns().length);
+  assert.deepEqual(ws.state.runs.filter(r => r.inbox).map(r => r.inbox.requestId), [valid.requestId]);
+  assert.equal(ws.inbox.service.host.wait(a.principalId, "pip", stale.requestId).state, "completed");
+  assert.equal(fake.log.sent.length, 2);
+});
+
+test("permanent revocation releases terminal, partially answered and unanswered waits across restart", async t => {
+  const dir = tempDir(t);
+  const fake = fakeClient();
+  let ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => ws.close());
+  const a = enroll(ws.inbox.principals);
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Check with Gus");
+  const turnId = ws.state.runs[0].id;
+  const who = { principalId: a.principalId, botId: "pip", origin: { chatId, turnId, unattended: false } };
+  const { host, external } = ws.inbox.service;
+  answer(external, a, host.send(who, request("@Gus done")));
+  answer(external, a, host.send(who, request("@Gus partial")), "reply");
+  host.send(who, request("@Gus pending"));
+  assert.equal(host.waitingTurns().length, 3);
+  ws.inbox.principals.revokePrincipal(a.principalId, owner);
+  ws.inbox.pump();
+  assert.deepEqual(host.pending(), []);
+  ws.close();
+  ws = new Workspace(dir, fake.client, () => {});
+  ws.resumeActive();
+  ws.inbox.pump();
+  assert.deepEqual(ws.inbox.waitingTurns(), []);
+  assert.equal(fake.log.sent.length, 1);
+});
+
+test("startup retires a denied reply before access is restored, and accepts fresh work", async t => {
+  const dir = tempDir(t);
+  const fake = fakeClient();
+  let ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => ws.close());
+  const a = enroll(ws.inbox.principals);
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Check with Gus");
+  const who = { principalId: a.principalId, botId: "pip", origin: { chatId, turnId: ws.state.runs[0].id, unattended: false } };
+  const old = ws.inbox.service.host.send(who, request("@Gus before"));
+  answer(ws.inbox.service.external, a, old);
+  ws.close();
+  const offline = createExternalPrincipals({ dataDir: dir });
+  try { offline.setPrincipalOverrides(a.principalId, { ...grants, deny: { bots: { pip: ["send"] } } }, owner); }
+  finally { offline.close(); }
+  ws = new Workspace(dir, fake.client, () => {});
+  ws.resumeActive();
+  const p = ws.inbox.principals;
+  p.setPrincipalOverrides(a.principalId, grants, owner);
+  const { host, external } = ws.inbox.service;
+  assert.deepEqual(host.waitingTurns(), []);
+  const user = p.authenticate(p.issueCredential(a.principalId, owner).token).caller;
+  const fresh = host.send(who, request("@Gus after", { threadId: old.threadId }));
+  answer(external, user, fresh);
+  await until(() => !ws.active.size && !host.waitingTurns().length);
+  assert.deepEqual(ws.state.runs.filter(r => r.inbox).map(r => r.inbox.requestId), [fresh.requestId]);
 });
 
 test("a revoked bot grant stops active delivery and a denied helper cannot return a result", async t => {

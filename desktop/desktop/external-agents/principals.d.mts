@@ -68,6 +68,7 @@ export type AgentMessageFrom = { kind: "agent"; agentId: string; name: string; r
 
 export interface ExternalPrincipals {
   readonly path: string;
+  onChange(listener: () => void): () => void;
   // Owner management. Every one writes an audit entry.
   listRoles(): Role[];
   saveRole(role: { id?: string; name: string; policy: unknown }, actor: OwnerActor): Role;

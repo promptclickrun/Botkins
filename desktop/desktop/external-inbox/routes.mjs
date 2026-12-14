@@ -66,6 +66,11 @@ export class InboxRoutes {
       WHERE chatId = ? AND removed = 0`).all(chatId);
   }
 
+  openWaits() {
+    return this.db.prepare(`SELECT scope, requestId FROM requests
+      WHERE finishedAt IS NULL AND requestedBy = 'bot' AND origin IS NOT NULL`).all();
+  }
+
   waitingTurns() {
     return this.db.prepare(`SELECT json_extract(origin, '$.turnId') AS id FROM requests r
       WHERE origin IS NOT NULL AND (finishedAt IS NULL OR EXISTS (

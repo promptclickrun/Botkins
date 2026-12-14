@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { decide } from "../external-agents/policy.mjs";
 import { InboxBlobs } from "./blobs.mjs";
@@ -79,8 +79,11 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     return { name: file.name, mediaType: file.mediaType, bytes: blobs(ctx, event.sender.kind).read(file.sha256) };
   }
   function mutate(ctx, cmd, provenance) {
-    const name = ctx.actor === "external" ? botName(ctx.botId) : principals.messageFrom(ctx.principalId).name;
-    if (cmd.text && !mentioned(cmd.text, name)) throw new InboxError("INVALID_INPUT", `Start the message with @${name}.`);
+    if (cmd.text) {
+      const name = ctx.actor === "external" ? botName(ctx.botId) : principals.messageFrom(ctx.principalId)?.name;
+      if (!name) missing();
+      if (!mentioned(cmd.text, name)) throw new InboxError("INVALID_INPUT", `Start the message with @${name}.`);
+    }
     for (const file of cmd.attachments ?? []) {
       resource(ctx, ctx.actor === "external" ? "attachment.write" : "attachment.read", file.sha256);
       if (!blobs(ctx).has(file)) throw new InboxError("INVALID_INPUT", "Upload each attachment before sending it.");
@@ -131,6 +134,30 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     const canReply = status.requestedBy === "external" && !row.localOnly && outboundAccess(principalId, botId).ok;
     return { ...row, status, canReply };
   }
+  function eligible({ event, provenance, botId, origin }) {
+    if (botName(botId) && canDeliver(provenance, event, botId).ok) return true;
+    // A filtered wake would become eligible again if the owner restored access.
+    if (origin) store.discardResume(context(event.sender.id, botId), event.eventId);
+    return false;
+  }
+
+  function recheckWaits() {
+    // An unanswered request has no reply event to recheck. Cancel it as the original bot.
+    for (const { scope, requestId } of routes.openWaits()) {
+      const [principalId, botId] = JSON.parse(scope);
+      if (outboundAccess(principalId, botId, true).ok) continue;
+      try {
+        mutate(context(principalId, botId), { version: 1, type: "cancel", requestId, idempotencyKey: randomUUID() });
+      } catch (error) {
+        // A concurrent terminal event or deletion may already have settled this request.
+        if (!(error instanceof InboxError) || !["INVALID_STATE", "NOT_FOUND"].includes(error.code)) throw error;
+      }
+    }
+    for (const item of routes.pending()) if (item.origin) eligible(item);
+  }
+  try { recheckWaits(); }
+  catch (error) { store.close(); throw error; }
+  const unsubscribe = principals.onChange(recheckWaits);
   const host = Object.freeze({
     canRequest: (principalId, botId) => !!botName(botId) && outboundAccess(principalId, botId, true).ok,
     send({ principalId, botId, origin }, input) {
@@ -165,12 +192,10 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     },
     validate,
     pending() {
-      return routes.pending().flatMap(({ event, provenance, botId, ...work }) => {
-        const principalId = event.sender.id;
-        if (!botName(botId) || !canDeliver(provenance, event, botId).ok) return [];
+      return routes.pending().filter(eligible).map(({ event, provenance, botId, ...work }) => {
         const { eventId, requestId, conversationId, threadId, requestMessageId } = event;
-        const ref = { principalId, botId, eventId, requestId, conversationId, threadId, requestMessageId };
-        return [{ ...work, event, ref, chatId: routes.chatOf(conversationId) }];
+        const ref = { principalId: event.sender.id, botId, eventId, requestId, conversationId, threadId, requestMessageId };
+        return { ...work, event, ref, chatId: routes.chatOf(conversationId) };
       });
     },
     markResumed(ref) {
@@ -186,5 +211,5 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   });
-  return Object.freeze({ external, host, close() { listeners.clear(); store.close(); } });
+  return Object.freeze({ external, host, close() { unsubscribe(); listeners.clear(); store.close(); } });
 }

@@ -180,14 +180,13 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log, onChang
   }
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
 
-  let ready = false;
+  const listeners = new Set();
   const tx = (fn) => {
     db.exec("BEGIN IMMEDIATE");
+    let result;
     try {
-      const result = fn();
+      result = fn();
       db.exec("COMMIT");
-      if (ready && onChange) queueMicrotask(onChange);
-      return result;
     } catch (error) {
       try {
         db.exec("ROLLBACK");
@@ -196,6 +195,12 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log, onChang
       }
       throw error;
     }
+    // A second policy edit in the same turn must not hide a committed revocation.
+    for (const listener of listeners) {
+      try { listener(); }
+      catch (error) { console.error("External agent change listener:", error.message); }
+    }
+    return result;
   };
 
   const provenanceKey = tx(() => {
@@ -337,6 +342,10 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log, onChang
 
   const service = {
     path,
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
 
     // Owner: roles ------------------------------------------------------------------------
 
@@ -691,6 +700,7 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log, onChang
       return EXTERNAL;
     },
     close() {
+      listeners.clear();
       db.close();
     },
   };
@@ -708,7 +718,7 @@ export function createExternalPrincipals({ dataDir, now = Date.now, log, onChang
   }
 
   log?.("External agents: " + path);
-  ready = true;
+  if (onChange) listeners.add(onChange);
   return service;
 }
 
