@@ -26,7 +26,7 @@ BOTKINS_HOST_NAME=Studio server
 
 For a saved card in a verified hosted checkout, use `use_credential` with `page_fill` in built-in Chromium. Omit `fields` and `submit`. Approve the merchant and payment processor once. This fills the card without placing an order. Explicit field mappings remain on the approved page. For purchases use `payment_request`.
 
-After a browser script runs, Botkins removes script hooks and reloads checkout before review. If cleanup fails, Botkins reopens only the checkout tab at the same URL. Other tabs stay open. Check the refreshed order and total before approving.
+After a browser script runs, Botkins automatically removes script hooks, closes other tabs on the merchant and card-frame origins and their related popups and openers, and clears service workers and Cache Storage for those origins. It reloads or replaces the checkout tab without restarting Chromium. Unrelated tabs stay open. If cleanup fails, Botkins stops before filling. Check the refreshed order and total before approving.
 
 The phone reports whether the virtual display is available and which device last changed access. If the display is unavailable, run `docker compose ps` and `docker compose logs workspace`. To stop both services and keep their data, run `docker compose down`. The workspace and the phone link have separate persistent volumes.
 

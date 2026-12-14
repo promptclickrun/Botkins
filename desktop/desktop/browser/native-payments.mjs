@@ -706,7 +706,49 @@ export class NativePayments {
     return complete;
   }
 
-  async cleanCheckout(tab, origin, signal) {
+  async closeRelatedTabs(tab, origins, signal) {
+    const { cdp } = this.engine;
+    const send = (method, params = {}) => cdp.send(method, params, { signal, timeoutMs: 3000 });
+    const pages = async () => (await send('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
+    const related = new Set([tab.targetId]);
+    const closing = new Set();
+    let replace = false;
+    const deadline = Date.now() + 3000;
+    while (true) {
+      const targets = await pages();
+      for (const { targetId, url, openerId } of targets) {
+        if (URL.canParse(url) && origins.has(new URL(url).origin)) related.add(targetId);
+        if (openerId === tab.targetId || (targetId === tab.targetId && openerId)) replace = true;
+      }
+      // Keep opener links even if an intermediate popup disappears during cleanup.
+      let size;
+      do {
+        size = related.size;
+        for (const { targetId, openerId } of targets) {
+          if (openerId && (related.has(targetId) || related.has(openerId))) {
+            related.add(targetId);
+            related.add(openerId);
+          }
+        }
+      } while (related.size !== size);
+      const siblings = targets.filter(t => t.targetId !== tab.targetId && related.has(t.targetId));
+      if (!siblings.length) return replace;
+      if (Date.now() >= deadline) throw new Error();
+      for (const { targetId } of siblings) {
+        if (closing.has(targetId)) continue;
+        closing.add(targetId);
+        try {
+          await send('Target.closeTarget', { targetId });
+        } catch (error) {
+          if (signal?.aborted || cdp.closed || (await pages()).some(t => t.targetId === targetId)) throw error;
+        }
+      }
+      // closeTarget acknowledges the request before the renderer has exited.
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  }
+
+  async cleanCheckout(tab, origin, origins, signal) {
     const { engine } = this;
     const { cdp } = engine;
     const version = tab.navigationVersion;
@@ -723,6 +765,11 @@ export class NativePayments {
     if (!frame.loaderId || frame.id !== tab.targetId || url.origin !== origin || url.username || url.password) throw new Error();
     const oldToken = tab.docToken;
     let replace = !await this.removeHooks(signal);
+    if (await this.closeRelatedTabs(tab, origins, signal)) replace = true;
+    for (const site of origins) {
+      current(tab, version);
+      await send('Storage.clearDataForOrigin', { origin: site, storageTypes: 'service_workers,cache_storage' });
+    }
     current(tab, version);
     let target = tab;
     if (!replace) {
@@ -752,7 +799,7 @@ export class NativePayments {
       await engine._closeTab({ tabId: tab.id }, signal);
       current(target, expected);
     }
-    this.cleaned.set(target, this.scriptEpoch.get(cdp));
+    this.cleaned.set(target, { epoch: this.scriptEpoch.get(cdp), origins, version: expected });
     target.paymentListedVersion = expected;
     return target;
   }
@@ -806,26 +853,38 @@ export class NativePayments {
       this.busy = acquired = true;
       engine.inFlight++;
       engine._touch();
-      const dirty = this.scriptEpoch.get(cdp) !== this.cleaned.get(tab);
+      const previous = this.cleaned.get(tab);
+      const dirty = this.scriptEpoch.get(cdp) !== previous?.epoch || (!!previous && previous.version !== tab.navigationVersion);
       const pin = this.inspections.get(tab);
       let destinations;
       let reviewedOrder;
       let docToken = args.docToken;
       if (dirty && !receipt) {
         if (args.savedCardReview && (!docToken || docToken !== tab.docToken)) throw new Error();
-        if (!inspect || args.phase !== 'review') {
-          // Scripting between review and fill cannot excuse a stale approval.
+        const origins = new Set([args.origin]);
+        const recheck = !inspect || args.phase !== 'review';
+        if (card || recheck) {
+          // Use the same verified frame traversal as fill, including out-of-process frames.
           checkout = new Checkout(engine, tab, args, card, options.signal);
-          if (pin?.card !== card || !await checkout.open() || pin.id !== checkout.id) throw new CheckoutRefusal('checkout_changed');
-          destinations = checkout.destinations();
-          reviewedOrder = (await checkout.readProof('recheck'))?.checkout;
-          if (!reviewedOrder) throw new CheckoutRefusal('order_mismatch');
+          const supported = await checkout.open();
+          for (const frame of checkout.frames) origins.add(frame.origin);
+          if (recheck) {
+            // Scripting between review and fill cannot excuse a stale approval.
+            if (pin?.card !== card || !supported || pin.id !== checkout.id) throw new CheckoutRefusal('checkout_changed');
+            destinations = checkout.destinations();
+            reviewedOrder = (await checkout.readProof('recheck'))?.checkout;
+            if (!reviewedOrder) throw new CheckoutRefusal('order_mismatch');
+          }
           await checkout.close();
           const version = checkout.version;
           checkout = null;
           if (version !== tab.navigationVersion) throw new CheckoutRefusal('checkout_changed');
         }
-        tab = await this.cleanCheckout(tab, args.origin, options.signal);
+        try {
+          tab = await this.cleanCheckout(tab, args.origin, origins, options.signal);
+        } catch {
+          throw new CheckoutRefusal('checkout_changed');
+        }
         docToken = tab.docToken;
       }
       checkout = new Checkout(engine, tab, args, card, options.signal);
@@ -837,6 +896,11 @@ export class NativePayments {
         return result?.receipt ? result : { supported: false };
       }
       const supported = await checkout.open();
+      const cleaned = this.cleaned.get(tab);
+      if (card && cleaned && checkout.frames.some(f => !cleaned.origins.has(f.origin))) {
+        this.cleaned.delete(tab);
+        throw new CheckoutRefusal('checkout_changed');
+      }
       if (destinations && (!supported || destinations !== checkout.destinations())) throw new CheckoutRefusal('checkout_changed');
       if (reviewedOrder) {
         // The isolated world's order pin is document-local. Rebuild it from the refreshed page.
