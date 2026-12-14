@@ -95,7 +95,7 @@ export const externalAgentsTeamCommand = {
                     safe(p.profile?.name || p.id),
                     String(p.botCount),
                     safe(p.roleName),
-                    p.delivery?.observed || "manual",
+                    p.delivery?.observed || "unverified",
                     p.lastActivityAt ? ago(p.lastActivityAt) : "never",
                     p.id,
                   ]),
@@ -131,7 +131,7 @@ export const externalAgentsTeamCommand = {
           const lines = [
             `${safe(p.profile?.name || p.id)} (${p.id})`,
             `Status: ${p.status} · Template: ${safe(p.roleName)} (${p.roleId})`,
-            `Delivery: ${p.delivery.observed} (${p.delivery.client}, ${p.delivery.webhooks} webhook(s), ${p.delivery.queued} queued)`,
+            `Delivery: ${p.delivery.observed} (${p.delivery.client}, preference: ${p.delivery.pickup}, ${p.delivery.webhooks} registered webhook(s), ${p.delivery.queued} pending)`,
             `Active credentials: ${p.activeCredentials}`,
           ];
           if (d.credentials.length) {
@@ -159,7 +159,7 @@ export const externalAgentsTeamCommand = {
         note: { type: "string", value: "text", about: "Optional label or display note for the invitation" },
         days: { type: "string", value: "n", about: "Expiry in days (1 to 30)" },
         minutes: { type: "string", value: "n", about: "Expiry in minutes (10 to 43200)" },
-        client: { type: "string", value: "kind", about: "Client interface (cli, mcp, sdk, a2a)" },
+        client: { type: "string", value: "kind", about: "Client interface (cli, mcp, sdk, a2a, json)" },
         pickup: { type: "string", value: "mode", about: "Pickup mode (manual, scheduled, live)" },
         interval: { type: "string", value: "n", about: "Scheduled check interval in minutes (5 to 60)" },
         mode: { type: "string", value: "mode", about: "Bot selector mode (none, selected, all, allExcept)" },
@@ -252,7 +252,7 @@ export const externalAgentsTeamCommand = {
       summary: "Update an external agent's client interface and expected pickup mode",
       usage: "botkins team external setup <agent> [--client <kind>] [--pickup <mode>] [--interval <n>]",
       options: {
-        client: { type: "string", value: "kind", about: "Client interface (cli, mcp, sdk, a2a)" },
+        client: { type: "string", value: "kind", about: "Client interface (cli, mcp, sdk, a2a, json)" },
         pickup: { type: "string", value: "mode", about: "Pickup mode (manual, scheduled, live)" },
         interval: { type: "string", value: "n", about: "Scheduled check interval in minutes (5 to 60)" },
       },

@@ -2159,7 +2159,7 @@ function externalAgentArgs(method, args) {
     workflows: ["read", "run"],
   };
   const MODES = ["none", "selected", "all", "allExcept"];
-  const CLIENTS = ["cli", "mcp", "sdk", "a2a"];
+  const CLIENTS = ["cli", "mcp", "sdk", "a2a", "json"];
   const PICKUPS = ["manual", "scheduled", "live"];
   const reqId = (v, what) => {
     if (typeof v !== "string" || !v.trim() || v.trim().length > 160 || /[\r\n\0]/.test(v)) refuse(`Choose a valid ${what}.`);
@@ -2240,7 +2240,7 @@ function externalAgentArgs(method, args) {
     if (!plain(raw) || !within(raw, ["client", "pickup", "intervalMinutes"])) refuse("Invalid setup preferences.");
     const out = {};
     if (raw.client !== undefined) {
-      if (!CLIENTS.includes(raw.client)) refuse("Choose cli, mcp, sdk or a2a.");
+      if (!CLIENTS.includes(raw.client)) refuse("Choose cli, mcp, sdk, a2a or json.");
       out.client = raw.client;
     }
     if (raw.pickup !== undefined) {

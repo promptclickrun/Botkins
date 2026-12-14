@@ -3484,7 +3484,8 @@ export class MockBackend {
           lastActivityAt: latestEvent?.at ?? p.updatedAt ?? null,
           activeCredentials: p.credentials.filter((c) => c.status === "active").length,
           delivery: {
-            observed: webhooks > 0 ? "live" : pickup,
+            observed: "unverified",
+            streams: 0,
             webhooks,
             queued: p.queuedItems?.length ?? 0,
             client: p.setup?.client ?? "cli",
@@ -3497,7 +3498,7 @@ export class MockBackend {
         };
       };
       return {
-        listener: { active: true, port: 4789, discoveryPath: "/.well-known/botkins-external", enrollPath: "/v1/enroll", inboxPath: "/v1/inbox", mcpPath: "/mcp" },
+        listener: { active: true, stream: true, port: 4789, discoveryPath: "/.well-known/botkins-external", enrollPath: "/v1/enroll", inboxPath: "/v1/inbox", mcpPath: "/mcp" },
         roles: store.roles.map((r) => structuredClone(r)),
         principals: store.principals.map(summarize),
         invitations: store.invitations.map((inv) => ({ ...inv, roleName: roleById.get(inv.roleId)?.name ?? inv.roleId })),

@@ -12,7 +12,7 @@ const usage = [
   "botkins-inbox <command> [--json] [--help]",
   "connect <https-origin> <name>  (invitation on stdin)", "import <https-origin>  (issued credential JSON on stdin)",
   "bots", "list <bot> [--limit N] [--cursor C]", "thread <bot> <threadId> [--limit N] [--cursor C]",
-  "read <bot> <requestId>", "available <bot> [--limit N]", "poll <bot> [--limit N] [--thread ID]", "guide <bot> [--minutes 5..10]",
+  "read <bot> <requestId>", "available <bot> [--limit N]", "poll <bot> [--limit N] [--thread ID]", "guide <bot> [--minutes 5..60]",
   "upload <bot>  (JSON with base64 on stdin)", "download <bot> <eventId> <attachmentId>",
   ...Array.from(changes.keys(), name => `${name} <bot>  (command fields including idempotencyKey as JSON on stdin)`),
 ];
@@ -67,7 +67,7 @@ async function main() {
     case "poll": return client.poll(bot, print, { limit, threadId: values.thread });
     case "guide": {
       const minutes = Number(values.minutes ?? 5);
-      check(Number.isInteger(minutes) && minutes >= 5 && minutes <= 10 && /^[a-zA-Z0-9][\w.~-]*$/.test(bot), "USAGE");
+      check(Number.isInteger(minutes) && minutes >= 5 && minutes <= 60 && /^[a-zA-Z0-9][\w.~-]*$/.test(bot), "USAGE");
       await client.available(bot, 1);
       const command = `botkins-inbox poll ${bot} --json`;
       const manual = `Run ${command} once. On exit 0 with no output, stop silently. Process each JSON line, even if a later page fails. ` +

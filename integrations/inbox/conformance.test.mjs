@@ -317,6 +317,8 @@ test("CLI checks idle silently, drains pages, replays retained events once and f
   assert.match(manual, /botkins-inbox poll pip --json/);
   assert.match(schedule, /every 10 minutes/);
   await c.command(["guide", "pip", "--minutes", "4"], undefined, "USAGE");
+  assert.match((await c.command(["guide", "pip", "--minutes", "60"])).schedule, /every 60 minutes/);
+  await c.command(["guide", "pip", "--minutes", "61"], undefined, "USAGE");
   const poll = ["poll", "pip"];
   assert.equal(await c.command(poll), "");
   const first = f.send(principalId);

@@ -773,5 +773,5 @@ Owner-device-only management for external principals (`workspace.inbox.principal
 | `externalAgentRevokeCredential(credentialId)` | Updated `ExternalAgentDetail` (confirm before calling) |
 | `externalAgentAudit({ principalId?, before?, limit? }?)` | `ExternalAuditEvent[]` |
 
-- `setup` holds non-secret client guide choices (`{ client?: "cli" | "mcp" | "sdk" | "a2a", pickup?: "manual" | "scheduled" | "live", intervalMinutes?: 5..10 }`). Observed live delivery always reflects real active webhook subscriptions on the host.
+- `setup` holds client guide preferences only. CLI and SDK support manual or externally scheduled checks (`intervalMinutes` is an integer from 5 through 60). MCP and A2A are on demand. Offer `json` live pickup only when `listener.stream` is true. `delivery.observed` is `offline`, `unverified`, `live` or `disconnected`. Only a positive `delivery.streams` count confirms a live Inbox subscription. A registered webhook, a preference or a legacy response without a stream count cannot confirm delivery.
 - On a computer without `external-agents-v1`, clients show an update notice (`Update <host> to manage external agents from here.`) instead of calling these methods.
