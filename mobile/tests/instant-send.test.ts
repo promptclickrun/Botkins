@@ -24,6 +24,21 @@ test("the phone keeps each local bubble until its own chat or queue echoes it", 
   assert.deepEqual(pendingSends.rows("c"), []);
 });
 
+test("command-only replies need no user echo on current or older hosts", async () => {
+  for (const legacy of [undefined, { from: 0, queued: new Set<string>() }]) {
+    for (const text of [" /RELOAD-tools ", "/cost week"]) {
+      await pendingSends.send("cmd", { clientMessageId: "cmd", role: "user", text }, async () => {}, legacy);
+      assert.deepEqual(pendingSends.rows("cmd"), []);
+    }
+  }
+  for (const text of ["/reload-tools extra", "/cost two words", "/pair 15"]) {
+    const row = { clientMessageId: text, role: "user" as const, text };
+    await pendingSends.send("cmd", row, async () => {});
+    assert.deepEqual(pendingSends.rows("cmd"), [row]);
+    pendingSends.observe("cmd", 0, [row], []);
+  }
+});
+
 test("an older host can confirm repeated text one new row at a time", async () => {
   for (const id of ["one", "two"]) {
     await pendingSends.send("legacy", { clientMessageId: id, role: "user", text: "again" }, async () => {},

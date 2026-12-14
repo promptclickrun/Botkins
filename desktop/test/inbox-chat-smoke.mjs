@@ -81,6 +81,42 @@ async function openInbox(unified, clock = false) {
   return page;
 }
 
+async function afterCommand() {
+  const page = await openInbox(false);
+  await page.evaluate(() => {
+    const command = { name: "reload-tools", command: "reload-tools", kind: "Command", source: "Botkins", description: "Reconnect tools" };
+    window.botkins.catalog = async () => ({ choices: [command], servers: [], plugins: [] });
+    window.botkins.send = async (id, text) => {
+      if (text !== "/reload-tools") throw new Error(`Unexpected send: ${text}`);
+      window.fixture.chats.find(c => c.id === id).messages.push({ role: "command", plain: true, text: "Tools reloaded", time: Date.now() });
+      window.publish();
+    };
+  });
+  await page.getByRole("button", { name: "Scout, Main chat", exact: true }).click();
+  const input = page.getByRole("combobox", { name: "Message", exact: true });
+  const ink = await input.evaluate(el => getComputedStyle(el).color);
+  await input.fill("/rel");
+  await page.getByRole("option", { name: /reload-tools/ }).click();
+  await expect(page.locator(".composer-editor .prompt-tag")).toHaveText("/reload-tools");
+  await input.press("Enter");
+  await expect(page.getByText("Tools reloaded", { exact: true })).toBeVisible();
+  await expect(page.locator('article[aria-label="Sending message"]')).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  await input.pressSequentially("Ordinary text");
+  await expect(input).toHaveValue("Ordinary text");
+  await expect(page.locator(".composer-highlights, .composer-editor.has-inline-tags")).toHaveCount(0);
+  await expect(input).toHaveCSS("color", ink);
+  // A pick must not outlive its draft if the refreshed catalog no longer lists it.
+  await page.evaluate(() => {
+    window.botkins.catalog = async () => ({ choices: [], servers: [], plugins: [] });
+    window.fixture.mcpServers = [];
+    window.publish();
+  });
+  await input.fill("/reload-tools ");
+  await expect(page.locator(".composer-editor .prompt-tag")).toHaveCount(0);
+  await page.close();
+}
+
 async function exercise(mode) {
   const target = mode === "remote" ? "rh~second~own-main" : "own-main";
   const name = mode === "remote" ? "Reed" : "Scout";
@@ -476,6 +512,7 @@ async function directory() {
 }
 
 try {
+  await afterCommand();
   await defaultProject();
   await pinnedView();
   await directory();
