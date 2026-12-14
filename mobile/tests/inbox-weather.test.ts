@@ -176,7 +176,7 @@ test("the weather sheet explains the shared location grant and only credits a so
 });
 
 const key = 'botkins.deviceSources.v1';
-async function locationApp(saved: Map<string, string>, grant = true) {
+async function locationApp(saved: Map<string, string>, grant = true, promptInactive = false) {
   let fail = false;
   const prefs = phoneModule('../src/state/devicePrefs', {
     '@/state/keep': {
@@ -201,7 +201,12 @@ async function locationApp(saved: Map<string, string>, grant = true) {
   const Location = {
     Accuracy: { Lowest: 1 },
     getForegroundPermissionsAsync: async () => ({ granted, status: granted ? 'granted' : canAskAgain ? 'undetermined' : 'denied', canAskAgain }),
-    requestForegroundPermissionsAsync: async () => { prompts++; granted = true; return { granted }; },
+    requestForegroundPermissionsAsync: async () => {
+      prompts++;
+      if (promptInactive) { AppState.currentState = 'inactive'; change?.(); }
+      granted = true;
+      return { granted };
+    },
     hasServicesEnabledAsync: async () => true,
     watchPositionAsync: async (options, emit) => {
       reads++;
@@ -273,6 +278,16 @@ test('only an explicit location grant enables bots and one native prompt covers 
   assert.equal(app.prefs.useDevicePrefs.getState().sources.location, undefined);
   await app.enable();
   assert.deepEqual(app.counts(), [1, 2, 2]);
+});
+
+test('iOS saves an Allow response delivered while inactive and waits for foreground before reading', async t => {
+  const disk = new Map();
+  const app = await locationApp(disk, false, true); t.after(app.unmount);
+  await app.enable();
+  assert.deepEqual(app.counts(), [1, 0, 0]);
+  assert.deepEqual(JSON.parse(disk.get(key)), {location: 'read'});
+  await app.appState('active');
+  assert.deepEqual(app.counts(), [1, 1, 1]);
 });
 
 test('undetermined OS permission never prompts passively and uses the existing device grant', async t => {

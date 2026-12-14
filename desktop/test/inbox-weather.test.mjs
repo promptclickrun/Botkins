@@ -108,6 +108,18 @@ function setup(t, access = "granted") {
 }
 
 const us = { latitude: 39.10765, longitude: -94.5923 };
+test('public station coordinates have canonical decimals, grid numbers accept digits only', async () => {
+  const { gridFor, nwsForecast } = await import('../src/shared/nwsForecast.ts');
+  assert.equal(weather.weatherRequest({ latitude: 37.60, longitude: -122.4 }).url, 'https://api.weather.gov/points/37.62,-122.366');
+  const target = gridFor({properties: {...point.properties, gridX: '43', gridY: '52'}});
+  const data = grid(now);
+  data.properties.gridY = '52';
+  assert.equal(nwsForecast(data, now, target).provider, 'nws');
+  for (const value of ['52/forecast', ' 52', '52.0', null, 53]) {
+    data.properties.gridY = value;
+    assert.equal(nwsForecast(data, now, target), null);
+  }
+});
 const point = { properties: { gridId: 'EAX', gridX: 43, gridY: 52, timeZone: 'America/Chicago' } };
 function grid(at) {
   const time = new Date(Math.floor(at / 3600000) * 3600000).toISOString();

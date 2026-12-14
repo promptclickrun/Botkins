@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import stations from './weather-sites.json' with { type: 'json' };
 export const WEATHER_URL = "https://api.brightsky.dev/weather";
 export const NWS_ORIGIN = "https://api.weather.gov/";
-const sites = new Set(stations);
+const sites = new Set(stations.map(point => point.split(',').map(Number).join(',')));
 const GRANT = "nws-brightsky-v1";
 function approvedUrl(url) {
   if (url.startsWith(WEATHER_URL)) return stationQuery.test(url.slice(WEATHER_URL.length));

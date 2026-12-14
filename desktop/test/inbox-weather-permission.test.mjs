@@ -121,7 +121,7 @@ test("CSP and network policy allow only the station forecast request in the opte
   assert.equal(policy.allowsForecast(request), false);
   await policy.permission(sender, "request");
   assert.equal(policy.allowsForecast(request), true);
-  for (const path of ['points/39.128,-94.589', 'gridpoints/EAX/43,52']) {
+  for (const path of ['points/39.128,-94.589', 'points/37.62,-122.366', 'gridpoints/EAX/43,52']) {
     assert.equal(policy.allowsForecast({ ...request, url: NWS_ORIGIN + path }), true);
   }
   for (const path of ['points/39.123,-94.567', 'points/39.128,-94.589?x=1', 'gridpoints/EAX/43,52/anything', 'alerts']) {

@@ -28,14 +28,18 @@ const source = createInboxWeather({
     let access = await Location.getForegroundPermissionsAsync();
     if (!access.granted && !access.canAskAgain) return "denied";
     if (started !== revision) return "idle";
-    if (!access.granted && ask && visible()) access = await Location.requestForegroundPermissionsAsync();
+    // Capture the tap before presenting the OS dialog. iOS can still report
+    // inactive when the decision arrives. Never read a fix until foreground.
+    const requested = ask && visible();
+    if (!access.granted && requested) access = await Location.requestForegroundPermissionsAsync();
     if (!access.granted) return access.canAskAgain || access.status === 'undetermined' ? 'idle' : 'denied';
     if (started !== revision) return "idle";
-    if (!enabled() && ask && visible()) {
+    if (!enabled() && requested) {
       try { await setSourceLevel('location', 'read'); }
       catch { return 'idle'; } // Show Allow location again, never re-grant via Try again.
     }
     if (!enabled() || started !== revision) return 'idle';
+    if (!visible()) return 'granted';
     const available = await Location.hasServicesEnabledAsync();
     return !enabled() || started !== revision ? 'idle' : available ? 'granted' : 'unavailable';
   },

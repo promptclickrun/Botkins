@@ -30,20 +30,24 @@ export function usStation(lat: number, lon: number) {
     const [y, x] = point.split(',').map(Number);
     if (Math.abs(y - lat) > 1) continue;
     const distance = Math.sin((y - lat) * radians / 2) ** 2 + cos * Math.cos(y * radians) * Math.sin((x - lon) * radians / 2) ** 2;
-    if (distance < best) { best = distance; site = { point, lat: y, lon: x }; }
+    if (distance < best) { best = distance; site = { point: `${y},${x}`, lat: y, lon: x }; }
   }
   return site;
 }
 
+function gridNumber(value: unknown) {
+  const n = typeof value === 'string' && /^\d{1,3}$/.test(value) ? Number(value) : value;
+  return within(n, 0, 999) && Number.isInteger(n) ? n : null;
+}
+
 export function gridFor(payload: unknown) {
   const p = (payload as { properties?: Record<string, unknown> })?.properties;
+  const x = gridNumber(p?.gridX), y = gridNumber(p?.gridY);
   if (!p || typeof p.gridId !== 'string' || !/^[A-Z]{3}$/.test(p.gridId) ||
-      !within(p.gridX, 0, 999) || !Number.isInteger(p.gridX) || !within(p.gridY, 0, 999) || !Number.isInteger(p.gridY) ||
-      typeof p.timeZone !== 'string') return null;
+      x === null || y === null || typeof p.timeZone !== 'string') return null;
   try { new Intl.DateTimeFormat('en', { timeZone: p.timeZone }); } catch { return null; }
   // Reconstruct the fixed-origin URL. Never follow URLs supplied by the point response.
-  return { url: `https://api.weather.gov/gridpoints/${p.gridId}/${p.gridX},${p.gridY}`, zone: p.timeZone,
-    office: p.gridId, x: p.gridX, y: p.gridY };
+  return { url: `https://api.weather.gov/gridpoints/${p.gridId}/${x},${y}`, zone: p.timeZone, office: p.gridId, x, y };
 }
 
 type Grid = NonNullable<ReturnType<typeof gridFor>>;
@@ -84,7 +88,7 @@ function weatherCode(conditions: unknown, clouds: number) {
 
 export function nwsForecast(payload: unknown, now: number, grid: Grid) {
   const data = (payload as { properties?: Record<string, unknown> })?.properties;
-  if (!data || data.gridId !== grid.office || data.gridX !== grid.x || data.gridY !== grid.y) return null;
+  if (!data || data.gridId !== grid.office || gridNumber(data.gridX) !== grid.x || gridNumber(data.gridY) !== grid.y) return null;
   const start = Math.floor(now / HOUR) * HOUR;
   const field = (name: string, unit?: string) => expand(data[name] as Field, start, unit);
   const temps = field('temperature', 'degC'), clouds = field('skyCover', 'percent');
