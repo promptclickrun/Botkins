@@ -18,6 +18,7 @@
 //              in the group.
 
 import { DRIVER_VERSION } from "./dom-driver.mjs";
+import { viewTab, controlKey, clearEvents } from "./tab-view.mjs";
 import { pause, runSequence, stopped, untilReady, validateCondition } from "../../desktop/desktop/browser/execution.mjs";
 import { orderProof } from "../../desktop/desktop/browser/order-proof.mjs";
 import { destinationAllowed } from "./site.mjs";
@@ -434,6 +435,10 @@ const orderRefusal = () => ({ filled: false, submitted: false, secretTabProtecte
 
 export function wipeAskSecrets(ask) {
   if (!ask || typeof ask !== "object" || !ask.args || typeof ask.args !== "object") return;
+  if (ask.tool === "screen.tab") {
+    clearEvents(ask.args.events);
+    delete ask.args.events;
+  }
   if (ask.tool === "secure.fill" && Array.isArray(ask.args.fields)) {
     for (const f of ask.args.fields) {
       if (f && typeof f === "object") f.value = "";
@@ -472,6 +477,8 @@ export class TabLockRegistry {
   constructor() {
     this.secretTabs = new Map(); // tabId -> { origin, urlNoHash, docToken, documentId, paymentToken, navigating }
     this.tabQueues = new Map(); // tabId -> Promise
+    this.views = new Map();
+    this.refMaps = new Set();
     this.tabNavGen = new Map(); // tabId -> number
     this.hydrated = false;
     this.hydratePromise = null;
@@ -541,6 +548,8 @@ export class TabLockRegistry {
     };
 
     this._onTabRemoved = (tabId) => {
+      this.views.delete(tabId);
+      void chrome.storage?.session?.remove?.(controlKey(tabId)).catch(() => {});
       this.tabNavGen.delete(tabId);
       void this.clear(tabId).catch(() => {});
     };
@@ -718,24 +727,24 @@ export class TabLockRegistry {
     return false;
   }
 
-  async waitForIdle(tabId) {
-    if (typeof tabId !== "number") return;
-    const prev = this.tabQueues.get(tabId);
-    if (prev) {
-      await prev.catch(() => {});
-    }
-  }
-
-  async withTabLock(tabId, fn) {
+  async withTabLock(tabId, fn, viewerHost = null) {
     if (typeof tabId !== "number") return await fn();
-    const prev = this.tabQueues.get(tabId) || Promise.resolve();
+    const prev = this.tabQueues.get(tabId);
+    const key = controlKey(tabId);
+    const readOwner = async () => (await globalThis.chrome?.storage?.session?.get?.(key))?.[key];
+    // A model ask arriving during Hand back must not slip through after the lock clears.
+    const queuedOwner = prev && !viewerHost ? readOwner().catch(() => true) : null;
     let release;
     const current = new Promise((r) => (release = r));
-    const tail = prev.then(() => current, () => current);
+    const tail = prev ? prev.then(() => current, () => current) : current;
     this.tabQueues.set(tabId, tail);
-    await prev.catch(() => {});
+    if (prev) await prev;
     try {
-      return await fn();
+      // All paired hosts share this queue. Check after draining, including for asks
+      // that arrived while the first input was still waiting for the debugger.
+      const owner = await queuedOwner || await readOwner();
+      if (owner && owner !== viewerHost) throw new Error("The owner controls this tab. Wait for Hand back.");
+      return await fn(owner);
     } finally {
       release();
       if (this.tabQueues.get(tabId) === tail) {
@@ -747,7 +756,8 @@ export class TabLockRegistry {
 
 export class BrowserController {
   nextRef = 0;
-  constructor({ getSettings, uploadScreenshot, testPaymentIframeOrigins = [], lockRegistry = null }) {
+  constructor({ getSettings, uploadScreenshot, testPaymentIframeOrigins = [], lockRegistry = null, serverId }) {
+    this.serverId = serverId;
     this.getSettings = getSettings;
     this.uploadScreenshot = uploadScreenshot;
     this.locks = lockRegistry || new TabLockRegistry();
@@ -770,6 +780,7 @@ export class BrowserController {
     this.attached = new Set(); // active ephemeral debugger sessions
     this.cdpQueues = new Map(); // tabId -> Promise chain
     this.tabRefs = new Map(); // tabId -> Map<globalRef, { frameId, localRef, tag, type, role }>
+    this.locks.refMaps.add(this.tabRefs);
 
     if (typeof chrome !== "undefined" && chrome.debugger?.onDetach) {
       chrome.debugger.onDetach.addListener((source) => {
@@ -790,6 +801,11 @@ export class BrowserController {
 
   get secretTabs() {
     return this.locks.secretTabs;
+  }
+
+  // Internal owner channel only. Never add this to run() or the batch action list.
+  viewTab(args, signal) {
+    return viewTab(this, args, signal);
   }
 
   get tabNavGen() {
@@ -977,7 +993,7 @@ export class BrowserController {
 
   // Runs a CDP session ephemerally and ALWAYS detaches in `finally` so no debugger
   // is ever left attached to the tab.
-  async withDebugger(tabId, fn, actionDesc = "this action") {
+  async withDebugger(tabId, fn, actionDesc = "this action", retry = true) {
     const prev = this.cdpQueues.get(tabId) || Promise.resolve();
     let release;
     const current = new Promise((r) => (release = r));
@@ -1012,7 +1028,7 @@ export class BrowserController {
           const msg = String(err?.message || err || "");
           // Background tabs (active: false) can briefly lose debugger attachment across
           // navigation / RenderFrameHost swaps right after attach; re-attach once and retry.
-          if (/debugger is not attached/i.test(msg)) {
+          if (retry && /debugger is not attached/i.test(msg)) {
             this.attached.delete(tabId);
             await attachOnce();
             try {
@@ -1906,9 +1922,9 @@ export class BrowserController {
   }
 
   async runWait(tab, args, signal, batch, once = false) {
-    if (!batch) await this.locks.waitForIdle(tab.id);
     stopped(signal);
-    await this.assertNotPaymentLocked(tab);
+    if (batch) await this.assertNotPaymentLocked(tab);
+    else await this.locks.withTabLock(tab.id, () => this.assertNotPaymentLocked(tab));
     if (!validateCondition(args)) {
       const ms = Math.min(Math.max(Number(args.ms ?? 1000), 0), 15_000);
       await pause(ms, signal);
@@ -2143,6 +2159,10 @@ export class BrowserController {
   // Prefers WebMCP (`get_link_pay_token_merchant` + `set_link_pay_token`) in verified same-origin or
   // *.stripe.com frames, falling back to Stripe-documented DOM attributes in verified *.stripe.com frames.
   async runPaymentInspect(args = {}) {
+    return this.locks.withTabLock(Number(args.tabId), () => this.inspectPayment(args));
+  }
+
+  async inspectPayment(args) {
     const settings = await this.getSettings();
     if (settings.enabled === false) {
       throw new Error("Botkins Browser Control is paused in the extension popup.");

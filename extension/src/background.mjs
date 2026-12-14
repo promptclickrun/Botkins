@@ -49,6 +49,7 @@ function makeBrowserState(settings) {
     // This build enforces a workflow step's credential destinations inside the page (src/dom-driver.mjs).
     pinnedFill: true,
     batchV1: true,
+    tabViewV1: true,
   };
 }
 
@@ -87,6 +88,7 @@ async function ensureHostConnected(serverId, pairing) {
     for (const [id, token] of running) if (!live.has(id)) token.abort();
   };
   const controller = new BrowserController({
+    serverId,
     getSettings: async () => (await loadState()).settings,
     lockRegistry: tabLockRegistry,
     uploadScreenshot: async (b64, name, mime) => {
@@ -142,6 +144,21 @@ async function ensureHostConnected(serverId, pairing) {
 }
 
 async function executeAsk(serverId, client, controller, ask, signal) {
+  if (ask.tool === "screen.tab") {
+    // Never pass debugger exceptions or answer transport errors through the tool error serializer.
+    let answer;
+    try {
+      answer = { ok: true, result: await controller.viewTab(ask.args, signal) };
+    } catch {
+      answer = { ok: false, error: ask.args?.action === "back"
+        ? "Finish or clear private fields before handing back the working tab."
+        : "The working tab is unavailable or protected. Wait for a new picture." };
+    } finally {
+      wipeAskSecrets(ask);
+    }
+    if (!signal.aborted) await client.answerAsk(ask.id, answer).catch(() => {});
+    return;
+  }
   try {
     const result =
       ask.tool === "secure.fill"
