@@ -175,6 +175,19 @@ test("browser extension pairs over Link, gets lean meta+asks sync only, is locke
   const shotResult = await shotPromise;
   assert.ok(typeof shotResult.path === "string" && shotResult.path.includes("tab-42.jpg"));
 
+  const batch = { tabId: 42, steps: [{ action: "wait", text: "Ready" }], verify: [{ selector: "#qty", value: "2" }] };
+  await assert.rejects(host.callBrowserTool("browser_batch", batch), /Update the extension/);
+  await client.call("link.browser.state", { enabled: true, mode: "all", batchV1: true });
+  assert.equal(host.browserDevices()[0].batchV1, true);
+  const pending = host.callBrowserTool("browser_batch", batch);
+  const end = Date.now() + 5000;
+  while (asksReceived.length < 3 && Date.now() < end) await new Promise(r => setTimeout(r, 25));
+  const request = asksReceived[2];
+  assert.equal(request.tool, "browser_batch");
+  assert.deepEqual(request.args, batch);
+  await client.call("link.browser.answer", request.id, { ok: true, result: { ok: false, verified: false, tabId: 42 } });
+  assert.equal((await pending).ok, false);
+
   // Pausing extension removes browser tools from host.
   await client.call("link.browser.state", { enabled: false, mode: "all" });
   assert.equal(host.browserTools().length, 0);

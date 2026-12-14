@@ -818,7 +818,7 @@ function selectOptionOnElement(el, opts, win) {
       options.find((o) => cleanText(o.value).toLowerCase() === needle) ||
       null;
   }
-  if (!match && wantValue != null) {
+  if (!match && wantValue != null && !opts.expectedDoc) {
     const needle = cleanText(wantValue).toLowerCase();
     match =
       options.find((o) => cleanText(o.text).toLowerCase() === needle) ||
@@ -840,7 +840,7 @@ function selectOptionOnElement(el, opts, win) {
   }
   el.dispatchEvent(makeInputEvent(elWin, "input", { bubbles: true, composed: true }));
   el.dispatchEvent(new (elWin?.Event || Event)("change", { bubbles: true }));
-  if (!el.isConnected || !match.selected) return { ok: false, found: true, error: "Selection did not persist." };
+  if (!el.isConnected || !el.contains(match) || !match.selected) return { ok: false, found: true, error: "Selection did not persist." };
 
   return {
     ok: true,
@@ -1228,11 +1228,8 @@ export function createDomDriver(win = globalThis) {
         }),
       );
       if (!accepted || !el.isConnected) return { ok: false, found: true, error: "Input rejected by the page." };
-      if (clear) {
-        el.textContent = strText;
-      } else {
-        el.textContent = (el.textContent || "") + strText;
-      }
+      const nextText = clear ? strText : (el.textContent || "") + strText;
+      el.textContent = nextText;
       el.dispatchEvent(
         makeInputEvent(elWin, "input", {
           bubbles: true,
@@ -1243,6 +1240,7 @@ export function createDomDriver(win = globalThis) {
       );
       el.dispatchEvent(makeKeyboardEvent(elWin, "keyup", { key: strText.slice(-1) || "Unidentified", bubbles: true, composed: true }));
       el.dispatchEvent(new (elWin?.Event || Event)("change", { bubbles: true }));
+      if (!el.isConnected || el.textContent !== nextText) return { ok: false, found: true, error: "Input did not retain the requested text." };
     } else {
       return { ok: false, found: true, needsCdp: true, reason: "non-editable", error: "Element is not editable via DOM." };
     }
@@ -1442,6 +1440,11 @@ export function createDomDriver(win = globalThis) {
     const txt = opts.text || "";
     const allowAllSameOrigin = Boolean(opts.traverseSameOriginIframes);
     if (sel || opts.ref) {
+      // querySelectorDeep treats malformed selectors as absent. Absence must not
+      // make an invalid hidden-state assertion succeed.
+      if (sel) {
+        try { doc.querySelector(sel); } catch { return { ok: false, error: "Invalid selector." }; }
+      }
       const el = resolveElement({ selector: sel, ref: opts.ref, allowAllSameOrigin });
       if (el && isSecretRedactedElement(el, win) && (opts.value != null || opts.checked != null || opts.textEquals != null || opts.selectedLabel != null)) {
         return { ok: false, protected: true };

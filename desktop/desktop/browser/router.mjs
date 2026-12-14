@@ -91,6 +91,7 @@ export class BrowserRouter {
         id: "native",
         name: st.name || "Built-in Chromium",
         kind: "native",
+        batchV1: true,
         connected: Boolean(st.available),
         enabled: true,
         running: Boolean(st.running),
@@ -247,6 +248,7 @@ export class BrowserRouter {
         id: "native",
         name: st.name,
         kind: "native",
+        batchV1: true,
         connected: st.available,
         enabled: true,
         running: st.running,
@@ -297,7 +299,11 @@ export class BrowserRouter {
       throw new Error("Update the extension for verified waits and multi-field fill.");
     }
     const browser = args?.browser;
-    const tabs = async () => (await ext.call("browser_tabs", { browser }, context)).tabs;
+    const tabs = async () => {
+      const list = (await ext.call("browser_tabs", { browser }, context))?.tabs;
+      if (!Array.isArray(list)) throw new Error("Could not confirm the extension tab list.");
+      return list;
+    };
     const list = await tabs();
     const tab = args.tabId != null ? list.find(t => t.id === args.tabId) : list.find(t => t.active) || list[0];
     if (!tab || tab.paymentLocked) throw new Error("No eligible tab for this batch.");
@@ -318,7 +324,8 @@ export class BrowserRouter {
       try {
         const out = await ext.call(toolName, stepArgs, context);
         stopped(context.signal);
-        if (!out || out.ok === false || out.matched === false || out.dialog || out.navigated && action !== "navigate" ||
+        if (!out || out.ok === false || out.matched === false || out.clicked === false || out.selected === false || out.typed === false ||
+            out.dialog || out.navigated && action !== "navigate" ||
             (tabOf(out) != null && tabOf(out) !== tabId) || (action === "wait" && validateCondition(rest) && !out.matched)) {
           throw new Error("Browser step failed or the page changed.");
         }
@@ -330,16 +337,7 @@ export class BrowserRouter {
         const message = err?.message || String(err);
         results.push({ step: i + 1, action, ok: false, error: message });
         stopped(context.signal);
-        {
-          return {
-            ok: false,
-            tabId,
-            completedSteps: i,
-            failedStep: i + 1,
-            error: message,
-            results,
-          };
-        }
+        return { ok: false, tabId, completedSteps: i, failedStep: i + 1, error: message, results };
       }
     }
 
@@ -383,11 +381,19 @@ export class BrowserRouter {
     const browser = device.id;
     const tabId = name === "browser_open" || name === "browser_tabs" ? undefined : args.tabId ?? (prev?.browser === browser ? prev.tabId : undefined);
     const input = { ...args, browser, ...(tabId != null && { tabId }) };
-    if (name === "browser_wait") validateCondition(input);
+    const conditionalWait = name === "browser_wait" && validateCondition(input);
     const result = device.kind === "native" ? await this.nativeEngine.call(name, input, context) : await this._extensionCall(device, name, input, context);
     stopped(context.signal);
+    if (name === "browser_wait" && (result?.ok === false || result?.matched === false || conditionalWait && !result?.matched)) {
+      throw new Error("Browser wait condition did not match.");
+    }
+    if (name === "browser_batch" && result?.ok !== false && (result?.ok !== true ||
+        result.completedSteps !== input.steps.length || input.verify?.length && result.verified !== true)) {
+      throw new Error("Unconfirmed browser batch outcome. Inspect the tab before continuing.");
+    }
     const actual = tabOf(result) ?? tabId;
     if (tabId != null && actual !== tabId) throw new Error("Browser answered for a different tab. Inspect the tab before continuing.");
+    if (result?.snapshot && tabOf(result.snapshot) !== actual) throw new Error("Snapshot does not match the requested tab.");
     if (name === "browser_close_tab" && prev?.browser === browser && actual === prev.tabId) this.pins.delete(key);
     if (actual != null && name !== "browser_close_tab") {
       const pin = prev?.browser === browser && prev?.tabId === actual ? prev : { browser, tabId: actual };

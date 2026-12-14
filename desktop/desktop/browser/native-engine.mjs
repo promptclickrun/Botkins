@@ -566,7 +566,7 @@ export class NativeBrowserEngine {
       this._assertNoBlockingDialog(tab);
       if (version !== tab.navigationVersion) throw new Error("Page navigated while waiting for target.");
       const objectId = await this._targetObject(tab, { ref, selector, text: action === "click" ? text : null }, executionContextId, signal);
-      if (!objectId) return { retry: true, error: "Target not found." };
+      if (!objectId) return { retry: true, skippable: !!selector, error: "Target not found." };
       const res = await this.cdp.send("Runtime.callFunctionOn", {
         objectId, functionDeclaration: `function(action) { return (${inspectTarget})(this, {}, action); }`,
         arguments: [{ value: action }], returnByValue: true,
@@ -1332,15 +1332,15 @@ export class NativeBrowserEngine {
             idx = options.findIndex((o) => o.value === opts.value);
           } else if (typeof opts.label === "string") {
             const target = opts.label.trim().toLowerCase();
-            idx = options.findIndex((o) => (o.textContent || "").trim().toLowerCase() === target);
+            idx = options.findIndex((o) => o.label.trim().toLowerCase() === target);
           }
           if (idx === -1) return { error: "No matching option found in <select>." };
           if (!this.isConnected || this.matches(':disabled') || options[idx].matches(':disabled')) return { error: "Select or option unavailable." };
           this.selectedIndex = idx;
           this.dispatchEvent(new Event("input", { bubbles: true }));
           this.dispatchEvent(new Event("change", { bubbles: true }));
-          if (!this.isConnected || this.selectedIndex !== idx) return { error: "Selection did not persist." };
-          return { selectedIndex: idx, value: options[idx].value, label: (options[idx].textContent || "").trim() };
+          if (!this.isConnected || this.selectedIndex !== idx || this.options[idx] !== options[idx]) return { error: "Selection did not persist." };
+          return { selectedIndex: idx, value: options[idx].value, label: options[idx].label.trim() };
         }`,
         arguments: [{ value: { value: args?.value, label: args?.label, index: args?.index } }],
         returnByValue: true,
@@ -1430,7 +1430,7 @@ export class NativeBrowserEngine {
     })()`;
     const res = await this.cdp.send("Runtime.evaluate", { expression, returnByValue: true }, { sessionId: tab.sessionId, signal });
     const out = res?.result?.value;
-    if (out?.error) throw new Error(out.error);
+    if (!out || out.error) throw new Error(out?.error || "Scroll failed.");
     return { scrolled: true, tabId: tab.id, direction, ...out };
   }
 
@@ -1486,7 +1486,9 @@ export class NativeBrowserEngine {
       if (navigated) version = tab.navigationVersion;
       if (tab.pendingDialog) throw new Error("Browser dialog opened. Inspect the tab.");
       if (version !== tab.navigationVersion || halt.signal.aborted) throw new Error("Page navigated. Take a new snapshot.");
+      const { executionContextId } = await this._getIsolatedWorld(tab, inner);
       const state = await this.cdp.send("Runtime.evaluate", {
+        contextId: executionContextId,
         expression: `Array.from(document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog]')).some(el => el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))`,
         returnByValue: true,
       }, { sessionId: tab.sessionId, signal: inner });

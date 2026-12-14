@@ -12,6 +12,14 @@ const numeric = new Set(["x", "y", "index", "amount", "timeoutMs", "stableMs", "
 const booleans = new Set(["doubleClick", "clear", "submit", "checked"]);
 
 export function validateCondition(c, required = false) {
+  for (const k of condition) {
+    const v = c[k];
+    if (v == null) continue;
+    if (numeric.has(k) ? !Number.isFinite(v) || v < 0 : k === "checked" ? typeof v !== "boolean" : typeof v !== "string") {
+      throw new Error(`Invalid wait condition: ${k}.`);
+    }
+    if (["selector", "ref", "text", "urlContains"].includes(k) && !v.trim()) throw new Error(`Empty wait condition: ${k}.`);
+  }
   if (c.state != null && !["visible", "actionable", "hidden"].includes(c.state)) throw new Error("Invalid target state.");
   if (c.ref && c.selector) throw new Error("Specify only one target.");
   const compare = c.value != null || c.checked != null || c.selectedLabel != null || c.textEquals != null;
@@ -33,10 +41,13 @@ function validateStep(step, n) {
     if (k === "fields") continue;
     if (numeric.has(k) ? !Number.isFinite(v) || v < 0 : booleans.has(k) ? typeof v !== "boolean" : typeof v !== "string" || v.length > 50_000) invalid();
   }
-  if (args.ref && args.selector) invalid();
+  if (args.ref && args.selector || target.some(k => args[k] != null && !args[k].trim())) invalid();
   const targeted = args.ref?.trim() || args.selector?.trim();
   if (action === "wait" || action === "verify") validateCondition(args, action === "verify");
-  if (action === "navigate" && !/^https?:\/\//i.test(args.url)) invalid();
+  if (action === "navigate") {
+    if (!/^https?:\/\//i.test(args.url)) invalid();
+    try { new URL(args.url); } catch { invalid(); }
+  }
   if (action === "press" && !args.key?.trim()) invalid();
   if (action === "click" && !targeted && !args.text?.trim() && !(args.x != null && args.y != null)) invalid();
   if (action === "type" && typeof args.text !== "string") invalid();
@@ -89,19 +100,24 @@ export function pause(ms, signal) {
 // Only retry reads or a pre-dispatch refusal. Never replay an uncertain write.
 export async function untilReady(probe, { timeoutMs, stableMs = 0 } = {}, signal) {
   const end = Date.now() + Math.min(25000, Math.max(0, timeoutMs ?? 10000));
-  let since, reason;
+  let since, reason, skippable;
   for (;;) {
     stopped(signal);
     const result = await probe();
     stopped(signal);
     if (result?.retry) {
       reason = result.error;
+      skippable = result.skippable === true;
       since = undefined;
     } else if (result) {
       since ??= Date.now();
       if (Date.now() - since >= stableMs) return result;
     } else since = undefined;
-    if (Date.now() >= end) throw new Error(reason || "Timed out waiting for the page condition.");
+    if (Date.now() >= end) {
+      const error = new Error(reason || "Timed out waiting for the page condition.");
+      if (skippable) error.skippable = true;
+      throw error;
+    }
     await pause(Math.min(60, end - Date.now()), signal);
   }
 }
@@ -118,13 +134,18 @@ export function inspectTarget(el, c, action = "", point = null) {
   if (c.value != null || c.checked != null || c.selectedLabel != null || c.textEquals != null) {
     if (el.type === "password" || el.type === "file" || el.matches('[autocomplete^="cc-"],[autocomplete="one-time-code"]')) return { protected: true };
     if (c.value != null && (!el.matches("input,select,textarea") || el.value !== c.value)) return { matched: false };
-    if (c.checked != null && (!el.matches('input[type="checkbox"],input[type="radio"]') || el.indeterminate || el.checked !== c.checked)) return { matched: false };
+    if (c.checked != null) {
+      const checked = el.matches('input[type="checkbox"],input[type="radio"]')
+        ? !el.indeterminate && el.checked === c.checked
+        : el.matches('[role=checkbox],[role=radio],[role=switch],[role=menuitemcheckbox],[role=menuitemradio]') && el.getAttribute("aria-checked") === String(c.checked);
+      if (!checked) return { matched: false };
+    }
     if (c.selectedLabel != null && el.selectedOptions?.[0]?.label?.trim() !== c.selectedLabel) return { matched: false };
     if (c.textEquals != null && el.innerText?.trim() !== c.textEquals) return { matched: false };
   }
   if (!action && c.state !== "actionable") return { matched: true };
   if (el.matches(":disabled") || el.closest('[aria-disabled="true"]') ||
-      (action === "type" && (el.readOnly || el.matches('[aria-readonly="true"]')))) return { matched: false, error: "Target is disabled or read-only." };
+      ((action === "type" || c.state === "actionable") && (el.readOnly || el.matches('[aria-readonly="true"]')))) return { matched: false, error: "Target is disabled or read-only." };
   if (action && !point) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = el.getBoundingClientRect();
   const cx = point?.x ?? (Math.max(0, r.left) + Math.min(view.innerWidth, r.right)) / 2;
@@ -166,8 +187,9 @@ export async function runSequence(args, { tabId, perform, guard, snapshot, signa
       }
       return { filled };
     }
-    const out = await perform(action === "verify" ? "wait" : action, action === "verify" ? { stableMs: 120, ...rest } : rest);
-    if (!out || out.ok === false || out.matched === false || out.dialog || out.navigated && action !== "navigate" ||
+    const out = await perform(action === "verify" ? "wait" : action,
+      action === "verify" ? { ...rest, stableMs: Math.max(120, rest.stableMs || 0) } : rest);
+    if (!out || out.ok === false || out.tabId !== tabId || out.matched === false || out.dialog || out.navigated && action !== "navigate" ||
         out.clicked === false || out.selected === false || out.typed === false) throw new Error("Action failed or page changed. Inspect the tab before continuing.");
     if ((action === "wait" || action === "verify") && validateCondition(rest) && !out.matched) throw new Error("Page condition did not match.");
     await check(action === "navigate");
@@ -193,13 +215,14 @@ export async function runSequence(args, { tabId, perform, guard, snapshot, signa
         await check();
         for (const c of verify) {
           const result = await perform("wait", { ...c, timeoutMs: 0, stableMs: 0 }, true);
-          if (!result?.matched || result.dialog || result.ok === false) return false;
+          if (!result?.matched || result.tabId !== tabId || result.dialog || result.ok === false) return false;
         }
         return true;
       }, { timeoutMs: Math.min(...verify.map(c => c.timeoutMs ?? 10000)), stableMs: Math.max(120, ...verify.map(c => c.stableMs || 0)) }, signal);
     }
     await check();
     const final = args.snapshot === true ? await snapshot() : null;
+    if (args.snapshot === true && (!final || final.tabId !== tabId || final.dialog)) throw new Error("Could not confirm the final snapshot.");
     await check();
     return { ok: results.every(r => r.ok), tabId, completedSteps: results.filter(r => r.ok).length, results,
       ...(verify.length && { verified: true }), ...(final && { snapshot: final }) };
