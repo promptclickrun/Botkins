@@ -25,7 +25,7 @@ const INSPECTION_CODES = new Set(["saved_card_only", "duplicate_fields", "invali
 function refuseInspection(state, reason) {
   const code = INSPECTION_CODES.has(reason) ? reason : "checkout_unverified";
   state.wallet.recordAudit({ action: `refused_${code}`, status: "refused", credentialType: state.credentialType, test: state.test });
-  const hint = code === "scripted_browser" ? " Restart built-in Chromium before checkout." :
+  const hint = code === "scripted_browser" ? " Restart built-in Chromium before checkout with browser_restart, then reopen checkout." :
     code === "saved_card_only" ? " Open Add new card to show the card fields." : "";
   throw Object.assign(new Error(`Refused protected checkout. (${code})${hint}`), { code });
 }

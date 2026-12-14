@@ -194,7 +194,8 @@ export class BrowserRouter {
     const hasNative = !unattended && this._isNativeOn();
     if (!hasExt && !hasNative) return [];
 
-    return BROWSER_TOOLS
+    const restart = { name: 'browser_restart', description: 'Restart built-in Chromium after owner confirmation. Closes all built-in tabs and loses unsaved work. Reopen checkout afterward.', parameters: { type: 'object', properties: {}, additionalProperties: false } };
+    return (hasNative ? [...BROWSER_TOOLS, restart] : BROWSER_TOOLS)
       .filter((tool) => !(unattended && UNATTENDED_BLOCKED_TOOLS.has(tool.name)))
       .map((tool) => ({
         name: tool.name,
@@ -203,6 +204,21 @@ export class BrowserRouter {
         readOnly: tool.readOnly === true,
         source: "browser",
       }));
+  }
+
+  async restartNative({ member, unattended, signal }, confirm) {
+    const engine = this.nativeEngine;
+    const ready = () => !member && !unattended && !signal?.aborted && this._isNativeOn() && this.nativeEngine === engine &&
+      !engine.inFlight && !engine.starting && !engine.closing && !engine.payments.locked && !engine.payments.busy &&
+      ![...engine.tabsById.values()].some(tab => tab.secretLock);
+    if (!ready()) throw new Error('Cannot restart a busy or protected browser.');
+    const previous = engine.cdp;
+    if (await confirm() !== true || !ready() || engine.cdp !== previous) throw new Error('Browser restart cancelled.');
+    await engine.close();
+    for (const [key, pin] of this.pins) if (pin.browser === 'native') this.pins.delete(key);
+    await engine.ensureStarted(signal);
+    if (!engine.cdp || engine.cdp === previous || engine.cdp.closed) throw new Error('Browser restart failed.');
+    return { browser: 'native', restarted: true };
   }
 
   async _listBrowsers({ unattended = false } = {}) {

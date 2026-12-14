@@ -3,6 +3,7 @@ import http from "node:http";
 import { describe, it } from "node:test";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
+import { BrowserRouter } from "../desktop/browser/router.mjs";
 
 const executable = findChromiumExecutable();
 const card = () => ({ number: "0000000000000000", expMonth: 3, expYear: 2032, cvc: "000" });
@@ -61,6 +62,16 @@ async function fixture(t, html, { plain = false } = {}) {
 }
 
 describe("Protected native checkout in isolated Chromium", { skip: !executable }, () => {
+  it('excludes autofill mirrors but rejects a second active card field', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}
+      <input type="hidden" autocomplete="cc-number"><div aria-hidden="TRUE"><input id="autofill_cvv" autocomplete="cc-csc"></div>
+      <input autocomplete="shipping postal-code"><input autocomplete="billing postal-code">${pay}</form>`);
+    const review = () => engine.paymentInspect({ ...args, phase: 'review' });
+    reviewed(args, await review());
+    await observe(`document.querySelector('[aria-hidden]').removeAttribute('aria-hidden')`);
+    assert.equal((await review()).refusalCode, 'duplicate_fields');
+    assert.equal(await observe('inputs'), 0);
+  });
   it("pins mirrored submitters and fills only the open card sheet", async t => {
     const place = '<button type="submit">Place order</button>';
     const { engine, args, observe } = await fixture(t, `<form method="post" onsubmit="event.preventDefault(); clicks++">
@@ -300,9 +311,12 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
   });
 
   it("rejects stale listings, wrong origins, restricted callers and replaced frame documents", async t => {
-    const { engine, args, observe } = await fixture(t, `${total}<iframe src="/fields"></iframe>${pay}`);
+    const { engine, args, observe, open } = await fixture(t, `${total}<iframe src="/fields"></iframe>${pay}`);
     const review = { ...args, phase: "review" };
+    const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
     for (const options of [{ member: true }, { unattended: true }]) {
+      assert.ok(!router.tools(options).some(tool => tool.name === 'browser_restart'));
+      await assert.rejects(router.restartNative(options, async () => true));
       await assert.rejects(engine.paymentInspect(review, options), refused);
     }
     await assert.rejects(engine.paymentInspect({ ...review, origin: "http://127.0.0.1:1" }), refused);
@@ -324,7 +338,14 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     await assert.rejects(engine.paymentCardFill({ ...pinned, card: card() }), refused);
     assert.equal(await observe("frames[0].inputs"), 0);
     await engine.call("browser_eval", { tabId: args.tabId, expression: "1" });
-    await assert.rejects(engine.paymentInspect(review), /Restart built-in Chromium/);
+    await assert.rejects(engine.paymentInspect(review), /browser_restart/);
+    assert.ok(router.tools().some(tool => tool.name === 'browser_restart'));
+    const pipe = engine.cdp;
+    await assert.rejects(router.restartNative({}, async () => false));
+    assert.equal(engine.cdp, pipe);
+    await router.restartNative({}, async () => true);
+    assert.notEqual(engine.cdp, pipe);
+    assert.equal((await engine.paymentInspect({ ...review, tabId: await open() })).supported, true);
   });
 
   it("requires review and rejects changed merchants or items at the same price before writing", async t => {

@@ -7,7 +7,7 @@ import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin } 
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const PROCESSOR = new RegExp(`^(?:checkoutshopper-${LABEL}\\.adyen\\.com|(?:${LABEL}\\.)+squarecdn\\.com)$`);
-const CARD_HOSTS = new Set(["js.stripe.com", "assets.braintreegateway.com", "checkout.shopifycs.com"]);
+const CARD_HOSTS = new Set(["js.stripe.com", "assets.braintreegateway.com", "checkout.shopifycs.com", "checkout.pci.shopifyinc.com"]);
 const ACCOUNT = /^acct_[A-Za-z0-9_]{1,120}$/;
 const REFUSALS = new Set(["order_mismatch", "amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button"]);
 
@@ -126,6 +126,8 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
       if (!sheet && group && (!group.contains(el) || formOf(el))) continue;
       if (!sheet && button?.form && formOf(el) !== button.form) continue;
       if (!visible(el) || el.matches(":disabled") || el.readOnly || !/^(text|tel|password|number|month|select-one)$/.test(el.type)) continue;
+      // Shipping and billing may both advertise postal-code. Never fill shipping from a card.
+      if (el.closest('[aria-hidden="true" i]') || el.matches('[autocomplete~="shipping" i]')) continue;
       const keys = new Set();
       for (const attr of ["autocomplete", "data-elements-stable-field-name", "data-fieldtype", "data-braintree-name", "data-testid", "name", "id", "aria-label", "placeholder"]) {
         let name = el.getAttribute(attr)?.toLowerCase().trim();
@@ -162,7 +164,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   if (sheet && [...controls.values()].some(el => formOf(el) !== form)) return reject('ambiguous_scope');
   const container = '[data-testid*="checkout" i],[class*="checkout" i],[id*="checkout" i],[class*="payment" i],[id*="payment" i]';
   const scope = group || (form || button || controls.values().next().value)?.closest(container) || form || doc;
-  const children = all("iframe").filter(visible);
+  const children = all("iframe").filter(el => visible(el) && !el.closest('[aria-hidden="true" i]'));
   const sources = children.map(el => (!sheet || sheet.contains(el)) && scope.contains(el) && formOf(el) === form ? el.src : "");
   const merchant = () => {
     if (card) return null;
@@ -254,7 +256,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
         pay.length !== submitters.length || pay.some((el, i) => el !== submitters[i]) ||
         current.shared !== shared || controls.size !== now.size ||
         (button && formOf(button) !== form) || children.some((el, i) => sources[i] &&
-          (!visible(el) || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
+          (!visible(el) || el.closest('[aria-hidden="true" i]') || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
     for (const [key, el] of controls) if (el !== now.get(key) || formOf(el) !== form) throw new Error();
     if (!destinationOK() || actionKey() !== action) return { refused: "cross_site_action" };
     // The shared order proof reads the merchant total. Independently check
@@ -691,6 +693,18 @@ export class NativePayments {
         return result?.receipt ? result : { supported: false };
       }
       const supported = await checkout.open();
+      // A saved card has a separate, one-use authorization. Never broaden it to
+      // merchant fields or another checkout reviewed while the prompt was open.
+      if (args.savedCardReview) {
+        const targets = checkout.recipients?.filter(f => f.info.fields.some(k => ['number','expiry','expMonth','expYear','cvc'].includes(k))) || [];
+        const keys = new Set(targets.flatMap(f => f.info.fields));
+        const processor = targets[0]?.origin;
+        if (!card || !supported || args.submit || !args.docToken || args.docToken !== tab.docToken ||
+            targets.some(f => f.top || f.origin !== processor) || processor === args.origin ||
+            !keys.has('number') || !keys.has('cvc') || !(keys.has('expiry') || (keys.has('expMonth') && keys.has('expYear'))) ||
+            (!inspect && (args.savedCardReview !== checkout.id || processor !== args.processor))) throw new Error();
+        checkout.processor = processor;
+      }
       const pin = this.inspections.get(tab);
       if (inspect) {
         if (!supported) return { supported: false, refusalCode: card ? 'no_card_fields' : 'no_token_target' };
@@ -703,6 +717,7 @@ export class NativePayments {
         if (check.refused || !check.value) return { supported: false, refusalCode: REFUSALS.has(check.refused) ? check.refused : 'total_unreadable' };
         this.inspections.set(tab, { id: checkout.id, card });
         return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
+          ...(checkout.processor && { processor: checkout.processor, savedCardReview: checkout.id }),
           ...(!card && { merchantAccountId: checkout.account }) };
       }
       if (!supported || !checkout.submitter?.top || !args.expectedOrder || (!card && checkout.account !== args.merchantAccountId) ||
@@ -714,7 +729,7 @@ export class NativePayments {
       // CDP, document and WebMCP exceptions may include values. Never propagate them.
       const code = this.scripted.has(cdp) ? 'scripted_browser' : cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
       if (inspect && !receipt && cause instanceof CheckoutRefusal && code !== 'frame_origin') return { supported: false, refusalCode: code };
-      const error = new Error(this.scripted.has(cdp) ? "Restart built-in Chromium before checkout after using browser_eval or browser_cdp." :
+      const error = new Error(this.scripted.has(cdp) ? "Restart built-in Chromium with browser_restart before checkout after using browser_eval or browser_cdp." :
         `Refused protected checkout. (${code}) Verify the exact tab, payment frame, merchant and current checkout terms.`);
       error.code = code;
       if (this.locked) error.secretTabProtected = true;

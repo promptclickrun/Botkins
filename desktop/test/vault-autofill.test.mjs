@@ -1247,6 +1247,26 @@ test("use_credential and request_secure_input support payment-card and id-card m
   assert.ok(!JSON.stringify(foundPay).includes(PAN) && !JSON.stringify(foundPay).includes(CVV));
 
   // 2) Multi-field extension_fill for payment-card maps each logical field to the right kind
+  const originalDevices = fakeBrowserTools.devices;
+  fakeBrowserTools.devices = () => [{ id: 'native', kind: 'native', connected: true, enabled: true, supportsCredentialFill: true }];
+  fakeBrowserTools.bindTab = async () => ({ docToken: 'fixture-doc' });
+  fakeBrowserTools.paymentInspect = async (_, args) => ({ supported: true, processor: 'https://js.stripe.com',
+    savedCardReview: 'pin', checkout: { origin: args.origin, amount: 1234, currency: 'usd' }, pageTotal: 1234 });
+  fakeBrowserTools.paymentCardFill = async (id, args) => {
+    assert.equal(id, 'native');
+    assert.equal(args.docToken, 'fixture-doc');
+    assert.equal(args.savedCardReview, 'pin');
+    assert.equal(args.submit, false);
+    assert.equal(args.card.expYear, 2028);
+    return { filled: true, submitted: false, secretTabProtected: true };
+  };
+  const hosted = await byName.get('use_credential')({ credentialId: payId, operation: 'page_fill',
+    destination: 'https://shop.example.com/checkout', target: { browser: 'native', tabId: 42 } });
+  assert.ok(!hosted.includes(PAN) && !hosted.includes(CVV));
+  assert.deepEqual(JSON.parse(hosted).filled, ['number','expiry','cvv']);
+  assert.equal(cards.at(-1).remember, false);
+  assert.match(cards.pop().destination, /shop.example.com via https:\/\/js.stripe.com/);
+  fakeBrowserTools.devices = originalDevices;
   const payRes = JSON.parse(
     await byName.get("use_credential")({
       credentialId: payId,
