@@ -1,7 +1,7 @@
 // Search on the phone (route /search, a sheet): one field over bots, threads, messages, projects,
 // routines and places, and "@bot prompt" starts a thread with that bot at once. The same rules as the
 // desktop app's command palette (shared/commandPalette.ts, re-exported as ./searchModel.ts).
-import { type Href, router } from "expo-router";
+import { type Href, router, useLocalSearchParams } from "expo-router";
 import { CircleX, Bot as BotIcon, Clock, CornerDownLeft, FolderClosed, MessageSquare, MessagesSquare, Search as SearchIcon, Settings2, type LucideIcon } from "lucide-react-native";
 import { type ComponentRef, useMemo, useRef, useState } from "react";
 import { ScrollView, TextInput, View } from "react-native";
@@ -9,7 +9,7 @@ import { PLACE_ICONS } from "@/features/all/placeIcons";
 import { type PlaceId, PLACES } from "@/features/all/places";
 import { openPlace } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
-import { openBotChat } from "@/features/chat/open";
+import { openBotChat, openInboxChat } from "@/features/chat/open";
 import { useWorkAccess } from "./useWorkAccess";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
@@ -37,6 +37,8 @@ const SETTINGS: PaletteSource["settings"] = [
 ];
 
 export default function Search() {
+  const { inbox } = useLocalSearchParams<{ inbox?: string }>();
+  const openThread = inbox === "1" ? openInboxChat : openChat;
   const { colors, dark, type, control } = useTheme();
   const results = useRef<ComponentRef<typeof ScrollView>>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
@@ -85,12 +87,14 @@ export default function Search() {
     if (!id) return;
     api.send(id, quick.prompt);
     router.back();
-    openChat(id);
+    openThread(id);
   };
   const pick = (item: PaletteItem) => {
     if (item.kind === "bot" && canChat && access(item.target)?.chat && query.trimStart().startsWith("@")) return change("@" + (bots.find((b) => b.id === item.target)?.name.replace(/\s+/g, "") ?? "") + " ");
     router.back();
-    if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") openChat(item.target);
+    if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
+      openThread(item.target, inbox === "1" && item.messageIndex !== undefined ? { at: String(item.messageIndex) } : undefined);
+    }
     else if (item.kind === "bot") {
       const viewer = access(item.target);
       if (!viewer?.chat) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
@@ -181,3 +185,4 @@ export default function Search() {
 
 /** Opens search, from the drawer or Home's search capsule. */
 export const openSearch = () => router.push("/search" as Href);
+export const openInboxSearch = () => router.push({ pathname: "/search", params: { inbox: "1" } });

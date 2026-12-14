@@ -323,7 +323,7 @@ async function pinnedView() {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.getByRole("tab", { name: "Chat", exact: true }).click();
-    const picker = settings.getByLabel("Pinned bots in Inbox", { exact: true });
+    const picker = settings.getByLabel("Chats in Inbox", { exact: true });
     await expect(picker.getByRole("option")).toHaveText(["Half chat", "Full chat"]);
     await expect(picker).toHaveValue(before);
     await picker.selectOption(after);
@@ -334,8 +334,18 @@ async function pinnedView() {
     }
     await settings.getByRole("button", { name: "Close dialog" }).click();
   };
+  const recent = page.locator(".inbox-resume").filter({ hasText: "Other chat" });
+  const other = page.getByRole("dialog", { name: "Other chat" });
+  await recent.click();
+  await expect(other).toContainText("Not Main");
+  await other.getByRole("button", { name: "Close chat" }).click();
+  await expect(recent).toBeFocused();
   await choose("half", "full");
   await page.reload();
+  await recent.click();
+  await expect(page.locator(".conversation")).toContainText("Not Main");
+  await expect(page.locator(".inbox")).toHaveCount(0);
+  await page.locator(".team-inbox").click();
   await pin.click();
   await expect(page.locator(".conversation")).toContainText("Studio Main");
   await expect(sheet).toHaveCount(0);
@@ -343,6 +353,16 @@ async function pinnedView() {
   await page.locator(".team-inbox").click();
   await expect(pin).toBeVisible();
   await choose("full", "half");
+  await recent.click();
+  await expect(other).toContainText("Not Main");
+  const composer = other.getByRole("combobox", { name: "Message", exact: true });
+  await composer.fill("Keep the thread draft");
+  const held = await composer.elementHandle();
+  await other.getByRole("button", { name: "Expand chat" }).click();
+  await expect(other).toHaveCount(0);
+  await expect(page.locator(".conversation")).toContainText("Not Main");
+  assert.equal(await held.evaluate(el => el.isConnected && el.value), "Keep the thread draft");
+  await page.locator(".team-inbox").click();
   await pin.click();
   await expect(sheet).toContainText("Studio Main");
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([what]) => what === "main" || what === "new")), []);

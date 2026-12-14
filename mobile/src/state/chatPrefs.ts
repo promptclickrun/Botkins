@@ -47,7 +47,7 @@ export type ChatPrefs = {
   botTap: BotTap;
   /** A host-qualified project on this phone only, never a raw project ID. */
   defaultProject: string | null;
-  /** Opening size only. Inbox pins always open Main chat. */
+  /** Opening size for all Inbox chats. Keep the original key for existing devices. */
   inboxPinView: "half" | "full";
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
   busyDelivery: "steer" | "queue" | "interrupt";

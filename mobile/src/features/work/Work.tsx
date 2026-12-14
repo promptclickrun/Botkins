@@ -569,7 +569,7 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
 }
 
 /** Open a decision by request ID, not just chat ID. Node jobs retain their own approval flow. */
-export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor): Need[] {
+export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor, openThread = openChat): Need[] {
   const day = useInboxDay();
   const requests = useFrozenWhenHidden(useApp((state) => state.parts.live?.requests));
   const chats = useFrozenWhenHidden(useChats());
@@ -582,7 +582,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
         const { action, chat, summary } = item;
         return { key, item, chatId: chat.id, bot: bots.get(chat.botId), title: summary,
           caption: [chat.title, chat.hostName].filter(Boolean).join(" · "),
-          onPress: () => openChat(chat.id, action.at === undefined ? undefined : { at: String(action.at) }) };
+          onPress: () => openThread(chat.id, action.at === undefined ? undefined : { at: String(action.at) }) };
       }
       if ("request" in item) {
         const { request } = item;
@@ -609,7 +609,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       const caption = [bot?.name, task.hostName, task.status === "blocked" ? "Blocked" : item.summary].filter(Boolean).join(" · ");
       return { key, item, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
     });
-  }, [requests, workflowRuns, tasks, chats, bots, access, day]);
+  }, [requests, workflowRuns, tasks, chats, bots, access, day, openThread]);
 }
 
 /** The plus at the top: New project, New task, New routine, as the person may. */

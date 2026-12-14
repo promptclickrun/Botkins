@@ -22,7 +22,7 @@ export type ChatDisplay = {
   /** What selecting a bot does on this device. Main chat is the default. */
   botTap: "main" | "latest" | "new";
   defaultProjectRef?: string;
-  /** Initial size of Main chat from an Inbox pin, local to this device. */
+  /** Initial size for all Inbox chats. Keep the original key for existing devices. */
   inboxPinView: "half" | "full";
   /** What sending a message while a reply is running does by default. Steer is the default. */
   busyDelivery: "steer" | "queue" | "interrupt";

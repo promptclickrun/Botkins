@@ -66,14 +66,15 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
   </View>;
 }
 
-function open(row: InboxUpdate) {
+function open(row: InboxUpdate, openThread?: typeof openChat) {
   if (row.kind === "task") router.push({ pathname: "/task/[id]", params: { id: row.id } });
-  else if (row.kind === "card") openChat(row.id, row.at === undefined ? undefined : { at: String(row.at) });
+  else if (row.kind === "card") (openThread ?? openChat)(row.id, row.at === undefined ? undefined : { at: String(row.at) });
+  else if (row.kind === "chat" && openThread) openThread(row.id);
   else if (row.kind === "chat") openChat(row.id, { sheet: "1" });
   else router.push({ pathname: "/inbox-update", params: { id: row.id } });
 }
 
-function UpdateRow({ row, bot, art, clear }: { row: InboxUpdate; bot?: Bot; art?: ReactNode; clear: () => void }) {
+function UpdateRow({ row, bot, art, clear, openThread }: { row: InboxUpdate; bot?: Bot; art?: ReactNode; clear: () => void; openThread?: typeof openChat }) {
   const { colors } = useTheme();
   const clearLabel = row.kind === "card" ? "Clear card" : "Clear update";
   const offset = useSharedValue(0);
@@ -104,7 +105,7 @@ function UpdateRow({ row, bot, art, clear }: { row: InboxUpdate; bot?: Bot; art?
       </Animated.View>
       <GestureDetector gesture={pan}>
         <Animated.View style={[{ paddingVertical: space.sm }, slide]}>
-          <Tap hitSlop={0} onPress={() => open(row)} accessibilityLabel={[row.title, caption, row.detail].filter(Boolean).join(", ")}
+          <Tap hitSlop={0} onPress={() => open(row, openThread)} accessibilityLabel={[row.title, caption, row.detail].filter(Boolean).join(", ")}
             accessibilityActions={[{ name: "dismiss", label: clearLabel }]}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === "dismiss") clear(); }}>
             {art}
@@ -125,9 +126,9 @@ function UpdateRow({ row, bot, art, clear }: { row: InboxUpdate; bot?: Bot; art?
   );
 }
 
-type Props = { chats: ChatSummary[]; tasks?: BotTask[]; access: AccessFor; bots: Map<string, Bot>; renderUpdateArt?: (row: InboxUpdate) => ReactNode };
+type Props = { chats: ChatSummary[]; tasks?: BotTask[]; access: AccessFor; bots: Map<string, Bot>; renderUpdateArt?: (row: InboxUpdate) => ReactNode; openThread?: typeof openChat };
 
-export function InboxUpdates({ chats, tasks, access, bots, renderUpdateArt }: Props) {
+export function InboxUpdates({ chats, tasks, access, bots, renderUpdateArt, openThread }: Props) {
   const primary = useApp(state => state.pairing?.serverId ?? state.parts.meta?.serverId ?? "");
   const active = useApp(state => state.parts.live?.active);
   const streams = useApp(state => state.parts.live?.streams);
@@ -136,10 +137,10 @@ export function InboxUpdates({ chats, tasks, access, bots, renderUpdateArt }: Pr
   const parts = useFrozenWhenHidden({ chats, tasks, board, live: { active, streams, requests } });
   const day = useInboxDay();
   const rows = useMemo(() => inboxUpdates({ ...parts, day }, access, primary), [parts, day, access, primary]);
-  return <OptionalItems key={primary} rows={rows} bots={bots} renderUpdateArt={renderUpdateArt} />;
+  return <OptionalItems key={primary} rows={rows} bots={bots} renderUpdateArt={renderUpdateArt} openThread={openThread} />;
 }
 
-function OptionalItems({ rows, bots, renderUpdateArt }: Pick<Props, "bots" | "renderUpdateArt"> & { rows: InboxUpdate[] }) {
+function OptionalItems({ rows, bots, renderUpdateArt, openThread }: Pick<Props, "bots" | "renderUpdateArt" | "openThread"> & { rows: InboxUpdate[] }) {
   const { colors } = useTheme();
   const cleared = usePrefs(state => state.inboxCleared);
   const [undo, setUndo] = useState<string[]>([]);
@@ -189,7 +190,7 @@ function OptionalItems({ rows, bots, renderUpdateArt }: Pick<Props, "bots" | "re
       </View>}
       {group && detail.map((row, index) => (
         <View key={row.key} style={{ borderTopWidth: index ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.line }}>
-          <UpdateRow row={row} bot={row.botId ? bots.get(row.botId) : undefined} art={index === 0 && row.kind !== "card" && renderUpdateArt?.(row)} clear={() => clear([row])} />
+          <UpdateRow row={row} bot={row.botId ? bots.get(row.botId) : undefined} art={index === 0 && row.kind !== "card" && renderUpdateArt?.(row)} clear={() => clear([row])} openThread={openThread} />
         </View>
       ))}
     </View>

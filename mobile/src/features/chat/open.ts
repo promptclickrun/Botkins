@@ -71,16 +71,24 @@ export async function openBotChat(botId: string, tap = useChatPrefs.getState().b
   if (id) openChat(id);
 }
 
-/** Unlike a bot tap elsewhere, Inbox always opens this person's Main. It never marks
+/** Inbox changes the initial frame, not which chat or message was selected. */
+export function inboxChatParams() {
+  return useChatPrefs.getState().inboxPinView === "full"
+    ? { sheet: "1", expanded: "1" } as const : { sheet: "1" } as const;
+}
+
+export function openInboxChat(id: string, extra?: { at?: string }) {
+  openChat(id, { ...extra, ...inboxChatParams() });
+}
+
+/** Unlike a bot tap elsewhere, an Inbox pin always opens this person's Main. It never marks
  * the bot's other chats read or falls back to an ordinary chat on older computers. */
 export async function openInboxMain(botId: string, viewer: ReturnType<typeof workAccess>, host: string, visible: () => boolean) {
   const currentHost = (id: string) => hostOfId(id, useApp.getState().pairing?.serverId ?? null) === host;
   if (!viewer.view || !viewer.chat || !viewer.viewChats || !visible() || !currentHost(botId)) return;
   const { chats = [] } = useApp.getState().parts;
   const held = chatForTap(chats.filter(chat => !chat.archived), botId, "main", viewer.personId);
-  const presentation = useChatPrefs.getState().inboxPinView === "full"
-    ? { sheet: "1", expanded: "1" } as const : { sheet: "1" } as const;
-  if (held && currentHost(held.id)) return openChat(held.id, presentation);
+  if (held && currentHost(held.id)) return openInboxChat(held.id);
   if (!viewer.live || !viewer.createChat || !viewer.main) {
     showToast(viewer.live ? "Main chat isn’t available on this computer." : "Reconnect to open Main chat.");
     return;
@@ -90,7 +98,7 @@ export async function openInboxMain(botId: string, viewer: ReturnType<typeof wor
   if (!id || !visible() || !isCurrent() || !currentHost(id)) return;
   const source = hostView(host);
   const now = workAccess(source.parts, source.link === "online");
-  if (source.parts.meta && now.live && now.view && now.chat && now.viewChats && now.personId === viewer.personId) openChat(id, presentation);
+  if (source.parts.meta && now.live && now.view && now.chat && now.viewChats && now.personId === viewer.personId) openInboxChat(id);
 }
 
 /** Starts a fresh chat with a bot. */

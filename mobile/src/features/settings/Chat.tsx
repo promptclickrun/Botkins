@@ -109,7 +109,7 @@ export default function Chat() {
             onChange={value => {
               if (value === "none" || projects.some(p => p.ref === value)) setChatPrefs({ defaultProject: value === "none" ? null : value });
             }} />
-          <ChoiceMenu title="Pinned bots in Inbox" value={prefs.inboxPinView} stacked
+          <ChoiceMenu title="Chats in Inbox" value={prefs.inboxPinView} stacked
             options={[{ value: "half", label: "Half chat" }, { value: "full", label: "Full chat" }]}
             onChange={inboxPinView => setChatPrefs({ inboxPinView })} />
           {chatMode && <ChoiceMenu title="Proactive signals" subtitle="Where your bots send alerts delivered to chat." value={chatMode}

@@ -9,6 +9,7 @@ import { inboxChatChoices } from "@/features/home/inbox";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { FolderChoice } from "../projects/ProjectFolders";
 import { useChatPrefs } from "@/state/chatPrefs";
+import { inboxChatParams } from "./open";
 import { useBots, useCan, useHostCapability, useThreadProjects } from "@/state/hooks";
 import { api, attempt, boundApi } from "@/state/link";
 import { useApp } from "@/state/store";
@@ -115,7 +116,7 @@ export default function NewChat() {
     const id = await attempt(projectId
       ? bound.startProjectChat(botIds, projectId, savedMode ? chosen?.mode ?? "default" : mode, folder)
       : botIds.length === 1 ? bound.createChat(botIds[0]) : bound.createGroupChat(botIds));
-    if (id && isCurrent()) router.replace({ pathname: "/chat/[id]", params: { id } });
+    if (id && isCurrent()) router.replace({ pathname: "/chat/[id]", params: { id, ...(inbox && inboxChatParams()) } });
     else setBusy(null);
   };
   const toggle = (id: string) => {

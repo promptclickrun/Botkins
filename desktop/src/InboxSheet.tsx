@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { ChevronsUp, X } from "lucide-react";
 
 /** Only the sheet chrome. The existing ChatView stays mounted in the same place when expanded. */
-export default function InboxSheet({ close, expand }: { close: () => void; expand: () => void }) {
+export default function InboxSheet({ main, close, expand }: { main: boolean; close: () => void; expand: () => void }) {
+  const label = main ? "Main chat" : "chat";
   const grip = useRef<HTMLButtonElement>(null);
   const origin = useRef<number | undefined>(undefined);
   const dragged = useRef(false);
@@ -27,7 +28,7 @@ export default function InboxSheet({ close, expand }: { close: () => void; expan
     return () => window.removeEventListener("keydown", escape);
   }, [close]);
   return <div className="inbox-sheet-head">
-    <button type="button" className="inbox-grip" aria-label="Expand Main chat" title="Expand Main chat"
+    <button type="button" className="inbox-grip" aria-label={`Expand ${label}`} title={`Expand ${label}`}
       ref={grip} onClick={e => { if (!e.detail || !dragged.current) expand(); }}
       onPointerDown={e => {
         if (!e.isPrimary || e.button !== 0) return;
@@ -51,8 +52,8 @@ export default function InboxSheet({ close, expand }: { close: () => void; expan
         if (origin.current != null && origin.current - e.clientY > 48) expand();
         origin.current = undefined;
       }}>
-      <ChevronsUp size={16} /> Main chat
+      <ChevronsUp size={16} /> {main ? "Main chat" : "Chat"}
     </button>
-    <button type="button" className="inbox-tool" aria-label="Close Main chat" onClick={close}><X size={18} /></button>
+    <button type="button" className="inbox-tool" aria-label={`Close ${label}`} onClick={close}><X size={18} /></button>
   </div>;
 }

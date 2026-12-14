@@ -26,14 +26,14 @@ test("@bot prompt starts a thread, only for a person who may chat", () => {
   assert.deepEqual(paletteResults("@a", source).map((i) => i.target), ["a"]);
 });
 
-test("Search groups matches, starts a new thread for @bot and opens a bot from Inbox", async t => {
+for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from ${inbox ? "Inbox" : "other screens"}`, async t => {
   const opened = [];
   const Search = phoneModule("../src/features/home/Search", {
-    "expo-router": { router: { back: () => opened.push("back") } },
+    "expo-router": { useLocalSearchParams: () => ({ inbox }), router: { back: () => opened.push("back") } },
     "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
     "react-native": { TextInput: "Input", View: "View", ScrollView: "ScrollView" },
     "@/features/all/placeIcons": { PLACE_ICONS: {} }, "@/features/all/open": {}, "@/features/chat/navigate": { openChat: id => opened.push(id) },
-    "@/features/chat/open": { openBotChat: id => opened.push(id) },
+    "@/features/chat/open": { openBotChat: id => opened.push(id), openInboxChat: id => opened.push(`inbox:${id}`) },
     "./useWorkAccess": { useWorkAccess: () => () => ({ view: true, chat: true, createChat: true, viewChats: true, projects: true, live: true }) },
     "@/features/all/usePlaces": { usePlaces: () => ["chats", "projects", "work"] },
     "@/state/hooks": { useBots: () => source.bots, useChats: () => source.chats, usePart: () => source.projects, useMember: () => false, useCan: () => true },
@@ -61,7 +61,7 @@ test("Search groups matches, starts a new thread for @bot and opens a bot from I
   await type("@glory hi");
   assert.equal(list.findByType("Row").props.title, "Ask Glory");
   await act(async () => list.findByType("Row").props.onPress());
-  assert.deepEqual(opened.splice(0), [["thread:g", "hi"], "back", "thread:g"]);
+  assert.deepEqual(opened.splice(0), [["thread:g", "hi"], "back", inbox ? "inbox:thread:g" : "thread:g"]);
   await act(async () => tree.findByType("IconButton").props.onPress());
   assert.equal(input.props.value, "");
   assert.deepEqual(labels(), ["Recent threads", "Go to"]);

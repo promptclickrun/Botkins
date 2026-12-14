@@ -1,5 +1,6 @@
 import { desktopCarouselRef, parseScopedBotId } from "./botRowOrder.ts";
 import { memberTeam, teamCan } from "./teamAccess.ts";
+import { allowed } from "./shared/teamRoles.ts";
 import type { InboxRow } from "./inboxQueue";
 import type { Bot, Chat, State } from "./types";
 
@@ -11,6 +12,24 @@ export function inboxViewer(state: State) {
 export function inboxSession(state: State) {
   const { remote } = state;
   return JSON.stringify([inboxViewer(state), remote?.localServerId, remote?.using?.id, remote?.unified, remote?.selection]);
+}
+
+/** A thread can be on a computer without Main chat support. Recheck the viewer on
+ * that computer, not the primary computer's pin list, while the sheet is open. */
+export function inboxThreadSession(state: State, chat: Chat) {
+  const { remote } = state;
+  const other = remote?.unified && chat.hostId && chat.hostId !== "local" ? chat.hostId : undefined;
+  const host = other ? remote?.unifiedHosts?.find(h => h.id === other) : remote?.using;
+  if ((other && !host) || (host && host.state !== "online")) return;
+  const member = other ? state.inboxMembers?.[other] : undefined;
+  const viewer = other ? member?.memberId : memberTeam(state)?.me.memberId;
+  if ((host?.member || chat.hostMember) && !viewer) return;
+  if (other ? member && !allowed(member.perms, "chats", "view") : !teamCan(state, "chats")) return;
+  const person = viewer ?? "owner";
+  if (chat.main && (chat.createdBy ?? "owner") !== person) return;
+  const bot = state.bots.find(b => b.id === chat.botId);
+  if (!bot || (remote?.unified && (bot.hostId ?? "local") !== (chat.hostId ?? "local"))) return;
+  return JSON.stringify([inboxSession(state), other, person, chat.id, chat.botId]);
 }
 
 /** Unified scopes chat and run IDs. Keep existing run refs, and clear only one revision of a card. */
