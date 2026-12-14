@@ -253,7 +253,10 @@ test("every interactive bot gets the same browser and computer-use routing, DOM 
     return i;
   };
   const api = at(/1\. An API, a first-party tool or a Composio app/);
-  const dom = at(/2\. The person's browser \(browser_\*\): browser_snapshot, then browser_click and browser_type by ref/);
+  const dom = at(/2\. The person's browser \(browser_\*\): .*browser_batch for related steps by ref/);
+  assert.match(instructions, /verify the resulting values or cart/);
+  assert.match(instructions, /computer_sequence for related steps/);
+  assert.match(instructions, /Only a merchant confirmation proves an order was placed/);
   const cua = at(/3\. Apps on this computer \(computer_\*\): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token/);
   const node = at(/4\. The person's other computers \(node_\*\):.*node_computer_\* by token/);
   const pixels = at(/5\. Clicking raw screen coordinates is the last resort/);

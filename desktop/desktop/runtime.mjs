@@ -538,6 +538,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       settings: settings ?? workspace?.state?.settings ?? {},
     }),
     computerUse: {
+      hasScreenViewer: () => (link?.screen?.viewing?.size ?? 0) > 0,
       onActivity: (activity, frame) => link?.screen?.noteBotActivity?.(activity, frame),
       screenAdapter: () => host.screen,
     },

@@ -6,6 +6,7 @@
 import { defineTool } from "./providers/index.mjs";
 import { turnAccess } from "./team-turn.mjs";
 import { turnLive } from "./child-work.mjs";
+import { withWorkingTab } from "./browser/working-tab.mjs";
 
 const NAME = /^browser_[a-z_]{1,42}$/;
 const WATCH_MS = 500;
@@ -23,7 +24,8 @@ export function listedBrowserTools(list) {
 
 function isUnattendedTurn(chat, run, task) {
   return Boolean(
-    chat?.helper ||
+    chat?.helper || chat?.hostDispatch || chat?.subagent || run?.scheduleId || run?.workflowRunId ||
+      run?.proactive || run?.recovery?.proactiveCheck || run?.unattended || task?.unattended ||
       chat?.channel ||
       run?.panelId ||
       run?.routineId ||
@@ -75,12 +77,24 @@ export class BrowserExtensionTools {
           const gone = new AbortController();
           const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
           try {
-            const result = await link.call(tool.name, args && typeof args === "object" ? args : {}, {
+            const context = {
               signal: gone.signal,
               botId: bot?.id,
               chatId: chat.id,
               unattended,
               member: false,
+            };
+            const input = args && typeof args === "object" ? args : {};
+            const result = await withWorkingTab(this.ws, tool.name, async () => {
+              if (!active()) throw new Error("This turn is no longer active");
+              const call = () => link.call(tool.name, input, context);
+              const metrics = this.ws.automationMetrics;
+              const answer = metrics ? await metrics.wrap("browser", tool.name, input, call, context) : await call();
+              if (!unattended && answer?.browser && Number.isSafeInteger(answer.tabId) && tool.name !== "browser_close_tab") {
+                this.ws.workingTab?.target(answer.browser, answer.tabId);
+                if (metrics) await metrics.observeForm(tool.name, input, answer, context);
+              }
+              return answer;
             });
             const raw = typeof result === "string" ? result : JSON.stringify(result ?? null);
             return this.ws.secureInputs?.scrubRecent ? this.ws.secureInputs.scrubRecent(raw) : raw;

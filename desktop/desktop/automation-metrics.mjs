@@ -88,7 +88,7 @@ function target(elements, field, action) {
   const matches = elements.filter(el => el.autocomplete === field);
   if (matches.length !== 1) return null;
   const el = matches[0];
-  if (el.disabled || el.readOnly || el.secure || el.isSecret || el.hasValue || typeof el.ref !== "string" || !/^e\d+$/.test(el.ref)) return null;
+  if (el.disabled || el.readOnly || el.secure || el.isSecret || el.hasValue || el.value || typeof el.ref !== "string" || !/^e\d+$/.test(el.ref)) return null;
   if (action === "type" && el.role === "textbox" && el.inputType === "text") return el;
   if (action === "select" && el.role === "combobox" && (!el.inputType || el.inputType === "select-one")) return el;
   return null;
@@ -136,6 +136,34 @@ export class AutomationMetrics {
   snapshot(context) {
     const t = context === undefined ? this.#all : this.#scope(context)?.totals ?? totals();
     return { ...structuredClone(t), meanMs: t.calls ? t.totalMs / t.calls : 0 };
+  }
+
+  // Only retain the minimum structure of the most recent observation. Never replay
+  // a write. Suggestions are fresh references on the same origin and profile.
+  async observeForm(name, input, result, context) {
+    const scope = this.#scope(context, true);
+    if (!scope) return;
+    const previous = scope.fields;
+    delete scope.fields;
+    if (name === "browser_batch" && previous && previous.tabId === result.tabId &&
+        previous.browser === result.browser && input.verify?.length && result.verified === true) {
+      if (this.rememberForm(input.steps, previous.elements, result, context)) scope.formSite = previous.site;
+    }
+    const page = name === "browser_snapshot" ? result : result.snapshot;
+    if (!page || !Array.isArray(page.elements) || page.dialog || input.delta || result.ok === false) return;
+    let url;
+    try { url = new URL(page.url); } catch { return; }
+    if (!['http:', 'https:'].includes(url.protocol)) return;
+    const site = createHmac("sha256", this.#salt).update(JSON.stringify([result.browser, url.origin])).digest("hex");
+    const elements = page.elements.filter(el => fields.has(el?.autocomplete)).slice(0, 128).map(el => ({
+      autocomplete: el.autocomplete, ref: el.ref, role: el.role, inputType: el.inputType,
+      disabled: !!(el.disabled || el.readOnly || el.secure || el.isSecret || el.hasValue || el.value),
+    }));
+    scope.fields = { elements, site, tabId: result.tabId, browser: result.browser };
+    if (site !== scope.formSite) return;
+    const suggestions = await this.resolveForm(() => page, context);
+    if (suggestions) page.formBindings = suggestions;
+    else if (elements.length) delete scope.template;
   }
 
   // For host-initiated pauses that have no corresponding driver response.
