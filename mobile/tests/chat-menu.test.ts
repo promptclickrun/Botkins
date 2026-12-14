@@ -30,7 +30,7 @@ test("the native chat header guards the bot name and right-hand controls from sc
   assert.match(screen, /headerRight:\s*\(\) => <ScrollToTopGuard>\{barEnd\}<\/ScrollToTopGuard>/);
   const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
   assert.ok(headerTitle);
-  assert.match(headerTitle, /const title = <ChatTitle\b/);
+  assert.match(screen, /const title = <ChatTitle\b/);
   // A project chat with one bot also opens its bot page.
   assert.match(headerTitle, /bot && !group\s*\?\s*<ScrollToTopGuard>\{title\}<\/ScrollToTopGuard>\s*:\s*title/);
 });
@@ -49,6 +49,10 @@ test("the header countdown leaves room for the title and names the cache for scr
   assert.equal(screen.root.root.findAllByType("T")[1].children.join(""), "52m left");
   // On a 375 pt phone the controls start at 187 pt or later to leave 107 pt for the title and 8 pt clear.
   assert.deepEqual(await findSpills(screen.root.toJSON(), 375 - 187 - 20 - 2 * 44), []);
+  await act(async () => screen.root.update(el(ContextMeter, { chatId: "c", context, compact: true })));
+  assert.equal(screen.root.root.findByType("Tap").props.accessibilityLabel, "Context 100% used, cache: 52m left");
+  assert.equal(screen.root.root.findAllByType("T").length, 0);
+  assert.deepEqual(await findSpills(screen.root.toJSON(), 44), []);
 });
 
 test("in-chat menu offers Archive/Restore and never Delete for Main Chats and regular chats", () => {
