@@ -45,12 +45,17 @@ export function inboxTools(ws, bot, chat, run, task, catalog = false) {
         if (!Number.isSafeInteger(offset) || offset < 0 || offset > bytes.length) throw new Error("Invalid attachment offset.");
         return { name, mediaType, sizeBytes: bytes.length, base64: bytes.subarray(offset, offset + 12288).toString("base64") };
       }));
-    if (catalog || delivery.service.host.validate(ref).canReply) tools.push(tool("inbox_reply", "Send progress or a reply on this request. Start with @ and the agent's name. Your final answer completes it.",
-      { type: { enum: ["progress", "reply"], type: "string" }, text: string, idempotencyKey: key, attachments },
+    const types = ["progress", "reply"];
+    if (catalog || delivery.service.host.isA2A(ref)) types.push("input-required", "rejected");
+    if (catalog || delivery.service.host.validate(ref).canReply) tools.push(tool("inbox_reply", "Send progress or a reply on this request. Start with @ and the agent's name. Your final answer completes it." +
+      (types.includes("input-required") ? " To ask for input or reject this task, send input-required or rejected once, then finish with [SILENT]." : ""),
+      { type: { enum: types, type: "string" }, text: string, idempotencyKey: key, attachments },
       ["type", "text", "idempotencyKey"], (host, { type, text, idempotencyKey, attachments }) => {
-        if (type !== "reply" && type !== "progress") throw new Error("Choose progress or reply.");
-        return host.respond(ref, { version: 1, type, requestId: ref.requestId, leaseId: host.validate(ref).leaseId, text, idempotencyKey,
-          ...(attachments && { attachments: files(host, ref.principalId, attachments) }) });
+        if (!types.includes(type)) throw new Error("Choose a supported Inbox reply type.");
+        const outcome = type === "input-required" || type === "rejected" ? type : undefined;
+        return host.respond(ref, { version: 1, type: outcome ? "reply" : type, requestId: ref.requestId, leaseId: host.validate(ref).leaseId, text,
+          idempotencyKey: outcome ? `${outcome}:${idempotencyKey}` : idempotencyKey,
+          ...(attachments && { attachments: files(host, ref.principalId, attachments) }) }, outcome);
       }));
     if (!catalog) return tools;
   }
