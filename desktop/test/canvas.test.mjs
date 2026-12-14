@@ -162,19 +162,28 @@ test("reasoning is capped per run", async (t) => {
 
 test("live thinking keeps rolling after history fills, including replacements and new blocks", async (t) => {
   const previews = [];
-  const saved = "a".repeat(REASONING_CAP);
+  const opening = "Checking the queue. ";
+  const saved = opening.padEnd(REASONING_CAP, "a");
+  const continuation = " working or not".padEnd(4005, "x");
   const session = fakeSession(async (emit) => {
     const thought = (reasoningId, deltaContent) => emit({ type: "assistant.reasoning_delta", data: { reasoningId, deltaContent } });
     thought("a", saved);
     thought("a", "more");
-    assert.ok(ws.snapshot().runs[0].reasoning.at(-1).text.endsWith("more"));
+    const live = ws.snapshot().runs[0].reasoning.at(-1).text;
+    assert.ok(live.startsWith(opening));
+    assert.ok(live.endsWith("more"));
+    assert.ok(live.length <= REASONING_CAP);
     emit({ type: "assistant.reasoning", data: { reasoningId: "a" } });
     previews.push(ws.snapshot().thinking[id]);
     thought("b", "draft");
     thought("b", " text");
     assert.equal(ws.snapshot().runs[0].reasoning.at(-1).text, "draft text");
     previews.push(ws.snapshot().thinking[id]);
-    emit({ type: "assistant.reasoning", data: { reasoningId: "b", content: "revised" } });
+    thought("b", continuation);
+    assert.equal(ws.snapshot().runs[0].reasoning.at(-1).text, "draft text" + continuation);
+    const content = "Revised heading. " + continuation;
+    emit({ type: "assistant.reasoning", data: { reasoningId: "b", content } });
+    assert.equal(ws.snapshot().runs[0].reasoning.at(-1).text, content);
     previews.push(ws.snapshot().thinking[id]);
     for (let i = 0; i < 40; i++) thought("next" + i, "x");
     assert.equal(ws.snapshot().runs[0].reasoning.length, 2, "only the current preview is added after the cap");
@@ -184,7 +193,7 @@ test("live thinking keeps rolling after history fills, including replacements an
   const id = ws.createChat("pip");
   await ws.send(id, "Go");
   assert.equal(ws.state.runs[0].status, "Completed");
-  assert.deepEqual(previews, ["more", "more\n\ndraft text", "more\n\nrevised"].map((suffix) => (saved + suffix).slice(-4000)));
+  assert.deepEqual(previews, ["more", "more\n\ndraft text", continuation].map((suffix) => (saved + suffix).slice(-4000)));
   assert.deepEqual(ws.state.runs[0].reasoning.map((r) => r.text), [saved]);
 });
 
