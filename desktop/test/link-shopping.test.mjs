@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AgentPayments } from "../desktop/agent-payments.mjs";
+import { deviceCall } from "../desktop/device-call.mjs";
 import { createServer } from "node:http";
 import { Credentials } from "../desktop/link/credentials.mjs";
 import { createServer as secureServer } from "node:https";
@@ -249,6 +250,16 @@ async function withWallet(f) {
   const approve = (view, actor) => event({ review: view.review, decision: "approve", card: view.cards[1].key }, actor);
   return { open, approve, event, store, id };
 }
+
+test("only an owner phone or computer can open or answer a Wallet sheet over Link", async () => {
+  const call = deviceCall({ handlers: { "chat.a2uiAction": () => true }, workspace: {}, folders: {} });
+  const args = ["chat", { name: "payment_wallet", sourceComponentId: "payment_wallet", surfaceId: "payment_approval_test" }];
+  const principal = { kind: "owner" };
+  assert.equal(await call("chat.a2uiAction", args, { principal }), true);
+  for (const context of [{ principal, gadget: true }, { principal, browser: true }, { principal: { kind: "member", memberId: "someone" } }]) {
+    await assert.rejects(call("chat.a2uiAction", args, context), /owner/);
+  }
+});
 
 test("Wallet refuses an expired sheet and never falls back to a manual fill", async t => {
   const f = fixture(t);

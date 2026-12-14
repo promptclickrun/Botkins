@@ -80,6 +80,10 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
+    if (name === "chat.a2uiAction" && checked[1]?.name?.trim() === "payment_wallet" &&
+        (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can review Wallet purchases from a phone or computer.");
+    }
     if (EXTERNAL_AGENT_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can manage external agents from a phone or computer.");
     }
