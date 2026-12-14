@@ -158,7 +158,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
         if (!top && normalized === "number" && attr === "name") keys.add("number");
       }
       if (keys.size > 1) throw 'duplicate_fields';
-      if (top && sheet && !keys.size && el.tagName === "INPUT" && !el.autocomplete &&
+      if (top && sheet && !keys.size && el.tagName === "INPUT" && ["", "on", "off"].includes(el.autocomplete) &&
           [el.name, el.id].some(name => name.toLowerCase() === "number")) plainNumbers.push(el);
       for (const key of keys) {
         if (el.tagName === "SELECT" && !["expMonth", "expYear"].includes(key)) throw new Error();

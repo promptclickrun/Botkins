@@ -216,6 +216,31 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
       [...document.querySelectorAll('[role=dialog] input')].every(el => !!el.value)]`), [3, ['Place order'], true, true]);
   });
 
+  it("recognizes a bare number with generic autocomplete only inside a complete card sheet", async t => {
+    const place = '<button type="submit">Place order</button>';
+    const { engine, args, observe } = await fixture(t, `${place}${total}<input id="cvv">${place}
+      <div role="dialog">
+        <input id="number" name="number" type="text" autocomplete="on">
+        <input id="expirationDate" name="expirationDate" autocomplete="on">
+        <input id="cvv" name="cvv" type="tel" autocomplete="on">
+      </div><script>document.addEventListener('click', () => clicks++)</script>`, { plain: true });
+    const inspect = () => engine.paymentInspect({ ...args, phase: 'review' });
+    const setHint = hint => observe(`document.querySelector('#number').autocomplete = '${hint}'`);
+    const inspected = await inspect();
+    assert.equal(inspected.supported, true, inspected.refusalCode);
+    await setHint('tel');
+    assert.equal((await inspect()).refusalCode, 'no_card_fields');
+    for (const hint of ['', 'off']) {
+      await setHint(hint);
+      assert.equal((await inspect()).supported, true, `autocomplete="${hint}"`);
+    }
+    await setHint('on');
+    const result = await engine.paymentCardFill({ ...args, expectedOrder: inspected.checkout, card: card(), submit: false });
+    assert.equal(result.submitted, false);
+    assert.deepEqual(await observe(`[inputs, clicks, document.querySelector('#app-shell > input').value === '',
+      [...document.querySelectorAll('[role=dialog] input')].every(el => !!el.value)]`), [3, 0, true, true]);
+  });
+
   it("fills a formless card sheet and clicks only the pinned submitter", async t => {
     const place = '<button type="submit">Place order</button>';
     const { engine, args, observe } = await fixture(t, `${place}${total}<input id="cvv">${place}
