@@ -17,6 +17,8 @@ import { validateSelection } from "./preferences.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
+import { externalTeammates, inboxOrigin } from "./external-inbox/tools.mjs";
+import { mentioned } from "./external-inbox/service.mjs";
 import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
 import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters } from "./computer-sequence.mjs";
@@ -109,7 +111,8 @@ export class Teamwork {
     if (!catalog && run?.panelId) return [];
     const team = catalog ? [] : this.roster(bot, chat, task);
     const remote = !requestOrigin(task, run) && (catalog || remoteTeamworkAllowed(this.ws, bot, chat, run, task));
-    if (!catalog && !team.length && !remote) return [];
+    const outside = catalog ? [] : externalTeammates(this.ws, bot, chat, run, task);
+    if (!catalog && !team.length && !remote && !outside.length) return [];
     const localNames = team.map((b) => b.name).join(", ");
     const define = (name, def) => defineTool(name, { family: "teamwork", ...def });
     return [
@@ -436,6 +439,7 @@ export class Teamwork {
       define("ask_teammate", {
         description:
           (run?.inbox ? "Ask a local teammate by @name. " : "Ask a teammate and wait up to four minutes. If they need longer, their reply comes back to this chat. ") + (localNames ? "Local teammates: " + localNames + ". " : "") +
+          (outside.length ? "External teammates (use @name, reply arrives later): " + outside.map(p => "@" + p.profile.name).join(", ") + ". " : "") +
           (remote ? "For a bot on another computer, use the host ID and bot ID from list_host_teammates. " : "") +
           "They see only your message, so include the goal, the facts they need and what to send back. To ask several teammates at once, call this tool once for each in the same step.",
         parameters: {
@@ -462,6 +466,28 @@ export class Teamwork {
       }),
     ].map((t) => (t.family ? t : { ...t, family: "teamwork" }));
   }
+  sendExternal(chat, run, target, entry, text) {
+    const idempotencyKey = createHash("sha256").update(JSON.stringify([run.id, target.id, text])).digest("hex");
+    const receipt = this.ws.inbox.service.host.send({ principalId: target.id, botId: entry.fromBotId, origin: inboxOrigin(chat, run) },
+      { version: 1, type: "request", text, idempotencyKey });
+    entry.id = receipt.requestId;
+    entry.inboxRequest = true;
+    entry.remote = { hostId: "inbox:" + target.id, hostName: "External Inbox", botName: target.profile.name };
+    (run.teamwork ??= []).push(entry);
+    return receipt;
+  }
+  mention(chat, bot, prompt) {
+    const text = this.ws.scrubOutput(prompt.replace(/^@external:/i, "@"));
+    const matches = this.ws.inbox.enabled && this.enabled && bot.teamwork !== false
+      ? this.ws.inbox.principals.listPrincipals().filter(p => mentioned(text, p.profile.name) && this.ws.inbox.service.host.canRequest(p.id, bot.id, chat.id)) : [];
+    if (matches.length !== 1) throw new Error("Choose one external teammate who can answer in this chat.");
+    const [target] = matches;
+    const time = Date.now();
+    const run = { id: randomUUID(), chatId: chat.id, ...(chat.main && { forkId: chat.activeFork }), time, finished: time,
+      title: text.slice(0, 100), status: "Completed", detail: "", notify: false };
+    this.sendExternal(chat, run, target, { botId: target.id, fromBotId: bot.id, message: text, status: "waiting", started: time }, text);
+    return run;
+  }
   async ask(chat, bot, run, task, rawArgs, invocation) {
     const { host, teammate, message, expecting, constraints, session: rawSession, model: rawModel, reasoning_effort: rawEffort, pattern: rawPattern } = rawArgs;
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
@@ -469,7 +495,7 @@ export class Teamwork {
     const team = this.roster(bot, chat, task);
     const hostId = normalizeHostId(host);
     const wanted = String(teammate ?? "").trim().replace(/^@/, "").toLowerCase();
-    let remote, helper, pin;
+    let remote, helper, pin, external;
     if (hostId !== undefined) {
       requireRemoteTurn(this.ws, bot, chat, run, task);
       const roster = await peerRoster(this.ws.teamworkPeers, hostId);
@@ -480,6 +506,15 @@ export class Teamwork {
       remote = { hostId, hostName: roster.host.name, botName: helper.name };
     } else {
       helper = team.find((b) => b.name.toLowerCase() === wanted) ?? team.find((b) => b.id === wanted);
+      if (!helper && String(teammate).trim().startsWith("@")) {
+        const matches = externalTeammates(this.ws, bot, chat, run, task).filter(p => p.profile.name.toLowerCase() === wanted);
+        if (matches.length === 1 && !this.ws.state.bots.some(b => b.name.toLowerCase() === wanted)) {
+          if (rawModel || rawSession || rawEffort || rawPattern) throw new Error("External teammates choose their own model and session.");
+          external = matches[0];
+          helper = { id: external.id, name: external.profile.name };
+          remote = { hostId: "inbox:" + external.id, hostName: "External Inbox", botName: helper.name };
+        }
+      }
     }
     if (!helper)
       throw new Error("No teammate is named “" + String(teammate ?? "").slice(0, 60) + "”. Your teammates: " + (team.map((b) => b.name).join(", ") || "none") + ".");
@@ -503,7 +538,7 @@ export class Teamwork {
     const safeExpecting = rawExpecting ? this.ws.scrubOutput(rawExpecting) : undefined;
     const safeConstraints = rawConstraints ? this.ws.scrubOutput(rawConstraints) : undefined;
     const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === safeBody && (a.session ?? "chat") === sessionKind && (a.constraints ?? "") === (safeConstraints ?? "") && (a.expecting ?? "") === (safeExpecting ?? ""));
-    const pending = () => JSON.stringify({ teammate: helper.name, message: `Teammate ${helper.name} is still working. Their reply will come back to this chat.` });
+    const pending = () => JSON.stringify({ teammate: helper.name, status: "pending", message: `Teammate ${helper.name} is still working. Their reply will come back to this chat.` });
     if (earlier) {
       if (earlier.error) throw new Error(helper.name + " couldn't answer: " + earlier.error);
       return earlier.status === "answered" ? JSON.stringify({ teammate: helper.name, reply: earlier.reply }) : pending();
@@ -555,6 +590,14 @@ export class Teamwork {
       (rawExpecting ? "\n\nWhat they need back: " + rawExpecting : "") +
       (rawConstraints ? "\n\nConstraints: " + rawConstraints : "");
     if (remote && content.length > MESSAGE_MAX) throw new Error("Keep the whole remote request within 16,000 characters.");
+    if (external) {
+      const text = "@" + helper.name + " " + this.ws.scrubOutput(content);
+      const receipt = this.sendExternal(chat, run, external, entry, text);
+      bindRailStep(run, entry, { toolName: "ask_teammate", toolCallId: invocation?.toolCallId, args: rawArgs });
+      this.ws.save();
+      this.ws.notify();
+      return JSON.stringify({ ...receipt, status: "pending", note: "The reply will resume this chat. Do not poll." });
+    }
     bindRailStep(run, entry, { toolName: "ask_teammate", toolCallId: invocation?.toolCallId, args: rawArgs });
     asks.push(entry);
     this.ws.notify();

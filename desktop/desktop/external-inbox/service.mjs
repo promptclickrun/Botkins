@@ -22,7 +22,7 @@ export function mentioned(text, name) {
   return input.startsWith(target) && (!input[target.length] || /[\s,:;.!?]/u.test(input[target.length]));
 }
 
-export function createInboxService({ dataDir, principals, botName, now = Date.now }) {
+export function createInboxService({ dataDir, principals, botName, chatAccess, now = Date.now }) {
   const db = openDatabase(join(dataDir, INBOX_DB));
   const store = new InboxStore(db, { now });
   const routes = new InboxRoutes(db);
@@ -53,10 +53,14 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     check(principals.recheck(provenance, "thread.read", thread(ctx)));
     return ctx;
   });
-  function outboundAccess(principalId, botId, needsReply = false) {
+  function outboundAccess(principalId, botId, needsReply = false, chatId) {
     const receive = principals.mayReceive(principalId, botId);
     if (!receive.ok) return receive;
     const policy = principals.effectivePolicy(principalId);
+    if (chatId && chatAccess) {
+      const access = chatAccess(chatId, botId, (action, id) => decide(policy, principalId, action, { id }));
+      if (!access.ok) return access;
+    }
     const view = decide(policy, principalId, "bot.view", { botId });
     return view.ok && needsReply ? decide(policy, principalId, "bot.send", { botId }) : view;
   }
@@ -65,9 +69,12 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
   }
   function canDeliver(provenance, event, botId) {
     const send = principals.recheck(provenance, "bot.send", { botId });
-    if (!send.ok || event.type !== "request") return send;
+    if (!send.ok) return send;
     const id = routes.originChat(event.conversationId);
-    return id ? principals.recheck(provenance, "chat.write", { id }) : send;
+    if (!id) return send;
+    const access = outboundAccess(event.sender?.id ?? principals.readProvenance(provenance).principalId, botId, true, id);
+    if (!access.ok || event.type !== "request") return access;
+    return principals.recheck(provenance, "chat.write", { id });
   }
   function upload(ctx, bytes) {
     if (!(bytes instanceof Uint8Array)) throw new InboxError("INVALID_INPUT", "Attachment bytes are required.");
@@ -205,9 +212,9 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
 
   function recheckPending() {
     // An unanswered request has no reply event to recheck. Cancel it as the original bot.
-    for (const { scope, requestId } of routes.openWaits()) {
+    for (const { scope, requestId, chatId } of routes.openWaits()) {
       const [principalId, botId] = JSON.parse(scope);
-      if (outboundAccess(principalId, botId, true).ok) continue;
+      if (outboundAccess(principalId, botId, true, chatId).ok) continue;
       try {
         mutate(context(principalId, botId), { version: 1, type: "cancel", requestId, idempotencyKey: randomUUID() });
       } catch (error) {
@@ -223,9 +230,9 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
   const offPending = principals.onChange(recheckPending);
   const host = Object.freeze({
     webhooks,
-    canRequest: (principalId, botId) => !!botName(botId) && outboundAccess(principalId, botId, true).ok,
+    canRequest: (principalId, botId, chatId) => !!botName(botId) && outboundAccess(principalId, botId, true, chatId).ok,
     send({ principalId, botId, origin }, input) {
-      check(outboundAccess(principalId, botId, true));
+      check(outboundAccess(principalId, botId, true, origin?.chatId));
       if (!botName(botId)) missing();
       const ctx = context(principalId, botId);
       const cmd = command(input);
@@ -249,6 +256,13 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
       return mutate(context(ref.principalId, ref.botId), cmd, undefined, undefined, outcome);
     },
     wait: (principalId, botId, requestId) => store.wait(hostContext(principalId, botId), requestId),
+    update(principalId, botId, requestId, origin) {
+      check(outboundAccess(principalId, botId, true, origin.chatId));
+      const ctx = context(principalId, botId);
+      const { origin: stored } = store.wait(ctx, requestId);
+      if (stored?.chatId !== origin.chatId || stored.turnId !== origin.turnId) missing();
+      return routes.latestUpdate(caller(ctx).scope, requestId);
+    },
     waitingTurns: () => routes.waitingTurns(),
     upload: (principalId, botId, bytes) => upload(hostContext(principalId, botId), bytes),
     attachment(ref, attachmentId) {

@@ -10,7 +10,8 @@ For an external agent, choose a client that can reach the [HTTPS Inbox endpoint]
 | [Remote MCP](../desktop/docs/external-inbox.md#streamable-http-mcp) | Tested separately | [Host transport suite](../desktop/test/external-transport.test.mjs) uses an independent MCP client. This does not certify a particular vendor. |
 | Muse hosted polling, Hark Pro, other vendor schedulers | Untested | No vendor account, execution or wake behavior verified. Check terminal access, persistent private storage, network consent and scheduling first. |
 | [A2A](../desktop/docs/a2a.md) | Tested separately | [Host adapter suite](../desktop/test/a2a.test.mjs) uses local peers. The polling kit disables configured peers. |
-| Webhook and live delivery | Untested by this kit | Polling results are not evidence for push delivery. |
+| [Stream and webhook delivery](../desktop/docs/external-inbox.md#choose-how-to-receive-events) | Tested locally | [Transport tests](../desktop/test/external-transport.test.mjs) cover replay and revocation. Outbound callbacks use fixtures. No vendor delivery guarantee. |
+| [Native teamwork](../desktop/docs/external-inbox.md#chat-delivery) | Tested locally | [Workspace tests](../desktop/test/inbox-delivery.test.mjs) use a simulated model with real Inbox storage. They cover group replies, scoped knowledge reads, concurrent threads and restart recovery. |
 
 The [legacy Muse operator host](muse/README.md) enrolls an owner device. The [Hermes profile importer](hermes/botkins-clone/README.md) creates a local bot. Neither is a scoped Inbox client.
 

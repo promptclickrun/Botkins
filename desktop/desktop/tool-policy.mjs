@@ -298,6 +298,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["inbox_cancel", "teamwork"],
   ["inbox_reply", "teamwork"],
   ["inbox_attachment", "teamwork"],
+  ["inbox_project", "teamwork"],
   ["active_work", "teamwork"],
   ["work_interject", "teamwork"],
   ["list_host_teammates", "teamwork"],
@@ -520,7 +521,7 @@ const OWNER_ONLY_TOOLS = new Set([
 // Only named tools may run on another agent's behalf. In particular, board jobs, edits,
 // automation and remote workers cannot carry this restriction to their eventual turns.
 // The remaining role, helper and per-bot checks below can only narrow this list.
-const INBOX_TURN_TOOLS = new Set(["inbox_reply", "inbox_attachment", "ask_teammate", "how_to_botkins", "update_plan", "emote"]);
+const INBOX_TURN_TOOLS = new Set(["inbox_reply", "inbox_attachment", "inbox_project", "wiki_read", "wiki_search", "ask_teammate", "how_to_botkins", "update_plan", "emote"]);
 const EXTERNAL_AGENT_TOOLS = new Set([
   "how_to_botkins", "ask_person", "ask_user", "emote", "react", "update_plan",
   "memory_read", "memory_search", "memory_explain", "people_read", "people_search",

@@ -26,6 +26,91 @@ const cmd = (type, fields) => ({ version: 1, idempotencyKey: randomUUID(), type,
 const request = (text, extra) => cmd("request", { text, ...extra });
 const forbidden = { code: "FORBIDDEN" };
 
+test("an explicit external mention sends just the owner's text without waking a local model", async t => {
+  const fake = fakeClient();
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  const a = enroll(ws.inbox.principals);
+  const chatId = ws.createChat("pip");
+  const api = ws.inbox.service.external;
+  await ws.send(chatId, "@external:Gus check this");
+  assert.equal(fake.log.sent.length, 0);
+  const [job] = api.available(a, "pip");
+  assert.equal(job.message.text, "@Gus check this");
+  assert.throws(() => ws.send(chatId, "@external:Gus more", { author: { memberId: "member" } }), /owner/);
+  assert.equal(api.available(a, "pip").length, 1);
+  answer(api, a, job);
+  await until(() => ws.state.runs.some(r => r.inbox && r.status === "Completed"));
+  assert.equal(fake.log.sent.length, 1);
+  assert.equal(ws.state.runs[0].agentOrigin.name, "Gus");
+});
+
+test("group asks reach a granted external teammate once and only the sender handles the result", async t => {
+  const seen = [];
+  const fake = fakeClient(async (_id, _options, session) => {
+    const [task] = ws.active.values();
+    seen.push(task.speaker);
+    if (!task.run.inbox) {
+      const args = { teammate: "@Gus", message: "Check the draft" };
+      const receipt = JSON.parse(await session.tool("ask_teammate", args));
+      assert.equal(receipt.status, "pending");
+    }
+    return { data: { content: "Done" } };
+  });
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  ws.state.settings.toolLoading = "always";
+  const a = enroll(ws.inbox.principals);
+  const id = ws.createGroupChat(["pip", "scout"]);
+  const api = ws.inbox.service.external;
+  const policy = { ...grants, resources: { chats: { mode: "selected", ids: [id], actions: ["read", "write"] } } };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, policy, owner);
+  await ws.send(id, "@Pip ask @Gus");
+  const jobs = api.available(a, "pip");
+  assert.equal(jobs.length, 1, ws.state.runs[0].detail);
+  const ask = ws.state.runs[0].teamwork[0];
+  assert.equal(ask.status, "waiting");
+  answer(api, a, jobs[0]);
+  await until(() => ws.state.runs.some(r => r.inbox && r.status === "Completed"));
+  assert.deepEqual(seen, ["pip", "pip"]);
+  assert.equal(ask.status, "answered");
+  assert.equal(ask.reply, "@Pip finished");
+  await ws.send(id, "@Pip ask @Gus again");
+  assert.equal(api.available(a, "pip").length, 1);
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, grants, owner);
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, policy, owner);
+  assert.deepEqual(api.available(a, "pip"), []);
+});
+
+test("Inbox knowledge reads respect live grants and omit private links and project paths", async t => {
+  const results = [];
+  const fake = fakeClient(async (_id, _options, session) => {
+    results.push(JSON.parse(await session.tool("wiki_read", { path: "Shared.md" })));
+    results.push(JSON.parse(await session.tool("inbox_project", { id })));
+    ws.inbox.principals.setPrincipalOverrides(a.principalId, grants, owner);
+    await assert.rejects(async () => session.tool("wiki_read", { path: "Shared.md" }));
+    await assert.rejects(async () => session.tool("inbox_project", { id }));
+    results.push("denied");
+    return { data: { content: "Done" } };
+  });
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  ws.state.settings.toolLoading = "always";
+  const a = enroll(ws.inbox.principals);
+  const id = ws.projects.create({ name: "Shared project" });
+  ws.wiki.write("Shared.md", "# Shared\n");
+  ws.wiki.write("Private.md", "# Private\n[Shared](Shared.md)\n");
+  const read = id => ({ mode: "selected", ids: [id], actions: ["read"] });
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, { ...grants, resources: { wiki: read("Shared.md"), projects: read(id) } }, owner);
+  ws.inbox.service.external.mutate(a, "pip", request("@Pip read the shared page"));
+  await until(() => ws.state.runs[0]?.finished);
+  assert.equal(results[0]?.title, "Shared", ws.state.runs[0].detail);
+  assert.deepEqual(results[0].linkedFrom, []);
+  assert.equal(results[1].name, "Shared project");
+  assert.ok(!("folder" in results[1]));
+  assert.equal(results[2], "denied");
+});
+
 test("send-only requests run once after restart and settle without publishing a reply", async t => {
   const dir = tempDir(t);
   const fake = fakeClient(async (_id, _options, session) => {

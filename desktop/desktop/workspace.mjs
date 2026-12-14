@@ -1008,6 +1008,7 @@ export class Workspace {
         for (const call of run.calls ?? []) endCall(call, "stopped", undefined);
         // Teammates that were still working when Botkins closed (desktop/teamwork.mjs).
         for (const ask of run.teamwork ?? []) {
+          if (ask.inboxRequest) continue;
           if (ask.status === "waiting" || ask.status === "working") ask.status = "stopped";
           delete ask.intent;
           for (const step of ask.steps ?? []) if (step.status === "Running") step.status = "Interrupted";
@@ -2358,6 +2359,20 @@ export class Workspace {
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
     // Group chats are text only (except a project's own chat), and keep their members' names as the title.
+    if (/^@external:/i.test(prompt) && !agentSent && !from) {
+      if (!isOwnerOnlyChat(this, chat) || author?.memberId || also.length || context.scheduleId != null || context.panelId ||
+          context.taskId || context.workflowRunId || context.recipeEvent || context.reaction || proactiveCheck || chat.workflowId || chat.taskId) {
+        throw new Error("Only the owner can address an external teammate directly in a private chat.");
+      }
+      if (attachments.length || quote || rawMentions?.length || rawMerged?.length) throw new Error("Send one text message. Ask the bot to use inbox_send for files.");
+      const direct = this.teamwork.mention(chat, agent ? this.bot(agent.botId) : bot, prompt);
+      this.state.runs.unshift(direct);
+      chat.time = direct.time;
+      addUserMessage(chat, { role: "user", text: prompt, runId: direct.id, time: direct.time, ...clientMessageTag(clientMessageId) }, voiceId);
+      this.save();
+      this.notify();
+      return Promise.resolve();
+    }
     if (isGroup(chat) && !chat.projectChat && attachments.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     // "#" projects, wiki pages and files become text and attachments for the model (desktop/mentions.mjs).
@@ -2749,6 +2764,7 @@ export class Workspace {
     }
     const { delivery, ...messageOptions } = options;
     if (!this.active.has(chat.id) && !this.isCompacting(chat.id)) return this.send(chat.id, text, messageOptions);
+    if (!agentSent && !options.from && /^@external:/i.test(String(text).trimStart())) throw new Error("Wait for this turn to finish before addressing an external teammate directly.");
     if (isGroup(chat) && !chat.projectChat && options.attachments?.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     const defaultDelivery = this.state.settings.chatDisplay?.busyDelivery ?? "steer";
@@ -7241,6 +7257,7 @@ export class Workspace {
    */
   /** Who answers a group's message: the bots it names, or all in turn; in a project chat, the one agent picked for it. */
   speakersOf(chat, prompt, run, author) {
+    if (run?.inbox) return this.state.bots.filter(b => b.id === run.inbox.botId && chat.botIds.includes(b.id));
     if (run?.recipeEvent) {
       const id = run.recipeBotId;
       if (!chat.botIds?.includes(id) || !this.coordinator.authorCanUseBot(author, id)) return [];
@@ -7948,10 +7965,11 @@ export class Workspace {
       }
       // The project card events this catch-up reads; one posted while the member answers is read on its next turn.
       if (Number.isFinite(chat.cardSeq)) (task.cardSeen ??= {})[bot.id] = chat.cardSeq;
-      const catchUpText = catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), unseenFrom) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
+      const catchUpText = run.inbox ? this.inbox.prompt(this.inbox.validate(run, task).event)
+        : catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), unseenFrom) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
       // In a project chat, unseen user attachments (including the current turn's) ride along as
       // real session attachments so the answering agent sees images and files directly.
-      const attachments = chat.projectChat ? this.unseenProjectAttachments(chat, bot, task, unseenFrom) : undefined;
+      const attachments = chat.projectChat && !run.inbox ? this.unseenProjectAttachments(chat, bot, task, unseenFrom) : undefined;
       task.routerHold = routed?.record?.plan?.pattern === "cascade" && !routed.record.plan.done;
       let { text } = await this.sendTurn(session, run, task, bot, {
         prompt: catchUpText + (routed?.note || "") + handoff,
@@ -8762,7 +8780,7 @@ export class Workspace {
     }
     for (const agent of run.agents ?? []) if (!this.childWork.live.has(agent.id)) delete agent.stoppable;
     for (const ask of run.teamwork ?? []) {
-      if (this.childWork.live.has(ask.id)) continue;
+      if (ask.inboxRequest || this.childWork.live.has(ask.id)) continue;
       if (ask.status === "waiting" || ask.status === "working") ask.status = "stopped";
       delete ask.intent;
       for (const step of ask.steps ?? []) if (step.status === "Running") step.status = "Interrupted";

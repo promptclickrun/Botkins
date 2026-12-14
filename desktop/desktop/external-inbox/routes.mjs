@@ -67,8 +67,14 @@ export class InboxRoutes {
   }
 
   openWaits() {
-    return this.db.prepare(`SELECT scope, requestId FROM requests
+    return this.db.prepare(`SELECT scope, requestId, json_extract(origin, '$.chatId') AS chatId FROM requests
       WHERE finishedAt IS NULL AND requestedBy = 'bot' AND origin IS NOT NULL`).all();
+  }
+
+  latestUpdate(scope, requestId) {
+    const row = this.db.prepare(`SELECT data FROM events WHERE scope = ? AND requestId = ?
+      AND json_extract(data, '$.type') NOT IN ('request', 'renew') ORDER BY seq DESC LIMIT 1`).get(scope, requestId);
+    return row && JSON.parse(row.data);
   }
 
   waitingTurns() {

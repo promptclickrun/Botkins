@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { isOwnerOnlyChat } from "../continuity-guard.mjs";
 import { join } from "node:path";
 import { createExternalPrincipals, PRINCIPALS_DB } from "../external-agents/principals.mjs";
 import { InboxError } from "./contract.mjs";
@@ -22,6 +23,20 @@ export class InboxDelivery {
   connect() {
     this.identity ??= createExternalPrincipals({ dataDir: this.ws.dir, onChange: () => this.schedule() });
     this.open = createInboxService({ dataDir: this.ws.dir, principals: this.identity,
+      chatAccess: (id, botId, grant) => {
+        const chat = this.ws.state.chats.find(c => c.id === id);
+        if (!chat) return { ok: true }; // Other host adapters can own their own destinations.
+        if (!isOwnerOnlyChat(this.ws, chat) || !(chat.botIds ?? [chat.botId]).includes(botId)) {
+          return { ok: false, reason: "This chat is no longer available to that teammate." };
+        }
+        if (chat.projectId) {
+          const project = grant("project.read", chat.projectId);
+          if (!project.ok) return project;
+        }
+        if (!chat.botIds) return { ok: true };
+        const read = grant("chat.read", id);
+        return read.ok ? grant("chat.write", id) : read;
+      },
       botName: id => this.ws.state.bots.find(bot => bot.id === id)?.name });
     this.open.host.subscribe(() => this.schedule());
     this.ws.events.on("turn", this.onTurn);
@@ -78,11 +93,15 @@ export class InboxDelivery {
     try { return !!this.delegate(run, task, botId); }
     catch (error) { if (refused(error)) return false; throw error; }
   }
+  allows(run, task, action, id) {
+    const { provenance } = this.validate(run, task);
+    return this.principals.recheck(task.inboxProvenance ?? provenance, action, { id }).ok;
+  }
   // A reaction has no user message in the transcript. Rebuild it from the committed event.
   resumeMessage(run, chat) {
     try {
       const { event, status, leaseId } = this.validate(run);
-      if (chat.botId !== run.inbox.botId || (chat.main && run.forkId !== chat.activeFork)) return null;
+      if (!(chat.botIds ?? [chat.botId]).includes(run.inbox.botId) || (chat.main && run.forkId !== chat.activeFork)) return null;
       if (status.requestedBy === "external") {
         this.lease(run.inbox, status, leaseId);
         return chat.messages.find(m => m.role === "user" && m.runId === run.id);
@@ -109,9 +128,38 @@ export class InboxDelivery {
     if (status.state === "claimed") host.respond(ref, command("acknowledge", ref, { leaseId }));
     return leaseId;
   }
+  refreshAsks() {
+    let changed = false;
+    for (const run of this.ws.state.runs) for (const ask of run.teamwork ?? []) {
+      if (!ask.inboxRequest || ask.finished) continue;
+      let event;
+      try {
+        event = this.service.host.update(ask.botId, ask.fromBotId, ask.id, { chatId: run.chatId, turnId: run.id });
+      } catch (error) {
+        if (!refused(error)) throw error;
+        event = { state: "cancelled", at: Date.now() };
+      }
+      if (!event || (event.eventId && ask.lastInboxEvent === event.eventId)) continue;
+      ask.lastInboxEvent = event.eventId;
+      const text = event.message?.text && this.ws.scrubOutput(event.message.text);
+      if (event.state === "completed" || event.state === "cancelled" || event.state === "declined" || event.state === "failed") {
+        ask.finished = event.at;
+        ask.status = event.state === "completed" ? "answered" : event.state === "cancelled" ? "stopped" : "failed";
+        if (ask.status === "answered" && text) ask.reply = text;
+        if (ask.status === "failed") ask.error = text || "The external teammate could not complete this request.";
+        delete ask.intent;
+      } else {
+        ask.status = "working";
+        if (text) ask.intent = text.slice(0, 500);
+      }
+      changed = true;
+    }
+    if (changed) { this.ws.save(); this.ws.notify(); }
+  }
   pump() {
     if (this.closed || this.ws.closing) return;
     try {
+      this.refreshAsks();
       for (const [chatId, task] of this.ws.active) {
         if (!task.run?.inbox || task.stopped) continue;
         try { this.validate(task.run, task); }
@@ -162,7 +210,7 @@ export class InboxDelivery {
       host.bind(ref, chatId);
     }
     const chat = ws.state.chats.find(c => c.id === chatId);
-    if (!chat || chat.botId !== ref.botId) {
+    if (!chat || !(chat.botIds ?? [chat.botId]).includes(ref.botId)) {
       if (chatId) host.removeChats([chatId]);
       return;
     }
