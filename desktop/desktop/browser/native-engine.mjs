@@ -1248,7 +1248,17 @@ export class NativeBrowserEngine {
               if (!this.isConnected || this.readOnly || this.matches(':disabled') ||
                   (!this.isContentEditable && !this.matches('textarea,input:not([type=file]):not([type=hidden])'))) return false;
               this.focus();
-              if (!this.matches(':focus')) return false;
+              // In a background tab :focus is false even for the actual editing target.
+              const ownsFocus = () => {
+                let target = this;
+                while (target) {
+                  const root = target.getRootNode();
+                  if (root.activeElement !== target) return false;
+                  target = root.host;
+                }
+                return true;
+              };
+              if (!ownsFocus()) return false;
               if (clear) {
                 if ("value" in this && typeof this.value === "string") {
                   this.select();
@@ -1256,7 +1266,7 @@ export class NativeBrowserEngine {
                   window.getSelection().selectAllChildren(this);
                 }
               }
-              return this.isConnected && this.matches(':focus');
+              return this.isConnected && ownsFocus();
             }`,
             arguments: [{ value: Boolean(args.clear) }],
             returnByValue: true,
