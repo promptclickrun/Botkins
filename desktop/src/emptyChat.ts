@@ -1,6 +1,6 @@
 // A new chat nobody wrote in is archived when the person leaves it, so the lists keep only
 // conversations. The phone app follows the same rule for its own navigation.
-import type { Chat, State } from "./types";
+import type { Chat, Project, State } from "./types";
 
 type Busy = Pick<State, "streams" | "queued">;
 
@@ -31,10 +31,11 @@ export function leftEmpty(chat: Chat | undefined, state: Busy, draft = "", reope
  * For "Start a new chat" when a bot is selected: the bot's new chat nobody wrote in, if it has
  * one, so that a second is not made. One still in the lists comes first; else the newest that was
  * archived when it was left, which the caller takes out of the archive. Without this each
- * select-and-leave would leave one more archived empty chat. A group's chat and a chat started in
- * a project are not the bot's plain new chat, so they are never reused.
+ * select-and-leave would leave one more archived empty chat. Only reuse a matching project and folder.
  */
-export function newChatToReuse(chats: Chat[], botId: string, state: Busy, person = "owner") {
-  const mine = chats.filter((chat) => chat.botId === botId && (chat.createdBy ?? "owner") === person && !chat.botIds && !chat.projectId && blank(chat, state));
+export function newChatToReuse(chats: Chat[], botId: string, state: Busy, person = "owner", project?: Project) {
+  const mine = chats.filter((chat) => chat.botId === botId && (chat.createdBy ?? "owner") === person && !chat.botIds &&
+    (chat.projectId ?? undefined) === project?.id && !chat.folder && blank(chat, state) &&
+    (!project || (chat.mode ?? "default") === (project.folder ? project.mode ?? "default" : "default")));
   return mine.find((chat) => !chat.archived) ?? mine.filter((chat) => chat.archived).sort((a, b) => b.time - a.time)[0];
 }

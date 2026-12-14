@@ -157,6 +157,7 @@ test("WorkStory hides only thoughts or tool calls when their switch is off, and 
 
   const settingsHtml = renderToStaticMarkup(
     React.createElement(ChatDisplaySettings, {
+      windowState: { settings: {}, projects: [] },
       settings: { work: "lines", showUpdates: true, showThinking: true, tools: true, completionPosition: "latest", botTap: "main", busyDelivery: "steer" },
       change: async () => {},
       fail: () => {},

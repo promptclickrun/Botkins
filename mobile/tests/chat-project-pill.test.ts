@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createElement as el } from "react";
 import { MODE_LABELS, projectBlock, sortedProjects } from "../src/features/bots/projectAccess";
 import type { Bot, ChatSummary, Preferences, Project } from "../src/link/types";
+import { scopeId } from "../src/state/unified";
 import { mount, phoneModule } from "./render-phone";
 
 const stub = (name: string) => ({ children, ...props }: Record<string, unknown>) =>
@@ -73,7 +74,7 @@ test("ProjectPill shows only the selected project name and keeps mode/folder in 
   const { root, unmount } = await mount(
     el(ProjectPill, {
       chat,
-      projects: [project],
+      projects: [project, { ...project, id: scopeId("other", project.id) }],
       settings: undefined,
       bots: new Map([[bot.id, bot]]),
     }),
@@ -85,6 +86,7 @@ test("ProjectPill shows only the selected project name and keeps mode/folder in 
     assert.equal(button.props.accessibilityLabel, "Project, Botkins");
     assert.equal(button.props.style.maxWidth, "100%");
     const menu = root.root.findByType("MenuView" as never);
+    assert.deepEqual(menu.props.actions[0].subactions.map((a: { id: string }) => a.id), ["project:", "project:p1"]);
     assert.deepEqual(
       menu.props.actions.map((a: { id: string }) => a.id),
       ["project", "mode", "folder"],

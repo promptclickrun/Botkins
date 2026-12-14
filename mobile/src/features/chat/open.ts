@@ -2,7 +2,7 @@ import { router } from "expo-router";
 import { openChat } from "./navigate";
 import type { BoardItem } from "@/link/types";
 import { workAccess } from "@/features/home/briefActivity";
-import { api, attempt, boundApi, hostView } from "@/state/link";
+import { api, attempt, boundApi, defaultThreadProject, hostView, startBotThread } from "@/state/link";
 import { hostOfId, parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -56,7 +56,8 @@ export async function openBotChat(botId: string, tap = useChatPrefs.getState().b
   // In the unified Inbox the merged meta can belong to an entirely different computer.
   const main = viewer?.main ?? meta?.capabilities.includes("main-chat-v1");
   const person = viewer?.personId ?? (meta?.you?.kind === "member" ? meta.you.memberId : "owner");
-  const held = chatForTap(chats, botId, tap === "main" && !main ? "latest" : tap, person);
+  // Don't reopen an unrelated empty chat in place of a new project thread.
+  const held = tap === "new" && defaultThreadProject(botId) ? null : chatForTap(chats, botId, tap === "main" && !main ? "latest" : tap, person);
   if (viewer && (!viewer.live || !viewer.createChat || !viewer.viewChats)) {
     // A cached chat can open while reconnecting. Never create, unarchive or mark read offline.
     if (viewer.viewChats && held && !held.archived) openChat(held.id);
@@ -66,7 +67,7 @@ export async function openBotChat(botId: string, tap = useChatPrefs.getState().b
   // An empty chat that was archived when it was left is used again.
   if (held?.archived) api.setChatFlags(held.id, { archived: false }).catch(() => {});
   void markBotRead(botId, { quiet: true });
-  const id = held?.id ?? (await attempt(tap === "main" && main ? api.mainChat(botId) : api.createChat(botId)));
+  const id = held?.id ?? (await attempt(tap === "main" && main ? api.mainChat(botId) : startBotThread(botId)));
   if (id) openChat(id);
 }
 
@@ -94,7 +95,7 @@ export async function openInboxMain(botId: string, viewer: ReturnType<typeof wor
 
 /** Starts a fresh chat with a bot. */
 export async function newBotChat(botId: string) {
-  const id = await attempt(api.createChat(botId));
+  const id = await attempt(startBotThread(botId));
   if (id) openChat(id);
 }
 
@@ -103,7 +104,7 @@ export async function newBotChat(botId: string) {
  * with the card pinned above the field. The card goes with the person's first message.
  */
 export async function discussBoardItem(item: BoardItem) {
-  const id = await attempt(api.createChat(item.botId));
+  const id = await attempt(startBotThread(item.botId));
   if (id) openChat(id, { board: item.id });
 }
 
@@ -112,7 +113,7 @@ export async function discussBoardItem(item: BoardItem) {
  * "Let's do it! **title**" and the body are sent there, and then the idea is marked as said yes.
  */
 export async function actOnIdea(item: BoardItem) {
-  const id = await attempt(api.createChat(item.botId));
+  const id = await attempt(startBotThread(item.botId));
   if (!id) return;
   openChat(id);
   const destHostId = parseScopedId(id)?.hostId ?? useApp.getState().pairing?.serverId;

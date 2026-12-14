@@ -3,7 +3,7 @@
 import { useLocalSearchParams } from "expo-router";
 import { useEffect } from "react";
 import { openLiveVoice } from "@/features/voice/api";
-import { api, attempt } from "@/state/link";
+import { attempt, startBotThread } from "@/state/link";
 import { Loading } from "@/ui";
 import { type BotOpens, lastOrNewChat, showChat, switchToHost, whenSynced } from "./opening";
 
@@ -13,7 +13,7 @@ export default function OpenBot() {
     void (async () => {
       await switchToHost(host);
       await whenSynced();
-      const chat = opens === "new" ? await attempt(api.createChat(id)) : await lastOrNewChat(id);
+      const chat = opens === "new" ? await attempt(startBotThread(id)) : await lastOrNewChat(id);
       if (!chat) return;
       showChat(chat);
       if (opens === "talk") openLiveVoice(chat, id);

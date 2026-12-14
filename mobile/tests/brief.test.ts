@@ -5,7 +5,7 @@ import { act, createElement as el } from "react";
 import * as brief from "../src/features/home/briefActivity";
 import { needsYou } from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
-import { rescopeMobileResult, routeMobileCall, scopeId } from "../src/state/unified";
+import { rescopeMobileResult, routeMobileCall, scopeId, scopePartsForHost } from "../src/state/unified";
 import { mount, phoneModule } from "./render-phone";
 
 const today = new Date().setHours(0, 0, 0, 0);
@@ -112,7 +112,7 @@ function screens(pool = []) {
   const prefs = { usePrefs, setPrefs: usePrefs.setState, INBOX_CLEAR_LIMIT: 400 };
   const opened: unknown[] = [];
   const open = (target: unknown) => opened.push(target);
-  const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {} });
+  const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": { pooledEntries: () => pool } });
   const kit = new Proxy({
     useTheme: () => ({ colors: {}, control: { row: 54, icon: 40 } }),
     useTabReady: () => true, useFrozenWhenHidden: (value) => value, space: {}, radius: {},
@@ -520,7 +520,7 @@ test("clear all hides only optional cards and updates across Work and Inbox; Und
   assert.equal(useApp.getState().parts.chats[0], chat);
 });
 
-async function newChatPicker(t, inbox, bots, projects = [], pool = []) {
+async function newChatPicker(t, inbox, bots, projects = [], pool = [], { defaultProject, project }: { defaultProject?: string; project?: string } = {}) {
   const previous = useApp.getState();
   const { imports } = screens(pool);
   const calls = [];
@@ -529,13 +529,14 @@ async function newChatPicker(t, inbox, bots, projects = [], pool = []) {
   const api = { createChat: record("one"), createGroupChat: record("group"), startProjectChat: record("project") };
   const NewChat = phoneModule("../src/features/chat/NewChat", { ...imports,
     "react-native": { ...imports["react-native"], ActivityIndicator: "ActivityIndicator" },
-    "expo-router": { useLocalSearchParams: () => ({ inbox }), router: { replace: () => {} } },
+    "expo-router": { useLocalSearchParams: () => ({ inbox, project }), router: { replace: () => {} } },
+    "@/state/chatPrefs": { useChatPrefs: select => select({ defaultProject }) },
     "@/state/hooks": { ...imports["@/state/hooks"], useHostCapability: () => false },
     "@/state/link": { attempt: async p => p, api, boundApi: () => ({ api, isCurrent: () => true }) },
     "../projects/ProjectFolders": { FolderChoice: "FolderChoice" },
   }).default;
   useApp.setState({ pairing: { serverId: "a" }, link: "online", synced: true, unified: pool.length > 0,
-    unifiedHosts: pool.map(({ pairing }) => ({ id: pairing.serverId, primary: pairing.serverId === "a" })), parts: { bots, projects } });
+    unifiedHosts: pool.map(({ pairing }) => ({ id: pairing.serverId, primary: pairing.serverId === "a" })), parts: { meta: { serverId: "a", capabilities: [] }, settings: {}, bots, projects } });
   const screen = await mount(el(NewChat));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const tree = screen.root.root;
@@ -562,6 +563,59 @@ test("New group chat opens in group mode and only submits bots on the same permi
 });
 
 const pickerBots = ["1", "2", "3"].map(id => ({ id, name: id }));
+
+test("Threads starts with the phone's project, respects a one-off choice and clears a lost project", async t => {
+  const projects = [{ id: "p", name: "First" }, { id: "q", name: "Second" }];
+  const { pick, select, projectChoice, update, calls } = await newChatPicker(t, undefined, pickerBots, projects, [], { defaultProject: scopeId("a", "p") });
+  assert.equal(projectChoice("First").state, "on");
+  await pick("1");
+  await select("No project");
+  await pick("2");
+  await select("Second");
+  await pick("3");
+  await update({ projects: [projects[0]] });
+  await pick("1");
+  assert.deepEqual(calls, [["project", ["1"], "p", "default", undefined], ["one", "2"], ["project", ["3"], "q", "default", undefined], ["one", "1"]]);
+});
+
+test("New thread from a project wins over the default", async t => {
+  const projects = [{ id: "p", name: "First" }, { id: "q", name: "Second" }];
+  const { pick, update, calls } = await newChatPicker(t, undefined, pickerBots, [], [], { defaultProject: scopeId("a", "p"), project: "q" });
+  await update({ projects });
+  await pick("2");
+  assert.deepEqual(calls, [["project", ["2"], "q", "default", undefined]]);
+});
+
+test("Unified matches the computer and checks its own grants before selecting the default", async t => {
+  const pool = ["a", "b"].map(serverId => ({
+    pairing: { serverId }, synced: true, link: "online",
+    parts: scopePartsForHost({
+      meta: { serverId, name: serverId, capabilities: [] }, settings: { access: { allBots: serverId === "a" } },
+      bots: [{ id: "1", name: serverId + "1", access: { projects: ["p"] } }, { id: "2", name: serverId + "2" }],
+      projects: [{ id: "p", name: serverId }],
+    }, serverId, serverId, "a"),
+  }));
+  const bots = pool.flatMap(h => h.parts.bots);
+  const projects = pool.flatMap(h => h.parts.projects);
+  const { tree, projectChoice, pick, calls } = await newChatPicker(t, "one", bots, projects, pool, { defaultProject: scopeId("b", "p") });
+  assert.equal(projectChoice("b").state, "on");
+  for (const name of ["a1", "b2"]) assert.ok(tree.findByProps({ accessibilityLabel: name }).props.disabled);
+  await pick("b1");
+  assert.deepEqual(calls, [["project", [scopeId("b", "1")], scopeId("b", "p"), "default", undefined]]);
+});
+
+test("Inbox drops a group default if the project gains a folder", async t => {
+  const projects = [{ id: "p", name: "First" }, { id: "q", name: "Second" }];
+  const { pick, start, projectChoice, update, calls } = await newChatPicker(t, "group", pickerBots, projects, [], { defaultProject: scopeId("a", "p") });
+  assert.equal(projectChoice("First").state, "on");
+  await pick("1");
+  await pick("2");
+  await start();
+  await update({ projects: [{ ...projects[0], folder: "/work" }, projects[1]] });
+  assert.equal(projectChoice("No project").state, "on");
+  await start();
+  assert.deepEqual(calls, [["project", ["1", "2"], "p", "default", undefined], ["group", ["1", "2"]]]);
+});
 
 test("group count and submission follow live visibility without restoring removed choices", async t => {
   const { tree, pick, update, checked, start, calls } = await newChatPicker(t, "group", pickerBots);
@@ -628,7 +682,7 @@ test("a replacement computer with the same local ids cannot inherit selected bot
   await select("First");
   await pick("1");
   await pick("2");
-  await act(async () => useApp.setState({ pairing: { serverId: "b" }, parts: { bots: pickerBots, projects: [project] } }));
+  await act(async () => useApp.setState({ pairing: { serverId: "b" }, parts: { meta: { serverId: "b", capabilities: [] }, settings: {}, bots: pickerBots, projects: [project] } }));
   assert.deepEqual(checked(), []);
   assert.equal(projectChoice("No project").state, "on");
   assert.equal(tree.findByType("Sheet").props.actionDisabled, true);

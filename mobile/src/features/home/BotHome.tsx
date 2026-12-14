@@ -22,7 +22,7 @@ import { openChat } from "@/features/chat/navigate";
 import { unreadBotIds } from "@/features/chat/unread";
 import type { Bot } from "@/link/types";
 import { activityLabel, useBotActivity, useBots, useCan, useCanArrange, useCapability, useChats, useOnline, useReady } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, startBotThread } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { applyCanonicalCarouselOrder, canonicalBotRef, SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
@@ -726,7 +726,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   if (make === "ask")
     return (
       <Waiting strip={strip}>
-        <EmptyState art={<BotAvatar bot={bot} size={96} />} title={bot.name} text="No chat yet." action="Start a chat" onAction={() => void attempt(api.createChat(bot.id))} />
+        <EmptyState art={<BotAvatar bot={bot} size={96} />} title={bot.name} text="No chat yet." action="Start a chat" onAction={() => void attempt(startBotThread(bot.id))} />
       </Waiting>
     );
   if (failed === bot.id)

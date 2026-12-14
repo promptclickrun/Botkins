@@ -13,7 +13,8 @@ import type { ProfileHost } from "@/link/profile";
 import { relayFetch } from "@/link/relay";
 import { streamFetch } from "@/link/stream";
 import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
-import { textMode, useChatPrefs } from "./chatPrefs";
+import { loadChatPrefs, textMode, useChatPrefs } from "./chatPrefs";
+import { liveProjectParts, projectForBot } from "./threadProjects";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
 import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
@@ -866,6 +867,7 @@ function retrySavedStorage() {
 export async function prepareShortcutPairings() {
   if (savedStorageLocked) await retrySavedStorage();
   if (savedStorageLocked) throw new Error("Unlock your phone and try again.");
+  await loadChatPrefs();
 }
 
 /** A user action can skip the target's offline backoff, never its peers'. */
@@ -1793,6 +1795,19 @@ export const api = new Proxy({} as Api, {
   },
 });
 
+export function defaultThreadProject(botId: string) {
+  const state = useApp.getState();
+  const host = hostOfId(botId, state.pairing?.serverId ?? null);
+  const source = state.unified ? host && pool.get(host) : state;
+  return source ? projectForBot(liveProjectParts(source), botId, useChatPrefs.getState().defaultProject) : undefined;
+}
+
+/** Direct starts only. The New chat sheet submits its own choice, including No project. */
+export function startBotThread(botId: string) {
+  const project = defaultThreadProject(botId);
+  return project ? api.startProjectChat([botId], project) : api.createChat(botId);
+}
+
 /** Binds calls to the computer active right now; if the person switches computers mid-flow, `isCurrent()` turns false and further calls are ignored. */
 export function boundApi(): { api: Api; isCurrent: () => boolean } {
   const host = client;
@@ -1856,7 +1871,10 @@ export function bindBotHost(botId: string): BoundBotHost {
     isAlive,
     async createChat(signal) {
       if (!pinnedClient || !targetHostId || !isAlive()) throw new LinkError("offline", "Reconnect to that computer first.");
-      const chat = await pinnedClient.callWithSignal<string>("createChat", signal, rawBotId);
+      const project = defaultThreadProject(botId);
+      const chat = project
+        ? await pinnedClient.callWithSignal<string>("startProjectChat", signal, [rawBotId], unscopeId(project))
+        : await pinnedClient.callWithSignal<string>("createChat", signal, rawBotId);
       if (signal.aborted || !isAlive() || (unified && currentOf(kept)?.serverId !== primaryHostId)) {
         throw new LinkError("offline", "The computer changed. Try again.");
       }

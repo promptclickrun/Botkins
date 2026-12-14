@@ -12,7 +12,7 @@ import { actOnIdea, discussBoardItem } from "@/features/chat/open";
 import type { BoardItem, Bot, CardProvenance, Panel, ProvenanceSource } from "@/link/types";
 import { cronLabel } from "@/features/work/cron";
 import { useBots, useCan, useCapability, usePart, useReady } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { api, attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { ago, upcoming } from "@/state/time";
@@ -47,7 +47,7 @@ const openPanelRoutine = (id: string) => router.push({ pathname: "/today/routine
 
 /** Starts a chat with a bot with text waiting in its message box. */
 async function askBot(botId: string, text: string) {
-  const id = await attempt(api.createChat(botId));
+  const id = await attempt(startBotThread(botId));
   if (id) openChat(id, { draft: text });
 }
 const BODY_CLIP = 84; // About four lines of small Markdown.

@@ -8,6 +8,7 @@ import { MODE_LABELS, projectBlock, sortedProjects } from "@/features/bots/proje
 import type { Bot, ChatMode, ChatSummary, Preferences, Project } from "@/link/types";
 import { useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { sameComputer } from "@/state/threadProjects";
 import { Markdown, radius, space, T, Tap, useTheme } from "@/ui";
 
 const MODES: ChatMode[] = ["default", "plan", "yolo"];
@@ -16,7 +17,7 @@ type ProjectContext = { chat: ChatSummary; projects: Project[] | undefined; sett
 
 /** "Project" (No project, then each project, greyed out with the reason when the chat's bots can't use it) and, for a project with a folder, "Mode". */
 export function projectActions({ chat, projects, settings, bots }: ProjectContext, multiple = false): MenuAction[] {
-  const list = sortedProjects(projects);
+  const list = sortedProjects(projects?.filter(project => sameComputer(project.id, chat.id)));
   if (!list.length) return [];
   const members = (chat.botIds?.length ? chat.botIds : [chat.botId]).flatMap((id) => bots.get(id) ?? []);
   const group = members.length > 1;

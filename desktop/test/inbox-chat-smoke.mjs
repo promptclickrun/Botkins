@@ -285,6 +285,36 @@ async function firstOpen(unified) {
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op !== "view")), [["main", prefix + "lake"]]);
 }
 
+async function defaultProject() {
+  const page = await openInbox(false);
+  const seed = () => page.evaluate(() => {
+    window.fixture.projects = [{ id: "garden", name: "Garden", todos: [] }, { id: "home", name: "Home", todos: [] }];
+    window.botkins.startProjectChat = async (ids, project) => { window.calls.push(["project", ...ids, project]); return "recent"; };
+    window.publish();
+  });
+  await seed();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Chat", exact: true }).click();
+  await settings.getByLabel("Default project", { exact: true }).selectOption({ label: "Garden" });
+  for (const override of ["home", "", undefined]) {
+    await page.reload();
+    await page.locator(".inbox").waitFor();
+    await seed();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Chat", exact: true }).click();
+    const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "New chat" }) });
+    const picker = dialog.getByLabel("Project", { exact: true });
+    await expect(picker).toHaveValue("garden");
+    if (override !== undefined) await picker.selectOption(override);
+    await dialog.getByRole("button", { name: /Scout/ }).click();
+    await expect(dialog).toBeHidden();
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op === "project" || op === "new")),
+      [override === "" ? ["new", "one"] : ["project", "one", override ?? "garden"]]);
+  }
+  await page.close();
+}
+
 async function pinnedView() {
   const page = await openInbox(true);
   const pin = page.getByRole("button", { name: "Reed, Main chat, Studio" });
@@ -379,6 +409,7 @@ async function directory() {
 }
 
 try {
+  await defaultProject();
   await pinnedView();
   await directory();
   const startup = await openInbox(false);

@@ -99,6 +99,7 @@ import DictationCapture from "./DictationCapture";
 import { memberTeam, teamCan } from "./teamAccess";
 import { chatMentionPeople } from "./peopleView";
 import { leftEmpty, newChatToReuse } from "./emptyChat";
+import { defaultThreadProject } from "./threadProject";
 import { allUnreadChats, botUnreadChats, keptUnread } from "./unread";
 import { chatsPageUnreadChats } from "./chatSections";
 import "glisse/styles.css";
@@ -794,7 +795,7 @@ function App() {
   }
   /** A chat about a Feed, Ideas or Goals card. `send` sends the text; otherwise it waits in the message box. */
   async function boardChat(botId: string, text: string, send: boolean, item?: BoardItem) {
-    const id = await newChat(botId);
+    const id = await newThread(botId);
     // A Today item goes along as a record: the chat shows a card for it and the bot reads it.
     const mention: DraftMention | undefined = item && { kind: "board", id: item.id, label: item.title };
     const isOwnerDest = state?.remote?.using?.member !== true;
@@ -807,7 +808,7 @@ function App() {
   }
   /** A new chat with the primary bot and a prepared message, not sent. A page comes as a "#" mention. */
   async function wikiChat(text: string, wikiPage?: { path: string; title: string }) {
-    const id = await newChat(state!.bots[0].id);
+    const id = await newThread(state!.bots[0].id);
     const mention: DraftMention | undefined = wikiPage && { kind: "wiki", path: wikiPage.path, label: wikiPage.title };
     setDrafts((prev) => ({ ...prev, [id]: text }));
     if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
@@ -886,11 +887,13 @@ function App() {
     window.addEventListener("botkins-open-bot", show);
     return () => window.removeEventListener("botkins-open-bot", show);
   }, []);
-  async function newChat(id: string, place: "Chats" | "Home" = "Chats") {
-    const key = await api.createChat(id);
-    receiveSnapshot(await api.snapshot());
-    open(key, undefined, place);
+  async function newChat(id: string, place: "Chats" | "Home" = "Chats", projectId?: string) {
+    const key = projectId ? await api.startProjectChat([id], projectId) : await api.createChat(id);
+    await openNew(key, place);
     return key;
+  }
+  function newThread(id: string, place: "Chats" | "Home" = "Chats") {
+    return newChat(id, place, state && defaultThreadProject(state, id)?.id);
   }
   // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
   const keepsMain = !state?.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
@@ -974,12 +977,13 @@ function App() {
       // archived yet: the archiving of a chat just left may still be on its way.
       if (state?.settings.botTap === "new" && teamCan(state, "chats", "create")) {
         markBotRead(b.id);
-        const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId);
+        const project = defaultThreadProject(state, b.id);
+        const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId, project);
         if (blank) {
           if (blank.archived) reopenedChats.current.add(blank.id);
           void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id, undefined, "Home")).catch(fail);
         }
-        else void newChat(b.id, "Home").catch(fail);
+        else void newChat(b.id, "Home", project?.id).catch(fail);
         return;
       }
       let visited: string | null = null;
@@ -996,7 +1000,7 @@ function App() {
         open(c.id, undefined, "Home");
       } else {
         markBotRead(b.id);
-        if (state && teamCan(state, "chats", "create")) void newChat(b.id, "Home").catch(fail);
+        if (state && teamCan(state, "chats", "create")) void newThread(b.id, "Home").catch(fail);
         else nav("Chats");
       }
     });
@@ -1041,7 +1045,7 @@ function App() {
       if (command === "new" || command === "clear") {
         // In a Main chat both clear its context in place; the Main chat stays the same chat.
         if (chat?.main) await api.changeMainFork(chat.id, "reset", undefined, chat.activeFork);
-        else await newChat(bot?.id || state!.bots[0].id);
+        else await newThread(bot?.id || state!.bots[0].id);
         clear();
         return;
       }
@@ -1305,7 +1309,7 @@ function App() {
       setModal("chat");
     },
     showChats: () => nav("Chats"),
-    newChatWith: (id) => void newChat(id).catch(fail),
+    newChatWith: (id) => void newThread(id).catch(fail),
     botPage: (id) => botPage(id),
     proactiveSetup: (id) => botPage(id, true),
     capabilities: (id) => settings("Capabilities", id),
@@ -1444,7 +1448,7 @@ function App() {
   // "@bot prompt" in the palette: a new thread with that bot, the prompt sent at once.
   const paletteThread = (botId: string, prompt: string) =>
     void (async () => {
-      const id = await newChat(botId);
+      const id = await newThread(botId);
       const tz = state?.remote?.using?.member !== true ? detectClientTimeZone() : undefined;
       await api.send(id, prompt, tz ? { tz } : undefined);
     })().catch(fail);
@@ -1762,7 +1766,7 @@ function App() {
             openSpace={openSpace}
             openRoutines={routines}
             openBot={() => botPage(deferredBot.id)}
-            newThread={canChat ? () => void newChat(deferredBot.id).catch(fail) : undefined}
+            newThread={canChat ? () => void newChat(deferredBot.id, "Chats", workspaceProject.id).catch(fail) : undefined}
           />
           </ProjectWorkspace>
         ) : deferredChat && deferredBot ? (
@@ -1812,7 +1816,7 @@ function App() {
             openSpace={openSpace}
             openRoutines={routines}
             openBot={() => botPage(deferredBot.id)}
-            newThread={canStart ? () => void newChat(deferredBot.id).catch(fail) : undefined}
+            newThread={canStart ? () => void newThread(deferredBot.id).catch(fail) : undefined}
           />
           </div>
         ) : deferredProfileBot ? (
@@ -2067,7 +2071,7 @@ function App() {
         )}
         {(modal === "chat" || modal === "group") && canStart && (
           <NewChat
-            key={inbox ? inboxSession(state) : undefined}
+            key={inboxSession(state)}
             state={inbox ? { ...state, bots: inbox.createWith } : state}
             groupOnly={modal === "group"}
             project={chatProject}
