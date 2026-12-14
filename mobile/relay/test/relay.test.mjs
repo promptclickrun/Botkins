@@ -1027,7 +1027,19 @@ describe(NODE_RELAY ? "relay (node)" : "relay (wrangler dev)", { timeout: 300_00
     assert.equal((await putSpace(r, share, body, { expiresAt: Date.now() + MAX_SPACE_LIFE + 60_000 })).status, 400);
     assert.equal((await putSpace(r, share, body, { expiresAt: Date.now() - 1 })).status, 400);
     // 4 MiB at most, and at least a nonce and a tag.
-    assert.equal((await putSpace(r, share, sealedCopy(4 * MiB + 1))).status, 413);
+    // The relay can return 413 from Content-Length while the upload is still
+    // in flight. Don't reuse that connection for the following read.
+    const oversized = sealedCopy(4 * MiB + 1);
+    const headers = spaceProof(r, share, { body: oversized, expiresAt });
+    const status = await new Promise((resolve, reject) => {
+      const upload = http.request(base + `/v1/spaces/${share.id}`, { method: "PUT", headers }, (response) => {
+        resolve(response.statusCode);
+        response.destroy();
+      });
+      upload.on("error", reject);
+      upload.end(oversized);
+    });
+    assert.equal(status, 413);
     assert.equal((await putSpace(r, share, sealedCopy(27))).status, 400);
     assert.equal((await readSpace(share)).status, 404, "nothing was kept");
     assert.equal((await putSpace(r, share, sealedCopy(4 * MiB))).status, 204, "the largest copy");
