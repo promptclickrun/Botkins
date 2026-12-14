@@ -26,7 +26,7 @@ import {
 } from "./shared";
 
 export default function CredentialEditor() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, kind } = useLocalSearchParams<{ id: string; kind?: string }>();
   const gate = useGate();
   const credential = usePart("credentials")?.find((item) => item.id === id);
   const synced = useApp((state) => state.synced);
@@ -38,7 +38,7 @@ export default function CredentialEditor() {
     );
   if (id !== "new" && !credential)
     return <Sheet title="Credential">{synced ? <EmptyState title="This credential is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Sheet>;
-  return <Editor key={id} credential={credential} />;
+  return <Editor key={id} credential={credential} initialKind={kind === "payment-card" ? "payment-card" : "api-key"} />;
 }
 
 type Draft = {
@@ -66,8 +66,8 @@ type Draft = {
   dateOfBirth: string;
   idAddress: string;
 };
-const draftOf = (credential: Credential | undefined): Draft => ({
-  kind: credential?.kind ?? "api-key",
+const draftOf = (credential: Credential | undefined, initialKind: CredentialKind): Draft => ({
+  kind: credential?.kind ?? initialKind,
   name: credential?.name ?? "",
   username: credential?.username ?? "",
   website: credential?.website ?? "",
@@ -95,11 +95,11 @@ const EXTRA_KINDS: { value: CredentialKind; label: string }[] = (["totp", "payme
 const CARD_TYPES: { value: PaymentCardType; label: string }[] = (["credit", "debit", "prepaid", "other"] as const).map((value) => ({ value, label: PAYMENT_CARD_TYPE_LABEL[value].replace(" card", "") }));
 const ID_TYPES: { value: IdCardType; label: string }[] = (["drivers-license", "state-id", "passport", "national-id", "other"] as const).map((value) => ({ value, label: ID_CARD_TYPE_LABEL[value] }));
 
-function Editor({ credential }: { credential: Credential | undefined }) {
+function Editor({ credential, initialKind }: { credential: Credential | undefined; initialKind: CredentialKind }) {
   const proton = useProtonSupport();
   const { colors } = useTheme();
   const computer = useComputerName();
-  const [start] = useState(() => draftOf(credential));
+  const [start] = useState(() => draftOf(credential, initialKind));
   const [draft, setDraft] = useState(start);
   // Secrets being typed. Sent once and cleared straight after.
   const [value, setValue] = useState("");

@@ -11,6 +11,7 @@ import { Badge, brand, Dot, Group, IconTile, Label, Loading, Page, Row, space, T
 import { connectorShortLabel, recipientChannelLabel, type RecipientGrant } from "@/features/settings/permissionsShared";
 import { byName, CredentialMark, credentialLine, desktopVault, GateView, KeptNote, loadManagers, ManagerMark, managerBadge, type ToolCredential, useComputerName, useGate, useManagers, useProtonSupport } from "./shared";
 import { LinkWalletSection } from "./LinkWalletSection";
+import { splitWallet } from "../../../../desktop/src/shared/wallet";
 
 const GRANT_META: Record<string, { label: string; tone: "success" | "warning" | "danger" | "neutral" }> = {
   always: { label: "Always allow", tone: "success" },
@@ -118,11 +119,24 @@ function Body() {
       },
     ]);
 
-  const saved = (credentials ?? []).filter((credential) => credential.source === "vault").sort(byName);
-  const linked = (credentials ?? []).filter((credential) => credential.source !== "vault").sort(byName);
+  const { cards, remaining } = splitWallet([...(credentials ?? [])].sort(byName));
+  const saved = remaining.filter((credential) => credential.source === "vault");
+  const linked = remaining.filter((credential) => credential.source !== "vault");
 
   return (
     <Page title="Credentials" caption="Kept on your computer" onRefresh={reload} refreshing={refreshing}>
+      <View>
+        <Label>Wallet</Label>
+        {!credentials ? <Loading /> : (
+          <Group>
+            {cards.map((credential) => (
+              <Row key={credential.id} leading={<CredentialMark credential={credential} />} title={credential.name} subtitle={credentialLine(credential)} chevron onPress={() => open(credential.id)} />
+            ))}
+            <Row leading={<IconTile icon={Plus} color={colors.accent} size={36} />} title="Add a payment card" tone="accent"
+              onPress={() => router.push({ pathname: "/credentials/[id]", params: { id: "new", kind: "payment-card" } })} />
+          </Group>
+        )}
+      </View>
       <View>
         <Label>{"Saved on " + computer}</Label>
         {!credentials ? (
