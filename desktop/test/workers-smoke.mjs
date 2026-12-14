@@ -145,7 +145,7 @@ try {
 
   // The Agents segment opens the side pane's Agents tab: every worker of the chat, one nested under its parent.
   await agentsSegment.click();
-  const pane = page.getByRole("complementary", { name: "Side pane" });
+  const pane = page.getByRole("complementary", { name: "Studio" });
   await pane.getByRole("tab", { name: "Agents", exact: true }).waitFor();
   assert.equal(await pane.getByRole("tab", { name: "Agents", exact: true }).getAttribute("aria-selected"), "true", "the Agents tab is in front");
   const list = pane.getByRole("region", { name: "Agents" });

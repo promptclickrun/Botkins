@@ -31,10 +31,10 @@ export function clampSideColumnWidth(requested: number | null | undefined, viewp
 }
 
 /**
- * Below this window width, a side pane open beside the chat folds the side column to the menu's
+ * Below this window width, Studio beside the chat folds the side column to the menu's
  * rail so the chat stays readable alongside the pane.
  */
-export const SIDE_COL_AUTO_COMPACT_BELOW = 1440;
+export const SIDE_COL_AUTO_COMPACT_BELOW = 1680;
 
 /**
  * Whether the side column folds by itself: the pane is beside the chat (not a drawer), the window

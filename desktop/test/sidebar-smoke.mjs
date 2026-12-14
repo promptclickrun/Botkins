@@ -84,7 +84,9 @@ async function launch({ again = false } = {}) {
   await signedInAs(app);
   await page.reload();
   if (again) {
-    // A workspace that is set up opens on Main: the primary bot's chat.
+    // The default launch screen is Briefing. Open Main from the saved menu.
+    await page.getByRole("button", { name: "Briefing", exact: true }).waitFor();
+    await page.locator(".shell > aside > nav").getByRole("button", { name: "Main", exact: true }).click();
     await page.getByRole("combobox", { name: "Message", exact: true }).waitFor();
     await expect(page.locator(".chathead")).toContainText("Pip");
   } else {
@@ -400,6 +402,8 @@ try {
   // ---- The order and the column the person opened survive a relaunch.
   await page.keyboard.press(MOD + "+b");
   await expect.poll(savedMenu).toEqual({ order: kept, collapsed: false, picked: true });
+  // Carousel deliberately folds the sidebar on launch. Briefing honors the saved fold state.
+  await page.evaluate(() => localStorage.setItem("botkins.startScreen.v1", "inbox"));
   await app.close();
   await launch({ again: true });
   assert.deepEqual(await navOrder(), kept);
@@ -407,7 +411,7 @@ try {
   await expect(page.getByRole("complementary", { name: "Your bots" }).locator(".botcard-wrap.selected")).toContainText("Pip");
   await page.getByRole("button", { name: "Hide side column" }).click();
   await expect.poll(folded).toBe(true);
-  console.log("The places, their order and the open column survive a relaunch, and the window opens on Main, the bot it last showed.");
+  console.log("The places, their order and the open column survive a relaunch, and Main reopens the bot it last showed.");
 
   assert.deepEqual(errors, [], "no page errors");
   console.log("sidebar smoke: ok" + (shots ? ". Screenshots in " + shots : ""));

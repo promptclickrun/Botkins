@@ -1,4 +1,4 @@
-# The side pane, opened by a bot
+# Studio and the shared chat pane
 
 A bot can open the pane beside a chat and show a panel in it: a page it wrote (a rich UI), a table, a website, or the Screen panel. This file is the contract between the desktop app (which holds the state and gives bots the tools) and every screen that shows a chat: the desktop window, a paired phone, and another computer paired to this one.
 
@@ -62,9 +62,15 @@ type PanePanel = {
 
 ## What each kind shows
 
-### Desktop chat views
+### Studio on desktop
 
-The pane starts closed when you enter a chat. Use **Chat views** beside the context window to open it. In narrow windows and Studio it opens over the conversation. A fresh bot request can still open a panel as described above.
+**Studio** opens work alongside a thread. Open it from the chat header, a decision in **Briefing** or the output on **Canvas**. The view switcher returns to the most recent accessible Studio thread in scope. When there's no thread yet, start one with the existing chat picker. Opening a thread normally leaves Studio closed until the person or a fresh bot request opens it.
+
+- Drag the vertical divider to allocate space. Arrow keys resize in 16-pixel steps. Hold Shift for 48-pixel steps. Double-click or press Home to restore the automatic split. Narrow windows use an adjustable drawer. The device remembers the split and drawer proportions separately, including those of the project chat dock.
+- **Focus** temporarily gives Studio the whole work area. **Show chat** restores the split. Desktop and phone preview widths share the same running frame.
+- A bot can call `side_pane_show` with an interactive HTML document. A user gesture inside the sandbox can call `window.botkins.sendAnswer(text)` to append an answer to this thread’s draft. The person reviews and sends it. A bot can use `side_pane_update` with the same ID for subsequent revisions.
+- `side_pane_close` with an ID removes the calling bot’s item across devices. Removing the last displayed item dismisses Studio, preserving a local view such as Files or Plan if the person is looking at it. Omitting the ID hides Studio and keeps every tab. Automatic dismissal leaves subsequent requests eligible to open Studio.
+- Closing Studio yourself keeps its tabs and suppresses new open requests for that turn. Removing an individual tab asks for confirmation because the change affects paired devices.
 
 On desktop, **Thread** is the single-bot Details view (`active: null`). **Plan** shows the thread's checklist and any available project to-dos. **Files** appears when the host supports workspace files. **Activity** shows the selected or latest turn. These local views and **Artifacts** do not count toward the eight bot panels. Group chats omit the single-bot card.
 
@@ -94,7 +100,7 @@ Existing standalone local paths in chat become clickable after a main-process ch
 | `table` | A table that scrolls in both directions. Cells are plain text. | A sheet with the table. |
 | `web` | The website viewer: a guest page with its own in-memory storage, no access to the app, http and https only, no local-network addresses, no new windows, no downloads, no permissions. A bar shows the address, with back, forward, reload and "Open in browser". | The system's in-app browser (a Safari sheet) on the address. |
 | `screen` | On this computer, shows the sharing choices from Settings › This computer › Phones. On another paired computer, **Open computer** opens that host's viewer. | Opens the phone's Desktop viewer when the person chooses to watch. |
-| `device` | Full-bleed live iOS Simulator or Android Emulator viewer (`DeviceSimulatorPanel`) with host/device switcher, boot/stop, normalized tap/swipe/keyboard/hardware input, and full-window mode. Removes the side pane's outer inset margins and metadata bar. | Full-bleed interactive simulator viewer (`PaneDevice`) in the pane sheet with relay-aware frame pacing, touch/swipe input, and hardware buttons. |
+| `device` | Full-bleed live iOS Simulator or Android Emulator viewer (`DeviceSimulatorPanel`) with host/device switcher, boot/stop, normalized tap/swipe/keyboard/hardware input, and full-window mode. Removes Studio's outer inset margins and metadata bar. | Full-bleed interactive simulator viewer (`PaneDevice`) in the pane sheet with relay-aware frame pacing, touch/swipe input, and hardware buttons. |
 
 On a paired desktop, the person can open the viewer from the Screen tab or the computer card in chat. Showing the tab or offering the card leaves capture off. The viewer uses the selected host's authenticated screen link and plays its live video, with JPEG frames available for older hosts. It starts in view mode. When the host permits control, the person can select **Control** to click, drag, scroll or type. Escape leaves control. Closing the viewer, hiding the window or changing computers stops the session and releases held input. Only a paired owner device can use the viewer.
 
@@ -102,7 +108,7 @@ On a paired desktop, the person can open the viewer from the Screen tab or the c
 
 Offered in a turn the person is there for (not a routine, a task, a Today panel refresh or a helping teammate).
 
-Bots use chat by default. They open the side pane only when keeping something beside the conversation is more useful than showing it in chat. During visible browser automation or interactive desktop work, a bot can offer Screen as a card in chat. Creating the card preserves the selected panel and the open-request sequence. The person can open the card or hold it to close it.
+Bots use chat by default. They open Studio only when keeping something beside the conversation is more useful than showing it in chat. During visible browser automation or interactive desktop work, a bot can offer Screen as a card in chat. Creating the card preserves the selected panel and the open-request sequence. The person can open the card or hold it to close it.
 
 | Tool | Asks first? | Arguments | Answer |
 | --- | --- | --- | --- |
@@ -126,7 +132,7 @@ Rules the tools keep:
 In a private owner chat, `request_secure_input` with `operation: "page_fill"` and `use_secure_input` can fill login forms without exposing secrets to the model, tool arguments, chat transcript, or logs:
 
 - **Connected browser extension or built-in Chromium tab:** pass optional `target: { browser, tabId }` (matching `browser_*` tools), or omit `target` when exactly one matching browser tab is open on the requested URL's origin. Inspect visible input `name`, `id`, `autocomplete`, or `type` (including dotted names such as `LoginModel.Email` and nameless or formless login fields) with `browser_snapshot`, or omit `fields` on `use_credential(page_fill)` for fail-closed auto-mapping on standard login and TOTP screens. The secure prompt shows the destination origin, browser label, and tab title so the person can pick a saved credential, a password-manager item, or type a value. Values are resolved on the host, delivered over the sealed Link channel (for extensions) or isolated-world CDP with network-boundary protection (for built-in Chromium), never via `browser_eval` or `browser_type`, and return only `{ applied: true, filled, missing }` (plus `stepHint` on step-1 email screens). Both engines re-check the tab's current origin, restrict fills to top-level or same-origin frames, refuse password values into non-password inputs, support optional `submit: true`, zero values after use, and mark the tab secret-bearing until navigation, reload, close, or SPA clearing of filled secret inputs so `browser_eval`, `browser_cdp`, and typing or selecting into filled secret inputs are refused while snapshots redact all `password`/`secret`/`code` fields.
-- **Desktop side pane (`side_pane_web`):** when a desktop chat explicitly opens a page in `side_pane_web` and no connected browser tab is targeted, omitting `target` fills that `<webview>` page directly with the same fail-closed auto-mapping and origin-boundary enforcement.
+- **Desktop Studio (`side_pane_web`):** when a desktop chat explicitly opens a page in `side_pane_web` and no connected browser tab is targeted, omitting `target` fills that `<webview>` page directly with the same fail-closed auto-mapping and origin-boundary enforcement.
 
 ## Not there
 

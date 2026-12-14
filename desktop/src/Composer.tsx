@@ -48,6 +48,8 @@ const NO_MENTIONS: DraftMention[] = [];
 const NO_REFS: RailRef[] = [];
 
 type Props = {
+  /** Shared by the two workspace composers when switching views. */
+  attachments?: [Attachment[], (next: Attachment[] | ((current: Attachment[]) => Attachment[])) => void];
   botId: string;
   chatId?: string;
   /** The window's view generation (state.remote.selection), for the voice buttons: an action is bound to the view it was made in. */
@@ -137,6 +139,7 @@ export default function Composer({
   startChat,
   agent,
   noVoice,
+  attachments,
   textOnly,
 }: Props) {
   const [focused, focus] = useState(false);
@@ -203,7 +206,8 @@ export default function Composer({
   const hasSlashText = /(?:^|[\s(\[{])\//.test(draft);
   const show = showCatalog;
   const side = isSideCommand(draft);
-  const [files, setFiles] = useState<Attachment[]>([]);
+  const localFiles = useState<Attachment[]>([]);
+  const [files, setFiles] = attachments ?? localFiles;
   const [attachError, setAttachError] = useState("");
   const [dragging, setDragging] = useState(false);
   const reply = useContext(QuoteContext);
