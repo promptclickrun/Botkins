@@ -359,6 +359,7 @@ function followUnified() {
     return;
   }
   const resting = startResting();
+  let secondary = 0;
   for (const pairing of targets) {
     // A computer's boot cache stands in for it until it syncs live (unified.ts isUsableHost).
     const cachedSlice = seed?.hosts.find((host) => host.serverId === pairing.serverId);
@@ -372,6 +373,7 @@ function followUnified() {
     };
     entry.client = new LinkClient(pairing, {
       fetch: fetcher,
+      hedgeOffsetMs: pairing.serverId === primaryId ? 0 : Math.min(250, ++secondary * 40),
       streamAppends: true,
       separateThinking: true,
       lightSteps: true,

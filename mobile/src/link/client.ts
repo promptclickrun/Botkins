@@ -614,6 +614,8 @@ export type LinkOptions = {
   check?(entry: string): void;
   /** After a wake, how long the first answer may take before the path is given up (default 4 s). */
   wakeMs?: number;
+  /** Spread speculative relay opens across a unified pool. Calls and immediate failures never wait. */
+  hedgeOffsetMs?: number;
   /** Each time a sync came back: the phone is in step with the computer now. */
   onSync?(): void;
   /**
@@ -684,7 +686,7 @@ export class LinkClient {
   private deviceKey: Uint8Array;
   /** How the current session reaches the computer. */
   route: LinkRoute | null = null;
-  private probing: { session: Session } | null = null;
+  private probing: { session: Session; controller: AbortController } | null = null;
   private relayOpenMs?: number;
   /** Direct addresses that answered the hello and then failed to open a session, and until when to leave them be. */
   private distrusted = new Map<string, number>();
@@ -731,6 +733,7 @@ export class LinkClient {
     this.lifetime = null;
     this.cancelFollowOpen();
     this.opening = null;
+    this.probing?.controller.abort();
     this.probing = null;
     clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
@@ -780,6 +783,7 @@ export class LinkClient {
     if (!this.lifetime || this.resting) return;
     this.endPush();
     this.resting = true;
+    this.probing?.controller.abort();
     this.wakeCheck = null;
     this.cancelFollowOpen();
     this.probing = null;
@@ -884,9 +888,9 @@ export class LinkClient {
   async probeDirect(backOff = true): Promise<boolean> {
     const seen = this.session;
     if (!this.running || this.resting || !seen || this.probing?.session === seen || routeOf(seen) !== "relay") return false;
-    const probe = { session: seen };
+    const probe = { session: seen, controller: new AbortController() };
     this.probing = probe;
-    const current = () => this.probing === probe && this.session === seen && !this.opening;
+    const current = () => !probe.controller.signal.aborted && this.probing === probe && this.session === seen && !this.opening;
     clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
     this.probeLedger?.release();
@@ -897,9 +901,9 @@ export class LinkClient {
       const direct = this.trusted(this.pairing.hosts.filter((host) => !isRelayHost(host)));
       if (!direct.length) return false;
       const started = Date.now();
-      const { host } = await findHost(this.options.fetch, direct, { serverId: this.pairing.serverId, serverKey: this.pairing.serverKey }, PROBE_HELLO_MS);
+      const { host } = await findHost(this.options.fetch, direct, { serverId: this.pairing.serverId, serverKey: this.pairing.serverKey }, PROBE_HELLO_MS, undefined, probe.controller.signal);
       if (!current()) return false;
-      const candidate = await this.handshake(host, 4000);
+      const candidate = await this.handshake(host, 4000, probe.controller.signal);
       if (!current()) return false;
       // A healthy relay beats a badly degraded direct route. During recovery, take any working path.
       if (backOff && !this.wakeCheck && this.relayOpenMs !== undefined && Date.now() - started > Math.max(500, 2 * this.relayOpenMs)) return false;
@@ -951,7 +955,7 @@ export class LinkClient {
       const direct = () => this.connectRoute(relays.length ? directHosts : pairing.hosts, signal, !!relays.length);
       const relay = () => this.connectRoute(relays, signal);
       const candidate = !relays.length ? await direct() : !directHosts.length ? await relay()
-        : await raceRoutes(direct(), relay, isRelayHost(pairing.hosts[0]) ? 0 : RELAY_HEAD_START_MS, signal);
+        : await raceRoutes(direct(), relay, (isRelayHost(pairing.hosts[0]) ? 0 : RELAY_HEAD_START_MS) + (forCall ? 0 : this.options.hedgeOffsetMs ?? 0), signal);
       if (!signal.aborted && this.lifetime === lifetime) this.adopt(candidate);
       return candidate.session;
     })().finally(() => {
@@ -1005,7 +1009,7 @@ export class LinkClient {
         // Only the active sync can declare the host unreachable.
         if (!controller.signal.aborted) count("linkHedgeFailures");
       });
-    }, Math.max(0, started + RELAY_HEAD_START_MS - Date.now()));
+    }, Math.max(0, started + RELAY_HEAD_START_MS + (this.options.hedgeOffsetMs ?? 0) - Date.now()));
     const cancel = () => {
       clearTimeout(timer);
       controller.abort();

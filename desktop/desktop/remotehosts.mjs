@@ -519,6 +519,7 @@ export class RemoteHosts {
       const transport = this.transport();
       const client = new this.lib.LinkClient(host.pairing, {
         fetch: transport,
+        hedgeOffsetMs: Math.min(250, this.pool.size * 40),
         check: (entry) => transport.check?.(undefined, entry),
         onParts: (parts) => {
           if (this.pool.get(host.id)?.client !== client) return;
