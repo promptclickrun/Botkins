@@ -51,7 +51,8 @@ import { ChatFeed, type ChatFeedHandle } from "./ChatFeed";
 import { type FeedLook, FeedLookContext, useFeedLook } from "./feedLook";
 import { FEED, type FeedRow } from "./feedModel";
 import { useFeedItems } from "./useFeedItems";
-import { ScrollToLatest } from "./ScrollToLatest";
+import { LATEST_TARGET, ScrollToLatest } from "./ScrollToLatest";
+import type { SheetHeader } from "./InboxChatSheet";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
 import { GroupFace } from "./bits";
@@ -401,8 +402,6 @@ function Hello({ chat, bot, bots, projects, settings, onPick }: { chat: ChatSumm
 
 /** How long the list must stay unchanged after a reply finishes before it is shown from its beginning. */
 const SETTLE_MS = 350;
-/** The room the to-do chip over the message box takes. */
-const TODO_ROW = 32;
 const NO_MATCHES: string[] = [];
 
 type RowProps = {
@@ -728,12 +727,13 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           activityLine={(type.subhead.lineHeight ?? 0) * fontScale}
         />
       </FeedLookContext.Provider>
+      {/* Keep the scrubber stable when the arrow fades in or out during a drag. */}
       <ScrollTimeline
         chatId={chatId}
         data={data}
         viewport={viewport}
         top={room.top}
-        bottom={room.bottom}
+        bottom={room.bottom + LATEST_TARGET}
         atLatest={!awayNow && position === "latest"}
         onJump={jumpToTimelineAnchor}
       />
@@ -752,7 +752,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
  * it draws its own bar, and `onLeave` takes the place of going back.
  */
 function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, listShown, bar, onOpen, sheet }: ChatScreenProps) {
-  const { colors, dark } = useTheme();
+  const { colors, dark, control } = useTheme();
   // `board` pins a Today card to the composer, for the first message (discussBoardItem in open.ts).
   // `at` lands on one message (its place in the whole chat, from 0): Open chat on an artifact.
   const params = useLocalSearchParams<{ id: string; draft?: string; board?: string; at?: string; pin?: string }>();
@@ -1239,7 +1239,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [slotDock, setSlotDock] = useState(0);
   const [composerDock, setComposerDock] = useState(0);
   const [frostDock, setFrostDock] = useState(0);
-  const topBar = paneId ? paneBar : 0;
+  const [todoHeight, setTodoHeight] = useState(control.chip);
+  const topBar = paneId || sheet ? paneBar : 0;
   const tucked = useStore(viewport.latest.controls, state => !!bar && state.tucked);
   const frost = frostOf(rowTop(insets.top), rowFaceSize(screenWidth, screenHeight));
   const topFrost = tucked ? frost.tucked : frost.expanded;
@@ -1249,6 +1250,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     return (
       <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, justifyContent: "center" }}>
         {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+        {sheet && <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>{sheet.header()}</View>}
         {threadsButton && <View style={{ position: "absolute", top: insets.top + space.xs, left: space.sm }}>{threadsButton}</View>}
         {missing === "gone" && !paneId ? <EmptyState icon={X} title="This chat is gone" action="Back" onAction={leave} /> : missing === "loading" || paneId ? <Loading /> : null}
       </View>
@@ -1257,7 +1259,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const empty = !!view && view.messages.length === 0 && !pending.length && !working;
   const measured = context && context.limit > 0 ? context : undefined;
   // The first tab's bar has no meter of its own: its menu button wears the context ring.
-  const meter = measured ? <ContextMeter chatId={chat.id} context={measured} /> : null;
+  const meter = measured ? <ContextMeter chatId={chat.id} context={measured} compact={!!sheet} /> : null;
   const viewsButton = (
     <IconButton icon={PanelsTopLeft} size={44} label="Chat views" accessibilityState={{ expanded: viewsOpen }}
       variant={viewsOpen ? "soft" : "plain"} color={viewsOpen ? colors.accent : colors.ink}
@@ -1273,13 +1275,21 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {menu}
     </View>
   );
-  const header = paneId || sheet ? (
+  const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} docked={docked} />;
+  const header = sheet ? (
+    <View onLayout={event => setPaneBar(Math.ceil(event.nativeEvent.layout.height))} style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
+      {sheet.header(<>
+        <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>{title}</View>
+        {barEnd}
+      </>)}
+    </View>
+  ) : paneId ? (
     // Beside the list there is no navigation bar: the pane draws its own opaque bar with a hairline edge.
     // The first tab's bar has no fill and no edge of its own: the page shows through to the top of the
     // screen, as on every other tab, and the chat fades out under it (the Fade below).
     // The first tab's bar is no panel: a touch between its parts is the chat's (and all of it is, with the row tucked away).
     <View pointerEvents={bar ? "box-none" : "auto"} onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[
-      !sheet && { position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: bar ? rowTop(insets.top) : insets.top + space.xs },
+      { position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: bar ? rowTop(insets.top) : insets.top + space.xs },
       { paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
     ]}>
       {bar ? (
@@ -1292,7 +1302,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
           {threadsButton}
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-            <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} docked={docked} />
+            {title}
           </View>
           {barEnd}
         </View>
@@ -1303,7 +1313,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       options={{
         // Keep control taps out of the iOS scroll-to-top gesture, leaving empty bar space active.
         headerTitle: () => {
-          const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} docked={docked} />;
           // The title slot shrinks as the context label grows. iOS also insets the buttons inside their glass.
           return (
             <View style={{ flexShrink: 1, paddingEnd: Platform.OS === "ios" ? space.xxl : space.sm }}>
@@ -1323,7 +1332,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // second page, and the chat keeps to the first, clear of the fold.
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
-  const todoRoom = canChat && hasTodos ? TODO_ROW + space.sm : 0;
+  const todoRoom = canChat && hasTodos ? todoHeight + space.sm : 0;
   const slotCounts = { requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
@@ -1361,7 +1370,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {/* Work display: the veil, under the chat only: no shape, the backdrop's colours still read. */}
       {!!veil && <View pointerEvents="none" testID="chat-veil" style={[StyleSheet.absoluteFill, { backgroundColor: veil }]} />}
-      {!paneId && header}
+      {!paneId && !sheet && header}
       {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
@@ -1385,7 +1394,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         )}
         {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It adapts tightly to the pill when the row tucks away. */}
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
-        {paneId && header}
+        {sheet && <Frost edge="top" whole={Math.max(0, topBar - 20)} end={topBar} />}
+        {(paneId || sheet) && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
           {!bar && viewsOpen && (
             <ChatViews
@@ -1406,7 +1416,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {/* Dynamic progressive glass frost scoped to the floating bottom chrome (composer + optional status line). */}
         <Frost edge="bottom" {...frostUnder(!canChat || !chat.hostDispatch || working ? frostDock : 0)} duration={180} />
         {canChat && hasTodos && (
-          <View pointerEvents="box-none" style={{ position: "absolute", left: space.sm, right: space.sm, bottom: dock + space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}>
+          <View pointerEvents="box-none" onLayout={event => setTodoHeight(Math.ceil(event.nativeEvent.layout.height))} style={{ position: "absolute", left: space.sm, right: space.sm, bottom: dock + space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}>
             <Chip label={todoLabel(todos)} onPress={() => openTodoSheet({ chatId, send: sendText })} />
           </View>
         )}
@@ -1507,7 +1517,7 @@ const ThreadsToggleButton = memo(function ThreadsToggleButton({ onList, listShow
 });
 
 type ChatScreenProps = {
-  sheet?: { height: number; live: boolean; chat: boolean };
+  sheet?: { height: number; header: SheetHeader; live: boolean; chat: boolean };
   pane?: string;
   panePin?: string;
   onLeave?: () => void;

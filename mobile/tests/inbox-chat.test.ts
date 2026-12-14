@@ -49,7 +49,7 @@ test("an open Inbox sheet never follows a raw chat ID into another computer or v
   const { default: Route } = phoneModule("../src/app/chat/[id]", {
     "expo-router": { useLocalSearchParams: () => ({ id: "same", sheet: "1", expanded: "1" }) },
     "@/features/chat/ChatScreen": "Chat",
-    "@/features/chat/InboxChatSheet": { InboxChatSheet: ({ children, initiallyExpanded }) => children(initiallyExpanded ? 756 : 550) },
+    "@/features/chat/InboxChatSheet": { InboxChatSheet: ({ children, initiallyExpanded }) => children(initiallyExpanded ? 800 : 560, () => el("Header")) },
     "@/features/home/useInboxViewer": phoneModule("../src/features/home/useInboxViewer", {
       "./useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
     }),
@@ -62,16 +62,17 @@ test("an open Inbox sheet never follows a raw chat ID into another computer or v
   const screen = await mount(el(Route));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const tree = screen.root.root;
-  assert.equal(tree.findByType("Chat").props.sheet.height, 756);
+  assert.equal(tree.findByType("Chat").props.sheet.height, 800);
   await act(async () => show("b", "m_1"));
   assert.ok(tree.findByType("Unavailable"));
+  assert.ok(tree.findByType("Header"), "the unavailable sheet can still be closed");
   await act(async () => show("a", "m_2"));
   assert.ok(tree.findByType("Unavailable"));
 });
 
 async function mountedSheet(t, initiallyExpanded = false) {
   const events = [];
-  const ui = { space: {}, radius: { xl: 28 }, Tap: "Tap", IconButton: "IconButton", useTheme: () => ({ colors: {} }) };
+  const ui = { space: {}, radius: { xl: 28 }, Glass: "Glass", Tap: "Tap", IconButton: "IconButton", useTheme: () => ({ colors: {} }) };
   let keyboard = false;
   // Keep shared values across React renders. Sample a timing animation before it reaches
   // its destination, using the actual worklet style, not a copy of the layout math.
@@ -101,14 +102,15 @@ async function mountedSheet(t, initiallyExpanded = false) {
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 44, bottom: 20 }) },
   });
   let mounts = 0;
-  function Chat() {
+  function Chat({ header }) {
     const [state] = useState(() => ({ instance: ++mounts, draft: "", scroll: 0, stream: [] }));
-    return el("Chat", { state });
+    return el("Chat", { state }, header(el("Title")));
   }
-  const render = () => el(InboxChatSheet, { initiallyExpanded }, () => el(Chat));
+  const render = () => el(InboxChatSheet, { initiallyExpanded }, (_, header) => el(Chat, { header }));
   const screen = await mount(render());
   t.after(() => screen.unmount());
   const tree = screen.root.root;
+  assert.ok(tree.findByType("Glass").findByType("Title"));
   const state = () => tree.findByType("Chat").props.state;
   Object.assign(state(), { draft: "Still typing", scroll: 714, stream: ["part"] });
   const gesture = () => tree.findByType("Detector").props.gesture;

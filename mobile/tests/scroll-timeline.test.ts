@@ -126,6 +126,14 @@ test("resolveMobileActiveAnchorIndex tracks visible rows across multi-message re
   );
 });
 
+test("a short rail fits between the header and latest button when a request expands", () => {
+  for (const available of [12, 23, 48]) {
+    const layout = computeRailLayout(120, available);
+    assert.ok(layout.railHeight <= available);
+    assert.ok(layout.tickCount >= 2);
+  }
+});
+
 test("sampleTimelineTicks and computeRailLayout preserve endpoints and cap dense histories", () => {
   const anchors: MobileTimelineAnchor[] = Array.from({ length: 120 }, (_, i) => ({
     itemKey: `m-${i}`,

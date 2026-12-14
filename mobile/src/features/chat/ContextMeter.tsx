@@ -8,7 +8,7 @@ import type { ChatContext } from "@/link/types";
 import { T, Tap, useTheme } from "@/ui";
 import { cacheTone, contextPercent, contextTone, formatCacheShort, formatCacheStatus } from "./contextMath";
 
-export function ContextMeter({ chatId, context }: { chatId: string; context: ChatContext }) {
+export function ContextMeter({ chatId, context, compact }: { chatId: string; context: ChatContext; compact?: boolean }) {
   const { colors } = useTheme();
   const cache = context.cache;
   const cacheNow = useCacheClock(cache, useCacheVisible());
@@ -49,7 +49,7 @@ export function ContextMeter({ chatId, context }: { chatId: string; context: Cha
           />
         )}
       </Svg>
-      <View style={{ alignItems: "flex-start" }}>
+      {!compact && <View style={{ alignItems: "flex-start" }}>
         <T variant="caption" color={tone === "success" ? "muted" : tone} maxFontSizeMultiplier={1.2} style={{ fontVariant: ["tabular-nums"] }}>
           {percent + "%"}
         </T>
@@ -58,7 +58,7 @@ export function ContextMeter({ chatId, context }: { chatId: string; context: Cha
             {formatCacheShort(cache, cacheNow)}
           </T>
         )}
-      </View>
+      </View>}
     </Tap>
   );
 }

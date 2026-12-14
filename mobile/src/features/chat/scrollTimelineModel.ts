@@ -331,7 +331,7 @@ export function computeRailLayout(
   maxPitch = MOBILE_MAX_PITCH,
   maxRailHeight = MOBILE_MAX_RAIL_HEIGHT,
 ): { maxTicks: number; tickCount: number; pitch: number; railHeight: number } {
-  const safeHeight = Math.max(60, Math.min(availableHeight, maxRailHeight));
+  const safeHeight = Math.max(minPitch, Math.min(availableHeight, maxRailHeight));
   const maxTicks = Math.max(2, Math.floor(safeHeight / minPitch) + 1);
   const tickCount = Math.min(anchorCount, maxTicks);
   if (tickCount <= 1) {

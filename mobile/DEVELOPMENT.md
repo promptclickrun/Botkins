@@ -142,6 +142,8 @@ Where the app on the computer opens a file or folder dialog, the phone has its o
 
 ## Chat: composer, pickers, attachments and requests
 
+Inbox chats share one floating glass row for the sheet controls, title, context ring and menus. Drag the header to expand or dismiss. The measured header offsets the feed and banners. Scroll to latest uses a 32-point face inside a 44-point target above the measured dock and to-do chip. The timeline leaves that target clear even while the button fades.
+
 All of this is in `src/features/chat/`.
 
 - **New chat.** `NewChat.tsx` opens a native Project menu with a check beside the current project or No project. Choosing a project keeps the folder and mode controls below the menu.

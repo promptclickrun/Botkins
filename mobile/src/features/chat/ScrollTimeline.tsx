@@ -135,7 +135,7 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
 
   const anchors = useMemo(() => extractTimelineAnchors(rows), [rows]);
   const layout = useMemo(
-    () => computeRailLayout(anchors.length, Math.max(80, Math.round(containerHeight * 0.68))),
+    () => computeRailLayout(anchors.length, Math.min(containerHeight - 2 * RAIL_PAD_Y, Math.max(80, Math.round(containerHeight * 0.68)))),
     [anchors.length, containerHeight],
   );
   const ticks = useMemo(() => sampleTimelineTicks(anchors, layout.maxTicks), [anchors, layout.maxTicks]);
@@ -312,7 +312,7 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
 
   const onLayout = (event: LayoutChangeEvent) => {
     const h = Math.round(event.nativeEvent.layout.height);
-    if (h > 0 && Math.abs(h - containerHeight) > 4) setContainerHeight(h);
+    if (h !== containerHeight) setContainerHeight(h);
   };
 
   const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
@@ -352,7 +352,10 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
       style={[
         {
           position: "absolute",
-          ...(rtl ? { left: 0, alignItems: "flex-start" } : { right: 0, alignItems: "flex-end" }),
+          left: 0,
+          right: 0,
+          alignItems: rtl ? "flex-start" : "flex-end",
+          overflow: "hidden",
           top: top + 10,
           bottom: bottom + 14,
           justifyContent: "center",
