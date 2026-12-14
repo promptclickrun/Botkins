@@ -15,6 +15,7 @@ Botkins runs on people's own computers. A fix must work on a fresh install witho
 Read the relevant platform guide before editing: [desktop and terminal](desktop/AGENTS.md) or [phone, Watch and relay](mobile/AGENTS.md). Read both for shared behavior.
 
 - Keep controls and wording consistent across clients. Preserve permissions, approval prompts and support for older paired devices.
+- For recurring work or frequent events such as typing, layout and streaming, follow [ENERGY.md](ENERGY.md). Identify what starts and stops the work. Compare the affected activity before and after, including what happens when the feature is idle or hidden.
 - For UI and copy, follow [DESIGN.md](DESIGN.md) and [STYLE.md](STYLE.md). Confirm every delete, remove or revoke action, including gestures and menus. For motion, specify what moves and what stays anchored. Check the rendered transition between frames, interruptions and Reduce Motion.
 - For mirrored Link files, edit the source in `mobile/link-host/` listed in `desktop/scripts/link-host-mirror.json`. Run `npm run link:sync` in `desktop/`. Preserve the manifest's platform exceptions.
 

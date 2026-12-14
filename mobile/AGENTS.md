@@ -27,6 +27,7 @@ Edit shared logic in `../desktop/src/shared/`, not the phone's re-exports. Keep 
 - Call hooks unconditionally. Name component-facing stores `use...` for the React Compiler. Never disable hook rules.
 - Use `@/ui`, `T` and `useTheme()` for scalable controls, text and colors. Keep touch targets at least 44 points and label icon buttons. Use `HoldMenu` for long presses. Respond on press and show `Skeleton` or `LoadingGrid` if data takes time.
 - Follow [design rule 10](DEVELOPMENT.md#design-rules) for Bloubs. Lists stay still. Do not expand avatar motion without approval. Respect `useOnShow`, app activity and Reduce Motion.
+- For work tied to a view, check `useOnShow`, `useAppActive` and whether the row is in the viewport. Use the [energy checks](../ENERGY.md#check-a-change) to verify that hidden work stops, active replies keep streaming and typing stays responsive.
 - **Row props.** Keep callbacks and unchanged items stable. Preserve native composer text and scroll position. For feed changes, run the [chat simulator checks](DEVELOPMENT.md#chat-composer-pickers-attachments-and-requests), including gestures after leaving and returning mid-touch.
 
 ## Checks and builds
