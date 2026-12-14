@@ -19,8 +19,15 @@ const result = await build({
       Date.now = () => at;
       document.documentElement.style.setProperty('--canvas', mode === 'dark' ? '#13151b' : '#fff');
       document.documentElement.style.setProperty('--ink', mode === 'dark' ? '#fff' : '#151525');
+      document.documentElement.style.setProperty('--surface', mode === 'dark' ? '#202530' : '#f2f5f8');
+      document.documentElement.style.setProperty('--muted', mode === 'dark' ? '#adb7c7' : '#54647b');
+      document.documentElement.style.setProperty('--accent', mode === 'dark' ? '#8fcefe' : '#226ba8');
       window.demoReading = {status:code < 0 ? 'denied' : 'ready', weather: code < 0 ? null : {
         observedAt: at, code, tempC: 16, lowC: 10, highC: 18, precipChance: 70, zone: 'UTC',
+        provider: code === 63 ? 'brightSky' : 'nws',
+        days: [63, 2, 0, 0, 95, 3, 73].map((code, i) => ({ code,
+          key: new Date(at + i * 86400000).toISOString().slice(0, 10), lowC: [10,12,14,16,9,5,-1][i],
+          highC: [18,19,24,25,20,13,4][i], chance: [70,0,0,null,80,0,35][i] })),
         cloudPct: code ? 90 : 0, windDegrees: 270, windKmh: 25, gustKmh: 60, precipMm: code ? 3 : 0,
         sunrise: Date.UTC(2026,11,12,6), sunset: Date.UTC(2026,11,12,18)
       }, enable: () => { window.didEnable = true; }, disable: () => { window.didDisable = true; }};
@@ -41,6 +48,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 try {
   const page = await browser.newPage({ offline: true, locale: 'en-US', reducedMotion: 'reduce' });
   const errors = [];
+  page.on('dialog', dialog => dialog.accept());
   page.on('pageerror', error => errors.push(error.message));
   await page.setContent('<!doctype html><meta charset="utf-8"><style>html {font:16px system-ui;background:var(--canvas)}*{box-sizing:border-box}body{margin:0}main{min-height:250vh}button{font:inherit}</style>');
   await page.addStyleTag({ content: result.outputFiles.find(f => f.path.endsWith('.css')).text });
@@ -71,6 +79,20 @@ try {
     assert.equal(await page.evaluate(() => window.didDisable), true);
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('dialog').count(), 0);
+    for (const mode of ['dark','light']) {
+      await page.evaluate(args => window.show(...args), [18, 2, true, mode]);
+      await page.locator('.daybreak-weather').click();
+      const dialog = page.getByRole('dialog', { name: '7-day forecast' });
+      await dialog.locator('.weather-scenery svg').first().waitFor();
+      assert.equal(await dialog.getByRole('listitem').count(), 7);
+      assert.equal(await dialog.locator('.weather-track i').count(), 1);
+      assert.equal(await dialog.getByRole('link').getAttribute('href'), 'https://www.weather.gov/');
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.lastElementChild.tagName === 'A'));
+      assert.ok(await dialog.getByRole('link').evaluate(el => el.scrollWidth <= el.clientWidth));
+      if (process.env.INBOX_CAPTURES) await dialog.screenshot({path:resolve(process.env.INBOX_CAPTURES, `forecast-${width}-${mode}.png`)});
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.weather-current'));
+    }
   }
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(() => window.show(10, 63, true, 'light'));
@@ -78,7 +100,7 @@ try {
   const forecast = page.locator('.daybreak-weather');
   const label = await forecast.innerText();
   assert.match(label, /Rain/);
-  const credit = page.getByText(/Deutscher Wetterdienst/);
+  const credit = page.getByRole('link', { name: /Deutscher Wetterdienst/ });
   assert.equal(await credit.isVisible(), false);
   await page.evaluate(() => window.scrollTo(0, 850));
   await page.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running'));

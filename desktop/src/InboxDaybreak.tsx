@@ -1,17 +1,43 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudRain, CloudSnow, CloudLightning, Cloud, Moon, Sun, MapPin, X } from 'lucide-react';
+import { CloudRain, CloudSnow, CloudLightning, Cloud, CloudSun, CloudFog, Moon, Sun, MapPin, X } from 'lucide-react';
 import { memberTeam } from './teamAccess';
 import type { State } from './types';
 import { observeVisibleAnimation } from './visibleAnimation';
 import { inboxClock, inboxHeader } from './shared/inboxSky';
-import { INBOX_WEATHER_CREDIT } from './shared/inboxWeather';
+import { weatherCredit } from './shared/inboxWeather';
+import { weekView } from './shared/inboxWeek';
 import { InboxCoast } from './InboxCoast';
 import { useInboxWeather } from './useInboxWeather';
 import './inboxDaybreak.css';
 
+const icons = { sun: Sun, partly: CloudSun, cloud: Cloud, fog: CloudFog, rain: CloudRain, snow: CloudSnow, storm: CloudLightning };
+
+function ForecastDays({ days }: Pick<NonNullable<ReturnType<typeof weekView>>, 'days'>) {
+  return <ol className="weather-week" aria-label="Daily temperatures">
+    {days.map(day => {
+      const Glyph = day.icon && icons[day.icon];
+      return <li key={day.key} aria-label={day.description} title={day.description}>
+        <span className="weather-day">{day.label}</span>
+        {!day.available ? <span className="weather-missing">Not available</span> : <>
+          <span className="weather-symbol" data-icon={day.icon} aria-hidden="true">
+            {Glyph && <Glyph size={21} strokeWidth={2.1} />}{day.chance && <small>{day.chance}</small>}
+          </span>
+          <span className="weather-low">{day.low}</span>
+          <span className="weather-track" aria-hidden="true">
+            <span style={{ left: `${day.start * 100}%`, right: `${(1 - day.end) * 100}%` }} />
+            {day.current !== null && <i style={{ left: `${day.current * 100}%` }} />}
+          </span>
+          <span className="weather-high">{day.high}</span>
+        </>}
+      </li>;
+    })}
+  </ol>;
+}
+
 export function InboxDaybreak({ state, children }: { state: State; children?: ReactNode }) {
   const el = useRef<HTMLElement>(null);
   const sheet = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
   const [showing, setShowing] = useState(false);
   const [moving, setMoving] = useState(false);
   const [now, setNow] = useState(inboxClock);
@@ -27,6 +53,8 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
     return () => window.clearInterval(id);
   }, [showing]);
   const { status, weather, enable, disable } = useInboxWeather();
+  const week = useMemo(() => open ? weekView(weather, now) : null, [open, now, weather]);
+  const credit = weatherCredit(weather);
   const name = memberTeam(state)?.me.name || state.profile?.profile?.name;
   const zone = state.settings?.timezones?.home;
   const view = useMemo(() => inboxHeader(now, zone, name, weather, status), [now, zone, name, weather, status]);
@@ -35,22 +63,37 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
     frame.cloud > 0.5 || frame.fog ? Cloud : frame.daylight < 0.5 ? Moon : Sun;
   return <section className="daybreak" ref={el} aria-label="Today">
     <div className="daybreak-art" aria-hidden="true">
-      <InboxCoast frame={frame} active={moving && state.settings?.appearance?.avatarAnimations !== false} />
+      <InboxCoast frame={frame} active={!open && moving && state.settings?.appearance?.avatarAnimations !== false} />
     </div>
     <div className="daybreak-actions">{children}</div>
     <div className="daybreak-date">{view.date}</div>
     <h1>{view.title}</h1>
-    <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => sheet.current?.showModal()}>
+    <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => { setOpen(true); sheet.current?.showModal(); sheet.current?.scrollTo(0, 0); }}>
       <Icon size={18} aria-hidden="true" />{view.description}
     </button>
-    <dialog ref={sheet} className="daybreak-sheet" aria-label="Local weather">
-      <button type="button" aria-label="Close" className="daybreak-close" onClick={() => sheet.current?.close()}><X size={18} /></button>
-      <h2>Local weather</h2>
-      <strong>{view.description}</strong>
-      <p>{view.details}</p>
-      {view.action && <button type="button" className="daybreak-enable" onClick={() => { sheet.current?.close(); enable(); }}>{view.action}</button>}
-      {status !== 'idle' && <button type="button" onClick={disable}>Turn off local weather</button>}
-      <small className="daybreak-credit">{INBOX_WEATHER_CREDIT.label}<br />{INBOX_WEATHER_CREDIT.url}</small>
+    <dialog ref={sheet} className="daybreak-sheet" aria-label="7-day forecast" onClose={() => setOpen(false)}>
+      <div className="weather-heading">
+        <h2>7-day forecast</h2>
+        <button type="button" aria-label="Close" className="daybreak-close" onClick={() => sheet.current?.close()}><X size={18} /></button>
+      </div>
+      {open && <>
+        <div className="weather-current">
+          <div className="weather-scenery" aria-hidden="true"><InboxCoast frame={frame} active={false} /></div>
+          {week ? <>
+            <small>{status === 'stale' ? 'Last known' : 'As of'} {week.updated}</small>
+            <span className="weather-temperature">{week.temperature}</span>
+            <strong>{week.condition}</strong>
+            <span>{week.range}</span>
+          </> : <strong>{view.description}</strong>}
+        </div>
+        {!week ? <p>{view.details}</p> : week.days.length ? <ForecastDays days={week.days} /> : <p>Daily forecast unavailable</p>}
+        {view.action && <button type="button" className="daybreak-enable" onClick={enable}>{view.action}</button>}
+        {status !== 'idle' && <button type="button" className="daybreak-disable" onClick={() => {
+          if (window.confirm('Turn off local weather on this computer?')) disable();
+        }}>Turn off local weather</button>}
+        {weather && <a className="daybreak-credit" href={credit.url} rel="noreferrer" target="_blank" aria-label={credit.label}
+          onClick={event => { event.preventDefault(); void window.botkins.openLink(credit.url); }}>{credit.short}</a>}
+      </>}
     </dialog>
   </section>;
 }

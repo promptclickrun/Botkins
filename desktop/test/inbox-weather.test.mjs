@@ -8,7 +8,7 @@ const london = { latitude: 51.51876, longitude: -0.11345, accuracy: 5 };
 test("only a public station and UTC hours leave the viewing device after coarse local matching", () => {
   const request = weather.weatherRequest(london, now);
   assert.deepEqual(request, weather.weatherRequest({ latitude: 51.5, longitude: -0.1 }, now));
-  assert.equal(request.url, "https://api.brightsky.dev/weather?wmo_station_id=03779&date=2026-02-12T22:00Z&last_date=2026-02-13T22:00Z&units=dwd");
+  assert.equal(request.url, "https://api.brightsky.dev/weather?wmo_station_id=03779&date=2026-02-11T22:00Z&last_date=2026-02-20T00:00Z&units=dwd");
   assert.equal(request.options.method, "GET");
   assert.equal(request.options.redirect, "error");
   assert.equal(request.options.referrerPolicy, "no-referrer");
@@ -38,6 +38,10 @@ test("hourly conditions, local solar times, next-day range and three-hour probab
   const request = weather.weatherRequest(london, now);
   const { sunrise, sunset, ...rest } = weather.readWeather(data, now, request);
   assert.deepEqual(rest, {
+    provider: 'brightSky', days: [
+      { key: '2026-02-12', lowC: 1, highC: 1, code: 63, chance: 99 },
+      { key: '2026-02-13', lowC: -2, highC: 4, code: 63, chance: 80 },
+    ],
     observedAt: now - 30 * minute, tempC: 1, highC: 4, lowC: -2, code: 63, windKmh: 15, gustKmh: 20, windDegrees: 350,
     cloudPct: 75, precipMm: 1.2, precipChance: 40, zone: "Europe/London",
   });
@@ -88,7 +92,7 @@ function setup(t, access = "granted") {
     async disable() { dev.access = "idle"; },
     watch(done) {
       dev.reads++;
-      done(london);
+      done(dev.location ?? london);
       return () => dev.stops++;
     },
     controller: () => new AbortController(),
@@ -102,6 +106,95 @@ function setup(t, access = "granted") {
   t.after(off);
   return { dev, source, off, view: source.getSnapshot, async tick(ms) { t.mock.timers.tick(ms); await settle(); } };
 }
+
+const us = { latitude: 39.10765, longitude: -94.5923 };
+test('public station coordinates have canonical decimals, grid numbers accept digits only', async () => {
+  const { gridFor, nwsForecast } = await import('../src/shared/nwsForecast.ts');
+  assert.equal(weather.weatherRequest({ latitude: 37.60, longitude: -122.4 }).url, 'https://api.weather.gov/points/37.62,-122.366');
+  const target = gridFor({properties: {...point.properties, gridX: '43', gridY: '52'}});
+  const data = grid(now);
+  data.properties.gridY = '52';
+  assert.equal(nwsForecast(data, now, target).provider, 'nws');
+  for (const value of ['52/forecast', ' 52', '52.0', null, 53]) {
+    data.properties.gridY = value;
+    assert.equal(nwsForecast(data, now, target), null);
+  }
+});
+const point = { properties: { gridId: 'EAX', gridX: 43, gridY: 52, timeZone: 'America/Chicago' } };
+function grid(at) {
+  const time = new Date(Math.floor(at / 3600000) * 3600000).toISOString();
+  const field = (unit, value) => ({ uom: 'wmoUnit:' + unit, values: [{ validTime: time + '/P7DT6H', value }] });
+  return { properties: { ...point.properties, windSpeed: field('km_h-1', 16), skyCover: field('percent', 60),
+    temperature: field('degC', -4), windDirection: field('degree_(angle)', 180),
+    weather: field('', [{ weather: 'snow', intensity: 'light' }]), probabilityOfPrecipitation: field('percent', 65) } };
+}
+
+test('NWS routes by local geography, not locale or distant stations, and only sends a public site', () => {
+  for (const [latitude, longitude] of [[42.3314,-83.0458],[21.3099,-157.8581],[18.4655,-66.1057],[61.2,-149.9],[44,-101],[13.48,144.75]]) {
+    assert.ok(weather.weatherRequest({latitude, longitude}).us);
+  }
+  for (const [latitude, longitude] of [[42.3149,-83.0364],[49.28,-123.12],[32.51,-117.04],[43.65,-79.38],[51.5,-0.1]]) {
+    assert.equal(weather.weatherRequest({latitude, longitude})?.us, null);
+  }
+  const request = weather.weatherRequest(us, now);
+  assert.equal(request.url, 'https://api.weather.gov/points/39.128,-94.589');
+  assert.doesNotMatch(JSON.stringify(request), /39\.10765|94\.5923/);
+});
+
+test('US uses NWS, caches grid mapping, clears it on revoke, and never queries the backup on success', async t => {
+  const { dev, view, tick } = setup(t);
+  dev.location = us;
+  const urls = [];
+  dev.fetch = async url => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => url.includes('points/') && !url.includes('gridpoints/') ? point : grid(Date.now()) };
+  };
+  await settle();
+  assert.equal(view().weather.provider, 'nws');
+  assert.equal(view().weather.code, 71);
+  assert.equal(view().weather.days.slice(0, 7).length, 7);
+  assert.equal(weather.weatherCredit(view().weather).url, 'https://www.weather.gov/');
+  assert.deepEqual(urls, ['https://api.weather.gov/points/39.128,-94.589','https://api.weather.gov/gridpoints/EAX/43,52']);
+  await tick(15 * minute);
+  assert.equal(urls[2], urls[1]);
+  dev.access = 'denied'; dev.wake(); await settle();
+  dev.access = 'granted'; dev.wake(); await settle();
+  assert.equal(urls[3], urls[0]);
+});
+
+for (const fault of ['timeout', '503', 'bad-grid', 'malformed', 'offline']) test(`US ${fault} falls back to station ID and credits Bright Sky`, async t => {
+  const { dev, view, tick } = setup(t);
+  dev.location = us;
+  const urls = [];
+  dev.fetch = async (url, {signal}) => {
+    urls.push(url);
+    if (url.includes('brightsky')) {
+      const data = timeline(Date.now()); data.sources[0].wmo_station_id = '72446';
+      return { ok: true, status: 200, json: async () => data };
+    }
+    if (fault === 'offline') throw new Error('offline');
+    if (fault === 'timeout') return new Promise(() => {});
+    if (fault === '503') return {ok: false, status: 503};
+    if (fault === 'malformed') return {ok: true, json: async () => ({properties:{...point.properties,gridId:'???'}})};
+    return {ok: true, json: async () => point};
+  };
+  await settle();
+  if (fault === 'timeout') await tick(4001);
+  assert.equal(view().status, 'ready');
+  assert.equal(view().weather.provider, 'brightSky');
+  assert.match(weather.weatherCredit(view().weather).short, /Bright Sky/);
+  assert.match(urls.at(-1), /wmo_station_id=72446/);
+  assert.equal(urls.length, fault === 'bad-grid' ? 3 : 2);
+});
+
+test('revocation while resolving a US station stops both the next request and outage fallback', async t => {
+  const { dev, view } = setup(t); dev.location = us;
+  let calls = 0;
+  dev.fetch = async () => { calls++; dev.access = 'denied'; return {ok: false, status: 500}; };
+  await settle();
+  assert.equal(calls, 1);
+  assert.deepEqual(view(), {status: 'denied', weather: null});
+});
 
 test("only enable prompts, a refusal stays quiet, and revocation discards a fresh sample", async (t) => {
   const { dev, source, view, tick } = setup(t, "idle");

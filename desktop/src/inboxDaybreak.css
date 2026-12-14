@@ -40,14 +40,45 @@
 }
 .daybreak-weather svg { flex-shrink: 0; }
 .daybreak-weather:hover { background: var(--canvas); }
-.daybreak-sheet { background: var(--canvas); color: var(--ink); border: none; padding: 24px; margin: auto auto 18px; width: min(440px, calc(100% - 32px)); border-radius: 24px; }
+.daybreak-sheet { background: var(--canvas); color: var(--ink); border: none; padding: 0 18px 12px; margin: auto auto 18px; width: min(450px, calc(100% - 24px)); border-radius: 24px; max-height: calc(100dvh - 36px); overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; box-shadow: 0 12px 42px rgb(12 27 48 / 20%); }
 .daybreak-sheet::backdrop { background: rgb(0 0 0 / 30%); }
-.daybreak-sheet h2 { margin: 0 44px 24px 0; }
+.weather-heading { position: sticky; top: 0; z-index: 2; background: var(--canvas); display: flex; align-items: center; justify-content: space-between; padding-block: 10px; }
+.daybreak-sheet h2 { font-size: 1.18rem; font-weight: 630; letter-spacing: -0.025em; margin: 0; }
 .daybreak-sheet p { color: var(--muted); line-height: 1.45; }
 .daybreak-sheet button { display: block; color: inherit; background: none; border: none; cursor: pointer; min-height: 40px; }
-.daybreak-sheet .daybreak-close { float: right; min-width: 40px; border-radius: 50%; background: var(--surface); }
-.daybreak-sheet .daybreak-enable { background: var(--accent); color: var(--on-accent); padding: 0 16px; border-radius: 20px; }
-.daybreak-credit { display: block; margin-top: 12px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
+.daybreak-sheet .daybreak-close { display: grid; place-items: center; min-width: 40px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.daybreak-sheet button:active { opacity: 0.65; }
+.daybreak-sheet .daybreak-enable { background: var(--accent); color: var(--on-accent); padding: 0 16px; border-radius: 20px; margin: 8px auto; }
+.daybreak-sheet .daybreak-disable { margin: 6px auto 0; font-size: 0.88rem; }
+.daybreak-credit { display: block; padding: 5px 0 6px; color: var(--muted); font-size: min(0.76rem, 5cqi); text-align: center; white-space: nowrap; text-underline-offset: 3px; user-select: text; }
+.weather-current { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; min-height: 158px; padding: 17px 20px; overflow: hidden; border-radius: 17px; color: white; background: #243f57; font-variant-numeric: tabular-nums; }
+.weather-scenery, .weather-scenery::after { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.weather-scenery::after { content: ''; z-index: 1; background: linear-gradient(98deg, rgb(8 22 40 / 80%), rgb(8 22 40 / 59%) 53%, rgb(8 22 40 / 4%)); }
+.weather-current strong { font-size: 1.18rem; font-weight: 600; }
+.weather-temperature { font-size: min(4rem, 17cqi); font-weight: 300; line-height: 1.05; letter-spacing: -0.055em; }
+.weather-week { padding: 0 14px; margin: 12px 0 0; border-radius: 17px; background: var(--surface, color-mix(in srgb, var(--ink) 5%, transparent)); }
+.weather-week li { display: grid; grid-template-columns: 3.7em 2.5em 2.8em 1fr 2.8em; gap: 0.5em; min-height: 48px; align-items: center; font-variant-numeric: tabular-nums; }
+.weather-week li + li { border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); }
+.weather-day, .weather-high { font-weight: 560; }
+.weather-missing { grid-column: 2 / -1; text-align: right; color: var(--muted); }
+.weather-low { text-align: right; color: var(--muted); }
+.weather-symbol { display: grid; justify-items: center; color: var(--accent, #2381b8); }
+.weather-symbol small { font-size: 0.73em; font-weight: 640; }
+.weather-symbol:is([data-icon='sun'], [data-icon='partly']) svg { color: var(--warning, #c68313); }
+.weather-symbol:is([data-icon='cloud'], [data-icon='fog']) svg { color: var(--muted); }
+.weather-track { position: relative; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 11%, transparent); }
+.weather-track span { position: absolute; inset-block: 0; margin-inline: -2.5px; border-radius: inherit; background: linear-gradient(90deg, #53a9ed, #59c3b2, #f2b44e); }
+.weather-track i { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 10px; height: 10px; border-radius: 50%; background: white; border: 1.5px solid #334b69; }
+@container (max-width: 21rem) {
+  .weather-week { padding-inline: 10px; }
+  .weather-week li { grid-template-columns: 3em 1fr 3em; gap: 4px 9px; padding-block: 9px; }
+  .weather-symbol { grid-column: 2 / -1; display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+  .weather-low { grid-column: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .daybreak-sheet[open] { animation: forecast-in 180ms ease-out; }
+  @keyframes forecast-in { from { opacity: 0; transform: translateY(14px); } }
+}
 @container (max-width: 620px) {
   .daybreak .daybreak-actions { top: 10px; right: 10px; }
   .daybreak h1 { max-width: 85%; margin-top: 18px; }

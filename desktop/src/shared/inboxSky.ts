@@ -14,7 +14,7 @@ type Conditions = {
 };
 
 // WMO weather interpretations. A forecast probability is not evidence that it's raining now.
-const descriptions: Record<number, string> = {
+export const descriptions: Record<number, string> = {
   0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Freezing fog',
   51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle',
   61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Heavy freezing rain',
@@ -137,7 +137,7 @@ export function inboxForecast(data: { tempC: number; highC: number; lowC: number
   const temperature = (c: number) => number.format(Math.round(fahrenheit ? c * 1.8 + 32 : c) || 0) + '°';
   const range = `H ${temperature(data.highC)}  L ${temperature(data.lowC)}`;
   const chance = data.precipChance === null || data.precipChance < 10 ? '' : `${number.format(data.precipChance)}% chance of precipitation`;
-  return { temperature: temperature(data.tempC) + (fahrenheit ? 'F' : 'C'), range, chance };
+  return { temperature: temperature(data.tempC) + (fahrenheit ? 'F' : 'C'), range, chance, low: temperature(data.lowC), high: temperature(data.highC) };
 }
 
 // Returning to the header within the same clock tick should not crossfade the entire sky.
@@ -157,7 +157,7 @@ export function inboxHeader(now: number, zone: string | null | undefined, name: 
   const prompt = status === 'loading' ? 'Checking weather…' : status === 'denied' ? 'Location off' :
     status === 'unavailable' ? 'Weather unavailable' : 'Local weather';
   const description = data && forecast ? [forecast.temperature, stale ? 'Last known' : sky.conditions, forecast.range].filter(Boolean).join('  ·  ') : prompt;
-  const details = !data ? 'This device picks a nearby station. Bright Sky receives the station ID, which reveals your approximate area. Your coordinates stay on the device.' :
+  const details = !data ? 'In the US, the National Weather Service receives a nearby station’s coordinates. Elsewhere or during an outage, Bright Sky receives a station ID. Both reveal your approximate area, not your exact location.' :
     [stale ? 'Last known conditions' : 'Local weather', `as of ${updated}. High and low for the next 24 hours.`, !stale && forecast?.chance && `${forecast.chance} in the next three hours.`].filter(Boolean).join(' ');
   return { ...sky, title: first && !first.includes('@') ? `${sky.greeting}, ${first}` : sky.greeting, description, details,
     action: status === 'loading' || (data && !stale) ? null : status === 'idle' ? 'Use my location' : 'Try again' };

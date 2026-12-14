@@ -3,7 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { inboxWeatherPermission, WEATHER_URL } from "../desktop/inbox-weather.mjs";
+import { inboxWeatherPermission, WEATHER_URL, NWS_ORIGIN } from "../desktop/inbox-weather.mjs";
+import approved from '../desktop/weather-sites.json' with { type: 'json' };
+import catalog from '../src/shared/inboxUsStations.json' with { type: 'json' };
+
+test('the Electron host and renderer agree on every public NWS lookup point', () => {
+  assert.deepEqual(approved, catalog.us);
+});
 import { weatherRequest } from "../src/shared/inboxWeather.ts";
 
 function setup(t) {
@@ -29,7 +35,7 @@ test("only the visible app document can ask, check or use the local grant", asyn
   }
   assert.equal(options.ask.mock.callCount(), 0);
   assert.equal(await policy.permission(sender, "request"), "granted");
-  assert.equal(readFileSync(options.file, "utf8"), "brightsky-v1");
+  assert.equal(readFileSync(options.file, "utf8"), "nws-brightsky-v1");
   assert.match(options.ask.mock.calls[0].arguments[0].detail, /Bright Sky/);
   assert.equal(await inboxWeatherPermission(options).permission(sender, "check"), "granted");
   assert.equal(options.ask.mock.callCount(), 1);
@@ -110,11 +116,17 @@ test("CSP and network policy allow only the station forecast request in the opte
   const connect = page.match(/connect-src ([^;]+)/)[1].split(" ");
   const { url } = weatherRequest({ latitude: 51.5, longitude: -0.1 });
   assert.equal(WEATHER_URL, "https://api.brightsky.dev/weather");
-  assert.deepEqual(connect.filter((v) => v.startsWith("https:")), [WEATHER_URL]);
+  assert.deepEqual(connect.filter((v) => v.startsWith("https:")), [WEATHER_URL, NWS_ORIGIN + 'points/', NWS_ORIGIN + 'gridpoints/']);
   const request = { url, method: "GET", resourceType: "xhr", webContents: sender.sender, frame: sender.senderFrame };
   assert.equal(policy.allowsForecast(request), false);
   await policy.permission(sender, "request");
   assert.equal(policy.allowsForecast(request), true);
+  for (const path of ['points/39.128,-94.589', 'points/37.62,-122.366', 'gridpoints/EAX/43,52']) {
+    assert.equal(policy.allowsForecast({ ...request, url: NWS_ORIGIN + path }), true);
+  }
+  for (const path of ['points/39.123,-94.567', 'points/39.128,-94.589?x=1', 'gridpoints/EAX/43,52/anything', 'alerts']) {
+    assert.equal(policy.allowsForecast({ ...request, url: NWS_ORIGIN + path }), false);
+  }
   for (const change of [{ method: "POST" }, { resourceType: "subFrame" }, { url: WEATHER_URL + "?lat=0&lon=0" }, { url: url + "&extra=1" },
     { url: url.replace("03779", "not-a-station") }, { url: url.replace("/weather", "/sources") }, { frame: {} }, { webContents: {} }]) {
     assert.equal(policy.allowsForecast({ ...request, ...change }), false);

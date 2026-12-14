@@ -1,7 +1,7 @@
 // Tools › Device access: what bots may use on this phone, source by source, and what they used.
 import { ExternalLink, Laptop, Mail, MessageCircle } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Linking, Platform, View } from "react-native";
+import { Alert, AppState, Linking, Platform, View } from "react-native";
 import type { Access } from "@/device/access";
 import { levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
@@ -47,7 +47,7 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
   const change = async (next: DeviceLevel) => {
     if (next === level || busy) return;
     if (next === "off") {
-      setSourceLevel(source, "off");
+      await setSourceLevel(source, "off").catch(() => Alert.alert('Could not save this change. Try again before closing Botkins.'));
       onHeld(source, { access: held.access });
       return;
     }
@@ -61,7 +61,7 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
     setBusy(false);
     // iOS said no: the switch stays where it was, and the row offers Settings.
     if (!usable(access)) return onHeld(source, { access, refused: access.state === "denied" || access.state === "undetermined" });
-    setSourceLevel(source, next);
+    await setSourceLevel(source, next).catch(() => Alert.alert('Could not save this change. Try again before closing Botkins.'));
     onHeld(source, { access });
   };
 
