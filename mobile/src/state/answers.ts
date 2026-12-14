@@ -18,7 +18,7 @@ const sending = new Set<string>();
 
 /** Sends one answer. It stays queued when the computer can't be reached, and is dropped when the computer refuses it. */
 async function send(answer: QueuedAnswer) {
-  if (sending.has(answer.id) || !Activities?.answered) return;
+  if (useApp.getState().hostedDemo || sending.has(answer.id) || !Activities?.answered) return;
   sending.add(answer.id);
   const releaseHold = holdBackgroundLink("push");
   try {
@@ -29,7 +29,7 @@ async function send(answer: QueuedAnswer) {
       await switchComputer(answer.host);
     }
     // Woken in the background, the link may be at rest: follow until the computer has answered once.
-    if (!(await freshSync(15_000))) return; // Not reached: kept for the next time.
+    if (!(await freshSync(15_000)) || useApp.getState().hostedDemo) return; // Keep personal answers queued across a switch to a demo.
     const primaryId = useApp.getState().pairing?.serverId ?? null;
     const scope = (id: string) => (inUnifiedPool && answer.host ? idForHost(answer.host, id, primaryId) : id);
     const call = answerCall(answer, (cid) => latestRun(scope(cid)));
@@ -56,7 +56,7 @@ async function send(answer: QueuedAnswer) {
 
 /** Sends every answer waiting in the queue. Called when the app starts, comes to the front, or the computer is reached. */
 export async function sendAnswers() {
-  if (!Activities?.takeAnswers) return;
+  if (!Activities?.takeAnswers || useApp.getState().hostedDemo) return;
   try {
     for (const answer of await Activities.takeAnswers()) void send(answer);
   } catch {

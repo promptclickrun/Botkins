@@ -17,6 +17,7 @@ import { textMode, useChatPrefs } from "./chatPrefs";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
 import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
+import { allocateDemo, DEMO_IDLE_MS, DEMO_KEY, type DemoLease, demoTransport, type HostedDemo, readDemo, releaseDemo } from "./hostedDemo";
 import { currentOf, hasRoom, indexOf, type Kept, NO_COMPUTERS, pairingKey, readKeptComputers, savedIds, startupComputers, tidy, TOO_MANY, using, withDetails, withPairing, without } from "./computers";
 import { applyParts, forgetComputer, mergeChat, onComputerChange, showToast, useApp } from "./store";
 import {
@@ -158,8 +159,10 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
   if (client && state.pairing?.serverId === serverId) return { pairing: state.pairing, link: state.link, route: state.route, parts: state.parts as Partial<Parts> };
   return { pairing: state.pairings.find((pairing) => pairing.serverId === serverId), link: null, route: null, parts: {} };
 }
-/** Guards newer provider/model RPC options against older hosts so unsupported args are never sent. */
-function guardProviderCallArgs(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
+function guardHostCall(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
+  if (activeDemo && (method.startsWith("link.device.") || method.startsWith("link.push."))) {
+    return { args, reject: new LinkError("closed", "Phone access isn't available in the demo.") };
+  }
   if (method === "models" && args.length > 0 && Array.isArray(caps) && !caps.includes("models-refresh-v1")) {
     const first = args[0];
     if (first && typeof first === "object" && (first as { refresh?: unknown }).refresh === true) {
@@ -188,7 +191,7 @@ export function callHost<T = unknown>(serverId: string, method: string, ...args:
     }
   }
   const caps = pooled?.parts.meta?.capabilities ?? (useApp.getState().pairing?.serverId === serverId ? useApp.getState().parts.meta?.capabilities : undefined);
-  const checked = guardProviderCallArgs(method, args, caps);
+  const checked = guardHostCall(method, args, caps);
   if (checked.reject) return Promise.reject(checked.reject);
   if (pooled) return pooled.client.call<T>(method, ...checked.args);
   if (client && useApp.getState().pairing?.serverId === serverId) return client.call<T>(method, ...checked.args);
@@ -280,8 +283,9 @@ function follow(pairing: Pairing) {
   // A chat kept from the computer followed until now is not one of this computer's.
   watched.release();
   seed = null;
+  const demo = activeDemo;
   const active = new LinkClient(pairing, {
-    fetch: fetcher,
+    fetch: demo ? demoTransport(fetcher, pairing.hosts) : fetcher,
     streamAppends: true,
     separateThinking: true,
     lightSteps: true,
@@ -294,17 +298,18 @@ function follow(pairing: Pairing) {
       route, useApp.getState().parts.meta?.capabilities),
     onParts: (incoming) => {
       if (client !== active) return;
-      if (incoming.meta) adoptName(pairing.serverId, incoming);
+      if (!demo && incoming.meta) adoptName(pairing.serverId, incoming);
       partsBatcher.push(incoming);
     },
     onState: (link) => {
       if (client !== active) return;
+      if (demo && link === "revoked") return expireDemo(demo);
       useApp.setState({ link, unified: false, unifiedHosts: [] });
       if (link === "online") nearbyPace.get(active)?.reset();
       // This phone was removed: nothing the computer showed it stays readable on it.
       if (link === "revoked") void chatCache.forgetServer(pairing.serverId);
     },
-    onUnreachable: () => void lookNearby(pairing.serverId, active),
+    onUnreachable: demo ? undefined : () => void lookNearby(pairing.serverId, active),
     onRoute: (route) => { if (client === active) useApp.setState({ route }); },
     onSync: () => {
       if (client !== active) return;
@@ -312,9 +317,9 @@ function follow(pairing: Pairing) {
       if (syncWaiters.size) partsBatcher.flush();
       for (const done of [...syncWaiters]) done();
     },
-    check: (entry) => fetcher.check(undefined, entry),
+    check: (entry) => { if (!demo || pairing.hosts.includes(entry)) fetcher.check(undefined, entry); },
     onHosts: (hosts) => {
-      if (client !== active) return;
+      if (client !== active || demo) return;
       const next = { ...pairing, hosts };
       if (activeProfilePairing?.serverId === next.serverId) {
         activeProfilePairing = next;
@@ -459,6 +464,7 @@ function followUnified() {
 }
 
 function followActive() {
+  if (activeDemo) return follow(activeDemo.pairing);
   const pairing = currentOf(kept);
   if (!pairing) return;
   if (shouldUseUnified()) followUnified();
@@ -826,13 +832,13 @@ function startOver() {
   bgWatch = [];
   recentChatIds = [];
   chatMarks.clear();
-  const pairing = currentOf(kept);
+  const pairing = activeDemo?.pairing ?? currentOf(kept);
   stopFollowing();
   forgetComputer();
   chatCache.setScope(chatCacheScope());
   clearTimeout(saveTimer);
   saveTimer = undefined;
-  useApp.setState({ pairing, pairings: kept.list, unified: false, unifiedHosts: [], link: "connecting", ...EMPTY, ...(pairing && hydrateFromCache()) });
+  useApp.setState({ pairing, hostedDemo: !!activeDemo, pairings: kept.list, unified: false, unifiedHosts: [], link: "connecting", ...EMPTY, ...(pairing && hydrateFromCache()) });
   if (pairing) followActive();
   else unprime();
 }
@@ -949,6 +955,7 @@ async function startApp() {
   // Native state may have changed while the keychain and preferences were loading.
   let soon: ReturnType<typeof setTimeout> | undefined;
   AppState.addEventListener("change", (state) => {
+    if (activeDemo && state === "active") checkDemoExpiry(activeDemo);
     if (state === "active") refreshInboxDay();
     else clearTimeout(soon);
     background.setAppState(state);
@@ -995,20 +1002,127 @@ async function startApp() {
  */
 export const deviceName = () => Device.modelName || Device.deviceName || (Platform.OS === "ios" ? "iPhone" : "Android phone");
 
+let activeDemo: HostedDemo | null = null;
+let startingDemo = false;
+let endingDemo = false;
+let savingLocal = false;
+let demoTimer: ReturnType<typeof setTimeout> | undefined;
+let demoWrite = Promise.resolve();
+
+function demoAvailable() {
+  const state = useApp.getState();
+  return state.booted && !savedStorageLocked && !savingLocal && !activeDemo && !activeProfilePairing &&
+    !state.pairing && !state.pairings.length && !kept.list.length;
+}
+
+function activateDemo(demo: HostedDemo) {
+  activeDemo = demo;
+  try {
+    startOver();
+    checkDemoExpiry(demo);
+  } catch (error) {
+    activeDemo = null;
+    startOver();
+    throw error;
+  }
+}
+
+/** Called only after the keychain answered for both manual and profile accounts. */
+export async function resumeHostedDemo(text: string) {
+  if (!demoAvailable() || startingDemo) return;
+  const demo = readDemo(text);
+  if (demo && Date.now() - demo.lastUsedAt < DEMO_IDLE_MS) {
+    try {
+      activateDemo(demo);
+      return;
+    } catch {
+      showToast("Couldn't reconnect to the demo.", "error");
+    }
+  } else {
+    showToast("The demo has ended.");
+  }
+  await forget(DEMO_KEY).catch(() => showToast("Couldn't clear the saved demo.", "error"));
+}
+
+function checkDemoExpiry(demo: HostedDemo) {
+  if (demo !== activeDemo) return;
+  clearTimeout(demoTimer);
+  const remaining = demo.lastUsedAt + DEMO_IDLE_MS - Date.now();
+  if (remaining <= 0) return expireDemo(demo);
+  demoTimer = setTimeout(() => checkDemoExpiry(demo), remaining);
+}
+
+/** Count interaction, not background sync or reconnects. Limit keychain writes during gestures. */
+export function noteDemoActivity() {
+  const demo = activeDemo;
+  if (!demo || endingDemo || useApp.getState().link !== "online") return;
+  const now = Date.now();
+  if (now - demo.lastUsedAt >= DEMO_IDLE_MS) return expireDemo(demo);
+  if (now - demo.lastUsedAt < 60_000) return;
+  demo.lastUsedAt = now;
+  demoWrite = demoWrite.then(() => keep(DEMO_KEY, JSON.stringify(demo))).catch(() => showToast("Couldn't save demo activity.", "error"));
+}
+
+async function clearDemo(demo: HostedDemo) {
+  await demoWrite;
+  if (demo !== activeDemo) return;
+  await forget(DEMO_KEY);
+  if (demo !== activeDemo) return;
+  clearTimeout(demoTimer);
+  activeDemo = null;
+  startOver();
+}
+
+function expireDemo(demo: HostedDemo) {
+  if (demo !== activeDemo || endingDemo) return;
+  endingDemo = true;
+  void clearDemo(demo).then(() => showToast("The demo has ended."), () => showToast("Couldn't clear the demo. Try End demo again.", "error"))
+    .finally(() => { endingDemo = false; });
+}
+
+/** Bind the confirmation to the exact pairing shown, not whichever computer is current later. */
+export async function endHostedDemo(expected: Pairing) {
+  const demo = activeDemo;
+  if (!demo || demo.pairing !== expected || endingDemo) return;
+  endingDemo = true;
+  try {
+    await releaseDemo(expoFetch, demo);
+    await clearDemo(demo);
+  } finally {
+    endingDemo = false;
+  }
+}
+
+export async function startHostedDemo(code: string, current: () => boolean) {
+  const allowed = () => current() && demoAvailable();
+  if (startingDemo || !allowed()) throw new LinkError("closed", "Start the demo from Welcome.");
+  startingDemo = true;
+  try {
+    await allocateDemo(expoFetch, code, async (target, lease) => {
+      if (!allowed()) throw new LinkError("closed", "Demo cancelled.");
+      await pairWith(target, "Demo guest", { lease, allowed });
+    });
+  } finally {
+    startingDemo = false;
+  }
+}
+
 /**
  * Pairs with the computer a code was scanned or typed for, and starts using it. The computers the
  * phone already has stay paired; pairing again with one of them replaces only that pairing.
  * `person` is the name the person gave ("Your name"), sent beside the phone's model.
  */
-export async function pairWith(target: PairTarget, person?: string) {
+export async function pairWith(target: PairTarget, person?: string, demo?: { lease: DemoLease; allowed: () => boolean }) {
+  if (activeDemo || (startingDemo && !demo)) throw new LinkError("closed", "End the demo before pairing a computer.");
   if (!hasRoom(kept, target.serverId)) throw new LinkError("closed", TOO_MANY);
   // A key that proves a person is holding this phone, made for this pairing. A computer with no
   // window of its own asks for its signature before a phone may turn its screen on, and keeps the
   // public half only from a pairing that reaches it directly. A phone that can't keep one pairs without.
-  const presence = await newPresenceKey();
+  const presence = demo ? null : await newPresenceKey();
   let pairing: Pairing;
   try {
-    pairing = await pair(fetcher, target, { name: deviceName(), platform: Platform.OS, ...(person && { person }), ...(presence && { presenceKey: presence.publicKey }) });
+    const device = demo ? { name: "Demo phone", person: "Demo guest" } : { name: deviceName(), ...(person && { person }), ...(presence && { presenceKey: presence.publicKey }) };
+    pairing = await pair(demo ? demoTransport(fetcher, target.hosts) : fetcher, target, { ...device, platform: Platform.OS });
     // A typed address names its computer only now.
     if (!hasRoom(kept, pairing.serverId)) throw new LinkError("closed", TOO_MANY);
   } catch (error) {
@@ -1016,14 +1130,20 @@ export async function pairWith(target: PairTarget, person?: string) {
     throw error;
   }
   if (presence) pairing = { ...pairing, presenceTag: presence.tag };
-  // Pairing again with a computer the phone has: the key of the pairing before goes with it.
-  removePresenceKey(kept.list.find((item) => item.serverId === pairing.serverId)?.presenceTag);
-  const next = withPairing(kept, pairing);
-  await savePairing(pairing);
-  kept = next;
-  await saveIndex();
-  startOver();
-  void import("@/state/profile").then((profile) => profile.onLocalPairing(pairing)).catch(() => {});
+  if (!demo) return joinWithPairing(pairing);
+  if (!demo.allowed() || pairing.serverId !== target.serverId || pairing.serverKey !== target.serverKey || !pairing.deviceId) {
+    throw new LinkError("closed", "Demo pairing unavailable.");
+  }
+  pairing = { ...pairing, name: "Botkins demo", hosts: target.hosts };
+  const session = { ...demo.lease, pairing, lastUsedAt: Date.now() };
+  try {
+    await keep(DEMO_KEY, JSON.stringify(session));
+    if (!demo.allowed()) throw new LinkError("closed", "Demo cancelled.");
+    activateDemo(session);
+  } catch (error) {
+    await forget(DEMO_KEY);
+    throw error;
+  }
   return pairing;
 }
 
@@ -1065,14 +1185,20 @@ export function checkTeamJoin(attempt: JoinAttempt) {
   return checkJoin(fetcher, attempt);
 }
 
-/** Adds an approved member pairing and makes that computer the one in use. */
+/** Saves a personal pairing or approved team membership and makes it the one in use. */
 export async function joinWithPairing(pairing: Pairing) {
+  if (activeDemo || startingDemo) throw new LinkError("closed", "End the demo before pairing a computer.");
   if (!hasRoom(kept, pairing.serverId)) throw new LinkError("closed", TOO_MANY);
   removePresenceKey(kept.list.find((item) => item.serverId === pairing.serverId)?.presenceTag);
   const next = withPairing(kept, pairing);
-  await savePairing(pairing);
-  kept = next;
-  await saveIndex();
+  savingLocal = true;
+  try {
+    await savePairing(pairing);
+    kept = next;
+    await saveIndex();
+  } finally {
+    savingLocal = false;
+  }
   startOver();
   void import("@/state/profile").then((profile) => profile.onLocalPairing(pairing)).catch(() => {});
   return pairing;
@@ -1131,6 +1257,7 @@ export async function dropProfileBoundPairings(serverIds: ReadonlyArray<string>)
 
 /** Uses an enrolled profile pairing while leaving any manual pairing for the same computer intact. */
 export function activateProfilePairing(pairing: Pairing) {
+  if (activeDemo) throw new LinkError("closed", "End the demo before using a profile.");
   if (activeProfilePairing?.serverId === pairing.serverId && activeProfilePairing.secretKey === pairing.secretKey) return;
   stopFollowing();
   activeProfilePairing = pairing;
@@ -1405,6 +1532,7 @@ export async function renameComputer(serverId: string, name: string): Promise<{ 
 
 /** Forgets the computer in use. It is told first, when it can be reached. The phone goes on with another computer when it has one. */
 export async function unpair() {
+  if (activeDemo) throw new LinkError("closed", "Use End demo to disconnect.");
   const pairing = currentOf(kept);
   const old = client;
   if (old && useApp.getState().link === "online") await old.call("link.unpair").catch(() => {});
@@ -1654,12 +1782,12 @@ export const api = new Proxy({} as Api, {
       }
       const entry = pool.get(route.hostId);
       if (!entry) return Promise.reject(new LinkError("offline", "Computer is not connected."));
-      const checked = guardProviderCallArgs(method, route.args, entry.parts.meta?.capabilities);
+      const checked = guardHostCall(method, route.args, entry.parts.meta?.capabilities);
       if (checked.reject) return Promise.reject(checked.reject);
       return entry.client.call(method, ...checked.args).then((result) => rescopeMobileResult(method, result, route.hostId, primaryId));
     }
     if (!client) return Promise.reject(new LinkError("offline", "Pair with your computer first."));
-    const checked = guardProviderCallArgs(method, args, useApp.getState().parts.meta?.capabilities);
+    const checked = guardHostCall(method, args, useApp.getState().parts.meta?.capabilities);
     if (checked.reject) return Promise.reject(checked.reject);
     return client.call(method, ...checked.args);
   },

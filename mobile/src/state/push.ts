@@ -133,7 +133,7 @@ export async function setBotNotificationsMuted(botId: string, muted: boolean): P
   await callHost(plan.serverId, "link.push.prefs", { mutedBots: plan.mutedBots });
 }
 
-const canPush = () => !!useApp.getState().parts.meta?.capabilities.includes("push-v1");
+const canPush = () => !useApp.getState().hostedDemo && !!useApp.getState().parts.meta?.capabilities.includes("push-v1");
 /**
  * Which cards this phone asks for: one for all Botkins ("activity-all-v1"), one per Botkin
  * ("activity-bots-v1"), or null for one per chat. Each needs the computer to name it and this build to draw it.
@@ -309,7 +309,7 @@ let keySyncQueuedAllowEmpty = false;
 function currentPushPairings(): Pairing[] {
   const state = useApp.getState();
   return collectPushPairings({
-    active: state.pairing,
+    active: state.hostedDemo ? null : state.pairing,
     pooled: pooledEntries().map((entry) => entry.pairing),
     local: state.pairings,
     profile: readProfilePairings(),
@@ -318,7 +318,7 @@ function currentPushPairings(): Pairing[] {
 
 /** Keeps one key for each paired computer (local and profile) where the extensions read them (none removes them all). */
 async function saveKeys(pairings: Pairing[]): Promise<boolean> {
-  if (!Activities) return false;
+  if (!Activities || useApp.getState().hostedDemo) return false;
   const entries = buildPushKeyEntries(pairings);
   // Preserve existing keys when pairings have no crypto material (e.g. partial test stand-ins).
   if (pairings.length > 0 && entries.length === 0) return false;
@@ -540,7 +540,7 @@ function takeAlert(alert: { bot: string; run: string }, serverId?: string) {
     const answer = await attempt(api.proactiveAct(alert.bot, alert.run, "take"));
     if (answer?.chatId && serverId === useApp.getState().pairing?.serverId) openChat(answer.chatId);
   };
-  const ready = (state: ReturnType<typeof useApp.getState>) => state.link === "online" && state.pairing?.serverId === serverId;
+  const ready = (state: ReturnType<typeof useApp.getState>) => !state.hostedDemo && state.link === "online" && state.pairing?.serverId === serverId;
   if (ready(useApp.getState())) return void send();
   const timer = setTimeout(() => stop(), 20_000);
   const stop = useApp.subscribe((state) => {
@@ -580,6 +580,7 @@ function openFrom(response: import("expo-notifications").NotificationResponse | 
   // paired computer makes the phone use that computer first.
   const go = () => {
     const state = useApp.getState();
+    if (state.hostedDemo) return;
     const primaryId = state.pairing?.serverId ?? null;
     const inUnifiedPool = !!state.unified && !!host && state.unifiedHosts.some((h) => h.id === host && h.included);
     const scope = (raw: string | undefined) => (raw && inUnifiedPool && host ? idForHost(host, raw, primaryId) : raw);
@@ -663,7 +664,7 @@ function tellAddresses() {
  * address may have come when nothing was listening. Their addresses go to the computer.
  */
 async function syncActivities() {
-  if (!Activities) return;
+  if (!Activities || useApp.getState().hostedDemo) return;
   try {
     // A card that ended by itself (Apple ends one after hours) would otherwise stay on the Lock
     // Screen. Only with the app in front: a card that just ended keeps its final state a few minutes,
@@ -699,7 +700,7 @@ const same = (a: ActivityState | null | undefined, b: ActivityState) => !!a && a
  * the moment it shows again.
  */
 async function followActivities(leaving = false) {
-  if (!Activities || !usePush.getState().wanted) return;
+  if (!Activities || !usePush.getState().wanted || useApp.getState().hostedDemo) return;
   const { parts, running, pairing } = useApp.getState();
   const prefs = pairing ? parts.phones?.[pairing.deviceId]?.push : undefined;
   // Before the computer has said what is going on, nothing is known: a card is left as it is.

@@ -27,6 +27,7 @@ const supported = () => !!useApp.getState().parts.meta?.capabilities?.includes("
 
 /** The asks addressed to this phone that no one has started, oldest first. */
 function waiting(now = Date.now()): DeviceAsk[] {
+  if (useApp.getState().hostedDemo) return [];
   const mine = deviceIds();
   if (!mine.size) return [];
   const asks = useApp.getState().parts.asks ?? [];
@@ -57,6 +58,7 @@ async function send(id: string, answer: DeviceAnswer): Promise<boolean> {
 
 /** Runs one ask and answers it. Resolves true when the computer took the answer. */
 async function handle(ask: DeviceAsk): Promise<boolean> {
+  if (useApp.getState().hostedDemo) return false;
   const answer = await runDeviceTool(ask.tool, ask.args, { askId: ask.id });
   // The computer may have given up while the tool ran (the app went behind, a slow fix).
   const sent = stillOpen(ask.id) ? await send(ask.id, answer) : false;
@@ -97,8 +99,9 @@ let sending = false;
 /** Sends this phone's switches when the computer's copy differs, or when told to. */
 async function syncSources(force = false) {
   const state = useApp.getState();
-  if (sending || state.link !== "online" || !state.pairing || !supported()) return;
+  if (sending || state.hostedDemo || state.link !== "online" || !state.pairing || !supported()) return;
   await loadDevicePrefs();
+  if (state.pairing !== useApp.getState().pairing) return;
   const sources = cleanSources(useDevicePrefs.getState().sources);
   const json = JSON.stringify(sources);
   const theirs = state.parts.phones?.[state.pairing.deviceId]?.sources;

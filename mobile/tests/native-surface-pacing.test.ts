@@ -33,7 +33,7 @@ const flush = async () => {
 
 type Counts = { activityStart: number; activityUpdate: number; watch: number; widgets: number; widgetReloads: number; activityPhases: string[]; leaving: { updates: number; last?: string } };
 
-async function scenario(t: import("node:test").TestContext, { cards, widgets, voice = false, leaveAt }: { cards: "all" | "chat"; widgets: string[]; voice?: boolean; leaveAt?: number }): Promise<Counts> {
+async function scenario(t: import("node:test").TestContext, { cards, widgets, voice = false, leaveAt, demo = false }: { cards: "all" | "chat"; widgets: string[]; voice?: boolean; leaveAt?: number; demo?: boolean }): Promise<Counts> {
   fresh();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_800_000_000_000 });
   const counts: Counts = { activityStart: 0, activityUpdate: 0, watch: 0, widgets: 0, widgetReloads: 0, activityPhases: [], leaving: { updates: 0 } };
@@ -93,6 +93,7 @@ async function scenario(t: import("node:test").TestContext, { cards, widgets, vo
   });
   // The native halves, counting what crosses the bridge.
   const listeners: Record<string, (event: any) => void> = {};
+  let legacyWrites = 0;
   standIn("../modules/botkins-activity", {
     Activities: {
       enabled: () => true,
@@ -100,7 +101,8 @@ async function scenario(t: import("node:test").TestContext, { cards, widgets, vo
       tokens: async () => [],
       running: async () => [],
       dismissEnded: async () => {},
-      setPushKeys: async () => {},
+      setPushKeys: demo ? undefined : async () => {},
+      setPushKey: async () => { legacyWrites++; },
       start: async (_about: unknown, state: { phase: string }) => {
         counts.activityStart++;
         counts.activityPhases.push(state.phase);
@@ -155,6 +157,7 @@ async function scenario(t: import("node:test").TestContext, { cards, widgets, vo
   });
 
   const { useApp } = load("../src/state/store");
+  const { b64u, newKeyPair } = load("../src/link/crypto");
   const now = () => Date.now();
   const capabilities = cards === "all" ? ["activity-all-v1", "spaces-v1"] : [];
   const live = (over: Record<string, unknown> = {}) => ({ active: [], streams: {}, thinking: {}, speakers: {}, intents: {}, requests: [], queued: {}, ...over });
@@ -163,8 +166,9 @@ async function scenario(t: import("node:test").TestContext, { cards, widgets, vo
     booted: true,
     synced: true,
     link: "online",
-    pairing: { serverId: "host", deviceId: DEVICE, name: "Mac" },
-    pairings: [{ serverId: "host", deviceId: DEVICE, name: "Mac" }],
+    hostedDemo: demo,
+    pairing: { serverId: "host", deviceId: DEVICE, name: "Mac", ...(demo && { serverKey: b64u(newKeyPair().publicKey), secretKey: b64u(newKeyPair().secretKey) }) },
+    pairings: demo ? [] : [{ serverId: "host", deviceId: DEVICE, name: "Mac" }],
     parts: {
       meta: { name: "Mac", capabilities },
       bots: [BOT],
@@ -188,6 +192,7 @@ async function scenario(t: import("node:test").TestContext, { cards, widgets, vo
   await flush();
   t.mock.timers.tick(20_000);
   await flush();
+  if (demo) assert.equal(legacyWrites, 0, "the guest never replaces keys in a legacy notification extension");
   // Start counting at the turn.
   Object.assign(counts, { activityStart: 0, activityUpdate: 0, watch: 0, widgets: 0, widgetReloads: 0, activityPhases: [] });
 
@@ -259,6 +264,11 @@ async function scenario(t: import("node:test").TestContext, { cards, widgets, vo
   if (process.env.SURFACE_COUNTS) console.log(JSON.stringify({ cards, widgets, voice, inFront, leaving: { activityUpdate: left, lastPhase: counts.activityPhases.at(-1) } }));
   return { ...inFront, activityPhases: counts.activityPhases };
 }
+
+test("a hosted demo stays off the Watch, widgets, Live Activities and legacy push extension", async t => {
+  const counts = await scenario(t, { cards: "all", widgets: ["BotkinsCrew"], demo: true });
+  assert.equal(counts.activityStart + counts.activityUpdate + counts.widgets + counts.watch, 0);
+});
 
 test("card for all Botkins, no widgets: milestones only while in front, the full card on leaving", async (t) => {
   const counts = await scenario(t, { cards: "all", widgets: [] });

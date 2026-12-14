@@ -5,6 +5,7 @@ import { type ComponentRef, type ReactNode, useCallback, useEffect, useMemo, use
 import { Alert, Linking, Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { usePart } from '@/state/hooks';
 import { useProfile } from '@/state/profile';
+import { useApp } from '@/state/store';
 import { useAppActive } from '@/state/useAppActive';
 import { Button, Group, Sheet, T, Tap, brand, radius, space, useTheme } from '@/ui';
 import { useMotion } from '@/ui/useMotion';
@@ -76,7 +77,8 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
   const you = usePart('meta')?.you;
   const name = useProfile(s => s.session?.name);
   const zone = usePart('settings')?.timezones?.home;
-  const { weather, status, enable, disable } = useInboxWeather(active);
+  const demo = useApp(state => state.hostedDemo);
+  const { weather, status, enable, disable } = useInboxWeather(active && !demo);
   const [now, setNow] = useState(inboxClock);
   useEffect(() => {
     if (!showing) return;
@@ -112,12 +114,12 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
       {children}
     </View>
     <T variant="title1" accessibilityRole="header" style={styles.title}>{view.title}</T>
-    <Tap onPress={() => setSheet(true)} sink={moving ? undefined : 1} style={styles.weather}
+    {!demo && <Tap onPress={() => setSheet(true)} sink={moving ? undefined : 1} style={styles.weather}
       accessibilityLabel={weather ? `Local weather, ${view.description}` : view.description} accessibilityHint="Opens the 7-day forecast and location controls">
       <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.canvas, opacity: 0.88, borderRadius: 22 }]} />
       <Icon color={colors.ink} size={18} />
       <T variant="subhead" weight="600" style={{ flexShrink: 1 }}>{view.description}</T>
-    </Tap>
+    </Tap>}
     {sheet && <Modal animationType={moving ? 'slide' : 'none'} presentationStyle="pageSheet" onRequestClose={close} visible>
       <View style={{ flex: 1, backgroundColor: colors.canvas }}>
         <Sheet title="7-day forecast" onClose={close} contentStyle={{ gap: space.md }}>

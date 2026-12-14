@@ -23,6 +23,7 @@ export function useSettingsAccess(): Access & { online: boolean } {
   const settings = usePart("settings");
   const target = useApp(settingsTarget);
   const online = useApp(settingsOnline);
+  const hostedDemo = useApp(s => s.hostedDemo);
   const here = !!meta && meta.serverId === target;
   const memberPairing = useApp(s => !!s.pairings.find(p => p.serverId === target)?.member);
   const owner = here && !memberPairing && meta.you?.kind !== "member";
@@ -35,7 +36,7 @@ export function useSettingsAccess(): Access & { online: boolean } {
   const access = !!settings?.access;
   const known = here && (!memberPairing || meta.you?.kind === "member");
   return {
-    owner, agents: known && agents, manage: known && manage, chat: known && chat, tools: known && tools, skills: known && skills,
+    owner, hostedDemo, agents: known && agents, manage: known && manage, chat: known && chat, tools: known && tools, skills: known && skills,
     access, online, ios: Platform.OS === "ios", quiet: online && !!settings?.notifications?.quietHours, capabilities: known ? meta.capabilities : [],
   };
 }

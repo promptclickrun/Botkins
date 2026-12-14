@@ -55,7 +55,7 @@ function toQuietLive(live: NonNullable<ReturnType<typeof pooledEntries>[number][
 function snapshotNow(): WidgetSnapshot | undefined {
   const state = useApp.getState();
   const pairing = state.pairing;
-  if (!pairing || !state.synced) return undefined;
+  if (state.hostedDemo || !pairing || !state.synced) return undefined;
   const keepIds = [...new Set([...state.pairings.map((item) => item.serverId), pairing.serverId])];
   const now = Date.now();
   if (isUnifiedActive()) {

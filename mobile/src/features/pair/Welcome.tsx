@@ -13,7 +13,7 @@ import { SETUP_WELCOME_SUBTITLE } from "./onboarding";
 const OVERLAP = 96;
 const WORDMARK = 208;
 
-/** One of the three ways in: a large card with an icon, what it does, and how. The first is dark. */
+/** A large card with an icon, what it does, and how. The first is dark. */
 function Choice({ icon: Icon, color, title, subtitle, href, primary }: { icon: LucideIcon; color: string; title: string; subtitle: string; href: Href; primary?: boolean }) {
   const { colors } = useTheme();
   const ink = primary ? colors.onPrimary : colors.ink;
@@ -71,6 +71,9 @@ export default function Welcome() {
           <Choice icon={Users} color={brand.clay} title="Join a team" subtitle="With the invite code from its owner" href="/join" />
           <Choice icon={Plus} color={brand.tide} title="Set up a new Botkins" subtitle={SETUP_WELCOME_SUBTITLE} href="/setup" />
           <Choice icon={UserRound} color={brand.clay} title={profile ? "Use my Botkins profile" : "Set up a Botkins profile"} subtitle={profile ? "Choose a trusted computer or team" : "Optional · use your identity on other devices"} href="/profile" />
+          <Tap accessibilityRole="link" onPress={() => router.push("/demo")} style={{ minHeight: 44, justifyContent: "center" }}>
+            <T variant="headline" center color="accentText">Try a demo with a code</T>
+          </Tap>
         </ScrollView>
       </View>
     </View>

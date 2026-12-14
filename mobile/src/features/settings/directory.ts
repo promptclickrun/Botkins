@@ -2,6 +2,7 @@ import type { Href } from "expo-router";
 import { matchesSetting } from "./search";
 
 export type Access = {
+  hostedDemo?: boolean;
   owner: boolean; agents: boolean; manage: boolean; chat: boolean; tools: boolean; skills: boolean;
   ios: boolean; quiet: boolean; access: boolean; capabilities: readonly string[];
 };
@@ -44,14 +45,14 @@ export function directory(a: Access): Section[] {
   personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop grid mesh font text size motion animations haptics inbox needs you start screen name tag bubbles");
   personal("chat", "Chat", "/settings/chat", "steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap pinned bots in inbox half chat full chat typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps", a.chat);
   personal("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
-  personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders");
+  personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders", !a.hostedDemo);
   const workspace = group("Workspace");
   workspace("peopleHub", "Team & people", "/settings/people", "agents bots");
   workspace("connections", "Apps & skills", "/settings/connections", "connections integrations", owner || a.tools || a.skills);
   workspace("security", "Permissions", "/settings/safety", "safety privacy");
   workspace("devices", "Devices", "/settings/devices", "phone");
   workspace("advanced", "Advanced", "/settings/advanced", "");
-  group("Account")("profile", "Your profile", "/profile", "botkins account name picture photo sign in identity");
+  group("Account")("profile", "Your profile", "/profile", "botkins account name picture photo sign in identity", !a.hostedDemo);
 
   const models = group("Models & thinking");
   models("global", "Team default", modelPicker("global"), "default model reasoning effort", a.agents && a.manage);
@@ -67,7 +68,7 @@ export function directory(a: Access): Section[] {
   look("style", "Thinking style", "/settings/thinking-style", "coast current orbit slider");
   look("tabs", "Tabs", "/settings/tabs", "tab bar order pin all");
   look("window", "Computer window", "/settings/window", "theme text side menu", owner);
-  group("Notifications")("quiet", "Quiet hours", "/settings/quiet-hours", "schedule silence notifications do not disturb", owner && a.quiet);
+  group("Notifications")("quiet", "Quiet hours", "/settings/quiet-hours", "schedule silence notifications do not disturb", !a.hostedDemo && owner && a.quiet);
   const speech = group("Voice");
   speech("dictation", "Dictation", "/settings/voice/dictation", "transcribe speech language", voice);
   speech("reading", "Reading aloud", "/settings/voice/reading", "read aloud playback speed", voice);
@@ -88,15 +89,15 @@ export function directory(a: Access): Section[] {
   safety("approvals", "Approvals", "/settings/approvals", "ask first allow yolo tools", owner);
   safety("access", "Bot permissions", "/settings/access", "projects folders files access", owner && a.access);
   safety("credentials", "Credential Vault", "/credentials", "credentials keys secrets passwords vault 1password bitwarden proton grants audit totp autofill", owner && has("credentials-v1"));
-  safety("device", "Device access", "/tools/device", "calendar contacts health location photos music mail");
+  safety("device", "Device access", "/tools/device", "calendar contacts health location photos music mail", !a.hostedDemo);
   const scopes = group("Bot permissions");
   for (const section of ["bots", "routines", "spaces", "recipients", "codes"]) {
     scopes("permissions-" + section, section === "codes" ? "Verification codes" : section[0].toUpperCase() + section.slice(1), { pathname: "/settings/permissions/[section]", params: { section } }, "permissions scopes", permissions);
   }
   const devices = group("Devices");
-  devices("computers", "Computers", "/settings/computers", "hosts teams pair connect join switch unified updates control screen remote devices phones gadgets forget unpair");
-  devices("location", "Location", "/settings/location", "timezone time zone home work geofence geofences places arrival departure");
-  devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session", a.ios);
+  devices("computers", "Computers", "/settings/computers", "hosts teams pair connect join switch unified updates control screen remote devices phones gadgets forget unpair", !a.hostedDemo);
+  devices("location", "Location", "/settings/location", "timezone time zone home work geofence geofences places arrival departure", !a.hostedDemo);
+  devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session", a.ios && !a.hostedDemo);
   const advanced = group("Advanced");
   advanced("runtime", "Runtime", "/settings/runtime", "engine background startup running computer use built-in browser native headless node host", owner);
   advanced("storage", "Storage", "/settings/storage", "cache data prune trim", owner);

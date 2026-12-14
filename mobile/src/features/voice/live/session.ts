@@ -259,7 +259,7 @@ export class LiveSessionController {
       // Load local voice prefs and optional bounded location concurrently so neither serializes call startup.
       const voicePrefsReady = loadPhoneVoice().catch(() => {});
       const contextReady = boundedLiveContext(
-        () => loadDevicePrefs().then(() => useDevicePrefs.getState().sources),
+        () => loadDevicePrefs().then(() => useApp.getState().hostedDemo ? {} : useDevicePrefs.getState().sources),
         readLocation,
       ).catch(() => undefined);
       // Keep the local track closed until the saved input mode is known. No

@@ -14,7 +14,7 @@ let dirty = false;
 async function syncNow() {
   if (!Activities?.setSharePairings) return;
   const state = useApp.getState();
-  if (!state.booted || isSavedStorageLocked()) return;
+  if (!state.booted || state.hostedDemo || isSavedStorageLocked()) return;
   const json = serializeSharePairings(state.pairings, state.pairing);
   if (json === lastWritten) return;
   if (writing) {
