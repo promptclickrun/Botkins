@@ -34,7 +34,7 @@ function reviewed(args, inspected) {
   return { ...args, expectedOrder: inspected.checkout };
 }
 
-async function fixture(t, html, { plain = false } = {}) {
+async function fixture(t, html, { plain = false, path = '/checkout' } = {}) {
   const engine = new NativeBrowserEngine({ executable, persist: false, displayMode: "headless", allowPrivate: true });
   const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -49,7 +49,7 @@ async function fixture(t, html, { plain = false } = {}) {
     await new Promise(resolve => server.close(resolve));
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const open = async () => (await engine.call("browser_open", { url: `${origin}/checkout` })).id;
+  const open = async () => (await engine.call("browser_open", { url: `${origin}${path}` })).id;
   const tabId = await open();
   // Test harness only: observe fixture counters and booleans, never return input values.
   async function observe(expression) {
@@ -89,6 +89,36 @@ it('restarts before review, preserves the exact checkout URL and confirms only p
 });
 
 describe("Protected native checkout in isolated Chromium", { skip: !executable }, () => {
+  it('uses the summary on a token checkout and checks any price on the button (#978)', async t => {
+    const { engine, args, observe } = await fixture(t, `<main><form method="post">${fields}
+      <button>Pay now</button></form>
+      <section role="table"><div role="row">Mug 1 $12.34</div>
+        <div role="row">Subtotal $12.34</div>
+        <div role="row"><div role="rowheader">Total</div><div role="cell">USD
+          <span aria-label="$12.34"><span>$12</span><span>.34</span></span></div></div>
+      </section></main>`, { plain: true, path: '/checkouts/cn/fixture-token/en-us' });
+    const claimedOrder = { merchantName: 'Fixture', lineItems: [{ name: 'Mug', quantity: 1, unitAmount: 1234 }] };
+    const review = () => engine.paymentInspect({ ...args, phase: 'review', claimedOrder });
+    const button = label => observe(`document.querySelector('button').textContent = ${JSON.stringify(label)}`);
+    for (const label of ['Pay now', 'Place order', 'Pay now $12.34']) {
+      await button(label);
+      const result = await review();
+      assert.equal(result.supported, true, JSON.stringify(result));
+      assert.equal(result.checkout.amount, 1234);
+      assert.equal(result.checkout.merchantName, 'Fixture');
+      assert.equal((await engine.paymentInspect({ ...args, phase: 'submit', expectedOrder: result.checkout })).supported, true);
+    }
+    await button('Pay now $15.00');
+    assert.equal((await review()).supported, false);
+    await button('Place order');
+    await observe(`document.querySelector('section').insertAdjacentHTML('beforeend', '<div>Grand total $15.00</div>')`);
+    assert.equal((await review()).supported, false);
+    await observe(`document.querySelector('section').lastElementChild.remove(); document.querySelector('[role=rowheader]').parentElement.remove()`);
+    assert.equal((await review()).supported, false);
+    await button('Pay now $12.34');
+    assert.equal((await review()).supported, false);
+    assert.equal(await observe('inputs'), 0);
+  });
   for (const saved of [false, true]) it(`one-page checkout with a separate PCI origin (${saved ? 'saved' : 'virtual'} card)`, async t => {
     const pci = http.createServer((req, res) => {
       res.setHeader('Content-Type','text/html');
