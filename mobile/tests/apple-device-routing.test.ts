@@ -162,7 +162,7 @@ test("only the live owner pairing can answer an alarm ask, even when the title l
   const args = { title: "rh~two~alarm", deviceId: "phone", at: "2099-02-02T07:00Z" };
   const ask = { tool: "phone_alarm_create", id: "ask", at: Date.now(), args, deviceId: "phone" };
   const meta = { capabilities: ["device-v1", "phone-alarms-v1"] };
-  const useApp = create(() => ({ pairing, parts: { meta, asks: [ask] }, link: "online", synced: true, unified: false, settingsHostId: "two" }));
+  const useApp = create(() => ({ pairing, parts: { meta, asks: [ask] }, link: "online", synced: true, unified: false, unifiedHosts: [] as { id: string; state: string }[], settingsHostId: "two" }));
   const secondary = { ...ask, id: "rh~two~second", deviceId: "other", args: { ...args, deviceId: "other", title: "rh~one~alarm" } };
   const pool = [{ pairing: { deviceId: "other", serverId: "two" }, parts: { meta, asks: [secondary] }, synced: true, link: "online" }];
   const sent: unknown[][] = [];
@@ -199,10 +199,30 @@ test("only the live owner pairing can answer an alarm ask, even when the title l
   device.startDeviceAnswers();
   await new Promise(setImmediate);
   assert.deepEqual(sent[2], ["two", "link.device.sources", { alarms: "read" }]);
+  // The primary stays online and the merged ask array survives the secondary reconnect.
+  const retry = { ...secondary, id: "rh~two~reconnected" };
+  const host = pool[0]!;
+  host.link = "offline";
+  host.synced = false;
+  host.parts.asks = [retry];
+  useApp.setState({ unifiedHosts: [{ id: "two", state: "offline" }], parts: { meta, asks: [retry] } });
+  host.link = "online";
+  const online = () => useApp.setState({ unifiedHosts: [{ id: "two", state: "online" }] });
+  online();
+  await new Promise(setImmediate);
+  assert.equal(sent.length, 3);
+  host.synced = true;
+  online();
+  await new Promise(setImmediate);
+  online();
+  await new Promise(setImmediate);
+  assert.equal(sent.length, 5);
+  assert.deepEqual(sent.slice(3).find(row => row[1] === "link.device.answer"), ["two", "link.device.answer", "reconnected", { ok: true, result: secondary.args }]);
+  assert.deepEqual(sent.slice(3).find(row => row[1] === "link.device.sources"), ["two", "link.device.sources", { alarms: "read" }]);
   grant = "denied";
   foreground!("active");
   await new Promise(setImmediate);
-  assert.deepEqual(sent[3], ["two", "link.device.sources", {}]);
+  assert.deepEqual(sent[5], ["two", "link.device.sources", {}]);
 });
 
 test("a Watch audio endpoint plays the first reply and accepts microphone frames only from its own session", async () => {

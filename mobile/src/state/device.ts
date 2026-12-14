@@ -121,6 +121,17 @@ function selectedHost(state: PhoneState) {
   return state.unified ? state.settingsHostId ?? state.pairing?.serverId : state.pairing?.serverId;
 }
 
+const pairingKey = (serverId: string, deviceId: string) => JSON.stringify([serverId, deviceId]);
+
+function readyPairings(state: PhoneState) {
+  const ready = new Set<string>();
+  if (!state.unified) return ready;
+  for (const host of pooledEntries()) {
+    if (host.link === "online" && host.synced) ready.add(pairingKey(host.pairing.serverId, host.pairing.deviceId));
+  }
+  return ready;
+}
+
 /** Existing sources sync to the primary. An alarm grant belongs to the selected owner pairing. */
 function syncSources(force = false) {
   const state = useApp.getState();
@@ -144,7 +155,8 @@ async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<
   const current = useApp.getState();
   if (sending.has(serverId) || state.pairing !== current.pairing || selected !== selectedHost(current) || chosen !== useDevicePrefs.getState().sources) return;
   const json = JSON.stringify(sources);
-  const sent = lastSent.get(deviceId);
+  const key = pairingKey(serverId, deviceId);
+  const sent = lastSent.get(key);
   // The computer reports what it keeps; once it matches there is nothing to do. A copy that still
   // differs right after sending is the computer catching up, so it is given a few seconds.
   if (!force && host.parts.phones && sameSources(theirs, sources)) return;
@@ -152,7 +164,7 @@ async function syncHostSources(state: PhoneState, host: PhoneState | ReturnType<
   sending.add(serverId);
   try {
     await callHost(serverId, "link.device.sources", sources);
-    lastSent.set(deviceId, { json, at: Date.now() });
+    lastSent.set(key, { json, at: Date.now() });
   } catch {
     // Sent again at the next change or connection.
   } finally {
@@ -175,11 +187,24 @@ export function startDeviceAnswers() {
     void syncSources(true);
     void pump();
   });
+  let ready = readyPairings(useApp.getState());
   useApp.subscribe((state, before) => {
-    if (state.parts.asks !== before.parts.asks || state.pairing !== before.pairing || state.synced !== before.synced || state.link !== before.link) void pump();
+    // A secondary can finish syncing without changing the overall link or the merged asks.
+    // Unified status also refreshes on ordinary parts updates. Only resend on a new live pairing.
+    let joined = false;
+    if (state.unified !== before.unified || state.unifiedHosts !== before.unifiedHosts) {
+      const next = readyPairings(state);
+      for (const id of next) if (!ready.has(id)) {
+        lastSent.delete(id);
+        joined = true;
+      }
+      ready = next;
+    }
+    const routeChanged = joined || state.unified !== before.unified || selectedHost(state) !== selectedHost(before);
+    if (routeChanged || state.parts.asks !== before.parts.asks || state.pairing !== before.pairing || state.synced !== before.synced || state.link !== before.link) void pump();
     // A new connection, a new computer, or the computer's copy changed.
     const connected = state.link === "online" && before.link !== "online";
-    if (connected || state.synced !== before.synced || state.pairing?.serverId !== before.pairing?.serverId || selectedHost(state) !== selectedHost(before) || state.parts.meta !== before.parts.meta) void syncSources(connected);
+    if (routeChanged || connected || state.synced !== before.synced || state.pairing?.serverId !== before.pairing?.serverId || state.parts.meta !== before.parts.meta) void syncSources(connected);
     else if (state.parts.phones !== before.parts.phones) void syncSources();
   });
   useDevicePrefs.subscribe((state, before) => {
