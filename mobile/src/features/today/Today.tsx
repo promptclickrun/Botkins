@@ -253,7 +253,6 @@ export function FeedBriefHeader() {
       setSavedText(next);
       setDraft(next);
       if (!res.changed) setStatus("No changes to save.");
-      else if (res.queued) setStatus("Saved. A fresh Feed post is queued.");
       else setStatus("Saved.");
     } finally {
       setSaving(false);
@@ -263,8 +262,8 @@ export function FeedBriefHeader() {
   return (
     <Card>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-        <T variant="footnote" weight="600" color="muted">
-          Feed Brief
+        <T variant="footnote" weight="600" color="muted" style={{ flex: 1 }}>
+          Topics important to you
         </T>
         {!!status && (
           <T variant="caption" color="accentText" numberOfLines={1} style={{ flexShrink: 1 }}>
@@ -281,8 +280,8 @@ export function FeedBriefHeader() {
           setDraft(next);
           if (status) setStatus("");
         }}
-        placeholder="Steer your Feed in plain text (more of what helps, less of what does not)."
-        accessibilityLabel="Feed Brief"
+        placeholder="Add to what your bots know. For example, more space news, less celebrity coverage."
+        accessibilityLabel="Topics important to you"
       />
       {canEdit && (
         <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>

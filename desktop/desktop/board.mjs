@@ -171,7 +171,7 @@ export class Board {
       changed: true,
       queued,
       message: queued
-        ? "Feed Brief saved. One fresh Feed post is queued in the background."
+        ? "Feed Brief saved. A background check is queued."
         : "Feed Brief saved. No active Feed bot is available to queue a fresh post right now.",
     };
   }
@@ -896,7 +896,7 @@ export class Board {
       ),
       tool(
         "feed_brief_update",
-        "Update the current person's Feed Brief (plain text steering what to show more or less of in their Feed). Use when the person says 'less X, more Y' for their Feed. Saving a change queues one fresh Feed post in the background.",
+        "Update the current person's Feed Brief (plain text steering what to show more or less of in their Feed). Use when the person says 'less X, more Y' for their Feed. Saving a change requests a background check.",
         { text: { type: "string", description: "Updated plain-text Feed Brief (up to 2000 characters)." } },
         ["text"],
         ({ text }) => {

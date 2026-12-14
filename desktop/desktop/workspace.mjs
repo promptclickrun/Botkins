@@ -1042,7 +1042,7 @@ export class Workspace {
       ...(options?.channels ?? {}),
     });
     registerBuiltInAdapters(this.channels);
-    this.proactive = new Proactive(this);
+    this.proactive = new Proactive(this, options?.fetchHeadlines);
     // Opt-in owner phone geofence transition router (`{ label, event, at }` only; never coordinates).
     this.geofences = new GeofenceRouter(this);
     // Ephemeral last owner client time zone (stamped only by validated owner human messages in owner-only chats).
@@ -1162,6 +1162,7 @@ export class Workspace {
       this.watchdogTimer = null;
     }
     this.feedUpkeep?.stop();
+    this.proactive.feed?.close();
     this.pipelines?.close();
     for (const [id, { chat }] of this.childWork.live) this.childWork.stop(chat.id, id);
     for (const task of this.active.values()) {

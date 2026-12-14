@@ -227,7 +227,7 @@ export default function BotProactive({
                   </option>
                 ))}
               </select>
-              <small>Checks its sources even when nothing changed. Each check uses the model.</small>
+              <small>Each check uses the model. With Personal context on, your bot also picks news for your private Feed.</small>
             </label>
           )}
           <label>

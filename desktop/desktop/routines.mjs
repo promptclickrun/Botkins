@@ -1375,6 +1375,8 @@ export function dispatch(ws, chat, entry, trigger, extra = {}) {
   if (entry.routine && entry.proactive) {
     // The gate decides, with no model, whether this tick wakes the bot for the person this routine is kept for (desktop/proactive.mjs).
     const proactiveCheck = ws.proactive?.wake(chat.botId, trigger, Date.now(), chat.createdBy ?? "owner", extra);
+    // Quiet reading uses the routine clock, not the alert budget. Members never sweep owner accounts.
+    if (trigger === "scheduled" || trigger === "brief" || trigger === "manual") void ws.proactive?.feed?.refresh(chat, trigger);
     if (!proactiveCheck) return Promise.resolve(null);
     const turn = ws.send(chat.id, "Check for a helpful suggestion.", { trigger, scheduleId: entry.id, title: entry.name, proactive: true, proactiveCheck });
     chat.title = "Routine · " + entry.name;
