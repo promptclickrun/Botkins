@@ -306,7 +306,17 @@ const SAFE_PAYMENT_ERROR_MESSAGES = new Map([
   ["tab_locked", "Refused payment action: tab is locked."],
   ["not_supported", "This checkout page does not support the requested payment method."],
 ]);
-const SECRET_ASK_TOOLS = new Set(["payment.cardFill", "payment.lptFill", "secure.fill"]);
+const SECRET_ASK_TOOLS = new Set(["payment.cardFill", "payment.lptFill", "secure.fill", "screen.tab"]);
+const MAX_TAB_JPEG = Math.floor(1.3 * 1024 * 1024);
+
+function tabFrame(result) {
+  const { jpeg, width, height } = result ?? {};
+  if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 65535)) return null;
+  if (typeof jpeg !== "string" || jpeg.length > 4 * Math.ceil(MAX_TAB_JPEG / 3) || !jpeg.startsWith("/9j/")) return null;
+  const bytes = Buffer.from(jpeg, "base64");
+  if (bytes.length > MAX_TAB_JPEG || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9 || bytes.toString("base64") !== jpeg) return null;
+  return { jpeg, width, height };
+}
 const SAFE_SUBMIT_REFUSALS = new Set(["order_mismatch", "cross_site_action", "origin_changed", "amount_mismatch", "total_unreadable", "no_submit_button"]);
 
 // The private checkout protocol is deliberately narrower than arbitrary browser
@@ -408,6 +418,7 @@ export function cleanBrowserState(input) {
     // The extension enforces a workflow credential's `destinations` in the page (extension/src/dom-driver.mjs).
     ...(input.pinnedFill === true && { pinnedFill: true }),
     ...(input.batchV1 === true && { batchV1: true }),
+    ...(input.tabViewV1 === true && { tabViewV1: true }),
   };
 }
 
@@ -460,6 +471,13 @@ export class BrowserTools {
     if (device?.kind !== "browser") throw new Failure("Only a browser extension can update browser state.");
     const next = cleanBrowserState(input);
     this.store.setBrowser(deviceId, next);
+    if (!next.enabled || !next.tabViewV1) {
+      for (const entry of this.pending.values()) {
+        if (entry.ask.deviceId === deviceId && entry.ask.tool === "screen.tab") {
+          entry.reject(new Error("Browser tab control is unavailable."));
+        }
+      }
+    }
     this.changed();
     this.onTools();
     return next;
@@ -529,6 +547,7 @@ export class BrowserTools {
       enabled: device.browser ? device.browser.enabled !== false : true,
       mode: device.browser?.mode ?? "all",
       ...(device.browser?.batchV1 === true && { batchV1: true }),
+      ...(device.browser?.tabViewV1 === true && { tabViewV1: true }),
       ...(device.browser?.browser && { browser: device.browser.browser }),
       ...(device.browser?.profile && { profile: device.browser.profile }),
       lastSeenAt: device.lastSeenAt,
@@ -888,6 +907,50 @@ export class BrowserTools {
     });
   }
 
+  /** Host viewer only. The working-tab adapter sanitizes events before dispatch. */
+  async workingTab(deviceId, args, { signal } = {}) {
+    if (signal?.aborted) throw new Error("Stopped.");
+    if (!deviceId || !this.enabledDevices().some(d => d.id === deviceId && d.browser?.tabViewV1 === true)) {
+      throw new Error("Connect and enable a browser extension that supports tab viewing.");
+    }
+    const { action, tabId, events } = args ?? {};
+    if (!["frame", "input", "back", "release"].includes(action) || !Number.isSafeInteger(tabId) || tabId <= 0 ||
+        (action === "input" && (!Array.isArray(events) || !events.length || events.length > 256))) {
+      throw new Error("Invalid browser tab request.");
+    }
+    if (this.pending.size >= MAX_ASKS) throw new Error("Too many browser requests are waiting.");
+    // Keep one id across sync snapshots. The extension deduplicates by id; never retry input.
+    const id = randomBytes(9).toString("base64url");
+    const ask = { id, deviceId, tool: "screen.tab", at: this.now(), args: { action, tabId } };
+    if (action === "input") {
+      try {
+        ask.args.events = structuredClone(events);
+      } catch {
+        throw new Error("Invalid browser tab input.");
+      }
+    }
+    return new Promise((resolve, reject) => {
+      const done = (settle, value) => {
+        if (!this.pending.delete(id)) return;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        delete ask.args.events;
+        this.secretAskVersions.delete(deviceId);
+        this.changed();
+        settle(value);
+      };
+      const onAbort = () => done(reject, new Error("Stopped."));
+      const timer = setTimeout(() => done(reject, new Error("Browser tab request timed out.")), 8000);
+      timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.pending.set(id, {
+        ask, tool: { name: ask.tool }, timers: [timer],
+        resolve: value => done(resolve, value), reject: error => done(reject, error),
+      });
+      this.changed();
+    });
+  }
+
   /** Runs a browser tool call and waits for the extension to answer via `link.browser.answer`. */
   call(name, args = {}, { botId, chatId, signal } = {}) {
     const tool = BY_NAME.get(String(name));
@@ -948,6 +1011,12 @@ export class BrowserTools {
   answer(deviceId, id, answer) {
     const entry = this.pending.get(String(id));
     if (!entry || entry.ask.deviceId !== deviceId) throw new Failure("That browser request is no longer open.");
+    if (entry.ask.tool === "screen.tab") {
+      const result = answer?.ok === true && answer.result;
+      const out = entry.ask.args.action === "frame" ? tabFrame(result) : result?.ok === true && { ok: true };
+      if (!out) return entry.reject(new Error("The browser extension couldn't complete the tab request."));
+      return entry.resolve(out);
+    }
     if (answer?.ok !== true) {
       const isPaymentAsk = Boolean(entry.tool.paymentCardFill || entry.tool.paymentLptFill || entry.tool.paymentInspect);
       if (isPaymentAsk) {
