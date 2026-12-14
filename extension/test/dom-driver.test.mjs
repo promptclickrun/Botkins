@@ -520,6 +520,65 @@ test(
       });
       assert.deepEqual(evalVal.result, { submits: 1, email: "colt@scissorsscotch.com", frameCode: "991122" });
 
+      const filled = await ctrl.run("browser_batch", {
+        tabId: 101, snapshot: true,
+        steps: [
+          { action: "fill", fields: [{ ref: emailRef, text: "test@example.com" }, { selector: "#plan", value: "reserve" }] },
+          { action: "verify", selector: "#plan", selectedLabel: "Reserve Club" },
+          { action: "click", selector: "#remember" },
+        ],
+        verify: [{ ref: emailRef, value: "test@example.com" }, { selector: "#remember", checked: true }, { selector: "#plan", value: "reserve" }],
+      });
+      assert.equal(filled.verified, true, filled.error);
+      assert.equal(filled.snapshot.elements.find(e => e.name === "Email address").ref, emailRef);
+      const miss = await ctrl.run("browser_batch", {
+        stopOnError: false,
+        steps: [{ action: "wait", selector: "#plan", value: "vip", timeoutMs: 20 }, { action: "click", ref: submitRef }],
+      });
+      assert.equal(miss.failedStep, 1);
+      assert.equal(await browser.cdp.evalInContext("window.__submits.length"), 1);
+      const wrong = await ctrl.run("browser_batch", {
+        steps: [{ action: "wait", selector: "#remember", state: "actionable" }],
+        verify: [{ selector: "#remember", checked: false, timeoutMs: 200 }],
+      });
+      assert.equal(wrong.ok, false);
+      assert.equal(wrong.verified, false);
+      assert.equal(wrong.completedSteps, 1);
+      await assert.rejects(ctrl.run("browser_wait", { selector: "[", state: "hidden" }), /Invalid/);
+      await assert.rejects(ctrl.run("browser_wait", { ref: passRef, value: "test" }), /protected/);
+      await browser.cdp.evalInContext(`document.querySelector('#remember').setAttribute('aria-disabled', 'true')`);
+      const blocked = await ctrl.run("browser_batch", {
+        stopOnError: false, steps: [{ action: "click", selector: "#remember", timeoutMs: 0 }, { action: "click", ref: submitRef }],
+      });
+      assert.equal(blocked.failedStep, 1);
+      assert.match(blocked.error, /disabled/);
+      await browser.cdp.evalInContext(`document.querySelector('#remember').removeAttribute('aria-disabled')`);
+      const abort = new AbortController();
+      const waiting = ctrl.run("browser_batch", {
+        steps: [{ action: "wait", text: "never appears" }, { action: "click", ref: submitRef }],
+      }, { signal: abort.signal });
+      setTimeout(() => abort.abort(), 80);
+      await assert.rejects(waiting, /Stopped/);
+      assert.equal(await browser.cdp.evalInContext("window.__submits.length"), 1);
+
+      // A declared same-document navigation can advance. An unexpected one must stop.
+      chrome.tabs.update = async (id, patch) => {
+        assert.equal(id, 101);
+        await browser.cdp.evalInContext(`history.pushState({}, '', ${JSON.stringify(patch.url)})`);
+        return Object.assign(tab, patch);
+      };
+      const navigated = await ctrl.run("browser_batch", {
+        steps: [{ action: "navigate", url: `${pageUrl}#plans` }, { action: "wait", urlContains: "#plans", selector: "#plan" }],
+      });
+      assert.equal(navigated.ok, true, navigated.error);
+      await browser.cdp.evalInContext(`document.querySelector('#remember').onclick = () => history.pushState({}, '', '#changed'); void 0`);
+      const changed = await ctrl.run("browser_batch", {
+        steps: [{ action: "click", selector: "#remember" }, { action: "click", selector: "#submit-btn" }],
+      });
+      assert.equal(changed.failedStep, 1);
+      assert.equal(await browser.cdp.evalInContext("window.__submits.length"), 1);
+      await browser.cdp.evalInContext(`history.replaceState({}, '', '#plans')`);
+
       const shot = await ctrl.run("browser_screenshot", { tabId: 101 });
       assert.equal(shot.path, "uploaded:browser-tab-101.jpg:16");
       assert.equal(debuggerAttachAttempts, 0, "Primary DOM-first tools must never attach chrome.debugger");
@@ -1737,5 +1796,3 @@ test(
     }
   },
 );
-
-

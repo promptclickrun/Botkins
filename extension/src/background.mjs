@@ -48,6 +48,8 @@ function makeBrowserState(settings) {
     version: chrome.runtime?.getManifest?.().version || "0.2.0",
     // This build enforces a workflow step's credential destinations inside the page (src/dom-driver.mjs).
     pinnedFill: true,
+    batchV1: true,
+    tabViewV1: true,
   };
 }
 
@@ -80,7 +82,13 @@ async function updateBadge() {
 
 async function ensureHostConnected(serverId, pairing) {
   if (clients.has(serverId)) return clients.get(serverId);
+  const running = new Map();
+  const cancelMissing = (asks) => {
+    const live = new Set(asks.map(a => a?.id));
+    for (const [id, token] of running) if (!live.has(id)) token.abort();
+  };
   const controller = new BrowserController({
+    serverId,
     getSettings: async () => (await loadState()).settings,
     lockRegistry: tabLockRegistry,
     uploadScreenshot: async (b64, name, mime) => {
@@ -93,6 +101,7 @@ async function ensureHostConnected(serverId, pairing) {
   const client = new BrowserHostClient(pairing, {
     getBrowserState: async () => makeBrowserState((await loadState()).settings),
     onState: (state, error) => {
+      if (state !== "online") cancelMissing([]);
       hostStatus.set(serverId, { ...(hostStatus.get(serverId) || {}), state, error });
       void updateBadge();
       if (state === "revoked") {
@@ -110,6 +119,7 @@ async function ensureHostConnected(serverId, pairing) {
       await savePatch({ pairings: nextPairings });
     },
     onAsks: (asks) => {
+      cancelMissing(asks);
       for (const ask of asks) {
         if (!ask?.id || handledAsks.has(ask.id)) {
           wipeAskSecrets(ask);
@@ -120,7 +130,9 @@ async function ensureHostConnected(serverId, pairing) {
           const oldest = handledAsks.values().next().value;
           handledAsks.delete(oldest);
         }
-        void executeAsk(serverId, client, controller, ask);
+        const token = new AbortController();
+        running.set(ask.id, token);
+        void executeAsk(serverId, client, controller, ask, token.signal).finally(() => running.delete(ask.id));
       }
     },
   });
@@ -131,7 +143,22 @@ async function ensureHostConnected(serverId, pairing) {
   return client;
 }
 
-async function executeAsk(serverId, client, controller, ask) {
+async function executeAsk(serverId, client, controller, ask, signal) {
+  if (ask.tool === "screen.tab") {
+    // Never pass debugger exceptions or answer transport errors through the tool error serializer.
+    let answer;
+    try {
+      answer = { ok: true, result: await controller.viewTab(ask.args, signal) };
+    } catch {
+      answer = { ok: false, error: ask.args?.action === "back"
+        ? "Finish or clear private fields before handing back the working tab."
+        : "The working tab is unavailable or protected. Wait for a new picture." };
+    } finally {
+      wipeAskSecrets(ask);
+    }
+    if (!signal.aborted) await client.answerAsk(ask.id, answer).catch(() => {});
+    return;
+  }
   try {
     const result =
       ask.tool === "secure.fill"
@@ -142,7 +169,7 @@ async function executeAsk(serverId, client, controller, ask) {
             ? await controller.runPaymentLptFill(ask.args || {})
             : ask.tool === "payment.cardFill"
               ? await controller.runPaymentCardFill(ask.args || {})
-              : await controller.run(ask.tool, ask.args || {});
+              : await controller.run(ask.tool, ask.args || {}, { signal });
     await client.answerAsk(ask.id, { ok: true, result });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err || "Browser tool failed.");

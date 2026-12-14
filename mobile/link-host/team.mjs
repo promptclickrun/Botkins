@@ -582,6 +582,7 @@ const POLICY = {
   "link.credentials.protonPassSignInCancel": "owner",
   "link.credentials.protonPassDisconnect": "owner",
   "link.screen.info": "owner",
+  "link.screen.tab": "owner",
   "link.screen.video.open": "owner",
   "link.screen.video.read": "owner",
   "link.screen.video.close": "owner",
@@ -1622,6 +1623,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
  * ("credentials-v1", "node-remote-v1", "owner-host-v1"). Checked in `authorize`, which the link runs on every call.
  */
 export const OWNER_DEVICE_ONLY = new Set([
+  "link.screen.tab",
   "inboxTodos",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
   // servers' credentials: a gadget's own calls never need them (gadget/docs/contract.md), and a gadget's key sits

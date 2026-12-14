@@ -1,0 +1,609 @@
+// Host-only checkout. No browser_* dispatch, general page script or caller-selected
+// selector participates. Keep the processor list in sync with extension/src/payment-allowlist.mjs.
+import { createHash, randomUUID } from "node:crypto";
+import { orderProof } from "./order-proof.mjs";
+import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin } from "./policy.mjs";
+
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const PROCESSOR = new RegExp(`^(?:checkoutshopper-${LABEL}\\.adyen\\.com|(?:${LABEL}\\.)+squarecdn\\.com)$`);
+const CARD_HOSTS = new Set(["js.stripe.com", "assets.braintreegateway.com", "checkout.shopifycs.com"]);
+const ACCOUNT = /^acct_[A-Za-z0-9_]{1,120}$/;
+const REFUSALS = new Set(["order_mismatch", "amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button"]);
+
+function allowedProcessor(url, card, local) {
+  const u = new URL(url);
+  if (u.username || u.password) return false;
+  if (local && u.origin === local) return true; // Local fixture only, never enabled by payment arguments.
+  if (u.protocol !== "https:" || u.port) return false;
+  return card ? CARD_HOSTS.has(u.hostname) || PROCESSOR.test(u.hostname) : /(^|\.)stripe\.com$/.test(u.hostname);
+}
+
+// Serialized into a fresh isolated world. The remote object retains the inspected
+// nodes, not their values. A navigation destroys the object, even on a same-URL reload.
+function checkoutDocument({ href, origin, top, card, stripe, currency, decimals }, proof) {
+  const doc = document;
+  const live = () => document === doc && location.href === href && globalThis.origin === origin &&
+    (window === window.top) === top && doc.readyState === "complete" && !doc.prerendering;
+  if (!live()) throw new Error();
+  const all = (selector, root = doc) => Array.from(root.querySelectorAll(selector));
+  const visible = (el) => {
+    const rect = el.getBoundingClientRect();
+    return el.isConnected && rect.width > 0 && rect.height > 0 &&
+      el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest("[inert], [hidden]");
+  };
+  const label = (el) => (el.tagName === "INPUT" ? el.value : el.innerText || "").trim().replace(/\s+/g, " ");
+  const buttons = () => all("button,input[type=submit],[role=button]").filter((el) => visible(el) &&
+    (/^(pay|place order|complete order|subscribe|checkout|submit payment)\b/i.test(label(el)) ||
+      el.matches('[data-testid="hosted-payment-submit-button"],[data-testid="pay-button"]')));
+  const fields = () => {
+    const found = new Map();
+    const add = (key, el) => {
+      if (found.has(key)) throw new Error();
+      found.set(key, el);
+    };
+    if (!card) {
+      if (stripe) for (const el of all('input[name="link_pay_token"],input[data-stripe-link-pay-token],input#link_pay_token')) {
+        if (!el.matches('input:is([type=hidden],[type=text],:not([type]))') || el.disabled || el.readOnly) throw new Error();
+        add("token", el);
+      }
+      return found;
+    }
+    const kinds = [
+      ["number", /^(?:ccnum(?:ber)?|(?:encrypted|credit)?cardnum(?:ber)?|pan)$/],
+      ["cvc", /^(?:cccsc|cardcvc|cardcvv|cvv2?|cvc2?|csc|(?:encrypted)?securitycode)$/],
+      ["expiry", /^(?:(?:cc|card|encrypted)?exp(?:iry|iration)?(?:date)?|mmyy(?:yy)?)$/],
+      ["expMonth", /^(?:cc|card|encrypted)?exp(?:iry|iration)?month$/],
+      ["expYear", /^(?:cc|card|encrypted)?exp(?:iry|iration)?year$/],
+      ["cardholderName", /^(?:ccname|cardholder(?:name)?|nameoncard|holdername)$/],
+      ["postalCode", /^(?:billing)?(?:postalcode|zipcode|postcode)$/],
+    ];
+    for (const el of all("input,select")) {
+      if (!visible(el) || el.matches(":disabled") || el.readOnly || !/^(text|tel|password|number|month|select-one)$/.test(el.type)) continue;
+      const keys = new Set();
+      for (const attr of ["autocomplete", "data-elements-stable-field-name", "data-fieldtype", "data-braintree-name", "data-testid", "name", "id", "aria-label", "placeholder"]) {
+        let name = el.getAttribute(attr)?.toLowerCase().trim();
+        if (!name) continue;
+        if (attr === "autocomplete") name = name.split(/\s+/).pop();
+        const normalized = name.replace(/[\s_/\[\]-]/g, "");
+        const key = kinds.find(([, re]) => re.test(normalized))?.[0];
+        if (key) keys.add(key);
+        if (!top && normalized === "number" && attr === "name") keys.add("number");
+      }
+      if (keys.size > 1) throw new Error();
+      for (const key of keys) {
+        if (el.tagName === "SELECT" && !["expMonth", "expYear"].includes(key)) throw new Error();
+        add(key, el);
+      }
+    }
+    return found;
+  };
+
+  const controls = fields();
+  const [button, another] = buttons();
+  if (another) throw new Error();
+  const formOf = (el) => el?.form || el?.closest("form") || null;
+  const form = formOf(button || controls.values().next().value);
+  const container = '[data-testid*="checkout" i],[class*="checkout" i],[id*="checkout" i],[class*="payment" i],[id*="payment" i]';
+  const scope = (form || button || controls.values().next().value)?.closest(container) || form || doc;
+  const children = all("iframe").filter(visible);
+  const sources = children.map(el => scope.contains(el) && formOf(el) === form ? el.src : "");
+  const merchant = () => {
+    if (card) return null;
+    const accounts = new Set(all("[data-stripe-merchant-account]").map(el => el.getAttribute("data-stripe-merchant-account").trim()));
+    if (accounts.size > 1) throw new Error();
+    return accounts.values().next().value ?? null;
+  };
+  const account = merchant();
+  const actionKey = () => JSON.stringify([doc.baseURI, form?.getAttribute("action"), form?.getAttribute("method"),
+    button?.getAttribute("formaction"), button?.getAttribute("formmethod")]);
+  const action = actionKey();
+  const destinationOK = () => {
+    if (doc.querySelector('base[target]:not([target="_self"])')) return false;
+    for (const el of [form, button, ...all("[formaction],[formtarget]").filter(el => form && formOf(el) === form)]) {
+      if (!el) continue;
+      const target = el.getAttribute(el === form ? "target" : "formtarget");
+      if (target && target.toLowerCase() !== "_self") return false;
+      const raw = el.getAttribute(el === form ? "action" : "formaction");
+      const u = new URL(raw || href, doc.baseURI);
+      if (u.protocol !== location.protocol || u.origin !== origin || u.username || u.password) return false;
+    }
+    return true;
+  };
+
+  // Require one amount in the checkout's own form/container. Do not parse
+  // subtotals, free text elsewhere in the document, or partial currency strings.
+  const total = () => {
+    const attrs = ["data-stripe-total-amount", "data-checkout-total", "data-total-cents", "data-amount-cents"];
+    const tags = ["data-stripe-currency", "data-currency", "data-checkout-currency"];
+    const selector = attrs.map(a => `[${a}]`).join(",") + ',[data-testid="order-total"],[data-testid="checkout-total"],[data-testid="payment-total"],[class*="totalAmount" i],[class*="order-total" i],[class*="checkout-total" i],[aria-label*="total" i],#total,#total-amount,#order-total';
+    const amounts = new Set();
+    const symbols = new Map([["$", "USD"], ["US$", "USD"], ["CA$", "CAD"], ["AU$", "AUD"], ["€", "EUR"], ["£", "GBP"], ["¥", "JPY"]]);
+    for (const el of new Set([button, ...all(selector), ...(form?.matches(selector) ? [form] : [])])) {
+      if (!el || !visible(el) || !scope.contains(el) || (formOf(el) && formOf(el) !== form)) continue;
+      const text = label(el);
+      if (/sub[\s_-]*total/i.test([el.id, el.className, el.getAttribute("data-testid"), el.getAttribute("aria-label"), text].join(" "))) continue;
+      let explicit = false;
+      for (let node = el; node; node = node.parentElement) for (const a of tags) {
+        if (!node.hasAttribute(a)) continue;
+        if (node.getAttribute(a).trim().toUpperCase() !== currency) return -1;
+        explicit = true;
+      }
+      const raw = attrs.filter(a => el.hasAttribute(a)).map(a => el.getAttribute(a).trim());
+      const cleaned = text.replace(/^(?:(?:grand |order |payment |checkout |final )?total(?: due)?|amount due|pay(?: now)?|place order|complete order|subscribe|checkout|submit payment)\s*:?\s*/i, "");
+      if (cleaned && (el !== button || /[\d\p{Sc}]/u.test(cleaned))) {
+        const match = cleaned.match(/^([A-Z]{3}|(?:US|CA|AU)?\$|€|£|¥)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*([A-Z]{3})?$/i);
+        if (!match) return -1;
+        const [, before, integer, fraction = "", after] = match;
+        for (const code of [before, after].filter(Boolean)) {
+          if ((symbols.get(code.toUpperCase()) || code.toUpperCase()) !== currency) return -1;
+          explicit = true;
+        }
+        if (!explicit || fraction.length > decimals) return -1;
+        amounts.add(Number(integer.replaceAll(",", "") + fraction.padEnd(decimals, "0")));
+      }
+      for (const amount of raw) {
+        if (!explicit || !/^\d+$/.test(amount)) return -1;
+        amounts.add(Number(amount));
+      }
+    }
+    const value = amounts.values().next().value;
+    return amounts.size === 0 ? null : amounts.size === 1 && Number.isSafeInteger(value) ? value : -1;
+  };
+  const check = (expected) => {
+    if (!live() || merchant() !== account) throw new Error();
+    const now = fields();
+    const pay = buttons();
+    if (pay.length > 1 || pay[0] !== button || controls.size !== now.size ||
+        (button && formOf(button) !== form) || children.some((el, i) => sources[i] &&
+          (!visible(el) || el.src !== sources[i] || !scope.contains(el) || formOf(el) !== form))) throw new Error();
+    for (const [key, el] of controls) if (el !== now.get(key) || formOf(el) !== form) throw new Error();
+    if (!destinationOK() || actionKey() !== action) return { refused: "cross_site_action" };
+    // The shared order proof reads the merchant total. Independently check
+    // processor totals, if present, without treating a line price as the total.
+    const value = top ? null : total();
+    if (value === -1 || (expected != null && value == null)) return { refused: "total_unreadable" };
+    if (expected != null && expected !== value) return { refused: "amount_mismatch", value };
+    return { value };
+  };
+  // The named isolated world survives a second host invocation in the same document.
+  const ids = globalThis.__botkinsCheckoutIds ??= new WeakMap();
+  const identity = [doc, form, button, ...controls.values()].filter(Boolean).map(node => {
+    if (!ids.has(node)) ids.set(node, crypto.randomUUID());
+    return ids.get(node);
+  });
+  return {
+    inspect() {
+      return { ...check(), identity, action, account, fields: [...controls.keys()], pay: Boolean(button),
+        children: sources };
+    },
+    child(i) { return children[i]; },
+    check,
+    apply(expected, values, order) {
+      try {
+        for (const [key, raw] of Object.entries(values)) {
+          const result = check(expected);
+          if (result.refused) return result;
+          const el = controls.get(key);
+          let value = raw;
+          if (key === "expiry") {
+            const [mm, yyyy] = raw.split("/");
+            value = el.type === "month" ? `${yyyy}-${mm}` : `${mm}/${/yyyy/i.test(el.placeholder) ? yyyy : yyyy.slice(-2)}`;
+          }
+          if (key === "expYear" && (el.maxLength === 2 || /^yy$/i.test(el.placeholder))) value = raw.slice(-2);
+          if (el.tagName === "SELECT") {
+            const alt = key === "expYear" ? raw.slice(-2) : String(Number(raw));
+            const opt = [...el.options].find(o => !o.disabled && [raw, alt].includes(o.value));
+            if (!opt) throw new Error();
+            value = opt.value;
+          }
+          if (top && !proof(order)?.verified) return { refused: "order_mismatch" };
+          el.value = value;
+          el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          const normalize = s => key === "number" || key === "expiry" ? s.replace(/[\s-]/g, "") : s;
+          if (normalize(el.value) !== normalize(value)) throw new Error();
+        }
+        return check(expected);
+      } finally {
+        for (const key of Object.keys(values)) values[key] = "";
+      }
+    },
+    submit(expected, order) {
+      const result = check(expected);
+      if (result.refused) return result;
+      if (!button || button.matches(':disabled,[aria-disabled="true"]')) return { refused: "no_submit_button" };
+      // Never put payment fields in a GET URL, even on the approved origin.
+      if (form && button.type === "submit" && (button.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() !== "post" &&
+          [...controls.values()].some(el => el.name)) return { refused: "cross_site_action" };
+      if (!top || !proof(order, button)?.verified) return { refused: "order_mismatch" };
+      button.click();
+      return { submitted: true };
+    },
+  };
+}
+
+// The merchant's WebMCP implementation lives in the main world. Only these two
+// fixed Link operations can be used. Never return a tool's text or exception.
+async function linkMerchant(href) {
+  if (this !== document || location.href !== href) throw new Error();
+  const mc = navigator.modelContext;
+  const tools = await (mc?.getTools?.() ?? mc?.tools ?? mc?.listTools?.());
+  const list = Array.isArray(tools) ? tools : tools?.tools;
+  if (!Array.isArray(list)) return { account: null };
+  const get = list.filter(t => t.name === "get_link_pay_token_merchant");
+  const set = list.filter(t => t.name === "set_link_pay_token");
+  if (!set.length) return { account: null };
+  if (get.length !== 1 || set.length !== 1) throw new Error();
+  const call = (name, tool, args) => typeof mc.callTool === "function" ? mc.callTool(name, args) :
+    typeof tool.execute === "function" ? tool.execute(args) : tool.handler(args);
+  const reply = await call("get_link_pay_token_merchant", get[0], {});
+  const account = typeof reply === "string" ? reply : reply?.merchant_account_id ?? reply?.content?.[0]?.text;
+  if (typeof account !== "string" || !/^acct_[A-Za-z0-9_]{1,120}$/.test(account.trim()) || reply?.isError) throw new Error();
+  // Finish the asynchronous merchant lookup before the host's last isolated-world
+  // amount check. There is no further page callback before the set operation.
+  return {
+    account: account.trim(),
+    apply: async token => {
+      if (this !== document || location.href !== href || navigator.modelContext !== mc) return false;
+      const result = await call("set_link_pay_token", set[0], { link_pay_token: token });
+      return result === true || result?.ok === true || result?.success === true || result?.isError === false;
+    },
+  };
+}
+
+function cardValues(fields, card) {
+  const values = {};
+  for (const key of fields) {
+    const mm = String(card.expMonth).padStart(2, "0");
+    if (key === "expiry") values.expiry = `${mm}/${card.expYear}`;
+    else if (key === "expMonth") values.expMonth = mm;
+    else if (key === "expYear") values.expYear = String(card.expYear);
+    else if (["number", "cvc", "cardholderName", "postalCode"].includes(key) && card[key]) values[key] = card[key];
+  }
+  return values;
+}
+
+const frameKey = f => [f.id, f.parentId, f.loaderId, f.securityOrigin, f.url, f.urlFragment].join("\n");
+// Only fixed source is serialized. All values travel as separate CDP arguments.
+const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${orderProof}); }`;
+
+class Checkout {
+  constructor(engine, tab, args, card, signal) {
+    this.engine = engine;
+    this.tab = tab;
+    this.cdp = engine.cdp;
+    this.version = tab.navigationVersion;
+    this.signal = signal;
+    this.group = randomUUID();
+    this.origin = args.origin;
+    this.proof = { origin: args.origin, tabId: tab.id, expectedOrder: args.expectedOrder,
+      expectedAmount: args.expectedAmount, currency: args.currency };
+    this.card = card;
+    this.local = engine.allowPrivate && new URL(args.origin).protocol === "http:" ? args.origin : "";
+    this.currency = (args.currency || "usd").toUpperCase();
+    if (!Intl.supportedValuesOf("currency").includes(this.currency)) throw new Error();
+    this.decimals = new Intl.NumberFormat("en", { style: "currency", currency: this.currency }).resolvedOptions().maximumFractionDigits;
+    this.frames = [];
+    this.sessions = new Map([[tab.sessionId, tab.navGuard]]);
+    this.offNavigation = this.cdp.onEvent((method, params, sessionId) => {
+      if (!this.sessions.has(sessionId)) return;
+      if (method === "Page.frameStartedLoading" || method === "Page.frameDetached" || method === "Page.navigatedWithinDocument") {
+        this.stale = true;
+      }
+    });
+  }
+
+  async send(sessionId, method, params = {}) {
+    const { tab, engine } = this;
+    if (engine.cdp !== this.cdp || this.stale || this.signal?.aborted || engine.tabsById.get(tab.id) !== tab ||
+        tab.navigationVersion !== this.version || tab.pendingDialog || tab.paymentNavigating) throw new Error();
+    return this.cdp.send(method, params, { sessionId, signal: this.signal, timeoutMs: 5000 });
+  }
+
+  async invoke(sessionId, receiver, fn, args = [], byValue = true) {
+    const res = await this.send(sessionId, "Runtime.callFunctionOn", {
+      ...receiver, objectGroup: this.group, functionDeclaration: fn.toString(), returnByValue: byValue,
+      arguments: args.map(value => ({ value })), awaitPromise: true, silent: true,
+    });
+    if (res.exceptionDetails || !res.result || (!byValue && !res.result.objectId)) throw new Error();
+    return byValue ? res.result.value : res.result.objectId;
+  }
+
+  async readProof(phase) {
+    const { executionContextId } = await this.send(this.tab.sessionId, "Page.createIsolatedWorld", {
+      frameId: this.tab.targetId, worldName: "Botkins protected checkout", grantUniveralAccess: false,
+    });
+    return this.invoke(this.tab.sessionId, { executionContextId }, orderProof, [{ ...this.proof, phase }]);
+  }
+
+  async open() {
+    const { frameTree } = await this.send(this.tab.sessionId, "Page.getFrameTree");
+    if (frameTree.frame.parentId || frameTree.frame.id !== this.tab.targetId) throw new Error();
+    await this.visit(this.tab.sessionId, frameTree, this.origin, 0);
+    const recipients = this.frames.filter(f => f.info.fields.length || f.webAccount);
+    const fields = recipients.flatMap(f => f.info.fields);
+    if (this.card) {
+      if (!fields.includes("number")) return false;
+      if (new Set(fields).size !== fields.length || (fields.includes("expiry") && (fields.includes("expYear") || fields.includes("expMonth")))) throw new Error();
+      const processors = new Set(recipients.filter(f => !f.top).map(f => f.origin));
+      if (processors.size > 1) throw new Error();
+    } else {
+      if (!recipients.length) return false;
+      if (recipients.length !== 1) throw new Error();
+      this.account = recipients[0].webAccount || recipients[0].info.account;
+      this.proof.merchantAccountId = this.account;
+      if (!ACCOUNT.test(this.account) || this.frames.some(f => f.info.account != null && f.info.account !== this.account)) throw new Error();
+    }
+    this.method = this.card ? "virtual_card" : recipients[0].webAccount ? "webmcp" : "stripe_dom";
+    this.recipients = recipients;
+    this.relevant = this.frames.filter(f => f.top || recipients.includes(f));
+    const buttons = this.relevant.filter(f => f.info.pay);
+    if (buttons.length > 1) throw new Error();
+    this.submitter = buttons[0];
+    this.id = createHash("sha256").update(JSON.stringify([
+      this.tab.id, this.version, this.method, this.account,
+      this.frames.map(f => [f.key, f.info.identity, f.info.action, f.info.fields]),
+    ])).digest("hex");
+    return true;
+  }
+
+  async visit(sessionId, tree, origin, depth) {
+    const { frame } = tree;
+    if (this.frames.length >= 24 || depth > 4 || !frame.loaderId || frame.unreachableUrl || frame.securityOrigin !== origin ||
+        !isApprovedSubmitOrigin(frame.url, origin, { allowLocalHttp: !!this.local })) throw new Error();
+    const href = frame.url + (frame.urlFragment || "");
+    const stripe = !this.card && allowedProcessor(href, false, this.local);
+    const { executionContextId } = await this.send(sessionId, "Page.createIsolatedWorld", {
+      frameId: frame.id, worldName: "Botkins protected checkout", grantUniveralAccess: false,
+    });
+    if (!executionContextId) throw new Error();
+    const objectId = await this.invoke(sessionId, { executionContextId }, protectedDocument, [{
+      href, origin, top: depth === 0, card: this.card, stripe, currency: this.currency, decimals: this.decimals,
+    }], false);
+    const run = (fn, ...args) => this.invoke(sessionId, { objectId }, fn, args);
+    const info = await run(function() { return this.inspect(); });
+    const f = { sessionId, frame, top: depth === 0, key: frameKey(frame), origin, info, run };
+    this.frames.push(f);
+    if (!this.card && !info.fields.length && (origin === this.origin || stripe)) {
+      const docId = await this.invoke(sessionId, { executionContextId }, function() { return document; }, [], false);
+      const { node } = await this.send(sessionId, "DOM.describeNode", { objectId: docId });
+      const { object } = await this.send(sessionId, "DOM.resolveNode", { backendNodeId: node.backendNodeId, objectGroup: this.group });
+      if (!object.objectId) throw new Error();
+      f.merchant = async () => {
+        const objectId = await this.invoke(sessionId, { objectId: object.objectId }, linkMerchant, [href], false);
+        const account = await this.invoke(sessionId, { objectId }, function() { return this.account; });
+        if (account !== null && (typeof account !== "string" || !ACCOUNT.test(account))) throw new Error();
+        f.apply = token => this.invoke(sessionId, { objectId }, function(value) { return this.apply(value); }, [token]);
+        return account;
+      };
+      f.webAccount = await f.merchant();
+    }
+    // Out-of-process iframes are absent from the parent's frame tree. Only attach
+    // to an allowed visible child resolved from this exact parent DOM node.
+    for (const [i, src] of info.children.entries()) {
+      if (!src || (!allowedProcessor(src, this.card, this.local) && (this.card || new URL(src).origin !== this.origin))) continue;
+      const childId = await this.invoke(sessionId, { objectId }, function(index) { return this.child(index); }, [i], false);
+      const { node } = await this.send(sessionId, "DOM.describeNode", { objectId: childId });
+      if (!node.frameId || node.nodeName !== "IFRAME") throw new Error();
+      let child = tree.childFrames?.find(item => item.frame.id === node.frameId);
+      let childSession = sessionId;
+      const expectedOrigin = new URL(src).origin;
+      if (!child) {
+        const targetId = node.frameId;
+        const { targetInfo } = await this.send(null, "Target.getTargetInfo", { targetId });
+        if (targetInfo.type !== "iframe" || targetInfo.parentFrameId !== frame.id || new URL(targetInfo.url).origin !== expectedOrigin) throw new Error();
+        ({ sessionId: childSession } = await this.send(null, "Target.attachToTarget", { targetId, flatten: true }));
+        this.sessions.set(childSession, null);
+        await this.send(childSession, "Page.enable");
+        this.sessions.set(childSession, await installNavigationGuard(this.cdp, childSession, {
+          lookup: this.engine.lookup, allowPrivate: this.engine.allowPrivate,
+        }));
+        ({ frameTree: child } = await this.send(childSession, "Page.getFrameTree"));
+      }
+      if (child.frame.id !== node.frameId || child.frame.parentId !== frame.id) throw new Error();
+      await this.visit(childSession, child, expectedOrigin, depth + 1);
+    }
+  }
+
+  async verify(amount) {
+    const keys = new Set();
+    const collect = tree => {
+      keys.add(frameKey(tree.frame));
+      tree.childFrames?.forEach(collect);
+    };
+    for (const session of this.sessions.keys()) collect((await this.send(session, "Page.getFrameTree")).frameTree);
+    if (this.frames.some(f => !keys.has(f.key))) throw new Error();
+    for (const f of this.relevant) {
+      const needsAmount = f.info.value != null;
+      const check = await f.run(function(expected) { return this.check(expected); }, needsAmount ? amount : null);
+      if (check.refused) return check;
+      if (check.value != null && check.value !== amount) return { refused: "amount_mismatch", value: check.value };
+    }
+    return { value: amount };
+  }
+
+  async fill(args, lock) {
+    const amount = args.expectedAmount;
+    const fields = [];
+    let filled = false;
+    const outcome = ({ refused, value, submitted } = {}) => {
+      if (refused && !REFUSALS.has(refused)) throw new Error();
+      // Do not reflect any page-derived number after the first possible write.
+      return {
+        method: this.method, filled, submitted: submitted === true, secretTabProtected: lock.active,
+        ...(this.card && { filledFields: fields }), ...(refused && { submitRefused: refused }),
+        pageTotal: !refused ? amount : !lock.active && refused === "amount_mismatch" && Number.isSafeInteger(value) ? value : null,
+      };
+    };
+    const before = await this.verify(amount);
+    if (before.refused) return outcome(before);
+    const guards = [];
+    for (const [sessionId, guard] of this.sessions) {
+      const frame = this.frames.find(f => f.sessionId === sessionId);
+      const needles = extractSecretNeedles([{ key: "token", value: this.card ? args.card.number : args.token }]);
+      guards.push(guard.armSubmitGuard({ expectedOrigin: frame.origin, mainFrameId: frame.frame.id,
+        allowLocalHttp: !!this.local, settleMs: 10_000, secrets: needles }));
+    }
+    const guarded = () => guards.every(guard => guard.active && !guard.blocked);
+    for (const recipient of this.recipients) {
+      if (recipient.webAccount && await recipient.merchant() !== this.account) throw new Error();
+      const fresh = await this.verify(amount);
+      if (fresh.refused) return outcome(fresh);
+      if (!(await this.readProof("check"))?.verified) return outcome({ refused: "order_mismatch" });
+      if (!guarded()) return outcome({ refused: "cross_site_action" });
+      lock.active = true;
+      this.tab.refMap.clear();
+      if (recipient.webAccount) {
+        if (await recipient.apply(args.token) !== true) throw new Error();
+      } else {
+        const values = this.card ? cardValues(recipient.info.fields, args.card) : { token: args.token };
+        try {
+          const check = await recipient.run(function(expected, values, order) {
+            return this.apply(expected, values, order);
+          }, recipient.info.value != null ? amount : null, values, recipient.top ? { ...this.proof, phase: "check" } : null);
+          if (check.refused) return outcome(check);
+          if (this.card) fields.push(...Object.keys(values));
+        } finally {
+          for (const key of Object.keys(values)) delete values[key];
+        }
+      }
+    }
+    filled = true;
+    for (const recipient of this.recipients) {
+      if (recipient.webAccount && await recipient.merchant() !== this.account) throw new Error();
+    }
+    const last = await this.verify(amount);
+    if (last.refused) return outcome(last);
+    if (!guarded()) return outcome({ refused: "cross_site_action" });
+    if (args.submit !== true) return outcome();
+    if (!this.submitter) return outcome({ refused: "no_submit_button" });
+    const result = await this.submitter.run(function(order) { return this.submit(null, order); }, { ...this.proof, phase: "submit" });
+    if (!result.refused && result.submitted !== true) throw new Error();
+    await Promise.all(guards.map(guard => guard.waitForBlock(150, this.signal)));
+    return outcome(guards.some(guard => guard.blocked) ? { refused: "cross_site_action" } : result);
+  }
+
+  async close() {
+    this.offNavigation();
+    await Promise.all([...this.sessions].map(async ([sessionId, guard]) => {
+      await this.cdp.send("Runtime.releaseObjectGroup", { objectGroup: this.group }, { sessionId, timeoutMs: 1000 }).catch(() => {});
+      if (sessionId !== this.tab.sessionId) {
+        guard?.();
+        await this.cdp.send("Target.detachFromTarget", { sessionId }, { timeoutMs: 1000 }).catch(() => {});
+      }
+    }));
+  }
+}
+
+// Chromium tabs share a process-level debugging connection. A per-tab guard
+// cannot cover opener references, popups, cross-target CDP or history restores.
+// Keep the whole pipe protected until Chromium exits, including on partial fills.
+export class NativePayments {
+  constructor(engine) {
+    this.engine = engine;
+    this.locks = new WeakMap();
+    this.scripted = new WeakSet();
+    this.inspections = new WeakMap();
+    this.busy = false;
+  }
+
+  get locked() { return this.locks.get(this.engine.cdp)?.active === true; }
+
+  markScripted() { this.scripted.add(this.engine.cdp); }
+
+  redactedTabs() {
+    const { tabId, origin } = this.locks.get(this.engine.cdp);
+    const tabs = this.engine.tabsById.has(tabId) ? [{ id: tabId, title: "Protected checkout", url: origin, paymentLocked: true }] : [];
+    return { browser: "native", kind: "native", tabs };
+  }
+
+  assertAvailable() {
+    if (this.busy || this.locked) throw new Error("Built-in Chromium is payment-locked. Finish checkout manually and close the browser.");
+  }
+
+  async withCredentialAccess(fn) {
+    this.assertAvailable();
+    this.engine.inFlight++;
+    try { return await fn(); } finally { this.engine.inFlight--; }
+  }
+
+  async run(action, args, options = {}) {
+    const { engine } = this;
+    const inspect = action === "inspect";
+    const receipt = inspect && args?.phase === "receipt";
+    const card = action === "card" || (inspect && args?.credentialType === "card");
+    const tab = engine.tabsById.get(args?.tabId);
+    const cdp = engine.cdp;
+    let lock = this.locks.get(cdp);
+    let checkout;
+    let acquired = false;
+    try {
+      if (options.member || options.unattended || options.signal?.aborted || !cdp || cdp.closed ||
+          !Number.isSafeInteger(args?.tabId) || args.tabId < 1 || !tab || tab.id !== args.tabId ||
+          engine.tabIdByTarget.get(tab.targetId) !== tab.id || this.busy || engine.inFlight || this.scripted.has(cdp)) throw new Error();
+      if (typeof args.origin !== "string" || !isApprovedSubmitOrigin(args.origin, args.origin, { allowLocalHttp: engine.allowPrivate })) throw new Error();
+      // AgentPayments lists tabs before fetching a credential from Link. Reject a
+      // reload during that await, even when it returns to the same merchant URL.
+      if (!inspect && tab.paymentListedVersion != null && tab.paymentListedVersion !== tab.navigationVersion) throw new Error();
+      if (receipt && (!lock?.active || !lock.order || lock.order.checkoutId !== args.checkoutId || lock.tabId !== tab.id ||
+          lock.origin !== args.origin || lock.action !== args.credentialType)) throw new Error();
+      if (!receipt && lock?.active) throw new Error();
+      if (!inspect) {
+        if (!Number.isSafeInteger(args.expectedAmount) || args.expectedAmount < 1 || !/^[a-z]{3}$/i.test(args.currency) ||
+            (args.currency.toLowerCase() === "usd" && args.expectedAmount > 50000)) throw new Error();
+        if (card) {
+          const c = args.card;
+          if (typeof c?.number !== "string" || !/^\d{12,19}$/.test(c.number) || !Number.isInteger(c.expMonth) || c.expMonth < 1 || c.expMonth > 12 ||
+              !Number.isInteger(c.expYear) || c.expYear < 2000 || c.expYear > 9999 || (c.cvc != null && !/^\d{3,4}$/.test(c.cvc))) throw new Error();
+        } else if (typeof args.token !== "string" || !args.token.trim() || !ACCOUNT.test(args.merchantAccountId)) throw new Error();
+      }
+      this.busy = acquired = true;
+      engine.inFlight++;
+      engine._touch();
+      checkout = new Checkout(engine, tab, args, card, options.signal);
+      if (receipt) {
+        checkout.proof.expectedOrder = lock.order;
+        const result = await checkout.readProof("receipt");
+        return result?.receipt ? result : { supported: false };
+      }
+      const supported = await checkout.open();
+      const pin = this.inspections.get(tab);
+      if (inspect) {
+        if (!supported || !checkout.submitter?.top || !["review", "fill", "submit"].includes(args.phase) ||
+            (args.phase !== "review" && pin?.id !== checkout.id)) return { supported: false };
+        const proof = await checkout.readProof(args.phase === "review" ? "quote" : "recheck");
+        if (!proof?.checkout) return { supported: false };
+        const check = await checkout.verify(proof.checkout.amount);
+        if (check.refused || !check.value) return { supported: false, reason: "Could not verify the checkout total or payment destination." };
+        this.inspections.set(tab, { id: checkout.id, card });
+        return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
+          ...(!card && { merchantAccountId: checkout.account }) };
+      }
+      if (!supported || !checkout.submitter?.top || !args.expectedOrder || (!card && checkout.account !== args.merchantAccountId) ||
+          pin?.card !== card || checkout.id !== pin.id) throw new Error();
+      lock = { tabId: tab.id, origin: args.origin, action, active: false };
+      this.locks.set(cdp, lock);
+      const result = await checkout.fill(args, lock);
+      if (result.submitted) lock.order = structuredClone(args.expectedOrder);
+      return result;
+    } catch {
+      // CDP, document and WebMCP exceptions may include values. Never propagate them.
+      const error = new Error(this.scripted.has(cdp) ? "Restart built-in Chromium before checkout after using browser_eval or browser_cdp." :
+        "Refused protected checkout. Verify the exact tab, payment frame, merchant and current checkout terms.");
+      if (this.locked) error.secretTabProtected = true;
+      throw error;
+    } finally {
+      if (!inspect && args) {
+        if (args.card) for (const key of Object.keys(args.card)) delete args.card[key];
+        delete args.token;
+      }
+      if (acquired) {
+        try { await checkout?.close(); } finally {
+          engine.inFlight--;
+          this.busy = false;
+          engine._touch();
+        }
+      }
+    }
+  }
+}

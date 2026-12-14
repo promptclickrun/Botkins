@@ -1,0 +1,309 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
+import dns from "node:dns/promises";
+import https from "node:https";
+import { readFileSync } from "node:fs";
+import { MerchantTools } from "../desktop/merchant-tools.mjs";
+
+const profile = JSON.parse(readFileSync(new URL("../desktop/merchant-ucp.json", import.meta.url)));
+const version = "2026-08-25";
+const shop = "coffee.myshopify.com";
+const store = "coffee.example.com";
+const productId = "gid://shopify/Product/1001";
+const variantId = "gid://shopify/ProductVariant/2001";
+const cartId = "gid://shopify/Cart/abc?key=privateCart";
+const checkoutId = "gid://shopify/Checkout/abc?key=privateCheckout";
+const url = `https://${store}/checkouts/c/abc?key=privateCheckout`;
+const selected = [{ name: "Size", label: "12 oz" }];
+const line = { variantId, quantity: 2 };
+const secret = /privateCart|privateCheckout|privateBuyer|https?:\/\/[^"/]+\/|secret@example|CartLine|access_token/;
+const ucp = (...caps) => ({ version, capabilities: Object.fromEntries(caps.map((c) => [`dev.ucp.shopping.${c}`, [{ version }]])) });
+
+// Wire fixtures use Shopify's Storefront Catalog, Cart MCP and Checkout MCP
+// envelopes, including the two simultaneous messages in checkout-errors.md.
+function fixture(t) {
+  const bot = { id: "b" }, chat = { id: "c", botId: bot.id }, run = {}, task = {};
+  const requests = [], rpc = [], browserCalls = [], hidden = [];
+  const normal = { createdBy: "owner", invited: [] };
+  const server = {
+    endpoint: `https://${shop}/api/ucp/mcp`, addresses: ["23.227.38.74"],
+    code: 200, status: "requires_escalation", url,
+    messages: [
+      { type: "error", severity: "requires_buyer_input", code: "redirect_to_checkout_required", content: "privateBuyer" },
+      { type: "error", severity: "recoverable", code: "delivery_phone_number_required" },
+    ],
+    respond(name, args) {
+      if (!name) return { ucp: { ...ucp("catalog.search", "catalog.lookup", "cart", "checkout"),
+        services: { "dev.ucp.shopping": [{ version, transport: "mcp", endpoint: this.endpoint }] } } };
+      const product = { id: productId, title: "Coffee", description: { html: "privateBuyer" }, url,
+        options: [{ name: "Size", values: [{ label: "12 oz", available: true }] }],
+        variants: [{ id: variantId, title: "12 oz", options: selected, price: { amount: 1899, currency: "USD" }, availability: { available: true } }] };
+      if (name === "search_catalog") return { ucp: ucp("catalog.search"), products: [product], pagination: { has_next_page: false } };
+      if (name === "get_product") return { ucp: ucp("catalog.lookup"), product };
+      if (args.cart) this.lines = args.cart.line_items.map(({ item, quantity }) => ({ id: "gid://shopify/CartLine/1?cart=privateCart",
+        item: { ...item, title: "privateBuyer", price: 1899 }, quantity }));
+      const subtotal = this.lines.reduce((n, l) => n + l.item.price * l.quantity, 0);
+      const resource = { currency: "USD", line_items: structuredClone(this.lines), messages: [], buyer: { email: "secret@example.com" },
+        totals: [{ type: "subtotal", amount: subtotal }, { type: "total", amount: subtotal }], continue_url: this.url };
+      if (name.endsWith("_cart")) return { cart: { ...resource, ucp: ucp("cart"), id: cartId } };
+      return { ...resource, ucp: { ...ucp("checkout"), status: "success" }, status: this.status, id: checkoutId,
+        messages: this.messages, payment: { instruments: [{ access_token: "privateBuyer" }] },
+        totals: [{ type: "subtotal", amount: subtotal }, { type: "fulfillment", amount: 300 }, { type: "tax", amount: 120 }, { type: "total", amount: subtotal + 420 }] };
+    },
+  };
+  t.mock.method(dns, "lookup", async () => server.addresses.map((address) => ({ address, family: 4 })));
+  t.mock.method(https, "request", (options, callback) => {
+    requests.push(options);
+    const req = new EventEmitter();
+    req.end = (body) => {
+      const msg = body && JSON.parse(body);
+      if (msg) rpc.push(msg);
+      const name = msg?.params.name;
+      const data = server.respond(name, msg?.params.arguments);
+      server.modify?.(name, data);
+      const payload = msg ? { jsonrpc: "2.0", id: msg.id, result: { structuredContent: data, content: [{ text: "privateBuyer" }] } } : data;
+      const stream = Readable.from([Buffer.from(JSON.stringify(payload))]);
+      stream.statusCode = server.code;
+      stream.headers = { "content-type": "application/json; charset=utf-8", location: "https://elsewhere.example.org", "retry-after": "15" };
+      void callback(stream);
+    };
+    return req;
+  });
+  const bridge = { async call(name, args, ctx) {
+    browserCalls.push({ name, args, ctx });
+    if (name === "browser_list") return { browsers: [{ id: "device", connected: true, visible: true }] };
+    if (name === "browser_open") return { tabId: 9, title: "privateBuyer", url };
+    if (name === "browser_tabs") return { tabs: [{ id: 9, url: server.live ?? url, title: "privateBuyer" }] };
+    throw new Error("privateBuyer");
+  } };
+  const ws = { accessForTurn: () => ({ member: false }), peopleOf: () => normal, policyFor: () => "deferred",
+    active: new Map([[chat.id, task]]), browser: { source: () => bridge }, secureInputs: { rememberSecrets: (values) => hidden.push(...values) } };
+  const host = new MerchantTools(ws);
+  const tools = () => host.tools(bot, chat, run, task);
+  const handlers = new Map(tools().map((t) => [t.name, t.handler]));
+  let merchant;
+  const use = async (name, args = {}) => {
+    const result = await handlers.get(`merchant_${name}`)(name === "discover" ? args : { merchant, ...args });
+    assert.doesNotMatch(result, secret);
+    const parsed = JSON.parse(result);
+    if (parsed.merchant) merchant = parsed.merchant;
+    return parsed;
+  };
+  const search = async () => { await use("discover", { store }); return use("search", { query: "coffee" }); };
+  const set = (quantity = 2) => use("cart", { action: "set", lines: [{ ...line, quantity }] });
+  const prepare = async () => { await search(); await set(); };
+  return { bot, chat, task, run, host, normal, ws, tools, server, handlers, use, requests, rpc, browserCalls, hidden, search, set, prepare };
+}
+
+test("only a private, live, interactive owner may use even a previously listed tool", async (t) => {
+  const f = fixture(t);
+  assert.equal(f.tools().length, 6);
+  for (const [object, keys] of [[f.chat, ["createdBy", "group", "channel", "subagent", "temporary", "helper", "hostDispatch", "isolated"]],
+    [f.run, ["scheduleId", "panelId", "taskId", "taskReviewId", "workflowRunId", "proactive", "reaction", "agentOrigin"]],
+    [f.task, ["unattended", "stopped", "ended", "childId", "agentOrigin", "readOnlyWorker"]]]) {
+    for (const key of keys) {
+      object[key] = true;
+      assert.deepEqual(f.tools(), [], key);
+      delete object[key];
+    }
+  }
+  const listed = f.host.tools(null, null, null, null, { catalog: true });
+  assert.equal(listed.length, 6);
+  await assert.rejects(listed[0].handler({ store }), /private/);
+  f.normal.invited.push("someone");
+  await assert.rejects(f.use("discover", { store }), /private/);
+  f.normal.invited.length = 0;
+  f.ws.active.clear();
+  await assert.rejects(f.use("discover", { store }), /private/);
+  f.ws.accessForTurn = () => ({ member: true });
+  assert.deepEqual(f.tools(), []);
+  assert.equal(f.requests.length, 0);
+});
+
+test("fixed HTTPS discovery, pinned Shopify edge and canonical RPC with hosted profile", async (t) => {
+  const f = fixture(t);
+  const result = await f.search();
+  assert.equal(result.products[0].variants[0].price, 1899);
+  assert.equal((await f.use("product", { productId, selected })).variants[0].variantId, variantId);
+  assert.deepEqual(f.requests.map(({ hostname, method, path }) => [hostname, method, path]), [
+    [store, "GET", "/.well-known/ucp"], [shop, "POST", "/api/ucp/mcp"], [shop, "POST", "/api/ucp/mcp"],
+  ]);
+  f.requests[0].lookup(store, {}, (_, ip) => assert.equal(ip, "23.227.38.74"));
+  assert.deepEqual(f.rpc.map((r) => r.params.arguments.catalog), [{ query: "coffee", pagination: { limit: 8 } }, { id: productId, selected }]);
+  for (const r of f.rpc) {
+    assert.equal(r.method, "tools/call");
+    assert.deepEqual(r.params.arguments.meta, { "ucp-agent": { profile: "https://botkins.app/.well-known/ucp" } });
+  }
+  assert.deepEqual(profile.ucp.capabilities, ucp("catalog.search", "catalog.lookup", "cart", "checkout").capabilities);
+  await assert.rejects(f.use("product", { productId, selected: [{ name: "Size", label: "arbitrary" }] }));
+  await assert.rejects(f.use("search", { query: "secret@example.com" }));
+  await assert.rejects(f.use("cart", { action: "set", lines: [line, line] }));
+  await assert.rejects(f.use("cart", { action: "set", lines: [{ ...line, variantId: `${variantId}1` }] }));
+  assert.equal(f.rpc.length, 2);
+});
+
+test("reject arbitrary URLs, private or mixed DNS, foreign endpoints, redirects, and rate limits without retry", async (t) => {
+  const f = fixture(t);
+  for (const host of ["localhost", "https://coffee.myshopify.com", "127.0.0.1", "foo@coffee.myshopify.com", "foo.local", `${shop}:443`, `${shop}/other`, `${shop}?x=1`]) {
+    await assert.rejects(f.use("discover", { store: host }));
+  }
+  f.server.addresses = ["8.8.8.8"];
+  await assert.rejects(f.use("discover", { store }));
+  f.server.addresses.push("192.168.0.1");
+  await assert.rejects(f.use("discover", { store: shop }));
+  assert.equal(f.requests.length, 0);
+  f.server.addresses = ["23.227.38.74"];
+  f.server.endpoint = "https://evil.example.org/api/ucp/mcp";
+  await assert.rejects(f.use("discover", { store }));
+  f.server.code = 302;
+  await assert.rejects(f.use("discover", { store }));
+  f.server.code = 429;
+  await assert.rejects(f.use("discover", { store }), /15 seconds/);
+  assert.equal(f.requests.length, 3);
+  assert.deepEqual(f.rpc, []);
+});
+
+test("absolute replacement and readback make repeated cart sets idempotent", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  assert.equal((await f.set()).final, false);
+  const result = await f.set(3);
+  assert.equal(result.verified, true);
+  assert.equal(result.lines[0].quantity, 3);
+  assert.deepEqual(f.rpc.map((r) => r.params.name), ["search_catalog", "create_cart", "get_cart", "get_cart", "get_cart", "update_cart", "get_cart"]);
+  assert.equal(f.rpc[5].params.arguments.id, cartId);
+  assert.deepEqual(f.rpc[5].params.arguments.cart, { line_items: [{ item: { id: variantId }, quantity: 3 }] });
+  await f.use("cart", { action: "set", lines: [] });
+  assert.deepEqual(f.rpc.at(-2).params.arguments.cart.line_items, []);
+  await assert.rejects(f.use("quote"), /empty/);
+});
+
+for (const [what, change] of [
+  ["quantity", (c) => c.line_items[0].quantity--], ["price", (c) => c.line_items[0].item.price++],
+  ["substitution", (c) => c.line_items[0].item.id += "1"], ["extra line", (c) => c.line_items.push(c.line_items[0])],
+  ["warning", (c) => c.messages.push({ type: "warning", code: "out_of_stock", content: "privateBuyer" })],
+]) test(`stop after a readback adjustment: ${what}`, async (t) => {
+  const f = fixture(t);
+  await f.search();
+  f.server.modify = (name, data) => { if (name === "get_cart") change(data.cart); };
+  await assert.rejects(f.set(), /adjusted/);
+  await assert.rejects(f.set(), /stopped/);
+  await assert.rejects(f.use("quote"), /stopped/);
+  assert.equal(f.rpc.length, 3);
+});
+
+test("buyer-required conversion uses cart_id, checks again, and hands off once to the exact device and tab", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  const summary = await f.use("quote");
+  assert.equal(summary.final, false);
+  assert.equal(summary.buyerRequired, true);
+  assert.deepEqual(f.rpc.at(-1).params.arguments.checkout, { cart_id: cartId, line_items: [] });
+  const result = await f.use("continue", { browser: "device" });
+  assert.equal(result.tabId, 9);
+  assert.equal(result.origin, `https://${store}`);
+  assert.equal(result.submitted, false);
+  assert.equal(f.rpc.at(-1).params.arguments.id, checkoutId);
+  assert.equal(f.rpc.at(-1).params.name, "get_checkout");
+  assert.deepEqual(f.browserCalls.map((c) => c.name), ["browser_list", "browser_open", "browser_tabs"]);
+  assert.deepEqual(f.browserCalls[1].args, { browser: "device", url, active: true, snapshot: false });
+  assert.equal(f.browserCalls[2].args.browser, "device");
+  assert.ok(f.hidden.includes(url));
+  await assert.rejects(f.use("continue"), /stopped/);
+});
+
+test("a ready checkout can quote a final total, but cannot continue after a change", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  f.server.messages = [{ type: "warning", code: "checkout_summary", content: "privateBuyer" }];
+  f.server.status = "ready_for_complete";
+  const quote = await f.use("quote");
+  assert.equal(quote.final, true);
+  assert.equal(quote.totals.at(-1).amount, 4218);
+  f.server.modify = (name, data) => { if (name === "get_checkout") data.totals.at(-1).amount++; };
+  await assert.rejects(f.use("continue"), /adjusted/);
+  assert.equal(f.browserCalls.length, 1);
+});
+
+test("only merchant checkout paths are eligible, not arbitrary handoff destinations or changed tabs", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  for (const bad of ["http://coffee.example.com/checkout/a", "https://other.myshopify.com/checkout/a", `https://${store}/admin`,
+    `https://user@${store}/checkout/a`, `https://${store}/checkout/a?return_url=evil`, "https://shop.app/profile/me"]) {
+    f.server.url = bad;
+    await assert.rejects(f.use("quote"), /verifiable/);
+  }
+  assert.equal(f.browserCalls.length, 0);
+  f.server.url = url;
+  await f.use("quote");
+  f.server.live = `https://${store}/checkout/other`;
+  await assert.rejects(f.use("continue"), /tab changed/);
+});
+
+test("deny browser policy changes and never return adapter errors or private response text", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  await f.use("quote");
+  f.ws.policyFor = (_b, _c, _r, _t, name) => name === "browser_open" ? "off" : "always";
+  await assert.rejects(f.use("continue"), /private/);
+  assert.deepEqual(f.browserCalls, []);
+  f.server.respond = () => { throw new Error(url); };
+  await assert.rejects(f.use("discover", { store }), (e) => !secret.test(e.message));
+});
+
+test("merchant handles cannot cross owner chats and expired sessions cannot read a cart", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  const { merchant } = await f.use("discover", { store });
+  const other = { id: "other", botId: f.bot.id };
+  f.ws.active.set(other.id, f.task);
+  const tool = f.host.tools(f.bot, other, f.run, f.task).find((t) => t.name === "merchant_cart");
+  await assert.rejects(tool.handler({ merchant, action: "get" }), /Discover/);
+  const afterExpiry = Date.now() + 31 * 60_000;
+  t.mock.method(Date, "now", () => afterExpiry);
+  await assert.rejects(f.use("cart", { action: "get" }), /Discover/);
+  assert.equal(f.rpc.length, 3);
+});
+
+test("a competing set and a lost write response cannot multiply the guest cart", async (t) => {
+  const f = fixture(t);
+  await f.search();
+  f.server.modify = (name) => { if (name === "create_cart") throw new Error(url); };
+  const first = assert.rejects(f.set(), /verifiable/);
+  await assert.rejects(f.set(), /Wait/);
+  await first;
+  await assert.rejects(f.set(), /stopped/);
+  assert.equal(f.rpc.filter((r) => r.params.name === "create_cart").length, 1);
+});
+
+test("sharing the chat during cart verification prevents checkout creation", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  f.server.modify = (name) => { if (name === "get_cart") f.normal.invited.push("guest"); };
+  await assert.rejects(f.use("quote"), /private/);
+  assert.equal(f.rpc.at(-1).params.name, "get_cart");
+});
+
+test("a different continuation cannot replace the checkout URL between quote and handoff", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  await f.use("quote");
+  f.server.url = `https://${store}/cart/c/another?key=new`;
+  await assert.rejects(f.use("continue"), /adjusted/);
+  assert.deepEqual(f.browserCalls.map((c) => c.name), ["browser_list"]);
+});
+
+test("an incomplete quote with missing shipping is never final, and a failed business result cannot be handed off", async (t) => {
+  const f = fixture(t);
+  await f.prepare();
+  f.server.status = "incomplete";
+  f.server.messages = [{ type: "warning", code: "missing_shipping_address", content: "privateBuyer" }];
+  const result = await f.use("quote");
+  assert.equal(result.final, false);
+  assert.equal(result.buyerRequired, true);
+  f.server.modify = (name, response) => { if (name === "get_checkout") response.ucp.status = "error"; };
+  await assert.rejects(f.use("continue"), /verifiable/);
+  assert.deepEqual(f.browserCalls.map((c) => c.name), ["browser_list"]);
+});

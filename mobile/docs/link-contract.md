@@ -8,6 +8,10 @@ A host serves many clients at once. Each client has its own credential. Pairing 
 
 Owner-only `simulators.frame` can include `inputMode` (`touch`, `actions`, `preparing`, or `unavailable`) and `inputError` from the computer running the device. Missing mode means legacy tap/swipe. Only when the Link host advertises `simulator-touch-v1` and the frame says `touch`, send `simulators.input` actions `{kind:"touch", phase:"begin"|"move"|"end"|"cancel", gestureId, x, y}`. Use a fresh 1-64 character ASCII alphanumeric, dash or underscore ID per contact and normalized coordinates in the displayed image. Serialize each contact, coalesce pending moves, and release on cancellation or disconnect. A successful frame does not acknowledge input.
 
+### Private Link checkout reviews
+
+Only the owner can act on a host-issued payment review. On an explicit Review in Link tap, a client that can open Link locally sends `context: { openOnDevice: true }` with the existing `chat.a2uiAction` event. Only the matching `route: "payment"` reply may carry `reviewUrl`. The client checks the Link origin and opens the URL on the tapping device. Never copy that URL to chat, a surface, history, analytics, or the model. Clients that do not request a local link keep the host opening behavior. A tap is not approval: the host verifies the spend with Link and checks the order again before any purchase.
+
 ## Words
 
 - **Host**: the computer whose Botkins app holds the bots, chats and settings. It runs `LinkHost`.
@@ -206,6 +210,12 @@ A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first
 
 ### What a client may call
 
+Only the host sends `payment.inspect`, `payment.cardFill` and `payment.lptFill` to a paired browser. For a purchase, inspection must return `supportsOrderGuard: true` and a complete one-time `checkout` before the host requests approval. An old extension without this result cannot place an order. Both fills accept `expectedOrder` and check it before writing and again at submit. Receipt inspection returns only a confirmed merchant order tied to the checkout. These private asks add no client calls or browser tools.
+
+Inspection takes `tabId`, `origin`, `credentialType` (`card` or `link_pay_token`) and `phase`. `review` pins the merchant document and checkout button. `fill` and `submit` read the current order against that pin. `checkout` includes `checkoutId`, `origin`, `merchantName`, `merchantAccountId` for tokens, `amount` in minor units, lowercase `currency`, `lineItems`, `totals`, `delivery` and `expressCheckout: false`. Missing or conflicting facts stop checkout. A fill with `submit: false` never clicks. `submitted: true` reports a click only.
+
+For `phase: "receipt"`, send the reviewed `checkoutId` on the same tab. Only a matching merchant confirmation returns `receipt` with `verified: true`, `status: "confirmed"`, `orderId`, checkout and merchant identifiers, amount and currency. Missing confirmation means the order remains uncertain. Do not retry the purchase.
+
 `link-host/methods.mjs` (`REMOTE_METHODS`) lists the app's calls. A call that opens a window, a file dialog or the browser on the host is not in it. The link's own calls start with `link.`; `Calls` in `types.ts` types all of them. Check `meta.capabilities` before using a feature, and say "Update the app on your computer" when its name is missing.
 
 With `client-message-id-v1`, a client may include a locally generated `clientMessageId` in the options for `send`. The host echoes it on the queued item and on the user message when delivered. A client can show the message immediately and replace its local row when either echo arrives. Each press of Send gets its own ID, even for identical text.
@@ -278,6 +288,14 @@ When `info.video` is true, negotiate encoded video over the same encrypted conne
 | `link.screen.video.close(id)` | Releases this encoder. A close for an earlier session cannot close a later one. |
 
 The host can send fragmented MP4 with H.264 or WebM with VP8. Append each chunk to one decoder for the lifetime of the session. Wait for a decoded picture before enabling controls. Hosts without a compatible encoder and clients without a compatible decoder use `link.screen.frame`. Closing the viewer, revoking its screen access, or losing its pairing ends capture. A reader that disappears expires automatically.
+
+## Working browser tab (`screen-tab-v1`)
+
+Only an owner phone or desktop may call `link.screen.tab(action, options)`. Use the existing Screen owner check and level. Never start a grant from a card. Older hosts and clients continue to use displays. A missing tab is an error, not permission to try the primary display, a recent window image or another tab.
+
+`show` starts a viewer on explicit request. It returns `{ id, kind, tabId, phase, canControl, frame?, browser? }`. `kind` is `native` or `extension`. A native `frame` uses the still-frame shape, without activity. For an extension, show the paired browser name and local tab number instead of a picture. Use the tab on that browser. The viewer ID belongs to one authenticated session. Never store it or put it in a chat, log or URL.
+
+Send `{ id }` with each later call. `frame` can also send `after` (the last sequence number). Ask for one at a time. `take` waits for active work to finish and cancels queued work. Only after `phase: "control"` may the viewer send `input` with `events` (Screen actions) and the current `lease`. `back` requires the same lease and `confirmed: true` after the owner finishes private entry. It leaves bots needing a fresh observation. `stop` ends the viewer. It does not hand back control. If viewing ends during takeover or control, bots stay paused until an explicit takeover and hand back. A new viewer cannot reuse a previous lease. Never replay input on reconnect.
 
 ## The screen's level, set from a phone (`screen-grant-v1`)
 

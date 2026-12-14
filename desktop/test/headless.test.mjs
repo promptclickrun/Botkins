@@ -67,6 +67,38 @@ test("a negotiated video stream crosses the workspace socket and ends when the a
   assert.equal(releases, 1);
 });
 
+test("split host keeps private browser control on the original target and blocks whole-display input until handback", async t => {
+  const fixture = stubWorkspace();
+  const dir = mkdtempSync(join(tmpdir(), "bk-tab-"));
+  const socket = join(dir,"workspace.sock");
+  let target;
+  fixture.backend.capabilities = ["screen-tab-v1"];
+  fixture.backend.workingTab = { paused: false, async request(action, id) {
+    if (action === "show") target = id;
+    assert.equal(id, target);
+    if (action === "take") this.paused = true;
+    if (action === "back") this.paused = false;
+    return { phase: this.paused ? "control" : "watch", tabId: 42 };
+  } };
+  const actions = workspaceActions(fixture.backend, () => {});
+  const close = await listenWorkspace(socket,actions.dispatch);
+  t.after(() => {actions.unsubscribe(); close(); rmSync(dir,{recursive:true,force:true});});
+  const {backend,refresh} = headlessBackend((method,args) => workspaceRequest(socket,method,args),"test");
+  await refresh();
+  const viewer = {};
+  const source = backend.workingTab;
+  assert.equal((await source.request("show",viewer)).tabId,42);
+  await assert.rejects(source.request("take",{}));
+  await source.request("take",viewer);
+  assert.equal(source.paused,true);
+  await assert.rejects(backend.screen.capture({}),/paused/);
+  await assert.rejects(workspaceRequest(socket,"input",[{}]),/paused/);
+  await source.request("back",viewer);
+  assert.equal(source.paused,false);
+  await source.request("stop",viewer);
+  await assert.rejects(source.request("input",viewer));
+});
+
 test("the split workspace gets only the matching vault names for a private owner's chat", async t => {
   const dir = mkdtempSync(join(tmpdir(), "bk-names-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -503,7 +535,7 @@ test("the link tells the workspace's own list of capabilities; a promise about t
   await refresh();
   assert.deepEqual(backend.capabilities, ["models-v2", "plugins-v1"]);
   // The list of promises is the name that the app gives the promise.
-  assert.deepEqual(PROMISES, [PLUGIN_STARTS]);
+  assert.deepEqual(PROMISES, [PLUGIN_STARTS, "screen-tab-v1"]);
   // Another start that answers with no list at all (it should not): the old list is not kept.
   answering = { dispatch: async (method, args) => (method === "state" ? { version: "third/1", display: true, team: null } : null) };
   await refresh();

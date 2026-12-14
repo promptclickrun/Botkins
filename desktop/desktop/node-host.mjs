@@ -3,6 +3,7 @@
 // Policy and grants live strictly on this node, keyed by (source host, source bot, operation, resource),
 // and are separate from cross-host conversation grants.
 import { createHash, randomUUID } from "node:crypto";
+import { waitForJobChange } from "./dispatch-wait.mjs";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -34,6 +35,7 @@ import {
   verifyExecBinding,
 } from "./node-exec.mjs";
 import { nodeScreenCapture, nodeScreenInfo, nodeScreenInput } from "./node-screen.mjs";
+import { withWorkingTab } from "./browser/working-tab.mjs";
 import { filterComputerApps, formatVisibleText, normalizeAppsArgs } from "./computer-use.mjs";
 import {
   permissionWaitingDetail,
@@ -76,6 +78,7 @@ export const NODE_OPERATIONS = Object.freeze([
   "computer.apps",
   "computer.observe",
   "computer.act",
+  "computer.step",
   "node.notify",
   "channel.imessage.watch",
   "channel.imessage.send",
@@ -92,7 +95,7 @@ const FILE_OPERATIONS = new Set([
   "fs.search",
 ]);
 const SCREEN_OPERATIONS = new Set(["screen.info", "screen.capture", "screen.input"]);
-const COMPUTER_OPERATIONS = new Set(["computer.apps", "computer.observe", "computer.act"]);
+const COMPUTER_OPERATIONS = new Set(["computer.apps", "computer.observe", "computer.act", "computer.step"]);
 const SYSTEM_OPERATIONS = new Set(["system.run", "system.which"]);
 const IMESSAGE_CHANNEL_OPERATIONS = new Set(["channel.imessage.watch", "channel.imessage.send", "channel.imessage.presence"]);
 const ALL_OPERATIONS = new Set(NODE_OPERATIONS);
@@ -235,7 +238,7 @@ function jobResult(row) {
     status: row.status,
     ...(row.status === "pending" && row.ask && { ask: row.ask }),
     ...(row.status === "working" && row.output && { output: row.output }),
-    ...(row.result && { result: row.result }),
+    ...(row.status === "completed" && row.result && { result: row.result }),
     ...(row.error && { error: row.error }),
   };
 }
@@ -335,9 +338,9 @@ function summarizeArgs(operation, params = {}, extra = {}) {
     return parts.length ? parts.join(" ") : "apps";
   }
   if (operation === "computer.observe") return `pid=${params.pid ?? "?"}${params.window_id ? ` window=${params.window_id}` : ""}`;
-  if (operation === "computer.act") {
+  if (operation === "computer.act" || operation === "computer.step") {
     const target = params.element_token ? `token=${params.element_token}` : params.x != null && params.y != null ? `(${params.x},${params.y})` : "";
-    const base = `${params.action || "act"} pid=${params.pid ?? "?"}${target ? ` ${target}` : ""} (${params.delivery_mode || "background"})`;
+    const base = `${params.action || "act"} pid=${params.pid ?? "?"} window=${params.window_id ?? "?"}${target ? ` ${target}` : ""} (${params.delivery_mode || "background"})`;
     if ((params.action === "type_text" || params.action === "set_value") && typeof params.text === "string") {
       return `${base} text="${formatVisibleText(params.text, 200)}"`;
     }
@@ -443,8 +446,8 @@ function describeApproval(row, nodeLabel) {
     return {
       title: `${who} wants to ${verb} on ${nodeLabel}`,
       preview: summary || undefined,
-      detail: `Operation: ${row.operation}\nDetails: ${summary}`,
-      label: `Allow for today and Always allow apply only to ${row.operation} for this source bot on these two computers.`,
+      detail: `Operation: ${row.operation}\nDetails: ${summary}` + (row.operation === "computer.step" ? `\nCheck: ${row.params.expect}. Return changed controls without their values.` : ""),
+      label: row.noGrant ? "This approval applies only to this action." : `Allow for today and Always allow apply only to ${row.operation} for this source bot on these two computers.`,
     };
   }
   if (row.operation === "node.notify") {
@@ -488,6 +491,7 @@ function describeApproval(row, nodeLabel) {
 
 export class NodeHost {
   live = new Map();
+  #preflights = new Map();
   constructor(ws, data = {}) {
     this.ws = ws;
     this.enabled = data?.enabled === true;
@@ -538,7 +542,7 @@ export class NodeHost {
     if (this.enabled && process.platform === "darwin") void this.ensureImsgStatus().catch(() => {});
     // A job that was working when the host shut down must never silently run twice on restart.
     for (const row of this.records) {
-      if (row.status === "working") {
+      if (row.status === "working" || (row.status === "pending" && COMPUTER_OPERATIONS.has(row.operation))) {
         row.status = "failed";
         row.error = "The node host closed during this request.";
       }
@@ -592,7 +596,13 @@ export class NodeHost {
         lastCompleted: this.lastCompleted,
         auditLog: this.auditLog.slice(-MAX_AUDIT_ENTRIES),
         grants: this.grants,
-        records: this.records,
+        // Persist the replay guard, never typed text, approval previews, pixels or accessibility data.
+        records: this.records.map(row => {
+          if (!COMPUTER_OPERATIONS.has(row.operation)) return row;
+          const { id, host, operation, fingerprint, createdAt, status } = row;
+          return { id, host, operation, fingerprint, createdAt,
+            ...(["denied", "cancelled"].includes(status) ? { status } : { status: "failed", error: "The native job is no longer available. Observe again before retrying." }) };
+        }),
         ...(jobs.length && { conversionJobs: jobs }),
         ...(Object.keys(this.imports).length && { imports: this.imports }),
       },
@@ -736,6 +746,7 @@ export class NodeHost {
           { id: "computer.observe", version: 1, readOnly: true },
           { id: "computer.act", version: 1, readOnly: false },
         );
+        if (this.computerUseAdapter().preflightAct) operations.push({ id: "computer.step", version: 1, readOnly: false });
       }
       if (this.ws.simulators?.enabled?.()) {
         operations.push(
@@ -903,6 +914,7 @@ export class NodeHost {
 
   /** Kill switch: immediately stops all pending and running operations, including active shell processes. */
   setPaused(paused) {
+    if (paused) this.cancelComputerJobs();
     this.paused = paused === true;
     if (this.paused) {
       for (const row of this.records) {
@@ -952,6 +964,7 @@ export class NodeHost {
 
   /** Disconnect this node host: cancel active jobs (killing running processes) and disable node hosting. */
   disconnect(excludeRow = null) {
+    this.cancelComputerJobs();
     for (const row of this.records) {
       if (row !== excludeRow && active(row)) this.cancel(row, "Node host disconnected.");
     }
@@ -963,6 +976,7 @@ export class NodeHost {
   }
 
   close() {
+    this.cancelComputerJobs();
     for (const row of this.records) {
       if (active(row)) this.cancel(row, "Node host closed.");
     }
@@ -980,6 +994,13 @@ export class NodeHost {
     this.imessageWatchers.clear();
   }
 
+  cancelComputerJobs() {
+    for (const { controller } of this.#preflights.values()) controller.abort();
+    for (const row of this.records) {
+      if (active(row) && COMPUTER_OPERATIONS.has(row.operation)) this.cancel(row, "Computer use paused.");
+    }
+  }
+
   cancel(row, reason = "Cancelled.") {
     const task = this.live.get(row);
     const wasActive = active(row);
@@ -987,6 +1008,8 @@ export class NodeHost {
     if (reason && !row.error) row.error = reason;
     if (task) {
       task.stopped = true;
+      task.controller?.abort();
+      task.wake?.();
       if (typeof task.kill === "function") {
         try {
           task.kill(reason);
@@ -1017,7 +1040,7 @@ export class NodeHost {
       sourceBotName: row.sourceBotName || "Bot",
       resourceId: row.resourceId || "",
       resourceName: row.resourceName || row.resourceId || "",
-      argsSummary: summarizeArgs(row.operation, row.params || { path: row.path }, { binding: row.execBinding }),
+      argsSummary: COMPUTER_OPERATIONS.has(row.operation) ? row.params?.action || row.operation : summarizeArgs(row.operation, row.params || { path: row.path }, { binding: row.execBinding }),
       status,
       exitCode,
       error,
@@ -1075,7 +1098,7 @@ export class NodeHost {
   }
 
   /** Prepares operation metadata, validates inputs, and computes grant scope on submit. */
-  async planOperation(identity, peer, { sourceBotId, sourceBotName, jobOp, resourceId, path, params }) {
+  async planOperation(identity, peer, { sourceBotId, sourceBotName, jobOp, resourceId, path, params, signal }) {
     if (!ALL_OPERATIONS.has(jobOp)) {
       throw new Error("This node host does not support that operation.");
     }
@@ -1215,14 +1238,15 @@ export class NodeHost {
       if (!cu) {
         throw new Error("Native computer use is off on this node. Turn it on in Settings › Access.");
       }
-      const cuParams = jobOp === "computer.apps"
+      let cuParams = jobOp === "computer.apps"
         ? normalizeAppsArgs(params && typeof params === "object" ? params : {})
         : params && typeof params === "object" ? params : {};
-      if (jobOp === "computer.act" && typeof cu.preflightAct === "function") {
-        await cu.preflightAct(cuParams);
+      if (jobOp === "computer.act" || jobOp === "computer.step") {
+        if (!cu.preflightAct) throw new Error("This node cannot verify native input.");
+        cuParams = await cu.preflightAct(cuParams, { signal, step: jobOp === "computer.step" });
       }
       // Typing and hotkeys are approved one at a time: a remembered computer.act grant never covers them.
-      const oneOff = jobOp === "computer.act" && ["type_text", "set_value", "hotkey"].includes(cuParams.action);
+      const oneOff = jobOp === "computer.step" || (jobOp === "computer.act" && ["type_text", "set_value", "hotkey", "press_key"].includes(cuParams.action));
       return {
         grantOperation: jobOp,
         resourceId: COMPUTER_RESOURCE,
@@ -1348,8 +1372,10 @@ export class NodeHost {
 
     const host = digest(identity);
     let row = this.records.find((item) => item.id === payload.id && item.host === host);
+    const key = `${host}:${payload.id}`;
 
     if (!row && operation === "job.cancel") {
+      this.#preflights.get(key)?.controller.abort();
       row = { id: payload.id, host, createdAt: Date.now() + 300_000, status: "cancelled" };
       this.records = this.records.filter((item) => active(item) || item.createdAt >= Date.now() - WEEK);
       this.records.push(row);
@@ -1377,14 +1403,27 @@ export class NodeHost {
         const now = Date.now();
         if (createdAt < now - WEEK || createdAt > now + 300_000)
           throw new Error("Job timestamp is outside the retry window.");
-        const planned = await this.planOperation(identity, peer, {
-          sourceBotId,
-          sourceBotName,
-          jobOp,
-          resourceId,
-          path: relPath,
-          params,
-        });
+        // A second submit or a Stop can arrive while the driver resolves a field.
+        // Join one plan, then re-read the replay guard before publishing the job.
+        let planning = this.#preflights.get(key);
+        if (planning && planning.fingerprint !== fingerprint) throw new Error("This request ID already identifies a different job.");
+        if (!planning) {
+          const controller = new AbortController();
+          const promise = this.planOperation(identity, peer, {
+            sourceBotId, sourceBotName, jobOp, resourceId, path: relPath, params, signal: controller.signal,
+          });
+          planning = { controller, promise, fingerprint };
+          if (COMPUTER_OPERATIONS.has(jobOp)) this.#preflights.set(key, planning);
+        }
+        let planned;
+        try { planned = await planning.promise; }
+        finally { if (this.#preflights.get(key) === planning) this.#preflights.delete(key); }
+        const prior = this.records.find(item => item.id === payload.id && item.host === host);
+        if (prior) {
+          if (prior.fingerprint && prior.fingerprint !== fingerprint) throw new Error("This request ID already identifies a different job.");
+          return jobResult(prior);
+        }
+        planning.controller.signal.throwIfAborted();
         row = {
           id: payload.id,
           host,
@@ -1421,10 +1460,14 @@ export class NodeHost {
     if (operation === "job.cancel" && active(row)) this.cancel(row, "Cancelled by caller.");
     if (operation === "job.status" || operation === "job.submit") this.live.get(row)?.sourceReady?.resolve();
     if (row.status === "pending" && !this.live.has(row)) {
-      const task = {};
+      const task = { controller: new AbortController() };
       this.live.set(row, task);
       void this.process(row, task, peer).catch((error) => console.error("Could not finish node job:", error.message));
     }
+    const waiting = this.live.get(row);
+    if (operation === "job.status" && waiting && active(row) && !row.ask && waiting.sentOutput === row.output && payload.waitMs)
+      await waitForJobChange(waiting, payload.waitMs);
+    if (waiting) waiting.sentOutput = row.output;
     return jobResult(row);
   }
 
@@ -1445,6 +1488,7 @@ export class NodeHost {
       resourceName: view.resourceName,
       targetHostName: view.targetHostName,
     };
+    task.wake?.();
     this.ws.save();
     return task.answer.promise;
   }
@@ -1460,6 +1504,8 @@ export class NodeHost {
   }
 
   async process(row, task, peer) {
+    const screenEpoch = this.ws.workingTab?.epoch;
+    const screenStep = work => withWorkingTab(this.ws, row.operation.replace("computer.", "computer_"), work, screenEpoch);
     const startedAt = Date.now();
     try {
       const assertAvailable = () => {
@@ -1530,6 +1576,7 @@ export class NodeHost {
         }
         // Wait for the source host to poll again so an orphaned approval never runs a cancelled job.
         task.sourceReady = Promise.withResolvers();
+        task.wake?.();
         this.ws.notify();
         await task.sourceReady.promise;
       }
@@ -1638,6 +1685,7 @@ export class NodeHost {
           resolveCwd: (p) => this.resolveExecCwd(p),
           onOutput: (chunk) => {
             row.output = chunk;
+            task.wake?.();
           },
         });
         task.kill = handle.kill;
@@ -1647,25 +1695,31 @@ export class NodeHost {
         delete row.output;
         row.result = execResult;
       } else if (row.operation === "screen.info") {
-        row.result = await nodeScreenInfo(this.adapters().screen);
+        row.result = await screenStep(() => nodeScreenInfo(this.adapters().screen));
       } else if (row.operation === "screen.capture") {
-        row.result = await nodeScreenCapture(this.adapters().screen, row.params);
+        row.result = await screenStep(() => nodeScreenCapture(this.adapters().screen, row.params));
       } else if (row.operation === "screen.input") {
-        row.result = await nodeScreenInput(this.adapters(), row.params);
+        row.result = await screenStep(() => nodeScreenInput(this.adapters(), row.params));
       } else if (COMPUTER_OPERATIONS.has(row.operation)) {
         const cu = this.computerUseAdapter();
         if (!cu) throw new Error("Native computer use is off on this node.");
-        const actor = { botId: row.sourceBotId, botName: row.sourceBotName };
+        const actor = { botId: row.sourceBotId, botName: row.sourceBotName, signal: task.controller.signal,
+          checkActive: () => {
+            task.controller.signal.throwIfAborted();
+            assertAvailable();
+            if (this.ws.closing || this.computerUseAdapter() !== cu || (!policyAutoAllow && !action && (task.grantsCleared || !hasGrant())))
+              throw new Error("Native computer access was revoked.");
+          } };
         if (row.operation === "computer.apps") {
-          const appsResult = await cu.apps(row.params ?? {}, actor);
+          const appsResult = await screenStep(() => cu.apps(row.params ?? {}, actor));
           row.result =
             appsResult && typeof appsResult === "object" && typeof appsResult.omittedBackground === "number" && typeof appsResult.totalCount === "number"
               ? appsResult
               : filterComputerApps(appsResult, row.params ?? {});
         } else if (row.operation === "computer.observe") {
-          row.result = await cu.observe(row.params ?? {}, actor);
-        } else if (row.operation === "computer.act") {
-          row.result = await cu.act(row.params ?? {}, actor);
+          row.result = await screenStep(() => cu.observe(row.params ?? {}, actor));
+        } else if (row.operation === "computer.act" || row.operation === "computer.step") {
+          row.result = await screenStep(() => cu.act(row.params ?? {}, actor));
         }
       } else if (row.operation === "node.notify") {
         const notify = this.adapters().notify;
@@ -1792,6 +1846,11 @@ export class NodeHost {
       }
     } finally {
       delete row.output;
+      task.wake?.();
+      if (COMPUTER_OPERATIONS.has(row.operation)) {
+        delete row.params;
+        if (row.status !== "completed") delete row.result;
+      }
       if (active(row)) row.status = "cancelled";
       this.live.delete(row);
       this.ws.save();

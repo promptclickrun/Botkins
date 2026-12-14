@@ -40,6 +40,14 @@ import { turnLive } from "./child-work.mjs";
 import { invalidateCardPositions } from "./inbox-actions.mjs";
 
 const BUILTIN_ACTIONS = new Set(["dispatch", "dismiss"]);
+const paymentSurface = (id) => typeof id === "string" && id.startsWith("payment_approval_");
+const paymentWriter = Symbol("payment review");
+
+// Only the payment host writes this namespace. The capability never travels in
+// JSON, persisted surface metadata, a recipe, or a model-supplied render_ui call.
+export function applyPaymentReview(ws, bot, chat, run, messages) {
+  return applyBotA2uiMessages(ws, bot, chat, run, messages, { [paymentWriter]: true });
+}
 const MEMBER_RATE_WINDOW_MS = 60_000;
 const MEMBER_RATE_MAX = 6;
 
@@ -258,6 +266,9 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
     { allowUnknownComponents: extra.allowUnknownComponents === true },
   );
 
+  if (!extra[paymentWriter] && ([...result.touchedIds].some(paymentSurface) || result.rendererFunctionCalls.some((c) => paymentSurface(c.surfaceId)))) {
+    throw new Error("Only the host can change a Link review.");
+  }
   const existingTurnCount = (run.a2uiSurfaces ?? []).filter((s) => !s.deleted).length;
   if (existingTurnCount + result.createdIds.length > A2UI_LIMITS.maxSurfacesPerTurn) {
     throw new Error(`Maximum ${A2UI_LIMITS.maxSurfacesPerTurn} A2UI surfaces per turn.`);
@@ -266,6 +277,15 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
   for (const id of result.touchedIds) {
     const next = result.surfaces.get(id);
     if (!next) continue;
+    if (extra[paymentWriter]) {
+      // updateComponents normally merges by id. Discard retired approval
+      // controls as well, including from the plain-text action fallback.
+      const update = rawMessages.find((msg) => msg.updateComponents?.surfaceId === id)?.updateComponents;
+      const ids = new Set(update.components.map((c) => c.id));
+      next.components = next.components.filter((c) => ids.has(c.id));
+      next.ownerOnly = true;
+      next.hostPayment = true;
+    }
     // An answer updates the surface too, but must not revive cleared siblings.
     next.promptAt = next.updatedAt;
     const prev = existingEntries.get(id);
@@ -586,6 +606,7 @@ export function settleAgentFunctionResponse(ws, chatId, responseBody) {
  */
 export function handleChatA2uiFunction(ws, chatId, rawPayload, actor = "owner") {
   const parsed = validateA2uiFunctionRpcPayload(rawPayload);
+  if (paymentSurface(parsed.surfaceId)) throw new Error("Link reviews do not accept agent functions.");
   const chat = ws.chat(chatId);
   const store = getPendingCallStore(ws);
 
@@ -1060,6 +1081,19 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
   }
   const surface = found.surface;
 
+  if (paymentSurface(surface.surfaceId) || action.name.toLowerCase().startsWith("payment_")) {
+    if (actor !== "owner" || !surface.hostPayment || !paymentSurface(surface.surfaceId) || !ws.agentPayments) {
+      throw new Error("Only the owner can use a trusted Link review.");
+    }
+    const button = surface.components.find((c) => c.id === action.sourceComponentId && c.component === "Button");
+    const localReview = action.name === "payment_review" && action.context?.openOnDevice === true;
+    if (button?.action?.event?.name !== action.name || action.dataModel !== undefined || action.userMessage ||
+        Object.keys(action.context ?? {}).length !== (localReview ? 1 : 0)) {
+      throw new Error("Invalid Link review action.");
+    }
+    return ws.agentPayments.reviewAction(chat, surface, action);
+  }
+
   let workingSurface = surface;
   if (action.dataModel !== undefined) {
     workingSurface = { ...workingSurface, dataModel: action.dataModel, updatedAt: Date.now() };
@@ -1293,6 +1327,7 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
  */
 export function handleChatA2uiPatchData(ws, chatId, rawPayload, actor = "owner") {
   const parsed = validateA2uiPatchDataPayload(rawPayload);
+  if (paymentSurface(parsed.surfaceId)) throw new Error("Link reviews cannot be edited.");
   const chat = ws.chat(chatId);
   const found = findChatSurface(chat, ws.state.runs, parsed.surfaceId);
   if (!found || found.surface.deleted) {

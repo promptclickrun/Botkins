@@ -6,6 +6,7 @@
 // and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off mode.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { isLinkReview, linkReviewDestination } from "./shared/paymentReview";
 import {
   AlertCircle,
   AlertTriangle,
@@ -942,7 +943,13 @@ export default function A2uiSurface({
     setError("");
     try {
       if (onAction) await onAction(chatId, payload);
-      else await window.botkins["chat.a2uiAction"](chatId, payload);
+      else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
+        const result = await window.botkins["chat.a2uiAction"](chatId, { ...payload, context: { openOnDevice: true } });
+        const url = linkReviewDestination(result);
+        if (url) await window.botkins.openLink(url);
+        clearOptimisticButton(comp.id);
+        return true;
+      } else await window.botkins["chat.a2uiAction"](chatId, payload);
       markOptimisticSent(comp.id);
       return true;
     } catch (e) {

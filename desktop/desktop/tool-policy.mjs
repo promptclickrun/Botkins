@@ -173,6 +173,7 @@ export const TOOL_FAMILIES = [
   { id: "phone", label: "Phone", description: "Calendar, contacts, health, location, photos, music, and mail on a paired phone." },
   { id: "mac", label: "Mac", description: "iMessage and Mail on a Mac host." },
   { id: "browser", label: "Browser", description: "Control paired Chromium extensions or the built-in browser." },
+  { id: "merchant", label: "Shopping", description: "Find products and prepare a guest cart at supported stores. Purchases require separate approval." },
   { id: "computerUse", label: "Computer use", description: "Inspect and interact with native desktop apps.", aliases: ["computer_use"] },
   { id: "simulators", label: "Device simulators", description: "List, open, view, and interact with iOS Simulators and Android Emulators.", aliases: ["simulator", "devices"] },
   { id: "composio", label: "Connected apps", description: "Connect and call Composio app tools.", aliases: ["connects"] },
@@ -303,6 +304,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["node_computer_apps", "teamwork"],
   ["node_computer_observe", "teamwork"],
   ["node_computer_act", "teamwork"],
+  ["node_computer_sequence", "teamwork"],
   ["node_screen_info", "teamwork"],
   ["node_screen_capture", "teamwork"],
   ["node_screen_input", "teamwork"],
@@ -366,6 +368,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["computer_apps", "computerUse"],
   ["computer_observe", "computerUse"],
   ["computer_act", "computerUse"],
+  ["computer_sequence", "computerUse"],
   ["computer_desktop", "computerUse"],
   // simulators
   ["simulator_list", "simulators"],
@@ -443,10 +446,10 @@ const UNATTENDED_DENIED_TOOLS = new Set([
 ]);
 
 /** Families omitted completely in unattended runs (helper, panel refresh, routine, task, workflow). */
-const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "scriptCommands", "secureInputs", "payments"]);
+const UNATTENDED_DENIED_FAMILIES = new Set(["plugins", "scriptCommands", "secureInputs", "payments", "merchant"]);
 
 /** Families omitted in helper, panel refresh, routine, or task runs (allowed in interactive workflow agent turns only if module allows). */
-const NON_INTERACTIVE_DENIED_FAMILIES = new Set(["updates", "sidepane", "reactions", "payments"]);
+const NON_INTERACTIVE_DENIED_FAMILIES = new Set(["updates", "sidepane", "reactions", "payments", "merchant"]);
 
 /** Families omitted in panel refresh turns (`run.panelId`). */
 const PANEL_REFRESH_DENIED_FAMILIES = new Set([
@@ -473,7 +476,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
 const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user", "ask_person"]);
 
 /** Tools restricted to the host owner (denied in member turns). */
-const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments"]);
+const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments", "merchant"]);
 const OWNER_ONLY_TOOLS = new Set([
   "find_saved_credentials",
   "use_credential",
@@ -494,6 +497,7 @@ const OWNER_ONLY_TOOLS = new Set([
   "node_computer_apps",
   "node_computer_observe",
   "node_computer_act",
+  "node_computer_sequence",
   "node_screen_info",
   "node_screen_capture",
   "node_screen_input",
@@ -588,6 +592,7 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
   if (name.startsWith("phone_")) return "phone";
   if (name.startsWith("imessage_") || name.startsWith("mail_")) return "mac";
   if (name.startsWith("payment_")) return "payments";
+  if (name.startsWith("merchant_")) return "merchant";
   if (name.startsWith("browser_")) return "browser";
   if (name.startsWith("computer_")) return "computerUse";
   if (name.startsWith("simulator_")) return "simulators";
@@ -874,7 +879,8 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // Agent payments are strictly restricted to interactive, private owner chats.
   // Deny in reaction/proactive/proactiveCheck turns, all channel chats (including standard profile),
   // subagent chats, temporary chats, and shared/multi-person chats (fail-closed).
-  if (family === "payments") {
+  if (family === "payments" || family === "merchant") {
+    if (chat?.hostDispatch || run?.routineId || run?.workflowId || task?.subagent) return true;
     if (run?.reaction || run?.proactive || run?.recovery?.proactiveCheck) return true;
     if (isChannel || isSubagent || chat?.temporary) return true;
     if (typeof context?.peopleOf === "function") {

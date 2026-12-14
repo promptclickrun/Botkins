@@ -71,6 +71,8 @@ import { commandNames, matchScriptCommand, RESERVED_COMMANDS, runScriptCommand, 
 import { SecureInputs } from "./secure-input.mjs";
 import { LinkWallet } from "./link-wallet.mjs";
 import { AgentPayments } from "./agent-payments.mjs";
+import { MerchantTools } from "./merchant-tools.mjs";
+import { AutomationMetrics } from "./automation-metrics.mjs";
 import { updateTools } from "./updates.mjs";
 import { profileContext, readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { GeofenceRouter } from "./geofences.mjs";
@@ -615,7 +617,19 @@ export class Workspace {
       onDisconnect: () => this.onLinkWalletDisconnected(),
       getToolPolicy: () => this.hostToolPolicyForFamily("payments"),
     });
+    this.automationMetrics = new AutomationMetrics();
+    this.merchant = new MerchantTools(this);
     this.agentPayments = new AgentPayments(this, {
+      showBrowser: (browser, tabId, { chat, bot, run }) => {
+        const target = this.workingTab?.source;
+        if (!target || target.browser !== browser || target.tabId !== tabId || (target.page && !target.page.live())) {
+          throw new Error("The checkout is no longer the working tab. Return to that tab before opening this view.");
+        }
+        const panel = this.sidepane.pane(chat).panels.find(p => p.kind === "screen") ??
+          this.sidepane.add(chat, bot, run, { kind: "screen", title: "Screen" });
+        this.sidepane.front(chat, bot, run, panel);
+        this.save();
+      },
       linkWallet: () => this.linkWallet,
       browserTools: options?.browserTools,
       ...(options?.paymentPollIntervalMs !== undefined && { pollIntervalMs: options.paymentPollIntervalMs }),
@@ -2629,7 +2643,9 @@ export class Workspace {
       .filter((m) => m.kind === "file" && !attachments.some((a) => a.path === m.path))
       .map((m) => ({ kind: "file", path: m.path, name: m.label }));
     const { promise, resolve } = Promise.withResolvers();
+    const controller = new AbortController();
     const task = {
+      controller, signal: controller.signal,
       run,
       recovering,
       intent: recovering ? (run.recovery?.payloadStage ? "Compacting conversation" : "Resuming reply") : "",
@@ -3487,7 +3503,7 @@ export class Workspace {
   }
   /** Storage statistics for workspace.json and run history. */
   workspaceStats() {
-    return tracked("workspace.stats", () => computeWorkspaceStats(this));
+    return tracked("workspace.stats", () => ({ ...computeWorkspaceStats(this), automation: this.automationMetrics.snapshot() }));
   }
   /**
    * Prunes old run payloads (`trim`) or old run records (`delete`), serialized via the
@@ -3661,6 +3677,7 @@ export class Workspace {
       ...safe(() => scriptCommandTools(this, probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => this.secureInputs.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.agentPayments.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.merchant.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => updateTools(this.updates, probeChat, probeRun, probeTask, () => probeTask, { catalog: true })),
       ...safe(() => this.panels.tools(probeBot, probeChat, probeRun, probeTask)),
       ...safe(() => a2uiTools(this, probeBot, probeChat, probeRun, probeTask)),
@@ -4420,6 +4437,7 @@ export class Workspace {
           ...(access.member ? [] : scriptCommandTools(this, bot, chat, run, task)),
           ...this.secureInputs.tools(bot, chat, run, task),
           ...this.agentPayments.tools(bot, chat, run, task),
+          ...(access.member ? [] : this.merchant.tools(bot, chat, run, task)),
           ...updateTools(this.updates, chat, run, task, () => this.active.get(chat.id)),
           ...this.panels.tools(bot, chat, run, task),
           ...a2uiTools(this, bot, chat, run, task),
@@ -4467,6 +4485,16 @@ export class Workspace {
       return withToolHandler(tool, (...args) => {
         const check = evaluateToolScopeDecision(this, bot, chat, run, task, tool.name, { tool });
         if (!check.allowed) throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
+        if (tool.family === "computerUse") {
+          // The computer driver returns JSON strings. Measure the parsed outcome without changing the wire reply.
+          let reply;
+          return this.automationMetrics.wrap("computer", tool.name, args[0], async () => {
+            // The runtime guards individual operations. An approval wait must not block takeover.
+            reply = await origHandler(...args);
+            if (typeof reply !== "string") return reply;
+            try { return JSON.parse(reply); } catch { return null; }
+          }, { botId: bot.id, chatId: chat.id }).then(() => reply);
+        }
         return origHandler(...args);
       });
     });
@@ -7263,6 +7291,7 @@ export class Workspace {
       if (run.status !== "Stopped" && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (run?.id) this.turnLocations.delete(run.id);
+      task.controller?.abort();
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       this.events.emit("turn", { chat, run });
@@ -7778,6 +7807,7 @@ export class Workspace {
       const unseenFrom = !run.coordinatorWake && memberSeenBefore < (member.seen ?? 0) ? memberSeenBefore : undefined;
       if (run.coordinatorWake && !this.coordinator.matchesWake(chat, bot, agentOriginOf(task))) {
         task.stopped = true;
+        task.controller?.abort();
         return "";
       }
       // The project card events this catch-up reads; one posted while the member answers is read on its next turn.
@@ -8393,6 +8423,7 @@ export class Workspace {
       if (run.status !== "Stopped" && !run.panelId && !chat.temporary && !hiddenRun(run) && !run.silent && !quietDone(run) && !isRoutineChat(chat)) chat.unread = true;
       this.catalogs.delete(chat.id);
       if (run?.id) this.turnLocations.delete(run.id);
+      task.controller?.abort();
       if (this.active.get(chat.id) === task) this.active.delete(chat.id);
       for (const item of this.queues.get(chat.id) ?? []) delete item.steerFailed;
       // Routine delivery may make a chat or Feed card and call save several times.
@@ -8554,6 +8585,7 @@ export class Workspace {
       if (task.forceFinalized) return false;
       clearTimeout(task.forceStopTimer);
       task.forceFinalized = true;
+      task.controller?.abort();
       task.stopped = status === "Stopped" || task.stopped;
       task.ended = true;
       task.finishing = true;
@@ -8777,6 +8809,7 @@ export class Workspace {
     const task = this.active.get(chatId);
     if (task) {
       task.stopped = true;
+      task.controller?.abort();
       task.verifier?.abort();
       // Pi has to leave its current operation before it can admit a steer. Stop wins that
       // race. Keep the person's unsent text in the queue, where Send now can release it.
@@ -8952,10 +8985,11 @@ export function deliveryGuidance(folder, ownerChat = true) {
 export const COMPUTER_USE_GUIDANCE =
   "\n\n## Websites and computers\nUse the first of these that is offered and fits. Call a tool by the exact name your tool list shows. Pi, for example, lists browser_click as mcp__botkins__browser_click." +
   "\n1. An API, a first-party tool or a Composio app for the service." +
-  "\n2. The person's browser (browser_*): browser_snapshot, then browser_click and browser_type by ref. Snapshot again after the page changes. browser_screenshot only to check what a snapshot can't show; browser_eval only when nothing else works." +
-  "\n3. Apps on this computer (computer_*): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token. Background delivery leaves the person's pointer alone; ask for a screenshot only to check layout." +
-  "\n4. The person's other computers (node_*): node_exec, the node file tools, node_computer_* by token; node_screen_input only for an app with no other way in." +
-  "\n5. Clicking raw screen coordinates is the last resort, after a capture shows exactly where.";
+  "\n2. The person's browser (browser_*): get a snapshot with the page. Prefer browser_batch for related steps by ref. Fill ordinary fields together. Wait for dependent controls and verify the resulting values or cart, not just the click. Keep the same browser and tab. Request a screenshot only for visual details." +
+  "\n3. Apps on this computer (computer_*): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token or computer_sequence for related steps. Prefer background delivery. Check the changed controls." +
+  "\n4. The person's other computers (node_*): node_exec, the node file tools, node_computer_* by token; node_screen_input only for an app with no other way in. Use node_computer_sequence for related actions in one observed window. On a failed check, stop and observe again." +
+  "\n5. Clicking raw screen coordinates is the last resort, after a capture shows exactly where." +
+  "\nFor shopping, use merchant_discover when available for supported stores. Check the exact variant, quantity, delivery and final price. Cart estimates are not final. For a requested purchase use the protected payment_request purchase flow if available. Never authorize or retry an order yourself. Only a merchant confirmation proves an order was placed. On a human check, offer the same working tab and pause. Respect site denials. After handback read fresh state before acting.";
 const SECRETS_GUIDANCE =
   "\n\n## Secrets\nNever ask for a secret in chat, read a password field back, or pass a credential through a shell command or the clipboard, and never type one with browser_type or computer_act. Use find_saved_credentials + use_credential for saved credentials, or request_secure_input and pass its handles unchanged to use_secure_input for unsaved values:" +
   "\n- Websites: browser_* + use_credential(page_fill) (or request_secure_input(page_fill) for a browser tab or the desktop side_pane_web viewer)." +

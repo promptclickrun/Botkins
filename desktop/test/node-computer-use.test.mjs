@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -222,6 +223,59 @@ test("Always allow on a node covers clicks but never typing: each type_text asks
   assert.ok(status.ask, "a second type_text still asks even after Always allow");
   await ws.nodeHost.receive(peer, "job.answer", { id, askId: status.ask.id, action: "deny" });
   assert.equal(readLog().filter((c) => c.name === "type_text").length, 1);
+});
+
+test("remote sequence pins one peer, waits for verified results, and cancels an outstanding approval on takeover", async t => {
+  const { ws: node, peer, readLog } = makeNodeWorkspace(t, { computerUse: true });
+  const { ws } = makeNodeWorkspace(t);
+  const requests = [];
+  ws.teamworkPeers = {
+    available: () => true,
+    hosts: () => [{ serverId: "node-1", name: "Mac Studio", pin: "pair" }],
+    call: (host, op, body, pin) => {
+      assert.equal(host, "node-1");
+      assert.equal(pin, "pair");
+      requests.push({ op, body });
+      return op === "capabilities" ? node.nodeHost.capabilities() : node.nodeHost.receive(peer, op, body);
+    },
+  };
+  const chat = ws.chat(ws.createChat("pip"));
+  const run = { id: "remote", chatId: chat.id, botId: "pip" };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  t.after(() => ws.active.delete(chat.id));
+  const tools = new Map(ws.teamwork.tools(ws.bot("pip"), chat, run, task).map(tool => [tool.name, tool.handler]));
+  const target = { host: "node-1", pid: 4242, window_id: "1001" };
+  const invoke = async (name, args, count) => {
+    let next = once(ws.events, "request");
+    const pending = tools.get(name)(args);
+    for (let i = 0; i < count; i++) {
+      await Promise.race([next, pending.then(() => assert.fail("Expected approval"))]);
+      const [card] = ws.interactions.snapshot();
+      assert.ok(card.nodeAsk);
+      if (i + 1 < count) next = once(ws.events, "request");
+      ws.interactions.respond(card.id, { action: "approve" });
+    }
+    return JSON.parse(await pending);
+  };
+  await invoke("node_computer_observe", target, 1);
+  const step = { action: "set_value", element_token: "tok-search", text: "sample-private" };
+  const args = { ...target, steps: [step, { action: "click", element_token: "tok-submit", expect: "focused" }] };
+  const result = await invoke("node_computer_sequence", args, 2);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.results.map(r => r.outcome), ["value_matches", "focused"]);
+  assert.doesNotMatch(JSON.stringify([result, node.nodeHost.persisted(), run.teamwork]), /sample-private/);
+  assert.equal(requests.filter(r => r.op === "capabilities").length, 2);
+  assert.equal(requests.filter(r => r.op === "job.submit" && r.body.operation === "computer.step").length, 2);
+  assert.ok(requests.some(r => r.op === "job.status" && r.body.waitMs === 2500));
+  const request = once(ws.events, "request");
+  const stopped = assert.rejects(tools.get("node_computer_sequence")(args), /paused|abort/i);
+  await request;
+  await ws.computerUse.pauseAndDrain();
+  await stopped;
+  assert.equal(ws.interactions.snapshot().length, 0);
+  assert.equal(node.nodeHost.records.at(-1).status, "cancelled");
+  assert.equal(readLog().filter(c => c.name === "set_value").length, 1);
 });
 
 test("teamwork exposes node_computer_apps, node_computer_observe, and node_computer_act tools", (t) => {

@@ -208,7 +208,7 @@ export async function readFormControlMetadata(
  */
 export function buildCompactAxState(
   axNodes,
-  { prevRefKeys = null, maxElements = MAX_ELEMENTS, domMeta = null, secretLocked = false } = {},
+  { prevRefKeys = null, maxElements = MAX_ELEMENTS, domMeta = null, secretLocked = false, refForNode } = {},
 ) {
   const nodes = Array.isArray(axNodes) ? axNodes : [];
   const elements = [];
@@ -277,7 +277,7 @@ export function buildCompactAxState(
     const stableKey = `${baseKey}#${nth}`;
     refKeys.add(stableKey);
 
-    const ref = `e${elements.length + 1}`;
+    const ref = refForNode?.(backendNodeId) ?? `e${elements.length + 1}`;
     const isNew = prevRefKeys instanceof Set && prevRefKeys.size > 0 && !prevRefKeys.has(stableKey);
 
     const entry = {
@@ -537,10 +537,11 @@ export async function settlePage(cdp, sessionId, { timeoutMs = 3500, quietMs = 3
       }
       await new Promise((resolve) => {
         const ms = Math.min(80, Math.max(10, deadline - Date.now()));
-        const t = setTimeout(resolve, ms);
+        const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); resolve(); };
+        const t = setTimeout(done, ms);
         t.unref?.();
         if (signal) {
-          signal.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
+          signal.addEventListener("abort", done, { once: true });
         }
       });
     }

@@ -417,6 +417,9 @@ describe("Batch step validation & CDP method blocklist", () => {
     assert.throws(() => validateBatchSteps([]), /non-empty/i);
     assert.throws(() => validateBatchSteps([{ action: "eval", expression: "1" }]), /disallowed/i);
     assert.throws(() => validateBatchSteps([{ action: "cdp", method: "Page.navigate" }]), /disallowed/i);
+    assert.throws(() => validateBatchSteps([{ action: "fill", fields: [{ selector: "#name", text: "a", submit: true }] }]), /Invalid arguments/);
+    assert.throws(() => validateBatchSteps([{ action: "fill", fields: Array.from({ length: 15 }, () => ({ selector: "#name", text: "x" })) }, { action: "click", ref: "e2" }]), /at most 15/i);
+    assert.throws(() => validateBatchSteps([{ action: "verify", checked: false }]), /needs a ref or selector/);
     assert.throws(
       () => validateBatchSteps(Array.from({ length: 16 }, () => ({ action: "wait", ms: 10 }))),
       /at most 15/i,
@@ -460,8 +463,10 @@ describe("BrowserRouter (extension-first, native fallback, trust & vault isolati
           : [],
       call: async (name, input) => {
         calls.push({ name, input });
+        if (name === "browser_tabs") return { tabs: [{ id: 42, active: true, url: "https://example.com" }] };
+        if (name === "browser_batch") return { tabId: input.tabId, ok: true, completedSteps: input.steps.length, verified: true };
         if (name === "browser_click" && input.ref === "bad") throw new Error("not found");
-        return { ok: true, via: "extension", name, input };
+        return { ok: true, via: "extension", name, input, tabId: input.tabId ?? 42 };
       },
       secureFill: async (deviceId, args) => ({ ok: true, deviceId, args }),
     };
@@ -592,7 +597,7 @@ describe("BrowserRouter (extension-first, native fallback, trust & vault isolati
       /restricted to the host owner/i,
     );
 
-    // Payment methods remain strictly paired-extension-only.
+    // A pre-checkout native engine cannot silently fall back to a paired tab.
     await assert.rejects(
       router.paymentInspect("native", { tabId: 1, origin: "https://example.com" }),
       /Chromium extension/i,
@@ -647,7 +652,50 @@ describe("BrowserRouter (extension-first, native fallback, trust & vault isolati
     assert.equal(out.ok, false);
     assert.equal(out.completedSteps, 1);
     assert.equal(out.results.length, 2);
+    assert.deepEqual(calls.map(c => c.name), ["browser_tabs", "browser_type", "browser_tabs", "browser_click"]);
+    assert.equal(calls[3].input.tabId, 42);
+    await assert.rejects(router.call("browser_batch", { steps: [{ action: "click", ref: "e1" }], verify: [{ text: "Done" }] }), /Update the extension/);
+    assert.equal(calls.length, 4, "legacy verification is refused before any write");
+  });
+
+  it("pins the negotiated browser and tab per chat and never falls back on disconnect", async () => {
+    const { ext, calls } = makeStubExtension();
+    const devices = [{ id: "old" }, { id: "new", batchV1: true }];
+    ext.devices = () => devices;
+    const router = new BrowserRouter({ extension: ext });
+    const chat = { botId: "a", chatId: "c" };
+    await router.call("browser_open", { browser: "new", url: "https://example.com" }, chat);
+    await router.call("browser_batch", { steps: [{ action: "wait", ms: 10 }], verify: [{ text: "Done" }] }, chat);
     assert.equal(calls.length, 2);
+    assert.equal(calls[1].name, "browser_batch");
+    assert.equal(calls[1].input.browser, "new");
+    assert.equal(calls[1].input.tabId, 42);
+    await router.call("browser_snapshot", {}, { ...chat, chatId: "other" });
+    assert.equal(calls[2].input.browser, "old");
+    assert.equal(calls[2].input.tabId, undefined);
+    devices.pop();
+    await assert.rejects(router.call("browser_click", { ref: "e1" }, chat), /offline/);
+    assert.equal(calls.length, 3);
+  });
+
+  it("rejects a failed wait or unverified reply and keeps snapshot deltas local to the pinned tab", async () => {
+    const { ext } = makeStubExtension();
+    ext.devices = () => [{ id: "new", batchV1: true }];
+    const router = new BrowserRouter({ extension: ext });
+    const context = { chatId: "test" };
+    let elements = [{ ref: "e1", name: "A" }, { ref: "e2", name: "B" }];
+    ext.call = async (name, { tabId = 4 }) => name === "browser_snapshot"
+      ? { tabId, elements, text: "constant", url: "https://example.com" }
+      : { tabId, matched: false, ok: true, completedSteps: 1 };
+    await assert.rejects(router.call("browser_wait", { text: "Ready" }), /did not match/);
+    await assert.rejects(router.call("browser_batch", { steps: [{ action: "wait", ms: 10 }], verify: [{ text: "Ready" }] }), /Unconfirmed/);
+    await router.call("browser_snapshot", {}, context);
+    elements = [elements[0], { ref: "e3", name: "C" }];
+    const delta = await router.call("browser_snapshot", { delta: true }, context);
+    assert.deepEqual(delta.removedRefs, ["e2"]);
+    assert.deepEqual(delta.elements, [elements[1]]);
+    assert.equal(delta.text, "");
+    assert.equal((await router.call("browser_snapshot", { tabId: 7, delta: true }, context)).delta, undefined);
   });
 });
 
@@ -698,6 +746,10 @@ describe("NativeBrowserEngine live Chromium pipe smoke test", () => {
     const html = `<!doctype html>
       <html><head><title>Botkins Browser Test</title></head><body>
         <h1>Checkout Form</h1>
+        <button id="revert" onclick="document.querySelector('#name').value='Temporary';setTimeout(()=>document.querySelector('#name').value='Reset',45)">Revert</button>
+        <button id="route" onclick="history.pushState({}, '', '#other')">Route</button>
+        <button id="toggle" role="switch" aria-checked="false" aria-disabled="true" onclick="this.setAttribute('aria-checked','true')">Notify</button>
+        <button id="enable" onclick="setTimeout(()=>document.querySelector('#toggle').removeAttribute('aria-disabled'),120)">Enable</button>
         <label for="name">Full Name</label>
         <input id="name" type="text" aria-label="Full Name" />
         <label for="plan">Plan</label>
@@ -760,6 +812,47 @@ describe("NativeBrowserEngine live Chromium pipe smoke test", () => {
 
       const snap2 = await engine.call("browser_snapshot", { tabId: opened.tabId });
       assert.match(snap2.interactiveTree, /\*\[e\d+\] button "Confirm Colt pro"/);
+      assert.equal(findRef(snap2, "textbox", "Full Name"), nameRef);
+      const filled = await engine.call("browser_batch", {
+        tabId: opened.tabId, snapshot: true,
+        steps: [
+          { action: "wait", ref: nameRef, state: "actionable" },
+          { action: "fill", fields: [{ ref: nameRef, text: "Pat" }, { selector: "#plan", value: "free" }] },
+          { action: "verify", ref: planRef, selectedLabel: "Free" },
+        ],
+        verify: [{ ref: nameRef, value: "Pat" }, { selector: "#plan", value: "free" }, { selector: "#confirm", textEquals: "Confirm Colt pro" }],
+      });
+      assert.equal(filled.verified, true, filled.error);
+      assert.equal(filled.snapshot.tabId, opened.tabId);
+      const failed = await engine.call("browser_batch", {
+        tabId: opened.tabId, stopOnError: false,
+        steps: [{ action: "wait", ref: nameRef, value: "Colt", timeoutMs: 30 }, { action: "click", ref: goRef }],
+      });
+      assert.equal(failed.failedStep, 1);
+      assert.equal(failed.results.length, 1);
+      const wrong = await engine.call("browser_batch", {
+        tabId: opened.tabId, steps: [{ action: "wait", selector: "#confirm" }],
+        verify: [{ selector: "#name", value: "Colt", timeoutMs: 200 }],
+      });
+      assert.equal(wrong.ok, false);
+      assert.equal(wrong.verified, false);
+      assert.equal(wrong.completedSteps, 1);
+      const toggle = await engine.call("browser_batch", {
+        tabId: opened.tabId, steps: [
+          { action: "click", selector: "#enable" }, { action: "click", selector: "#toggle" },
+        ], verify: [{ selector: "#toggle", checked: true, state: "actionable", timeoutMs: 1000 }],
+      });
+      assert.equal(toggle.verified, true, toggle.error);
+      const reverted = await engine.call("browser_batch", {
+        tabId: opened.tabId, steps: [{ action: "click", selector: "#revert" }],
+        verify: [{ ref: nameRef, value: "Temporary", timeoutMs: 250 }],
+      });
+      assert.equal(reverted.verified, false, "a transient match does not confirm a write");
+      const routed = await engine.call("browser_batch", {
+        tabId: opened.tabId, steps: [{ action: "click", selector: "#route" }, { action: "click", selector: "#go" }],
+      });
+      assert.equal(routed.failedStep, 1);
+      await assert.rejects(engine.call("browser_wait", { tabId: opened.tabId, ref: nameRef, state: "hidden" }), /stale/);
 
       const shot = await engine.call("browser_screenshot", { tabId: opened.tabId });
       assert.ok(shot.path && shot.bytes > 100);

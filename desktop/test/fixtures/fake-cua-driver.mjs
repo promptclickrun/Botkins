@@ -10,6 +10,7 @@ const TINY_JPEG_B64 =
 
 const logFile = process.env.FAKE_CUA_LOG || "";
 const focusedByPid = new Map();
+const searchValues = new Map();
 let snapshotSeq = 0;
 const latestSnapshotByPid = new Map();
 
@@ -373,7 +374,7 @@ function handleToolCall(name, args = {}) {
         : `  - [57] password text "Password"${focusedToken === `${snapshotId}:57` ? " (focused)" : ""}`;
       const treeLines = [
         `- [1] frame "LinkedIn Login - Chromium"`,
-        `  - [54] entry "Email or phone"${focusedToken === `${snapshotId}:54` ? " (focused)" : ""}`,
+        `  - [54] entry "Email or phone" (value=${JSON.stringify(searchValues.get(pid) ?? "")}${focusedToken?.endsWith(":54") ? ", focused" : ""})`,
         pwLine,
         `  - [60] push button "Sign in"${focusedToken === `${snapshotId}:60` ? " (focused)" : ""}`,
       ];
@@ -393,7 +394,8 @@ function handleToolCall(name, args = {}) {
       return { content, structuredContent: payload };
     }
     let elements = [
-      { element_token: "tok-search", role: "AXTextField", label: "Search", value: "", secure: false, focused: focusedToken === "tok-search" },
+      { element_token: "tok-search", role: "AXTextField", label: "Search", value: searchValues.get(pid) ?? "", secure: false, focused: focusedToken === "tok-search" },
+      { element_token: "tok-needs-escalation", role: "AXButton", label: "Open", secure: false },
       mutated
         ? { element_token: "tok-password", role: "AXTextField", label: "Username", value: "", secure: false, focused: focusedToken === "tok-password" }
         : { element_token: "tok-password", role: "AXSecureTextField", label: "Password", value: "", secure: true, focused: focusedToken === "tok-password" },
@@ -467,6 +469,10 @@ function handleToolCall(name, args = {}) {
       isError: true,
       content: [{ type: "text", text: `foreground set_value failed while writing "${args.value}"` }],
     };
+  }
+  if (args.element_token === "tok-search" || args.element_token?.endsWith(":54")) {
+    if (name === "set_value") searchValues.set(args.pid, args.value);
+    if (name === "type_text") searchValues.set(args.pid, (searchValues.get(args.pid) ?? "") + args.text);
   }
   const payload = {
     ok: true,

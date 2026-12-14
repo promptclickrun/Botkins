@@ -7,7 +7,7 @@
 //   Accessibility and Screen Recording to Botkins and a standalone /Applications/CuaDriver.app (any
 //   version, running or not) is never in the call path. Without --direct, `cua-driver mcp` on macOS
 //   proxies to that standalone app's daemon and fails whenever the two versions differ.
-// - Curated 4-tool surface: computer_apps, computer_observe (uses get_window_state, never
+// - Curated tools: computer_apps, computer_sequence, computer_observe (uses get_window_state, never
 //   get_accessibility_tree), computer_act (background delivery default, secure-field refusal,
 //   effect/escalation verbatim passthrough, Botkins approval gating), computer_desktop.
 // - Vault-backed native fill (`secureSetValue`) for SecureInputs `native_fill` so secrets never
@@ -19,6 +19,7 @@ import { createInterface } from "node:readline";
 import { defineTool } from "./providers/provider.mjs";
 import { CUA_DRIVER_LICENSE, resolveBundledCuaDriver } from "./cua-driver-bundle.mjs";
 import { turnLive } from "./child-work.mjs";
+import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters, validateStep, verifyOutcome } from "./computer-sequence.mjs";
 
 /** How Botkins runs the bundled driver: it owns the runtime itself and never hands calls to another copy. */
 export const CUA_DRIVER_MCP_ARGS = Object.freeze(["mcp", "--direct"]);
@@ -40,7 +41,8 @@ const DEFAULT_APPS_LIMIT = 50;
 const MAX_APPS_LIMIT = 500;
 const ACTIONS = ["click", "double_click", "right_click", "type_text", "press_key", "hotkey", "scroll", "drag", "set_value"];
 const DELIVERY_MODES = ["background", "foreground"];
-const NON_REMEMBERED_ACTIONS = new Set(["type_text", "set_value", "hotkey"]);
+const NON_REMEMBERED_ACTIONS = new Set(["type_text", "set_value", "hotkey", "press_key"]);
+const binding = Symbol("approved computer target");
 const SECURE_ROLE_RE = /secure|password|secret/i;
 const FOCUSED_SECURE_TTL_MS = 5 * 60_000;
 const TURN_WATCH_MS = 200;
@@ -242,18 +244,28 @@ function parseTreeMarkdown(markdown, snapshotId) {
       role = rest;
     }
 
+    // Quoted field contents are data, never state flags.
+    const quoted = /\bvalue\s*=\s*("(?:[^"\\]|\\.)*")/.exec(attrs);
+    attrs = attrs.replace(/"(?:[^"\\]|\\.)*"/g, "");
     const focused =
       Boolean(attrs) &&
       !/\b(?:focused|is_focused|has_keyboard_focus)\s*=\s*false\b|\bnot_focused\b/i.test(attrs) &&
       /\bfocused\b|\b(?:is_focused|has_keyboard_focus)\s*=\s*true\b/i.test(attrs);
-    const attrSecure = Boolean(attrs) && /\b(?:secure|is_?secure|password|is_?password)\s*=\s*true\b/i.test(attrs);
+    const attrSecure = Boolean(attrs) && /\b(?:secure|is_?secure|password|is_?password)\b(?!\s*=\s*false)/i.test(attrs);
     const secure = attrSecure || isSecureNode({ role });
+    const flag = (name) => {
+      const match = new RegExp(`\\b${name}\\s*=\\s*(true|false)\\b`, "i").exec(attrs);
+      return match ? match[1].toLowerCase() === "true" : undefined;
+    };
+    let value;
+    if (!secure && quoted) { try { value = JSON.parse(quoted[1]); } catch {} }
 
     nodes.push({
       token: `${prefix}:${index}`,
       index,
       secure,
       focused,
+      value, checked: flag("checked"), enabled: flag("enabled"), selected: flag("selected"),
       role: role || undefined,
       title,
     });
@@ -272,10 +284,16 @@ function collectNodes(value, out = [], depth = 0, seenTokens = null) {
   if (typeof token === "string" && token && !seen.has(token)) {
     seen.add(token);
     const snapMatch = SNAPSHOT_TOKEN_RE.exec(token);
+    const secure = isSecureNode(value);
+    const flag = (v) => typeof v === "boolean" ? v : undefined;
     out.push({
       token,
       index: Number.isInteger(value.element_index) ? value.element_index : snapMatch ? Number(snapMatch[2]) : undefined,
-      secure: isSecureNode(value),
+      secure,
+      value: !secure && typeof value.value === "string" ? value.value : undefined,
+      checked: flag(value.checked ?? value.is_checked),
+      selected: flag(value.selected ?? value.is_selected),
+      enabled: flag(value.enabled ?? value.is_enabled) ?? (typeof value.disabled === "boolean" ? !value.disabled : undefined),
       focused:
         value.focused === true ||
         value.is_focused === true ||
@@ -351,6 +369,23 @@ function parseMcpResult(result) {
   return { data: data ?? {}, image };
 }
 
+function redactSecureFields(data) {
+  if (!data || typeof data !== "object") return data;
+  if (Array.isArray(data)) return data.map(redactSecureFields);
+  const out = {};
+  const secure = isSecureNode(data);
+  for (const [key, value] of Object.entries(data)) {
+    if (secure && !["role", "subrole", "element_token", "token", "element_index", "focused", "secure", "password", "is_secure", "is_password", "isSecure", "isPassword"].includes(key)) continue;
+    if (key === "tree_markdown" && typeof value === "string") {
+      out[key] = value.split("\n").map(line => {
+        const [node] = parseTreeMarkdown(line, "private");
+        return node?.secure ? `[${node.index}] secure field` : line;
+      }).join("\n");
+    } else out[key] = redactSecureFields(value);
+  }
+  return out;
+}
+
 function stripImageFields(data) {
   if (!data || typeof data !== "object") return data;
   const copy = Array.isArray(data) ? [...data] : { ...data };
@@ -384,6 +419,7 @@ function imageToJpegFrame(image) {
  * Spawns lazily on first tool call and tears down cleanly on close().
  */
 export class CuaDriverClient {
+  #exits = new Set();
   #child = null;
   #rl = null;
   #ready = null;
@@ -426,10 +462,8 @@ export class CuaDriverClient {
       env: { ...process.env, ...CUA_DRIVER_EMBEDDED_ENV, ...(this.env ?? {}) },
     });
     this.#child = child;
-    let stderrBuf = "";
-    child.stderr?.on("data", (chunk) => {
-      stderrBuf = (stderrBuf + String(chunk)).slice(-2000);
-    });
+    // Driver diagnostics can contain a field value. Never put them in a tool error.
+    child.stderr?.resume();
     const failAll = (reason) => {
       if (this.#child !== child) return;
       this.#child = null;
@@ -444,8 +478,7 @@ export class CuaDriverClient {
     };
     child.on("error", (err) => failAll(`Failed to start cua-driver: ${err.message}`));
     child.on("exit", (code, signal) => {
-      const detail = stderrBuf.trim() ? ` (${stderrBuf.trim().slice(0, 200)})` : "";
-      failAll(`cua-driver exited (${signal ?? code ?? "unknown"})${detail}`);
+      failAll(`cua-driver exited (${signal ?? code ?? "unknown"})`);
     });
     this.#rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
     this.#rl.on("line", (line) => {
@@ -530,6 +563,8 @@ export class CuaDriverClient {
         this.#pending.delete(id);
         clearTimeout(entry.timer);
         reject(new Error("Computer use request was aborted."));
+        // Dropping just the reply leaves queued native input running after Stop.
+        if (method === "tools/call" && ACTIONS.includes(params.name)) this.stop();
       };
       const timer = setTimeout(() => {
         const entry = this.#pending.get(id);
@@ -564,6 +599,7 @@ export class CuaDriverClient {
   }
 
   async callTool(name, args = {}, { signal } = {}) {
+    signal?.throwIfAborted();
     await this.#ensureStarted();
     const raw = await this.#request("tools/call", { name, arguments: args }, { signal });
     return parseMcpResult(raw);
@@ -580,7 +616,14 @@ export class CuaDriverClient {
       entry.reject(new Error("cua-driver stopped."));
     }
     this.#pending.clear();
-    if (child && child.exitCode === null) {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolve => {
+        const force = setTimeout(() => child.kill("SIGKILL"), 500);
+        force.unref?.();
+        child.once("close", () => { clearTimeout(force); resolve(); });
+      });
+      this.#exits.add(exited);
+      void exited.finally(() => this.#exits.delete(exited));
       try {
         child.stdin?.end();
       } catch {}
@@ -589,6 +632,8 @@ export class CuaDriverClient {
       } catch {}
     }
   }
+
+  drain() { return Promise.allSettled(this.#exits); }
 
   close() {
     this.#closed = true;
@@ -650,7 +695,11 @@ function validateActArgs(args) {
   ) {
     throw new Error("drag requires finite x, y, to_x, and to_y coordinates.");
   }
-  return { ...args, delivery_mode: deliveryMode };
+  if (NON_REMEMBERED_ACTIONS.has(args.action) && (args.x !== undefined || args.y !== undefined)) {
+    throw new Error("Use an accessibility token or verified focus for keyboard input, not coordinates.");
+  }
+  if (args.action === "hotkey" && args.keys.length > 6) throw new Error("Use at most six keys.");
+  return { ...args, ...(args.action === "hotkey" && { keys: [...args.keys] }), delivery_mode: deliveryMode };
 }
 
 function buildDriverActArgs(args, { effectiveToken, wid }) {
@@ -744,9 +793,12 @@ function buildDriverActArgs(args, { effectiveToken, wid }) {
 }
 
 export class ComputerUse {
-  #tokens = new Map(); // `${pid}:${token}` -> { secure, role, title, index, snapshotId, uiTreeRevision, app, windowTitle, windowId, at }
-  #latestSnapshot = new Map(); // pid -> { snapshotId, windowId, uiTreeRevision }
+  #observed = new Map(); // public observations only, never overwritten by internal validation
   #focusedSecure = new Map(); // `${pid}:${windowId ?? ""}` -> { pid, windowId, token, app, windowTitle, at }
+  #generation = new AbortController();
+  #pending = new Set();
+  #draining = null;
+  #pauseVersion = 0;
 
   constructor(
     ws,
@@ -756,6 +808,7 @@ export class ComputerUse {
       args,
       resolveBinary,
       onActivity = () => {},
+      hasScreenViewer = () => false,
       screenAdapter = () => null,
       platform = process.platform,
       arch = process.arch,
@@ -767,6 +820,7 @@ export class ComputerUse {
     this.resolveBinary = resolveBinary ?? (() => resolveBundledCuaDriver({ platform, arch, env }));
     this.client = client ?? new CuaDriverClient({ resolveBinary: this.resolveBinary, command, args, env });
     this.onActivity = onActivity;
+    this.hasScreenViewer = hasScreenViewer;
     this.screenAdapter = typeof screenAdapter === "function" ? screenAdapter : () => screenAdapter;
     this.platform = platform;
     this.arch = arch;
@@ -776,6 +830,66 @@ export class ComputerUse {
 
   enabled() {
     return this.ws?.state?.settings?.computerUse === true;
+  }
+
+  #viewing() {
+    try { return this.hasScreenViewer() === true; } catch { return false; }
+  }
+
+  // Takeover closes the gate synchronously. A resumed session cannot revive an old
+  // approval, in-flight validation, queued action, or vault fallback.
+  pauseAndDrain() {
+    this.#pauseVersion++;
+    if (this.#draining) return this.#draining;
+    this.#generation.abort(new Error("Computer use paused for takeover."));
+    this.ws.nodeHost?.cancelComputerJobs?.();
+    this.client.stop?.();
+    this.#observed.clear();
+    this.#draining = Promise.allSettled([...this.#pending, this.client.drain?.()]);
+    return this.#draining;
+  }
+
+  async resume() {
+    const version = this.#pauseVersion;
+    const generation = this.#generation;
+    if (!generation.signal.aborted) return;
+    await this.#draining;
+    if (generation === this.#generation && version === this.#pauseVersion) {
+      this.#generation = new AbortController();
+      this.#draining = null;
+    }
+  }
+
+  // Source-side node operations share the takeover gate even if this machine
+  // doesn't have its own native driver enabled.
+  async withControl(signal, work) {
+    const combined = this.#signal(signal);
+    const pending = Promise.resolve().then(() => {
+      combined.throwIfAborted();
+      return work(combined);
+    });
+    this.#pending.add(pending);
+    try { return await pending; }
+    finally { this.#pending.delete(pending); }
+  }
+
+  #signal(signal) {
+    const gate = this.#generation.signal;
+    gate.throwIfAborted();
+    signal?.throwIfAborted();
+    return signal ? AbortSignal.any([signal, gate]) : gate;
+  }
+
+  async #call(name, args, { signal } = {}) {
+    signal = this.#signal(signal);
+    if (!this.enabled()) throw new Error("Computer use was turned off in Settings.");
+    const call = this.client.callTool(name, args, { signal });
+    this.#pending.add(call);
+    try {
+      const result = await call;
+      signal.throwIfAborted();
+      return result;
+    } finally { this.#pending.delete(call); }
   }
 
   #normalizeWindowId(windowId, data) {
@@ -821,31 +935,25 @@ export class ComputerUse {
     return null;
   }
 
-  #rememberObserved(pid, windowId, data, { filtered = false } = {}) {
+  #rememberObserved(pid, windowId, data, { filtered = false, publicRead = false } = {}) {
     const app = typeof data?.app === "string" ? data.app : typeof data?.app_name === "string" ? data.app_name : undefined;
     const windowTitle = typeof data?.window_title === "string" ? data.window_title : typeof data?.title === "string" ? data.title : undefined;
-    const resolvedWindowId = this.#normalizeWindowId(windowId, data);
+    const resolvedWindowId = this.#normalizeWindowId(undefined, data);
+    if (data?.pid != null && Number(data.pid) !== pid) throw new Error("Window PID changed. Observe again.");
+    if (windowId != null && String(windowId) !== resolvedWindowId) throw new Error("Window changed. Observe again.");
     const snapshotId = typeof data?.snapshot_id === "string" && data.snapshot_id.trim() ? data.snapshot_id.trim() : undefined;
     const uiTreeRevision = Number.isInteger(data?.ui_tree_revision) ? data.ui_tree_revision : undefined;
     const nodes = collectNodes(data);
-    const now = Date.now();
     let sawSecureFocus = false;
     let sawNonSecureFocus = false;
     for (const node of nodes) {
       const key = `${pid}:${node.token}`;
-      this.#tokens.delete(key);
-      this.#tokens.set(key, {
-        secure: node.secure,
-        role: node.role,
-        title: node.title,
-        index: node.index,
-        snapshotId,
-        uiTreeRevision,
-        app,
-        windowTitle,
-        windowId: resolvedWindowId,
-        at: now,
-      });
+      if (publicRead) {
+        this.#observed.delete(key);
+        this.#observed.set(key, { secure: node.secure, role: node.role, title: node.secure ? undefined : node.title,
+          app, windowTitle, windowId: resolvedWindowId });
+        if (this.#observed.size > MAX_TRACKED_TOKENS) this.#observed.delete(this.#observed.keys().next().value);
+      }
       if (node.focused) {
         if (node.secure) {
           sawSecureFocus = true;
@@ -854,69 +962,24 @@ export class ComputerUse {
           sawNonSecureFocus = true;
         }
       }
-      if (this.#tokens.size > MAX_TRACKED_TOKENS) {
-        this.#tokens.delete(this.#tokens.keys().next().value);
-      }
     }
     // Never clear focused-secure on a filtered observe, nor when no non-secure node is positively focused.
     if (!filtered && !sawSecureFocus && sawNonSecureFocus) {
       this.#clearFocusedSecure(pid, resolvedWindowId);
     }
-    if (snapshotId) {
-      this.#latestSnapshot.set(pid, { snapshotId, windowId: resolvedWindowId, uiTreeRevision });
-    }
     return { app, windowTitle, windowId: resolvedWindowId, snapshotId, uiTreeRevision, nodes };
   }
 
-  #rebindCachedToken(pid, requestedToken) {
-    if (typeof requestedToken !== "string" || !requestedToken) return requestedToken;
-    const snapMatch = SNAPSHOT_TOKEN_RE.exec(requestedToken);
-    if (!snapMatch) return requestedToken;
-    const latest = this.#latestSnapshot.get(pid);
-    if (!latest || latest.snapshotId === snapMatch[1]) return requestedToken;
-    const cached = this.#tokens.get(`${pid}:${requestedToken}`);
-    if (!cached) return requestedToken;
-    const reboundToken = `${latest.snapshotId}:${snapMatch[2]}`;
-    const latestEntry = this.#tokens.get(`${pid}:${reboundToken}`);
-    if (!latestEntry) return requestedToken;
-    if (cached.windowId !== undefined && latestEntry.windowId !== undefined && String(cached.windowId) !== String(latestEntry.windowId)) {
-      return requestedToken;
-    }
-    if (
-      cached.uiTreeRevision !== undefined &&
-      latestEntry.uiTreeRevision !== undefined &&
-      cached.uiTreeRevision === latestEntry.uiTreeRevision
-    ) {
-      return reboundToken;
-    }
-    if (normalizeRole(cached.role) !== normalizeRole(latestEntry.role)) return requestedToken;
-    if (typeof cached.title === "string" && cached.title.length > 0 && latestEntry.title !== cached.title) return requestedToken;
-    return reboundToken;
-  }
-
-  #resolveFreshNode(pid, requestedToken, fresh) {
-    const exact = fresh.nodes.find((n) => n.token === requestedToken);
-    if (exact) return exact;
-    const snapMatch = SNAPSHOT_TOKEN_RE.exec(requestedToken);
-    if (!snapMatch || !fresh.snapshotId || fresh.snapshotId === snapMatch[1]) return null;
-    const cached = this.#tokens.get(`${pid}:${requestedToken}`);
-    if (!cached) return null;
-    if (cached.windowId !== undefined && fresh.windowId !== undefined && String(cached.windowId) !== String(fresh.windowId)) {
-      return null;
-    }
-    const reboundToken = `${fresh.snapshotId}:${snapMatch[2]}`;
-    const candidate = fresh.nodes.find((n) => n.token === reboundToken);
-    if (!candidate) return null;
-    if (
-      cached.uiTreeRevision !== undefined &&
-      fresh.uiTreeRevision !== undefined &&
-      cached.uiTreeRevision === fresh.uiTreeRevision
-    ) {
-      return candidate;
-    }
-    if (normalizeRole(cached.role) !== normalizeRole(candidate.role)) return null;
-    if (typeof cached.title === "string" && cached.title.length > 0 && candidate.title !== cached.title) return null;
-    return candidate;
+  #resolveFreshNode(pid, requestedToken, fresh, cached = this.#observed.get(`${pid}:${requestedToken}`)) {
+    const match = SNAPSHOT_TOKEN_RE.exec(requestedToken);
+    const token = match && fresh.snapshotId && cached ? `${fresh.snapshotId}:${match[2]}` : requestedToken;
+    const node = fresh.nodes.find(n => n.token === token);
+    if (!node || !cached) return node ?? null;
+    // Neither an unchanged index nor an unchanged revision proves identity.
+    if (cached.windowId !== fresh.windowId || cached.app !== fresh.app ||
+        normalizeRole(cached.role) !== normalizeRole(node.role) || cached.secure !== node.secure ||
+        (!node.secure && cached.title !== node.title)) return null;
+    return node;
   }
 
   async #inspectWindowNoScreenshot(pid, windowId, { signal } = {}) {
@@ -926,7 +989,8 @@ export class ComputerUse {
       ...(wid !== undefined && { window_id: wid }),
       include_screenshot: false,
     };
-    const { data } = await this.client.callTool("get_window_state", callArgs, { signal });
+    const { data } = await this.#call("get_window_state", callArgs, { signal });
+    if (Number(data?.pid) !== pid || !this.#normalizeWindowId(undefined, data)) throw new Error("Missing or changed PID or window ID.");
     const observed = this.#rememberObserved(pid, windowId, data, { filtered: false });
     const dataPid = data?.pid !== undefined && data?.pid !== null ? Number(data.pid) : pid;
     const dataWindowId =
@@ -951,7 +1015,7 @@ export class ComputerUse {
     if (!Number.isInteger(pid) || pid < 1 || typeof element_token !== "string" || !element_token.trim()) {
       throw new Error("Invalid native secure field target.");
     }
-    const meta = this.#tokens.get(`${pid}:${element_token}`);
+    const meta = this.#observed.get(`${pid}:${element_token}`);
     if (!meta || meta.secure !== true) {
       throw new Error(
         `Refused native_fill: element "${element_token}" on PID ${pid} is not a verified secure/password field in the observed window state. Call computer_observe first.`,
@@ -973,42 +1037,46 @@ export class ComputerUse {
   }
 
   /**
-   * Re-reads live window state (without screenshot) before every `type_text`/`set_value`
-   * and fails closed if the target or focused element is secure or cannot be resolved.
+   * Resolve the target before permission and again immediately before input.
+   * Bind tokenless keyboard actions to the original focused control, too.
    */
   async verifyWritableTarget(args, { signal } = {}) {
-    if (args.action !== "type_text" && args.action !== "set_value") return null;
+    const keyboard = NON_REMEMBERED_ACTIONS.has(args.action);
+    const approved = args[binding];
+    const cached = approved?.meta ?? this.#observed.get(`${args.pid}:${args.element_token}`);
     let fresh;
     try {
-      fresh = await this.#inspectWindowNoScreenshot(args.pid, args.window_id, { signal });
+      fresh = await this.#inspectWindowNoScreenshot(args.pid, args.window_id ?? cached?.windowId, { signal });
     } catch (err) {
       throw new Error(
-        `Refused ${args.action}: could not verify the target window state (${err?.message || "window check failed"}).`,
+        `Refused ${args.action}: could not verify the target window state. Observe again.`,
       );
     }
-    if (fresh.dataPid !== args.pid) {
-      throw new Error(`Refused ${args.action}: window state PID (${fresh.dataPid}) did not match requested PID (${args.pid}).`);
-    }
-    if (args.window_id !== undefined && fresh.dataWindowId !== undefined && String(args.window_id) !== fresh.dataWindowId) {
-      throw new Error(`Refused ${args.action}: window "${args.window_id}" no longer matches active window "${fresh.dataWindowId}".`);
-    }
+    if (approved && (approved.app !== fresh.app || approved.windowTitle !== fresh.windowTitle))
+      throw new Error("The approved window changed. Observe again.");
     const effectiveWindowId = args.window_id !== undefined ? String(args.window_id) : fresh.windowId;
 
-    if (args.element_token) {
-      const node = this.#resolveFreshNode(args.pid, args.element_token, fresh);
+    const requested = args.element_token ?? approved?.focused;
+    if (requested) {
+      const node = this.#resolveFreshNode(args.pid, requested, fresh, cached);
       if (!node) {
         throw new Error(
           `Refused ${args.action}: element_token "${args.element_token}" could not be resolved in the current window state (unknown or stale token). Call computer_observe first.`,
         );
       }
-      if (node.secure) {
+      if (node.secure && (keyboard || approved?.step)) {
         throw new Error(
           `Refused ${args.action} on secure/password field "${args.element_token}" (${node.role ?? "AXSecureTextField"}). ` +
             `Never type secrets directly; call request_secure_input with operation: "native_fill" and target: { pid: ${args.pid}, element_token: "${node.token}"${effectiveWindowId ? `, window_id: "${effectiveWindowId}"` : ""} } so the person fills it through the Botkins vault.`,
         );
       }
-      return { ...fresh, resolvedToken: node.token };
+      if (approved?.focused && !node.focused) throw new Error("Keyboard focus changed after approval.");
+      if (keyboard && (fresh.nodes.some(n => n.focused && n.secure) || this.#findFocusedSecure(args.pid, effectiveWindowId)))
+        throw new Error("Refused keyboard input while a secure/password field has focus.");
+      if (node.enabled === false) throw new Error("This control is disabled. Observe again.");
+      return { ...fresh, target: node, resolvedToken: node.token };
     }
+    if (!keyboard) return fresh;
 
     // No element_token: fail closed if the focused element is secure, previously clicked secure, or unresolvable.
     const focusedNodes = fresh.nodes.filter((n) => n.focused);
@@ -1026,26 +1094,39 @@ export class ComputerUse {
           `Call request_secure_input with operation: "native_fill" and target: { pid: ${args.pid}, element_token: "${cachedFocusedSecure.token}"${effectiveWindowId ? `, window_id: "${effectiveWindowId}"` : ""} }.`,
       );
     }
-    if (!focusedNodes.length) {
+    if (focusedNodes.length !== 1) {
       throw new Error(
         `Refused ${args.action}: the focused element could not be resolved in the current window state. Pass a non-secure element_token from computer_observe, or use request_secure_input with operation: "native_fill" for password fields.`,
       );
     }
-    return fresh;
+    return { ...fresh, target: focusedNodes[0], resolvedToken: focusedNodes[0].token };
   }
 
   /**
    * Validates arguments and runs fail-closed secure-field checks before approval (used by node-host).
    */
-  async preflightAct(rawArgs, { signal } = {}) {
-    const validated = validateActArgs(rawArgs);
-    await this.verifyWritableTarget(validated, { signal });
+  async preflightAct(rawArgs, { signal, step = false } = {}) {
+    signal = this.#signal(signal);
+    const validated = validateActArgs(step ? validateStep(rawArgs) : rawArgs);
+    const observed = this.#observed.get(`${validated.pid}:${validated.element_token}`);
+    if (step && !observed) throw new Error("Observe the window first. A sequence needs observed accessibility tokens.");
+    const fresh = await this.verifyWritableTarget(validated, { signal });
+    signal.throwIfAborted();
+    if (step && observed.windowTitle !== fresh.windowTitle) throw new Error("The observed window changed. Observe again.");
+    if (step && fresh.target.secure) throw new Error("Use native_fill for secure/password fields, outside a sequence.");
+    validated.window_id = fresh.windowId;
+    validated[binding] = {
+      app: fresh.app, windowTitle: fresh.windowTitle, step, generation: this.#generation.signal,
+      focused: validated.element_token ? undefined : fresh.resolvedToken,
+      meta: fresh.target && { app: fresh.app, windowId: fresh.windowId, role: fresh.target.role,
+        secure: fresh.target.secure, title: fresh.target.secure ? undefined : fresh.target.title },
+    };
     return validated;
   }
 
   #emitActivity(marker, image) {
     try {
-      const frame = imageToJpegFrame(image);
+      const frame = this.#viewing() ? imageToJpegFrame(image) : null;
       this.onActivity(marker, frame);
     } catch {
       // Never let telemetry/stream emission break a tool call.
@@ -1054,7 +1135,7 @@ export class ComputerUse {
 
   async apps(rawArgs = {}, { signal } = {}) {
     const normalized = normalizeAppsArgs(rawArgs ?? {});
-    const { data } = await this.client.callTool("list_apps", {}, { signal });
+    const { data } = await this.#call("list_apps", {}, { signal });
     return filterComputerApps(data, normalized);
   }
 
@@ -1068,11 +1149,11 @@ export class ComputerUse {
       ...(wid !== undefined && { window_id: wid }),
       ...(args.max_depth !== undefined && { max_depth: args.max_depth }),
       ...(args.query !== undefined && { query: String(args.query) }),
-      // Always capture a screenshot for the live Screen stream; strip from model response unless requested.
-      include_screenshot: true,
+      include_screenshot: includeScreenshot || this.#viewing(),
     };
-    const { data, image } = await this.client.callTool("get_window_state", callArgs, { signal });
-    const meta = this.#rememberObserved(args.pid, args.window_id, data, { filtered });
+    const { data: raw, image } = await this.#call("get_window_state", callArgs, { signal });
+    const meta = this.#rememberObserved(args.pid, args.window_id, raw, { filtered, publicRead: true });
+    const data = redactSecureFields(raw);
     this.#emitActivity(
       {
         botId,
@@ -1097,7 +1178,21 @@ export class ComputerUse {
 
   async desktop(args = {}, { botId, botName, signal } = {}) {
     const includeScreenshot = args?.include_screenshot === true;
-    const { data, image } = await this.client.callTool("get_desktop_state", {}, { signal });
+    // get_desktop_state always captures pixels. Without an explicit screenshot
+    // or live viewer, build the overview from metadata instead.
+    let data, image;
+    if (includeScreenshot || this.#viewing()) {
+      ({ data, image } = await this.#call("get_desktop_state", {}, { signal }));
+    } else {
+      const { apps } = await this.apps({ limit: 500 }, { signal });
+      const windows = apps.flatMap(app => Array.isArray(app.windows) ? app.windows
+        .filter(w => w && w.visible !== false)
+        .map(w => ({ pid: app.pid, app: app.name, window_id: w.window_id ?? w.id, title: w.title })) : []);
+      let displays = [];
+      try { displays = await this.screenAdapter()?.displays?.() ?? []; } catch { /* Optional metadata. */ }
+      signal?.throwIfAborted();
+      data = { windows, displays };
+    }
     this.#emitActivity(
       {
         botId,
@@ -1118,19 +1213,25 @@ export class ComputerUse {
     return stripImageFields(data);
   }
 
-  async act(rawArgs, { botId, botName, signal } = {}) {
+  async act(rawArgs, { botId, botName, signal, checkActive } = {}) {
+    signal = this.#signal(signal);
     const args = validateActArgs(rawArgs);
+    const approved = args[binding];
+    approved?.generation.throwIfAborted();
     const verified = await this.verifyWritableTarget(args, { signal });
-    const effectiveToken = verified?.resolvedToken ?? (args.element_token ? this.#rebindCachedToken(args.pid, args.element_token) : undefined);
-    const meta = effectiveToken
-      ? (this.#tokens.get(`${args.pid}:${effectiveToken}`) ?? (args.element_token ? this.#tokens.get(`${args.pid}:${args.element_token}`) : null))
-      : null;
-    const wid = driverWindowId(args.window_id);
+    const effectiveToken = verified.resolvedToken;
+    const meta = verified;
+    const wid = driverWindowId(verified.windowId);
     const toolArgs = buildDriverActArgs(args, { effectiveToken, wid });
+    if (verified.uiTreeRevision !== undefined) toolArgs.ui_tree_revision = verified.uiTreeRevision;
     const driverTool = args.action;
-    const { data, image } = await this.client.callTool(driverTool, toolArgs, { signal });
+    checkActive?.();
+    const { data, image } = await this.#call(driverTool, toolArgs, { signal }).catch(error => {
+      if (approved?.step || NON_REMEMBERED_ACTIONS.has(driverTool)) throw new Error("Native input failed. Observe before retrying.");
+      throw error;
+    });
     // Clicking a secure field marks it focused-secure immediately so a subsequent token-less type_text is refused.
-    if ((args.action === "click" || args.action === "double_click" || args.action === "right_click") && args.element_token && meta?.secure) {
+    if ((args.action === "click" || args.action === "double_click" || args.action === "right_click") && args.element_token && verified.target?.secure) {
       const effectiveWindowId = this.#normalizeWindowId(args.window_id ?? meta.windowId, data);
       this.#setFocusedSecure(args.pid, effectiveWindowId, {
         token: args.element_token,
@@ -1156,8 +1257,24 @@ export class ComputerUse {
       },
       image,
     );
-    // Pass through effect and escalation verbatim from cua-driver.
-    return stripImageFields(data);
+    if (approved?.step) {
+      // A driver acknowledgement only proves delivery. Never replay an input to
+      // obtain evidence. Read back the same window, without screenshot pixels.
+      const failed = { outcome: args.expect, verified: false, changes: [] };
+      if (actualDelivery !== "background" || data?.ok === false || data?.effect?.delivered === false || data?.escalation?.suggested ||
+          (data?.pid != null && Number(data.pid) !== args.pid) || (data?.window_id != null && String(data.window_id) !== verified.windowId))
+        return { ...failed, reason: "delivery_uncertain" };
+      checkActive?.();
+      let after;
+      try { after = await this.#inspectWindowNoScreenshot(args.pid, args.window_id, { signal }); }
+      catch { signal.throwIfAborted(); return { ...failed, reason: "window_unavailable" }; }
+      checkActive?.();
+      if (after.app !== verified.app || after.windowTitle !== verified.windowTitle)
+        return { ...failed, reason: "window_changed" };
+      const current = this.#resolveFreshNode(args.pid, effectiveToken, after, approved.meta);
+      return verifyOutcome(args, verified, after, verified.target, current);
+    }
+    return redactSecureFields(stripImageFields(data));
   }
 
   /**
@@ -1168,6 +1285,7 @@ export class ComputerUse {
    * scrubs the secret from any error message, and never emits the value or a screenshot frame to the Screen stream.
    */
   async secureSetValue({ pid, window_id, element_token, value, allowForegroundFallback = true }, { botId, botName, signal } = {}) {
+    signal = this.#signal(signal);
     if (!this.enabled()) throw new Error("Computer use is off on this computer. Turn it on in Settings › Access.");
     if (!Number.isInteger(pid) || pid < 1 || typeof element_token !== "string" || !element_token.trim()) {
       throw new Error("Invalid native secure field target.");
@@ -1216,7 +1334,7 @@ export class ComputerUse {
     let data;
     const effectiveWindowId = driverWindowId(window_id !== undefined ? window_id : fresh.windowId);
     try {
-      ({ data } = await this.client.callTool(
+      ({ data } = await this.#call(
         "set_value",
         {
           pid,
@@ -1239,7 +1357,7 @@ export class ComputerUse {
       const retryWindowId = driverWindowId(window_id !== undefined ? window_id : fresh.windowId);
       deliveryMode = "foreground";
       try {
-        ({ data } = await this.client.callTool(
+        ({ data } = await this.#call(
           "set_value",
           {
             pid,
@@ -1273,8 +1391,7 @@ export class ComputerUse {
     return {
       applied: true,
       deliveryMode,
-      ...(data?.effect !== undefined && { effect: data.effect }),
-      ...(data?.escalation !== undefined && { escalation: data.escalation }),
+      ...(typeof data?.effect?.delivered === "boolean" && { effect: { delivered: data.effect.delivered } }),
     };
   }
 
@@ -1292,6 +1409,7 @@ export class ComputerUse {
       !(task?.stopped || task?.ended || this.ws.closing || (run && !turnLive(this.ws, chat, task)));
     const checkActive = () => {
       if (!isActive()) throw new Error("This turn is no longer active.");
+      if (this.ws.accessForTurn(chat, task).member) throw new Error("Computer use requires an owner chat.");
       if (!this.enabled()) throw new Error("Computer use was turned off in Settings.");
     };
     const withTurnSignal = async (fn) => {
@@ -1305,11 +1423,46 @@ export class ComputerUse {
       }, TURN_WATCH_MS);
       watch.unref?.();
       try {
-        return await fn(gone.signal);
+        return await this.withControl(gone.signal, fn);
       } finally {
         clearInterval(watch);
         task?.signal?.removeEventListener?.("abort", onTaskAbort);
       }
+    };
+
+    const approvedAct = async (args, signal, index, count) => {
+      const check = () => {
+        checkActive();
+        if (index) requireSequenceAccess(this.ws, bot, chat, run, task);
+      };
+      check();
+      const validated = await this.preflightAct(args, { signal, step: !!index });
+      checkActive();
+      const meta = validated[binding];
+      const summary = summarizeAction(validated);
+      const typed = validated.action === "type_text" || validated.action === "set_value";
+      const text = typed ? formatVisibleText(validated.text, 200) : "";
+      const decision = await this.ws.interactions.permission(chat, task, {
+        kind: "custom-tool", toolName: "computer_act", label: "Computer action", host: "This computer",
+        title: index ? `Step ${index} of ${count}: ${summary}` : summary,
+        ...(NON_REMEMBERED_ACTIONS.has(validated.action) && { risk: "high" }),
+        detail: [
+          meta.app ? `App: ${meta.app} (PID ${validated.pid})` : `PID: ${validated.pid}`,
+          `Window: ${meta.windowTitle ?? validated.window_id}`,
+          ...(typed ? [`Text: ${text}`] : []),
+          ...(index ? [`Check: ${validated.expect}`] : []),
+          `Delivery: ${validated.delivery_mode}${validated.delivery_mode === "background" ? " (leaves your pointer untouched)" : ""}`,
+        ].join("\n"),
+        preview: typed ? `${validated.action}: "${text}"` : summary,
+        readOnly: false,
+        ...(!index && !NON_REMEMBERED_ACTIONS.has(validated.action) && {
+          remember: ["Allow computer actions in this chat", "computer_act"],
+        }),
+      }, { signal });
+      signal.throwIfAborted();
+      if (!decision?.allow) throw new Error("The person declined this computer action.");
+      checkActive();
+      return this.act(validated, { botId: bot?.id, botName: bot?.name, signal, checkActive: check });
     };
 
     return [
@@ -1383,45 +1536,17 @@ export class ComputerUse {
           },
         },
         skipPermission: true,
-        handler: async (args) =>
-          withTurnSignal(async (signal) => {
-            const validated = validateActArgs(args);
-            // Re-read live window state and refuse secure/unresolvable fields before even asking approval.
-            await this.verifyWritableTarget(validated, { signal });
-            const meta = validated.element_token ? this.#tokens.get(`${validated.pid}:${validated.element_token}`) : null;
-            const summary = summarizeAction(validated);
-            const hasTypedText = validated.action === "type_text" || validated.action === "set_value";
-            const visibleText = hasTypedText ? formatVisibleText(validated.text, 200) : "";
-            const preview = hasTypedText ? `${validated.action}: "${visibleText}"` : summary;
-            const decision = await this.ws.interactions.permission(chat, task, {
-              kind: "custom-tool",
-              toolName: "computer_act",
-              label: "Computer action",
-              title: summary,
-              host: "This computer",
-              ...(hasTypedText && { risk: "high" }),
-              detail: [
-                meta?.app ? `App: ${meta.app} (PID ${validated.pid})` : `PID: ${validated.pid}`,
-                ...(meta?.windowTitle ? [`Window: ${meta.windowTitle}`] : []),
-                ...(hasTypedText ? [`Text: ${visibleText}`] : []),
-                `Delivery: ${validated.delivery_mode}${validated.delivery_mode === "background" ? " (leaves your pointer untouched)" : ""}`,
-              ].join("\n"),
-              preview,
-              readOnly: false,
-              ...(!NON_REMEMBERED_ACTIONS.has(validated.action) && {
-                remember: ["Allow computer actions in this chat", "computer_act"],
-              }),
-            });
-            if (!decision?.allow) throw new Error("The person declined this computer action.");
-            checkActive();
-            const result = await this.act(validated, { botId: bot?.id, botName: bot?.name, signal });
-            return JSON.stringify(result);
-          }),
+        handler: (args) => withTurnSignal(async signal => JSON.stringify(await approvedAct(args, signal))),
+      }),
+      defineTool("computer_sequence", {
+        family: "computerUse", description: sequenceDescription, parameters: sequenceParameters(), skipPermission: true,
+        handler: (args) => withTurnSignal(async signal => JSON.stringify(await runSequence(args,
+          (step, index, count) => approvedAct(step, signal, index, count)))),
       }),
       defineTool("computer_desktop", {
         family: "computerUse",
         description:
-          "Read the current desktop overview (visible windows, active app, displays) via get_desktop_state. Read-only. Omits screenshot pixels by default to save context; set include_screenshot: true only when you need a full desktop image.",
+          "Read visible windows and available display metadata. Set include_screenshot: true only when you need a full desktop image via get_desktop_state.",
         parameters: {
           type: "object",
           additionalProperties: false,
@@ -1553,8 +1678,9 @@ export class ComputerUse {
   }
 
   close() {
+    this.#generation.abort();
     this.client.close();
-    this.#tokens.clear();
+    this.#observed.clear();
     this.#focusedSecure.clear();
   }
 }

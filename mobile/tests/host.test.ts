@@ -17,6 +17,7 @@ import { LinkStore, newId } from "../link-host/store.mjs";
 import { Gate, runTool, toolGate } from "../link-host/tools.mjs";
 import { safeName, Uploads } from "../link-host/uploads.mjs";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
+import { tabViewer, type TabView } from "../../desktop/src/shared/tabViewer";
 
 const fetcher = fetch as unknown as FetchLike;
 const phone = { name: "Test phone", platform: "ios" };
@@ -772,6 +773,41 @@ function fakeScreen() {
   };
   return { shown, captured, looked, adapter };
 }
+
+test("a paired phone uses the working tab with no display, then stops without resuming bots", async t => {
+  const backend = new Recording({ speed: 0.05 });
+  const events: unknown[] = [];
+  let held = false;
+  let stopped = false;
+  const workingTab = {
+    async request(action: string, _id: string, options: any) {
+      if (action === "take") held = true;
+      if (action === "input" && options.lease === "current") events.push(...options.events);
+      if (action === "stop") stopped = true;
+      return { kind: "native", tabId: 17, phase: held ? "control" : "watch", ...(held && { lease: "current" }),
+        frame: { width: 80, height: 60, seq: 1, ...(options.after !== 1 && { jpeg: "fixture" }) } };
+    },
+  };
+  Object.assign(backend, { workingTab, capabilities: ["screen-tab-v1"] });
+  const { link, call, parts, until, done } = await setup({ backend });
+  t.after(done);
+  assert.ok(parts.meta.capabilities.includes("screen-tab-v1"));
+  await assert.rejects(call("link.screen.tab", "show"), /off/);
+  link.setScreenMode("control");
+  let view: TabView | undefined;
+  const viewer = tabViewer((action, options) => call("link.screen.tab", action, options), next => { view = next; });
+  t.after(viewer.stop);
+  await until(() => !!view?.picture, "the tab picture");
+  const click = { type: "click", x: .2, y: .4 } as const;
+  await viewer.input(click);
+  assert.deepEqual(events, []);
+  await viewer.take();
+  await viewer.input(click);
+  assert.deepEqual(events, [click]);
+  viewer.stop();
+  await until(() => stopped, "the viewer to stop");
+  assert.equal(held, true);
+});
 
 test("the screen is off until the person turns it on; frames have numbers and say when nothing changed", async () => {
   const screen = fakeScreen();

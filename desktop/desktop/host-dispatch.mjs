@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answerReceipt } from "./transcript.mjs";
+import { waitForJobChange } from "./dispatch-wait.mjs";
 import { AcpProvider } from "./providers/acp/index.mjs";
 
 class DispatchError extends Error {}
@@ -87,6 +88,9 @@ export class HostDispatch {
       this.live.set(row, task);
       void this.process(row, task, peer).catch(error => console.error("Could not finish dispatch:", error.message));
     }
+    const waiting = this.live.get(row);
+    if (operation === "status" && waiting && active(row) && payload.waitMs)
+      await waitForJobChange(waiting, payload.waitMs);
     return result(row);
   }
   cancel(row) {
@@ -95,6 +99,7 @@ export class HostDispatch {
     delete row.message;
     if (task) {
       task.stopped = true;
+      task.wake?.();
       task.sourceReady?.resolve();
       this.ws.interactions.cancel(row.chatId);
       task.session?.abort().catch(() => {});
@@ -142,6 +147,7 @@ export class HostDispatch {
         // Stop can happen on A while B is offline. A live source polls this exact request;
         // a stopped or restarted source only withdraws it. Never start on an orphaned yes.
         task.sourceReady = Promise.withResolvers();
+        task.wake?.();
         task.intent = "Waiting for " + peer.name;
         this.ws.notify();
         await task.sourceReady.promise;
@@ -203,6 +209,7 @@ export class HostDispatch {
       }
     } finally {
       if (active(row)) row.status = "cancelled";
+      task.wake?.();
       delete row.message;
       this.live.delete(row);
       try { this.ws.save(); }

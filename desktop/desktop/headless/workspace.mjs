@@ -11,6 +11,18 @@ import { listenWorkspace } from "./transport.mjs";
 export function workspaceActions(backend, inject) {
   const epoch = randomUUID();
   const video = new VideoStreams();
+  let tabTimer;
+  let tabOwner;
+  const forgetTab = () => {
+    clearTimeout(tabTimer);
+    const prior = tabOwner;
+    tabOwner = null;
+    if (prior) void backend.workingTab.request("stop", prior).catch(() => {});
+  };
+  if (backend.workingTab) backend.workingTab.onPause = () => video.closeAll();
+  function requireDisplay() {
+    if (backend.workingTab?.paused) throw new Error("Screen sharing is paused for private browser entry.");
+  }
   let revision = 0;
   const unsubscribe = backend.subscribe(() => revision++);
   const actions = {
@@ -24,6 +36,7 @@ export function workspaceActions(backend, inject) {
       const loginLookups = backend.loginLookups?.requests();
       return {
         superKey: true,
+        ...(backend.workingTab && { tabPaused: backend.workingTab.paused === true }),
         ...(backend.screen.pointer && { pointer: true }),
         ...(backend.screen.openVideo && { video: true }),
         ...(typeof backend.onGeofence === "function" && { geofence: true }),
@@ -68,17 +81,39 @@ export function workspaceActions(backend, inject) {
       if (typeof backend.onGeofence !== "function") throw new Error("Unknown workspace action.");
       return backend.onGeofence(payload, meta);
     },
+    // ScreenTab on the Link side checks pairing, the session and grants. Only a
+    // random viewer ID crosses this private boundary, never a pairing credential.
+    async workingTab(action, viewer, options) {
+      if (!backend.workingTab || !["show", "frame", "take", "input", "back", "stop"].includes(action) ||
+          typeof viewer !== "string" || !/^[a-f0-9-]{36}$/.test(viewer)) throw new Error("Unknown workspace action.");
+      if (action === "show" && !tabOwner) tabOwner = viewer;
+      if (viewer !== tabOwner) throw new Error("The working tab viewer changed.");
+      clearTimeout(tabTimer);
+      tabTimer = setTimeout(forgetTab, 60000);
+      tabTimer.unref?.();
+      try {
+        const result = await backend.workingTab.request(action, viewer, options);
+        if (action === "stop" && tabOwner === viewer) forgetTab();
+        return { result, paused: backend.workingTab.paused === true };
+      } catch (error) {
+        if (action === "show" && tabOwner === viewer) forgetTab();
+        throw error;
+      }
+    },
     displays: () => backend.screen.displays(),
     permissions: () => backend.screen.permissions(),
     pointer: () => backend.screen.pointer?.() ?? null,
     async capture(options) {
+      requireDisplay();
       const shot = await backend.screen.capture(options);
+      requireDisplay();
       return { ...shot, jpeg: shot.jpeg.toString("base64") };
     },
-    videoOpen: (id, options) => video.open(id, id, signal => backend.screen.openVideo({ ...options, signal })),
-    videoRead: (id, seq) => video.read(id, id, seq),
+    videoOpen: (id, options) => { requireDisplay(); return video.open(id, id, signal => backend.screen.openVideo({ ...options, signal })); },
+    videoRead: (id, seq) => { requireDisplay(); return video.read(id, id, seq); },
     videoClose: id => video.close(id, id),
     input: (batch) => {
+      if (!batch.release) requireDisplay();
       const bounds = !batch.release && backend.screen.inputBounds?.(batch.display.id);
       return inject(bounds ? { ...batch, bounds } : batch);
     },
@@ -88,7 +123,7 @@ export function workspaceActions(backend, inject) {
       if (!Object.hasOwn(actions, method)) throw new Error("Unknown workspace action.");
       return actions[method](...args);
     },
-    unsubscribe() { video.closeAll(); unsubscribe(); },
+    unsubscribe() { forgetTab(); video.closeAll(); unsubscribe(); },
   };
 }
 
