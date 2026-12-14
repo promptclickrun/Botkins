@@ -13,7 +13,7 @@ const badges = {
 // errors, approval URLs, request ids, or the virtual credential into the card.
 export function buildPaymentApprovalA2uiMessages({
   surfaceId, order, amount, currency, merchant, fundingSource, intent, test, status, note,
-  isUpdate = false, canReview, canCancel, orderId, acp,
+  isUpdate = false, canReview, canCancel, orderId, acp, localCard,
 }) {
   const money = (value) => formatMinorUnits(value, currency);
   const [label, tone] = badges[status] ?? ["Waiting for approval", "accent"];
@@ -33,7 +33,7 @@ export function buildPaymentApprovalA2uiMessages({
   };
 
   text("title", order?.merchantName ?? merchant, "h3");
-  text("site", ["Link", order?.origin, test && "Test mode"].filter(Boolean).join(" · "), "caption");
+  text("site", [localCard ? "Wallet" : "Link", order?.origin, test && "Test mode"].filter(Boolean).join(" · "), "caption");
   add({ id: "status", component: "Badge", label, tone });
   for (const [i, item] of (order?.lineItems ?? []).entries()) {
     const name = [item.name, item.variant, item.sku].filter(Boolean).join(" · ");
@@ -42,19 +42,22 @@ export function buildPaymentApprovalA2uiMessages({
   for (const [i, total] of (order?.totals ?? []).entries()) {
     if (total.type !== "total") text(`cost_${i}`, `${total.displayText} · ${money(total.amount)}`);
   }
-  if (order?.delivery) text("delivery", `Delivery · ${order.delivery}`);
+  if (order?.delivery) text("delivery", localCard ? order.delivery : `Delivery · ${order.delivery}`);
   add({ id: "amount_metric", component: "Metric", label: `Total · ${currency.toUpperCase()}${test ? " · Test mode" : ""}`, value: money(amount) });
-  text("funding", funding, "caption");
+  if (!localCard) text("funding", funding, "caption");
   if (orderId) text("receipt", `Order ${orderId}`);
   if (note) text("note", note, "caption");
-  if (canReview) {
+  if (localCard && canCancel && status === "created") {
+    text("intent", "Would you like to buy this order? Choose a card and approve in Wallet to pay.");
+    button("payment_wallet", "Yes, review in Wallet", "primary");
+  } else if (canReview) {
     const prompt = intent === "purchase"
       ? `Place this order for ${money(amount)} after you approve in Link?`
       : `Fill payment details for ${money(amount)} after you approve in Link? You place the order.`;
     text("intent", prompt);
     button("payment_review", "Review in Link", "primary", { prompt, confirmLabel: "Review in Link", cancelLabel: "Back", tone: "warning" });
   }
-  if (canCancel) button("payment_cancel", "Cancel", "default", {
+  if (canCancel) button("payment_cancel", localCard ? "No, cancel" : "Cancel", "default", {
     prompt: "Cancel this payment request?", confirmLabel: "Cancel request", cancelLabel: "Keep request", tone: "negative",
   });
   if (!acp && order?.checkoutId && !["ordered", "canceled", "expired", "denied", "superseded"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
@@ -62,4 +65,18 @@ export function buildPaymentApprovalA2uiMessages({
     ...(!isUpdate ? [{ version: A2UI_VERSION, createSurface: { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID } }] : []),
     { version: A2UI_VERSION, updateComponents: { surfaceId, components } },
   ];
+}
+
+export function walletReview({ bot, order, currency, amount }, review, cards) {
+  const money = value => formatMinorUnits(value, currency);
+  return {
+    review, agent: bot.name, merchant: order.merchantName, origin: order.origin, delivery: order.delivery,
+    total: `${money(amount)} ${currency.toUpperCase()}`,
+    items: order.lineItems.map(item => ({
+      label: [item.name, item.variant, item.sku].filter(Boolean).join(" · "),
+      detail: `${item.quantity} × ${money(item.unitAmount)}`, amount: money(item.quantity * item.unitAmount),
+    })),
+    costs: order.totals.filter(row => row.type !== "total").map(row => ({ label: row.displayText, amount: money(row.amount) })),
+    cards: cards.map(({ key, entry }) => ({ key, brand: normalizeCardBrand(entry.card.brand) || "Card", last4: entry.card.last4 })),
+  };
 }

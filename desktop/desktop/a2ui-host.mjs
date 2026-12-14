@@ -1115,7 +1115,7 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
     const button = surface.components.find((c) => c.id === action.sourceComponentId && c.component === "Button");
     const localReview = action.name === "payment_review" && action.context?.openOnDevice === true;
     if (button?.action?.event?.name !== action.name || action.dataModel !== undefined || action.userMessage ||
-        Object.keys(action.context ?? {}).length !== (localReview ? 1 : 0)) {
+        (action.name !== "payment_wallet" && Object.keys(action.context ?? {}).length !== (localReview ? 1 : 0))) {
       throw new Error("Invalid Link review action.");
     }
     return ws.agentPayments.reviewAction(chat, surface, action);

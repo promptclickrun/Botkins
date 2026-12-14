@@ -180,7 +180,7 @@ export const TOOL_FAMILIES = [
   { id: "simulators", label: "Device simulators", description: "List, open, view, and interact with iOS Simulators and Android Emulators.", aliases: ["simulator", "devices"] },
   { id: "composio", label: "Connected apps", description: "Connect and call Composio app tools.", aliases: ["connects"] },
   { id: "secureInputs", label: "Vault & passwords", description: "Saved credentials and secure input prompts.", aliases: ["vault", "secure_inputs"] },
-  { id: "payments", label: "Agent payments", description: "Stripe Link wallet spend requests and checkout fill.", aliases: ["link_payments", "linkWallet"] },
+  { id: "payments", label: "Agent payments", description: "One-order Wallet purchases and Stripe Link checkout.", aliases: ["link_payments", "linkWallet"] },
   { id: "plugins", label: "Plugins", description: "Search and propose Botkins plugins." },
   { id: "mcp", label: "MCP servers", description: "Default policy for tools from connected MCP servers." },
   { id: "scriptCommands", label: "Script commands", description: "List and propose approved shell script commands.", aliases: ["script_commands"] },

@@ -611,6 +611,7 @@ export type ChatA2uiActionResult = {
   route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow";
   request?: import("../../../desktop/src/shared/recipeDrafts").RecipeWorkflowRequest;
   reviewUrl?: string;
+  walletReview?: import("../../../desktop/src/shared/paymentReview").WalletReview;
   state?: "dispatched" | "dismissed";
   chatId?: string;
   botId?: string;

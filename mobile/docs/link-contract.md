@@ -12,6 +12,8 @@ Owner-only `simulators.frame` can include `inputMode` (`touch`, `actions`, `prep
 
 Only the owner can act on a host-issued payment review. On an explicit Review in Link tap, a client that can open Link locally sends `context: { openOnDevice: true }` with the existing `chat.a2uiAction` event. Only the matching `route: "payment"` reply may carry `reviewUrl`. The client checks the Link origin and opens the URL on the tapping device. Never copy that URL to chat, a surface, history, analytics, or the model. Clients that do not request a local link keep the host opening behavior. A tap is not approval: the host verifies the spend with Link and checks the order again before any purchase.
 
+For a protected Wallet purchase, `payment_wallet` with `{ openWallet: true }` returns a private `walletReview` on the payment route. Show the host's order and masked choices in the native sheet. Only a direct Approve tap sends `{ review, decision: "approve", card }` on the same event. `review` and `card` are single-review random identifiers. Deny or dismiss sends `{ review, decision: "deny" }`. Another review replaces the first. Clients without the sheet cannot approve. Never persist the review reply or send it to the agent.
+
 ## Words
 
 - **Host**: the computer whose Botkins app holds the bots, chats and settings. It runs `LinkHost`.

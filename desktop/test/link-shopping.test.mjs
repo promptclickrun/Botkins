@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AgentPayments } from "../desktop/agent-payments.mjs";
 import { createServer } from "node:http";
+import { Credentials } from "../desktop/link/credentials.mjs";
+import { createServer as secureServer } from "node:https";
+import { execFileSync } from "node:child_process";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
 import { BrowserRouter } from "../desktop/browser/router.mjs";
@@ -233,10 +236,87 @@ test("review opens only on the tapping device without embedding a URL or implici
   assert.equal(f.seen.fills.length, 0);
 });
 
-test("real browser through owner Link action and receipt, exactly one local order", { skip: !findChromiumExecutable(), timeout: 20000 }, async t => {
+async function withWallet(f) {
+  const store = new Credentials({ dir: f.dir, searchPath: [] });
+  const card = { brand: "Visa", expiryMonth: "12", expiryYear: "2099" };
+  await store.save({ kind: "payment-card", name: "Other", card, fields: { number: "4111111111111111" } });
+  const id = await store.save({ kind: "payment-card", name: "Selected", card, fields: { number: "4242424242429876", cvv: "847" } });
+  f.ws.secureInputs = { getCredentials: () => store, rememberSecrets() {} };
+  f.wallet.isConnected = () => false;
+  f.args.credentialType = "wallet";
+  const event = (context, actor) => f.act("payment_wallet", actor, { context });
+  const open = () => event({ openWallet: true }).walletReview;
+  const approve = (view, actor) => event({ review: view.review, decision: "approve", card: view.cards[1].key }, actor);
+  return { open, approve, event, store, id };
+}
+
+test("Wallet refuses an expired sheet and never falls back to a manual fill", async t => {
   const f = fixture(t);
+  const { open, approve } = await withWallet(f);
+  for (const extra of [{ intent: "fill" }, { browser: "extension" }, { test: true }, { waitForApproval: false }]) {
+    await assert.rejects(f.tools.payment_request({ ...f.args, ...extra }), /protected HTTPS purchase/);
+  }
+  const buying = f.tools.payment_request(f.args);
+  await new Promise(resolve => setImmediate(resolve));
+  const view = open();
+  f.payments.now = () => Date.now() + link.APPROVAL_WINDOW_MS + 1;
+  assert.throws(() => approve(view), /expired/);
+  f.payments.cancel(f.chat.id);
+  assert.equal(JSON.parse(await buying).ordered, false);
+  assert.equal(f.seen.fills.length, 0);
+});
+
+for (const scenario of ["deny", "changed", "origin", "replaced card", "uncertain", "confirmed"]) {
+  test(`Wallet owner decision: ${scenario}`, async t => {
+    const f = fixture(t);
+    const { open, approve, event, store, id } = await withWallet(f);
+    const buying = f.tools.payment_request(f.args);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(JSON.stringify(f.surface()), /Yes, review/);
+    assert.throws(() => event({}));
+    const old = open();
+    const view = open();
+    assert.throws(() => approve(old));
+    assert.throws(() => approve(view, "member:1"));
+    assert.throws(() => event({ review: view.review, decision: "approve", card: id }));
+    assert.equal(view.cards[1].last4, "9876");
+    assert.equal(f.seen.fills.length, 0);
+    assert.equal(f.seen.created.length, 0);
+    if (scenario === "changed") f.checkout.delivery = "Pickup";
+    if (scenario === "origin") f.bridge.call = async () => ({ tabs: [{ id: 7, url: "https://other.example/" }] });
+    if (scenario === "replaced card") await store.save({ id, name: "Replacement", fields: { number: "4000000000009876" } });
+    if (scenario === "uncertain") {
+      f.receipt.verified = false;
+      f.bridge.paymentCardFill = async (_, payload) => {
+        f.seen.fills.push(payload);
+        throw new Error("Fixture response lost");
+      };
+    }
+    if (scenario === "deny") event({ review: view.review, decision: "deny" });
+    else approve(view);
+    assert.throws(() => approve(view));
+    const result = JSON.parse(await buying);
+    assert.equal(result.credentialType, "wallet");
+    assert.equal(result.ordered, scenario === "confirmed");
+    assert.equal(f.seen.fills.length, ["confirmed", "uncertain"].includes(scenario) ? 1 : 0);
+    assert.doesNotMatch(JSON.stringify([view, f.run, result]), /4242424242429876|4111111111111111|cred-/);
+    if (scenario === "uncertain") {
+      assert.equal(result.status, "uncertain");
+      await assert.rejects(f.tools.payment_request(f.args), /already attempted/);
+    }
+  });
+}
+
+for (const method of ["Link", "Wallet"]) test(`real browser through owner ${method} action and receipt, exactly one local order`, { skip: !findChromiumExecutable(), timeout: 20000 }, async t => {
+  const f = fixture(t);
+  const local = method === "Wallet" ? await withWallet(f) : null;
+  const listen = (handler) => {
+    if (!local) return createServer(handler);
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-keyout", "key.pem", "-out", "cert.pem"], { cwd: f.dir, stdio: "pipe" });
+    return secureServer({ key: readFileSync(join(f.dir, "key.pem")), cert: readFileSync(join(f.dir, "cert.pem")) }, handler);
+  };
   let submissions = 0;
-  const server = createServer((req, res) => {
+  const server = listen((req, res) => {
     if (req.url === "/placed") { submissions++; return res.end(); }
     res.setHeader("content-type", "text/html");
     res.end(`<!doctype html><form method="post" data-checkout-id="cart-7" data-currency="USD" data-merchant-name="Bookshop" data-one-time="true">
@@ -248,8 +328,8 @@ test("real browser through owner Link action and receipt, exactly one local orde
         '<h1 data-order-id="order-17">Order confirmed</h1><div id="order-total">Total $35.00</div>'}</script>`);
   });
   await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const engine = new NativeBrowserEngine({ persist: false, displayMode: "headless", allowPrivate: true });
+  const origin = `${local ? "https" : "http"}://127.0.0.1:${server.address().port}`;
+  const engine = new NativeBrowserEngine({ persist: false, displayMode: "headless", allowPrivate: true, extraArgs: local ? ["--ignore-certificate-errors"] : [] });
   t.after(async () => { await engine.close(); server.closeAllConnections(); server.close(); });
   const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: () => true });
   guardWorkingTools(f.ws, new WorkingTab(engine), router);
@@ -265,14 +345,17 @@ test("real browser through owner Link action and receipt, exactly one local orde
   }
   assert.equal(submissions,0);
   assert.match(JSON.stringify(f.surface()), /Working in Public/);
-  const reply = f.act("payment_review", "owner", {context:{openOnDevice:true}});
-  assert.equal(reply.reviewUrl,f.spend.approval_url);
-  f.spend.status = "approved";
+  if (local) local.approve(local.open());
+  else {
+    const reply = f.act("payment_review", "owner", {context:{openOnDevice:true}});
+    assert.equal(reply.reviewUrl,f.spend.approval_url);
+    f.spend.status = "approved";
+  }
   const result = JSON.parse(await purchase);
   assert.equal(result.ordered,true,JSON.stringify(result));
   assert.equal(result.orderId,"order-17");
   assert.equal(submissions,1);
-  assert.equal(f.seen.credentials,1);
+  assert.equal(f.seen.credentials,local ? 0 : 1);
   assert.throws(()=>f.act("payment_review"));
   assert.doesNotMatch(JSON.stringify([f.run,result]), /4242424242429876|app\.link\.com/);
 });

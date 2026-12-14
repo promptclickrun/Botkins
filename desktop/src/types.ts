@@ -553,6 +553,7 @@ export type ChatA2uiActionResult = {
   route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow";
   request?: import("./shared/recipeDrafts").RecipeWorkflowRequest;
   reviewUrl?: string;
+  walletReview?: import("./shared/paymentReview").WalletReview;
   state?: "dispatched" | "dismissed";
   chatId?: string;
   botId?: string;
@@ -2557,7 +2558,7 @@ declare global {
       pathForFile(file: File): string;
       reactToMessage(chatId: string, index: number, time: number | null, emoji: string): Promise<NonNullable<Message["reactions"]>>;
       "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): Promise<ChatCardActionResult>;
-      "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): Promise<ChatA2uiActionResult>;
+      "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload, walletTarget?: { hostId: string | null; unified: boolean }): Promise<ChatA2uiActionResult>;
       "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): Promise<{ started: boolean }>;
       "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): Promise<ChatA2uiFunctionResult>;
       "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): Promise<ChatA2uiPatchDataResult>;

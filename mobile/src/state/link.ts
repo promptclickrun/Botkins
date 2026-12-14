@@ -2006,6 +2006,14 @@ export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
   return result;
 }
 
+export function walletActions(chatId: string, payload: A2uiActionPayload) {
+  const host = client;
+  return async (context: Record<string, unknown>) => {
+    if (!host || host !== client || !useApp.getState().synced) throw new Error("Reconnect and review this order again.");
+    return chatA2uiAction(chatId, { ...payload, context });
+  };
+}
+
 /** Sends a bidirectional A2UI v1.0 function call or rendererFunctionResponse over Link. */
 export async function chatA2uiFunction(chatId: string, payload: A2uiFunctionRpcPayload) {
   return api["chat.a2uiFunction"](chatId, payload);

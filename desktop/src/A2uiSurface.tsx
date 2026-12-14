@@ -6,7 +6,8 @@
 // and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off mode.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { isLinkReview, linkReviewDestination } from "./shared/paymentReview";
+import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "./shared/paymentReview";
+import { WalletPanel } from "./WalletPanel";
 import { recipeWorkflowPrompt } from "./shared/recipeDrafts";
 import {
   AlertCircle,
@@ -467,6 +468,8 @@ export default function A2uiSurface({
   const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<WalletSheet | null>(null);
+  const panel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, { decision: "approved" | "rejected"; syncing: boolean }>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -942,7 +945,13 @@ export default function A2uiSurface({
     setError("");
     try {
       if (onAction) await onAction(chatId, payload);
-      else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
+      else if (surface.surfaceId.startsWith("payment_approval_") && resolved.name === "payment_wallet" && comp.id === resolved.name) {
+        const host = await window.botkins.remoteHosts();
+        const target = { hostId: host.using?.id ?? null, unified: !!host.unified };
+        await reviewWallet(context => window.botkins["chat.a2uiAction"](chatId, { ...payload, context }, target), setWallet);
+        clearOptimisticButton(comp.id);
+        return true;
+      } else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
         const result = await window.botkins["chat.a2uiAction"](chatId, { ...payload, context: { openOnDevice: true } });
         const url = linkReviewDestination(result);
         if (url) await window.botkins.openLink(url);
@@ -977,6 +986,7 @@ export default function A2uiSurface({
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     return (
       <section className="a2ui-fallback" aria-label={`Interactive UI ${surface.surfaceId}`}>
+        {panel}
         {summary.lines.length > 0 ? (
           summary.lines.map((line, idx) => (
             <p className="a2ui-text" key={idx}>
@@ -4586,6 +4596,7 @@ export default function A2uiSurface({
           )}
         </div>
       )}
+      {panel}
       {preview && previewNotice && (
         <p className="a2ui-preview-notice" role="status">
           {previewNotice}

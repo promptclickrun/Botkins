@@ -1675,6 +1675,13 @@ else
         // itself stay here; synced settings update both local and remote hosts.
         const here = await remoteHere.call(name, args, settingsHost);
         if (here.handled) return here.value;
+        if (name === "chat.a2uiAction" && args[1]?.name === "payment_wallet") {
+          const target = args.length === 3 && args.pop();
+          if (!target || target.hostId !== (remote.inUse()?.id ?? null) || target.unified !== remote.isUnified()) {
+            throw new Error("The computer changed. Review this order again.");
+          }
+          if (remote.inUse()) return remote.bind().call(name, args);
+        }
         // A stale Studio dialog must never send the draft to a newly selected host.
         // Only the local window supplies the guard. Strip it before Link routing.
         if ((name === "market.recipeDraftPreview" && args.length === 2) ||
