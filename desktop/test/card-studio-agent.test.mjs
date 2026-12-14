@@ -6,6 +6,7 @@ import test from "node:test";
 import { a2uiTools, handleChatA2uiAction, handleChatA2uiPatchData } from "../desktop/a2ui-host.mjs";
 import { getRecipe, saveLocalRecipe } from "../desktop/a2ui-recipes.mjs";
 import { writeRecipePreferences } from "../desktop/recipe-preferences.mjs";
+import { recipeSuggestions } from "../desktop/recipe-agent.mjs";
 import { canonicalRecipeJson } from "../desktop/link/a2ui-recipe.mjs";
 import { mergeable } from "../desktop/keep-moving.mjs";
 import { Workspace } from "./starter.mjs";
@@ -55,6 +56,22 @@ function setup(t) {
   }
   return { ws, bot, chat, run, task, lib, call, render, attach, reviews, turns, invited };
 }
+
+test('Context matching emits scoped IDs only and ignores unrelated or shared turns', t => {
+  const {ws,bot,chat,task,invited}=setup(t);
+  const envelope=card();
+  saveLocalRecipe(ws,{envelope});
+  writeRecipePreferences(ws,envelope.id,{botIds:[bot.id],usage:'Parcel deliveries. Private note.'});
+  const match=(text='Where is my parcel?')=>recipeSuggestions(ws,bot,chat,task,text);
+  assert.match(match(), /local\/tracker/);
+  assert.match(match('Any delivery today?'), /local\/tracker/);
+  assert.doesNotMatch(match(),/Private note|transit|Parcel/);
+  assert.equal(match('What is the weather?'),'');
+  invited.push('guest'); assert.equal(match(),''); invited.pop();
+  ws.policyFor=()=> 'off'; assert.equal(match(),''); delete ws.policyFor;
+  writeRecipePreferences(ws,envelope.id,{botIds:['b2'],usage:'parcel'});
+  assert.equal(match(),'');
+});
 
 test("Discovery filters local and installed recipes by the live bot, never the caller's arguments", async t => {
   const { ws, call, render, lib, reviews, invited } = setup(t);

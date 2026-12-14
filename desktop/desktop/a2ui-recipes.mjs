@@ -168,6 +168,32 @@ export function recipeAccess(ws, id, opts) {
   return hint ? { usage: hint } : {};
 }
 
+// Cheap shortlist for an owner turn. Use only the local index and owner hints,
+// never load sample values or scan the full Marketplace on the prompt path.
+export function matchingLocalCards(ws, botId, prompt) {
+  const dir = storeDirFor(ws);
+  if (!botId || !dir || !existsSync(indexPathFor(dir))) return [];
+  const words = text => new Set((String(text).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+    .filter(w => !common.has(w)).map(w => w.length > 4 ? w.replace(/ies$/, 'y').replace(/(?<!s)s$/, '') : w));
+  const common = new Set('about and any are bot can card for from give have how into like mine now only please recipe show that the this use what when where with would you your'.split(' '));
+  const terms = words(prompt);
+  if (!terms.size) return [];
+  const matches = [];
+  for (const [id, item] of Object.entries(readLocalIndex(dir).recipes)) {
+    const meta = item?.versions?.[item.activeVersion];
+    if (!meta?.digest || !parseRecipeId(id) || !isLocalRecipeId(id)) continue;
+    const access = recipeAccess(ws, id, {botId, includeUsage:true});
+    if (!access) continue;
+    const topic = words([id.slice(6), meta.title, ...(meta.tags ?? [])].join(' '));
+    const hints = words(access.usage ?? '');
+    const description = words(meta.description ?? '');
+    let score = 0;
+    for (const term of terms) score += (hints.has(term) ? 4 : 0) + (topic.has(term) ? 3 : 0) + (description.has(term) ? 1 : 0);
+    if (score >= 3) matches.push({id,score});
+  }
+  return matches.sort((a,b) => b.score-a.score || a.id.localeCompare(b.id)).slice(0,3).map(m=>m.id);
+}
+
 function matchesQuery(entry, query) {
   if (!query) return true;
   const q = query.trim().toLowerCase();

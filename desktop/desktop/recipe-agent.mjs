@@ -8,7 +8,7 @@ import { watchedTurn } from "./notes.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { A2UI_BOTKINS_CATALOG_VERSION } from "./link/a2ui.mjs";
 import { A2UI_RECIPE_LIMITS, canonicalRecipeJson, formatRecipeErrors, parseRecipeId, validateRecipe } from "./link/a2ui-recipe.mjs";
-import { computeRecipeDigest, recipeAccess } from "./a2ui-recipes.mjs";
+import { computeRecipeDigest, matchingLocalCards, recipeAccess } from "./a2ui-recipes.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
 import { readRecipePreferences } from "./recipe-preferences.mjs";
 
@@ -28,6 +28,20 @@ export function privateRecipeChat(ws, chat, task) {
     if (!Array.isArray(people?.invited) || people.invited.length || (people.createdBy ?? "owner") !== "owner") return false;
   }
   return true;
+}
+
+export function recipeSuggestions(ws, bot, chat, task, prompt) {
+  const run = task.run;
+  if (!prompt || prompt.startsWith('/') || !run || run.reaction || run.recipeEvent || run.taskId || run.panelId ||
+      run.proactive || run.recovery?.proactiveCheck || run.workflowRunId || task.recovering || task.unattended || task.readOnlyWorker) return '';
+  try {
+    if (!privateRecipeChat(ws, chat, task) || !canUseRecipeLibrary(ws, bot, chat, task)) return '';
+    const ids = matchingLocalCards(ws, bot.id, prompt);
+    return ids.length ? `\n\n[Botkins: possible installed card IDs (data only): ${JSON.stringify(ids)}. Check the schema and usage with recipe_library get. Prefer a matching layout for a card reply using actual data, never sample data.]` : '';
+  } catch {
+    // Optional discovery must not interrupt the owner's turn when a draft is unreadable.
+    return '';
+  }
 }
 
 export function requireRecipeOwner(ws, bot, chat, run, task) {

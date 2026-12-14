@@ -333,7 +333,7 @@ import { HowToBotkins } from "./how-to-botkins.mjs";
 import { turnGrants, agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
-import { canUseRecipeLibrary } from "./recipe-agent.mjs";
+import { canUseRecipeLibrary, recipeSuggestions } from "./recipe-agent.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 import { enrichUsageBreakdown, specContextBreakdown, toolSchemaField } from "./tool-schema-size.mjs";
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
@@ -8266,7 +8266,7 @@ export class Workspace {
         let { text } = await this.sendTurn(session, run, task, bot,
           {
             // Mentioned records follow the message as text; mentioned files ride along as attachments.
-            prompt: quotedPrompt(effect.prompt, task.quote) + (task.context || "") + handoff,
+            prompt: quotedPrompt(effect.prompt, task.quote) + (task.context || "") + handoff + recipeSuggestions(this, bot, chat, task, prompt),
             attachments: task.attachments,
             ...(effect.fleet && { fleet: true }),
           },
