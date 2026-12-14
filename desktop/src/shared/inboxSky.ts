@@ -168,7 +168,7 @@ export function inboxHeader(now: number, zone: string | null | undefined, name: 
   const prompt = status === 'loading' ? 'Checking weather…' : status === 'denied' ? 'Location off' :
     status === 'unavailable' ? 'Weather unavailable' : 'Local weather';
   const description = data && forecast ? [forecast.temperature, stale ? 'Last known' : sky.conditions, forecast.range].filter(Boolean).join('  ·  ') : prompt;
-  const details = !data ? 'In the US, the National Weather Service receives a nearby station’s coordinates. Elsewhere or during an outage, Bright Sky receives a station ID. Both reveal your approximate area, not your exact location.' :
+  const details = !data ? 'In the US, the National Weather Service receives a nearby station’s coordinates and regional alert requests. Elsewhere or during an outage, Bright Sky receives a station ID. Both reveal your approximate area. Your device checks which warnings apply locally.' :
     [stale ? 'Last known conditions' : 'Local weather', `as of ${updated}. High and low for the next 24 hours.`, !stale && forecast?.chance && `${forecast.chance} in the next three hours.`].filter(Boolean).join(' ');
   return { ...sky, warning, warnings, title: first && !first.includes('@') ? `${sky.greeting}, ${first}` : sky.greeting, description, details,
     action: status === 'loading' || (data && !stale) ? null : status === 'idle' ? 'Use my location' : 'Try again' };

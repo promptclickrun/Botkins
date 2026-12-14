@@ -215,7 +215,7 @@ async function locationApp(saved: Map<string, string>, grant = true, promptInact
     addEventListener(_name: string, fn: () => void) { change = fn; return { remove() { change = undefined; } }; },
   };
   const Location = {
-    Accuracy: { Lowest: 1 },
+    Accuracy: { Balanced: 3 },
     getForegroundPermissionsAsync: async () => ({ granted, status: granted ? 'granted' : canAskAgain ? 'undetermined' : 'denied', canAskAgain }),
     requestForegroundPermissionsAsync: async () => {
       prompts++;
@@ -226,7 +226,7 @@ async function locationApp(saved: Map<string, string>, grant = true, promptInact
     hasServicesEnabledAsync: async () => true,
     watchPositionAsync: async (options, emit) => {
       reads++;
-      assert.equal(options.accuracy, 1);
+      assert.equal(options.accuracy, Location.Accuracy.Balanced);
       assert.equal(options.mayShowUserSettingsDialog, false);
       emit({ coords: { latitude: 51.51876, longitude: -0.11345 }, timestamp: Date.now() });
       return { remove() { stops++; } };
