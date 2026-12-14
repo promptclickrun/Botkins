@@ -133,6 +133,22 @@ test("each proactive bot keeps its own seen signals, alerts a day, look-around c
   assert.equal(seen.prompts.length, 3, "scout is not");
 });
 
+test("first eligible tick after quiet hours sweeps even with a recent manual read", (t) => {
+  const { ws } = setup(t);
+  Object.defineProperty(ws.proactive, "zone", { value: "America/Chicago" });
+  ws.setPreferences({ notifications: { quietHours: { enabled: true, from: "23:00", to: "07:00" } } });
+  on(ws, "pip", { sweepHours: 3, watch: ["context"] });
+  const gate = ws.proactive.gate("pip", "owner");
+  const end = Date.UTC(2026, 11, 14, 13);
+  gate.lastSweepAt = end - HOUR;
+  assert.equal(ws.proactive.wake("pip", "scheduled", end - 1), null);
+  const first = ws.proactive.wake("pip", "scheduled", end);
+  assert.equal(first?.sweep, true);
+  gate.lastSweepAt = end;
+  gate.contextKey = first.contextKey;
+  assert.equal(ws.proactive.wake("pip", "scheduled", end + HOUR / 4), null);
+});
+
 test("the gate wakes the bot once per signal, sweeps on its clock, and keeps quiet hours and the cap", async (t) => {
   const { ws, seen } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });
