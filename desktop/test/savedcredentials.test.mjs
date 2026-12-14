@@ -10,6 +10,19 @@ import { Credentials } from "../desktop/link/credentials.mjs";
 import { Failure } from "../desktop/link/tools.mjs";
 import { LOCKED, NOT_READY, SavedCredentials, holdsReference, trialToolDirs } from "../desktop/savedcredentials.mjs";
 import { drivers } from "../desktop/link/managers.mjs";
+import { splitWallet } from "../src/shared/wallet.ts";
+
+test("Wallet keeps existing and newly saved vault cards distinct even with matching last four", () => {
+  const first = { id: "a", source: "vault", kind: "payment-card", card: { last4: "0000" } };
+  const added = { ...first, id: "b" };
+  const linked = { ...first, source: "onepassword", id: "c" };
+  const other = { id: "d", source: "vault", kind: "id-card" };
+  const before = [first, linked, other];
+  assert.deepEqual(splitWallet(before).cards, [first]);
+  const { cards, remaining } = splitWallet([...before, added]);
+  assert.deepEqual(cards, [first, added]);
+  assert.deepEqual(remaining, [linked, other]);
+});
 
 /** Points a test's store at stand-in tools in `toolPath` (none when it is empty), as a trial run's link is. */
 function trialManagers(store, toolPath) {

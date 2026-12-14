@@ -65,10 +65,11 @@ import { Alert, Image, Modal as RNModal, Platform, ScrollView, StyleSheet, TextI
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
-import { chatA2uiAction, chatA2uiFunction, chatA2uiPatchData } from "@/state/link";
+import { chatA2uiAction, chatA2uiFunction, chatA2uiPatchData, walletActions } from "@/state/link";
 import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
-import { isLinkReview, linkReviewDestination } from "../../../../desktop/src/shared/paymentReview";
+import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "../../../../desktop/src/shared/paymentReview";
+import { WalletPanel } from "./WalletPanel";
 import { Badge, BotAvatar, Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
@@ -687,6 +688,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
   const prevDeckStatusesRef = useRef<Record<string, string[]>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<WalletSheet | null>(null);
+  const panel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
   const [pendingConfirm, setPendingConfirm] = useState<
@@ -1223,7 +1226,11 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
     haptic?.tap?.();
     try {
       if (onAction) await onAction(chatId, payload);
-      else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
+      else if (surface.surfaceId.startsWith("payment_approval_") && resolved.name === "payment_wallet" && comp.id === resolved.name) {
+        await reviewWallet(walletActions(chatId, payload), setWallet);
+        markOptimisticButton(comp.id, null);
+        return true;
+      } else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
         const result = await chatA2uiAction(chatId, { ...payload, context: { openOnDevice: true } });
         const url = linkReviewDestination(result);
         if (url) openLink(url);
@@ -1390,6 +1397,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
             })}
           </View>
         )}
+        {panel}
         {!!error && (
           <T variant="footnote" color="danger">
             {error}
@@ -7095,6 +7103,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           </T>
         </View>
       )}
+      {panel}
       {!!error && (
         <T variant="footnote" color="danger">
           {error}

@@ -63,6 +63,16 @@ async function fixture(t, html, { plain = false, path = '/checkout' } = {}) {
 }
 
 describe("Protected native checkout in isolated Chromium", { skip: !executable }, () => {
+  for (const requirement of ['required', 'aria-required="true"', '']) it(`checks missing security code before writing: ${requirement || 'optional'}`, async t => {
+    const inputs = fields.replace('autocomplete="cc-csc"', `autocomplete="cc-csc" ${requirement}`);
+    const { engine, args, observe } = await fixture(t, `<form>${total}${inputs}${pay}</form>`);
+    const inspection = await engine.paymentInspect({ ...args, phase: 'review' });
+    const request = reviewed(args, inspection);
+    const result = await engine.paymentCardFill({ ...request, card: { ...card(), cvc: undefined }, submit: true });
+    assert.deepEqual(await observe('[inputs, clicks]'), requirement ? [0, 0] : [2, 1]);
+    assert.equal(result.submitted, !requirement);
+    assert.deepEqual(inspection.requiredCardFields, requirement ? ['cvc'] : []);
+  });
   it('clears legacy interception on the checkout session and rechecks a late script before filling', async t => {
     const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
     const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));

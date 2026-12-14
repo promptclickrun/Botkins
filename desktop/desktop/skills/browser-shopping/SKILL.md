@@ -7,7 +7,7 @@ Buy only what the person asked for. A purchase is done only when the store confi
 
 ## 1. Pick the path
 
-Try these in order and use the first one that works:
+If the person wants a saved Wallet card, use the built-in browser and follow section 4. Otherwise try these in order:
 
 1. **Store API.** `merchant_discover` on the store's bare hostname (`bestbuy.com`, not a URL). If it returns a handle, use `merchant_search`, `merchant_product`, `merchant_cart` and `merchant_quote`, then `payment_request` with `credentialType: "shared_payment_token"` and the `merchant` handle. Don't use a tab for this path.
 2. **Built-in browser** (`browser: "native"`). Use it for every other store. It keeps the person's sign-ins, and the protected card fill only works there.
@@ -36,20 +36,20 @@ At checkout:
 
 Call `payment_request` with:
 - `intent: "purchase"` only when the person asked to buy. Use `"fill"` to fill the card without submitting.
-- `credentialType: "card"`, `tabId`, `browser: "native"`, `merchantName`, `merchantUrl` (the store's https origin).
+- `credentialType: "wallet"` for a saved Wallet purchase or `"card"` for a Link virtual card. Include `tabId`, `browser: "native"`, `merchantName`, `merchantUrl` (the store's HTTPS origin).
 - `amount`: the final checkout total **in cents**, with tax and shipping (`$26.31` is `2631`), and `currency`. Don't use the cart total. Its tax may be a ZIP code estimate.
 - `lineItems` (name as shown, `quantity`, `unitAmount` in cents, `sku` when shown), `totals` (subtotal, shipping, tax, total) and `delivery`. On pages with no machine-readable order data, the payment step checks these against the visible page. Copy them exactly from the page.
 - `context`: what is being bought and why, in at least 100 characters.
 
-Then the person approves in Link, and the payment step fills the card and clicks the order button once. Report the order only when the result says `ordered: true`, and include the store's order number.
+Wait for the Wallet decision or Link approval. The protected payment step submits the reviewed order once. Report the order only when the result says `ordered: true`, and include the store's order number.
 
 **Never** click the order button yourself, retry an order whose outcome is unknown, or start a second order for the same cart. If the result is uncertain, open the store's order history (or the confirmation email) and report what you find there.
 
 ### Saved card from the vault
 
-If the person asks to use a saved card, open the add-card form in the built-in browser. Use `find_saved_credentials` with `kind: "payment-card"`, then `use_credential` with `page_fill` and the checkout URL as `destination`. For hosted fields, omit `fields` and `submit`. The person approves the store and processor for this fill only. This path has no Link approval, so the person's explicit request to buy is the authorization. After the fill, confirm the card in the store's page, and click the order button only if the person asked you to buy. Report the order number only from the store's confirmation.
+Use `intent: "purchase"` and `credentialType: "wallet"`. The host shows the itemized order in chat. **Yes, review in Wallet** opens the private sheet. A chat reply cannot authorize payment. Only the owner can select a card and tap **Approve** for this order. A denial or dismissal ends the request. A changed order needs fresh review.
 
-If a fill is incomplete, check `hasValue` in a fresh snapshot. Screenshots are blocked while secrets are visible. Never retype a filled number. If the destination is unchanged and no security refusal occurred, request only the missing fields. `backgroundRequestBlocked` means the browser blocked a request during fill. Check the form before continuing.
+Wallet needs no merchant enrollment or site grant. Never request card details, use a raw credential fill to buy, or submit separately. If protected checkout is unavailable, leave the tab for the person. After an uncertain submission use `payment_status` for receipt lookup only. Never resubmit.
 
 ## 5. When the person changes the order
 
