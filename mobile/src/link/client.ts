@@ -101,6 +101,36 @@ async function hello(fetcher: FetchLike, host: string, timeout: number, outer?: 
 /** How long the direct addresses get on their own before the relay is asked as well. */
 export const RELAY_HEAD_START_MS = 250;
 
+async function raceRoutes<T>(direct: Promise<T>, relay: () => Promise<T>, delay: number, signal: AbortSignal) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const fallback = new Promise<T>((resolve, reject) => {
+    let started = false;
+    const go = (error?: unknown) => {
+      if (started) return;
+      started = true;
+      clearTimeout(timer);
+      if (signal.aborted || (error instanceof LinkError && error.code === "revoked")) return reject(error);
+      resolve(relay());
+    };
+    signal.addEventListener("abort", () => go(), { once: true });
+    if (!delay) go();
+    else {
+      timer = setTimeout(go, delay);
+      direct.catch(go);
+    }
+  });
+  try {
+    return await Promise.any([direct, fallback]);
+  } catch (error) {
+    if (error instanceof AggregateError) {
+      throw error.errors.find(e => e instanceof LinkError && e.code === "revoked") ?? error.errors[1];
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Finds the computer: asks the direct addresses at once and takes the first that answers as the
  * computer we expect. The relay entries join the race after `RELAY_HEAD_START_MS`, or at once when
@@ -143,27 +173,7 @@ export async function findHost(
     const directTry = race(direct, timeout ?? (relays.length ? 1500 : 4000));
     if (!relays.length) return await directTry;
     const headStart = isRelayHost(hosts[0]) ? 0 : RELAY_HEAD_START_MS;
-    const relayTry = new Promise<{ host: string; hello: Hello }>((resolve, reject) => {
-      let started = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const go = () => {
-        if (started) return;
-        started = true;
-        clearTimeout(timer);
-        if (done.signal.aborted) return reject(new Error("Found already"));
-        race(relays, relayTimeout).then(resolve, reject);
-      };
-      done.signal.addEventListener("abort", () => {
-        clearTimeout(timer);
-        if (!started) reject(new Error("Found already"));
-      }, { once: true });
-      if (headStart <= 0) go();
-      else {
-        timer = setTimeout(go, headStart);
-        directTry.catch(go);
-      }
-    });
-    return await Promise.any([directTry, relayTry]);
+    return await raceRoutes(directTry, () => race(relays, relayTimeout), headStart, done.signal);
   } catch {
     throw new LinkError("not-found", wrong ? "A different computer answered at that address." : "Your computer didn't answer. Check that it is on and on the same network.");
   } finally {
@@ -174,15 +184,14 @@ export async function findHost(
 
 /**
  * The saved addresses after an answer: the one that just worked first, then the computer's own, then
- * what was saved. The computer's current relay entry replaces older ones, and the list keeps a relay
- * entry when it has to be cut short.
+ * what was saved. An authenticated list replaces all previous relay entries, including on opt-out.
+ * Local discovery supplies no list and cannot change relay consent.
  */
-function mergeHosts(worked: string, fresh: string[], saved: string[], limit: number): string[] {
+function mergeHosts(worked: string, fresh: string[] | undefined, saved: string[], limit: number): string[] {
   const valid = (host: string) => !host.startsWith("relay!") || isRelayHost(host);
-  const current = fresh.filter(valid);
-  const currentRelays = current.filter(isRelayHost);
-  const kept = currentRelays.length ? saved.filter((host) => !isRelayHost(host) || host === worked || currentRelays.includes(host)) : saved.filter(valid);
-  const all = [worked, ...current, ...kept].filter((entry, index, list) => list.indexOf(entry) === index);
+  const current = fresh?.filter(valid) ?? [];
+  const allowed = (host: string) => valid(host) && (!fresh || !isRelayHost(host) || current.includes(host));
+  const all = [...new Set([worked, ...current, ...saved].filter(allowed))];
   if (all.length <= limit) return all;
   const cut = all.slice(0, limit);
   const relay = all.find(isRelayHost);
@@ -676,6 +685,7 @@ export class LinkClient {
   /** How the current session reaches the computer. */
   route: LinkRoute | null = null;
   private probing: { session: Session } | null = null;
+  private relayOpenMs?: number;
   /** Direct addresses that answered the hello and then failed to open a session, and until when to leave them be. */
   private distrusted = new Map<string, number>();
   private probeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -684,7 +694,7 @@ export class LinkClient {
   private readonly probeMs: number;
   private readonly probeMaxMs: number;
   /** Set by a wake: the path in use may have died while the phone was away, so the next sync proves it quickly. */
-  private wakeCheck: { deadline?: number } | null = null;
+  private wakeCheck: { started: number; deadline?: number } | null = null;
   /** Set by `rest`: the app is in the background, so nothing is followed until `wake`. */
   private resting = false;
 
@@ -742,14 +752,17 @@ export class LinkClient {
   wake(reason?: "network" | "retry") {
     if (!this.lifetime) return;
     // On another network, or a manual retry, an address that failed gets a fresh try.
-    if (reason === "network" || reason === "retry") this.distrusted.clear();
+    if (reason === "network" || reason === "retry") {
+      this.distrusted.clear();
+      this.relayOpenMs = undefined;
+    }
     // A manual retry while offline shows as connecting again until the next attempt settles.
     if (reason === "retry" && this.state === "offline") this.setState("connecting");
     // A burst of lifecycle events must not keep aborting the check and moving its deadline.
     if (this.wakeCheck) return;
     this.resting = false;
     this.probeDelay = this.probeMs;
-    this.wakeCheck = {};
+    this.wakeCheck = { started: Date.now() };
     // A previous relay socket can outlive its session, even after a switch to direct.
     // Only check this pairing's rooms. Other computers share the transport.
     for (const host of new Set(this.pairing.hosts)) if (isRelayHost(host)) this.options.check?.(host);
@@ -793,7 +806,7 @@ export class LinkClient {
       }
       return;
     }
-    const hosts = mergeHosts(host, [], this.pairing.hosts, 8);
+    const hosts = mergeHosts(host, undefined, this.pairing.hosts, 8);
     this.pairing = { ...this.pairing, hosts };
     this.distrusted.delete(host);
     this.options.onHosts?.(hosts);
@@ -883,10 +896,13 @@ export class LinkClient {
     try {
       const direct = this.trusted(this.pairing.hosts.filter((host) => !isRelayHost(host)));
       if (!direct.length) return false;
+      const started = Date.now();
       const { host } = await findHost(this.options.fetch, direct, { serverId: this.pairing.serverId, serverKey: this.pairing.serverKey }, PROBE_HELLO_MS);
       if (!current()) return false;
       const candidate = await this.handshake(host, 4000);
       if (!current()) return false;
+      // A healthy relay beats a badly degraded direct route. During recovery, take any working path.
+      if (backOff && !this.wakeCheck && this.relayOpenMs !== undefined && Date.now() - started > Math.max(500, 2 * this.relayOpenMs)) return false;
       this.adopt(candidate);
       this.wakeUp?.();
       return true;
@@ -927,27 +943,19 @@ export class LinkClient {
     const { signal } = controller;
     const result = (async () => {
       const { pairing } = this;
-      const expect = { serverId: pairing.serverId, serverKey: pairing.serverKey };
       const relays = pairing.hosts.filter(isRelayHost);
       // With a relay to fall back on, an address that let the phone down a moment ago is left out.
       // When the relay was the last route that worked (it is saved first), it goes first here too,
       // so findHost asks it at once while the direct addresses still race.
       const directHosts = this.trusted(pairing.hosts.filter((entry) => !isRelayHost(entry)));
-      const hosts = !relays.length ? pairing.hosts : isRelayHost(pairing.hosts[0]) ? [...relays, ...directHosts] : [...directHosts, ...relays];
-      const { host } = await findHost(this.options.fetch, hosts, expect, undefined, undefined, signal);
-      try {
-        // A direct address gets little time when the relay is there to take over.
-        return await this.openAt(lifetime, signal, host, relays.length && !isRelayHost(host) ? 4000 : 10_000);
-      } catch (error) {
-        // A direct address answered the hello and then failed. The hello is public, so anything on
-        // the network can play it back: that must not keep the phone off the relay, now or at the
-        // next look for a direct path.
-        if (signal.aborted || isRelayHost(host) || !relays.length || (error instanceof LinkError && error.code === "revoked")) throw error;
-        if (this.lifetime === lifetime) this.distrusted.set(host, Date.now() + DISTRUST_MS);
-        const found = await findHost(this.options.fetch, relays, expect, undefined, undefined, signal);
-        return await this.openAt(lifetime, signal, found.host);
-      }
+      const direct = () => this.connectRoute(relays.length ? directHosts : pairing.hosts, signal, !!relays.length);
+      const relay = () => this.connectRoute(relays, signal);
+      const candidate = !relays.length ? await direct() : !directHosts.length ? await relay()
+        : await raceRoutes(direct(), relay, isRelayHost(pairing.hosts[0]) ? 0 : RELAY_HEAD_START_MS, signal);
+      if (!signal.aborted && this.lifetime === lifetime) this.adopt(candidate);
+      return candidate.session;
     })().finally(() => {
+      controller.abort();
       if (this.opening?.controller === controller) this.opening = null;
     });
     this.opening = { result, controller, forCall };
@@ -961,11 +969,50 @@ export class LinkClient {
     return direct.filter((host) => !this.distrusted.has(host));
   }
 
-  private async openAt(lifetime: object, signal: AbortSignal, host: string, timeout = 10_000): Promise<Session> {
+  private async connectRoute(hosts: string[], signal: AbortSignal, hasFallback = false) {
+    const lifetime = this.lifetime;
+    const started = Date.now();
+    const { serverId, serverKey } = this.pairing;
+    const { host } = await findHost(this.options.fetch, hosts, { serverId, serverKey }, hasFallback ? 1500 : undefined, undefined, signal);
     if (signal.aborted) throw new Error("The connection was cancelled");
-    const candidate = await this.handshake(host, timeout, signal);
-    if (!signal.aborted && this.lifetime === lifetime) this.adopt(candidate);
-    return candidate.session;
+    try {
+      const candidate = await this.handshake(host, hasFallback ? 4000 : 10_000, signal);
+      if (!signal.aborted && this.lifetime === lifetime) {
+        const elapsed = Math.max(0, Date.now() - started);
+        const relay = isRelayHost(host);
+        if (relay) this.relayOpenMs = elapsed;
+        count(relay ? "linkRelayOpens" : "linkDirectOpens");
+        count(relay ? "linkRelayOpenMs" : "linkDirectOpenMs", elapsed);
+      }
+      return candidate;
+    } catch (error) {
+      if (hasFallback && !signal.aborted && this.lifetime === lifetime && !(error instanceof LinkError && error.code === "revoked")) {
+        this.distrusted.set(host, Date.now() + DISTRUST_MS);
+      }
+      throw error;
+    }
+  }
+
+  private hedgeWake(session: Session, started: number, poll: AbortSignal) {
+    const relays = this.pairing.hosts.filter(isRelayHost);
+    if (isRelayHost(session.host) || !relays.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void this.connectRoute(relays, controller.signal).then(candidate => {
+        if (controller.signal.aborted || this.session !== session || !this.wakeCheck) return;
+        this.adopt(candidate);
+      }, () => {
+        // Only the active sync can declare the host unreachable.
+        if (!controller.signal.aborted) count("linkHedgeFailures");
+      });
+    }, Math.max(0, started + RELAY_HEAD_START_MS - Date.now()));
+    const cancel = () => {
+      clearTimeout(timer);
+      controller.abort();
+      poll.removeEventListener("abort", cancel);
+    };
+    poll.addEventListener("abort", cancel);
+    return cancel;
   }
 
   /** Authentication has no side effects until the caller confirms the connection is still wanted. */
@@ -1011,7 +1058,7 @@ export class LinkClient {
       this.supportsChunks = undefined;
     }
     this.useSession(candidate.session);
-    if (this.session === candidate.session && Array.isArray(candidate.hosts) && candidate.hosts.length) {
+    if (this.session === candidate.session && Array.isArray(candidate.hosts)) {
       const hosts = mergeHosts(candidate.session.host, candidate.hosts, this.pairing.hosts, 8);
       if (hosts.join() !== this.pairing.hosts.join()) {
         this.pairing = { ...this.pairing, hosts };
@@ -1394,6 +1441,7 @@ export class LinkClient {
         const check = this.wakeCheck;
         // With unchanged versions a new follow could otherwise wait a full heartbeat to report recovery.
         const quick = check !== null || failures > 0;
+        const reusing = !!this.session;
         const session = await this.openSession();
         if (poll.signal.aborted) continue;
         const mode = this.textFor(session);
@@ -1519,6 +1567,7 @@ export class LinkClient {
         if (push) this.pushSession = session;
         const pollLedger = trackResource("poll", "LinkClient:sync", push ? "link.follow" : "link.sync", this.pairing.serverId);
         let news: SyncNews;
+        const cancelHedge = check && reusing ? this.hedgeWake(session, check.started, poll.signal) : undefined;
         try {
           // Watching another chat replaces this poll. Both attempts must fit in the same wake check.
           let timeout = 40_000;
@@ -1545,12 +1594,17 @@ export class LinkClient {
           }
           throw error;
         } finally {
+          cancelHedge?.();
           pollLedger.release();
         }
         if (this.lifetime !== lifetime || poll.signal.aborted) continue;
         this.wakeCheck = null;
         if (push && this.pushSession === session) this.pushSession = null;
         accept(news);
+        if (check) {
+          count("linkWakes");
+          count("linkWakeMs", Math.max(0, Date.now() - check.started));
+        }
       } catch (error) {
         if (this.lifetime !== lifetime) break;
         // Cut short on purpose (the watched chats changed, or the app went to rest), or a session to renew: go again.
@@ -1562,6 +1616,7 @@ export class LinkClient {
           if (error instanceof SessionExpired) this.useSession(null);
           continue;
         }
+        if (this.wakeCheck) count("linkWakeFailures");
         this.wakeCheck = null;
         retried = false;
         this.useSession(null);

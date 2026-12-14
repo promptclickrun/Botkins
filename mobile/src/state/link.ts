@@ -996,7 +996,7 @@ async function startApp() {
           nearbyPace.get(c)?.reset();
           c.wake("network");
         }
-      }, 1500);
+      }, 150);
     });
   } catch {
     // A build without the network module still follows the app coming to the front.

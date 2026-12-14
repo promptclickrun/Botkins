@@ -52,6 +52,14 @@ const NOOP: ResourceHandle = Object.freeze({
 export type LedgerMetric =
   | "linkMessages"
   | "linkBytes"
+  | "linkWakes"
+  | "linkWakeMs"
+  | "linkHedgeFailures"
+  | "linkWakeFailures"
+  | "linkDirectOpens"
+  | "linkDirectOpenMs"
+  | "linkRelayOpens"
+  | "linkRelayOpenMs"
   | "decryptMs"
   | "parseMs"
   | "storeCommits"
@@ -59,7 +67,7 @@ export type LedgerMetric =
   | "watchSnapshots"
   | "widgetReloads";
 
-export const LEDGER_METRICS: readonly LedgerMetric[] = ["linkMessages", "linkBytes", "decryptMs", "parseMs", "storeCommits", "liveActivityUpdates", "watchSnapshots", "widgetReloads"];
+export const LEDGER_METRICS: readonly LedgerMetric[] = Object.keys(emptyMetrics()) as LedgerMetric[];
 
 let overrideEnabled: boolean | undefined;
 /** The person's switch (Settings › About › Energy readout). */
@@ -70,7 +78,11 @@ const metrics: Record<LedgerMetric, number> = emptyMetrics();
 const clock: () => number = typeof performance !== "undefined" && typeof performance.now === "function" ? () => performance.now() : () => Date.now();
 
 function emptyMetrics(): Record<LedgerMetric, number> {
-  return { linkMessages: 0, linkBytes: 0, decryptMs: 0, parseMs: 0, storeCommits: 0, liveActivityUpdates: 0, watchSnapshots: 0, widgetReloads: 0 };
+  return {
+    linkMessages: 0, linkBytes: 0, linkWakes: 0, linkWakeMs: 0, linkHedgeFailures: 0, linkWakeFailures: 0,
+    linkDirectOpens: 0, linkDirectOpenMs: 0, linkRelayOpens: 0, linkRelayOpenMs: 0,
+    decryptMs: 0, parseMs: 0, storeCommits: 0, liveActivityUpdates: 0, watchSnapshots: 0, widgetReloads: 0,
+  };
 }
 let nextId = 1;
 const activeMap = new Map<number, ResourceEntry>();
