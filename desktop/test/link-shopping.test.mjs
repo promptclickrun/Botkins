@@ -92,7 +92,7 @@ test("owner review resumes the same native checkout, with masked funding and a m
   for (const label of ["Review in Link", "Show browser", "Cancel", "1234", "Working in Public", "Hardcover", "Standard, Friday", "$15.00", "$35.00"]) {
     assert.ok(card.includes(label), label);
   }
-  assert.doesNotMatch(card, /9876|42424242|approval_url|app\.link\.com/);
+  assert.doesNotMatch(card, /\b9876\b|42424242|approval_url|app\.link\.com/);
   assert.equal(f.seen.credentials, 0);
   f.act("payment_show_browser");
   assert.deepEqual(f.seen.shown, ["native", 7]);
@@ -107,7 +107,9 @@ test("owner review resumes the same native checkout, with masked funding and a m
   assert.equal(f.seen.fills[0].expectedOrder.lineItems[0].variant, "Hardcover");
   assert.equal(f.seen.fills[0].card.number, undefined);
   assert.equal(f.run.a2uiSurfaces.length, 1);
-  assert.doesNotMatch(JSON.stringify([result, f.surface()]), /9876|42424242|847/);
+  // A timestamp or random handle can contain the three digits of the test CVC.
+  const exposed = JSON.stringify([result, f.surface()], (_, value) => typeof value === "string" ? value.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, "id") : value);
+  assert.doesNotMatch(exposed, /\b9876\b|42424242|\b847\b/);
 });
 
 test("explicit intents never downgrade to a legacy fill on an unguarded tab", async (t) => {

@@ -202,7 +202,10 @@ export class AgentPayments {
         const res = await bridge.call("browser_tabs", { browser: device.id });
         const tab = res?.tabs?.find((t) => t.id === tabId);
         if (tab) hits.push({ device, tab });
-      } catch {}
+      } catch {
+        // Device errors may include private checkout URLs. Do not guess among remaining browsers.
+        throw new Error("Could not check the selected browser. Choose a connected browser and checkout tab.");
+      }
     }
     if (hits.length !== 1) throw new Error("Checkout needs one open tab. Specify the browser and tab ID.");
     const { device, tab } = hits[0];

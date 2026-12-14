@@ -472,7 +472,9 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       tools: () => link.browserTools(),
       call: (name, args, options) => {
         if (name === "browser_list") return link.callBrowserTool(name, args, options);
-        const device = link.browser.pickDevice(args?.browser);
+        // The router has already resolved a unique device. Do not reselect from a different list.
+        const device = link.browserDevices().find(d => d.id === args?.browser && d.connected && d.enabled !== false);
+        if (!device) throw new Error("The selected browser disconnected. Choose a connected browser.");
         return workingTab.browserStep(device, name, args, () => link.callBrowserTool(name, { ...args, browser: device.id }, options));
       },
       devices: () => link.browserDevices(),
@@ -2062,8 +2064,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // told whether there is a display to show at all (desktop/link/server.mjs, headless()).
     ...(host.headless && { headless: true, displayStatus: () => host.displayStatus() }),
     // What this app supports beyond the link's own calls, by the names the phone looks for.
-    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, ...(!splitHost ? ["screen-tab-v1"] : [])],
-    ...(!splitHost && { workingTab }),
+    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, "screen-tab-v1"],
+    workingTab,
     // The person is looking at this window, and at that chat: a reply there needs no ping on a phone.
     attention: () => {
       const focused = host.window.focused();

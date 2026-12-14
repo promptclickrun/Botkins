@@ -16,7 +16,7 @@ import { handSpaceEvents } from "./space-events.mjs";
  * which is never saved and which an older workspace cannot make. The name stays for the sentence
  * "update the app on your computer", which has no description to carry a mark.
  */
-export const PROMISES = ["plugin-starts-v1"];
+export const PROMISES = ["plugin-starts-v1", "screen-tab-v1"];
 
 // What the socket client (desktop/headless/transport.mjs) raises when its own timer runs out. It has no code.
 const TRANSPORT_TIMEOUT = "The workspace did not answer.";
@@ -204,7 +204,29 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
       throw error;
     }
   }
+  const tabIds = new WeakMap();
+  let tabGeneration = 0;
+  const workingTab = {
+    paused: false,
+    async request(action, token, options = {}) {
+      if (action === "show" && !tabIds.has(token)) tabIds.set(token, randomUUID());
+      const id = tabIds.get(token);
+      if (!id || (action !== "stop" && !backend.capabilities.includes("screen-tab-v1"))) {
+        throw new Error("Reconnect to a workspace with browser viewing enabled.");
+      }
+      const generation = ++tabGeneration;
+      if (action === "take") {
+        workingTab.paused = true;
+        await workingTab.onPause?.();
+      }
+      const reply = await request("workingTab", [action, id, options]);
+      if (generation === tabGeneration) workingTab.paused = reply.paused === true;
+      if (action === "stop") tabIds.delete(token);
+      return reply.result;
+    },
+  };
   const backend = {
+    workingTab,
     headless: true,
     capabilities: [],
     info: () => ({ app: "botkins", version, platform: "linux" }),
@@ -266,8 +288,10 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
     reading ??= (async () => {
       // The look has its own handling below, so it goes to the workspace without the one in `request`.
       const dropsBefore = drops;
+      const beforeTab = tabGeneration;
       try {
         const next = await rawRequest("state", [needList ? null : revision, current()?.rev ?? null]);
+        if (beforeTab === tabGeneration && typeof next.tabPaused === "boolean") workingTab.paused = next.tabPaused;
         const newEpoch = String(next.version).split("/")[0] !== String(revision).split("/")[0];
         // A workspace that started again holds no cut, and says so here.
         if (newEpoch) {
