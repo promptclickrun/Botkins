@@ -2,7 +2,7 @@ import { memberCanAccessTask } from "./link/task-roles.mjs";
 // A call from a paired device, on its way to the app's handlers: the link backend's `call`.
 // LinkHost passes only names in REMOTE_METHODS, and has already checked what the caller may do.
 import { deviceArgs } from "./folders.mjs";
-import { checkedAgentFrom, deviceSendOptions, projectPromptOptions } from "./link/methods.mjs";
+import { checkedAgentFrom, deviceSendOptions, projectPromptOptions, RECIPE_DRAFT_METHODS } from "./link/methods.mjs";
 import { authorize, bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
 
 /**
@@ -30,6 +30,7 @@ const FOR_A_PERSON = {
   mainChat: 1, changeMainFork: 4, addBot: 1, duplicateBot: 1, importAgents: 1, setProactiveChatMode: 1,
   setBotProactive: 2, proactiveAct: 3, reactToMessage: 4, "chat.a2uiAction": 2, "chat.a2uiFunction": 2, "chat.a2uiPatchData": 2,
   "market.recipePreview": 2, "market.recipeInstall": 2, "market.recipeUninstall": 1,
+  "market.recipeDraftPreview": 1, "market.recipeDraftInstall": 2, "market.recipeDraftExport": 1,
   // A chat's transcript is the caller's view of it: a member only of a chat they are in.
   exportChatText: 2,
   // Task moves, review decisions, and interjects stamp the calling person ("owner" or member id).
@@ -78,6 +79,9 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
+    if (RECIPE_DRAFT_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can use Card Studio from a phone or computer.");
+    }
     if (name === "inboxTodos") {
       if (checked.length !== 1 || (principal?.kind === "member" && (!principal.memberId || principal.memberId === "owner"))) throw new Error("Choose your own list.");
       const refusal = authorize(principal, workspace.teamOf(), name, checked, { gadget: context.gadget, browser: context.browser });

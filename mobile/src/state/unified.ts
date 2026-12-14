@@ -935,7 +935,9 @@ const PEOPLE_GRAPH_HOST_METHODS = new Set([
   "peopleExplain",
 ]);
 
+const RECIPE_DRAFT_METHODS = new Set(["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"]);
 const SETTINGS_HOST_METHODS = new Set([
+  ...RECIPE_DRAFT_METHODS,
   // The computer's own app: what it runs and its updates. Settings shows the chosen computer's
   // name and version (its `meta`), so "Update" must update that computer and no other.
   "appInfo",
@@ -1236,6 +1238,18 @@ export function routeMobileCall(
 ): MobileRouteResult {
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
+  // A draft and its review stay on the selected computer. Form text is never a route.
+  if (RECIPE_DRAFT_METHODS.has(method)) {
+    const hostId = ctx.settingsHostId ?? ctx.primaryId;
+    if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
+    const options = args[1] as { botIds?: string[] } | undefined;
+    if (method === "market.recipeDraftInstall" && Array.isArray(options?.botIds)) {
+      const bots = options.botIds.map(parseScopedId);
+      if (bots.some((bot) => bot && bot.hostId !== hostId)) return { kind: "unavailable", hostId, error: "Choose bots on this computer." };
+      args = [args[0], { ...options, botIds: options.botIds.map(unscopeId) }];
+    }
+    return { kind: "single", hostId, args };
+  }
   // Memory import calls: route strictly by args[0] (botId) ONLY.
   // Never scan or rewrite summary text, filenames, upload chunks, or candidate lists for host prefixes.
   if (MEMORY_IMPORT_METHODS.has(method)) {

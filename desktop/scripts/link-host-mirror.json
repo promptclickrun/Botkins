@@ -67,6 +67,7 @@
     "screen-tab.mjs",
     "reasoning-preview.d.mts",
     "reasoning-preview.mjs",
+    "recipe-drafts.mjs",
     "recipe-market.d.mts",
     "recipe-market.mjs",
     "relay.mjs",

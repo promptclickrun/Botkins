@@ -1,5 +1,7 @@
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "./shared/recipeDrafts";
+export type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "./shared/recipeDrafts";
 import type { ProviderResetCredit, ProviderResetCredits, ResetCreditOutcome } from "./shared/resetCredits";
 export type { ProviderResetCredit, ProviderResetCredits, ResetCreditOutcome } from "./shared/resetCredits";
 import type {
@@ -2752,6 +2754,9 @@ declare global {
       "market.recipePreview"?(id: string, versionOrOpts?: string | { version?: string; clientCatalogVersion?: number }): Promise<MarketRecipePreview>;
       "market.recipeInstall"?(token: string, options?: { expectedHostId?: string }): Promise<MarketRecipeInstallResult>;
       "market.recipeUninstall"?(id: string): Promise<MarketRecipeUninstallResult>;
+      "market.recipeDraftPreview"(rawJsonString: string): Promise<MarketRecipeDraftPreview>;
+      "market.recipeDraftInstall"(reviewToken: string, options: MarketRecipeDraftInstallOptions): Promise<MarketRecipeDraftInstallResult>;
+      "market.recipeDraftExport"(id: string): Promise<A2uiRecipeEnvelope>;
       "mcpCatalog.list"(): Promise<McpCatalog>;
       "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string }): Promise<McpCatalogAdded>;
       "piPackages.browse"(query?: { query?: string; page?: number }): Promise<{ packages: PiPackageListing[]; nextPage?: number }>;

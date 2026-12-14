@@ -1,6 +1,8 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
+import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "../../../desktop/src/shared/recipeDrafts";
+export type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "../../../desktop/src/shared/recipeDrafts";
 import type { InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
 export type { InboxTodo, InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
 import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
@@ -4274,6 +4276,10 @@ export type Calls = {
   "market.recipePreview"(id: string, versionOrOpts?: string | { version?: string; clientCatalogVersion?: number }): MarketRecipePreview;
   "market.recipeInstall"(token: string, options?: { expectedHostId?: string }): MarketRecipeInstallResult;
   "market.recipeUninstall"(id: string): MarketRecipeUninstallResult;
+  /** Card Studio ("a2ui-recipe-drafts-v1"). Only the owner's phone or computer. */
+  "market.recipeDraftPreview"(rawJsonString: string): MarketRecipeDraftPreview;
+  "market.recipeDraftInstall"(reviewToken: string, options: MarketRecipeDraftInstallOptions): MarketRecipeDraftInstallResult;
+  "market.recipeDraftExport"(id: string): A2uiRecipeEnvelope;
   /** The direct apps catalog ("mcp-catalog-v1"). */
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */

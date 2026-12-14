@@ -3,6 +3,10 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, sign, verify } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { getRecipe, loadBuiltinRecipes, resolveRecipeId } from "./a2ui-recipes.mjs";
+import { isLocalRecipeId, validateRecipe } from "./link/a2ui-recipe.mjs";
+import { checkedRecipe, recipeDraftArgs, RecipeDraftReviews } from "./link/recipe-drafts.mjs";
+import { readRecipePreferences, saveReviewedRecipe } from "./recipe-preferences.mjs";
 import {
   CURRENT_A2UI_CATALOG_VERSION,
   RECIPE_MARKET,
@@ -95,6 +99,7 @@ function compareSemver(a, b) {
 export class RecipeMarketHost {
   constructor({
     dir,
+    workspace = { dir },
     hostId = "local",
     origin = RECIPE_MARKET,
     publicKey = RECIPE_MARKET_PUBLIC_KEY,
@@ -114,6 +119,17 @@ export class RecipeMarketHost {
     this.hostCatalogVersion = hostCatalogVersion;
     this.now = now;
     this.submitPublish = submitPublish;
+    this.workspace = workspace;
+    this.draftReviews = new RecipeDraftReviews({
+      hostId: () => this.hostId, now, catalogVersion: hostCatalogVersion,
+      bots: () => workspace.state?.bots ?? [],
+      current: (id) => {
+        const current = getRecipe(workspace, id);
+        if (!current) return null;
+        if (current.readOnly || current.envelope.id !== id) throw new Error("Choose another name for this local recipe.");
+        return { sha256: current.sha256, preferences: readRecipePreferences(workspace, id) };
+      },
+    });
     /** token -> { token, hostId, actor, id, version, sha256, bytes, rawBytes, entry, recipe, createdAt, expiresAt } */
     this.reviewTokens = new Map();
     /** cached signed catalog */
@@ -125,18 +141,58 @@ export class RecipeMarketHost {
     return String(this._hostId() || "local");
   }
 
+  draftPreview(json, actor = "owner") {
+    if (actor !== "owner") throw new Error("Only the owner can review a recipe draft.");
+    return this.draftReviews.preview(json);
+  }
+
+  draftInstall(token, options, actor = "owner") {
+    if (actor !== "owner") throw new Error("Only the owner can install a recipe draft.");
+    return saveReviewedRecipe(this.workspace, this.draftReviews.take(token, options));
+  }
+
+  async draftExport(rawId, actor = "owner") {
+    if (actor !== "owner") throw new Error("Only the owner can export a recipe.");
+    recipeDraftArgs("market.recipeDraftExport", [rawId]);
+    const id = resolveRecipeId(rawId);
+    if (loadBuiltinRecipes().has(id) || isLocalRecipeId(id)) {
+      const stored = getRecipe(this.workspace, id);
+      if (!stored || stored.envelope.id !== id || (isLocalRecipeId(id) && stored.readOnly)) throw new Error("Local recipe not found.");
+      return stored.envelope;
+    }
+    // An arbitrary installed file isn't proof of a signed release. Verify the live catalog and
+    // asset without using the preview fallback for delisted files or issuing an install token.
+    const catalog = await this.fetchCatalog({ forceRefresh: true });
+    const entry = catalog.recipes.filter((r) => r.id === id && !r.revoked).sort((a, b) => compareSemver(b.version, a.version))[0];
+    if (!entry) throw new Error("Signed recipe not found in the Marketplace.");
+    const { rawText } = await this.verifiedAsset(entry);
+    return checkedRecipe(rawText, this.hostCatalogVersion);
+  }
+
+  verifiedAsset(entry) {
+    return fetchVerifiedRecipeAsset(entry, {
+      fetchImpl: this.fetchImpl,
+      sha256: sha256Hex,
+      origin: this.origin,
+      currentCatalogVersion: this.hostCatalogVersion,
+    });
+  }
+
   /** Scans <ws.dir>/a2ui-recipes/ (nested publisher/slug and flat *.recipe.json) for installed recipes. */
   listInstalled() {
     const installed = new Map();
     if (!existsSync(this.recipesDir)) return installed;
 
-    const readOne = (filePath, metaPath) => {
+    const readOne = (filePath, metaPath, draft) => {
       try {
         const rawBytes = readFileSync(filePath);
         const rawText = rawBytes.toString("utf8");
-        const checked = validateMarketplaceRecipe(rawText, { currentCatalogVersion: this.hostCatalogVersion });
+        // Local blobs use the canonical library schema, including Studio display states.
+        const checked = draft ? validateRecipe(rawText, { allowedPublishers: ["local"] })
+          : validateMarketplaceRecipe(rawText, { currentCatalogVersion: this.hostCatalogVersion });
         if (!checked.valid || !checked.recipe) return;
         const sha256 = sha256Hex(rawBytes);
+        if (draft && (checked.recipe.id !== draft.id || sha256 !== draft.digest)) return;
         let meta = null;
         if (metaPath && existsSync(metaPath)) {
           try {
@@ -194,7 +250,7 @@ export class RecipeMarketHost {
           const digest = rec.versions?.[activeVer]?.digest || rec.activeDigest;
           if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)) continue;
           const blobPath = join(this.recipesDir, "blobs", `${digest}.recipe.json`);
-          if (existsSync(blobPath)) readOne(blobPath, null);
+          if (existsSync(blobPath)) readOne(blobPath, null, { id, digest });
         }
       } catch {
         // ignore malformed index.json during scan
@@ -361,6 +417,7 @@ export class RecipeMarketHost {
    */
   async preview(id, versionOrOpts = undefined, actor = "owner") {
     if (!parseRecipeId(id)) throw new Error(`Invalid recipe id "${String(id)}".`);
+    if (isLocalRecipeId(id) && actor !== "owner") throw new Error("Only the owner can preview a private recipe.");
     const version =
       typeof versionOrOpts === "string"
         ? versionOrOpts
@@ -425,12 +482,7 @@ export class RecipeMarketHost {
     active.sort((a, b) => compareSemver(b.version, a.version));
     const entry = active[0];
 
-    const verified = await fetchVerifiedRecipeAsset(entry, {
-      fetchImpl: this.fetchImpl,
-      sha256: sha256Hex,
-      origin: this.origin,
-      currentCatalogVersion: this.hostCatalogVersion,
-    });
+    const verified = await this.verifiedAsset(entry);
 
     const expanded = expandRecipeToPreviewSurface(verified.recipe, {
       hostCatalogVersion: this.hostCatalogVersion,

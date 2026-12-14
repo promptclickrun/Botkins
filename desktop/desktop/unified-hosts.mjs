@@ -1310,6 +1310,7 @@ const HOST_SCOPED_CALLS = new Set([
 
 // Host-level settings route before scanning arguments. Names and form values are never routes.
 const SETTINGS_ONLY = new Set([
+  "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   ...OWNER_CALLS.filter((name) => {
     const { capability } = ownerRoute(name);
     // Grants and audit can name scoped entities, unlike host-level vault forms.
@@ -1625,6 +1626,10 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     } else if (name === "previewLiveVoice" && args[0]?.botId) {
       hostId = hostOfId(args[0].botId);
       args = [{ ...args[0], botId: unscopeId(args[0].botId) }];
+    } else if (name === "market.recipeDraftInstall" && Array.isArray(args[1]?.botIds)) {
+      const bots = args[1].botIds.map(parseScopedId);
+      if (bots.some((bot) => bot && bot.hostId !== hostId)) return { kind: "unavailable", hostId, error: "Choose bots on this computer." };
+      args = [args[0], { ...args[1], botIds: args[1].botIds.map(unscopeId) }];
     } else if (name === "nodeShareProject") {
       const project = parseScopedId(args[0]);
       if (project && project.hostId !== hostId) return { kind: "unavailable", hostId, error: "The project is on another computer." };
