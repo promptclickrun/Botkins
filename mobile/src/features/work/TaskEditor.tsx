@@ -1078,6 +1078,7 @@ function Editor({
         </View>
       )}
 
+      {task?.status === "working" && !!task.chatId && <StopExternalTask chatId={task.chatId} />}
       {task && <TaskRows task={task} readOnly={readOnly} />}
     </Sheet>
   );
@@ -1228,7 +1229,6 @@ function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
   return (
     <Group>
       {!!chatId && <Row leading={<IconTile icon={MessageCircle} color={colors.info} />} title="Open chat" chevron onPress={() => openTargetChat(chatId)} />}
-      {!!chatId && task.status === "working" && <StopExternalTask chatId={chatId} />}
       {!!orchChatId && <Row leading={<IconTile icon={MessageCircle} color={colors.accent} />} title="Open orchestration chat" chevron onPress={() => openTargetChat(orchChatId)} />}
       {!!reviewChatId && <Row leading={<IconTile icon={MessageCircle} color={colors.accent} />} title="Open review chat" chevron onPress={() => openTargetChat(reviewChatId)} />}
       {!readOnly && task.status !== "working" && task.status !== "archived" && <Row leading={<IconTile icon={Archive} color={colors.ink2} />} title="Archive" onPress={archive} />}
