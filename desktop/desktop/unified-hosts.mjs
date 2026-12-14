@@ -802,6 +802,9 @@ const RETURNS_SCOPED_ID = new Set([
 export function rescopeResult(name, hostId, result) {
   if (!hasText(hostId) || hostId === LOCAL_HOST_ID || result === null || result === undefined) return result;
   const s = (id) => (hasText(id) ? scopeId(hostId, id) : id);
+  if (name === "market.recipeDraftPreview" && Array.isArray(result.existingPreferences?.botIds)) {
+    return { ...result, existingPreferences: { ...result.existingPreferences, botIds: result.existingPreferences.botIds.map(s) } };
+  }
   if (RETURNS_SCOPED_ID.has(name)) {
     if (typeof result === "string") return s(result);
     if (result && typeof result === "object") {
@@ -1628,8 +1631,7 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
       hostId = hostOfId(args[0].botId);
       args = [{ ...args[0], botId: unscopeId(args[0].botId) }];
     } else if (name === "market.recipeDraftInstall" && Array.isArray(args[1]?.botIds)) {
-      const bots = args[1].botIds.map(parseScopedId);
-      if (bots.some((bot) => bot && bot.hostId !== hostId)) return { kind: "unavailable", hostId, error: "Choose bots on this computer." };
+      if (args[1].botIds.some(id => hostOfId(id) !== hostId)) return { kind: "unavailable", hostId, error: "Choose bots on this computer." };
       args = [args[0], { ...args[1], botIds: args[1].botIds.map(unscopeId) }];
     } else if (name === "nodeShareProject") {
       const project = parseScopedId(args[0]);

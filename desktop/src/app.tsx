@@ -2123,7 +2123,7 @@ function App() {
         />
       </div>
     )}
-    <RecipeStudio key={`${host}:${!!member || !!state.remote?.using?.member}`} state={state} compose={canStart ? async (botId, text) => {
+    <RecipeStudio key={`${host}:${state.remote?.settingsHost}:${!!member || !!state.remote?.using?.member}`} state={state} compose={canStart ? async (botId, text) => {
       const id = await newChat(botId);
       setDrafts(prev => ({ ...prev, [id]: text }));
     } : undefined} />

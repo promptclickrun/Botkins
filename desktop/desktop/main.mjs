@@ -1675,6 +1675,14 @@ else
         // itself stay here; synced settings update both local and remote hosts.
         const here = await remoteHere.call(name, args, settingsHost);
         if (here.handled) return here.value;
+        // A stale Studio dialog must never send the draft to a newly selected host.
+        // Only the local window supplies the guard. Strip it before Link routing.
+        if ((name === "market.recipeDraftPreview" && args.length === 2) ||
+            (name === "market.recipeDraftInstall" && args.length === 3)) {
+          const expected = args.pop();
+          const target = remote.inUse()?.id ?? (remote.isUnified() ? settingsHost : LOCAL_HOST_ID);
+          if (expected !== target) throw new Error("The selected computer changed. Reopen the recipe to review it there.");
+        }
         if (((name === "setPreferences" || name === "workspacePrune") && args.length === 2) || (name === "clearCache" && args.length === 1)) {
           const guard = args.pop();
           if (guard) {

@@ -3,6 +3,7 @@ import A2uiSurfaceView from "./A2uiSurface";
 import { errorText } from "./SettingsRows";
 import { needsUpdate, UpdateHost } from "./UpdateHost";
 import { memberTeam } from "./teamAccess";
+import { parseScopedBotId } from "./botRowOrder";
 import { designMessage, studioFile, type StudioInput } from "./recipeStudio";
 import type { State, MarketRecipeDraftPreview as Review, MarketRecipeDraftInstallOptions as Options } from "./types";
 
@@ -10,8 +11,8 @@ type StudioApi = {
   onOpenRecipe?(listener: () => void): () => void;
   takeOpenRecipe?(): Promise<StudioInput | null>;
   previewStudioFile?(raw: string): Promise<StudioInput>;
-  "market.recipeDraftPreview"?(raw: string): Promise<Review>;
-  "market.recipeDraftInstall"?(token: string, options: Options): Promise<{ id: string }>;
+  "market.recipeDraftPreview"?(raw: string, expectedHost: string): Promise<Review>;
+  "market.recipeDraftInstall"?(token: string, options: Options, expectedHost: string): Promise<{ id: string }>;
   "market.recipeDraftExport"?(id: string): Promise<unknown>;
 };
 export const studioApi = window.botkins as StudioApi;
@@ -46,9 +47,12 @@ export default function RecipeStudio(props: Props) {
 
 function ReviewDialog({ state, compose, read, close }: Props & Request & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const remote = state.remote?.settingsView?.host ?? state.remote?.using;
+  const target = state.remote?.using?.id ?? (state.remote?.unified ? state.remote.settingsHost ?? 'local' : 'local');
+  const remote = state.remote?.using ?? state.remote?.unifiedHosts?.find(h => h.id === target && !h.local);
+  const available = state.remote?.unified ? state.bots.filter(b => (parseScopedBotId(b.id)?.hostId ?? 'local') === target) : state.bots;
+  const offline = target !== 'local' && remote?.state !== 'online';
   const member = !!remote?.member || !!memberTeam(state);
-  const host = remote?.name || "this computer";
+  const host = remote?.name || (target === 'local' ? 'this computer' : 'the selected computer');
   const [input, setInput] = useState<StudioInput>();
   const [review, setReview] = useState<Review>();
   const [source, setSource] = useState("");
@@ -79,14 +83,14 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
   }, [read, member]);
 
   const design = !!input?.prompt;
-  const outdated = !design && remote && !remote.capabilities?.includes("a2ui-recipe-drafts-v1");
+  const outdated = !offline && !design && remote && !remote.capabilities?.includes("a2ui-recipe-drafts-v1");
   const conflict = !!review?.existingSha256;
-  const known = (id: string) => state.bots.some(b => b.id === id);
+  const known = (id: string) => available.some(b => b.id === id);
   const ready = design ? compose && known(bot) && message.trim() : !review ||
     ((!source || (button && workflowId)) && (!conflict || replace) && (all || (bots.length > 0 && bots.every(known))));
 
   async function proceed() {
-    if (!input || !ready || busy || member || outdated) return;
+    if (!input || !ready || busy || member || outdated || offline) return;
     setBusy(true);
     setError("");
     try {
@@ -100,7 +104,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
       const install = studioApi["market.recipeDraftInstall"];
       if (!preview || !install) throw new Error("Update Botkins to import recipes.");
       if (!review) {
-        const result = await preview(input.raw);
+        const result = await preview(input.raw, target);
         const raw = JSON.stringify(result.envelope);
         setInput(await previewFile(raw));
         if (result.existingPreferences) {
@@ -117,7 +121,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
         ...(!all && { botIds: bots }),
         ...(usage.trim() && { usage: usage.trim() }),
         ...(review.existingSha256 && { ifMatch: review.existingSha256 }),
-      });
+      }, target);
       setInstalled(result.id);
       window.dispatchEvent(new Event("studio-installed"));
     } catch (e) {
@@ -134,7 +138,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <h2 id="studio-heading">{installed ? "Recipe installed" : design ? "Review design request" : "Import recipe"}</h2>
     <div className="studio-review-body">
-    {member ? null : installed ? <p role="status">{installed} is ready on {host}.</p> : input ? <>
+    {member ? null : installed ? <p role="status">{installed} is ready on {host}.</p> : offline ? <p role="status">Waiting for {host} to connect. Nothing will be installed locally.</p> : input ? <>
       <div><strong>{input.title}</strong><div className="muted">{input.id} · Sample data only. Actions stay in this preview.</div></div>
       <div className="market-recipe-preview-stage">
         <A2uiSurfaceView chatId="preview" surface={input.surface} preview />
@@ -143,7 +147,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
         <label>Message to review<textarea rows={7} value={message} disabled={busy} onChange={e => setMessage(e.target.value)} /></label>
         <label>New chat on {host}<select value={bot} disabled={busy} onChange={e => setBot(e.target.value)}>
           <option value="">Choose a bot</option>
-          {state.bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          {available.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select></label>
         <div className="muted">{compose ? "Check the request and recipe before sending. The message will open as an unsent draft." : "You cannot create a chat here."}</div>
       </> : <>
@@ -152,7 +156,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
           <label>When to use this card (optional)<textarea rows={2} maxLength={2000} placeholder="For example, when I ask about deliveries" value={usage} disabled={busy} onChange={e => setUsage(e.target.value)} /></label>
           <fieldset disabled={busy}><legend>Available on {host}</legend>
             <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />All permitted bots</label>
-            {!all && state.bots.map(b => <label key={b.id}><input type="checkbox" checked={bots.includes(b.id)} onChange={e => setBots(e.target.checked ? [...bots, b.id] : bots.filter(id => id !== b.id))} />{b.name}</label>)}
+            {!all && available.map(b => <label key={b.id}><input type="checkbox" checked={bots.includes(b.id)} onChange={e => setBots(e.target.checked ? [...bots, b.id] : bots.filter(id => id !== b.id))} />{b.name}</label>)}
           </fieldset>
           {remote && !supported ? <UpdateHost name={host} hostId={remote.id} what="link a workflow" /> : choices && (
             <fieldset disabled={busy}><legend>Link a workflow (optional)</legend>
@@ -177,7 +181,7 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
     </div>
     <div className="market-recipe-detail-actions">
       <button className="btn" disabled={busy} onClick={close}>{installed || (!input && error) ? "Close" : "Cancel"}</button>
-      {input && !member && !installed && !outdated && <button className="btn primary" disabled={busy || !ready} onClick={() => void proceed()}>
+      {input && !offline && !member && !installed && !outdated && <button className="btn primary" disabled={busy || !ready} onClick={() => void proceed()}>
         {busy ? "Working…" : design ? "Open draft" : !review ? "Check on host" : conflict ? "Replace recipe" : "Install recipe"}
       </button>}
     </div>
