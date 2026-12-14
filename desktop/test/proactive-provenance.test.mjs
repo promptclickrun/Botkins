@@ -557,6 +557,42 @@ test("sweep with no source that can verify a domain records a coverage gap once 
   assert.equal(ws.proactive.view("pip").coverageGaps, undefined, "an explicit owner trust decision clears the gap");
 });
 
+test("manual sweep can discover every rule source through deferred tools even just after a sweep", async (t) => {
+  const { ws, seen } = setup(t);
+  ws.setPreferences({ toolLoading: "deferred" });
+  const instructions = "Check GMAIL_FETCH_EMAILS and GOOGLECALENDAR_EVENTS_LIST via composio for calendars A and B. Read Ledger balances.";
+  enableProactive(ws, "pip", { instructions });
+  const sources = [
+    ["composio", "https://connect.composio.dev/mcp", ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"]],
+    ["Ledger", "https://ledger.invalid/mcp", ["balances"]],
+  ];
+  for (const [name, url, names] of sources) {
+    const id = ws.integrations.saveServer({ name, type: "http", url, enabled: true });
+    const server = ws.integrations.servers.find((s) => s.id === id);
+    ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), names.map((name) => ({ name, inputSchema: {} })));
+  }
+  ws.proactive.gate("pip", "owner").lastSweepAt = Date.now();
+  const { chat, entry } = ws.proactive.routine("pip", "owner");
+  const found = [];
+  seen.reply = async (prompt, options) => {
+    const tools = new Map(options.tools.definitions.map((t) => [t.name, t]));
+    for (const [server, , names] of sources) {
+      for (const name of names) {
+        const full = server + "__" + name;
+        const result = await tools.get("tool_search")?.handler({ query: full });
+        if (JSON.stringify(result ?? {}).includes(full)) found.push(full);
+      }
+    }
+    if (process.env.DEBUG_SWEEP_FIXTURE) t.diagnostic(JSON.stringify({ offered: [...tools.keys()], found, prompt }));
+    return '{"candidates":[]}';
+  };
+  await dispatch(ws, chat, entry, "manual");
+  assert.deepEqual(found, sources.flatMap(([server, , names]) => names.map((name) => server + "__" + name)));
+  assert.ok(seen.prompts[0].includes(instructions));
+  assert.match(seen.prompts[0], /each source/);
+  assert.match(seen.prompts[0], /tool_search/);
+});
+
 test("scheduled sweep cites individual batch results with their actual source scopes and ordinary approvals", async (t) => {
   const { ws, seen } = setup(t);
   enableProactive(ws);
