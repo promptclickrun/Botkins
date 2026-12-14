@@ -289,6 +289,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // tasks
   ["task_create", "tasks"],
   ["task_list", "tasks"],
+  ["task_inbox", "tasks"],
   ["task_update", "tasks"],
   ["task_interject", "tasks"],
   // teamwork
@@ -373,6 +374,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["workflow_create", "workflows"],
   ["workflow_update", "workflows"],
   ["workflow_run", "workflows"],
+  ["workflow_inbox", "workflows"],
   ["workflow_pause", "workflows"],
   ["workflow_resume", "workflows"],
   ["workflow_delete", "workflows"],
@@ -490,6 +492,8 @@ const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "tod
 /** Tools restricted to the host owner (denied in member turns). */
 const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments", "merchant"]);
 const OWNER_ONLY_TOOLS = new Set([
+  "task_inbox",
+  "workflow_inbox",
   "find_saved_credentials",
   "use_credential",
   "find_verification_code",

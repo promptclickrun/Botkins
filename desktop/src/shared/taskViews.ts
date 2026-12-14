@@ -284,7 +284,7 @@ export function buildTaskInbox<T extends TaskViewTask>(
       if (Array.isArray(task.gate?.waitingOn)) {
         const waitsOnMe = task.gate.waitingOn.some((a) => a.kind === "person" && a.id === personId);
         const isReviewGate = task.gate.kind === "reviewers_all" || task.gate.kind === "reviewers_any";
-        if (waitsOnMe) {
+        if (waitsOnMe && !(isReviewGate && task.reviewDecisions?.["person:" + personId])) {
           const prog = isReviewGate ? reviewProgress(task, epic) : null;
           const summary =
             task.gate.reason === "bring_in"
@@ -308,7 +308,7 @@ export function buildTaskInbox<T extends TaskViewTask>(
           });
           continue;
         }
-        if (!isReviewGate) continue;
+        continue;
       }
       const prog = reviewProgress(task, epic);
       const pendingForMe = prog.pending.some((r) => r.kind === "person" && r.id === personId);

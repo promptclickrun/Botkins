@@ -412,7 +412,7 @@ export class Coordinator {
       summary: clip((to === "blocked" ? task.problem : task.result) || "", RESULT_SHOWN),
       // A task in a pipeline says which stage it reached, and a gate that waits on a person says so ("task-pipelines-v1").
       ...(this.ws.pipelines?.stageName(task) && { stage: this.ws.pipelines.stageName(task) }),
-      ...(task.gate?.waitingOn?.some((a) => a.kind === "person") && to === "review" && { needsYou: true }),
+      ...(task.gate?.waitingOn?.some((a) => a.kind === "person" && a.id === "owner") && to === "review" && { needsYou: true }),
     };
     const agentOrigin = agentOriginOf(task);
     if (!this.postCard(project, card, agentOrigin)) return;
