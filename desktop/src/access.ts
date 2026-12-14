@@ -9,13 +9,13 @@ export const grantOf = (bot: Bot): BotAccessGrant => ({
 export const globalAccess = (state: State) => state.settings.access?.allBots !== false;
 
 export function canUseProject(state: State, bot: Bot, project: Project) {
-  if (globalAccess(state)) return true;
+  if (bot.hostAllBots ?? globalAccess(state)) return true;
   const a = grantOf(bot);
   return a.all || a.projects.includes(project.id);
 }
 /** How a bot got access to a project, for labels: "", "everyone", "all" or "project". */
 export function accessVia(state: State, bot: Bot, project: Project): "" | "everyone" | "all" | "project" {
-  if (globalAccess(state)) return "everyone";
+  if (bot.hostAllBots ?? globalAccess(state)) return "everyone";
   const a = grantOf(bot);
   if (a.all) return "all";
   if (a.projects.includes(project.id)) return "project";

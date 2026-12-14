@@ -229,6 +229,8 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
   const bots = (Array.isArray(snap.bots) ? snap.bots : []).map((bot) => ({
     ...bot,
     id: s(bot.id),
+    hostAllBots: snap.settings?.access?.allBots !== false,
+    ...(bot.access?.projects?.length && { access: { ...bot.access, projects: bot.access.projects.map(s) } }),
     ...(hasText(bot.sectionId) && { sectionId: s(bot.sectionId) }),
     primary: false,
     ...meta,

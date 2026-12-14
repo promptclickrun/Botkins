@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { moveBot } from "../src/moveBot.ts";
 import { settleChatDisplay } from "../src/chatDisplay.ts";
+import { defaultThreadProject, projectRef } from "../src/threadProject.ts";
+import { scopeRemoteSnapshot } from "../desktop/unified-hosts.mjs";
 import { leftEmpty, newChatToReuse } from "../src/emptyChat.ts";
 import { commitInterim, finishReply } from "../desktop/transcript.mjs";
 
@@ -131,6 +133,26 @@ test("a chat nobody wrote in is archived when it is left; every other chat is ke
   assert.equal(leftEmpty(undefined, idle), false, "a chat that is gone");
 });
 
+test("a device default follows its computer across views but not a matching ID on another computer", () => {
+  const remote = { using: { id: "work" } };
+  const ref = projectRef({ remote }, { id: "p" });
+  const host = { id: "work", state: "online" };
+  const project = { id: "rh~work~p", hostId: "work" };
+  const state = { settings: settleChatDisplay({ defaultProjectRef: ref }), projects: [{ id: "p" }, project],
+    bots: [{ id: "here" }, { id: "there", hostId: "work" }], remote: { unified: true, unifiedHosts: [host] } };
+  assert.equal(defaultThreadProject(state, "there"), project);
+  assert.equal(defaultThreadProject(state, "here"), undefined);
+  assert.equal(defaultThreadProject({ ...state, projects: [{ id: "p" }] }), undefined);
+  assert.equal(defaultThreadProject({ ...state, settings: settleChatDisplay({}) }), undefined);
+  const restricted = scopeRemoteSnapshot({ settings: { access: { allBots: false } },
+    bots: [{ id: "granted", access: { projects: ["p"] } }, { id: "blocked" }] }, { hostId: "work" });
+  state.bots = restricted.bots;
+  assert.equal(defaultThreadProject(state, "rh~work~granted"), project);
+  assert.equal(defaultThreadProject(state, "rh~work~blocked"), undefined);
+  host.member = true;
+  assert.equal(defaultThreadProject(state), undefined);
+});
+
 test("Start a new chat reuses the bot's empty new chat, listed or archived, before making another", () => {
   const idle = { streams: {}, queued: {} };
   const chat = (id, more = {}) => ({ id, botId: "pip", title: "New chat", time: 1, messages: [], ...more });
@@ -138,6 +160,9 @@ test("Start a new chat reuses the bot's empty new chat, listed or archived, befo
   const pick = (chats, state = idle) => newChatToReuse(chats, "pip", state)?.id;
   assert.equal(pick([talk]), undefined, "a conversation is never reused");
   assert.equal(pick([talk, chat("blank")]), "blank");
+  const blanks = [chat("plain"), chat("other", { projectId: "p2" }), chat("folder", { projectId: "p1", folder: "other" }), chat("match", { projectId: "p1" })];
+  assert.equal(newChatToReuse(blanks, "pip", idle, "owner", { id: "p1" })?.id, "match");
+  assert.equal(newChatToReuse(blanks, "pip", idle, "owner", { id: "p1", folder: "repo", mode: "plan" }), undefined);
   assert.equal(pick([talk, chat("old", { archived: true, time: 2 }), chat("newer", { archived: true, time: 5 })]), "newer", "the newest archived one");
   assert.equal(pick([chat("archived", { archived: true, time: 8 }), chat("listed", { time: 1 })]), "listed", "one still in the lists comes first");
   assert.equal(pick([chat("scouts", { botId: "scout" })]), undefined, "another bot's");
