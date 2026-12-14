@@ -102,6 +102,7 @@ export class InboxStore {
   markResumed(context: HostContext, eventId: EventId): void;
   discardResume(context: HostContext, eventId: EventId): void;
   retireInbound(context: HostContext, requestId: RequestId): EventId | null;
+  endRemote(context: CallerContext, requestId: RequestId, leaseId: LeaseId, outcome: "rejected" | "canceled", record: (id: EventId) => void): EventId;
   removeConversation(context: HostContext, conversationId: ConversationId): void;
   cleanup(context: HostContext, options?: Batch): number;
   close(): void;
