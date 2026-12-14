@@ -71,7 +71,7 @@ export function TaskPipelinePanel({
   people,
   openChat,
   fail,
-  onDecided,
+  onApproved,
 }: {
   task: BotTask;
   pipeline: TaskPipeline;
@@ -79,7 +79,7 @@ export function TaskPipelinePanel({
   people: readonly PersonOption[];
   openChat: (chatId: string) => void;
   fail: (e: unknown) => void;
-  onDecided?: () => void;
+  onApproved: () => void;
 }) {
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
@@ -94,7 +94,7 @@ export function TaskPipelinePanel({
       await api.taskStageGate(task.id, decision, note.trim());
       setNote("");
       setSending(false);
-      onDecided?.();
+      if (decision === "approve") onApproved();
     } catch (e) {
       fail(e);
     } finally {
