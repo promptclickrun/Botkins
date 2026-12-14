@@ -18,6 +18,17 @@ const HANDLE_TTL_MS = 35 * 60_000;
 const MAX_CARD_SCRUB_TTL_MS = 24 * 60 * 60_000;
 const PENDING = new Set(["created", "pending_approval", "requires_action", "approved"]);
 const ACTIVE = new Set([...PENDING, "filled", "pending_otp"]);
+const INSPECTION_CODES = new Set(["saved_card_only", "duplicate_fields", "invalid_fields", "multiple_submit_buttons", "ambiguous_scope",
+  "no_card_fields", "no_token_target", "no_submit_button", "checkout_changed", "order_mismatch", "amount_mismatch",
+  "total_unreadable", "total_mismatch", "cross_site_action", "origin_changed", "frame_origin", "scripted_browser", "checkout_unverified"]);
+
+function refuseInspection(state, reason) {
+  const code = INSPECTION_CODES.has(reason) ? reason : "checkout_unverified";
+  state.wallet.recordAudit({ action: `refused_${code}`, status: "refused", credentialType: state.credentialType, test: state.test });
+  const hint = code === "scripted_browser" ? " Restart built-in Chromium before checkout." :
+    code === "saved_card_only" ? " Open Add new card to show the card fields." : "";
+  throw Object.assign(new Error(`Refused protected checkout. (${code})${hint}`), { code });
+}
 
 function checkoutOrigin(raw) {
   try {
@@ -221,9 +232,13 @@ export class AgentPayments {
     const result = await bridge.paymentInspect(state.browserDeviceId, {
       tabId: state.tabId, origin: state.tabOrigin, phase, credentialType: state.credentialType,
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
-    }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal });
+    }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal }).catch(err => {
+      if (phase !== "receipt" && INSPECTION_CODES.has(err?.code)) refuseInspection(state, err.code);
+      throw err;
+    });
     if (phase === "receipt") return result?.receipt;
     this.#check(state);
+    if (result?.supported === false && result.refusalCode) refuseInspection(state, result.refusalCode);
     if (state.manual) return manualFillTarget(state, result);
     return checkoutOrder(result, state.tabOrigin, state.credentialType);
   }
@@ -365,6 +380,7 @@ export class AgentPayments {
         throw new Error("Checkout tab does not match merchantUrl.");
       }
       const order = state.order = await this.#inspect(state, "review");
+      if (!manual && (order.amount !== input.amount || order.currency !== input.currency.toLowerCase())) refuseInspection(state, "total_mismatch");
       if (!manual) checkOrderTerms(order, { ...args, currency: input.currency });
       state.merchantUrl = order.origin;
       state.merchantAccountId = order.merchantAccountId;
@@ -553,6 +569,10 @@ export class AgentPayments {
       outcome = await (isCard ? bridge.paymentCardFill : bridge.paymentLptFill).call(bridge, browserDeviceId, payload, { signal: controller.signal });
     } catch (err) {
       const safe = new Error(redactPaymentSecrets(err?.message || "Payment failed.", secrets, cvcs));
+      if (INSPECTION_CODES.has(err?.code)) {
+        safe.code = err.code;
+        if (state.dispatched) state.wallet.recordAudit({ action: `refused_${safe.code}`, status: "refused", credentialType: state.credentialType, test: state.test });
+      }
       if (err?.secretTabProtected === true) {
         safe.secretTabProtected = true;
         safe.message += " (The payment tab remains locked and protected.)";

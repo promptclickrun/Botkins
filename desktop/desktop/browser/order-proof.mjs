@@ -1,7 +1,7 @@
 // Serialized as a function into Chromium's isolated world by both payment adapters.
 // No external bindings, page scripts, caller selectors or payment field values. Only
 // inspection may await a digest. The final comparison and click share one JS task.
-export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId }, target) {
+export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount, currency, merchantAccountId }, target, mirrored) {
   const fail = () => { throw new Error(); };
   const refused = { refused: "order_mismatch" };
   try {
@@ -161,11 +161,12 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     }
 
     const [button] = buttons;
-    if (buttons.length !== 1 || button.tagName !== "BUTTON" || all("[data-order-status],[data-order-id]").length) fail();
+    if (!button || (buttons.length > 1 && !mirrored?.(buttons)) || button.tagName !== "BUTTON" || all("[data-order-status],[data-order-id]").length) fail();
     const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
     if (!caption || (caption[1] && price(caption[1]) !== amount)) fail();
     const form = button.form || button.closest("form");
-    const scope = button.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || form;
+    const scope = button.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || form ||
+      (mirrored && buttons.length > 1 && button.closest('[data-reactroot],#root,#__next'));
     const inScope = el => scope.contains(el) || (shop && el.closest(".order-summary"));
     if (!scope || !rows.length || !totals.every(inScope) || !rows.every(inScope)) fail();
     const destination = [form?.getAttribute("action"), button.getAttribute("formaction")].map(action => {
@@ -185,6 +186,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     const facts = { ...base, lineItems, totals: adjustments, delivery: clean(parts.join(", "), 240), expressCheckout: false };
     const pin = globalThis.__botkinsOrderPin;
     const matches = pin && pin.tabId === tabId && pin.href === url.href && pin.rawId === rawId && pin.button === button &&
+      pin.buttons?.length === buttons.length && buttons.every((el, i) => pin.buttons[i] === el) &&
       pin.form === form && same(pin.destination, destination) && same(pin.facts, facts) && !pin.used;
     if (phase === "recheck") {
       if (!matches || !pin.checkout) fail();
@@ -192,7 +194,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     }
     if (phase === "quote") {
       if (pin?.used) fail();
-      const next = { tabId, href: url.href, rawId, button, form, destination, facts };
+      const next = { tabId, href: url.href, rawId, button, buttons, form, destination, facts };
       globalThis.__botkinsOrderPin = next;
       return identify().then(checkoutId => {
         next.checkout = { checkoutId, ...facts };
