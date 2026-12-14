@@ -1,7 +1,7 @@
 // Live task updates ("task-interject-v1"): interjecting into active runs, between-stage queuing with
 // persisted seenUpdateId cursor, running task_update/tasks.save edits with short details diffs,
 // non-steer harness fallback ("Delivered at the next turn."), permissions & author framing,
-// 1/10s burst coalescing, pipeline gates/send-backs, CLI/Link RPC, and restart persistence.
+// ordered burst steering, pipeline gates/send-backs, CLI/Link RPC, and restart persistence.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -254,7 +254,6 @@ test("3. running task_update and tasks.save update details (short diff), title, 
   const dir = makeTempDir(t);
   const fake = makeSteerableClient();
   const ws = new Workspace(dir, fake.client, () => {});
-  ws.tasks.steerCoalesceMs = 0; // disable coalesce delay in this test to verify each edit's steer independently
   t.after(() => ws.stop());
   const pip = ws.state.bots[0].id;
   const scout = ws.state.bots[1].id;
@@ -503,11 +502,10 @@ test("5. permissions, author framing, length cap, Link RPC validation, and CLI c
   assert.equal(toolOut.update.text, "Tool update");
 });
 
-test("6. rate-limiting coalesces bursts within the window into one steer, and turn completion cancels pending timers without double delivery", async (t) => {
+test("6. rapid updates steer the same session in order without a cooldown or next-turn replay", async (t) => {
   const dir = makeTempDir(t);
   const fake = makeSteerableClient();
   const ws = new Workspace(dir, fake.client, () => {});
-  ws.tasks.steerCoalesceMs = 80; // short window for fast deterministic test (production default is 10_000ms)
   t.after(() => ws.stop());
   const pip = ws.state.bots[0].id;
 
@@ -516,40 +514,23 @@ test("6. rate-limiting coalesces bursts within the window into one steer, and tu
   const task = ws.tasks.get(taskId);
   await until("steerable", () => !!ws.active.get(task.chatId)?.deliverSteer);
 
-  // First interject steers immediately; 2nd and 3rd within window coalesce into ONE steer.
-  const r1 = await ws.tasks.interject(taskId, "Update one", { by: "person" });
-  const r2 = await ws.tasks.interject(taskId, "Update two", { by: "person" });
-  const r3 = await ws.tasks.interject(taskId, "Update three", { by: "person" });
-  assert.equal(r1.delivery, "steered");
-  assert.equal(r2.delivery, "coalescing");
-  assert.equal(r3.delivery, "coalescing");
-  assert.equal(fake.allSteers.length, 1, "only 1 steer sent immediately during burst");
-
-  await until("coalesced burst steered as one message", () => fake.allSteers.length === 2);
-  assert.match(fake.allSteers[1].prompt, /Update two/);
-  assert.match(fake.allSteers[1].prompt, /Update three/);
-  assert.equal(task.seenUpdateId, r3.update.id);
-
-  // Now queue another coalescing update right before the turn ends -> timer cancels and next turn receives it once.
-  const r4 = await ws.tasks.interject(taskId, "Update four during cooldown", { by: "person" });
-  assert.equal(r4.delivery, "coalescing");
-  fake.sessions[0].finishCurrent("First pass done.");
+  const session = fake.sessions[0];
+  session.emit({ type: "tool.execution_start", data: { toolCallId: "held", toolName: "read" } });
+  const messages = ["Update one", "Update two", "Update three"];
+  for (const text of messages) {
+    const result = await ws.tasks.interject(taskId, text);
+    assert.equal(result.delivery, "steered");
+  }
+  assert.equal(fake.allTurns.length, 1);
+  assert.ok(fake.allSteers.every((s) => s.session === session));
+  assert.deepEqual(session.steers.join("\n").match(/Update \w+/g), messages);
+  session.emit({ type: "tool.execution_complete", data: { toolCallId: "held", success: true } });
+  session.finishCurrent("First pass done.");
   await until("task in review", () => task.status === "review");
-  assert.equal(r4.update.delivery, "queued", "pending coalescing update becomes queued when turn ends");
-  assert.equal(task.seenUpdateId, r3.update.id, "r4 remains unseen after turn ends");
-
-  // Wait past the old coalesce window to prove the cancelled timer never fires a stray steer.
-  await new Promise((r) => setTimeout(r, 120));
-  assert.equal(fake.allSteers.length, 2, "cancelled timer never fired");
-
-  // Next turn delivers r4 exactly once and advances cursor to r4.
   ws.tasks.move(taskId, "ready", { by: "person" });
   ws.tasks.start(taskId);
   await until("turn 2 started", () => fake.allTurns.length === 2);
-  assert.match(fake.allTurns[1].prompt, /Update four during cooldown/);
-  assert.ok(!fake.allTurns[1].prompt.includes("Update two"), "already-steered updates are not re-delivered");
-  assert.equal(task.seenUpdateId, r4.update.id);
-
+  assert.doesNotMatch(fake.allTurns[1].prompt, /Update (one|two|three)/);
   fake.sessions.at(-1).finishCurrent("Second pass done.");
   await until("turn 2 done", () => task.status === "review");
 });
@@ -660,7 +641,6 @@ test("9. failed steer u1 followed by successful steer u2 delivers both u1 and u2
   const dir = makeTempDir(t);
   const fake = makeSteerableClient();
   const ws = new Workspace(dir, fake.client, () => {});
-  ws.tasks.steerCoalesceMs = 0;
   t.after(() => ws.stop());
   const pip = ws.state.bots[0].id;
 
@@ -679,13 +659,11 @@ test("9. failed steer u1 followed by successful steer u2 delivers both u1 and u2
     return origDeliver(payload);
   };
 
-  const r1 = await ws.tasks.interject(taskId, "First update that fails initial steer", { by: "person" });
+  const first = ws.tasks.interject(taskId, "First update that fails initial steer", { by: "person" });
+  const second = ws.tasks.interject(taskId, "Second update that succeeds", { by: "person" });
+  const [r1, r2] = await Promise.all([first, second]);
   assert.equal(r1.delivery, "next_turn");
   assert.equal(r1.deliveryNote, "Delivered at the next turn.");
-  assert.equal(task.seenUpdateId, undefined);
-  assert.equal(fake.allSteers.length, 0);
-
-  const r2 = await ws.tasks.interject(taskId, "Second update that succeeds", { by: "person" });
   assert.equal(r2.delivery, "steered");
   assert.equal(fake.allSteers.length, 1);
   assert.match(fake.allSteers[0].prompt, /First update that fails initial steer/);
@@ -703,7 +681,6 @@ test("10. Botkins Standard (interruptsForSteering: true) steers live, while stan
   const dir = makeTempDir(t);
   const fake = makeSteerableClient();
   const ws = new Workspace(dir, fake.client, () => {});
-  ws.tasks.steerCoalesceMs = 0;
   t.after(() => ws.stop());
   const pip = ws.state.bots[0].id;
 

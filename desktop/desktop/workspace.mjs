@@ -1161,7 +1161,6 @@ export class Workspace {
     }
     this.feedUpkeep?.stop();
     this.pipelines?.close();
-    this.tasks?.close?.();
     for (const [id, { chat }] of this.childWork.live) this.childWork.stop(chat.id, id);
     for (const task of this.active.values()) {
       task.verifier?.abort();

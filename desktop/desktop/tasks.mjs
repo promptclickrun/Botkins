@@ -67,7 +67,6 @@ const PER_TURN = 10; // tasks a bot may create in one turn
 const MAX_OPEN = 200; // unfinished tasks on the board
 const MAX_HISTORY = 50;
 const MAX_UPDATES = 100;
-export const STEER_COALESCE_MS = 10_000; // at most 1 live steer every 10s per task; bursts coalesce into one
 export const MAX_TASK_DETAILS = 100_000; // characters for full plans and specs in task/epic details
 export const MAX_DEPENDS = 8; // tasks one task may wait on
 const MAX_DEPTH = 5; // a task, its parent, that one's parent, and so on
@@ -197,12 +196,9 @@ export function allowedTransition(from, to) {
 }
 
 export class Tasks {
-  constructor(ws, { stopIdleMs = STOP_IDLE_MS, steerCoalesceMs = STEER_COALESCE_MS } = {}) {
+  constructor(ws, { stopIdleMs = STOP_IDLE_MS } = {}) {
     this.ws = ws;
     this.stopIdleMs = stopIdleMs;
-    this.steerCoalesceMs = steerCoalesceMs;
-    this.steerState = new Map();
-    this.inFlightSteerIds = new Map();
     ws.state.tasks ??= [];
     // A working task follows its recovered run through the normal completion listener.
     // A task stopped by the person keeps its idle grace window across restart unless already expired.
@@ -237,14 +233,6 @@ export class Tasks {
     // Seamless 1-to-1 Actor role migration on existing tasks + one-time fold of project to-dos.
     this.migrateRoles();
     this.migrateProjectTodos();
-  }
-  /** Clears any pending steer-coalescing timers when the workspace closes. */
-  close() {
-    for (const state of this.steerState.values()) {
-      if (state.timer) clearTimeout(state.timer);
-    }
-    this.steerState.clear();
-    this.inFlightSteerIds.clear();
   }
   /** Known people on this computer: "owner" plus every team member. */
   people() {
@@ -696,13 +684,6 @@ export class Tasks {
       else delete task.stageRun.seenUpdateId;
     }
   }
-  /** Returns unseen updates on `task` not currently in-flight on a live steer call. */
-  deliverableUnseenUpdates(task) {
-    const unseen = this.unseenUpdates(task);
-    const inFlight = this.inFlightSteerIds.get(task.id);
-    if (!inFlight?.size) return unseen;
-    return unseen.filter((u) => !inFlight.has(u.id));
-  }
   /** Builds the top "Updates" context block prepended to task and pipeline stage prompts. */
   formatUpdatesSection(task, updates) {
     if (!Array.isArray(updates) || !updates.length) return "";
@@ -728,44 +709,23 @@ export class Tasks {
     }
     return null;
   }
-  /** Cancels any pending coalesce timer for `taskId` (marking still-pending coalescing updates as queued for the next turn/stage). */
-  cancelCoalesce(taskId, { markQueued = false } = {}) {
-    const state = this.steerState.get(taskId);
-    if (!state) return;
-    if (state.timer) {
-      clearTimeout(state.timer);
-      state.timer = null;
-    }
-    if (markQueued && state.pendingIds.length) {
-      const task = this.all.find((t) => t.id === taskId);
-      if (task?.updates?.length) {
-        const pendingSet = new Set(state.pendingIds);
-        for (const u of task.updates) {
-          if (pendingSet.has(u.id) && u.delivery === "coalescing") {
-            u.delivery = "queued";
-          }
-        }
-      }
-    }
-    state.pendingIds = [];
-  }
-  /** Steers one or more updates into `chatId`, advancing `seenUpdateId` only on confirmed acceptance. */
-  async steerEntries(task, chatId, entries) {
-    if (!entries.length) return { delivery: "queued" };
-    let inFlight = this.inFlightSteerIds.get(task.id);
-    if (!inFlight) {
-      inFlight = new Set();
-      this.inFlightSteerIds.set(task.id, inFlight);
-    }
-    for (const u of entries) inFlight.add(u.id);
-    const combined = entries.map((u) => this.formatTaskUpdate(task, u)).join("\n\n");
-    let res;
+  /** Serialize admissions on this turn. Read the cursor only after the previous admission settles:
+   * a failed steer must be included with the next burst, never skipped by a later success. */
+  async flushUpdates(task, chatId, active) {
+    while (active.taskUpdateFlush) await active.taskUpdateFlush;
+    if (this.ws.closing || this.activeTaskChat(task)?.active !== active || !this.ws.canSteerTaskTurn(active)) return;
+    const entries = this.unseenUpdates(task);
+    if (!entries.length) return;
+    active.taskUpdateFlush = this.steerEntries(task, chatId, entries);
     try {
-      res = await this.ws.steerTaskUpdate(chatId, combined, { taskId: task.id });
+      await active.taskUpdateFlush;
     } finally {
-      for (const u of entries) inFlight.delete(u.id);
-      if (!inFlight.size) this.inFlightSteerIds.delete(task.id);
+      delete active.taskUpdateFlush;
     }
+  }
+  async steerEntries(task, chatId, entries) {
+    const combined = entries.map((u) => this.formatTaskUpdate(task, u)).join("\n\n");
+    const res = await this.ws.steerTaskUpdate(chatId, combined, { taskId: task.id });
     if (res?.steered) {
       for (const u of entries) {
         u.delivery = "steered";
@@ -773,7 +733,7 @@ export class Tasks {
       }
       this.markUpdatesSeen(task, entries[entries.length - 1].id);
       this.ws.save();
-      return { delivery: "steered", chatId };
+      return;
     }
     const note = "Delivered at the next turn.";
     for (const u of entries) {
@@ -781,48 +741,6 @@ export class Tasks {
       u.deliveryNote = note;
     }
     this.ws.save();
-    return { delivery: "next_turn", deliveryNote: note };
-  }
-  /** Flushes all unseen updates for `taskId` once the rate-limit window elapses. */
-  async flushCoalescedSteer(taskId) {
-    const state = this.steerState.get(taskId);
-    if (!state) return;
-    if (state.timer) {
-      clearTimeout(state.timer);
-      state.timer = null;
-    }
-    state.pendingIds.splice(0);
-    if (this.ws.closing) return;
-    const task = this.all.find((t) => t.id === taskId);
-    if (!task) return;
-    // Always steer ALL unseen updates together so linear `seenUpdateId` never jumps over an earlier update.
-    const entries = this.deliverableUnseenUpdates(task);
-    if (!entries.length) return;
-    const live = this.activeTaskChat(task);
-    if (!live) {
-      for (const u of entries) u.delivery = "queued";
-      this.ws.save();
-      return;
-    }
-    if (!this.ws.canSteerTaskTurn(live.active)) {
-      if (this.ws.isTaskTurnStartingSteer?.(live.active)) {
-        for (const u of entries) {
-          u.delivery = "queued";
-          delete u.deliveryNote;
-        }
-        this.ws.save();
-        return;
-      }
-      const note = "Delivered at the next turn.";
-      for (const u of entries) {
-        u.delivery = "next_turn";
-        u.deliveryNote = note;
-      }
-      this.ws.save();
-      return;
-    }
-    state.lastSteerAt = Date.now();
-    await this.steerEntries(task, live.chatId, entries);
   }
   /** Called by Workspace when a running turn attaches `deliverSteer`: flushes all unseen updates cleanly. */
   async onTurnSteerable(chatId, active) {
@@ -831,45 +749,13 @@ export class Tasks {
     if (!taskId) return;
     const task = this.all.find((t) => t.id === taskId && t.status === "working");
     if (!task) return;
-    const pending = this.deliverableUnseenUpdates(task);
-    if (!pending.length) return;
-    const now = Date.now();
-    let state = this.steerState.get(task.id);
-    if (!state) {
-      state = { lastSteerAt: 0, pendingIds: [], timer: null };
-      this.steerState.set(task.id, state);
-    }
-    if (state.lastSteerAt > 0 && now - state.lastSteerAt < this.steerCoalesceMs) {
-      for (const u of pending) {
-        if (!state.pendingIds.includes(u.id)) state.pendingIds.push(u.id);
-        u.delivery = "coalescing";
-        delete u.deliveryNote;
-      }
-      if (!state.timer) {
-        const delay = Math.max(0, state.lastSteerAt + this.steerCoalesceMs - now);
-        state.timer = setTimeout(() => { void this.flushCoalescedSteer(task.id); }, delay);
-        state.timer.unref?.();
-      }
-      this.ws.save();
-      return;
-    }
-    if (state.timer) {
-      clearTimeout(state.timer);
-      state.timer = null;
-    }
-    state.pendingIds = [];
-    state.lastSteerAt = now;
-    await this.steerEntries(task, chatId, pending);
+    await this.flushUpdates(task, chatId, active);
   }
-  /**
-   * Appends a task update to `task.updates[]` (synchronously persisted before any async steer)
-   * and delivers it live via steer if the assignee's turn is actively running on a steerable harness,
-   * coalescing bursts (at most 1 steer per `steerCoalesceMs`) or queueing for the next turn/stage.
-   */
-  recordUpdate(task, { by = "person", text, kind = "update", deliver = true, recordHistory = true } = {}) {
+  /** Persist before admission. The harness owns the next safe tool boundary. */
+  async recordUpdate(task, { by = "person", text, kind = "update", deliver = true, recordHistory = true } = {}) {
     const cleanKind = TASK_UPDATE_KINDS.includes(kind) ? kind : "update";
     const cleanText = String(text ?? "").trim().slice(0, MAX_TASK_UPDATE_CHARS);
-    if (!cleanText) return Promise.resolve(null);
+    if (!cleanText) return null;
     const now = Date.now();
     const author = this.updateAuthorMeta(by, task);
     task.updates ??= [];
@@ -891,97 +777,23 @@ export class Tasks {
     task.updatedAt = now;
 
     const live = deliver ? this.activeTaskChat(task) : null;
-    if (!live) {
-      if (recordHistory) {
-        this.recordHistory(task, task.status, task.status, {
-          by: author.by,
-          note: (cleanKind === "correction" ? "Correction: " : cleanKind === "update" ? "Update: " : "") + cleanText.slice(0, 600),
-          at: now,
-        });
-      }
-      this.ws.save();
-      this.ws.events?.emit("task.updated", { task, update: entry });
-      return Promise.resolve({ task, update: entry, delivery: "queued" });
-    }
-
-    if (!this.ws.canSteerTaskTurn(live.active)) {
-      // Turn is still starting up on a steerable harness before `deliverSteer` attaches:
-      // keep it queued (no false-negative "Delivered at the next turn.") and let `onTurnSteerable` flush it.
-      if (this.ws.isTaskTurnStartingSteer?.(live.active)) {
-        if (recordHistory) {
-          this.recordHistory(task, task.status, task.status, {
-            by: author.by,
-            note: (cleanKind === "correction" ? "Correction: " : cleanKind === "update" ? "Update: " : "") + cleanText.slice(0, 600),
-            at: now,
-          });
-        }
-        this.ws.save();
-        this.ws.events?.emit("task.updated", { task, update: entry });
-        return Promise.resolve({ task, update: entry, delivery: "queued" });
-      }
-      const deliveryNote = "Delivered at the next turn.";
+    const steer = live && this.ws.canSteerTaskTurn(live.active);
+    if (live && !steer && !this.ws.isTaskTurnStartingSteer?.(live.active)) {
       entry.delivery = "next_turn";
-      entry.deliveryNote = deliveryNote;
-      if (recordHistory) {
-        this.recordHistory(task, task.status, task.status, {
-          by: author.by,
-          note: (cleanKind === "correction" ? "Correction: " : cleanKind === "update" ? "Update: " : "") + cleanText.slice(0, 500) + " (" + deliveryNote + ")",
-          at: now,
-        });
-      }
-      this.ws.save();
-      this.ws.events?.emit("task.updated", { task, update: entry });
-      return Promise.resolve({ task, update: entry, delivery: "next_turn", deliveryNote });
+      entry.deliveryNote = "Delivered at the next turn.";
     }
-
-    let state = this.steerState.get(task.id);
-    if (!state) {
-      state = { lastSteerAt: 0, pendingIds: [], timer: null };
-      this.steerState.set(task.id, state);
-    }
-    if (state.lastSteerAt > 0 && now - state.lastSteerAt < this.steerCoalesceMs) {
-      entry.delivery = "coalescing";
-      if (!state.pendingIds.includes(entry.id)) state.pendingIds.push(entry.id);
-      if (!state.timer) {
-        const delay = Math.max(0, state.lastSteerAt + this.steerCoalesceMs - now);
-        state.timer = setTimeout(() => { void this.flushCoalescedSteer(task.id); }, delay);
-        state.timer.unref?.();
-      }
-      if (recordHistory) {
-        this.recordHistory(task, task.status, task.status, {
-          by: author.by,
-          note: (cleanKind === "correction" ? "Correction: " : cleanKind === "update" ? "Update: " : "") + cleanText.slice(0, 600),
-          at: now,
-        });
-      }
-      this.ws.save();
-      this.ws.events?.emit("task.updated", { task, update: entry });
-      return Promise.resolve({ task, update: entry, delivery: "coalescing" });
-    }
-
-    if (state.timer) {
-      clearTimeout(state.timer);
-      state.timer = null;
-    }
-    state.pendingIds = [];
-    state.lastSteerAt = now;
     if (recordHistory) {
       this.recordHistory(task, task.status, task.status, {
         by: author.by,
-        note: (cleanKind === "correction" ? "Correction: " : cleanKind === "update" ? "Update: " : "") + cleanText.slice(0, 600),
+        note: (cleanKind === "correction" ? "Correction: " : cleanKind === "update" ? "Update: " : "") +
+          (entry.deliveryNote ? cleanText.slice(0, 500) + " (" + entry.deliveryNote + ")" : cleanText.slice(0, 600)),
         at: now,
       });
     }
     this.ws.save();
     this.ws.events?.emit("task.updated", { task, update: entry });
-    // Steer ALL unseen updates together so a previously failed or startup-queued update is never skipped.
-    const batch = this.deliverableUnseenUpdates(task);
-    return this.steerEntries(task, live.chatId, batch.length ? batch : [entry]).then((res) => ({
-      task,
-      update: entry,
-      delivery: res.delivery,
-      ...(res.deliveryNote && { deliveryNote: res.deliveryNote }),
-    }));
+    if (steer) await this.flushUpdates(task, live.chatId, live.active);
+    return { task, update: entry, delivery: entry.delivery, ...(entry.deliveryNote && { deliveryNote: entry.deliveryNote }) };
   }
   /**
    * Public entry point for interjecting an update or correction into a task.
@@ -1613,7 +1425,6 @@ export class Tasks {
   remove(id) {
     const task = this.get(id);
     if (task.status === "working" && !this.isStoppedIdle(task)) throw new Error("Stop the task's chat before deleting it.");
-    this.cancelCoalesce(task.id);
     this.clearPendingReviews(task.id);
     this.clearScratch(task);
     this.ws.state.tasks = this.all.filter((t) => t !== task);
@@ -1786,7 +1597,6 @@ export class Tasks {
     // Reuse the task's chat unless it is gone or busy with something else; then start a fresh one.
     const reuse = Boolean(task.chatId && this.ws.state.chats.some((c) => c.id === task.chatId && c.botId === task.botId) && !this.ws.active.has(task.chatId));
     const chatId = reuse ? task.chatId : this.ws.createChat(task.botId, "Task · " + task.title.slice(0, 80));
-    this.cancelCoalesce(task.id, { markQueued: true });
     const unseen = this.unseenUpdates(task);
     const prevSeenId = task.seenUpdateId;
     const prevSeenSeq = task.seenUpdateSeq;
@@ -2101,7 +1911,6 @@ export class Tasks {
     const taskId = run.taskId || run.chatTaskId;
     const task = taskId ? this.all.find((t) => t.id === taskId) : null;
     if (!task || task.status !== "working") return;
-    this.cancelCoalesce(task.id, { markQueued: true });
     if (this.ws.pipelines?.handlesRun(task, run)) return this.ws.pipelines.runFinished(task, run);
     if (task.runId && task.runId !== run.id && task.chatId && this.ws.active?.has(task.chatId)) return;
     const from = task.status;
@@ -2550,7 +2359,7 @@ export class Tasks {
       tool(
         "task_interject",
         "Send a live update or correction directly to a Task Board job (never hunt for the task's chat id or shell out to `botkins chat`). Allowed only for the task's creator, orchestrator, reviewers, or owner. " +
-          "When the assignee's turn is running on a steerable harness (Botkins, Copilot, native ChatGPT), the update steers live at the next tool boundary (coalesced to at most 1 steer every 10s). " +
+          "When the assignee's turn is running on a steerable harness (Botkins, Copilot, native ChatGPT), the update steers live at the next tool boundary in arrival order. " +
           "When idle, between stages, waiting at a gate, or on a harness without live steering, it queues onto the task and lands in the top Updates section of the next turn or stage prompt.",
         {
           id: { type: "string", description: "Task id from task_list." },

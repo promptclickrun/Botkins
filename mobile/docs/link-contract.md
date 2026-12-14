@@ -758,7 +758,7 @@ Allows the owner, task creator, orchestrator, and reviewers to send live updates
 
 - `interjectTask(id, text, options?)` → `{ id, update, delivery, deliveryNote? }`. `text` is 1 to 4,000 characters; `options.kind` is `"update"` (default) or `"correction"`. Persists `BotTask.updates[]` (`{ id, seq, at, by, byName, byRole, roleDesc?, text, kind, delivery, deliveryNote? }`) and appends to `BotTask.history[]`.
 - `saveTask` on a running task updates `title`, `body` (sending a short line diff), `priority`, `attachments`, `targetDate`, `shipBypassRules`, and `reviewers`/`orchestrator`/`verifier`, while still refusing `assignee`, `model`, `kind`, `pipelineId`, or link changes.
-- Active turns on steerable harnesses (Botkins, Copilot, native ChatGPT) receive `[Task update from <name>, <time>: <text>]` live at the next tool boundary, rate-limited to at most one steer every 10 seconds per task with bursts coalesced into one. Idle runs, pipeline gates, send-backs, and harnesses without live steering (`delivery: "next_turn"`, `deliveryNote: "Delivered at the next turn."`) queue via the persisted `BotTask.seenUpdateId` cursor into the top Updates section of the next turn or stage prompt.
+- Active turns on steerable harnesses (Botkins, Copilot, native ChatGPT) receive `[Task update from <name>, <time>: <text>]` live at the next tool boundary in arrival order. Idle runs, pipeline gates, send-backs, and harnesses without live steering (`delivery: "next_turn"`, `deliveryNote: "Delivered at the next turn."`) queue via the persisted `BotTask.seenUpdateId` cursor into the top Updates section of the next turn or stage prompt.
 
 ### Task pipelines ("task-pipelines-v1")
 
