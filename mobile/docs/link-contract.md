@@ -287,6 +287,8 @@ The host can send fragmented MP4 with H.264 or WebM with VP8. Append each chunk 
 
 ## Working browser tab (`screen-tab-v1`)
 
+With `screen-tab-recovery-v1`, when a paused tab cannot be viewed or Control is unavailable, `show` can return a recovery-only viewer (`kind: "recovery"`, `phase: "paused"`, `tabId: 0`, `canControl: false`). This viewer has no picture, browser identity, input or lease, even on Control. Only `stop` and `back` with `{ id, recovery: true, confirmed: true }` are valid. Confirm only after finishing private entry. The host checks live private fields or verifies closure before resuming. The owner can request `show` with `{ recovery: true }` even with sharing off. Never send a recovery confirmation to a host that did not return a recovery viewer.
+
 Only an owner phone or desktop may call `link.screen.tab(action, options)`. Use the existing Screen owner check and level. Never start a grant from a card. Older hosts and clients continue to use displays. A missing tab is an error, not permission to try the primary display, a recent window image or another tab.
 
 `show` starts a viewer on explicit request. It returns `{ id, kind, tabId, phase, canControl, frame?, browser? }`. `kind` is `native` or `extension`. A native `frame` uses the still-frame shape, without activity. For an extension, show the paired browser name and local tab number instead of a picture. Use the tab on that browser. The viewer ID belongs to one authenticated session. Never store it or put it in a chat, log or URL.

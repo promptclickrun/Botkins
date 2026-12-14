@@ -477,10 +477,23 @@ class Checkout {
     if (!guarded()) return outcome({ refused: "cross_site_action" });
     if (args.submit !== true) return outcome();
     if (!this.submitter) return outcome({ refused: "no_submit_button" });
-    const result = await this.submitter.run(function(order) { return this.submit(null, order); }, { ...this.proof, phase: "submit" });
-    if (!result.refused && result.submitted !== true) throw new Error();
-    await Promise.all(guards.map(guard => guard.waitForBlock(150, this.signal)));
-    return outcome(guards.some(guard => guard.blocked) ? { refused: "cross_site_action" } : result);
+    // Navigation can destroy the isolated world before CDP returns the click.
+    // Only a refusal from the pre-click checks can undo this receipt binding.
+    lock.order = structuredClone(this.proof.expectedOrder);
+    const unknown = () => ({ ...outcome(), submitted: null, submitUnknown: true, pageTotal: null });
+    try {
+      const result = await this.submitter.run(function(order) { return this.submit(null, order); },
+        { ...this.proof, expectedOrder: lock.order, phase: "submit" });
+      if (REFUSALS.has(result?.refused) && result.submitted == null) {
+        delete lock.order;
+        return outcome(result);
+      }
+      if (result?.submitted !== true) return unknown();
+      await Promise.all(guards.map(guard => guard.waitForBlock(150, this.signal)));
+      return guards.some(guard => guard.blocked) ? unknown() : outcome(result);
+    } catch {
+      return unknown();
+    }
   }
 
   async close() {
@@ -563,7 +576,9 @@ export class NativePayments {
       checkout = new Checkout(engine, tab, args, card, options.signal);
       if (receipt) {
         checkout.proof.expectedOrder = lock.order;
-        const result = await checkout.readProof("receipt");
+        // A new document may be replacing the submit page. A missing execution
+        // context is not a refusal or a receipt. Leave the original lock intact.
+        const result = await checkout.readProof("receipt").catch(() => null);
         return result?.receipt ? result : { supported: false };
       }
       const supported = await checkout.open();
@@ -583,9 +598,7 @@ export class NativePayments {
           pin?.card !== card || checkout.id !== pin.id) throw new Error();
       lock = { tabId: tab.id, origin: args.origin, action, active: false };
       this.locks.set(cdp, lock);
-      const result = await checkout.fill(args, lock);
-      if (result.submitted) lock.order = structuredClone(args.expectedOrder);
-      return result;
+      return await checkout.fill(args, lock);
     } catch {
       // CDP, document and WebMCP exceptions may include values. Never propagate them.
       const error = new Error(this.scripted.has(cdp) ? "Restart built-in Chromium before checkout after using browser_eval or browser_cdp." :

@@ -34,7 +34,15 @@ async function paired(t, dir, url) {
   await page.goto(url);
   const tabId = await worker.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url).id, url);
   const bridge = new BrowserTools({ store: { data: { devices: [{ id: "paired", kind: "browser", browser: { enabled: true, tabViewV1: true } }] } }, isLive: () => true });
-  return { tabId, page, worker, async call(method, payload) {
+  return { tabId, page, worker, loseSubmitReply: () => worker.evaluate(() => {
+    const exec = controller.execDriver.bind(controller);
+    controller.execDriver = async (id, action, ...args) => {
+      if (action !== "submitCheckoutVerified") return exec(id, action, ...args);
+      if (!controller.submittedOrders.has(id)) throw new Error("Missing pending order");
+      await exec(id, action, ...args);
+      throw new Error("Document replaced");
+    };
+  }), async call(method, payload) {
     const pending = bridge[method]("paired", payload);
     const [ask] = bridge.asksFor("paired");
     if (!ask) return pending;
@@ -54,7 +62,15 @@ async function native(t, dir, url) {
   t.after(() => engine.close());
   const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: () => true, extension: { devices: () => [] } });
   const tab = await router.call("browser_open", { browser: "native", url });
-  return { tabId: tab.id ?? tab.tabId, call: (method, payload) => router[method]("native", payload) };
+  return { tabId: tab.id ?? tab.tabId, call: (method, payload) => router[method]("native", payload), loseSubmitReply() {
+    const send = engine.cdp.send.bind(engine.cdp);
+    engine.cdp.send = async (method, params, ...rest) => {
+      if (method !== "Runtime.callFunctionOn" || params.arguments?.[0]?.value?.phase !== "submit") return send(method, params, ...rest);
+      if (!engine.payments.locks.get(engine.cdp)?.order) throw new Error("Missing pending order");
+      await send(method, params, ...rest);
+      throw new Error("Document replaced");
+    };
+  } };
 }
 
 test("paired live control delivers a private frame and owner input through the extension worker", { skip: !executable }, async t => {
@@ -81,13 +97,30 @@ test("paired live control delivers a private frame and owner input through the e
   await working.request("stop", owner);
 });
 
-for (const open of [native, paired]) for (const scenario of ["card", "link_pay_token", "change", "unconfirmed", "wrongReceipt", "noCurrency", "fill"]) {
+for (const open of [native, paired]) for (const scenario of ["card", "link_pay_token", "change", "unconfirmed", "wrongReceipt", "noCurrency", "fill", "navigate", "navigateToken"]) {
   test(`${open.name} guarded checkout: ${scenario}`, { skip: !executable && "No Chromium binary" }, async t => {
     const dir = mkdtempSync(join(tmpdir(), "checkout-fixture-"));
-    const token = scenario === "link_pay_token";
+    const navigate = scenario.startsWith("navigate");
+    const token = scenario === "link_pay_token" || scenario === "navigateToken";
+    const processing = Promise.withResolvers();
+    const confirmed = Promise.withResolvers();
     const events = [];
     const server = createServer((req, res) => {
-      if (req.url !== "/") { events.push(req.url); return res.end(); }
+      if (req.url !== "/") events.push(req.url);
+      if (req.url === "/processing") { processing.resolve(() => res.end()); return; }
+      if (req.url === "/confirmed") confirmed.resolve();
+      if (req.url === "/click" && navigate) {
+        res.setHeader("Content-Type", "text/html");
+        return res.end(`<!doctype html><main data-checkout-id="cart-7" data-merchant-name="Bookshop" data-currency="USD"
+          ${token ? 'data-stripe-merchant-account="acct_synthetic"' : ''}>
+          <h1 data-order-id="order-17">Processing</h1><div id="order-total">Total $35.00</div></main>
+          <script>onload = async () => {
+            await fetch('/processing');
+            document.querySelector('h1').textContent = 'Order confirmed';
+            fetch('/confirmed');
+          }</script>`);
+      }
+      if (req.url !== "/") return res.end();
       res.setHeader("Content-Type", "text/html");
       res.end(`<!doctype html><form method="post" data-checkout-id="cart-7" ${scenario === "noCurrency" ? '' : 'data-currency="USD"'} data-merchant-name="Bookshop"
           data-one-time="true" ${token ? 'data-stripe-merchant-account="acct_synthetic"' : ''}>
@@ -99,10 +132,11 @@ for (const open of [native, paired]) for (const scenario of ["card", "link_pay_t
         <button type="button">Pay now</button></form>
         <script>
           document.querySelector('input').oninput = () => {
-            fetch('/input');
+            fetch('/input', { keepalive: true });
             if (${scenario === "change"}) document.querySelector('.item-variant').textContent = 'Paperback';
           };
           document.querySelector('button').onclick = () => {
+            if (${navigate}) { location.assign('/click'); return; }
             fetch('/click');
             if (${scenario === "wrongReceipt"}) document.querySelector('form').dataset.checkoutId = 'other-cart';
             document.querySelector('form').innerHTML = '<h1 data-order-id="order-17">${scenario === "unconfirmed" ? "Processing" : "Order confirmed"}</h1><div id="order-total">Total $35.00</div>';
@@ -111,9 +145,9 @@ for (const open of [native, paired]) for (const scenario of ["card", "link_pay_t
     });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
-    t.after(() => server.close());
+    t.after(() => { server.closeAllConnections(); server.close(); });
     t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const { tabId, call } = await open(t, dir, origin + "/");
+    const { tabId, call, loseSubmitReply } = await open(t, dir, origin + "/");
     const credentialType = token ? "link_pay_token" : "card";
     const inspect = (phase, checkoutId) => call("paymentInspect", { phase, origin, credentialType, tabId, checkoutId });
     const quote = await inspect("review");
@@ -136,10 +170,24 @@ for (const open of [native, paired]) for (const scenario of ["card", "link_pay_t
     const refused = await fill({ ...expectedOrder, delivery: "Overnight" });
     assert.equal(refused.submitRefused, "order_mismatch");
     assert.equal(refused.secretTabProtected, false);
+    assert.equal(refused.submitted, false);
+    assert.equal(refused.filled, false);
+    if (navigate) await loseSubmitReply();
     const result = await fill(expectedOrder);
     assert.equal(result.secretTabProtected, true, JSON.stringify(result));
     const submit = !["change", "fill"].includes(scenario);
-    assert.equal(result.submitted, submit, JSON.stringify(result));
+    assert.equal(result.submitted, navigate ? null : submit, JSON.stringify(result));
+    if (navigate) {
+      assert.equal(result.submitUnknown, true);
+      assert.equal(result.filled, true);
+      assert.equal(result.submitRefused, undefined);
+      const deadline = AbortSignal.timeout(5000);
+      const timeout = new Promise((_, reject) => deadline.addEventListener("abort", () => reject(deadline.reason)));
+      const release = await Promise.race([processing.promise, timeout]);
+      assert.equal((await inspect("receipt", "cart-7")).receipt, undefined);
+      release();
+      await Promise.race([confirmed.promise, timeout]);
+    }
     if (scenario === "change") assert.equal(result.submitRefused, "order_mismatch");
     if (submit) {
       const { receipt } = await inspect("receipt", "cart-7");

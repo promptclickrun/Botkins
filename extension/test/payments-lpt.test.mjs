@@ -9,6 +9,21 @@ import assert from "node:assert/strict";
 import { BrowserController } from "../src/browser-controller.mjs";
 import { createDomDriver } from "../src/dom-driver.mjs";
 
+test("an ambiguous iframe submit never falls back to a second click", async () => {
+  for (const reply of [null, { frames: [] }, { frames: [{ result: { ok: false } }] }]) {
+    let calls = 0;
+    const controller = new BrowserController({});
+    controller.execDriver = async () => {
+      calls++;
+      if (!reply) throw new Error("Document replaced");
+      return reply;
+    };
+    const result = await controller.submitPayment(55, {}, { frameId: 10 }, { frameId: 0 });
+    assert.deepEqual(result, { submitted: null, submitUnknown: true });
+    assert.equal(calls, 1);
+  }
+});
+
 function makeFakeElement({ tag = "div", attrs = {}, text = "", value = "", visible = true, onClick } = {}) {
   const listeners = new Map();
   const attrMap = new Map(Object.entries(attrs));
@@ -303,7 +318,7 @@ test("BrowserController scopes LPT to verified frames only (never allFrames), lo
           return fids.map((fid) =>
             fid === 0
               ? { frameId: 0, result: { ok: true, submitted: true, pageTotal: 3500 } }
-              : { frameId: fid, result: { ok: false, submitted: false, submitRefused: "no_submit_button", pageTotal: null } },
+              : { frameId: fid, result: { ok: true, submitted: false, submitRefused: "no_submit_button", pageTotal: null } },
           );
         }
         return [{ frameId: 0, result: { ok: true } }];

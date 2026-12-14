@@ -2155,6 +2155,36 @@ export class BrowserController {
     return results?.length === 1 && first.frameId === 0 && first.documentId === frame.documentId ? first.result : null;
   }
 
+  async submitPayment(tabId, args, primary, fallback, currentOrigin, allowLocalHttp) {
+    const order = args.expectedOrder && structuredClone(args.expectedOrder);
+    const attempt = async frame => {
+      const payload = {
+        expectedAmount: Number.isInteger(args.expectedAmount) ? args.expectedAmount : null,
+        currency: typeof args.currency === "string" ? args.currency : "usd",
+        ...(frame.origin && { expectedFrameOrigin: frame.origin }),
+        ...(frame.isTopFrame && { expectedTopOrigin: currentOrigin, allowLocalHttp }),
+        ...(order && { order: { ...proofArgs(args, "submit"), expectedOrder: order } }),
+      };
+      // The document can disappear during click(). Keep the binding outside
+      // that document unless its isolated driver proves it refused to click.
+      if (order) this.submittedOrders.set(tabId, order);
+      try {
+        const { frames } = await this.execDriver(tabId, "submitCheckoutVerified", payload, frameTargetOptions(frame));
+        const result = frames.length === 1 && frames[0]?.result;
+        if (result?.ok && result.submitted === true) return { submitted: true, pageTotal: result.pageTotal };
+        if (result?.ok && result.submitted === false && ["origin_changed", "cross_site_action", "order_mismatch",
+          "no_submit_button", "total_unreadable", "amount_mismatch"].includes(result.submitRefused)) {
+          if (order) this.submittedOrders.delete(tabId);
+          return { submitted: false, submitRefused: result.submitRefused, pageTotal: result.pageTotal };
+        }
+      } catch { /* Lost return, not evidence that the button was absent. */ }
+      return { submitted: null, submitUnknown: true };
+    };
+    const result = await attempt(primary);
+    if (!order && fallback && ["no_submit_button", "total_unreadable"].includes(result.submitRefused)) return attempt(fallback);
+    return result;
+  }
+
   // Internal Link Pay Token inspection (`payment.inspect`).
   // Prefers WebMCP (`get_link_pay_token_merchant` + `set_link_pay_token`) in verified same-origin or
   // *.stripe.com frames, falling back to Stripe-documented DOM attributes in verified *.stripe.com frames.
@@ -2380,8 +2410,8 @@ export class BrowserController {
         };
         const pinnedFrames = targetFrameId === 0 ? [topFrameMeta] : [topFrameMeta, targetFrameMeta];
         const guard = args.expectedOrder !== undefined || (submit && args.idempotencyKey !== undefined);
-        if (guard && this.secretTabs.has(rawTabId)) return { ...orderRefusal(), secretTabProtected: true };
-        if (guard && (!account || account !== args.merchantAccountId || !targetFrameMeta.documentId ||
+        if (guard && (this.secretTabs.has(rawTabId) || this.submittedOrders.has(rawTabId))) return { ...orderRefusal(), secretTabProtected: true };
+        if (guard && (!args.expectedOrder || !account || account !== args.merchantAccountId || !targetFrameMeta.documentId ||
             !(await this.readOrder(tab, topFrameMeta, proofArgs(args, "check")))?.verified)) return orderRefusal();
 
         // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting the token.
@@ -2519,60 +2549,17 @@ export class BrowserController {
 
         // Phase 4: When submit: true, re-verify frame identity and require a fresh live total on the
         // submitting frame (no stale preVerifiedTotal fallback).
-        let pageTotal;
-        let submitted = false;
-        let submitRefused = null;
-
+        let submission = { submitted: false };
         if (submit) {
-          const preSubmitPin = await this.verifyPinnedFramesUnchanged(tab.id, pinnedFrames, currentOrigin || approvedOrigin);
-          if (!preSubmitPin.ok) {
-            submitRefused = "origin_changed";
-          } else {
-            const runSubmitInFrame = async (frameMeta) => {
-              try {
-                const { frames } = await this.execDriver(
-                  tab.id,
-                  "submitCheckoutVerified",
-                  {
-                    expectedAmount,
-                    currency,
-                    ...(frameMeta.origin ? { expectedFrameOrigin: frameMeta.origin } : {}),
-                    ...(frameMeta.isTopFrame ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
-                    ...(guard && { order: proofArgs(args, "submit") }),
-                  },
-                  frameTargetOptions(frameMeta),
-                );
-                return frames[0]?.result || null;
-              } catch {
-                return null;
-              }
-            };
-            let subRes = await runSubmitInFrame(guard ? topFrameMeta : targetFrameMeta);
-            if (
-              !guard && targetFrameMeta.frameId !== 0 &&
-              (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
-            ) {
-              const topRes = await runSubmitInFrame(topFrameMeta);
-              if (topRes?.ok) subRes = topRes;
-            }
-            if (subRes?.ok) {
-              submitted = subRes.submitted === true;
-              if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
-              if (subRes.submitRefused) submitRefused = subRes.submitRefused;
-            } else {
-              submitRefused = "no_submit_button";
-            }
-          }
+          const pin = await this.verifyPinnedFramesUnchanged(tab.id, pinnedFrames, currentOrigin || approvedOrigin);
+          submission = pin.ok ? await this.submitPayment(tab.id, args, guard ? topFrameMeta : targetFrameMeta,
+            targetFrameMeta.frameId !== 0 && topFrameMeta, currentOrigin, allowLocalHttp) : { submitted: false, submitRefused: "origin_changed" };
         }
-
-        if (guard && submitted) this.submittedOrders.set(tab.id, args.expectedOrder);
         return {
           filled,
           method: targetMethod,
-          submitted,
+          ...submission,
           secretTabProtected: paymentLocked,
-          ...(pageTotal !== undefined && { pageTotal }),
-          ...(submitRefused && { submitRefused }),
         };
         } catch (err) {
           if (paymentLocked && err && typeof err === "object") {
@@ -2795,8 +2782,8 @@ export class BrowserController {
 
         const primaryCardFrame = fieldAssignment.get("number");
         const guard = args.expectedOrder !== undefined || (submit && args.idempotencyKey !== undefined);
-        if (guard && this.secretTabs.has(rawTabId)) return { ...orderRefusal(), secretTabProtected: true };
-        if (guard && ([...fieldAssignment.values()].some(f => !f.documentId) ||
+        if (guard && (this.secretTabs.has(rawTabId) || this.submittedOrders.has(rawTabId))) return { ...orderRefusal(), secretTabProtected: true };
+        if (guard && (!args.expectedOrder || [...fieldAssignment.values()].some(f => !f.documentId) ||
             !(await this.readOrder(tab, topFrame, proofArgs(args, "check")))?.verified)) return orderRefusal();
 
         // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting any card digits.
@@ -2959,61 +2946,18 @@ export class BrowserController {
 
         // Phase 4: When submit: true, re-verify pinned frames and require a fresh live total on the
         // submitting checkout form/container (never fall back to preVerifiedTotal).
-        let pageTotal;
-        let submitted = false;
-        let submitRefused = null;
-
+        let submission = { submitted: false };
         if (submit) {
-          const preSubmitPin = await this.verifyPinnedFramesUnchanged(tab.id, pinnedFrames, currentOrigin || approvedOrigin);
-          if (!preSubmitPin.ok) {
-            submitRefused = "origin_changed";
-          } else {
-            const runSubmitInFrame = async (frame) => {
-              try {
-                const { frames } = await this.execDriver(
-                  tab.id,
-                  "submitCheckoutVerified",
-                  {
-                    expectedAmount,
-                    currency,
-                    expectedFrameOrigin: frame.origin,
-                    ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
-                    ...(guard && { order: proofArgs(args, "submit") }),
-                  },
-                  frameTargetOptions(frame),
-                );
-                return frames[0]?.result || null;
-              } catch {
-                return null;
-              }
-            };
-            let subRes = await runSubmitInFrame(topFrame);
-            if (
-              !guard && primaryCardFrame.frameId !== 0 &&
-              (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
-            ) {
-              const iframeSub = await runSubmitInFrame(primaryCardFrame);
-              if (iframeSub?.ok) subRes = iframeSub;
-            }
-            if (subRes?.ok) {
-              submitted = subRes.submitted === true;
-              if (subRes.pageTotal !== undefined) pageTotal = subRes.pageTotal;
-              if (subRes.submitRefused) submitRefused = subRes.submitRefused;
-            } else {
-              submitRefused = "no_submit_button";
-            }
-          }
+          const pin = await this.verifyPinnedFramesUnchanged(tab.id, pinnedFrames, currentOrigin || approvedOrigin);
+          submission = pin.ok ? await this.submitPayment(tab.id, args, topFrame,
+            primaryCardFrame.frameId !== 0 && primaryCardFrame, currentOrigin, allowLocalHttp) : { submitted: false, submitRefused: "origin_changed" };
         }
-
-        if (guard && submitted) this.submittedOrders.set(tab.id, args.expectedOrder);
         return {
           filled: true,
           filledFields,
           frameCount: filledFrameIds.size,
-          submitted,
+          ...submission,
           secretTabProtected: paymentLocked,
-          ...(pageTotal !== undefined && { pageTotal }),
-          ...(submitRefused && { submitRefused }),
         };
         } catch (err) {
           if (paymentLocked && err && typeof err === "object") {

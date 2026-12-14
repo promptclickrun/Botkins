@@ -37,28 +37,33 @@ export class ScreenTab {
     if (!this.source) throw new Failure("Update Botkins on this computer to show the browser.");
     const local = session === this.local;
     const deviceId = session.deviceId;
+    const recovery = action === "show" ? options?.recovery === true || (this.source.paused && this.screen.mode() !== "control") : this.viewer?.recovery;
     const control = ["take", "back", "input"].includes(action);
     const connection = this.screen.connection(gone);
     const allowed = () => {
       if (!local && (!deviceId || !this.screen.paired(deviceId))) throw new Failure("This device isn't paired.");
-      this.screen.need(control ? "control" : "view");
+      if (!recovery) this.screen.need(control ? "control" : "view");
+      else if (!["show", "stop", "back"].includes(action)) throw new Failure("This viewer can only resume paused tools.");
       if (connection?.closed) throw new Failure("Screen viewing stopped.");
     };
     allowed();
     if (action === "show") {
       if (this.viewer) throw new Failure("Close the browser viewer on the other device first.");
       if (this.source.paused && this.privateTo && this.privateTo !== deviceId && !local) throw new Failure("Finish private entry on the device that took control.");
-      this.viewer = { session, id: randomUUID() };
+      if (recovery && !this.source.paused) throw new Failure("Browser tools are not paused.");
+      this.viewer = { session, id: randomUUID(), recovery, watching: !local && !recovery };
     }
     const viewer = this.viewer;
     if (!viewer || viewer.session !== session || (action !== "show" && options?.id !== viewer.id)) throw new Failure("This browser viewer has closed.");
+    if (action === "back" && recovery && (options.recovery !== true || options.confirmed !== true)) throw new Failure("Confirm that private entry is finished first.");
     if (action === "stop") {
       this.drop();
-      if (!local) this.screen.stop(deviceId);
+      if (viewer.watching) this.screen.stop(deviceId);
       return;
     }
     const watch = ms => {
-      if (!local) this.screen.watch(deviceId, ms);
+      if (viewer.recovery) ms = 55_000;
+      if (viewer.watching) this.screen.watch(deviceId, ms);
       else {
         clearTimeout(viewer.timer);
         viewer.timer = setTimeout(() => this.drop(deviceId), ms);
@@ -66,21 +71,36 @@ export class ScreenTab {
       }
     };
     watch(Math.max(this.screen.idleMs, 10_000));
+    // Revoke the viewer while the private-field check is outstanding, not after
+    // it has resumed the workspace. A completed HTTP request may also close.
+    let pendingBack = action === "back";
+    if (pendingBack) gone?.then(() => {
+      if (pendingBack && this.viewer === viewer) this.drop();
+    });
     try {
       if (action === "take") this.privateTo = deviceId;
-      const result = await this.source.request(action, viewer.id, options);
+      const result = await this.source.request(action, viewer.id, recovery ? { recovery: true, confirmed: action === "back" } : options);
       allowed();
       if (this.viewer !== viewer) throw new Failure("Screen viewing stopped.");
       if (action === "back") this.privateTo = null;
+      if (recovery || result?.kind === "recovery") {
+        if (result?.kind !== "recovery") throw new Failure("Update Botkins on this computer to resume paused tools.");
+        viewer.recovery = true;
+        if (action === "back") {
+          this.drop();
+          if (viewer.watching) this.screen.stop(deviceId);
+        } else watch();
+        return { id: viewer.id, kind: "recovery", phase: action === "back" ? "watch" : "paused", tabId: 0, canControl: false };
+      }
       watch(this.screen.idleMs);
       return { ...result, id: viewer.id, canControl: this.screen.mode() === "control" };
     } catch (error) {
       if (this.viewer === viewer && (action === "show" || connection?.closed)) {
         this.drop();
-        if (!local) this.screen.stop(deviceId);
+        if (viewer.watching) this.screen.stop(deviceId);
       }
       // Never pass an input, protocol error or browser URL through the host logger.
       throw error instanceof Failure ? error : new Failure("Couldn't reach the working tab.");
-    }
+    } finally { pendingBack = false; }
   }
 }

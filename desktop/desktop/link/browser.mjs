@@ -1014,7 +1014,9 @@ export class BrowserTools {
     if (!entry || entry.ask.deviceId !== deviceId) throw new Failure("That browser request is no longer open.");
     if (entry.ask.tool === "screen.tab") {
       const result = answer?.ok === true && answer.result;
-      const out = entry.ask.args.action === "frame" ? tabFrame(result) : result?.ok === true && { ok: true };
+      const out = entry.ask.args.action === "frame" ? tabFrame(result) : result?.ok === true && {
+        ok: true, ...(entry.ask.args.action === "back" && result.closed === true && { closed: true }),
+      };
       if (!out) return entry.reject(new Error("The browser extension couldn't complete the tab request."));
       return entry.resolve(out);
     }
@@ -1063,22 +1065,24 @@ export class BrowserTools {
           ? result.filledFields.filter((f) => typeof f === "string" && SAFE_CARD_FILL_FIELDS.has(f))
           : [],
         frameCount: Number.isInteger(result?.frameCount) ? result.frameCount : 0,
-        submitted: result?.submitted === true,
+        submitted: result?.submitUnknown === true ? null : result?.submitted === true,
+        ...(result?.submitUnknown === true && { submitUnknown: true }),
         secretTabProtected: result?.secretTabProtected === true,
       };
       if (Number.isInteger(result?.pageTotal)) out.pageTotal = result.pageTotal;
-      if (SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
+      if (!out.submitUnknown && SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
       return entry.resolve(out);
     }
     if (entry.tool.paymentLptFill) {
       const out = {
         filled: result?.filled === true,
         ...(["stripe_dom", "webmcp"].includes(result?.method) && { method: result.method }),
-        submitted: result?.submitted === true,
+        submitted: result?.submitUnknown === true ? null : result?.submitted === true,
+        ...(result?.submitUnknown === true && { submitUnknown: true }),
         secretTabProtected: result?.secretTabProtected === true,
       };
       if (Number.isInteger(result?.pageTotal)) out.pageTotal = result.pageTotal;
-      if (SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
+      if (!out.submitUnknown && SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
       return entry.resolve(out);
     }
     if (entry.tool.paymentInspect) {

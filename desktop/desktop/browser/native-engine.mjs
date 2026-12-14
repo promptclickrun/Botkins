@@ -1495,7 +1495,7 @@ export class NativeBrowserEngine {
       if (state.result?.value !== false) throw new Error("Page dialog or unavailable document. Inspect the tab.");
     };
     try {
-      return await runSequence(args, {
+      const result = await runSequence(args, {
         tabId: tab.id, signal, guard,
         snapshot: () => this._snapshot({ tabId: tab.id, maxChars: args.maxChars }, inner),
         perform: async (action, rest, once) => {
@@ -1520,6 +1520,17 @@ export class NativeBrowserEngine {
           } finally { navigating = false; }
         }
       });
+      if (!result.ok && halt.signal.aborted && !signal?.aborted && !tab.pendingDialog) {
+        // A search or submit may already have navigated. Never replay the action.
+        result.navigated = true;
+        result.error = "Page navigated. Inspect the new page before continuing. Do not repeat the action.";
+        if (args.snapshot === true) {
+          this.checkWorkingStep?.();
+          await settlePage(this.cdp, tab.sessionId, { signal, quietMs: 150 });
+          result.snapshot = await this._snapshot({ tabId: tab.id, maxChars: args.maxChars }, signal);
+        }
+      }
+      return result;
     } finally { off(); }
   }
 

@@ -57,8 +57,8 @@ test("input has one stable sync id, no cached text and no replay after settlemen
     const next = host.workingTab("live", { ...input, action });
     const [request] = host.asksFor("live");
     assert.deepEqual(request.args, { action, tabId: 7 });
-    host.answer("live", request.id, { ok: true, result: { ok: true } });
-    assert.deepEqual(await next, { ok: true });
+    host.answer("live", request.id, { ok: true, result: { ok: true, closed: true, text: "private" } });
+    assert.deepEqual(await next, action === "back" ? { ok: true, closed: true } : { ok: true });
   }
 });
 

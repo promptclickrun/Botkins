@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deviceCall } from "../desktop/device-call.mjs";
 import { headlessBackend, PROMISES } from "../desktop/headless/backend.mjs";
+import { Screen } from "../desktop/link/screen.mjs";
 import { PLUGIN_STARTS } from "../desktop/plugins.mjs";
 import { listenWorkspace, workspaceRequest } from "../desktop/headless/transport.mjs";
 import { workspaceActions } from "../desktop/headless/workspace.mjs";
@@ -78,25 +79,32 @@ test("split host keeps private browser control on the original target and blocks
     assert.equal(id, target);
     if (action === "take") this.paused = true;
     if (action === "back") this.paused = false;
-    return { phase: this.paused ? "control" : "watch", tabId: 42 };
+    return { phase: this.paused ? "control" : "watch", tabId: 42, ...(this.paused && {lease:"owner-control"}) };
   } };
   const actions = workspaceActions(fixture.backend, () => {});
   const close = await listenWorkspace(socket,actions.dispatch);
   t.after(() => {actions.unsubscribe(); close(); rmSync(dir,{recursive:true,force:true});});
   const {backend,refresh} = headlessBackend((method,args) => workspaceRequest(socket,method,args),"test");
   await refresh();
-  const viewer = {};
+  const viewer = {deviceId:"paired-phone"};
   const source = backend.workingTab;
-  assert.equal((await source.request("show",viewer)).tabId,42);
-  await assert.rejects(source.request("take",{}));
-  await source.request("take",viewer);
+  await assert.rejects(source.request("show", "old-workspace", {recovery:true}), /Update the workspace/);
+  const screen = new Screen({ workingTab: source, mode:()=>"control", paired:()=>true, dirs:[] });
+  t.after(() => screen.dispose());
+  const tab = screen.tab;
+  const {id: token, tabId} = await tab.call(viewer,"show");
+  assert.equal(tabId,42);
+  assert.equal(typeof token, "string");
+  await assert.rejects(tab.call({deviceId:"someone-else"},"take"));
+  const {lease} = await tab.call(viewer,"take",{id:token});
   assert.equal(source.paused,true);
   await assert.rejects(backend.screen.capture({}),/paused/);
   await assert.rejects(workspaceRequest(socket,"input",[{}]),/paused/);
-  await source.request("back",viewer);
+  await tab.call(viewer,"back",{id:token,confirmed:true,lease});
   assert.equal(source.paused,false);
-  await source.request("stop",viewer);
-  await assert.rejects(source.request("input",viewer));
+  await tab.call(viewer,"stop",{id:token});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await assert.rejects(source.request("input",token));
 });
 
 test("the split workspace gets only the matching vault names for a private owner's chat", async t => {
@@ -535,7 +543,7 @@ test("the link tells the workspace's own list of capabilities; a promise about t
   await refresh();
   assert.deepEqual(backend.capabilities, ["models-v2", "plugins-v1"]);
   // The list of promises is the name that the app gives the promise.
-  assert.deepEqual(PROMISES, [PLUGIN_STARTS, "screen-tab-v1"]);
+  assert.deepEqual(PROMISES, [PLUGIN_STARTS, "screen-tab-v1", "screen-tab-recovery-v1"]);
   // Another start that answers with no list at all (it should not): the old list is not kept.
   answering = { dispatch: async (method, args) => (method === "state" ? { version: "third/1", display: true, team: null } : null) };
   await refresh();

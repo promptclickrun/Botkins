@@ -8,7 +8,7 @@ import { useScreenKey } from "@/features/pane/watching";
 import { Button, radius, space, T, useOnShow, useTheme } from "@/ui";
 import { useOnline, usePart } from "@/state/hooks";
 import { useApp } from "@/state/store";
-import { TAB_CAPABILITY } from "../../../../desktop/src/shared/tabViewer";
+import { RECOVERY_CAPABILITY, TAB_CAPABILITY } from "../../../../desktop/src/shared/tabViewer";
 import { BrowserTab } from "./BrowserTab";
 import { useIsFocused } from "expo-router";
 import { checkOwner, useOwnerCheck } from "@/features/credentials/shared";
@@ -42,14 +42,16 @@ function PooledBrowser({ computer }: { computer: string }) {
   const online = entry?.link === "online";
   const { meta, host } = entry?.parts ?? {};
   const gate = screenGate({ capabilities: meta?.capabilities, member: meta?.you?.kind === "member", host, owner: owner === "unknown" ? "unasked" : owner });
-  const available = online && entry?.synced && front && gate.kind === "open" && meta?.capabilities.includes(TAB_CAPABILITY);
+  const recovery = gate.kind === "off" && meta?.capabilities.includes(RECOVERY_CAPABILITY);
+  const available = online && entry?.synced && front && (gate.kind === "open" || (recovery && owner === "open")) && meta?.capabilities.includes(TAB_CAPABILITY);
   useEffect(() => { if (!available) setBrowser(false); }, [available]);
   if (!online || !entry?.synced) return <T>Reconnect to this computer first.</T>;
   if (gate.kind === "covered" && meta?.capabilities.includes(TAB_CAPABILITY)) return <Button title="Show browser" loading={gate.checking}
     onPress={() => void checkOwner("Show the working browser tab").then(setBrowser)} />;
-  if (gate.kind !== "open") return <GateCover gate={gate} />;
+  if (gate.kind !== "open" && !recovery) return <GateCover gate={gate} />;
   if (!meta?.capabilities.includes(TAB_CAPABILITY)) return <T>Update Botkins on this computer to show its working browser tab.</T>;
   if (browser && available) return <BrowserTab computer={computer} close={() => setBrowser(false)} />;
+  if (recovery) return <Button title="Check paused tools" disabled={!front} onPress={() => void checkOwner("Check paused tools").then(setBrowser)} />;
   return <Button title="Show browser" disabled={!available} onPress={() => setBrowser(true)} />;
 }
 
@@ -60,18 +62,20 @@ function ScreenTab() {
   const screen = useLiveScreen("pane", { role: "live", visible: shown, browser: source !== "screen" });
   const computer = useScreenKey();
   const supported = usePart("meta")?.capabilities?.includes(TAB_CAPABILITY);
+  const recovery = usePart("meta")?.capabilities?.includes(RECOVERY_CAPABILITY) && screen.gate.kind === "off";
+  const owner = useOwnerCheck();
   const online = useOnline();
   const synced = useApp(state => state.synced);
   const [box, setBox] = useState({ width: 0, height: 0 });
   // The picture's proportions, fitted in the tab and centered.
   const fit = fitPicture(box, { width: screen.ratio * 1000, height: 1000 });
   const open = screen.gate.kind === "open";
-  const eligible = open && supported && screen.front && online && synced && computer;
+  const eligible = (open || (recovery && owner === "open")) && supported && screen.front && online && synced && computer;
   useEffect(() => { if (source === "browser" && !eligible) setSource("stopped"); }, [eligible, source]);
   if (source === "browser" && eligible) return <BrowserTab computer={eligible} close={() => setSource("stopped")} />;
   if (source !== "screen") return <View style={{ padding: space.lg, gap: space.md }}>
     <T>Viewing stopped. If you took control, bots stay paused until you hand back.</T>
-    {!!eligible && <Button title="Show browser" onPress={() => setSource("browser")} />}
+    {!!eligible && <Button title={recovery ? "Check paused tools" : "Show browser"} onPress={() => setSource("browser")} />}
     <Button title="Show screen" variant="secondary" onPress={() => setSource("screen")} />
   </View>;
 
@@ -99,9 +103,9 @@ function ScreenTab() {
           </View>
         )}
       </View>
-      {supported && !!computer && online && synced && screen.front && (open || screen.gate.kind === "covered") &&
-        <Button title="Show browser" variant="secondary" wide onPress={async () => {
-          if (await checkOwner("Show the working browser tab")) setSource("browser");
+      {supported && !!computer && online && synced && screen.front && (open || recovery || screen.gate.kind === "covered") &&
+        <Button title={recovery ? "Check paused tools" : "Show browser"} variant="secondary" wide onPress={async () => {
+          if (await checkOwner(recovery ? "Check paused tools" : "Show the working browser tab")) setSource("browser");
         }} />}
       {open && supported === false && <T variant="footnote" color="muted">Update Botkins on this computer to show its working browser tab.</T>}
       {!!screen.viewerLabel && <Button title={screen.viewerLabel} wide onPress={screen.openViewer} />}

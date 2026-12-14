@@ -1,5 +1,7 @@
 // One instance per explicit Show browser. Never persist pictures, input, viewer IDs or leases.
 export const TAB_CAPABILITY = "screen-tab-v1";
+export const RECOVERY_CAPABILITY = "screen-tab-recovery-v1";
+export const RESUME_TOOLS = "Finish private entry and clear or close private fields first. Bots will be able to see and use the browser and computer again. Screen sharing settings won’t change.";
 export const HAND_BACK = "Finished entering private information? Bots can see and use the page again after you hand it back.";
 export type TabAction = "show" | "frame" | "take" | "input" | "back" | "stop";
 export type TabInput =
@@ -7,16 +9,16 @@ export type TabInput =
   | { type: "scroll"; x: number; y: number; dx: number; dy: number }
   | { type: "text"; text: string }
   | { type: "key"; key: string; modifiers?: ("cmd" | "ctrl" | "alt" | "shift" | "super")[] };
-export type TabOptions = { id?: string; after?: number; lease?: string; events?: TabInput[]; confirmed?: true };
+export type TabOptions = { id?: string; after?: number; lease?: string; events?: TabInput[]; confirmed?: true; recovery?: true };
 export type TabStatus = {
-  id: string; lease?: string; kind: "native" | "extension"; tabId: number; browser?: string;
+  id: string; lease?: string; kind: "native" | "extension" | "recovery"; tabId: number; browser?: string;
   phase: "watch" | "paused" | "control"; canControl: boolean;
   frame?: { width: number; height: number; jpeg?: string; seq: number };
 };
 export type TabCall = (action: TabAction, options: TabOptions) => Promise<TabStatus | void>;
 export type TabView = {
   message: string; picture?: { uri: string; width: number; height: number };
-  canTake?: boolean; controlling?: boolean; error?: string; disconnected?: boolean;
+  canTake?: boolean; controlling?: boolean; canRecover?: boolean; error?: string; disconnected?: boolean;
 };
 
 export function tabViewer(call: TabCall, paint: (view: TabView) => void) {
@@ -45,6 +47,10 @@ export function tabViewer(call: TabCall, paint: (view: TabView) => void) {
   }
   function render() {
     if (!current || stopped) return;
+    if (current.kind === "recovery") {
+      paint({ message: changing ? "Checking private entry…" : "Browser and computer tools are paused. No picture or remote control.", canRecover: !changing, error: warning });
+      return;
+    }
     const extension = current.kind === "extension";
     const prefix = extension ? `Use tab ${current.tabId} in ${current.browser || "the paired browser"}. No remote picture or input. ` : `Browser tab ${current.tabId}. `;
     const controlling = current.phase === "control";
@@ -66,6 +72,7 @@ export function tabViewer(call: TabCall, paint: (view: TabView) => void) {
       if (current && (result.id !== current.id || result.kind !== current.kind || result.tabId !== current.tabId)) throw new Error("The working tab changed.");
       // A frame already in flight cannot grant or restore a lease after a handoff.
       current ??= result;
+      if (result.kind === "recovery") { render(); return; }
       if (!changing && result.phase === "paused" && !current.lease) current.phase = "paused";
       const f = result.frame;
       if (result.kind === "native") {
@@ -75,6 +82,19 @@ export function tabViewer(call: TabCall, paint: (view: TabView) => void) {
       }
       render();
       timer = setTimeout(read, result.kind === "extension" ? 1800 : 150);
+    } catch (error) { fail(error); }
+  }
+  async function recover() {
+    if (stopped || changing || current?.kind !== "recovery") return;
+    changing = true;
+    warning = "";
+    render();
+    try {
+      const result = await call("back", { id: current.id, recovery: true, confirmed: true });
+      if (stopped) return;
+      if (!result || result.id !== current.id || result.phase !== "watch") throw new Error("Check control again.");
+      stop();
+      paint({ message: "Browser and computer tools resumed." });
     } catch (error) { fail(error); }
   }
   async function change(action: "take" | "back") {
@@ -107,5 +127,5 @@ export function tabViewer(call: TabCall, paint: (view: TabView) => void) {
   }
   // Let a discarded mount cancel before it opens a viewer.
   void Promise.resolve().then(read);
-  return { stop, input, take: () => change("take"), back: () => change("back") };
+  return { stop, input, recover, take: () => change("take"), back: () => change("back") };
 }

@@ -1,7 +1,7 @@
 // The browser supplies these facts, not the tool call. It must enforce expectedOrder
 // again in the document immediately before filling AND immediately before submitting.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { VALID_TOTAL_TYPES, redactPaymentSecrets } from "./link-wallet.mjs";
 
@@ -134,20 +134,37 @@ export function checkoutJournal(dir, order, input) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const key = digest([order.origin, order.checkoutId]);
   const file = join(folder, key);
-  const claim = (path) => {
+  const revision = join(folder, `review-${key}`);
+  const previous = existsSync(revision) ? readFileSync(revision, "utf8") : null;
+  let claimed = null;
+  const claim = (path, value = "1") => {
     try {
-      writeFileSync(path, "1", { mode: 0o600, flag: "wx", flush: true });
+      writeFileSync(path, value, { mode: 0o600, flag: "wx", flush: true });
     } catch {
       throw new Error("Cannot safely retry this checkout. Check the merchant for an existing order first.");
     }
   };
   return {
-    idempotencyKey: `botkins_${digest([order, input.credentialType, input.test === true, input.intent])}`,
+    idempotencyKey: `botkins_${digest([order, input.credentialType, input.test === true, input.intent, ...(previous ? [previous] : [])])}`,
     checkoutKey: key,
     dispatched: () => existsSync(file),
     claim(id) {
       claim(join(folder, `request-${digest(id)}`));
-      claim(file);
+      const marker = digest(id);
+      claim(file, marker);
+      claimed = marker;
+    },
+    releaseUnwritten() {
+      if (!claimed) return false;
+      try {
+        if (readFileSync(file, "utf8") !== claimed) return false;
+        // Retain the spend marker forever. Only a new review with a new Link
+        // request can use this checkout, even if the original cart returns.
+        writeFileSync(revision, claimed, { mode: 0o600, flush: true });
+        unlinkSync(file);
+        claimed = null;
+        return true;
+      } catch { return false; }
     },
   };
 }

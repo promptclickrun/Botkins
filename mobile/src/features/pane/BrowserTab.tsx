@@ -6,7 +6,7 @@ import { ScreenGestures } from "@/features/remote/gestures";
 import { Stage } from "@/features/remote/Stage";
 import { browserTabLink } from "@/state/link";
 import { Button, radius, space, T, useTheme } from "@/ui";
-import { HAND_BACK, tabViewer, type TabInput, type TabView } from "../../../../desktop/src/shared/tabViewer";
+import { HAND_BACK, RESUME_TOOLS, tabViewer, type TabInput, type TabView } from "../../../../desktop/src/shared/tabViewer";
 import { holdScreen } from "./watching";
 
 export function BrowserTab({ computer, close }: { computer: string; close: () => void }) {
@@ -34,7 +34,9 @@ function Viewer({ computer, close, reconnect }: { computer: string; close: () =>
   }, [computer, gestures]);
   function confirm() {
     const viewer = session.current;
-    Alert.alert("Hand back", HAND_BACK, [{ text: "Cancel", style: "cancel" }, { text: "Hand back", onPress: () => void viewer?.back() }]);
+    const recovery = view.canRecover;
+    Alert.alert(recovery ? "Resume tools" : "Hand back", recovery ? RESUME_TOOLS : HAND_BACK, [{ text: "Cancel", style: "cancel" },
+      { text: recovery ? "Confirm resume" : "Hand back", onPress: () => void (recovery ? viewer?.recover() : viewer?.back()) }]);
   }
   return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, padding: space.md, gap: space.sm }}>
     <T variant="subhead" accessibilityLiveRegion="polite">{view.message}</T>
@@ -54,6 +56,7 @@ function Viewer({ computer, close, reconnect }: { computer: string; close: () =>
     <View style={row}>
       {view.canTake && <Button title="Take control" disabled={!!view.picture && !ready} onPress={() => void session.current?.take()} />}
       {view.controlling && <Button title="Hand back" onPress={confirm} />}
+      {view.canRecover && <Button title="Resume tools" onPress={confirm} />}
       {view.disconnected && <Button title="Reconnect" onPress={reconnect} />}
       <Button title="Stop" variant="secondary" onPress={() => { session.current?.stop(); close(); }} />
     </View>

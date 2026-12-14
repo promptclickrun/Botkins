@@ -16,7 +16,7 @@ import { handSpaceEvents } from "./space-events.mjs";
  * which is never saved and which an older workspace cannot make. The name stays for the sentence
  * "update the app on your computer", which has no description to carry a mark.
  */
-export const PROMISES = ["plugin-starts-v1", "screen-tab-v1"];
+export const PROMISES = ["plugin-starts-v1", "screen-tab-v1", "screen-tab-recovery-v1"];
 
 // What the socket client (desktop/headless/transport.mjs) raises when its own timer runs out. It has no code.
 const TRANSPORT_TIMEOUT = "The workspace did not answer.";
@@ -204,12 +204,16 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
       throw error;
     }
   }
-  const tabIds = new WeakMap();
+  // ScreenTab gives us a UUID string, not its session object.
+  const tabIds = new Map();
   let tabGeneration = 0;
   const workingTab = {
     paused: false,
     async request(action, token, options = {}) {
-      if (action === "show" && !tabIds.has(token)) tabIds.set(token, randomUUID());
+      if (action !== "stop" && options.recovery === true && !backend.capabilities.includes("screen-tab-recovery-v1")) {
+        throw new Error("Update the workspace before recovering browser control.");
+      }
+      if (action === "show" && backend.capabilities.includes("screen-tab-v1") && !tabIds.has(token)) tabIds.set(token, randomUUID());
       const id = tabIds.get(token);
       if (!id || (action !== "stop" && !backend.capabilities.includes("screen-tab-v1"))) {
         throw new Error("Reconnect to a workspace with browser viewing enabled.");
@@ -219,10 +223,15 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
         workingTab.paused = true;
         await workingTab.onPause?.();
       }
-      const reply = await request("workingTab", [action, id, options]);
-      if (generation === tabGeneration) workingTab.paused = reply.paused === true;
-      if (action === "stop") tabIds.delete(token);
-      return reply.result;
+      let opened = false;
+      try {
+        const reply = await request("workingTab", [action, id, options]);
+        if (generation === tabGeneration) workingTab.paused = reply.paused === true;
+        opened = true;
+        return reply.result;
+      } finally {
+        if ((action === "stop" || (action === "show" && !opened)) && tabIds.get(token) === id) tabIds.delete(token);
+      }
     },
   };
   const backend = {

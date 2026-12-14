@@ -203,6 +203,114 @@ test('local viewer obeys grants, clears on stop, reconnects paused and uses a ne
   assert.equal(next.state().canTake, true);
 });
 
+test('closed tab recovery is explicit, discards the target and requires fresh refs and observations', async t => {
+  const { workingTab, tab, engine, ws } = setup();
+  let resumes = 0;
+  workingTab.resumeComputer = () => resumes++;
+  const screen = new Screen({ workingTab, mode: () => 'control', dirs: [] });
+  t.after(() => screen.dispose());
+  const ask = (action, options) => screen.tab.call(screen.tab.local, action, options);
+  const { id } = await ask('show');
+  const { lease } = await ask('take', { id });
+  engine.tabsById.delete(7);
+  screen.tab.closeSession(screen.tab.local);
+  assert.equal(resumes, 0);
+  const opened = Promise.withResolvers();
+  let view;
+  const viewer = tabViewer(ask, state => { view = state; opened.resolve(); });
+  t.after(viewer.stop);
+  await opened.promise;
+  assert.equal(view.canRecover, true);
+  assert.ok(!view.canTake && !view.picture && !view.controlling);
+  await assert.rejects(ask('back', { id, lease, confirmed: true }));
+  await viewer.back();
+  assert.equal(resumes, 0);
+  await viewer.recover();
+  assert.match(view.message, /resumed/);
+  assert.equal(workingTab.source, null);
+  assert.equal(resumes, 1);
+  assert.equal(tab.refMap.size + tab.prevRefKeys.size, 0);
+  await assert.rejects(withWorkingTab(ws, 'computer_act', () => 1), /fresh/);
+  await workingTab.browserStep('native', 'browser_open', {}, () => ({ tabId: 8 }));
+  await assert.rejects(withWorkingTab(ws, 'browser_click', () => 1), /fresh/);
+  await workingTab.browserStep('native', 'browser_snapshot', {}, () => ({ tabId: 8 }));
+  assert.equal(await withWorkingTab(ws, 'browser_click', () => 1), 1);
+});
+
+for (const level of ['off', 'view']) test(`recovery on ${level} checks private fields without granting screen access`, async t => {
+  const { workingTab, calls, engine } = setup();
+  let mode = 'control';
+  const screen = new Screen({ workingTab, mode: () => mode, dirs: [] });
+  t.after(() => screen.dispose());
+  const phone = { deviceId: 'phone' };
+  const ask = (action, options, session = phone) => screen.tab.call(session, action, options);
+  const first = await ask('show');
+  await ask('take', { id: first.id });
+  mode = level;
+  screen.modeChanged();
+  calls.length = 0;
+  await assert.rejects(ask('show', {}, { deviceId: 'other' }), /private/);
+  const result = await ask('show', { recovery: true });
+  const { id } = result;
+  assert.deepEqual(result, { id, kind: 'recovery', phase: 'paused', tabId: 0, canControl: false });
+  for (const action of ['frame', 'take', 'input']) await assert.rejects(ask(action, { id }));
+  const confirm = { id, confirmed: true, recovery: true };
+  await assert.rejects(ask('back', { id, recovery: true }), /Confirm/);
+  await assert.rejects(ask('back', confirm, { ...phone }));
+  assert.equal(calls.length, 0);
+  const send = engine.cdp.send;
+  engine.cdp.send = async () => ({ result: { value: false } });
+  await assert.rejects(ask('back', confirm), /private/);
+  assert.ok(workingTab.paused);
+  engine.cdp.send = send;
+  await ask('back', confirm);
+  assert.deepEqual(calls.map(c => c.method), ['Runtime.evaluate']);
+  assert.equal(workingTab.paused, false);
+  assert.equal(screen.mode(), level);
+  await assert.rejects(ask('back', confirm));
+});
+
+test('disconnect during recovery leaves both tool families paused', async t => {
+  const { workingTab, engine } = setup();
+  const screen = new Screen({ workingTab, mode: () => 'off', dirs: [] });
+  t.after(() => screen.dispose());
+  const phone = { deviceId: 'phone' };
+  await workingTab.pause();
+  const { id } = await screen.tab.call(phone, 'show');
+  const started = Promise.withResolvers(), finish = Promise.withResolvers(), gone = Promise.withResolvers();
+  engine.cdp.send = () => { started.resolve(); return finish.promise; };
+  workingTab.resumeComputer = () => assert.fail('resumed after disconnect');
+  const back = screen.tab.call(phone, 'back', { id, recovery: true, confirmed: true }, gone.promise);
+  await started.promise;
+  gone.resolve();
+  finish.resolve({ result: { value: true } });
+  await assert.rejects(back, /closed|stopped/);
+  assert.ok(workingTab.paused);
+  assert.equal(workingTab.viewer, null);
+});
+
+test('paired recovery cannot infer closure from a lost connection or failed private check', async () => {
+  const { workingTab, request } = setup();
+  let online = false, closed = false;
+  workingTab.pairedTransport = () => Object.assign(async ({ action }) => {
+    assert.equal(action, 'back');
+    if (!closed) throw Error('protected');
+    return { ok: true, closed: true };
+  }, { available: () => online });
+  workingTab.target('paired', 9);
+  await workingTab.pause();
+  await request('show', { recovery: true });
+  const confirm = { recovery: true, confirmed: true };
+  await assert.rejects(request('back', confirm), /disconnected/);
+  online = true;
+  await assert.rejects(request('back', confirm), /protected/);
+  assert.ok(workingTab.paused);
+  closed = true;
+  await request('back', confirm);
+  assert.equal(workingTab.source, null);
+  assert.equal(workingTab.paused, false);
+});
+
 test('headless Chromium: first frame without a display, input through its pipe, idle pin, private entry and hand back', async t => {
   const executable = findChromiumExecutable();
   if (!executable) return t.skip('No Chromium installed');
