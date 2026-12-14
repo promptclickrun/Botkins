@@ -132,6 +132,156 @@ function warnings(t, ...features) {
   return app;
 }
 
+test('quiet regional checks and quick returns reuse the station until a warning needs a local match', async t => {
+  const { dev, view, tick } = warnings(t, warning('watch', 'Tornado Watch'));
+  await settle();
+  const forecast = view().weather;
+  for (let i = 0; i < 10; i++) {
+    dev.front = false; dev.wake();
+    await tick(5000);
+    dev.front = true; dev.wake(); await settle();
+    await tick(5000);
+    assert.equal(view().weather, forecast);
+  }
+  assert.equal(dev.reads, 1);
+  assert.equal(dev.requests.filter(r => r.url === areaUrl).length, 2);
+  dev.feed = { features: [warning('new', 'Tornado Warning', { expires: iso(2 * minute + 1500) })] };
+  await tick(20_000);
+  assert.equal(dev.reads, 2);
+  assert.deepEqual(view().alerts.map(a => a.id), ['new']);
+  await tick(1500);
+  assert.deepEqual(view().alerts, []);
+  await tick(minute);
+  assert.equal(dev.reads, 2, 'an expired warning needs no fix');
+  assert.equal(dev.reads, dev.stops);
+});
+
+test('a different station at match time replaces the region before showing a warning', async t => {
+  const { dev, tick, view } = warnings(t);
+  await settle();
+  dev.location = { latitude: 37.60, longitude: -122.4 };
+  const fetch = dev.fetch;
+  dev.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (!url.includes('/alerts/')) return response;
+    const id = url === areaUrl ? 'old' : 'new';
+    return { ...response, json: async () => ({ features: [
+      warning(id, 'Flood Warning', {}, polygon(box(-122.41, 37.59, 0.02))),
+    ] }) };
+  };
+  await tick(minute);
+  assert.deepEqual(dev.requests.filter(r => r.url.includes('/alerts/')).slice(-2).map(r => r.url),
+    [areaUrl, 'https://api.weather.gov/alerts/active?area=CA']);
+  assert.ok(dev.requests.some(r => r.url === 'https://api.weather.gov/points/37.62,-122.366'));
+  assert.deepEqual(view().alerts.map(a => a.id), ['new']);
+  assert.equal(dev.reads, 2);
+});
+
+test('a scrolled-away observer keeps the forecast, suspends requests and rematches active warnings on return', async t => {
+  const { dev, source, view, tick, off } = warnings(t, warning('h', 'Hurricane Warning'));
+  await settle();
+  const release = source.observe(() => {});
+  t.after(release);
+  const forecast = view().weather;
+  off();
+  assert.equal(view().weather, forecast);
+  assert.deepEqual(view().alerts, []);
+  await tick(10_000);
+  const pause = source.start();
+  await settle();
+  assert.deepEqual(view().alerts.map(a => a.id), ['h']);
+  assert.equal(dev.reads, 2);
+  assert.equal(dev.requests.length, 3);
+  pause();
+  await tick(20 * minute);
+  assert.equal(dev.reads, 2);
+  assert.equal(dev.requests.length, 3);
+  source.permissionChanged(false);
+  assert.deepEqual(view(), weather.inactiveWeather.getSnapshot());
+});
+
+test('a quiet region is rechecked after fifteen minutes even with a longer forecast lifetime', async t => {
+  const { dev, tick } = warnings(t);
+  const fetch = dev.fetch;
+  dev.fetch = async (url, options) => ({ ...await fetch(url, options), headers: { get: () => iso(30 * minute) } });
+  await settle();
+  for (let i = 1; i < 15; i++) await tick(minute);
+  assert.equal(dev.reads, 1);
+  await tick(minute);
+  assert.equal(dev.reads, 2);
+  assert.equal(dev.requests.filter(r => r.url === areaUrl).length, 16);
+  assert.equal(dev.requests.filter(r => r.url.includes('/gridpoints/')).length, 1);
+});
+
+test('manual forecast refresh cannot bypass a rate-limited warning feed', async t => {
+  const { dev, source, tick } = warnings(t);
+  const fetch = dev.fetch;
+  dev.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    return url === areaUrl ? { ...response, ok: false, status: 429 } : response;
+  };
+  await settle();
+  source.refresh(); await settle();
+  assert.equal(dev.requests.filter(r => r.url === areaUrl).length, 1);
+  assert.equal(dev.requests.filter(r => r.url.includes('/gridpoints/')).length, 2);
+  dev.location = london;
+  const data = timeline();
+  dev.fetch = async (url, options) => url.includes('brightsky') ? { ok: true, json: () => data } : fetch(url, options);
+  source.refresh(); await settle();
+  dev.location = us;
+  source.refresh(); await settle();
+  assert.equal(dev.requests.filter(r => r.url === areaUrl).length, 1);
+  await tick(5 * minute);
+  assert.equal(dev.requests.filter(r => r.url === areaUrl).length, 2);
+});
+
+test('manual refresh updates the forecast and warnings once without asking permission or losing the reading', async t => {
+  const { dev, source, view } = warnings(t);
+  await settle();
+  const previous = view().weather;
+  dev.feed = { features: [warning('live', 'Flood Warning')] };
+  const pending = Promise.withResolvers();
+  const fetch = dev.fetch;
+  dev.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    return url.includes('/gridpoints/') ? { ...response, json: () => pending.promise } : response;
+  };
+  source.refresh(); source.refresh();
+  await settle();
+  assert.equal(view().refreshing, true);
+  assert.equal(view().weather, previous);
+  assert.equal(view().status, 'ready');
+  assert.deepEqual(view().alerts.map(a => a.id), ['live']);
+  assert.equal(dev.reads, 2);
+  assert.equal(dev.requests.length, 5);
+  assert.equal(dev.asks, 0);
+  pending.resolve(grid(Date.now()));
+  await settle();
+  assert.ok(!view().refreshing);
+  assert.notEqual(view().weather, previous);
+  dev.front = false; dev.wake(); source.refresh();
+  await settle();
+  assert.equal(dev.reads, 2);
+  assert.deepEqual(view(), weather.inactiveWeather.getSnapshot());
+});
+
+test('manual refresh respects forecast throttling and revocation', async t => {
+  const { dev, source, view } = setup(t);
+  await settle();
+  dev.status = 429;
+  source.refresh(); await settle();
+  assert.equal(view().status, 'stale');
+  assert.equal(view().refreshLimited, true);
+  assert.ok(!view().refreshing);
+  source.refresh(); await settle();
+  assert.equal(dev.requests.length, 2);
+  source.permissionChanged(false);
+  source.refresh(); await settle();
+  assert.equal(dev.reads, 2);
+  assert.equal(dev.asks, 0);
+  assert.deepEqual(view(), weather.inactiveWeather.getSnapshot());
+});
+
 test('the station selects a border region, but only warnings covering this device appear', async t => {
   const tornado = warning('t', 'Tornado Warning', { severity: 'Extreme', instruction: 'Official instruction', headline: 'Headline' });
   const { dev, view } = warnings(t, warning('f', 'Flash Flood Warning'), tornado, tornado,
@@ -331,6 +481,26 @@ test('failed zone lookups give the 19th zone a turn next refresh and remain retr
   await tick(minute);
   assert.deepEqual(dev.requests.slice(before).map(r => r.url), [areaUrl, 'https://api.weather.gov/zones/forecast/MOZ101']);
   assert.deepEqual(view().alerts.map(a => a.id), ['updated']);
+});
+
+test('failed boundaries and station hints back off independently while new zones and polygons still work', async t => {
+  const { dev, view, tick } = warnings(t, warning('h', 'Hurricane Warning', { affectedZones: [zone, county] }, null));
+  dev.point = { properties: { ...point.properties, forecastZone: zone } };
+  const good = zone.slice(0, -3) + '038';
+  dev.zone = url => url === good ? shape(url, polygon(local)) : null;
+  await settle();
+  const attempts = url => dev.requests.filter(r => r.url === url).length;
+  dev.feed.features.push(warning('new', 'Flood Warning', { affectedZones: [good] }, null), warning('t', 'Tornado Warning'));
+  await tick(minute);
+  assert.deepEqual(view().alerts.map(a => a.id), ['t', 'new']);
+  assert.deepEqual([attempts(zone), attempts(county), attempts(good)], [1, 1, 1]);
+  dev.feed.features.splice(1);
+  for (let i = 2; i < 6; i++) await tick(minute);
+  assert.deepEqual([attempts(zone), attempts(county)], [2, 2]);
+  dev.zone = url => shape(url, polygon(local));
+  await tick(minute);
+  assert.deepEqual(view().alerts.map(a => a.id), ['h']);
+  assert.equal(attempts(zone), 3);
 });
 
 test('quick foreground return rematches fresh regional data without leaking a previous location or repeating HTTP', async t => {

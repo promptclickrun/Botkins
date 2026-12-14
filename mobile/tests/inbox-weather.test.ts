@@ -18,7 +18,7 @@ const weather: InboxWeather = {
 };
 
 function daybreak(reading: { status: string; weather: InboxWeather | null }) {
-  const device = { focused: true, motion: true, dark: false, width: 390, fontScale: 1, textSize: 17 };
+  const device = { watching: false, focused: true, motion: true, dark: false, width: 390, fontScale: 1, textSize: 17 };
   const opened: string[] = [];
   const actions: string[] = [];
   const alerts: { message: string; confirm: () => void }[] = [];
@@ -30,9 +30,9 @@ function daybreak(reading: { status: string; weather: InboxWeather | null }) {
   const { InboxDaybreak } = phoneModule("../src/features/home/InboxDaybreak", {
     "expo-router": { useIsFocused: () => device.focused },
     "expo-linear-gradient": { LinearGradient: "Gradient" },
-    "lucide-react-native": { TriangleAlert: "Warning", CloudRain: "Rain", CloudSun: "Partly", Cloud: "Cloud", CloudFog: "Fog", CloudLightning: "Storm", CloudSnow: "Snow", Sun: "Sun", Moon: "Moon", MapPin: "Pin" },
+    "lucide-react-native": { RefreshCw: "Refresh", TriangleAlert: "Warning", CloudRain: "Rain", CloudSun: "Partly", Cloud: "Cloud", CloudFog: "Fog", CloudLightning: "Storm", CloudSnow: "Snow", Sun: "Sun", Moon: "Moon", MapPin: "Pin" },
     "react-native": {
-      View: "View", Modal: "Modal", StyleSheet: { create: s => s }, useWindowDimensions: () => ({ ...device }),
+      View: "View", ActivityIndicator: "Progress", Modal: "Modal", StyleSheet: { create: s => s }, useWindowDimensions: () => ({ ...device }),
       Linking: { openURL: async (url: string) => { opened.push(url); }, openSettings: async () => { opened.push("Settings"); } },
       Alert: { alert: (_title, message, choices) => alerts.push({ message, confirm: choices.find(c => c.style === "destructive").onPress }) },
     },
@@ -42,13 +42,43 @@ function daybreak(reading: { status: string; weather: InboxWeather | null }) {
     "@/ui": { ...theme, useTheme, Sheet: "Sheet", Group, Button: "Button", T: "Text", Tap: "Tap" },
     "@/ui/useMotion": { useMotion: enabled => enabled && device.motion },
     "./InboxCoast": { InboxCoast: "Coast" },
-    "./useInboxWeather": { useInboxWeather: active => active ? {
-      ...reading, enable: () => { actions.push("enable"); }, disable: () => { actions.push("disable"); },
-    } : { weather: null, status: "idle" } },
+    "./useInboxWeather": { useInboxWeather: (active, visible = true) => {
+      device.watching = active && visible;
+      return active ? {
+        ...reading, refresh: () => { actions.push("refresh"); }, enable: () => { actions.push("enable"); }, disable: () => { actions.push("disable"); },
+      } : { weather: null, status: "idle" };
+    } },
   });
   const draw = (visible = true) => createElement(InboxDaybreak, { viewport: { visible } });
   return { draw, device, opened, actions, alerts, Group };
 }
+
+test("the weather refresh button is separate from the forecast and reports progress", async t => {
+  const reading = { status: "ready", weather, refreshing: false, refreshLimited: false };
+  const { draw, device, actions } = daybreak(reading);
+  const { root, unmount } = await mount(draw());
+  t.after(unmount);
+  const refresh = () => root.root.findByProps({ accessibilityLabel: "Refresh weather" });
+  assert.ok(refresh().findByType("Refresh").props.size <= 18);
+  assert.equal(refresh().props.hitSlop, 0);
+  assert.ok(refresh().props.style.minWidth >= 44 && refresh().props.style.minHeight >= 44);
+  await act(async () => refresh().props.onPress());
+  assert.deepEqual(actions, ["refresh"]);
+  assert.equal(root.root.findAllByType("Modal").length, 0);
+  reading.refreshing = true;
+  await act(async () => root.update(draw()));
+  assert.equal(refresh().props.disabled, true);
+  assert.equal(refresh().props.accessibilityState.busy, true);
+  assert.equal(refresh().findAllByType("Progress").length, 1);
+  device.motion = false;
+  await act(async () => root.update(draw()));
+  assert.equal(refresh().findAllByType("Progress").length, 0);
+  reading.refreshing = false;
+  reading.refreshLimited = true;
+  await act(async () => root.update(draw()));
+  assert.equal(refresh().props.disabled, true);
+  assert.equal(refresh().props.accessibilityState.busy, false);
+});
 
 test("the warning opens a separate sheet and pauses the coast until dismissal", async t => {
   t.mock.timers.enable({ apis: ["Date"], now });
@@ -72,7 +102,7 @@ test("scrolling past the coast pauses motion without dropping the forecast or re
   const { root, unmount } = await mount(draw(true));
   t.after(unmount);
   const coast = () => root.root.findByType("Coast").props;
-  const forecast = () => root.root.findByType("Tap").props;
+  const forecast = () => root.root.findByProps({ accessibilityHint: "Opens the 7-day forecast and location controls" }).props;
   const frame = coast().frame;
   const label = forecast().accessibilityLabel;
   assert.match(label, /Rain/);
@@ -80,6 +110,7 @@ test("scrolling past the coast pauses motion without dropping the forecast or re
     t.mock.timers.tick(2000);
     await act(async () => root.update(draw(visible)));
     assert.equal(coast().active, visible);
+    assert.equal(device.watching, visible);
     assert.deepEqual(coast().frame, frame);
     assert.equal(forecast().accessibilityLabel, label);
   }
@@ -122,7 +153,7 @@ test("the sheet plots each available day on the week scale and reads a missing d
   device.motion = false;
   const { root, unmount } = await mount(draw());
   t.after(unmount);
-  await act(async () => root.root.findByType("Tap").props.onPress());
+  await act(async () => root.root.findByProps({ accessibilityHint: "Opens the 7-day forecast and location controls" }).props.onPress());
   assert.equal(root.root.findByType("Modal").props.animationType, "none");
   const sheet = root.root.findByType("Sheet");
   const group = sheet.findByType(Group);
@@ -170,6 +201,7 @@ test("the weather sheet explains the shared location grant and only credits a so
   for (const [status, title] of [["idle", "Allow location"], ["denied", "Open Settings"], ["unavailable", "Try again"], ["loading", null]] as const) {
     reading.status = status;
     await act(async () => root.update(draw()));
+    assert.equal(root.root.findAllByProps({ accessibilityLabel: "Refresh weather" }).length, 0);
     await act(async () => root.root.findByType("Tap").props.onPress());
     const sheet = root.root.findByType("Sheet");
     const notice = inboxHeader(now, undefined, "Alex", null, status).details;
@@ -250,19 +282,32 @@ async function locationApp(saved: Map<string, string>, grant = true, promptInact
     } },
   });
   let state;
-  function Screen({ active }) { state = useInboxWeather(active); return null; }
+  function Screen({ active, visible = true }) { state = useInboxWeather(active, visible); return null; }
   const { root, unmount } = await mount(createElement(Screen, { active: true }));
   return {
     unmount, status: () => state.status, prefs, fail: (value: boolean) => { fail = value; },
     counts: () => [prompts, reads, stops], signal: () => signal,
     enable: () => act(async () => state.enable()),
     disable: () => act(async () => state.disable()),
+    scroll: (visible: boolean) => act(async () => root.update(createElement(Screen, { active: true, visible }))),
     tab: (active: boolean) => act(async () => root.update(createElement(Screen, { active }))),
     location: (level: string) => act(async () => prefs.setSourceLevel('location', level)),
     appState: (value: string) => act(async () => { AppState.currentState = value; change?.(); }),
     revoke: () => { granted = false; canAskAgain = false; },
   };
 }
+
+test('scrolling the header away cancels pending weather and keeps location off until visible', async t => {
+  const app = await locationApp(new Map([[key, '{"location":"read"}']])); t.after(app.unmount);
+  const first = app.signal();
+  await app.scroll(false);
+  assert.ok(first?.aborted);
+  await app.location('off');
+  await app.location('read');
+  assert.deepEqual(app.counts(), [0, 1, 1]);
+  await app.scroll(true);
+  assert.deepEqual(app.counts(), [0, 2, 2]);
+});
 
 test('Device access grants weather without another prompt; revocation aborts and off-tab changes apply', async t => {
   const app = await locationApp(new Map([[key, '{"location":"read"}']])); t.after(app.unmount);

@@ -26,6 +26,8 @@ export type FrostProps = {
   end: number;
   /** Transition duration (ms) when `whole` or `end` changes dynamically. */
   duration?: number;
+  /** Use the canvas gradient alone beneath a header that already draws glass. */
+  veilOnly?: boolean;
 };
 
 type BlurTint = "systemUltraThinMaterialDark" | "systemUltraThinMaterialLight";
@@ -53,7 +55,7 @@ function FrostBlur({
   );
 }
 
-export function Frost({ edge, whole, end, duration = 180 }: FrostProps) {
+export function Frost({ edge, whole, end, duration = 180, veilOnly }: FrostProps) {
   const { colors, dark } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const reduceTransparency = useReduceTransparency();
@@ -80,7 +82,7 @@ export function Frost({ edge, whole, end, duration = 180 }: FrostProps) {
   }, [safeWhole, safeEnd, duration, reducedMotion, wholeVal, endVal]);
 
   const top = edge === "top";
-  const liveBlur = frostBlurCount({ ios: Platform.OS === "ios", reduceTransparency, backdrop }) > 0;
+  const liveBlur = frostBlurCount({ ios: Platform.OS === "ios", reduceTransparency, backdrop, veilOnly }) > 0;
   const veil = useMemo(() => buildFrostVeil(edge, dark, liveBlur), [edge, dark, liveBlur]);
   const containerStyle = useAnimatedStyle(() => ({ height: Math.max(0, endVal.value) }));
 

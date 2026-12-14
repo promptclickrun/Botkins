@@ -1,5 +1,5 @@
 import { fetch } from "expo/fetch";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { locationModule } from "@/device/native";
 import { loadDevicePrefs, setSourceLevel, useDevicePrefs } from "@/state/devicePrefs";
@@ -72,8 +72,12 @@ useDevicePrefs.subscribe((state, previous) => {
   source.permissionChanged(enabled());
 });
 
-export function useInboxWeather(active: boolean) {
-  const store = useOnShow(active) ? source : inactiveWeather;
-  const view = useSyncExternalStore(store.subscribe, store.getSnapshot, inactiveWeather.getSnapshot);
-  return { ...view, enable: store.enable, disable: source.disable };
+export function useInboxWeather(active: boolean, visible = true) {
+  const onScreen = useOnShow(active);
+  const store = onScreen ? source : inactiveWeather;
+  const view = useSyncExternalStore(store.observe, store.getSnapshot, inactiveWeather.getSnapshot);
+  useEffect(() => {
+    if (onScreen && visible) return source.start();
+  }, [onScreen, visible]);
+  return { ...view, enable: store.enable, refresh: store.refresh, disable: source.disable };
 }

@@ -16,6 +16,12 @@ test("every other backdrop mounts exactly one blur view per edge, so at most 2 p
   }
 });
 
+test("the Inbox sheet uses only the veil beneath its own glass header", () => {
+  for (const backdrop of BACKDROP_IDS) {
+    assert.equal(frostBlurCount({ ios: true, reduceTransparency: false, backdrop, veilOnly: true }), 0, backdrop);
+  }
+});
+
 test("Reduce Transparency and non-iOS mount no blur view on any backdrop", () => {
   for (const backdrop of BACKDROP_IDS) {
     assert.equal(frostBlurCount({ ios: true, reduceTransparency: true, backdrop }), 0, backdrop);

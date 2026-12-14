@@ -32,7 +32,7 @@ const result = await build({
           highC: [18,19,24,25,20,13,4][i], chance: [70,0,0,null,80,0,35][i] })),
         cloudPct: code ? 90 : 0, windDegrees: 270, windKmh: 25, gustKmh: 60, precipMm: code ? 3 : 0,
         sunrise: Date.UTC(2026,11,12,6), sunset: Date.UTC(2026,11,12,18)
-      }, enable: () => { window.didEnable = true; }, disable: () => { window.didDisable = true; }};
+      }, refresh: () => { window.didRefresh = true; }, enable: () => { window.didEnable = true; }, disable: () => { window.didDisable = true; }};
       root.render(<InboxDaybreak key={hour+'-'+code+'-'+active} state={{profile:{profile:{name:'Alex Chen'}},
         settings:{timezones:{home:'UTC'},appearance:{avatarAnimations:active}}}}>
         <button type="button" style={{height:40}}>New</button>
@@ -76,6 +76,11 @@ try {
     }
     assert.equal(new Set(palette.slice(0, 4)).size, 4);
     await page.evaluate(() => window.show(15, 95, true, 'dark', ['Tornado Warning', 'Flash Flood Warning']));
+    const refresh = page.getByRole('button', { name: 'Refresh weather' });
+    assert.equal(await refresh.count(), 1);
+    await refresh.click();
+    assert.equal(await page.evaluate(() => window.didRefresh), true);
+    assert.equal(await page.getByRole('dialog').count(), 0);
     const warning = page.getByRole('button', { name: 'Tornado Warning +1' });
     await warning.waitFor();
     assert.ok(await warning.evaluate(el => el.getBoundingClientRect().top >= el.previousElementSibling.getBoundingClientRect().bottom));
@@ -91,6 +96,7 @@ try {
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.show(14, -1, true, 'dark'));
     await page.getByText('Location off').waitFor();
+    assert.equal(await refresh.count(), 0);
     await page.locator('.daybreak-weather').click();
     await page.getByRole('dialog').getByText('Location off').waitFor();
     await page.getByRole('button', { name: 'Turn off local weather' }).click();

@@ -59,5 +59,5 @@ const source = createInboxWeather({
 // Inbox owns the subscription until it unmounts. The source handles window focus and visibility.
 export function useInboxWeather() {
   const view = useSyncExternalStore(source.subscribe, source.getSnapshot, inactiveWeather.getSnapshot);
-  return { ...view, enable: source.enable, disable: source.disable };
+  return { ...view, enable: source.enable, refresh: source.refresh, disable: source.disable };
 }
