@@ -63,6 +63,20 @@ test("skills from an earlier service have the current origin in text and JSON", 
 const STATUS = { running: true, version: "9.9.9", pid: 77, uptimeSeconds: 3725, node: "24.0.0", platform: "linux/arm64", dataDir: "/var/lib/botkins", socket: "/var/lib/botkins/run/botkins.sock", memory: { rssMb: 91.5, heapUsedMb: 20 }, link: { enabled: true, listening: true, port: 47610, name: "Studio", addresses: ["10.0.0.5:47610"], pairing: false, devices: 2, connected: 1 }, relay: { enabled: true, connected: true, url: "https://relay.botkins.app" }, workspace: { bots: 3, chats: 4, routines: 1, working: 1, waiting: 0 }, secrets: { source: "systemd", where: "systemd credential" }, vault: { locked: false, entries: 2 }, update: { status: "idle" } };
 const DEVICES = [{ id: "d1", name: "Sam's iPhone", person: "Sam", kind: "phone", platform: "ios", connected: true, pairedAt: "2026-01-01T00:00:00.000Z", lastSeenAt: "2026-01-02T00:00:00.000Z" }];
 
+test("phone alarm commands preserve the selected device and offset and require confirmation for changes", async () => {
+  const at = "2099-08-11T08:00:00-05:00";
+  const alarm = { id: "a2019ee3-6904-8476-a516-6ad06376327d", at: Date.parse(at), title: "Wake up" };
+  const service = fakeService({ "alarms.create": { ...alarm, deviceId: "d1" }, "alarms.list": { deviceId: "d1", alarms: [alarm] }, "alarms.cancel": { id: alarm.id, deviceId: "d1", cancelled: true } });
+  const create = ["alarms", "create", "d1", "--at", at, "--title", alarm.title];
+  const cancel = ["alarms", "cancel", "d1", alarm.id];
+  for (const args of [create, cancel]) assert.match((await botkins(args, { service })).err, /--yes/);
+  assert.deepEqual(service.calls, []);
+  assert.deepEqual((await botkins([...create, "--yes", "--json"], { service })).json(), { ...alarm, deviceId: "d1" });
+  assert.match((await botkins(["alarms", "list", "d1"], { service })).out, /Wake up/);
+  assert.equal((await botkins([...cancel, "--yes"], { service })).exit, 0);
+  assert.deepEqual(service.calls, [["alarms.create", "d1", alarm.title, at], ["alarms.list", "d1"], ["alarms.cancel", "d1", alarm.id]]);
+});
+
 test("every command explains itself, and a word that names none is a usage error", async () => {
   const top = await botkins([]);
   assert.equal(top.exit, EXIT.ok);

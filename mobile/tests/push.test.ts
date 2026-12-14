@@ -2,12 +2,13 @@
 // device.mjs), with a real LinkHost, a real paired phone client and a stand-in for the relay's push
 // route. Nothing leaves the machine: the host is given a fetch that only records.
 import assert from "node:assert/strict";
-import { createPublicKey, verify } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
+import { alarmId } from "../link-host/phone-alarms.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, checkJoin, pair, pushKeyOf, startJoin, type Pairing } from "../src/link/client";
 import { agree, fromUtf8, hkdf, open, unb64u, utf8 } from "../src/link/crypto";
@@ -705,6 +706,58 @@ test("bots get the tools a phone allows, at the level it allows", async () => {
     await assert.rejects(link.callDeviceTool("phone_contacts_search", { query: "a" }), /No phone allows this.*Contacts.*Read/);
     await assert.rejects(link.callDeviceTool("phone_nonsense", {}), /no phone tool named/);
   } finally {
+    await done();
+  }
+});
+
+test("alarm asks stay on the selected connected owner phone and require a matching receipt", async () => {
+  const { link, call, until, done, paired, parts, sent } = await setup();
+  const other = await pair(fetcher, { hosts: ["127.0.0.1:" + link.port], code: link.startPairing().code }, { name: "Second phone", platform: "android" });
+  const client = new LinkClient(other, { fetch: fetcher, onParts() {}, onState() {} });
+  client.start();
+  try {
+    assert.ok(parts.meta.capabilities.includes("phone-alarms-v1"));
+    await call("link.device.sources", { alarms: "read" });
+    assert.deepEqual(link.deviceTools().map(({ name, readOnly }) => [name, readOnly]), [["phone_alarm_list", true]]);
+    await call("link.push.register", { token: TOKEN, env: "production" });
+    await client.call("link.device.sources", { alarms: "interact" });
+    const deviceId = other.deviceId;
+    const create = link.deviceTools().find((tool) => tool.name === "phone_alarm_create");
+    assert.deepEqual(create.parameters.properties.deviceId.enum, [deviceId]);
+    assert.ok(create.parameters.required.includes("deviceId"));
+    const args = { title: "Wake up", at: "2099-01-02T07:00:00-06:00" };
+    await assert.rejects(link.callDeviceTool("phone_alarm_create", args), /deviceId/);
+    await assert.rejects(link.callDeviceTool("phone_alarm_create", { ...args, deviceId: paired.deviceId }), /allow|read only/);
+    await assert.rejects(link.callDeviceTool("phone_alarm_create", { ...args, deviceId, at: "2099-01-02T07:00" }), /offset/);
+    await assert.rejects(link.callDeviceTool("phone_alarm_create", { ...args, deviceId, at: "2020-01-01T12:00Z" }), /future/);
+    const asked = link.callDeviceTool("phone_alarm_create", { ...args, deviceId });
+    const [ask] = link.device.asks();
+    assert.equal(ask.deviceId, deviceId);
+    await assert.rejects(call("link.device.answer", ask.id, { ok: true, result: {} }), /no longer open/);
+    await call("link.device.sources", { alarms: "interact" });
+    await until(() => parts.phones[paired.deviceId].sources.alarms === "interact", "other phone synced during the ask");
+    assert.deepEqual(parts.asks, []);
+    const id = alarmId(deviceId, args.title, Date.parse(args.at), (text) => createHash("sha256").update(text).digest());
+    const alarm = { id, title: args.title, at: Date.parse(args.at) };
+    await client.call("link.device.answer", ask.id, { ok: true, result: alarm });
+    assert.deepEqual(await asked, { ...alarm, deviceId });
+    const wrongId = assert.rejects(link.callDeviceTool("phone_alarm_create", { ...args, deviceId }), /confirm/);
+    await client.call("link.device.answer", link.device.asks()[0].id, { ok: true, result: { ...alarm, id: "baf42985-6a9f-8db1-a6cb-792307889f41" } });
+    await wrongId;
+    const bad = assert.rejects(link.callDeviceTool("phone_alarm_cancel", { deviceId, id: alarm.id }), /confirm/);
+    await client.call("link.device.answer", link.device.asks()[0].id, { ok: true, result: { cancelled: true, id: "wrong" } });
+    await bad;
+    const revoked = assert.rejects(link.callDeviceTool("phone_alarm_list", { deviceId }), /access/);
+    await client.call("link.device.sources", {});
+    await revoked;
+    assert.deepEqual(link.device.asks(), []);
+    assert.deepEqual(sent, []);
+    client.stop();
+    link.liveDevices = () => new Set();
+    await assert.rejects(link.callDeviceTool("phone_alarm_list", { deviceId: paired.deviceId }), /connect/i);
+    assert.deepEqual(link.deviceTools(), []);
+  } finally {
+    client.stop();
     await done();
   }
 });

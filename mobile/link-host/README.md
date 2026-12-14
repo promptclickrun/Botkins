@@ -159,7 +159,7 @@ The key is derived each time from the phone's pairing key, so the computer store
 
 ## Tools that run on a phone
 
-`device.mjs` lets a bot use a paired phone: its calendar, contacts, Health data, location, photos, Apple Music and a draft email. The header of `device.mjs` is the contract; `DEVICE_TOOLS` in it is the list of tools, with the source and level each needs and the JSON Schema a bot is shown.
+`device.mjs` lets a bot use a paired phone: its Botkins alarms, calendar, contacts, Health data, location, photos, Apple Music and a draft email. The header of `device.mjs` is the contract; `DEVICE_TOOLS` in it is the list of tools, with the source and level each needs and the JSON Schema a bot is shown.
 
 **The switches are the consent.** In the phone app the person switches each source (Calendar, Contacts, Health, Location, Photos, Mail) off, to read, or to read and interact, after iOS has been asked for what that needs. The phone tells the computer (`link.device.sources`), which keeps the switches per phone in `link.json` (`sources`). A tool exists only while some paired phone allows its source at the level it needs; Location offers only read, and Mail only interact (`cleanSources` lowers Location to read and drops Mail's read). The phone checks its own switch again before it acts, so a stale list here can't reach past a switch.
 
@@ -167,7 +167,8 @@ The key is derived each time from the phone's pairing key, so the computer store
 
 - `link.deviceTools()` is the list now: `[{ name, description, parameters, readOnly, source }]`. `readOnly` tools only look, so an app can allow them without asking; the rest add or change something on the phone. The `"tools"` event fires when the list changes (a phone changed a switch or was removed), so the app updates its bots' tools.
 - `link.callDeviceTool(name, args, { botId, chatId, signal })` runs one and resolves with its result (JSON). It rejects with an `Error` whose message a bot can read (no phone allows it, the phone didn't answer, the phone said no, `Stopped.`). Give the bot that message as the tool's error.
-- Which phone: the most recently seen of those that allow the source at that level.
+- Most tools use the most recently seen phone that allows the source at that level.
+- **Alarms** (`phone-alarms-v1`) require a connected owner phone. The schema lists the available device IDs. With several connected phones sharing alarms, select one by `deviceId`. Only that phone receives the request. Alarm calls never wake a phone or fall back to a different one. The phone checks native access and confirms changes against its alarm list.
 
 **The wait.** A call waits in the `asks` part, addressed to a phone, until that phone answers with `link.device.answer`. A phone that isn't in front is woken with a push it doesn't show (`Push.wake`). If it still hasn't answered after a few seconds, the person gets a visible notification that a bot is waiting on their phone. A tool the person finishes by hand (`hands`: today `phone_mail_compose`, which opens a compose sheet for them to read and send) works only while the app is in front, so the person is told at once and has longer to finish. Only the phone an ask is addressed to may answer it or fetch its file; anything else is refused ("That question is no longer open."). Removing a phone fails its asks.
 

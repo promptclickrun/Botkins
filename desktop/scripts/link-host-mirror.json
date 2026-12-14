@@ -48,6 +48,8 @@
     "notify-targets.mjs",
     "parts.mjs",
     "pending-sends.ts",
+    "phone-alarms.d.mts",
+    "phone-alarms.mjs",
     "pr-review.d.mts",
     "pr-review.mjs",
     "pr-url.d.mts",

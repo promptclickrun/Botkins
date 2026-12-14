@@ -158,6 +158,7 @@ function phone() {
     forget: async (key: string) => { saved.delete(key); },
   });
   standIn("../src/device/run", { runDeviceTool: async () => { personal.push("device"); return { ok: true }; } });
+  standIn("../src/features/alarms/phoneAlarms", { alarmAccess: async () => { personal.push("alarms"); return { state: "granted" }; } });
   standIn("../src/state/devicePrefs", { useDevicePrefs: { getState: () => ({ sources: { location: "read" } }), subscribe() {} }, loadDevicePrefs: async () => {} });
   standIn("../src/link/relay", { ...load("../src/link/relay"), relayFetch: () => Object.assign(transport, { check() {}, rest() {} }) });
   let session: import("../src/link/client").LinkOptions;

@@ -19,7 +19,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { Credentials, scrub } from "./credentials.mjs";
 import { PROTON_SETUP } from "./proton-setup.mjs";
 import { agree, b64u, box, cleanCode, hkdf, INFO, newCode, newKeyPair, open, random, seal, pushNonce, seqNonce, unb64u, unbox } from "./crypto.mjs";
-import { DeviceTools } from "./device.mjs";
+import { DeviceTools, isAlarmTool } from "./device.mjs";
+import { ALARM_CAPABILITY } from "./phone-alarms.mjs";
 import { BROWSER_CAPABILITY, BrowserTools } from "./browser.mjs";
 import { botkinRenderer } from "./botkin-svg.mjs";
 import { GADGET_CAPABILITY, GADGET_DEFAULTS, GADGET_SETTINGS_CAPABILITY, Gadgets } from "./gadget.mjs";
@@ -120,7 +121,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "team-controls-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", ALARM_CAPABILITY, BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "team-controls-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
@@ -370,6 +371,7 @@ export class LinkHost extends EventEmitter {
     this.gadgets = new Gadgets(this);
     this.device = new DeviceTools({
       store: this.store,
+      isLive: (deviceId) => this.liveDevices().has(deviceId),
       push: this.push,
       uploads: this.uploads,
       changed: () => this.changed(),
@@ -810,6 +812,11 @@ export class LinkHost extends EventEmitter {
   }
   /** Runs one on the phone. Resolves with its result (JSON); rejects with an Error whose message a bot can read. */
   callDeviceTool(name, args, options) {
+    if (isAlarmTool(name) && options?.chatId) {
+      const chat = this.chatOf(options.chatId);
+      const people = this.chatPeople(options.chatId);
+      if (!chat || people.createdBy !== OWNER || people.invited.length || chat.channel || isRoutineChat(chat)) return Promise.reject(new Error("Alarms require a private owner chat."));
+    }
     return this.device.call(name, args, options);
   }
   /** Paired Chromium extensions and their live status. */
@@ -3434,7 +3441,10 @@ export class LinkHost extends EventEmitter {
       const summaries = name === "runs";
       const bases = summaries ? runBases?.summaries : name.startsWith("run:") ? runBases?.steps : null;
       let json;
-      if (name === "chats" && chatBases) {
+      if (name === "asks" && part.json !== "[]") {
+        // Owner views share the same cache. Filter private alarm arguments only at delivery.
+        json = JSON.stringify(JSON.parse(part.json).filter((ask) => !isAlarmTool(ask.tool) || ask.deviceId === session.deviceId));
+      } else if (name === "chats" && chatBases) {
         const delivery = chatRowsFor(part, chatBases.get(name), known[name]);
         deliveredChats = delivery.snapshot ?? null;
         // Only a context changed: no row is sent, and the client moves its rows to this version.

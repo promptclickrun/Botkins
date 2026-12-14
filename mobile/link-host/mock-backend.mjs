@@ -1228,6 +1228,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"]/g, (char) => ({ "&":
 const TIMELINE_TURN = /long turn|trip to austin|ask midway|time ?out|interrupt me/i;
 
 const PHONE_ASKS = [
+  { when: /list (?:my )?alarms/i, tool: "phone_alarm_list", label: "Listing your Botkins alarms", args: () => ({}) },
   { when: /calendar|schedule|meeting/i, tool: "phone_calendar_events", label: "Reading your calendar", args: () => ({ from: today(), to: today(), limit: 10 }) },
   { when: /contact/i, tool: "phone_contacts_search", label: "Searching your contacts", args: () => ({ query: "a", limit: 5 }) },
   { when: /where am i|location/i, tool: "phone_location", label: "Checking where you are", args: () => ({}) },
@@ -3251,6 +3252,7 @@ export class MockBackend {
       const catalog = [
         { name: "memory_read", family: "memory", label: "Memory", shortDescription: "Read your persistent memory.", def: "always" },
         { name: "memory_save", family: "memory", label: "Memory", shortDescription: "Save a durable fact to memory.", def: "always" },
+        { name: "phone_alarm_list", family: "phone", label: "Phone", shortDescription: "List Botkins alarms on a connected phone.", def: "deferred" },
         { name: "phone_calendar_events", family: "phone", label: "Phone", shortDescription: "Read events from the phone calendar.", def: "deferred" },
         { name: "phone_photos_recent", family: "phone", label: "Phone", shortDescription: "List recent photos on the phone.", def: "deferred" },
         { name: "routine_list", family: "routines", label: "Routines", shortDescription: "List scheduled routines.", def: "deferred" },

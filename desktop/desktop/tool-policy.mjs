@@ -45,6 +45,7 @@ const SCOPE_RANK = { off: 0, read: 1, write: 2, inherit: 3 };
 export const CONNECTOR_SCOPE_TARGETS = [
   { id: "mac_imessage", family: "mac", label: "iMessage (Mac)" },
   { id: "mac_mail", family: "mac", label: "Mail (Mac)" },
+  { id: "phone_alarms", family: "phone", label: "Alarms (Phone)" },
   { id: "phone_calendar", family: "phone", label: "Calendar (Phone)" },
   { id: "phone_contacts", family: "phone", label: "Contacts (Phone)" },
   { id: "phone_health", family: "phone", label: "Health (Phone)" },
@@ -171,7 +172,7 @@ export const TOOL_FAMILIES = [
   { id: "images", label: "Image generation", description: "Make and change pictures with the image provider chosen in settings.", aliases: ["image_generation", "generate_image"] },
   { id: "routines", label: "Routines", description: "Create, update, pause, and delete scheduled routines." },
   { id: "workflows", label: "Workflows", description: "Build and run event-based workflow graphs." },
-  { id: "phone", label: "Phone", description: "Calendar, contacts, health, location, photos, music, and mail on a paired phone." },
+  { id: "phone", label: "Phone", description: "Alarms, calendar, contacts, health, location, photos, music, and mail on a paired phone." },
   { id: "mac", label: "Mac", description: "iMessage and Mail on a Mac host." },
   { id: "browser", label: "Browser", description: "Control paired Chromium extensions or the built-in browser." },
   { id: "merchant", label: "Shopping", description: "Find products and prepare a guest cart at supported stores. Purchases require separate approval." },
@@ -791,6 +792,9 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const isWorkflow = !!run?.workflowRunId;
   const isChannel = !!chat?.channel;
   const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow;
+
+  if (PHONE_SOURCE_BY_TOOL.get(toolName) === "alarms" &&
+      (unattended || access?.member || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isOwnerOnlyChat(context, chat))) return true;
 
   // Spec §6.1: personal memory, profile, and people tools are owner-only-chat exclusive.
   if (family === "memory" || family === "profile" || family === "people") {

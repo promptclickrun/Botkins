@@ -20,6 +20,7 @@ import { BotAvatar, BreathDot, Glass, Group, IconButton, IconTile, Loading, Page
 import { type AccessFor, briefThreads, chatBotId } from "./briefActivity";
 import { type InboxUpdate, inboxChatChoices, progressText } from "./inbox";
 import { InboxBots } from "./InboxBots";
+import { InboxAlarms } from "./InboxAlarms";
 import { InboxUpdates, NeedsYou } from "./InboxUpdates";
 import { openSearch } from "./Search";
 
@@ -125,6 +126,7 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
       )}
       <NeedsYou key={primary} needs={needs} />
       <InboxUpdates chats={chats} tasks={tasks} access={access} bots={bots} renderUpdateArt={renderUpdateArt} />
+      <InboxAlarms />
       {todos}
       {progress.length > 0 && (
         <View>
@@ -188,7 +190,7 @@ export default function Brief({ renderHeader, onViewportChange, todos, onNewTodo
       {ready && availability !== "live" && <T variant="footnote" color="warning" accessibilityLiveRegion="polite">
         {offline || (availability === "offline" ? "Reconnect to check pending requests." : availability === "partial" ? "Some computers haven’t synced. More requests may be waiting." : "Checking for requests…")}
       </T>}
-      {ready ? <BriefContent {...data} todos={todos} renderUpdateArt={renderUpdateArt} /> : <Loading />}
+      {ready ? <BriefContent {...data} todos={todos} renderUpdateArt={renderUpdateArt} /> : <><InboxAlarms /><Loading /></>}
     </Page>
   );
 }

@@ -33,6 +33,7 @@ const config: ExpoConfig = {
       // App Store Connect reads this encryption declaration for each build.
       ITSAppUsesNonExemptEncryption: false,
       NSLocalNetworkUsageDescription: "Botkins finds and connects to your computer on your local network.",
+      NSAlarmKitUsageDescription: "Botkins sets alarms you ask for and shows upcoming Botkins alarms in Inbox.",
       NSAppleMusicUsageDescription: "Botkins lets your bots search, play, and change Apple Music only when you turn on Music under Device access.",
       // Supports phone-owned background live voice + Picture-in-Picture and Watch-owned voice sessions.
       UIBackgroundModes: ["audio"],

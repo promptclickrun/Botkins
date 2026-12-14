@@ -48,7 +48,7 @@ export default function Tools() {
         }}
       />
       {!member && !demo && <Group>
-        <Row leading={<IconTile icon={Smartphone} color={brand.tide} size={36} />} title="Device access" subtitle="Calendar, contacts, Health and more" value={deviceOn ? deviceOn + " on" : "Off"} chevron onPress={() => router.push("/tools/device")} />
+        <Row leading={<IconTile icon={Smartphone} color={brand.tide} size={36} />} title="Device access" subtitle="Alarms, calendar, contacts and more" value={deviceOn ? deviceOn + " on" : "Off"} chevron onPress={() => router.push("/tools/device")} />
       </Group>}
       {!canView ? (
         <EmptyState title="Your team role can't view tools" />

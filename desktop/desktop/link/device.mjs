@@ -1,22 +1,24 @@
 // Tools that run on a paired phone ("device access").
 //
-// A person switches sources on in the phone app (Tools › Device access): Calendar, Contacts,
+// A person switches sources on in the phone app (Tools › Device access): Alarms, Calendar, Contacts,
 // Health, Location, Photos, Apple Music, Mail, each off, read, or read and interact. The phone tells this
 // computer its choices, and the app offers its bots the matching tools (`tools()`). When a bot calls
 // one (`call()`), the call waits in the "asks" part until the phone it is addressed to answers it
 // with "link.device.answer". A phone that is asleep is woken with a push it doesn't show; when that
-// doesn't work, the person gets a notification that a bot is waiting.
+// doesn't work, the person gets a notification that a bot is waiting. Alarm tools require a live
+// connection and never wake a phone.
 //
 // The switches are the consent: a tool exists only while some phone allows its source at the level
 // it needs. The phone checks again before it acts, so a stale list here can't reach past a switch.
 // What a tool returns is the person's own data, on its way to a bot they chose to give it to; it is
 // carried through the link sealed like everything else and is never written to disk or logged here.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, extname, isAbsolute } from "node:path";
 import { Failure } from "./tools.mjs";
+import { ALARM_TITLE_MAX, alarmId, alarmTime, isAlarmId, isPhoneAlarm } from "./phone-alarms.mjs";
 
-export const DEVICE_SOURCES = ["calendar", "contacts", "health", "location", "photos", "music", "mail"];
+export const DEVICE_SOURCES = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail"];
 export const DEVICE_LEVELS = ["off", "read", "interact"];
 const RANK = { off: 0, read: 1, interact: 2 };
 
@@ -41,6 +43,21 @@ const HEALTH_LOGS = ["water", "weight", "caffeine", "mindfulMinutes", "bodyFat"]
  * the person finishes on the phone, which only works while the app is open there.
  */
 export const DEVICE_TOOLS = [
+  {
+    name: "phone_alarm_list", source: "alarms", level: "read",
+    description: "List Botkins alarms on the selected connected phone. Returns their IDs, titles and times (at, epoch milliseconds). This cannot read the Clock app.",
+    parameters: object({ deviceId: string }),
+  },
+  {
+    name: "phone_alarm_create", source: "alarms", level: "interact",
+    description: "Set a one-time Botkins alarm on the selected connected phone. Resolve the person's intended date and time zone first. Retrying the same title and instant uses the same ID. If unconfirmed, check phone_alarm_list on that phone.",
+    parameters: object({ deviceId: string, title: { ...string, maxLength: ALARM_TITLE_MAX }, at: { ...string, description: "Future ISO date and time with Z or a numeric UTC offset (YYYY-MM-DDTHH:MM:SS±HH:MM)." } }, ["title", "at"]),
+  },
+  {
+    name: "phone_alarm_cancel", source: "alarms", level: "interact",
+    description: "Cancel one Botkins alarm on the selected connected phone. Use the exact ID from phone_alarm_list on that phone and confirm which alarm to cancel if unclear.",
+    parameters: object({ deviceId: string, id: string }, ["id"]),
+  },
   { name: "phone_calendar_list", source: "calendar", level: "read", description: "Lists the calendars on the person's phone (name, account, color, whether events can be added).", parameters: object({}) },
   {
     name: "phone_calendar_events",
@@ -247,7 +264,40 @@ export const DEVICE_TOOLS = [
   },
 ];
 const BY_NAME = new Map(DEVICE_TOOLS.map((tool) => [tool.name, tool]));
-const SOURCE_NAMES = { calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail" };
+export const isAlarmTool = (name) => BY_NAME.get(name)?.source === "alarms";
+const SOURCE_NAMES = { alarms: "Alarms", calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail" };
+
+function alarmParameters(tool, phones, needsSelection) {
+  const { properties, required } = tool.parameters;
+  const choices = phones.map(({ name, id }) => `${JSON.stringify(name)}: ${id}`).join(", ");
+  const deviceId = { ...string, enum: phones.map((phone) => phone.id), description: `Select the intended phone by ID. Ask if unclear. Connected phones: ${choices}.` };
+  return object({ ...properties, deviceId }, needsSelection ? [...required, "deviceId"] : required);
+}
+
+function alarmArgs(tool, args, phones, now) {
+  if (Object.keys(args).some((key) => !Object.hasOwn(tool.parameters.properties, key))) throw new Error("Unknown phone alarm argument.");
+  if (args.deviceId === undefined && phones.length > 1) throw new Error("Choose a connected phone by deviceId.");
+  const device = args.deviceId === undefined ? phones[0] : phones.find((phone) => phone.id === args.deviceId);
+  if (!device) throw new Error("Connect the selected phone and allow Alarms in Botkins under Device access.");
+  const deviceId = device.id;
+  if (tool.name === "phone_alarm_create") {
+    if (typeof args.title !== "string" || !args.title.trim() || args.title.length > ALARM_TITLE_MAX) throw new Error(`Give the alarm a title of 1 to ${ALARM_TITLE_MAX} characters.`);
+    if (!(alarmTime(args.at) > now)) throw new Error("Give a future ISO date and time with Z or an explicit offset.");
+    return { deviceId, title: args.title.trim(), at: args.at };
+  }
+  if (tool.name === "phone_alarm_cancel") {
+    if (!isAlarmId(args.id)) throw new Error("Use the ID from phone_alarm_list on this phone.");
+    return { deviceId, id: args.id.toLowerCase() };
+  }
+  return { deviceId };
+}
+
+function confirmedAlarm(ask, result, now) {
+  if (ask.tool === "phone_alarm_list") return Array.isArray(result?.alarms) && result.alarms.every(isPhoneAlarm);
+  if (ask.tool === "phone_alarm_cancel") return result?.cancelled === true && result.id === ask.args.id;
+  if (!isPhoneAlarm(result) || result.at <= now || result.at !== alarmTime(ask.args.at) || result.title !== ask.args.title) return false;
+  return result.id === alarmId(ask.deviceId, result.title, result.at, (text) => createHash("sha256").update(text).digest());
+}
 
 /** A picture on this computer, read to be sent to a phone. Throws a sentence a bot can read. */
 function pictureAt(path) {
@@ -282,27 +332,45 @@ export class DeviceTools {
    * @param store    the LinkStore (each phone's switches)
    * @param push     the Push module, to wake a phone or tell the person a bot is waiting
    * @param uploads  the Uploads module: a photo a phone sends arrives as one of its own uploads
+   * @param isLive   (deviceId) => whether the phone has a live Link session
    * @param changed  () => the "asks" part changed
    * @param onTools  () => the list of tools changed (a phone changed a switch, or was removed)
    * @param botName  (botId) => the bot's name, for the notification
    */
-  constructor({ store, push, uploads, changed = () => {}, onTools = () => {}, botName = () => undefined, log = () => {}, now = Date.now }) {
-    Object.assign(this, { store, push, uploads, changed, onTools, botName, log, now });
+  constructor({ store, push, uploads, isLive = () => false, changed = () => {}, onTools = () => {}, botName = () => undefined, log = () => {}, now = Date.now }) {
+    Object.assign(this, { store, push, uploads, isLive, changed, onTools, botName, log, now });
     this.pending = new Map(); // ask id → { ask, tool, resolve, reject, timers }
   }
 
   /** The phones that allow `source` at `level`, most recently seen first. */
   phones(source, level) {
-    return this.store.data.devices.filter((device) => RANK[this.store.sources(device.id)[source] ?? "off"] >= RANK[level]).sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
+    const phones = this.store.data.devices.filter((device) => {
+      return RANK[this.store.sources(device.id)[source] ?? "off"] >= RANK[level] &&
+        (source !== "alarms" || (device.kind === "phone" && !device.memberId && this.isLive(device.id)));
+    });
+    // Keep schema choices stable as phones take turns syncing.
+    return source === "alarms" ? phones : phones.sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
   }
 
   /** The tools some paired phone allows now. `readOnly` tools only look; the rest add or change something on the phone. */
   tools() {
-    return DEVICE_TOOLS.filter((tool) => this.phones(tool.source, tool.level).length > 0).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters, readOnly: tool.level === "read", source: tool.source }));
+    const needsSelection = this.phones("alarms", "read").length > 1;
+    return DEVICE_TOOLS.flatMap((tool) => {
+      const phones = this.phones(tool.source, tool.level);
+      if (!phones.length) return [];
+      const parameters = tool.source === "alarms" ? alarmParameters(tool, phones, needsSelection) : tool.parameters;
+      return [{ name: tool.name, description: tool.description, readOnly: tool.level === "read", source: tool.source, parameters }];
+    });
   }
 
   setSources(deviceId, sources) {
-    this.store.setSources(deviceId, cleanSources(sources));
+    const clean = cleanSources(sources);
+    const device = this.store.device(deviceId);
+    if (clean.alarms && (device?.kind !== "phone" || device.memberId)) throw new Failure("Only an owner's phone can share alarms.");
+    this.store.setSources(deviceId, clean);
+    for (const entry of this.pending.values()) {
+      if (entry.ask.deviceId === deviceId && entry.tool.source === "alarms" && RANK[clean.alarms ?? "off"] < RANK[entry.tool.level]) entry.reject(new Error("Alarm access was withdrawn on this phone."));
+    }
     this.changed();
     this.onTools();
   }
@@ -319,12 +387,21 @@ export class DeviceTools {
   call(name, args = {}, { botId, chatId, signal } = {}) {
     const tool = BY_NAME.get(String(name));
     if (!tool) return Promise.reject(new Error("There is no phone tool named " + String(name).slice(0, 60) + "."));
-    const device = this.phones(tool.source, tool.level)[0];
+    if (args === null || typeof args !== "object" || Array.isArray(args)) return Promise.reject(new Error("The arguments must be an object."));
+    const alarm = tool.source === "alarms";
+    if (alarm) {
+      try {
+        args = alarmArgs(tool, args, this.phones("alarms", "read"), this.now());
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+    const device = this.phones(tool.source, tool.level).find((phone) => !alarm || phone.id === args.deviceId);
     if (!device) {
+      if (alarm) return Promise.reject(new Error("The selected phone doesn't allow alarm changes. Choose Set and cancel in Device access on that phone."));
       const need = tool.level === "interact" ? "Read and interact" : "Read";
       return Promise.reject(new Error("No phone allows this. The person can switch " + SOURCE_NAMES[tool.source] + " to " + need + " in Botkins on their phone, under Tools › Device access."));
     }
-    if (args === null || typeof args !== "object" || Array.isArray(args)) return Promise.reject(new Error("The arguments must be an object."));
     let file;
     if (tool.send) {
       try {
@@ -351,7 +428,7 @@ export class DeviceTools {
         settle(value);
       };
       const onAbort = () => done(reject, new Error("Stopped."));
-      const asleep = !this.push?.present(device.id);
+      const asleep = !alarm && !this.push?.present(device.id);
       const timers = [
         setTimeout(() => done(reject, new Error(tool.hands ? "The person didn't finish this on their phone in time." : "The phone didn't answer. It may be off, out of reach, or Botkins may need to be opened on it.")), tool.hands ? HANDS_MS : ANSWER_MS),
       ];
@@ -388,6 +465,10 @@ export class DeviceTools {
     if (!entry || entry.ask.deviceId !== deviceId) throw new Failure("That question is no longer open.");
     if (answer?.ok !== true) return entry.reject(new Error(typeof answer?.error === "string" && answer.error ? answer.error.slice(0, 400) : "The phone couldn't do that."));
     let result = answer.result ?? null;
+    if (entry.tool.source === "alarms") {
+      if (!confirmedAlarm(entry.ask, result, this.now())) return entry.reject(new Error("The phone didn't confirm the alarm request. Check the alarm list before retrying."));
+      result = { ...result, deviceId };
+    }
     if (entry.tool.file) {
       // The phone sent the picture as one of its own uploads; a bot is given the real file's path.
       const path = this.uploads?.ownFile(deviceId, result?.path);

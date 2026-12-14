@@ -15,6 +15,9 @@ export type PhoneTool = {
 };
 
 export const PHONE_TOOLS = {
+  phone_alarm_list: { source: "alarms", level: "read", args: ["deviceId"], label: "Listed your Botkins alarms" },
+  phone_alarm_create: { source: "alarms", level: "interact", args: ["deviceId", "title", "at"], label: "Set an alarm" },
+  phone_alarm_cancel: { source: "alarms", level: "interact", args: ["deviceId", "id"], label: "Cancelled an alarm" },
   phone_calendar_list: { source: "calendar", level: "read", args: [], label: "Listed your calendars" },
   phone_calendar_events: { source: "calendar", level: "read", args: ["from", "to", "query", "calendar", "limit"], label: "Read your calendar" },
   phone_calendar_create_event: { source: "calendar", level: "interact", args: ["title", "start", "end", "allDay", "location", "notes", "url", "calendar", "alertMinutes"], label: "Added an event" },
@@ -44,8 +47,8 @@ export const PHONE_TOOLS = {
 
 export type PhoneToolName = keyof typeof PHONE_TOOLS;
 
-export const SOURCES: DeviceSource[] = ["calendar", "contacts", "health", "location", "photos", "music", "mail"];
-export const SOURCE_NAMES: Record<DeviceSource, string> = { calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail" };
+export const SOURCES: DeviceSource[] = ["alarms", "calendar", "contacts", "health", "location", "photos", "music", "mail"];
+export const SOURCE_NAMES: Record<DeviceSource, string> = { alarms: "Alarms", calendar: "Calendar", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail" };
 
 const RANK: Record<DeviceLevel, number> = { off: 0, read: 1, interact: 2 };
 

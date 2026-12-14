@@ -1,5 +1,5 @@
-// What the Device access screen shows and asks iOS for, per source.
-import { CalendarDays, Contact, HeartPulse, Images, type LucideIcon, Mail, MapPin, Music2 } from "lucide-react-native";
+// What the Device access screen shows and asks the phone for, per source.
+import { AlarmClock, CalendarDays, Contact, HeartPulse, Images, type LucideIcon, Mail, MapPin, Music2 } from "lucide-react-native";
 import type { Access } from "@/device/access";
 import { askCalendar, calendarAccess } from "@/device/calendar";
 import { askContacts, chooseMoreContacts, contactsAccess } from "@/device/contacts";
@@ -8,6 +8,7 @@ import { askLocation, locationAccess } from "@/device/location";
 import { mailReady } from "@/device/mail";
 import { askMusic, musicAccess } from "@/device/music";
 import { askPhotos, chooseMorePhotos, photosAccess } from "@/device/photos";
+import { alarmAccess } from "@/features/alarms/phoneAlarms";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { brand } from "@/ui";
 
@@ -22,9 +23,9 @@ export type SourceUI = {
   labels?: Partial<Record<DeviceLevel, string>>;
   /** A short line that is always shown (Mail's limit). */
   note?: string;
-  /** What iOS allows now, without asking. */
+  /** What the phone allows now, without asking. */
   check: (level: On) => Promise<Access>;
-  /** Asks iOS for what `level` needs. */
+  /** Asks for what `level` needs. */
   ask: (level: On) => Promise<Access>;
   /** With limited access, lets the person share more. */
   more?: { label: string; run: () => Promise<void> };
@@ -33,6 +34,15 @@ export type SourceUI = {
 const mailAccess = async (): Promise<Access> => ((await mailReady()) ? { state: "granted" } : { state: "unavailable", reason: "Set up Mail on this iPhone first" });
 
 export const SOURCE_UI: Record<DeviceSource, SourceUI> = {
+  alarms: {
+    icon: AlarmClock,
+    color: brand.honey,
+    labels: { interact: "Set and cancel" },
+    says: { off: "Bots can't use alarms on this phone", read: "Bots can list your Botkins alarms", interact: "Bots can list, set and cancel Botkins alarms on this phone" },
+    note: "Your phone must be connected. Bots can't access the Clock app.",
+    check: () => alarmAccess(),
+    ask: () => alarmAccess(true),
+  },
   calendar: {
     icon: CalendarDays,
     color: brand.clay,

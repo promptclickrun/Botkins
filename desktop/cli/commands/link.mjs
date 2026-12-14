@@ -1,6 +1,7 @@
 // Phones and other devices: pairing, the paired devices, and the relay for away from home.
 import { ago, CliError, EXIT, table, usage } from "../output.mjs";
 import { confirm, secret } from "./input.mjs";
+import { ALARM_TITLE_MAX, alarmTime, isAlarmId } from "../../desktop/link/phone-alarms.mjs";
 
 // The longest a pairing code may stay open: a day (desktop/terminal/control.mjs checks the same).
 const MAX_PAIR_MINUTES = 24 * 60;
@@ -98,6 +99,50 @@ export const link = {
           if (context.args.length !== 1) throw usage("Name the device (its name or id).");
           if (!(await confirm(context, "Unpair " + context.args[0] + "? It will have to pair again to use this host."))) return EXIT.failed;
           context.print(await context.client.call("devices.remove", context.args[0]), (gone) => "Unpaired " + gone.name + ".");
+        },
+      },
+    },
+  },
+  alarms: {
+    summary: "Manage Botkins alarms on a connected phone",
+    details: "Use the phone's name or ID from `botkins devices list`. Turn on Alarms in Device access on that phone. Changes require Set and cancel.",
+    commands: {
+      list: {
+        summary: "List the phone's Botkins alarms",
+        usage: "botkins alarms list <device>",
+        async run(context) {
+          if (context.args.length !== 1) throw usage("Name one connected phone.");
+          context.print(await context.client.call("alarms.list", context.args[0]), ({ alarms }) => alarms.length
+            ? table(["TIME (UTC)", "TITLE", "ID"], alarms.map(({ at, title, id }) => [new Date(at).toISOString(), title, id]))
+            : "No Botkins alarms on this phone.");
+        },
+      },
+      create: {
+        summary: "Set a one-time alarm on a phone",
+        usage: "botkins alarms create <device> --at <time> --title <title> [--yes]",
+        options: {
+          at: { type: "string", value: "time", about: "Future ISO date and time with Z or an offset, such as 2030-05-12T07:00:00-05:00" },
+          title: { type: "string", value: "title", about: "What the alarm says" },
+          yes: { type: "boolean", short: "y", about: "Set the alarm without asking first" },
+        },
+        async run(context) {
+          const [device] = context.args;
+          const { title, at } = context.options;
+          if (context.args.length !== 1 || !title?.trim() || title.length > ALARM_TITLE_MAX) throw usage(`Name one connected phone and give --title (1 to ${ALARM_TITLE_MAX} characters).`);
+          if (!(alarmTime(at) > Date.now())) throw usage("Give --at a future ISO date and time with Z or an explicit offset.");
+          if (!(await confirm(context, `Set ${JSON.stringify(title)} for ${at} on ${device}?`))) return EXIT.failed;
+          context.print(await context.client.call("alarms.create", device, title, at), (alarm) => `Alarm set for ${new Date(alarm.at).toISOString()} on ${device} (${alarm.id}).`);
+        },
+      },
+      cancel: {
+        summary: "Cancel a Botkins alarm by ID",
+        usage: "botkins alarms cancel <device> <id> [--yes]",
+        options: { yes: { type: "boolean", short: "y", about: "Cancel the alarm without asking first" } },
+        async run(context) {
+          const [device, id] = context.args;
+          if (context.args.length !== 2 || !isAlarmId(id)) throw usage("Name one phone and the ID from `botkins alarms list <device>`.");
+          if (!(await confirm(context, `Cancel alarm ${id} on ${device}?`))) return EXIT.failed;
+          context.print(await context.client.call("alarms.cancel", device, id), (result) => `Cancelled alarm ${result.id} on ${device}.`);
         },
       },
     },
