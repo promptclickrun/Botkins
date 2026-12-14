@@ -42,7 +42,7 @@ export class PairedPage {
   }
   async acquire() { await this.send({ action: "input", events: [] }); }
   async release() { if (this.live()) await this.send({ action: "release" }); }
-  async handBack() { this.check(); await this.send({ action: "back" }); }
+  async handBack() { this.check(); return this.send({ action: "back" }); }
 }
 
 export class WorkingPage {

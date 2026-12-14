@@ -288,6 +288,7 @@ async function handoff(ctx, state, browser) {
   check(bridge?.call && ctx.ws.secureInputs?.rememberSecrets, "Connect a visible Botkins browser first.");
   const allowed = (name) => {
     ctx.active();
+    if (ctx.ws.workingTab) check(ctx.ws.canControlBrowser?.(), "Enable Screen control before handing checkout to the buyer.");
     check(["always", "deferred"].includes(ctx.ws.policyFor(ctx.bot, ctx.chat, ctx.run, ctx.task, name, { family: "browser" })), DENIED);
   };
   const invoke = (name, args) => {
@@ -316,7 +317,7 @@ async function handoff(ctx, state, browser) {
   const tab = tabs.find((t) => t.id === tabId);
   check(tab && checkoutUrl(tab.url, state, true).href === settled.href, "The checkout tab changed. Stop here.");
   if (ctx.ws.workingTab) {
-    ctx.active();
+    allowed("browser_tabs");
     const working = ctx.ws.workingTab;
     working.target(device, tabId, choices[0].name);
     await working.pause({ browser: device, tabId });

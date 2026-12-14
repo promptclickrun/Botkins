@@ -58,7 +58,7 @@ export class WorkingTab {
       check();
       if (name !== "browser_tabs" && name !== "browser_list") {
         const id = result?.tabId ?? result?.id ?? args?.tabId;
-        if (this.fresh.has("browser") && (this.source?.browser !== browser || this.source.tabId !== id)) throw changed();
+        if (this.fresh.has("browser") && this.source && (this.source.browser !== browser || this.source.tabId !== id)) throw changed();
         this.target(browser, name === "browser_close_tab" ? null : id, device.name);
       }
       return result;
@@ -76,10 +76,13 @@ export class WorkingTab {
   }
 
   async run(name, work, epoch = this.epoch) {
+    // A closed target has nothing to snapshot. Allow discovery or a new tab, never
+    // an action on stale refs. Only a successful observation clears the fence.
+    const restart = !this.source && ["browser_list", "browser_tabs", "browser_open"].includes(name);
     const check = () => {
       if (this.paused) throw paused();
       if (epoch !== this.epoch) throw changed();
-      if (this.fresh.has(family(name)) && !observations.has(name)) throw new Failure(`Take a fresh ${family(name) === "browser" ? "browser_snapshot" : "computer_observe"} before continuing.`);
+      if (this.fresh.has(family(name)) && !observations.has(name) && !restart) throw new Failure(`Take a fresh ${family(name) === "browser" ? "browser_snapshot" : "computer_observe"} before continuing.`);
     };
     check();
     // A guarded tool can call another guarded primitive. Never queue it behind itself.
@@ -128,16 +131,17 @@ export class WorkingTab {
     if (!token) throw stopped();
     if (action === "stop") {
       if (this.viewer?.token !== token) return;
-      const page = this.viewer.source.page;
+      const page = !this.viewer.recovery && this.viewer.source.page;
       this.viewer = null;
-      this.inputTail = this.inputTail.then(() => page?.release()).catch(() => {});
+      if (page) this.inputTail = this.inputTail.then(() => page.release()).catch(() => {});
       await this.inputTail;
       return;
     }
     if (action === "show") {
       if (this.viewer) throw new Failure("The browser is already open on another viewer.");
       if (!this.source) throw new Failure("No working tab yet. Ask a bot to open a page first.");
-      this.viewer = { token, source: this.source };
+      if (options.recovery && !this.paused) throw new Failure("Browser tools are not paused.");
+      this.viewer = { token, source: this.source, recovery: options.recovery === true };
     }
     const viewer = this.viewer;
     const check = () => {
@@ -146,6 +150,11 @@ export class WorkingTab {
     };
     check();
     const { page, label, tabId } = viewer.source;
+    const recoveryStatus = () => ({ kind: "recovery", tabId: 0, phase: this.paused ? "paused" : "watch" });
+    if (viewer.recovery) {
+      if (action === "show") return recoveryStatus();
+      if (action !== "back" || options.recovery !== true || !this.paused) throw stopped();
+    }
     const control = () => {
       check();
       if (!viewer.lease || viewer.lease !== options.lease || viewer.transition) throw new Failure("Take control of this tab first.");
@@ -158,6 +167,11 @@ export class WorkingTab {
         check();
         return { ...status(), ...(frame && { frame }) };
       } catch (error) {
+        if (action === "show" && this.paused) {
+          check();
+          viewer.recovery = true;
+          return recoveryStatus();
+        }
         if (action === "show") await this.request("stop", token);
         throw error;
       }
@@ -187,21 +201,35 @@ export class WorkingTab {
         viewer.lease = randomUUID();
       } finally { viewer.transition = false; }
     } else if (action === "back") {
-      control();
+      if (!viewer.recovery) control();
       if (options.confirmed !== true) throw new Failure("Confirm that private entry is finished first.");
       viewer.transition = true;
       try {
-        await this.inputTail;
+        await Promise.all([this.inputTail, this.drain, this.displayDrain, this.computerDrain]);
         check();
-        await page?.release();
-        await page?.handBack();
+        if (!viewer.recovery) await page?.release();
+        check();
+        // Losing a connection is not evidence that private fields are gone. An
+        // extension must confirm closure; a live target must pass normal handback.
+        let closed = viewer.recovery && page instanceof WorkingPage && !page.live();
+        if (closed && page.tab && (this.engine.tabsById.get(tabId) === page.tab || this.engine.tabIdByTarget?.has(page.tab.targetId))) throw changed();
+        if (!closed) closed = (await page?.handBack())?.closed === true;
         check();
         await this.resumeComputer?.();
-        check();
+        if (this.viewer !== viewer) { this.computerDrain = this.pauseComputer?.(); throw stopped(); }
+        if (closed) {
+          page.tab?.refMap.clear();
+          page.tab?.prevRefKeys.clear();
+          this.source = null;
+        }
         this.epoch++;
         this.fresh = new Set(["browser", "computer"]);
         this.paused = false;
         viewer.lease = null;
+        if (viewer.recovery || closed) {
+          this.viewer = null;
+          return recoveryStatus();
+        }
       } finally { viewer.transition = false; }
     } else throw new Failure("Unknown browser viewer action.");
     return status();

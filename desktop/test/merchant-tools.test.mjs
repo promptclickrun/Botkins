@@ -214,6 +214,19 @@ test("buyer-required conversion uses cart_id, checks again, and hands off once t
   await assert.rejects(f.use("continue"), /stopped/);
 });
 
+test("checkout needs control before opening and again before pausing a visible tab", async t => {
+  const f = fixture(t);
+  await f.prepare();
+  await f.use("quote");
+  f.ws.workingTab = { target: () => assert.fail("target changed"), pause: () => assert.fail("paused") };
+  f.ws.canControlBrowser = () => false;
+  await assert.rejects(f.use("continue"), /Screen control/);
+  assert.deepEqual(f.browserCalls, []);
+  f.ws.canControlBrowser = () => !f.browserCalls.some(c => c.name === "browser_tabs");
+  await assert.rejects(f.use("continue"), /Screen control/);
+  assert.equal(f.browserCalls.at(-1).name, "browser_tabs");
+});
+
 test("a ready checkout can quote a final total, but cannot continue after a change", async (t) => {
   const f = fixture(t);
   await f.prepare();

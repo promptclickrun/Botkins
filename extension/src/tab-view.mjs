@@ -124,7 +124,17 @@ export async function viewTab(controller, args, signal) {
         requireView(!signal?.aborted && frame?.documentId && frame.url === tab.url);
         return frame.documentId;
       };
-      const documentId = await check();
+      let documentId;
+      try { documentId = await check(); }
+      catch (error) {
+        // A protected, moved or temporarily unavailable tab is not a closed tab.
+        if (action !== "back" || (await chrome.tabs.query({})).some(tab => tab.id === tabId)) throw error;
+        requireView(!signal?.aborted);
+        locks.views.delete(tabId);
+        for (const refs of locks.refMaps) refs.delete(tabId);
+        await chrome.storage.session.remove(controlKey(tabId));
+        return { ok: true, closed: true };
+      }
       const pinned = async () => requireView(await check() === documentId);
       const current = view?.serverId === serverId && view.documentId === documentId;
       // An empty input acquires the same lock at Take control. Release only lifts

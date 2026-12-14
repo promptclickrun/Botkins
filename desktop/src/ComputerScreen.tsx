@@ -3,7 +3,7 @@ import { Maximize2, Monitor, MousePointer2, X } from "lucide-react";
 import { Modal } from "./WikiDialogs";
 import { errorText } from "./SettingsRows";
 import { playComputerVideo, videoFormats } from "./computerVideo";
-import { HAND_BACK, TAB_CAPABILITY, tabViewer, type TabView } from "./shared/tabViewer";
+import { HAND_BACK, RESUME_TOOLS, TAB_CAPABILITY, tabViewer, type TabView } from "./shared/tabViewer";
 import { UpdateHost } from "./UpdateHost";
 import type { ComputerScreenInfo, ComputerScreenInput, State } from "./types";
 
@@ -209,6 +209,7 @@ export default function ComputerScreen({ host, close, inline, full, browser = fa
       {showTab && <>
         {tab?.canTake && <button className="set-button primary" disabled={!!tab.picture && !ready} onClick={() => { void viewer.current?.take(); stage.current?.focus(); }}>Take control</button>}
         {tab?.controlling && !confirmBack && <button className="set-button primary" onClick={() => setConfirmBack(true)}>Hand back</button>}
+        {tab?.canRecover && !confirmBack && <button className="set-button primary" onClick={() => setConfirmBack(true)}>Resume tools</button>}
         <button className="set-button" onClick={() => { viewer.current?.stop(); if (inline) { setStopped(true); setShowTab(false); } else close(); }}>Stop</button>
       </>}
       {info && info.displays.length > 1 && <select aria-label="Display" value={display?.id} onChange={e => { release(); select(e.target.value); }}>{info.displays.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select>}
@@ -218,9 +219,9 @@ export default function ComputerScreen({ host, close, inline, full, browser = fa
         ? full && <button className="pane-tool" aria-label="Full size" title="Full size" onClick={full}><Maximize2 size={16} /></button>
         : <button className="pane-tool" aria-label="Close computer" onClick={close}><X size={18} /></button>)}</header>
     {showTab && <footer role="status">{tab?.message ?? "Connecting to browser…"} {tab?.error}
-      {tab?.controlling && confirmBack && <>{HAND_BACK}
+      {(tab?.controlling || tab?.canRecover) && confirmBack && <>{tab.canRecover ? RESUME_TOOLS : HAND_BACK}
         <button className="set-button" onClick={() => setConfirmBack(false)}>Cancel</button>
-        <button className="set-button primary" onClick={() => { setConfirmBack(false); void viewer.current?.back(); }}>Confirm hand back</button>
+        <button className="set-button primary" onClick={() => { setConfirmBack(false); void (tab.canRecover ? viewer.current?.recover() : viewer.current?.back()); }}>{tab.canRecover ? "Confirm resume" : "Confirm hand back"}</button>
       </>}
       {tab?.disconnected && <button className="set-button" onClick={() => setRetry(n => n + 1)}>Reconnect</button>}
     </footer>}

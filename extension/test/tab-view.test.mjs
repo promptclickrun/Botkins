@@ -67,6 +67,21 @@ test("private asks only capture the pinned background viewport and never upload 
   assert.equal(f.attached, false);
 });
 
+test("handback distinguishes a closed tab from a protected or unavailable tab", async t => {
+  const f = fixture(t);
+  await f.ask("frame");
+  await f.ask("input", []);
+  f.tab.pendingUrl = "https://example.test/next";
+  chrome.tabs.query = async () => [f.tab];
+  await assert.rejects(f.ask("back"));
+  assert.ok(f.session["botkinsTabControl:17"]);
+  chrome.tabs.get = async () => { throw Error("gone"); };
+  chrome.tabs.query = async () => [];
+  assert.deepEqual(await f.ask("back"), { ok: true, closed: true });
+  assert.deepEqual(f.session, {});
+  assert.equal(f.locks.views.has(17), false);
+});
+
 test("disabled, paused, restricted, secret and payment tabs fail before capture", async t => {
   const f = fixture(t);
   for (const [object, patch] of [[f.settings, { enabled: false }], [f.settings, { pausedTabIds: [17] }],

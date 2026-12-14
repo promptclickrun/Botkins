@@ -1754,11 +1754,13 @@ export function browserTabLink(computer: string): import("../../../desktop/src/s
     const entry = pool.get(computer);
     const selected = entry ?? (!state.unified && state.pairing?.serverId === computer ? state : null);
     const parts = selected?.parts;
+    const recovery = parts?.host?.screen === "off" && parts.meta?.capabilities?.includes("screen-tab-recovery-v1") &&
+      (action === "show" || (action === "back" && options.recovery === true));
     if (!host || host.state !== "online" || (action !== "stop" && (host !== (entry?.client ?? client) || !selected?.synced ||
-      parts?.meta?.you?.kind === "member" || !parts?.meta?.capabilities?.includes("screen-tab-v1") || !parts.host || parts.host.screen === "off"))) {
+      parts?.meta?.you?.kind === "member" || !parts?.meta?.capabilities?.includes("screen-tab-v1") || !parts.host || (parts.host.screen === "off" && !recovery)))) {
       throw new LinkError("offline", "Reconnect to this computer first.");
     }
-    return host.call<ReturnType<Calls["link.screen.tab"]>>("link.screen.tab", action, options);
+    return host.call<ReturnType<Calls["link.screen.tab"]>>("link.screen.tab", action, recovery ? { ...options, recovery: true } : options);
   };
 }
 

@@ -2073,7 +2073,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // told whether there is a display to show at all (desktop/link/server.mjs, headless()).
     ...(host.headless && { headless: true, displayStatus: () => host.displayStatus() }),
     // What this app supports beyond the link's own calls, by the names the phone looks for.
-    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, "screen-tab-v1"],
+    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, "screen-tab-v1", "screen-tab-recovery-v1"],
     workingTab,
     // The person is looking at this window, and at that chat: a reply there needs no ping on a phone.
     attention: () => {

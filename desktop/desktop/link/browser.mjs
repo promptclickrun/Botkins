@@ -1014,7 +1014,9 @@ export class BrowserTools {
     if (!entry || entry.ask.deviceId !== deviceId) throw new Failure("That browser request is no longer open.");
     if (entry.ask.tool === "screen.tab") {
       const result = answer?.ok === true && answer.result;
-      const out = entry.ask.args.action === "frame" ? tabFrame(result) : result?.ok === true && { ok: true };
+      const out = entry.ask.args.action === "frame" ? tabFrame(result) : result?.ok === true && {
+        ok: true, ...(entry.ask.args.action === "back" && result.closed === true && { closed: true }),
+      };
       if (!out) return entry.reject(new Error("The browser extension couldn't complete the tab request."));
       return entry.resolve(out);
     }

@@ -809,6 +809,31 @@ test("a paired phone uses the working tab with no display, then stops without re
   assert.equal(held, true);
 });
 
+test("an owner phone can confirm recovery without granting screen access or receiving a frame", async t => {
+  const backend = new Recording({ speed: 0.05 });
+  const workingTab = {
+    paused: true,
+    async request(action: string, _id: string, options: any) {
+      if (action === "stop") return;
+      assert.equal(options.recovery, true);
+      if (action === "back" && options.confirmed === true) this.paused = false;
+      return { kind: "recovery", phase: this.paused ? "paused" : "watch", frame: { jpeg: "never send" } };
+    },
+  };
+  Object.assign(backend, { workingTab, capabilities: ["screen-tab-v1", "screen-tab-recovery-v1"] });
+  const { call, until, done } = await setup({ backend });
+  t.after(done);
+  let view: TabView | undefined;
+  const viewer = tabViewer((action, options) => call("link.screen.tab", action, options), next => { view = next; });
+  t.after(viewer.stop);
+  await until(() => !!view?.canRecover, "recovery confirmation");
+  assert.ok(!view?.picture && !view?.canTake);
+  assert.equal(workingTab.paused, true);
+  await viewer.recover();
+  assert.equal(workingTab.paused, false);
+  assert.equal((await call("link.screen.info")).mode, "off");
+});
+
 test("the screen is off until the person turns it on; frames have numbers and say when nothing changed", async () => {
   const screen = fakeScreen();
   const { dir, link, backend, parts, until, call, deviceId, done } = await setup({ screenInput: async () => {} });
