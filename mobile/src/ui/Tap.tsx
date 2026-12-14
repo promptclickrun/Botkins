@@ -10,6 +10,8 @@ export type TapProps = Omit<PressableProps, "style" | "children"> & {
   style?: StyleProp<ViewStyle>;
   /** How far the surface sinks when pressed. 1 keeps it still. */
   sink?: number;
+  /** Keep paired foreground and fill colors opaque when pressed or disabled. */
+  preserveOpacity?: boolean;
   /** The tap felt on press. */
   feel?: "tap" | "select" | "none";
 };
@@ -27,7 +29,7 @@ export function Tap(props: TapProps) {
 }
 
 /** Lightweight fast path for rows (`sink === 1`): plain Pressable with zero Reanimated shared values or animated styles. */
-function StillTap({ children, style, feel = "tap", onPress, disabled, ...props }: TapProps) {
+function StillTap({ children, style, feel = "tap", onPress, disabled, preserveOpacity, ...props }: TapProps) {
   const inMenu = useContext(InHoldMenu);
   const hold = inMenu && !props.onLongPress ? { onLongPress: nothing, delayLongPress: HOLD_MS } : null;
   const dim = disabled ? 0.45 : 1;
@@ -43,14 +45,14 @@ function StillTap({ children, style, feel = "tap", onPress, disabled, ...props }
         else if (feel === "select") haptic.select();
         onPress?.(event);
       }}
-      style={({ pressed }) => [style, { opacity: pressed ? dim * 0.88 : dim }]}
+      style={({ pressed }) => [style, { opacity: preserveOpacity ? 1 : pressed ? dim * 0.88 : dim }]}
     >
       {children}
     </Pressable>
   );
 }
 
-function SpringTap({ children, style, sink = 0.97, feel = "tap", onPress, disabled, ...props }: TapProps) {
+function SpringTap({ children, style, sink = 0.97, feel = "tap", onPress, disabled, preserveOpacity, ...props }: TapProps) {
   const pressed = useSharedValue(0);
   // Inside a held menu, a hold opens the menu and must not also count as a tap when the finger
   // lifts. A press with a long-press handler doesn't fire `onPress` after the hold, so it gets one.
@@ -58,7 +60,10 @@ function SpringTap({ children, style, sink = 0.97, feel = "tap", onPress, disabl
   const hold = inMenu && !props.onLongPress ? { onLongPress: nothing, delayLongPress: HOLD_MS } : null;
   // A disabled control is dimmed here, in the animated style: a plain `opacity` beside it would be overridden.
   const dim = disabled ? 0.45 : 1;
-  const animated = useAnimatedStyle(() => ({ transform: [{ scale: 1 - pressed.value * (1 - sink) }], opacity: dim * (1 - pressed.value * 0.12) }), [dim, sink]);
+  const animated = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 - pressed.value * (1 - sink) }],
+    opacity: preserveOpacity ? 1 : dim * (1 - pressed.value * 0.12),
+  }), [dim, sink, preserveOpacity]);
   return (
     <AnimatedPressable
       accessibilityRole="button"

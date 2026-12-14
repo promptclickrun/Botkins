@@ -6012,6 +6012,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           if (!isAnswered(answers[questions[i].id])) skippedIndices.push(i);
         }
         const disabled = busyId === comp.id;
+        const submitDisabled = disabled || !currentAnswered;
 
         return (
           <View style={{ gap: 11 }}>
@@ -6088,7 +6089,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                       }}
                     >
                       {selected ? (
-                        <Check size={11} color="#fff" strokeWidth={2.75} />
+                        <Check size={11} color={colors.onAccent} strokeWidth={2.75} />
                       ) : (
                         <T variant="caption" color="muted" weight="600" style={{ fontSize: 10.5, lineHeight: 14, fontVariant: ["tabular-nums"] }}>
                           {idx + 1}
@@ -6156,7 +6157,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     }}
                   >
                     {currentAns?.customText && !currentAns?.optionId ? (
-                      <Check size={11} color="#fff" strokeWidth={2.75} />
+                      <Check size={11} color={colors.onAccent} strokeWidth={2.75} />
                     ) : (
                       <T variant="caption" color="muted" weight="600" style={{ fontSize: 11, lineHeight: 14 }}>
                         +
@@ -6284,7 +6285,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   </Tap>
                 )}
                 <Tap
-                  disabled={disabled || !currentAnswered}
+                  disabled={submitDisabled}
+                  preserveOpacity
                   onPress={() => {
                     haptic.tap();
                     if (!isLast) setStep(activeIndex + 1);
@@ -6295,11 +6297,10 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     paddingHorizontal: 13,
                     paddingVertical: 7,
                     borderRadius: 8,
-                    backgroundColor: colors.accent,
-                    opacity: disabled || !currentAnswered ? 0.42 : 1,
+                    backgroundColor: submitDisabled ? colors.sunken : colors.accent,
                   }}
                 >
-                  <T variant="footnote" weight="600" style={{ color: "#fff" }}>
+                  <T variant="footnote" weight="600" color={submitDisabled ? "muted" : "onAccent"}>
                     {busyId === comp.id ? "Sending…" : isLast ? submitLabel : continueLabel}
                   </T>
                 </Tap>
