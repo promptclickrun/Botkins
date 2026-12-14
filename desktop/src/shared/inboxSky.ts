@@ -1,11 +1,13 @@
 // One daylight clock for the Inbox artwork, greeting and date. The app theme never sets the hour.
 import { detectClientTimeZone, normalizeIanaTimeZone } from './timezones';
+import type { InboxAlert } from './inboxAlerts';
 
 export type CoastFrame = {
   sky: [string, string, string]; water: string; ridge: string; shore: string; light: string;
   sunX: number; sunY: number; daylight: number; stars: number;
   cloud: number; fog: number; rain: number; snow: number; hail: number;
   storm: number; wind: number; direction: number;
+  hazard?: 'tornado' | 'hurricane' | 'flood';
 };
 
 type Conditions = {
@@ -44,20 +46,26 @@ const evening = ['#809ed3','#fba482','#ffd077','#a28393','#805877','#393558','#f
 const sunset = ['#4c538c','#c2719b','#ff9c64','#74597e','#4f4167','#202846','#ffdc91'];
 const dusk = ['#191e47','#594e86','#bc7896','#3e4a72','#39345c','#141f39','#ffe8be'];
 
-function atmosphere(weather?: Conditions | null) {
+function atmosphere(weather: Conditions | null | undefined, alerts: readonly InboxAlert[]) {
+  const events = alerts.map(a => a.event.toLowerCase());
+  const hazard: CoastFrame['hazard'] = events.includes('tornado warning') ? 'tornado' :
+    events.includes('hurricane warning') || events.includes('tropical storm warning') ? 'hurricane' :
+    events.some(event => event.endsWith('flood warning') || event === 'storm surge warning') ? 'flood' : undefined;
+  const cyclone = hazard === 'hurricane';
+  const violent = cyclone || hazard === 'tornado' || events.includes('severe thunderstorm warning');
   const code = weather?.code ?? -1;
-  const storm = code === 99 ? 1 : code === 96 ? 0.88 : code === 95 ? 0.72 : 0;
+  const storm = violent || code === 99 ? 1 : code === 96 ? 0.88 : code === 95 ? 0.72 : 0;
   const downpour = [65,67,75,82,86,99].includes(code);
   const moderate = [55,57,63,73,81,95,96].includes(code);
   const amount = Math.max(downpour ? 0.9 : moderate ? 0.55 : 0.22, clamp((weather?.precipMm ?? 0) / 6));
-  const rain = storm || [51,53,55,56,57,61,63,65,66,67,80,81,82].includes(code) ? amount : 0;
+  const rain = cyclone ? 1 : storm || [51,53,55,56,57,61,63,65,66,67,80,81,82].includes(code) ? amount : 0;
   const snow = [71,73,75,77,85,86].includes(code) ? amount : 0;
   const fog = code === 45 || code === 48 ? 0.85 : 0;
   const cloud = Math.max(clamp((weather?.cloudPct ?? 0) / 100), code === 3 || storm ? 1 : rain || snow ? 0.72 : 0);
-  const speed = Math.max(weather?.windKmh ?? 0, (weather?.gustKmh ?? 0) * 0.65);
+  const speed = Math.max(weather?.windKmh ?? 0, (weather?.gustKmh ?? 0) * 0.65, violent ? 70 : events.includes('high wind warning') ? 55 : 0);
   const direction = weather?.windDegrees;
   return {
-    cloud, fog, rain, snow, storm, hail: code === 99 ? 1 : code === 96 ? 0.55 : 0,
+    hazard, cloud, fog, rain, snow, storm, hail: code === 99 ? 1 : code === 96 ? 0.55 : 0,
     wind: clamp(speed / 70), direction: direction && Number.isFinite(direction) ? ((direction % 360) + 360) % 360 : 0,
   };
 }
@@ -91,7 +99,7 @@ function solarWindow(now: number, zone: string, weather?: Conditions | null) {
   return { minute, rise: rise.minute, set: set.minute };
 }
 
-export function inboxSky(now: number, preferred?: string | null, weather?: Conditions | null) {
+export function inboxSky(now: number, preferred?: string | null, weather?: Conditions | null, alerts: readonly InboxAlert[] = []) {
   const zone = normalizeIanaTimeZone(preferred) ?? detectClientTimeZone() ?? 'UTC';
   const { minute, rise, set } = solarWindow(now, zone, weather);
   const span = set - rise;
@@ -107,7 +115,7 @@ export function inboxSky(now: number, preferred?: string | null, weather?: Condi
   const [end, b] = stops[divider] ?? stops[0];
   const t = end === start ? 0 : (minute - start) / (end - start);
   const daylight = clamp(0.5 + Math.min(minute - rise, set - minute) / Math.max(1, twilight * 1.5));
-  const air = atmosphere(weather);
+  const air = atmosphere(weather, alerts);
   const haze = Math.max(air.cloud * 0.55, air.fog, air.storm * 0.92);
   const shade = blend('#18253a', air.storm ? '#56647c' : '#c7d1d9', daylight);
   const color = (index: number, weight = 1) => blend(blend(a[index], b[index], t), shade, haze * weight);
@@ -147,10 +155,13 @@ export function inboxClock() {
 
 export function inboxHeader(now: number, zone: string | null | undefined, name: string | undefined,
                             reading: (Conditions & Parameters<typeof inboxForecast>[0] & { observedAt: number }) | null,
-                            status: string) {
+                            status: string, alerts: readonly InboxAlert[] = []) {
   const stale = status === 'stale';
   const data = stale || status === 'ready' ? reading : null;
-  const sky = inboxSky(now, zone, stale ? null : data);
+  const sky = inboxSky(now, zone, stale ? null : data, alerts);
+  const warning = alerts.length ? alerts[0].event + (alerts.length > 1 ? ` +${alerts.length - 1}` : '') : null;
+  const warnings = alerts.map(alert => ({ ...alert, until: new Date(alert.expires).toLocaleString(undefined,
+    { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) }));
   const first = name?.trim().split(/\s+/)[0];
   const forecast = data && inboxForecast(data);
   const updated = data && new Intl.DateTimeFormat(undefined, { timeZone: sky.zone, hour: 'numeric', minute: '2-digit' }).format(data.observedAt);
@@ -159,6 +170,6 @@ export function inboxHeader(now: number, zone: string | null | undefined, name: 
   const description = data && forecast ? [forecast.temperature, stale ? 'Last known' : sky.conditions, forecast.range].filter(Boolean).join('  ·  ') : prompt;
   const details = !data ? 'In the US, the National Weather Service receives a nearby station’s coordinates. Elsewhere or during an outage, Bright Sky receives a station ID. Both reveal your approximate area, not your exact location.' :
     [stale ? 'Last known conditions' : 'Local weather', `as of ${updated}. High and low for the next 24 hours.`, !stale && forecast?.chance && `${forecast.chance} in the next three hours.`].filter(Boolean).join(' ');
-  return { ...sky, title: first && !first.includes('@') ? `${sky.greeting}, ${first}` : sky.greeting, description, details,
+  return { ...sky, warning, warnings, title: first && !first.includes('@') ? `${sky.greeting}, ${first}` : sky.greeting, description, details,
     action: status === 'loading' || (data && !stale) ? null : status === 'idle' ? 'Use my location' : 'Try again' };
 }

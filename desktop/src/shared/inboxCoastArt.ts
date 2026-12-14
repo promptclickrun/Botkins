@@ -23,7 +23,8 @@ export type CoastLayer = {
 // the gust fades out before returning. No particles need their own view or clock.
 export function coastPose(motion: Motion, time: number) {
   "worklet";
-  const phase = time / motion.seconds % 1;
+  // The still frame for Reduce Motion should also show the wind.
+  const phase = (time / motion.seconds + (motion.kind === 'gust' ? 0.5 : 0)) % 1;
   const wave = Math.sin(phase * 2 * Math.PI);
   const progress = motion.kind === "swell" ? wave : phase - 0.5;
   const opacity = motion.kind === "gust" ? Math.sin(phase * Math.PI) ** 2 : 1 - (motion.pulse ?? 0) * (1 - wave) / 2;
@@ -143,6 +144,8 @@ function headland(f: CoastFrame, w: number, horizon: number, wide: number): Path
     ink(rect(x - h * 0.067, y - h * 0.91, h * 0.134, h * 0.13), lamp),
     ink(rect(x + 0.15 * h, y - h * 0.22, 0.29 * h, 0.21 * h), wall),
     ink(`M${p(-0.16, -0.94)}L${p(0, -1.065)} ${p(0.16, -0.94)}ZM${p(0.08, -0.21)}L${p(0.17, -0.33)} ${p(0.37, -0.33)} ${p(0.49, -0.21)}Z`, roof),
+    ...(f.snow ? [ink(`M${p(-0.16, -0.94)}L${p(0, -1.065)} ${p(0.16, -0.94)}M${p(0.08, -0.21)}L${p(0.17, -0.33)} ${p(0.37, -0.33)} ${p(0.49, -0.21)}`, '#f1f7ff', 0.9, 1 + 2 * f.snow),
+      ink(fringe, '#e5eef9', 0.4 + 0.5 * f.snow, 2)] : []),
     ink([0.21, 0.33].map(u => rect(x + h * u, y - h * 0.16, h * 0.056, h * 0.09)).join(""), mix(rock, lamp, night)),
     ink(`M${p(-0.06, -0.9)}L${p(-2.8, -1.23)} ${p(-2.8, -0.53)} ${p(-0.06, -0.78)}Z`,
       { axis: "x", stops: [[0, lamp, 0], [1, lamp, 0.08 + night * 0.42]] }),
@@ -165,7 +168,10 @@ export function coastArt(f: CoastFrame, width: number, height: number): CoastLay
       width: (right - left) * scale, height: (bottom - top) * scale,
       motion: motion && { ...motion, dx: motion.dx * scale, dy: motion.dy * scale, sway: sway * scale } });
   }
-  const angle = f.direction * Math.PI / 180, wind = -Math.sin(angle) * f.wind;
+  const angle = f.direction * Math.PI / 180, cross = -Math.sin(angle);
+  const gale = f.wind >= 0.55, hurricane = f.hazard === 'hurricane';
+  // Give a head-on gale a visible sweep even when its east-west component is zero.
+  const wind = (gale && Math.abs(cross) < 0.5 ? (cross < 0 ? -0.5 : 0.5) : cross) * f.wind;
   const night = 1 - f.daylight, light = f.light, sky = f.sky;
   const count = Math.min(310, Math.ceil(w / 3));
   const texture = (seed: number, n: number, draw: (rnd: () => number, i: number) => string) => {
@@ -216,6 +222,20 @@ export function coastArt(f: CoastFrame, width: number, height: number): CoastLay
     layer("light", 2, 170, [ink(oval(w * 0.73, 89, 121, 75), glow("#e0defe"), 0.42 * f.storm)],
       { kind: "swell", dx: 10, dy: 0, seconds: 9, pulse: 0.75 });
   }
+  if (f.hazard === 'tornado') {
+    const cx = w * 0.68, span = Math.min(60, w * 0.12);
+    const band = (t: number) => span * (0.07 + (1 - t) ** 2);
+    const center = (t: number) => cx + 7 * Math.sin(6 * t);
+    const edge = (t: number, side: number) => point(center(t) + side * band(t), 72 + t * (horizon - 72));
+    const outline = Array.from({ length: 25 }, (_, i) => i / 24);
+    const funnel = 'M' + outline.map(t => edge(t, -1)).join('L') + 'L' + outline.reverse().map(t => edge(t, 1)).join('L') + 'Z';
+    const bands = texture(399, 16, (rnd, i) => {
+      const t = (i + rnd()) / 16;
+      return `M${edge(t, -1)}q${point(band(t), 6)} ${point(2 * band(t), -2)}`;
+    });
+    layer('funnel', 68, horizon + 8, [ink(funnel, down([0, f.ridge, 0.5], [0.4, f.shore], [1, f.ridge]), 0.94), ink(bands, mist, 0.38, 1.6)],
+      { kind: 'swell', dx: 5, dy: 0, seconds: 5.8, pulse: 0.12 }, cx - span - 12, cx + span + 12);
+  }
   const birds = texture(711, 3, (rnd, i) => {
     const size = (0.36 - i * 0.05) * r;
     return `M${point(w * (0.55 - 0.015 * wide) - i * r * 1.04, horizon * 0.64 - (i % 2) * 12 + rnd() * 4)}q${point(size * 0.63, -1)} ${point(size, size * 0.45)}q${point(size * 0.38, -size * 0.66)} ${point(size, -size * 0.58)}`;
@@ -223,7 +243,8 @@ export function coastArt(f: CoastFrame, width: number, height: number): CoastLay
   layer("gulls", 78, 136, [ink(birds, mix(f.shore, mist, night), 0.78 * (1 - f.storm), 1.45)],
     { kind: "swell", dx: 13, dy: 4, seconds: 26 }, w * 0.53 - 3 * r, w * 0.59 + r);
 
-  const lake = rect(0, horizon, w, water + 1);
+  const rise = f.hazard === 'flood' ? 18 : 0;
+  const lake = rect(0, horizon - rise, w, water + rise + 1);
   const land = ridges(f, w, horizon, wide);
   land.push(ink(lake, down([0, mix(sky[2], f.water, 0.14)], [0.48, mix(mist, f.water, 0.74 + 0.13 * night)], [1, mix(f.water, f.shore, 0.28)])));
   for (let i = 0; i < 2; i++) {
@@ -231,6 +252,15 @@ export function coastArt(f: CoastFrame, width: number, height: number): CoastLay
   }
   const reflection = (sun + 0.68 * moon) * transmission;
   layer("lake", horizon - 100, H, land);
+  if (gale || rise) {
+    const crest = hurricane ? 10 : rise ? 3 : 6;
+    const foam = texture(635, Math.ceil(count / 2), rnd => {
+      const y = horizon - rise + crest + rnd() * (water + rise - crest);
+      return `M${point(rnd() * (w + 60) - 30, y)}q${point(8, -crest * rnd())} ${point(14 + rnd() * 16, -1)}t12 0`;
+    });
+    layer(rise ? 'high-water' : 'whitecaps', horizon - rise - 3, H + 3, [ink(foam, '#e1f6ff', hurricane ? 0.8 : 0.54, hurricane ? 2 : 1.3)],
+      { kind: 'swell', dx: 9 * wind, dy: 2, seconds: hurricane ? 1.5 : 3.3, pulse: 0.48 });
+  }
   const waves = texture(445, count * 2, rnd => `M${point(rnd() * w, horizon + 2 + rnd() * water)}h${round(1 + rnd() * 18)}`);
   layer("ripples", horizon, H, [ink(waves, mist, 0.33, 0.9)],
     { kind: "swell", dx: 3 * (1 + f.wind), dy: 0, seconds: 2.8, pulse: 0.53 });
@@ -258,16 +288,18 @@ export function coastArt(f: CoastFrame, width: number, height: number): CoastLay
   layer("shore", horizon - 155, H, headland(f, w, horizon, wide), undefined, w * 0.45);
 
   if (f.wind) {
-    const gusts = texture(186, 7, rnd => `M${point(w * rnd(), 46 + 124 * rnd())}q21 -5 42 -1t37 -2`);
-    layer("gust", 10, 208, [ink(gusts, mist, f.wind * 0.47, 1.1)],
+    const gusts = texture(186, gale ? 13 : 7, rnd => `M${point((w + 70) * rnd() - 70, 46 + 124 * rnd())}q21 -5 42 -1t37 -2${gale ? 'm-51 6q12 -2 35 0' : ''}`);
+    layer("gust", 10, 208, [ink(gusts, mist, f.wind * (gale ? 0.76 : 0.47), gale ? 1.6 : 1.1)],
       { kind: "gust", dx: 113 * wind, dy: 32 * Math.cos(angle) * f.wind, seconds: 6 - 3.5 * f.wind });
   }
   for (const kind of ["rain", "snow", "hail"] as const) {
     if (!f[kind]) continue;
     const snow = kind === "snow", hail = kind === "hail";
-    const dy = 128, slope = wind * (snow ? 0.8 : hail ? 0.23 : 0.48);
-    const drops = texture(snow ? 912 : hail ? 122 : 88, Math.ceil(count * (hail ? 0.21 : 0.51)), rnd => {
-      const px = rnd() * (w + 2 * dy) - dy, py = rnd() * dy, length = 7 + rnd() * 11, size = 0.8 + rnd() * 1.4;
+    const intensity = f[kind];
+    const dy = 128, slope = wind * (snow ? 0.8 : hail ? 0.23 : hurricane ? 1 : 0.28 + intensity * 0.32);
+    const density = hail ? 0.21 : snow ? 0.26 + intensity * 0.52 : 0.09 + intensity * 0.95;
+    const drops = texture(snow ? 912 : hail ? 122 : 88, Math.ceil(count * density), rnd => {
+      const px = rnd() * (w + 2 * dy) - dy, py = rnd() * dy, length = (7 + rnd() * 11) * (0.35 + intensity), size = 0.8 + rnd() * 1.4;
       let d = "";
       for (let i = -1; i <= 2; i++) {
         const x = px + i * dy * slope, y = py + i * dy;
@@ -275,8 +307,8 @@ export function coastArt(f: CoastFrame, width: number, height: number): CoastLay
       }
       return d;
     });
-    layer(kind, -dy / 2, H + dy / 2, [ink(drops, "#f0f7ff", f[kind] * (snow || hail ? 0.91 : 0.58), snow ? undefined : hail ? 3 : 1.05)],
-      { kind: snow ? "snow" : "slide", dx: dy * slope, dy, sway: snow ? 6 : 0, seconds: snow ? 4.4 : hail ? 0.33 : 0.47 });
+    layer(kind, -dy / 2, H + dy / 2, [ink(drops, "#f0f7ff", snow || hail ? 0.52 + intensity * 0.39 : 0.25 + intensity * 0.33, snow ? undefined : hail ? 3 : 1.05)],
+      { kind: snow ? "snow" : "slide", dx: dy * slope, dy, sway: snow ? 9 : 0, seconds: snow ? 6 - 2 * intensity : hail ? 0.33 : 0.47 + (1 - intensity) * 0.62 });
   }
   return layers;
 }

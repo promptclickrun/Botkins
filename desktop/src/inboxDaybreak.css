@@ -40,6 +40,12 @@
 }
 .daybreak-weather svg { flex-shrink: 0; }
 .daybreak-weather:hover { background: var(--canvas); }
+.daybreak-weather:has(+ .daybreak-warning), .daybreak-warning { max-width: 80%; text-wrap: balance; }
+.daybreak-warning { display: flex; margin-top: 6px; min-height: 44px; color: #251805; background: #ffcf72; text-align: left; }
+.daybreak-warning:hover { background: #ffdc95; }
+.weather-warning { overflow-wrap: anywhere; white-space: pre-line; user-select: text; line-height: 1.45; }
+.weather-warning + .weather-warning { border-top: 1px solid var(--line); }
+.weather-warning h3 { color: var(--warning); margin: 12px 0 4px; }
 .daybreak-sheet { background: var(--canvas); color: var(--ink); border: none; padding: 0 18px 12px; margin: auto auto 18px; width: min(450px, calc(100% - 24px)); border-radius: 24px; max-height: calc(100dvh - 36px); overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; box-shadow: 0 12px 42px rgb(12 27 48 / 20%); }
 .daybreak-sheet::backdrop { background: rgb(0 0 0 / 30%); }
 .weather-heading { position: sticky; top: 0; z-index: 2; background: var(--canvas); display: flex; align-items: center; justify-content: space-between; padding-block: 10px; }
