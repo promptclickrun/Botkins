@@ -164,14 +164,15 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   const pushedTab = usePageRoot();
   const nativeTitle = (!tab || pushedTab) && typeof title === "string" ? title : undefined;
   const compact = tab && !pushedTab && title && !caption;
-  const head = !compact && (caption || actions || (!nativeTitle && title)) && (
+  const inlineTitle = nativeTitle === undefined ? title : null;
+  const head = !compact && !!(caption || actions || inlineTitle) && (
     <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md }}>
       <View style={{ flex: 1, gap: 2 }}>
-        {nativeTitle ? null : typeof title === "string" ? (
+        {typeof inlineTitle === "string" ? (
           <T variant="display" accessibilityRole="header" numberOfLines={wrap ? 0 : 2}>
-            {title}
+            {inlineTitle}
           </T>
-        ) : title}
+        ) : inlineTitle}
         {!!caption && (
           <T variant="subhead" color="muted">
             {caption}
@@ -200,14 +201,14 @@ export function Page({ title, caption, actions, pinned, viewKey, children, tab, 
   };
   const body = (
     <>
-      {nativeTitle && <Stack.Screen options={{ title: nativeTitle }} />}
+      {!!nativeTitle && <Stack.Screen options={{ title: nativeTitle }} />}
       {head}
       {!quietLink && <LinkBanner />}
       {children}
     </>
   );
   const onEscape = () => {
-    triggerAccessibilityEscape();
+    if (!triggerAccessibilityEscape() && (!tab || pushedTab)) router.replace("/");
     return true;
   };
   if (!scroll)

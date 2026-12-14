@@ -244,7 +244,6 @@ function Editor({ server }: { server: McpServer | undefined }) {
     if (!id) return;
     // (Only a tool on the web signs in with a browser: a command on the computer keeps its keys in its environment.)
     if (isNew && draft.where === "web" && draft.signIn === "browser") {
-      exit.disable();
       Alert.alert("Sign in to " + draft.name.trim() + "?", "You finish on its sign-in page.", [
         { text: "Later", style: "cancel", onPress: () => exit.finish() },
         {

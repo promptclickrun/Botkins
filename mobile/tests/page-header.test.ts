@@ -1,7 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createContext, createElement as el } from "react";
+import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
+
+test("discarding a draft defers follow-up navigation and cannot pop a different screen", async t => {
+  const events: string[] = [];
+  let focused = true;
+  let discard: () => void;
+  const { useDraftExit } = phoneModule("../src/ui/useDraftExit", {
+    "expo-router": {
+      useNavigation: () => ({ isFocused: () => focused, canGoBack: () => true, goBack: () => events.push("back") }),
+      usePreventRemove: () => () => events.push("disable"),
+    },
+    "react-native": { Alert: { alert: (_title, _text, buttons) => { discard = buttons.find(item => item.style === "destructive").onPress; } } },
+  });
+  function Editor() { return el("Editor", useDraftExit(true)); }
+  const screen = await mount(el(Editor));
+  t.after(screen.unmount);
+  const leave = () => screen.root.root.findByType("Editor").props.leave(() => events.push("chat"));
+  leave();
+  assert.deepEqual(events, []);
+  focused = false;
+  await act(async () => discard());
+  assert.deepEqual(events, []);
+  focused = true;
+  leave();
+  await act(async () => discard());
+  assert.deepEqual(events, ["disable", "back", "chat"]);
+});
 
 function page(backdrop: string, pushedTab = false) {
   return phoneModule("../src/ui/Screen", {

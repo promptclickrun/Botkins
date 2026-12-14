@@ -138,7 +138,7 @@ function GallerySlide({ artifact, width, height, active, onZoom }: { artifact: A
       style={{ width, height }}
       maximumZoomScale={6}
       minimumZoomScale={1}
-      onScroll={({ nativeEvent }) => setZoomed(nativeEvent.zoomScale > 1)}
+      onScroll={({ nativeEvent }) => setZoomed((nativeEvent.zoomScale ?? 1) > 1)}
       scrollEventThrottle={32}
       centerContent
       bouncesZoom

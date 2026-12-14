@@ -1,4 +1,5 @@
 import { router, useNavigation, usePreventRemove } from "expo-router";
+import { useState } from "react";
 import { Alert } from "react-native";
 
 function confirmDiscard(discard: () => void) {
@@ -11,14 +12,20 @@ function confirmDiscard(discard: () => void) {
 /** Guard native dismissal and defer any follow-up navigation until the person agrees. */
 export function useDraftExit(dirty: boolean) {
   const navigation = useNavigation();
-  const disable = usePreventRemove(dirty, ({ repeat }) => confirmDiscard(repeat));
+  const [leaving, setLeaving] = useState(false);
+  const disable = usePreventRemove(dirty && !leaving, ({ repeat }) => confirmDiscard(() => {
+    if (!navigation.isFocused()) return;
+    setLeaving(true);
+    repeat();
+  }));
   const finish = (after?: () => void) => {
     if (!navigation.isFocused()) return;
+    setLeaving(true);
     disable();
     if (navigation.canGoBack()) navigation.goBack();
     else router.replace("/");
     after?.();
   };
   const leave = (after: () => void) => dirty ? confirmDiscard(() => finish(after)) : finish(after);
-  return { finish, leave, disable };
+  return { finish, leave };
 }

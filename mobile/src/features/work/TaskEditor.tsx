@@ -476,11 +476,11 @@ function Editor({
   );
   const removedKeys = useRef(new Set<string>());
   const draft = JSON.stringify([kind, title, body, assignee, orchestrator, reviewers, reviewRule, targetDate,
-    projectId, parentId, priority, start, pipelineId, shipBypass, attachments.map(file => file.key), updateText]);
-  const [initialDraft] = useState(draft);
-  const exit = useDraftExit(draft !== initialDraft);
+    projectId, parentId, priority, start, pipelineId, shipBypass, attachments.map(file => file.key)]);
+  const [initialDraft, setInitialDraft] = useState(draft);
+  const exit = useDraftExit(draft !== initialDraft || !!updateText);
   const closeAfterApproval = () => {
-    if (draft === initialDraft) exit.finish();
+    if (draft === initialDraft && !updateText) exit.finish();
   };
   const fileCounter = useRef(0);
 
@@ -625,7 +625,10 @@ function Editor({
       task ? "Saved" : isEpic ? "Epic added" : "Task added",
     );
     setSaving(false);
-    if (saved) exit.finish();
+    if (saved) {
+      setInitialDraft(draft);
+      if (!updateText) exit.finish();
+    }
   };
 
   const reviewing = task?.status === "review" && !isEpic;
