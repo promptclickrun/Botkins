@@ -19,6 +19,7 @@
 
 import { DRIVER_VERSION } from "./dom-driver.mjs";
 import { pause, runSequence, stopped, untilReady, validateCondition } from "../../desktop/desktop/browser/execution.mjs";
+import { orderProof } from "../../desktop/desktop/browser/order-proof.mjs";
 import { destinationAllowed } from "./site.mjs";
 import {
   PAYMENT_IFRAME_EXACT_HOSTS,
@@ -414,6 +415,15 @@ function frameTargetOptions(frame) {
   return { frameIds: [typeof frame?.frameId === "number" ? frame.frameId : 0] };
 }
 
+// Never spread the fill ask into an inspection. Only the assigned recipient frame
+// may see a credential. The top document alone can attest to the approved order.
+function proofArgs(args, phase, merchantAccountId = args.merchantAccountId) {
+  return { phase, tabId: args.tabId, origin: args.origin, currency: args.currency,
+    expectedAmount: args.expectedAmount, expectedOrder: args.expectedOrder, merchantAccountId };
+}
+
+const orderRefusal = () => ({ filled: false, submitted: false, secretTabProtected: false, submitRefused: "order_mismatch" });
+
 export function wipeAskSecrets(ask) {
   if (!ask || typeof ask !== "object" || !ask.args || typeof ask.args !== "object") return;
   if (ask.tool === "secure.fill" && Array.isArray(ask.args.fields)) {
@@ -453,6 +463,7 @@ export function wipeAskSecrets(ask) {
 export class TabLockRegistry {
   constructor() {
     this.secretTabs = new Map(); // tabId -> { origin, urlNoHash, docToken, documentId, paymentToken, navigating }
+    this.submittedOrders = new Map(); // In memory only. Never re-open a protected tab for general inspection.
     this.tabQueues = new Map(); // tabId -> Promise
     this.tabNavGen = new Map(); // tabId -> number
     this.hydrated = false;
@@ -2095,6 +2106,15 @@ export class BrowserController {
     return { ok: true };
   }
 
+  async readOrder(tab, frame, options) {
+    if (!frame?.documentId || frame.frameId !== 0 || tab.id !== options.tabId || tab.pendingUrl ||
+        urlOrigin(tab.url) !== options.origin) return null;
+    const results = await this.executeScripting({ tabId: tab.id, documentIds: [frame.documentId] },
+      { world: "ISOLATED", func: orderProof, args: [options] });
+    const [first] = results || [];
+    return results?.length === 1 && first.frameId === 0 && first.documentId === frame.documentId ? first.result : null;
+  }
+
   // Internal Link Pay Token inspection (`payment.inspect`).
   // Prefers WebMCP (`get_link_pay_token_merchant` + `set_link_pay_token`) in verified same-origin or
   // *.stripe.com frames, falling back to Stripe-documented DOM attributes in verified *.stripe.com frames.
@@ -2117,10 +2137,27 @@ export class BrowserController {
       throw new Error("Payment inspection requires chrome.scripting.");
     }
     const allowLocalHttp = args?.allowLocalHttp === true || /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(currentOrigin);
-    const { webMcpFrameIds, stripeFrameIds } = await this.getVerifiedPaymentFrames(tab, {
+    const { webMcpFrameIds, stripeFrameIds, frameMetaById } = await this.getVerifiedPaymentFrames(tab, {
       currentOrigin,
       allowLocalHttp,
     });
+
+    if (args.phase === "receipt") {
+      const order = this.submittedOrders.get(tabId);
+      if (!order || order.origin !== approvedOrigin) return { supported: false };
+      const proof = await this.readOrder(tab, frameMetaById.get(0), proofArgs({ ...args, expectedOrder: order }, "receipt"));
+      if (!proof?.receipt) return { supported: false };
+      this.submittedOrders.delete(tabId);
+      return proof;
+    }
+    if (this.secretTabs.has(tabId)) return { supported: false };
+    const inspect = async (method) => {
+      if (!args.phase) return method;
+      const proof = await this.readOrder(tab, frameMetaById.get(0), proofArgs(args, "quote", method.merchantAccountId));
+      if (!proof?.checkout || (method.pageTotal != null && proof.checkout.amount !== method.pageTotal)) return { supported: false };
+      return { ...method, ...proof, merchantName: proof.checkout.merchantName, pageTotal: proof.checkout.amount };
+    };
+    if (args.phase && args.credentialType === "card") return inspect({ supported: true, method: "virtual_card" });
 
     // 1. Prefer WebMCP in MAIN world, scoped strictly to verified same-origin or *.stripe.com frames.
     if (webMcpFrameIds.length > 0) {
@@ -2133,13 +2170,13 @@ export class BrowserController {
           const res = frame?.result;
           if (res?.webmcp) {
             if (res.supported && res.merchantAccountId) {
-              return {
+              return inspect({
                 supported: true,
                 method: "webmcp",
                 merchantAccountId: res.merchantAccountId,
                 merchantName: res.merchantName || tab.title || "",
                 frameId: typeof frame.frameId === "number" ? frame.frameId : 0,
-              };
+              });
             }
             if (res.reason) {
               return { supported: false, reason: res.reason };
@@ -2160,14 +2197,14 @@ export class BrowserController {
       for (const frame of frames) {
         const res = frame?.result;
         if (res?.ok && res.supported && res.merchantAccountId) {
-          return {
+          return inspect({
             supported: true,
             method: "stripe_dom",
             merchantAccountId: res.merchantAccountId,
             merchantName: res.merchantName || tab.title || "",
             ...(res.pageTotal !== undefined && { pageTotal: res.pageTotal }),
             frameId: frame.frameId,
-          };
+          });
         }
       }
     }
@@ -2236,6 +2273,7 @@ export class BrowserController {
         // Phase 1: Locate the single verified target frame WITHOUT sending the plaintext token.
         let targetMethod = null;
         let targetFrameId = null;
+        let account;
 
         if (webMcpFrameIds.length > 0) {
           try {
@@ -2248,6 +2286,7 @@ export class BrowserController {
             );
             if (hit) {
               targetMethod = "webmcp";
+              account = hit.result.merchantAccountId;
               targetFrameId = typeof hit.frameId === "number" ? hit.frameId : webMcpFrameIds[0];
             }
           } catch {}
@@ -2263,6 +2302,7 @@ export class BrowserController {
           const hit = frames.find((f) => f?.result?.ok && f.result.isStripeFrame && f.result.hasLptInput);
           if (hit) {
             targetMethod = "stripe_dom";
+            account = hit.result.merchantAccountId;
             targetFrameId = typeof hit.frameId === "number" ? hit.frameId : stripeFrameIds[0];
           }
         }
@@ -2279,9 +2319,12 @@ export class BrowserController {
           isTopFrame: targetFrameId === 0,
         };
         const pinnedFrames = targetFrameId === 0 ? [topFrameMeta] : [topFrameMeta, targetFrameMeta];
+        const guard = args.expectedOrder !== undefined;
+        if (guard && (!submit || !account || account !== args.merchantAccountId || !targetFrameMeta.documentId ||
+            !(await this.readOrder(tab, topFrameMeta, proofArgs(args, "check")))?.verified)) return orderRefusal();
 
         // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting the token.
-        if (submit) {
+        if (submit && !guard) {
           const checkTotalInFrame = async (frameMeta) => {
             try {
               const { frames } = await this.execDriver(
@@ -2359,6 +2402,9 @@ export class BrowserController {
 
         try {
         // Phase 3: Inject the Link Pay Token ONLY into the single pinned target frame.
+        if (guard && !(await this.readOrder(tab, topFrameMeta, proofArgs(args, "check")))?.verified) {
+          return { ...orderRefusal(), secretTabProtected: true };
+        }
         let filled = false;
         const targetScriptOpts = targetFrameMeta.documentId
           ? { tabId: tab.id, documentIds: [targetFrameMeta.documentId] }
@@ -2430,6 +2476,7 @@ export class BrowserController {
                     currency,
                     ...(frameMeta.origin ? { expectedFrameOrigin: frameMeta.origin } : {}),
                     ...(frameMeta.isTopFrame ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
+                    ...(guard && { order: proofArgs(args, "submit") }),
                   },
                   frameTargetOptions(frameMeta),
                 );
@@ -2438,9 +2485,9 @@ export class BrowserController {
                 return null;
               }
             };
-            let subRes = await runSubmitInFrame(targetFrameMeta);
+            let subRes = await runSubmitInFrame(guard ? topFrameMeta : targetFrameMeta);
             if (
-              targetFrameMeta.frameId !== 0 &&
+              !guard && targetFrameMeta.frameId !== 0 &&
               (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
             ) {
               const topRes = await runSubmitInFrame(topFrameMeta);
@@ -2456,6 +2503,7 @@ export class BrowserController {
           }
         }
 
+        if (guard && submitted) this.submittedOrders.set(tab.id, args.expectedOrder);
         return {
           filled,
           method: targetMethod,
@@ -2684,9 +2732,12 @@ export class BrowserController {
         }
 
         const primaryCardFrame = fieldAssignment.get("number");
+        const guard = args.expectedOrder !== undefined;
+        if (guard && (!submit || [...fieldAssignment.values()].some(f => !f.documentId) ||
+            !(await this.readOrder(tab, topFrame, proofArgs(args, "check")))?.verified)) return orderRefusal();
 
         // Phase 2: When submit: true, verify ±0 checkout total equality BEFORE injecting any card digits.
-        if (submit) {
+        if (submit && !guard) {
           const checkTotalInFrame = async (frame) => {
             try {
               const { frames } = await this.execDriver(
@@ -2780,6 +2831,9 @@ export class BrowserController {
         const filledFrameIds = new Set();
 
         for (const { frame, fields } of byFrame.values()) {
+          if (guard && !(await this.readOrder(tab, topFrame, proofArgs(args, "check")))?.verified) {
+            return { ...orderRefusal(), filled: filledFields.length > 0, secretTabProtected: true };
+          }
           const frameCard = {};
           if (fields.has("number")) frameCard.number = card.number;
           if (fields.has("expiry") || fields.has("expMonth") || fields.has("expYear")) {
@@ -2859,6 +2913,7 @@ export class BrowserController {
                     currency,
                     expectedFrameOrigin: frame.origin,
                     ...(frame.isTopFrame ? { expectedTopOrigin: currentOrigin, allowLocalHttp } : {}),
+                    ...(guard && { order: proofArgs(args, "submit") }),
                   },
                   frameTargetOptions(frame),
                 );
@@ -2869,7 +2924,7 @@ export class BrowserController {
             };
             let subRes = await runSubmitInFrame(topFrame);
             if (
-              primaryCardFrame.frameId !== 0 &&
+              !guard && primaryCardFrame.frameId !== 0 &&
               (!subRes?.ok || subRes.submitRefused === "no_submit_button" || subRes.submitRefused === "total_unreadable")
             ) {
               const iframeSub = await runSubmitInFrame(primaryCardFrame);
@@ -2885,6 +2940,7 @@ export class BrowserController {
           }
         }
 
+        if (guard && submitted) this.submittedOrders.set(tab.id, args.expectedOrder);
         return {
           filled: true,
           filledFields,

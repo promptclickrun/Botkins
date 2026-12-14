@@ -5,6 +5,7 @@
 
 import { destinationAllowed, isSameSite } from "./site.mjs";
 import { inspectTarget } from "../../desktop/desktop/browser/execution.mjs";
+import { orderProof } from "../../desktop/desktop/browser/order-proof.mjs";
 import { evaluateCardFillFrameUrl, isAllowedPaymentIframeHost } from "./payment-allowlist.mjs";
 
 export const DRIVER_VERSION = "0.7.0";
@@ -3444,6 +3445,16 @@ export function createDomDriver(win = globalThis) {
     }
 
     // Require a fresh, unambiguous live amount + currency tied to the submitting checkout form/container.
+    if (opts.order) {
+      if (!btn || !isFrameTopWindow() || !cardSubmitDestinationOk(btn, expectedOrigin, btn) ||
+          opts.order.phase !== "submit" || opts.order.expectedAmount !== expectedAmount ||
+          orderProof(opts.order, btn)?.verified !== true) {
+        return { ok: true, submitted: false, submitRefused: "order_mismatch" };
+      }
+      // No intermediate pointer handlers may change the price or replace the target.
+      btn.click();
+      return { ok: true, submitted: true, pageTotal: expectedAmount };
+    }
     // Never fall back to a stale preVerifiedTotal or document-wide scan.
     const pageTotal = readCheckoutTotal(doc, currency, submitTarget);
     if (pageTotal === null) {
