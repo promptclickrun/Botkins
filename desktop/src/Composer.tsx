@@ -151,6 +151,10 @@ export default function Composer({
   const [choices, setChoices] = useState<Capability[]>(() => sharedCatalogCache.peek(botId, chatId, sourceKey)?.choices ?? []);
   // Remember picked capabilities locally so inline tags & nested subcommands stay highlighted even while the catalog refreshes.
   const [pickedCaps, setPickedCaps] = useState<Capability[]>([]);
+  // Picks belong to this draft, even when a command clears it without starting a turn.
+  useEffect(() => {
+    if (!draft && pickedCaps.length) setPickedCaps([]);
+  }, [draft, pickedCaps.length]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);

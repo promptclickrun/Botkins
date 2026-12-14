@@ -520,6 +520,10 @@ export function Composer({
   useEffect(() => cancelBlur, []);
   // Remember picked capabilities locally so inline tags & nested subcommands stay highlighted even while the catalog refreshes.
   const [pickedCaps, setPickedCaps] = useState<Capability[]>([]);
+  // Picks belong to this draft, even when a command clears it without starting a turn.
+  useEffect(() => {
+    if (!value && pickedCaps.length) setPickedCaps([]);
+  }, [value, pickedCaps.length]);
   // Carried over when the chat moves between the pane and its own page (folding the phone).
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
   const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
@@ -1088,7 +1092,7 @@ export function Composer({
                   textAlignVertical="top"
                   style={[StyleSheet.absoluteFill, type.body, { color: colors.ink, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
                 >
-                  {taggedText ?? (plain || null)}
+                  {value ? taggedText ?? (plain || null) : null}
                 </TextInput>
               </PasteWrap>
             </Animated.View>

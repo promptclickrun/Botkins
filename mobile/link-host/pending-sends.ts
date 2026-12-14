@@ -29,6 +29,10 @@ export class PendingSends<M extends Echo & { clientMessageId: string }> {
   }
 
   async send(chatId: string, message: M, dispatch: () => Promise<void>, legacy?: Legacy) {
+    // Workspace.reloadTools and costCommand publish only output, never a user or queue
+    // echo. A local bubble would sit below every subsequent turn, even on older hosts.
+    // Match the host grammar exactly: /pair echoes a user row, and extra words can be prompts.
+    if (/^\/(?:reload-tools|cost(?:\s+\S+)?)$/i.test(message.text.trim())) return dispatch();
     const entry = { message, legacy, echoed: false };
     this.publish(chatId, [...(this.chats.get(chatId) ?? []), entry]);
     try {
