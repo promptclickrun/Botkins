@@ -15,18 +15,8 @@ const steps = new Map(Object.entries({
   cross_site_action: 'The form sends payment elsewhere. Return to the merchant’s checkout.',
   origin_changed: 'The checkout site changed. Reopen checkout from the merchant’s cart.',
   frame_origin: 'The payment provider could not be verified. Choose another payment method.',
-  scripted_browser: 'Restart built-in Chromium with browser_restart to reopen checkout safely.',
 }));
 
 export function checkoutHelp(code) {
   return steps.get(code) ?? 'Open the merchant’s final order summary so Botkins can verify checkout.';
-}
-
-export async function confirmPendingEdits(ws, { chat, task, bot }, count) {
-  const answer = await ws.interactions.request(chat, task, {
-    kind: 'permission', remember: false, botId: bot.id, risk: 'high',
-    title: 'Restart Chromium and reopen checkout?',
-    detail: `This closes all built-in tabs. ${count} other tab(s) may have unsaved changes.`,
-  });
-  return answer.action === 'approve';
 }

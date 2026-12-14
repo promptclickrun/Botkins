@@ -2722,19 +2722,12 @@ test('payment_request recovers once before review and pins the replacement tab',
   const phases = [];
   f.bridge.paymentInspect = async (_, args) => {
     phases.push([args.phase, args.tabId]);
-    if (args.tabId === 7) throw Object.assign(new Error(), { code: 'scripted_browser' });
-    return inspect();
-  };
-  f.bridge.recoverCheckout = async (tab, origin, signal, check) => {
-    check();
-    assert.equal(tab, 7);
-    assert.equal(origin, 'https://shop.example');
-    return 8;
+    return { ...await inspect(), tabId: 8 };
   };
   const request = JSON.parse(await f.tools.payment_request(f.args(3500)));
   assert.equal(f.seen.created.length, 1);
   assert.equal(f.one.run.a2uiSurfaces.length, 1);
-  assert.deepEqual(phases, [['review', 7], ['review', 8]]);
+  assert.deepEqual(phases, [['review', 7]]);
   await reviewPurchase(f.payments, f.one.chat, f.one.run);
   await f.tools.payment_fill({ handle: request.handle, tabId: 8 });
   assert.equal(f.seen.fills, 1);

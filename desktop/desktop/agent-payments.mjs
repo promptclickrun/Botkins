@@ -20,9 +20,9 @@ const PENDING = new Set(["created", "pending_approval", "requires_action", "appr
 const ACTIVE = new Set([...PENDING, "filled", "pending_otp"]);
 const INSPECTION_CODES = new Set(["saved_card_only", "duplicate_fields", "invalid_fields", "multiple_submit_buttons", "ambiguous_scope",
   "no_card_fields", "no_token_target", "no_submit_button", "checkout_changed", "order_mismatch", "amount_mismatch",
-  "total_unreadable", "total_mismatch", "cross_site_action", "origin_changed", "frame_origin", "scripted_browser", "checkout_unverified"]);
+  "total_unreadable", "total_mismatch", "cross_site_action", "origin_changed", "frame_origin", "checkout_unverified"]);
 
-import { checkoutHelp, confirmPendingEdits } from './browser/checkout-help.mjs';
+import { checkoutHelp } from './browser/checkout-help.mjs';
 function refuseInspection(state, reason) {
   const code = INSPECTION_CODES.has(reason) ? reason : "checkout_unverified";
   state.wallet.recordAudit({ action: `refused_${code}`, status: "refused", credentialType: state.credentialType, test: state.test });
@@ -238,27 +238,18 @@ export class AgentPayments {
     if (state.manual && state.credentialType === "card") return manualFillTarget(state);
     const bridge = this.#browserBridge();
     if (!bridge?.paymentInspect) throw new Error("Update the browser to verify itemized checkout before payment.");
-    const inspect = () => bridge.paymentInspect(state.browserDeviceId, {
+    const result = await bridge.paymentInspect(state.browserDeviceId, {
       tabId: state.tabId, origin: state.tabOrigin, phase, credentialType: state.credentialType,
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
       ...(phase === "review" && state.claim && { claimedOrder: state.claim }),
-    }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal });
-    const result = await inspect().catch(async err => {
-      // Recover only before review. Never replay a fill, purchase or receipt lookup.
-      if (phase === 'review' && state.browserDeviceId === 'native' && err?.code === 'scripted_browser' && bridge.recoverCheckout) {
-        state.tabId = await bridge.recoverCheckout(state.tabId, state.tabOrigin, state.controller.signal, () => this.#check(state),
-          count => confirmPendingEdits(this.ws, state, count));
-        this.#check(state);
-        return inspect();
-      }
-      throw err;
-    }).catch(err => {
+    }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal }).catch(err => {
       if (phase !== "receipt" && INSPECTION_CODES.has(err?.code)) refuseInspection(state, err.code);
       throw err;
     });
     if (phase === "receipt") return result?.receipt;
     this.#check(state);
     if (result?.supported === false && result.refusalCode) refuseInspection(state, result.refusalCode);
+    if (state.browserDeviceId === 'native' && result?.tabId) state.tabId = result.tabId;
     if (state.manual) return manualFillTarget(state, result);
     return checkoutOrder(result, state.tabOrigin, state.credentialType);
   }
@@ -730,9 +721,11 @@ export class AgentPayments {
       // No await between the final liveness check, durable claim, and dispatch.
       state.journal.claim(spendRequestId);
       if (!state.browserDeviceId) Object.assign(state, tab);
+      payload.tabId = state.tabId;
       state.dispatched = true;
       state.status = "submitting";
       outcome = await (isCard ? bridge.paymentCardFill : bridge.paymentLptFill).call(bridge, browserDeviceId, payload, { signal: controller.signal });
+      if (browserDeviceId === 'native' && outcome?.tabId) state.tabId = outcome.tabId;
     } catch (err) {
       const safe = new Error(redactPaymentSecrets(err?.message || "Payment failed.", secrets, cvcs));
       if (INSPECTION_CODES.has(err?.code)) {

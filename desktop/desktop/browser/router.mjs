@@ -194,7 +194,7 @@ export class BrowserRouter {
     const hasNative = !unattended && this._isNativeOn();
     if (!hasExt && !hasNative) return [];
 
-    const restart = { name: 'browser_restart', description: 'Restart built-in Chromium after owner confirmation. Closes all built-in tabs and loses unsaved work. Reopen checkout afterward.', parameters: { type: 'object', properties: {}, additionalProperties: false } };
+    const restart = { name: 'browser_restart', description: 'Restart built-in Chromium after owner confirmation. Closes all built-in tabs and loses unsaved work.', parameters: { type: 'object', properties: {}, additionalProperties: false } };
     return (hasNative ? [...BROWSER_TOOLS, restart] : BROWSER_TOOLS)
       .filter((tool) => !(unattended && UNATTENDED_BLOCKED_TOOLS.has(tool.name)))
       .map((tool) => ({
@@ -204,33 +204,6 @@ export class BrowserRouter {
         readOnly: tool.readOnly === true,
         source: "browser",
       }));
-  }
-
-  async recoverCheckout(tabId, origin, signal, check, confirm) {
-    const engine = this.nativeEngine;
-    const tab = engine?.tabsById.get(tabId);
-    const changed = () => Object.assign(new Error('Reopen the merchant’s checkout to continue.'), { code: 'checkout_changed' });
-    check();
-    if (!tab || !engine.payments.scripted.has(engine.cdp) || tab.paymentNavigating || !engine.profilePersistent ||
-        !engine._isPersistent() || !this._isNativeOn()) throw changed();
-    const version = tab.navigationVersion;
-    const url = new URL(tab.url);
-    if (url.origin !== origin || url.username || url.password || url.protocol !== 'https:') throw changed();
-    await this.restartNative({ signal }, async () => {
-      let dirty = 0;
-      for (const other of engine.tabsById.values()) {
-        if (other === tab) continue;
-        if (other.pendingDialog || other.paymentNavigating || await engine.hasPendingEdits(other, signal)) dirty++;
-      }
-      if (dirty && !await confirm?.(dirty)) return false;
-      check();
-      engine.checkWorkingStep?.();
-      return engine.tabsById.get(tabId) === tab && tab.navigationVersion === version && tab.url === url.href && !tab.paymentNavigating;
-    });
-    check();
-    const opened = await engine.call('browser_open', { url: url.href }, { signal }).catch(() => { throw changed(); });
-    if (opened.url !== url.href || !opened.tabId) throw changed();
-    return opened.tabId;
   }
 
   async restartNative({ member, unattended, signal }, confirm) {

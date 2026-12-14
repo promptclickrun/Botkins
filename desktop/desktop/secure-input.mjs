@@ -1,7 +1,7 @@
 // Only descriptions and random handles cross the provider boundary. Values belong to one
 // live tool invocation's turn and have no representation in the workspace or its snapshots.
 import { randomUUID } from "node:crypto";
-import { checkoutHelp, confirmPendingEdits } from './browser/checkout-help.mjs';
+import { checkoutHelp } from './browser/checkout-help.mjs';
 import { basename } from "node:path";
 import { Worker } from "node:worker_threads";
 import { defineTool } from "./providers/provider.mjs";
@@ -1948,21 +1948,14 @@ export class SecureInputs {
       }
       const bridge = this.#browserBridge();
       const { origin } = target;
-      const inspect = () => bridge.paymentInspect('native', {
+      const review = await bridge.paymentInspect('native', {
         tabId: target.tabId, origin, docToken: target.docToken, credentialType: 'card', phase: 'review', savedCardReview: true,
       }, { signal: AbortSignal.timeout(15_000) });
-      const review = await inspect().catch(async error => {
-        if (error?.code !== 'scripted_browser' || !bridge.recoverCheckout) throw error;
-        target.tabId = await bridge.recoverCheckout(target.tabId, origin, task.signal, checkPrivate,
-          count => confirmPendingEdits(this.ws, { chat, task, bot }, count));
-        checkPrivate();
-        target.docToken = (await bridge.bindTab('native', target.tabId, origin, { signal: task.signal })).docToken;
-        if (!target.docToken) throw new Error(checkoutHelp('checkout_changed'));
-        return inspect();
-      });
       checkPrivate();
       if (!review?.supported || !review.processor || !review.savedCardReview || !review.checkout ||
           review.checkout.origin !== origin || review.checkout.amount !== review.pageTotal) throw new Error(checkoutHelp(review?.refusalCode));
+      target.tabId = review.tabId ?? target.tabId;
+      target.docToken = review.docToken ?? target.docToken;
       return { tabId: target.tabId, origin, docToken: target.docToken, processor: review.processor, savedCardReview: review.savedCardReview,
         expectedOrder: review.checkout, currency: review.checkout.currency, expectedAmount: review.pageTotal };
     };

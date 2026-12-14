@@ -1250,15 +1250,14 @@ test("use_credential and request_secure_input support payment-card and id-card m
   const originalDevices = fakeBrowserTools.devices;
   fakeBrowserTools.devices = () => [{ id: 'native', kind: 'native', connected: true, enabled: true, supportsCredentialFill: true }];
   fakeBrowserTools.bindTab = async () => ({ docToken: 'fixture-doc' });
-  fakeBrowserTools.recoverCheckout = async (id, origin, signal, check) => { check(); assert.equal(id, 42); return 43; };
   fakeBrowserTools.paymentInspect = async (_, args) => {
-    if (args.tabId === 42) throw Object.assign(new Error(), { code: 'scripted_browser' });
-    return { supported: true, processor: 'https://js.stripe.com',
+    assert.equal(args.tabId, 42);
+    return { supported: true, tabId: 43, docToken: 'fresh-doc', processor: 'https://js.stripe.com',
       savedCardReview: 'pin', checkout: { origin: args.origin, amount: 1234, currency: 'usd' }, pageTotal: 1234 };
   };
   fakeBrowserTools.paymentCardFill = async (id, args) => {
     assert.equal(id, 'native');
-    assert.equal(args.docToken, 'fixture-doc');
+    assert.equal(args.docToken, 'fresh-doc');
     assert.equal(args.tabId, 43);
     assert.equal(args.savedCardReview, 'pin');
     assert.equal(args.submit, false);
