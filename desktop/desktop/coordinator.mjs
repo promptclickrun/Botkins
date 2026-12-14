@@ -213,11 +213,11 @@ export class Coordinator {
    * The model a coordinator answers with when the person picked none: its setting, with its thinking level. A thinking
    * level alone applies to the bot's own model (else the computer's default); with neither set there is nothing to apply.
    */
-  defaultModel(project, botId) {
+  defaultModel(project, botId, inheritedModel) {
     const c = project?.coordinator;
     if (!c || c.botId !== botId || (!c.model && !c.thinking)) return undefined;
     const bot = this.ws.state.bots.find((b) => b.id === botId);
-    const base = c.model ?? bot?.model ?? this.ws.state.settings?.model;
+    const base = c.model ?? inheritedModel ?? bot?.model ?? this.ws.state.settings?.model;
     if (!base?.model) return undefined;
     return { ...base, ...(c.thinking && { reasoningEffort: c.thinking }) };
   }
