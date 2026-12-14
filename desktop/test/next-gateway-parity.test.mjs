@@ -511,7 +511,7 @@ test("a Next session tells the gateway its model's window and compaction, and th
   assert.deepEqual(contexts.get(BRIDGE).settings, { compaction, contextWindow: 100_000 });
 });
 
-test("with a Marketplace Pi package switched on, the Next choice runs sessions on Standard, and back on Next once it is off", async (t) => {
+test("Latest falls back to Legacy while a Marketplace Pi package is enabled and resumes when disabled", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   let active = [{ name: "@garden/pi-rose", version: "1.0.0", path: "/p" }];
   const next = { openSession: async () => ({ bridgeName: BRIDGE }), releaseSession: async () => {}, deleteSession: async () => {}, sessions: new Map() };
@@ -520,7 +520,7 @@ test("with a Marketplace Pi package switched on, the Next choice runs sessions o
   assert.equal(provider.engineFor(), "standard");
   // One warning, not one per session.
   assert.equal(warn.mock.callCount(), 1);
-  assert.match(warn.mock.calls[0].arguments[0], /Standard engine/);
+  assert.match(warn.mock.calls[0].arguments[0], /Legacy engine/);
   active = [];
   assert.equal(provider.engineFor(), "next");
   // A sources-only turn gets no packages on Standard either, but the engine stays one per computer.

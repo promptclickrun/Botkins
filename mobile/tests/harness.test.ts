@@ -48,15 +48,15 @@ test("harness choices exclude retired OMP, retain Pi, and hide OMP reported by o
   assert.equal(OMP_MIGRATED_NOTICE, "OMP is no longer offered. Your bots now run on Botkins.");
 });
 
-test("Botkins harness engine defaults to Next and offers Next before Standard", () => {
+test("Latest stays the default and both engine labels preserve saved choices", () => {
   assert.equal(DEFAULT_HARNESS_ENGINE, "next");
-  assert.deepEqual(
-    HARNESS_ENGINE_OPTIONS.map((option) => option.value),
-    ["next", "standard"],
-  );
+  assert.deepEqual(HARNESS_ENGINE_OPTIONS, [
+    { value: "next", label: "Latest (Default)" },
+    { value: "standard", label: "Legacy" },
+  ]);
   assert.equal(hasHarnessMigrationNotice({}), false);
   assert.equal(hasHarnessMigrationNotice({ harnessMigrationNotice: { version: 1 } }), true);
-  assert.match(HARNESS_MIGRATION_NOTICE_TEXT, /Next/);
+  assert.match(HARNESS_MIGRATION_NOTICE_TEXT, /Latest/);
 });
 
 test("program harness install actions work for Pi", () => {

@@ -211,7 +211,7 @@ export class NextContexts {
       this.complained = false;
     } catch (error) {
       // Not kept this time: the state in memory still serves this run.
-      if (!this.complained) console.error("Next context: couldn't keep a chat's request state (" + (error?.message ?? error) + "). After a restart its chats start their next request anew.");
+      if (!this.complained) console.error("Latest context: couldn't keep a chat's request state (" + (error?.message ?? error) + "). After a restart its chats start their next request anew.");
       this.complained = true;
     }
   }

@@ -33,7 +33,7 @@ export const HARNESS_ENGINE_VALUES = ["next", "standard"];
 /** Version of the one-time harness/engine default migration (v1 moves defaulted workspaces to Botkins + Next). */
 export const HARNESS_DEFAULTS_VERSION = 1;
 /** Settings notice shown after a defaulted workspace moves onto the Next engine. */
-export const HARNESS_MIGRATION_NOTICE = "Botkins now runs on Next by default. You can switch back in Settings > Harness.";
+export const HARNESS_MIGRATION_NOTICE = "Botkins now runs on Latest by default. You can switch back in Settings > Harness.";
 
 /** Validates a saved harness migration notice object; returns undefined when absent or malformed. */
 export function validHarnessMigrationNotice(value) {

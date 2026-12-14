@@ -717,7 +717,7 @@ test("preferences: harnessEngine defaults to next, records explicit pick on set,
   assert.equal(workspace.state.settings.harnessEnginePicked, false);
   const help = await botkins(["help", "preferences", "set"]);
   assert.equal(help.exit, 0, help.err);
-  assert.match(help.out, /harnessEngine\s+.*next \(the default\) or standard/);
+  assert.match(help.out, /harnessEngine\s+.*Latest \(next, the default\) or Legacy \(standard\)/);
   assert.doesNotMatch(help.out.split("\n").filter((l) => l.includes("harnessEngine")).join("\n"), /opencode/i);
   assert.equal((await botkins(["preferences", "set", "harnessEngine", "standard"])).exit, 0);
   assert.equal(workspace.state.settings.harnessEngine, "standard");

@@ -3,8 +3,8 @@
 The Botkins harness is Botkins' own harness and the default for new installs and defaulted workspaces
 (`settings.harness = "botkins"`, `settings.harnessEngine = "next"`). Deliberate harness or engine
 choices (`harnessPicked`, `harnessEnginePicked`) stay intact, and defaulted workspaces migrate once
-(`settings.harnessDefaultsVersion`) when the Next engine is available on the host. Settings offers
-Botkins first, with the Next engine listed first as the default. The Standard engine runs every model
+(`settings.harnessDefaultsVersion`) when the Latest engine is available on the host. Settings offers
+Botkins first, with the Latest engine listed first as the default. The Legacy engine runs every model
 and plan on the Pi libraries Botkins ships (`@earendil-works/pi-coding-agent`, `pi-agent-core`,
 `pi-ai`, `pi-mcp`), with capability modules so a new Botkins feature that needs harness support is
 one module.
@@ -15,11 +15,11 @@ Settings › Harness › Harness engine (`settings.harnessEngine`, `botkins pref
 chooses what runs the Botkins harness. Both keep the provider id `botkins`, so chats, usage rows and the
 model picker say Botkins harness. A change applies on a chat's next turn: the conversation the other
 engine ran is told again from Botkins' own transcript (`engines.json` remembers which engine ran each).
-Going back to Standard deletes Standard's own copy of the conversation, which is missing the Next turns.
+Going back to Legacy deletes Legacy's own copy of the conversation, which is missing the Latest turns.
 
-- **Next** (the default, `providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
+- **Latest** (the default, `providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
   `providers/opencode` for sessions, events, approvals, the tool bridge, usage, stop and compaction.
-- **Standard**: the Pi libraries in the harness host process, described below.
+- **Legacy**: the Pi libraries in the harness host process, described below.
 
 ### Coding turn performance
 
@@ -41,7 +41,7 @@ engine and real gateway with a local model stub. Neither measurement includes mo
 
 ### Code Mode
 
-With Botkins and Next selected, turn on **Code Mode** under Settings › General › Harness
+With Botkins and Latest selected, turn on **Code Mode** under Settings › General › Harness
 on the computer or Settings › Harness on the phone. The terminal command is
 `botkins preferences set codeMode on`. The setting defaults to off and applies on the next
 turn. Changing it once changes the tool list and starts a new cache prefix. Chat history stays.
@@ -56,9 +56,9 @@ together. Other calls run one at a time. Stop cancels the program and its pendin
 
 Each program has up to 32 calls including searches and 16 KiB of output. The worker has no
 direct network, file, shell or engine administration tools. File and shell calls stay in the
-regular tool list. Restricted sources-only turns, Standard and other harnesses never gain this tool.
+regular tool list. Restricted sources-only turns, Legacy and other harnesses never gain this tool.
 
-### Next engine details
+### Latest engine details
   - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
     `botkins-harness/next/bin/<version>` first, then from PATH only when it is exactly that version,
     else downloaded there and checked. Any other version, prerelease or custom build is refused; PATH
@@ -70,21 +70,21 @@ regular tool list. Restricted sources-only turns, Standard and other harnesses n
     `~/.opencode`, a project `opencode.json` or `.opencode/`, AGENTS.md and CLAUDE.md never load.
     Only the server runs this way: each session's shell commands get the person's own home, XDG
     folders, PATH and locale (`shellEnv`, set with the engine's session environment call), so git
-    and gh read the person's settings. Both the shell and the engine get only Standard's env
+    and gh read the person's settings. Both the shell and the engine get only Legacy's env
     allowlist: no key or token from the app's environment reaches either.
   - *Prompt.* Both engines assemble Botkins' instructions from the bot, model, tool names,
-    skills, memory and the project's own guidance. Standard restores this text at the Pi
-    provider hook. Next runs one hidden agent with a placeholder. Botkins adds the clock to
+    skills, memory and the project's own guidance. Legacy restores this text at the Pi
+    provider hook. Latest runs one hidden agent with a placeholder. Botkins adds the clock to
     each new turn, outside the reusable system prompt. Owner chats use the sending device's
     time zone, then the home zone, then the host zone. Shared chats receive UTC.
-  - *Gateway check.* The Next gateway checks the engine session ID and the connection on
+  - *Gateway check.* The Latest gateway checks the engine session ID and the connection on
     `/next/c/<name>`. The registered session supplies the prompt. The gateway removes SDK
     instructions and all system and developer messages before installing that prompt.
     Compaction uses a separate Botkins summary prompt. The pinned engine's standalone
     date-change frames are also removed from Chat Completions and Messages. Human messages
     and tool results stay in order. The legacy route without a session still requires a
     recognized prompt. The engine's title and summary helpers are disabled.
-  - *Prompt caching.* Next keeps tools in a stable order, with full descriptions in the
+  - *Prompt caching.* Latest keeps tools in a stable order, with full descriptions in the
     schemas and a short name index in the prompt. The trailing Anthropic tool cache mark
     stays at the end when the gateway filters tools. A verified session ID keeps ChatGPT,
     Copilot Responses and the OpenCode relay on the same cache key across tool rounds.
@@ -109,7 +109,7 @@ regular tool list. Restricted sources-only turns, Standard and other harnesses n
     pass the gateway, which runs the session's result filter (harness/next-results.mjs: secret
     scrubbing and post-tool hooks) on every tool result before the model sees it; a request with
     tool results and no session filter is refused. MCP sign-ins are given as tokens when the
-    session opens (`liveOAuth` is off on Next).
+    session opens (`liveOAuth` is off on Latest).
   - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
     whose API the engine can't speak is left out. The gateway keeps per-chat routes in its session registry, including Claude's
@@ -117,7 +117,7 @@ regular tool list. Restricted sources-only turns, Standard and other harnesses n
   - *Claude plan skills.* Botkins handles `/skill args` through `skill_read`. When the last block of a
     user turn starts with a slash command, `harness/claude.mjs` marks the SDK frame `client_composed`.
     This keeps Claude Code from reporting a missing command on both new and replayed turns.
-  - *Keep chats warm.* Settings › General › Harness offers this for Next, independently of Code Mode.
+  - *Keep chats warm.* Settings › General › Harness offers this for Latest, independently of Code Mode.
     Both default to off. When enabled, OpenCode's native warmer sends a temporary request every
     five minutes for up to an hour after the last ordinary model request. A new request resets the
     hour. A keep-alive doesn't. That's up to 11 extra provider requests per idle chat. They use
@@ -164,7 +164,7 @@ regular tool list. Restricted sources-only turns, Standard and other harnesses n
     the last request within half a minute and on stop (whole files, never flushed to the disk: a
     lost file costs one request's cache). A one-off session writes nothing, a deleted
     chat's file goes with it, and a file not written for 30 days is removed at the next start.
-    The Standard engine keeps its cleared results in the session's own file (Pi's `context_edit`).
+    The Legacy engine keeps its cleared results in the session's own file (Pi's `context_edit`).
     A session object made anew for its chat (the pool lets an idle one go after fifteen minutes)
     takes its past from that file too: when it last ran and how many results came after its last
     batch (`sweepHistory`, capabilities/compaction.capability.mjs), so a long pause still counts as
@@ -179,7 +179,7 @@ regular tool list. Restricted sources-only turns, Standard and other harnesses n
     repeated byte for byte at its start (what a provider's cache can serve), where two requests
     first differ, and how much of a request is tool definitions and instructions. It fails when a
     request other than the one clearing batch repeats less than all of the one before it.
-    `--standard` runs the same chat on Standard. `--code-mode` exercises scripted lookups on Next.
+    `--standard` runs the same chat on Legacy. `--code-mode` exercises scripted lookups on Latest.
     The audit checks prefix reuse, including a time zone change. The provider decides the actual
     cache hits. Run it after any change to what a
     session is told, to its tools, or to the gateway's /next routes.
