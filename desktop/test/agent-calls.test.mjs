@@ -250,6 +250,7 @@ test("dividerSlot puts a divider after other dividers at the same moment and bef
 test("incomingCallLine names who called this chat's bot", () => {
   assert.equal(incomingCallLine({ botId: "alfie", name: "Alfie" }, "glory", bots), "Alfie called Glory");
   assert.equal(incomingCallLine({ botId: "x", name: "Proj", hostName: "Mac Studio" }, "glory", bots), "Proj on Mac Studio called Glory");
+  assert.equal(incomingCallLine({ kind: "bot", botId: "alfie" }, "glory", bots, "run-1"), "Live update from Alfie");
 });
 
 test("the desktop chat history draws no worker or agent rail: ChatView uses dividers and the notch only", async () => {

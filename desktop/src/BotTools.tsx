@@ -48,6 +48,7 @@ function applyOptimistic(
         if (tool.name !== target) return tool;
         return { ...tool, setting, source: "tool" as const };
       }
+      if (tool.name === "active_work" || tool.name === "work_interject") return setting === "off" ? { ...tool, setting } : tool;
       if (tool.source === "tool") return tool;
       return { ...tool, setting, source: "family" as const };
     });
@@ -222,7 +223,9 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
               <div className="set-label">
                 <span className="set-name">Family default</span>
                 <small>
-                  {activeFamily.autoEnabledByLink
+                  {activeFamily.id === "teamwork" && activeFamily.tools.some(tool => tool.name === "active_work")
+                    ? "Turn on active_work and work_interject individually. Off blocks both."
+                    : activeFamily.autoEnabledByLink
                     ? "Set to On demand when you connected Link. Changing it here applies to this bot only."
                     : `Applies to every tool in ${activeFamily.label} without a custom override.`}
                 </small>

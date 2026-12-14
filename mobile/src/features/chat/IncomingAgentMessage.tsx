@@ -9,7 +9,7 @@ import { ChatDivider } from "./TurnRoute";
 export function IncomingAgentMessage({ message, bots, calledBotId }: { message: Message; bots: Map<string, Bot>; calledBotId?: string }) {
   const { colors } = useTheme();
   if (!message.from) return null;
-  const { title, body } = readableAgentBody(message.text, message.from.via);
+  const { title, body } = message.steeredRunId ? { body: message.text } : readableAgentBody(message.text, message.from.via);
   if (message.from.kind === "agent") {
     const { name, detail } = externalAgentIdentity(message.from);
     return (
@@ -26,7 +26,7 @@ export function IncomingAgentMessage({ message, bots, calledBotId }: { message: 
   }
   return (
     <View style={{ gap: space.xs }}>
-      <ChatDivider text={incomingCallLine(message.from, calledBotId, [...bots.values()])} />
+      <ChatDivider text={incomingCallLine(message.from, calledBotId, [...bots.values()], message.steeredRunId)} />
       {!!title && title !== body && <T variant="footnote" style={{ fontWeight: "600" }}>{title}</T>}
       <Markdown text={body} />
     </View>

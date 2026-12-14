@@ -915,7 +915,7 @@ export const botTools = {
       set: {
         summary: "Set a bot's policy for a tool family or individual tool",
         usage: "botkins bots tools set <bot> <family|tool> <always|deferred|off>",
-        details: "Applies always, deferred (On demand), off, or default (clears an override) to a whole tool family or a single tool for one bot.",
+        details: "Applies always, deferred (On demand), off, or default (clears an override) to a whole tool family or a single tool for one bot. Enable active_work to see work labels on this computer and work_interject to send updates. Both default to off, require Teamwork and respect project access. A live update targets one running turn and never queues for later. Accepted does not mean read.",
         async run(context) {
           if (context.args.length !== 3) throw usage("Give the bot, a family or tool name, and always, deferred, or off.");
           const [ref, target, setting] = context.args;

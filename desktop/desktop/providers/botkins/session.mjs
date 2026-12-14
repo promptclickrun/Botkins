@@ -97,10 +97,10 @@ export class BotkinsHarnessSession extends ProviderSession {
       await this.warm(); if (this.stopRequested || this.closed) return {text:''};
       turn.toolRegistry = this.registry;
       const active = () => this.turn === turn && !this.stopRequested && !this.closed;
-      this.ready = () => onReady?.(orderedSteering(async next => {
+      this.ready = () => onReady?.(orderedSteering(async (next, allowed) => {
         if (!active()) return false;
         const hooked = await this.gate.prompt(next.prompt);
-        if (hooked.block || !active()) return false;
+        if (hooked.block || !active() || (allowed && !allowed())) return false;
         return this.invoke('steer',{turn:turn.lease,message:{...next,prompt:hooked.prompt}});
       }));
       const reply = await this.invoke('send',{turn:turn.lease,message,timeoutMs});

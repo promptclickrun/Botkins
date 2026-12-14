@@ -1710,7 +1710,7 @@ function ChatViewBody({
         const body = timelineMessage(event.value, event.index, undefined, entryIndex);
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body, fold: null, details: body, reply: { message: event.value, index: event.index } });
       } else if (event.kind === "person" || event.kind === "command") {
-        const marker = <div className="timeline-person">↳ {event.value.answer?.title ? event.value.answer.title + ": " : ""}{event.value.text}</div>;
+        const marker = <div className="timeline-person">↳ {event.value.from?.name ? event.value.from.name + ": " : ""}{event.value.answer?.title ? event.value.answer.title + ": " : ""}{event.value.text}</div>;
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: timelineMessage(event.value, event.index, undefined, entryIndex), fold: marker, details: marker });
       } else {
         if (isStepCoveredByRail(event.value, run)) continue;
@@ -1789,7 +1789,7 @@ function ChatViewBody({
     // actions) or on its own for a turn with no reply. Not drawn with Work in chat Off: the turn's
     // work is then in the message's menu and the rail.
     const persons: StoryNote[] = [];
-    for (const event of timelineEvents) if (event.kind === "person") persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
+    for (const event of timelineEvents) if (event.kind === "person" && !event.value.from) persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
     const visibleSteps = showTools ? storySteps(allSteps, run).length : 0;
     const visibleOlderWork = showTools ? olderWork : null;
     const visibleCrewFinished = showTools ? receiptExtra : undefined;

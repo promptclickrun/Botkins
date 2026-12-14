@@ -4,6 +4,7 @@ import { commandShown } from "./link/activityModel.mjs";
 import { isLocationToolName, redactLocationStepInput, redactLocationStepOutput } from "./time-location.mjs";
 
 function toolLabel(name, args) {
+  if (liveUpdate(name)) return "Sending live update";
   if (!args || typeof args !== "object") return name;
   const detail =
     args.description ||
@@ -30,9 +31,16 @@ const bridgeManagedRuns = new WeakSet();
 // For non-bridge-managed runs (e.g. replays or tests), track synthetic inner step IDs expanded from an outer tool_call.
 const expandedOuterCalls = new WeakMap();
 const LOOKUP_TOOLS = new Set(["tool_search", "tool_get", "toolsearch"]);
-// The model can read an explicitly shared title, but the activity log and all
-// its consumers (including the generic run snapshot) must not get a copy.
-const privateRead = name => /(?:^|[_-])shared_todos$/.test(name);
+// Shared titles and live work handles belong to the caller, not run snapshots.
+const privateRead = name => /(?:^|[_-])(?:shared_todos|active_work)$/.test(name);
+const liveUpdate = name => /(?:^|[_-])work_interject$/.test(name);
+function stepInput(name, args, clean) {
+  if (liveUpdate(name)) return clean(displayValue({ message: args?.message }, 12000));
+  return isLocationToolName(name) ? redactLocationStepInput(name, args) : clean(displayValue(args, 12000));
+}
+function updateReceipt(step) {
+  if (liveUpdate(step.name)) step.label = step.status === "Done" ? "Live update accepted" : "Live update not accepted";
+}
 const privateWrappers = new WeakSet();
 const omitResult = step => privateRead(step.name) || privateWrappers.has(step);
 
@@ -186,7 +194,7 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
           via: "tool_call",
           ...(backgroundShell(inner.name, undefined, inner.args) && { background: true }),
           label: clean(toolLabel(inner.name, isLocationToolName(inner.name) ? {} : inner.args)),
-          input: isLocationToolName(inner.name) ? redactLocationStepInput(inner.name, inner.args) : clean(displayValue(inner.args, 12000)),
+          input: stepInput(inner.name, inner.args, clean),
           status: "Running",
           started: now,
           lastActivity: now,
@@ -211,6 +219,7 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
         const item = batchResults[i];
         const ok = item ? item.ok !== false : !!data.success;
         step.status = ok ? "Done" : data.stopped ? "Stopped" : "Failed";
+        updateReceipt(step);
         step.finished = now;
         const itemOut = item ? (item.error ?? item.result) : rawOut;
         if (privateRead(step.name)) {
@@ -238,9 +247,7 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       if (step.status !== "Running") return;
       const name = data.mcpToolName || data.toolName || step.name;
       const args = data.arguments && typeof data.arguments === "object" && Object.keys(data.arguments).length ? data.arguments : null;
-      const input = args
-        ? (isLocationToolName(name) ? redactLocationStepInput(name, args) : clean(displayValue(args, 12000)))
-        : step.input;
+      const input = args ? stepInput(name, args, clean) : step.input;
       const source = data.mcpServerName ?? step.source;
       const via = data.via ?? step.via;
       if (name === step.name && source === step.source && input === step.input && via === step.via) return;
@@ -260,7 +267,7 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       ...(data.via && { via: data.via }),
       ...(backgroundShell(name, data.mcpServerName, data.arguments) && { background: true }),
       label: clean(toolLabel(name, isLocationToolName(name) ? {} : data.arguments)),
-      input: isLocationToolName(name) ? redactLocationStepInput(name, data.arguments) : clean(displayValue(data.arguments, 12000)),
+      input: stepInput(name, data.arguments, clean),
       status: "Running",
       started: now,
       lastActivity: now,
@@ -291,6 +298,7 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
     // `stopped`: the call was written but never ran (a harness ended its message first), so it
     // neither did anything nor failed.
     step.status = data.success ? "Done" : data.stopped ? "Stopped" : "Failed";
+    updateReceipt(step);
     step.finished = Date.now();
     const output =
       data.error?.message ??

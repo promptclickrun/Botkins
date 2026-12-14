@@ -113,6 +113,15 @@ test("A2UI card clicks show as a quiet receipt, card function calls stay hidden,
   assert.equal(rows[0].kind === "message" && rows[0].receipt, true, "the card click is a receipt, not a bubble");
 });
 
+test("a teammate update stays in the timeline without a duplicate You line in the fold", () => {
+  const update: Message = { role: "user", text: "Use staging", steeredRunId: "r1", time: at(2), from: { kind: "bot", botId: "scout", name: "Scout", via: "teamwork" } };
+  const done = run({ status: "Completed", finished: at(5), steps: [step("a", 1), step("b", 3)] });
+  const reply: Message = { role: "assistant", text: "Done", runId: "r1", time: at(4) };
+  const items = chatTimeline(input({ messages: [ask, update, reply], runs: { r1: done }, timeline: true }));
+  assert.ok(items.some(i => i.kind === "message" && i.message.from?.name === "Scout"));
+  assert.deepEqual(inside(items), ["step:a", "step:b"]);
+});
+
 test("a steer from a computer without the capability lands between the steps around it, while the turn runs and after", () => {
   const steer: Message = { role: "user", text: "Use staging", steeredRunId: "r1", time: at(5) };
   const steps = [step("a", 1), step("b", 3), step("c", 7, { status: "Running", finished: undefined })];

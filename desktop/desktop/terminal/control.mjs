@@ -215,7 +215,7 @@ export function controlApi(service) {
         }
       : undefined;
     if (!workspace.inChat(chat.id, "owner")) chat = withoutProactiveAlerts(chat);
-    const messages = chat.messages.map((message, index) => ({ index, role: message.role, text: message.text ?? "", ...(message.from?.kind === "agent" && { from: message.from }), ...(message.interim && { interim: true }) })).filter((message) => message.index >= after && !message.interim && !isSilentMessage(message));
+    const messages = chat.messages.map((message, index) => ({ index, role: message.role, text: message.text ?? "", ...(message.from && { from: message.from }), ...(message.interim && { interim: true }) })).filter((message) => message.index >= after && !message.interim && !isSilentMessage(message));
     const request = workspace.interactions.snapshot().find((entry) => entry.chatId === chat.id);
     return {
       chatId: chat.id,

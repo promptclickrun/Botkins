@@ -172,6 +172,21 @@ test('a secret split across two reply deltas never shows whole in the live text'
   assert.equal(shown.join(''),'Here is the key you asked for: ••• and that is all of it, nothing else.');
 });
 
+test('Standard rechecks live grants after the prompt hook before sending to the host',async()=>{
+  let allowed=true, posts=0;
+  const {s,host}=scripted({'session.steer':()=>{posts++;return true;}});
+  const ready=Promise.withResolvers();
+  const running=s.send({prompt:'hi'},undefined,ready.resolve);
+  await new Promise(r=>setImmediate(r));
+  host.event('ready',{});
+  const deliver=await ready.promise;
+  s.gate.prompt=async prompt=>{allowed=false;return {prompt};};
+  const accepted=await deliver({prompt:'update'},()=>allowed);
+  host.reply('done');await running;
+  assert.equal(accepted,false);
+  assert.equal(posts,0);
+});
+
 test('a steer shows the old reply\'s held tail before the new reply\'s text',async()=>{
   const {s,shown,host}=scripted({'session.steer':async()=>true});
   let deliver;

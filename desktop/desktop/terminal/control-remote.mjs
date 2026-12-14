@@ -542,7 +542,7 @@ export function createRemoteControl({ service, workspace, link }) {
           index: from + i,
           role: message.role,
           text: message.text ?? "",
-          ...(message.from?.kind === "agent" && { from: message.from }),
+          ...(message.from && { from: message.from }),
           ...(message.runId && { runId: message.runId }),
           ...(message.interim && { interim: true }),
         }))

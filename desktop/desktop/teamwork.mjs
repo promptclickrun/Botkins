@@ -22,6 +22,7 @@ import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters } from "./computer-sequence.mjs";
 import { turnGrants } from "./team-turn.mjs";
 import { canUseProject } from "./access.mjs";
+import { ActiveWork } from "./active-work.mjs";
 import { bindRailStep, recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
@@ -63,6 +64,7 @@ function requireRemoteTurn(ws, bot, chat, run, task) {
 export class Teamwork {
   constructor(ws) {
     this.ws = ws;
+    this.work = new ActiveWork(this);
     this.outgoing = new OutgoingDispatches(ws, ws.state.outgoingDispatches);
     delete ws.state.outgoingDispatches;
   }
@@ -429,6 +431,7 @@ export class Teamwork {
         },
         handler: (args, invocation) => this.runNodeOperation(chat, bot, run, task, "node.notify", args ?? {}, invocation, "node_notify"),
       })] : []),
+      ...this.work.tools(bot, chat, run, task, catalog),
       define("ask_teammate", {
         description:
           "Ask a teammate and wait up to four minutes. If they need longer, their reply comes back to this chat. " + (localNames ? "Local teammates: " + localNames + ". " : "") +
