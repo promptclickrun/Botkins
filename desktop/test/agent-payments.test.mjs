@@ -669,7 +669,8 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
   const inspect = fakeBrowserBridge.paymentInspect;
   for (const [refusalCode, expected] of [["duplicate_fields", "duplicate_fields"], ["untrusted-value", "checkout_unverified"]]) {
     fakeBrowserBridge.paymentInspect = async () => ({ supported: false, refusalCode });
-    await assert.rejects(requestPurchase(), err => err.code === expected && !err.message.includes("untrusted-value"));
+    await assert.rejects(requestPurchase(), err => err.code === expected && !err.message.includes("untrusted-value") &&
+      !err.message.includes(expected) && (expected !== 'duplicate_fields' || err.message.includes('Close the extra payment form')));
     const rows = wallet.listAudit({ limit: 50 });
     assert.ok(rows.some(row => row.action === `refused_${expected}`));
     assert.ok(!JSON.stringify(rows).includes("untrusted-value"));
@@ -2714,6 +2715,30 @@ function supersedeFixture(t, { status = "pending_approval" } = {}) {
 }
 
 const surfaceText = (run, i) => JSON.stringify(run.a2uiSurfaces[i]);
+
+test('payment_request recovers once before review and pins the replacement tab', async t => {
+  const f = supersedeFixture(t, { status: 'approved' });
+  const inspect = f.bridge.paymentInspect;
+  const phases = [];
+  f.bridge.paymentInspect = async (_, args) => {
+    phases.push([args.phase, args.tabId]);
+    if (args.tabId === 7) throw Object.assign(new Error(), { code: 'scripted_browser' });
+    return inspect();
+  };
+  f.bridge.recoverCheckout = async (tab, origin, signal, check) => {
+    check();
+    assert.equal(tab, 7);
+    assert.equal(origin, 'https://shop.example');
+    return 8;
+  };
+  const request = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  assert.equal(f.seen.created.length, 1);
+  assert.equal(f.one.run.a2uiSurfaces.length, 1);
+  assert.deepEqual(phases, [['review', 7], ['review', 8]]);
+  await reviewPurchase(f.payments, f.one.chat, f.one.run);
+  await f.tools.payment_fill({ handle: request.handle, tabId: 8 });
+  assert.equal(f.seen.fills, 1);
+});
 
 test("changed order before approval supersedes the pending Link request", async (t) => {
   const f = supersedeFixture(t);

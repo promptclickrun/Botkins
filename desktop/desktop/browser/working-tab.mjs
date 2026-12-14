@@ -29,7 +29,7 @@ export function guardWorkingTools(ws, working, router) {
     if (original) object[key] = (...args) => working.run(name ?? args[0], () => original(...args));
   };
   guard(router, "call");
-  for (const name of ["bindTab", "secureFill", "paymentInspect", "paymentLptFill", "paymentCardFill"]) guard(router, name, name);
+  for (const name of ["bindTab", "secureFill", "paymentInspect", "paymentLptFill", "paymentCardFill", "recoverCheckout"]) guard(router, name, name);
   for (const name of ["apps", "observe", "desktop", "verifyWritableTarget", "preflightAct", "act", "secureSetValue"]) guard(ws.computerUse, name, "computer_" + name);
   const call = working.engine.call.bind(working.engine);
   working.engine.call = (name, args, context) => working.browserStep("native", name, args, () => call(name, args, context));

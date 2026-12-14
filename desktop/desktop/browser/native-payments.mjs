@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { prepareDocumentLink } from "./link-webmcp.mjs";
 import { orderProof } from "./order-proof.mjs";
+import { checkoutHelp } from './checkout-help.mjs';
 import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin } from "./policy.mjs";
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
@@ -77,6 +78,24 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
     return el.isConnected && rect.width > 0 && rect.height > 0 &&
       el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest("[inert], [hidden]");
   };
+  // Below the fold is still usable. Reject only controls outside the scrollable
+  // document or clipped away, including visually hidden autofill copies.
+  const usable = el => {
+    if (!visible(el) || el.closest('[aria-hidden="true" i]')) return false;
+    const r = el.getBoundingClientRect();
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0 ||
+        r.left + scrollX >= doc.documentElement.scrollWidth || r.top + scrollY >= doc.documentElement.scrollHeight) return false;
+    for (let node = el; node; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      if (css.position === 'fixed' && (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)) return false;
+      if (el.tabIndex < 0 && (css.clip !== 'auto' || css.clipPath !== 'none')) return false;
+      if (node === el) continue;
+      const box = node.getBoundingClientRect();
+      if (['hidden','clip'].includes(css.overflowX) && (box.width === 0 || r.left >= box.right || r.right <= box.left)) return false;
+      if (['hidden','clip'].includes(css.overflowY) && (box.height === 0 || r.top >= box.bottom || r.bottom <= box.top)) return false;
+    }
+    return true;
+  };
   const label = (el) => (el.tagName === "INPUT" ? el.value : el.innerText || "").trim().replace(/\s+/g, " ");
   const buttons = () => all("button,input[type=submit],[role=button]").filter((el) => visible(el) &&
     (isAction(el, currency) || el.matches('[data-testid="hosted-payment-submit-button"],[data-testid="pay-button"]')));
@@ -90,7 +109,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   const cardSheets = () => {
     if (!card) return [];
     const candidates = all(sheetSelector).filter(el => visible(el) &&
-      all('iframe,input[autocomplete*="cc-"],input[id="number"],input[name="number"],input[id*="card" i],input[name*="card" i]', el).some(visible));
+      all('iframe,input[autocomplete*="cc-"],input[id="number"],input[name="number"],input[id*="card" i],input[name*="card" i]', el).some(usable));
     return candidates.filter(el => !candidates.some(child => child !== el && el.contains(child)));
   };
   const sheets = cardSheets();
@@ -125,9 +144,9 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
       if (sheet && !sheet.contains(el)) continue;
       if (!sheet && group && (!group.contains(el) || formOf(el))) continue;
       if (!sheet && button?.form && formOf(el) !== button.form) continue;
-      if (!visible(el) || el.matches(":disabled") || el.readOnly || !/^(text|tel|password|number|month|select-one)$/.test(el.type)) continue;
+      if (!usable(el) || el.matches(":disabled") || el.readOnly || !/^(text|tel|password|number|month|select-one)$/.test(el.type)) continue;
       // Shipping and billing may both advertise postal-code. Never fill shipping from a card.
-      if (el.closest('[aria-hidden="true" i]') || el.matches('[autocomplete~="shipping" i]')) continue;
+      if (el.matches('[autocomplete~="shipping" i]')) continue;
       const keys = new Set();
       for (const attr of ["autocomplete", "data-elements-stable-field-name", "data-fieldtype", "data-braintree-name", "data-testid", "name", "id", "aria-label", "placeholder"]) {
         let name = el.getAttribute(attr)?.toLowerCase().trim();
@@ -157,14 +176,14 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   try { controls = fields(); } catch (err) {
     return reject(err === 'duplicate_fields' ? err : 'invalid_fields');
   }
-  const hosted = sheet && all('iframe', sheet).some(visible);
+  const hosted = sheet && all('iframe', sheet).some(usable);
   if (sheet && !hosted && (!controls.has('number') || !controls.has('cvc') ||
       !(controls.has('expiry') || (controls.has('expMonth') && controls.has('expYear'))))) return reject('no_card_fields');
   const form = formOf(button || controls.values().next().value);
   if (sheet && [...controls.values()].some(el => formOf(el) !== form)) return reject('ambiguous_scope');
   const container = '[data-testid*="checkout" i],[class*="checkout" i],[id*="checkout" i],[class*="payment" i],[id*="payment" i]';
   const scope = group || (form || button || controls.values().next().value)?.closest(container) || form || doc;
-  const children = all("iframe").filter(el => visible(el) && !el.closest('[aria-hidden="true" i]'));
+  const children = all("iframe").filter(usable);
   const sources = children.map(el => (!sheet || sheet.contains(el)) && scope.contains(el) && formOf(el) === form ? el.src : "");
   const merchant = () => {
     if (card) return null;
@@ -256,7 +275,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
         pay.length !== submitters.length || pay.some((el, i) => el !== submitters[i]) ||
         current.shared !== shared || controls.size !== now.size ||
         (button && formOf(button) !== form) || children.some((el, i) => sources[i] &&
-          (!visible(el) || el.closest('[aria-hidden="true" i]') || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
+          (!usable(el) || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
     for (const [key, el] of controls) if (el !== now.get(key) || formOf(el) !== form) throw new Error();
     if (!destinationOK() || actionKey() !== action) return { refused: "cross_site_action" };
     // The shared order proof reads the merchant total. Independently check
@@ -389,6 +408,11 @@ class Checkout {
       ...(args.phase === "review" && args.claimedOrder && { claimedOrder: JSON.parse(JSON.stringify(args.claimedOrder)) }) };
     this.card = card;
     this.local = engine.allowPrivate && new URL(args.origin).protocol === "http:" ? args.origin : "";
+    // Loopback integration tests may host the processor on a second port.
+    // This is constructor-only, never taken from a tool payload or a page.
+    if (this.local && /^http:\/\/127\.0\.0\.1:\d+$/.test(this.local) && /^http:\/\/127\.0\.0\.1:\d+$/.test(engine.payments.fixtureOrigin)) {
+      this.local = engine.payments.fixtureOrigin;
+    }
     this.currency = (args.currency || "usd").toUpperCase();
     if (!Intl.supportedValuesOf("currency").includes(this.currency)) throw new Error();
     this.decimals = new Intl.NumberFormat("en", { style: "currency", currency: this.currency }).resolvedOptions().maximumFractionDigits;
@@ -623,7 +647,8 @@ class Checkout {
 // cannot cover opener references, popups, cross-target CDP or history restores.
 // Keep the whole pipe protected until Chromium exits, including on partial fills.
 export class NativePayments {
-  constructor(engine) {
+  constructor(engine, fixtureOrigin = null) {
+    this.fixtureOrigin = fixtureOrigin;
     this.engine = engine;
     this.locks = new WeakMap();
     this.scripted = new WeakSet();
@@ -729,8 +754,7 @@ export class NativePayments {
       // CDP, document and WebMCP exceptions may include values. Never propagate them.
       const code = this.scripted.has(cdp) ? 'scripted_browser' : cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
       if (inspect && !receipt && cause instanceof CheckoutRefusal && code !== 'frame_origin') return { supported: false, refusalCode: code };
-      const error = new Error(this.scripted.has(cdp) ? "Restart built-in Chromium with browser_restart before checkout after using browser_eval or browser_cdp." :
-        `Refused protected checkout. (${code}) Verify the exact tab, payment frame, merchant and current checkout terms.`);
+      const error = new Error(checkoutHelp(code));
       error.code = code;
       if (this.locked) error.secretTabProtected = true;
       throw error;
