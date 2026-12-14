@@ -244,6 +244,18 @@ test("on the headless host a phone pairs and works, and is told plainly what the
   const screen = await phone.call("link.screen.info");
   assert.deepEqual([screen.canView, screen.problem], [false, "Viewing the screen is not available on this host."]);
   await assert.rejects(phone.call("link.screen.frame", { display: "1" }), /Viewing the screen is not available on this host\./);
+  assert.ok(link.meta().capabilities.includes("screen-tab-v1"));
+  await assert.rejects(phone.call("link.screen.tab", "show"), /No working tab/);
+  runtime.workspace.workingTab.target("synthetic-extension", 9, "Fixture browser");
+  link.setScreenMode("control");
+  const viewer = await phone.call("link.screen.tab", "show");
+  assert.equal(viewer.tabId, 9);
+  assert.equal(viewer.frame, undefined);
+  const { lease } = await phone.call("link.screen.tab", "take", { id: viewer.id });
+  await assert.rejects(runtime.workspace.browser.source().call("browser_list"), /paused/);
+  await assert.rejects(runtime.workspace.computerUse.apps(), /paused/);
+  await phone.call("link.screen.tab", "back", { id: viewer.id, lease, confirmed: true });
+  await phone.call("link.screen.tab", "stop", { id: viewer.id });
   // A notification the computer would show has nowhere to go.
   await assert.rejects(phone.call("testNotification"), /Notifications aren't supported on this computer\./);
   assert.equal(page.phoneLink().devices.length, 1);

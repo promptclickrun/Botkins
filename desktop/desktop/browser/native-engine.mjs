@@ -267,7 +267,7 @@ export class NativeBrowserEngine {
     }
     if (!this.cdp || this.cdp.closed || this.idleMs <= 0) return;
     this.idleTimer = setTimeout(() => {
-      if (this.inFlight > 0) {
+      if (this.inFlight > 0 || this.workingTabPinned?.()) {
         this._scheduleIdleReap();
         return;
       }
@@ -1470,6 +1470,7 @@ export class NativeBrowserEngine {
     const results = [];
 
     for (let i = 0; i < steps.length; i++) {
+      this.checkWorkingStep?.();
       if (signal?.aborted) throw new Error("Stopped.");
       if (Date.now() > deadline) {
         return {

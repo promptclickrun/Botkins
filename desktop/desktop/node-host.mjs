@@ -34,6 +34,7 @@ import {
   verifyExecBinding,
 } from "./node-exec.mjs";
 import { nodeScreenCapture, nodeScreenInfo, nodeScreenInput } from "./node-screen.mjs";
+import { withWorkingTab } from "./browser/working-tab.mjs";
 import { filterComputerApps, formatVisibleText, normalizeAppsArgs } from "./computer-use.mjs";
 import {
   permissionWaitingDetail,
@@ -1516,6 +1517,8 @@ export class NodeHost {
   }
 
   async process(row, task, peer) {
+    const screenEpoch = this.ws.workingTab?.epoch;
+    const screenStep = work => withWorkingTab(this.ws, row.operation.replace("computer.", "computer_"), work, screenEpoch);
     const startedAt = Date.now();
     try {
       const assertAvailable = () => {
@@ -1705,11 +1708,11 @@ export class NodeHost {
         delete row.output;
         row.result = execResult;
       } else if (row.operation === "screen.info") {
-        row.result = await nodeScreenInfo(this.adapters().screen);
+        row.result = await screenStep(() => nodeScreenInfo(this.adapters().screen));
       } else if (row.operation === "screen.capture") {
-        row.result = await nodeScreenCapture(this.adapters().screen, row.params);
+        row.result = await screenStep(() => nodeScreenCapture(this.adapters().screen, row.params));
       } else if (row.operation === "screen.input") {
-        row.result = await nodeScreenInput(this.adapters(), row.params);
+        row.result = await screenStep(() => nodeScreenInput(this.adapters(), row.params));
       } else if (COMPUTER_OPERATIONS.has(row.operation)) {
         const cu = this.computerUseAdapter();
         if (!cu) throw new Error("Native computer use is off on this node.");
@@ -1721,15 +1724,15 @@ export class NodeHost {
               throw new Error("Native computer access was revoked.");
           } };
         if (row.operation === "computer.apps") {
-          const appsResult = await cu.apps(row.params ?? {}, actor);
+          const appsResult = await screenStep(() => cu.apps(row.params ?? {}, actor));
           row.result =
             appsResult && typeof appsResult === "object" && typeof appsResult.omittedBackground === "number" && typeof appsResult.totalCount === "number"
               ? appsResult
               : filterComputerApps(appsResult, row.params ?? {});
         } else if (row.operation === "computer.observe") {
-          row.result = await cu.observe(row.params ?? {}, actor);
+          row.result = await screenStep(() => cu.observe(row.params ?? {}, actor));
         } else if (row.operation === "computer.act" || row.operation === "computer.step") {
-          row.result = await cu.act(row.params ?? {}, actor);
+          row.result = await screenStep(() => cu.act(row.params ?? {}, actor));
         }
       } else if (row.operation === "node.notify") {
         const notify = this.adapters().notify;

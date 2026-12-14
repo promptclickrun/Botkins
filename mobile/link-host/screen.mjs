@@ -11,6 +11,7 @@
 // changes, so a phone that already has number N asks "after N" and is told "nothing new" instead of
 // being sent the same picture again. A device that asked for a frame in the last 5 seconds is a viewer.
 import { createHash } from "node:crypto";
+import { ScreenTab } from "./screen-tab.mjs";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,7 +95,8 @@ export class Screen {
    * @param options.paired   (deviceId) → whether that phone is still paired.
    * @param options.log      Where a failure in a timer is written. Timers never throw.
    */
-  constructor({ adapter = () => undefined, mode, inject, emit = () => {}, paired = () => true, log = () => {}, dirs, platform = process.platform, idleMs = VIEWER_MS }) {
+  constructor({ adapter = () => undefined, mode, inject, emit = () => {}, paired = () => true, log = () => {}, dirs, platform = process.platform, idleMs = VIEWER_MS, workingTab }) {
+    this.tab = new ScreenTab(this, workingTab);
     Object.assign(this, { adapter, mode, emit, paired, log, dirs, platform, idleMs });
     this.held = null; // { deviceId, display, x, y } while a phone holds the mouse button down
     this.inputs = new Set(); // includes the batch currently being injected
@@ -401,6 +403,7 @@ export class Screen {
 
   /** The mode may have been turned off, or the phone removed, while the picture was being taken: then it isn't sent. */
   stillAllowed(deviceId) {
+    this.tab.checkDisplay();
     this.need("view");
     if (!this.paired(deviceId)) throw new Failure("This phone isn't paired.");
   }
@@ -431,6 +434,7 @@ export class Screen {
     this.endViewer(deviceId);
   }
   endViewer(deviceId) {
+    this.tab.drop(deviceId);
     this.video.close(deviceId);
     // A phone that lets go of the screen lets go of the mouse button too.
     this.cancelInput(deviceId);
@@ -441,6 +445,7 @@ export class Screen {
     this.emit(deviceId, false);
   }
   stopAll() {
+    this.tab.drop();
     this.video.closeAll();
     this.readers.clear();
     for (const id of [...this.viewing.keys()]) this.stop(id);
@@ -451,6 +456,7 @@ export class Screen {
   }
   /** The person changed the mode. */
   modeChanged() {
+    this.tab.drop();
     this.displayCache = null;
     this.lookups = null;
     if (this.mode() === "off") this.stopAll();
@@ -492,6 +498,7 @@ export class Screen {
   async post(job, displayId, events) {
     const { deviceId } = job;
     const check = () => {
+      this.tab.checkDisplay();
       if (!this.paired(deviceId)) throw new Failure("This phone isn't paired.");
       this.need("control");
       if (job.stopped) throw new Failure("Screen control stopped.");

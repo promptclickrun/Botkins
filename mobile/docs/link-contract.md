@@ -279,6 +279,14 @@ When `info.video` is true, negotiate encoded video over the same encrypted conne
 
 The host can send fragmented MP4 with H.264 or WebM with VP8. Append each chunk to one decoder for the lifetime of the session. Wait for a decoded picture before enabling controls. Hosts without a compatible encoder and clients without a compatible decoder use `link.screen.frame`. Closing the viewer, revoking its screen access, or losing its pairing ends capture. A reader that disappears expires automatically.
 
+## Working browser tab (`screen-tab-v1`)
+
+Only an owner phone or desktop may call `link.screen.tab(action, options)`. Use the existing Screen owner check and level. Never start a grant from a card. Older hosts and clients continue to use displays. A missing tab is an error, not permission to try the primary display, a recent window image or another tab.
+
+`show` starts a viewer on explicit request. It returns `{ id, kind, tabId, phase, canControl, frame?, browser? }`. `kind` is `native` or `extension`. A native `frame` uses the still-frame shape, without activity. For an extension, show the paired browser name and local tab number instead of a picture. Use the tab on that browser. The viewer ID belongs to one authenticated session. Never store it or put it in a chat, log or URL.
+
+Send `{ id }` with each later call. `frame` can also send `after` (the last sequence number). Ask for one at a time. `take` waits for active work to finish and cancels queued work. Only after `phase: "control"` may the viewer send `input` with `events` (Screen actions) and the current `lease`. `back` requires the same lease and `confirmed: true` after the owner finishes private entry. It leaves bots needing a fresh observation. `stop` ends the viewer. It does not hand back control. If viewing ends during takeover or control, bots stay paused until an explicit takeover and hand back. A new viewer cannot reuse a previous lease. Never replay input on reconnect.
+
 ## The screen's level, set from a phone (`screen-grant-v1`)
 
 What paired devices may do with a host's screen is one setting: `"off"`, `"view"` or `"control"`. A host with a window sets it in its own Settings › Phone, and no client can change it. A **headless host** (a server with no window) has nobody at a window, so there, and only there, a phone may set it. It is the one call that widens what clients can do, and it asks for more than a paired session.

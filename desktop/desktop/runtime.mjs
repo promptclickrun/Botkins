@@ -83,6 +83,7 @@ import { TELEMETRY_CAPABILITY, Telemetry } from "./telemetry.mjs";
 import { COMPACTION_MODELS, Workspace } from "./workspace.mjs";
 import { NativeBrowserEngine } from "./browser/native-engine.mjs";
 import { BrowserRouter } from "./browser/router.mjs";
+import { guardWorkingTools, WorkingTab } from "./browser/working-tab.mjs";
 import { liveContextFor } from "./live-context.mjs";
 import { externalPermission, PROJECT_SENDER } from "./terminal/identity.mjs";
 import { PHONE_PATIENCE_MS, SignIns } from "./terminal/signin.mjs";
@@ -465,10 +466,15 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       return writeFile(file, bytes, { mode: 0o600 }).then(() => file);
     },
   });
+  const workingTab = new WorkingTab(nativeBrowser);
   const browserRouter = new BrowserRouter({
     extension: () => (link ? {
       tools: () => link.browserTools(),
-      call: (name, args, options) => link.callBrowserTool(name, args, options),
+      call: (name, args, options) => {
+        if (name === "browser_list") return link.callBrowserTool(name, args, options);
+        const device = link.browser.pickDevice(args?.browser);
+        return workingTab.browserStep(device, name, args, () => link.callBrowserTool(name, { ...args, browser: device.id }, options));
+      },
       devices: () => link.browserDevices(),
       secureFill: (deviceId, payload, options) => link.secureFillBrowser(deviceId, payload, options),
       paymentInspect: (deviceId, payload, options) => link.paymentInspectBrowser(deviceId, payload, options),
@@ -565,6 +571,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // Skip automatic background npm/GitHub CLI update fetches during trial/unit-test runs.
     cliUpdateAutoCheck: !trial,
   });
+  guardWorkingTools(workspace, workingTab, browserRouter);
   if (!trial) {
     setTimeout(() => void workspace.cliUpdates?.checkAll({ force: false }).catch(() => {}), 2000).unref?.();
   }
@@ -2050,7 +2057,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // told whether there is a display to show at all (desktop/link/server.mjs, headless()).
     ...(host.headless && { headless: true, displayStatus: () => host.displayStatus() }),
     // What this app supports beyond the link's own calls, by the names the phone looks for.
-    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY],
+    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, ...(!splitHost ? ["screen-tab-v1"] : [])],
+    ...(!splitHost && { workingTab }),
     // The person is looking at this window, and at that chat: a reply there needs no ping on a phone.
     attention: () => {
       const focused = host.window.focused();

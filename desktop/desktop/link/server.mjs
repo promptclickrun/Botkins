@@ -336,6 +336,7 @@ export class LinkHost extends EventEmitter {
     this.uploads = new Uploads({ dir, log: (line) => this.log(line), referenced: uploadReferences });
     this.prs = new PullRequests({ backend, searchPath });
     this.screen = new Screen({
+      workingTab: this.backend.workingTab,
       adapter: () => this.backend.screen,
       mode: () => this.store.data.screen,
       paired: (deviceId) => !!this.store.device(deviceId),
@@ -588,6 +589,7 @@ export class LinkHost extends EventEmitter {
       "link.credentials.protonPassSignInCancel": (_session, a) => this.protonPass("protonPassSignInCancel", a[0]),
       "link.credentials.protonPassDisconnect": (_session, a) => this.protonPass("protonPassDisconnect", a[0]),
       "link.screen.info": (_session, a) => this.screen.info(a[0]?.pointer === true),
+      "link.screen.tab": (session, a, gone) => this.screen.tab.call(session, a[0], a[1], gone),
       "link.screen.video.open": (session, a) => this.screen.openVideo(session.deviceId, a[0], a[1]),
       "link.screen.video.read": (session, a) => this.screen.readVideo(session.deviceId, a[0], a[1]),
       "link.screen.video.close": (session, a) => this.screen.closeVideo(session.deviceId, a[0]),
@@ -2715,6 +2717,7 @@ export class LinkHost extends EventEmitter {
   }
   /** Ends a session and whatever it has waiting. */
   dropSession(session) {
+    this.screen.tab.closeSession(session);
     this.sessions.delete(session.id);
     this.grants.dropSession(session.id);
     for (const waiter of [...this.waiters]) if (waiter.session === session) waiter.end();
