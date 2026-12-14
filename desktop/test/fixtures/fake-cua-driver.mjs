@@ -10,6 +10,7 @@ const TINY_JPEG_B64 =
 
 const logFile = process.env.FAKE_CUA_LOG || "";
 const focusedByPid = new Map();
+const searchValues = new Map();
 let snapshotSeq = 0;
 const latestSnapshotByPid = new Map();
 
@@ -393,7 +394,8 @@ function handleToolCall(name, args = {}) {
       return { content, structuredContent: payload };
     }
     let elements = [
-      { element_token: "tok-search", role: "AXTextField", label: "Search", value: "", secure: false, focused: focusedToken === "tok-search" },
+      { element_token: "tok-search", role: "AXTextField", label: "Search", value: searchValues.get(pid) ?? "", secure: false, focused: focusedToken === "tok-search" },
+      { element_token: "tok-needs-escalation", role: "AXButton", label: "Open", secure: false },
       mutated
         ? { element_token: "tok-password", role: "AXTextField", label: "Username", value: "", secure: false, focused: focusedToken === "tok-password" }
         : { element_token: "tok-password", role: "AXSecureTextField", label: "Password", value: "", secure: true, focused: focusedToken === "tok-password" },
@@ -456,6 +458,8 @@ function handleToolCall(name, args = {}) {
   }
 
   const deliveryMode = args.delivery_mode || "background";
+  if (args.element_token === "tok-search" && name === "set_value") searchValues.set(args.pid, args.value);
+  if (args.element_token === "tok-search" && name === "type_text") searchValues.set(args.pid, (searchValues.get(args.pid) ?? "") + args.text);
   if (name === "set_value" && process.env.FAKE_CUA_REJECT_BG_SET_VALUE === "1" && deliveryMode === "background") {
     return {
       isError: true,

@@ -19,7 +19,7 @@ export function remoteTeamworkAllowed(ws, bot, chat, run, task) {
 }
 
 export function requireRemoteTurn(ws, bot, chat, run, task) {
-  if (!run || task.stopped || task.ended || ws.closing || !turnLive(ws, chat, task))
+  if (!run || task.stopped || task.ended || task.signal?.aborted || ws.closing || !turnLive(ws, chat, task))
     throw new Error("This turn is no longer active.");
   if (!remoteTeamworkAllowed(ws, bot, chat, run, task))
     throw new Error("Cross-host Teamwork is available in a private owner chat with Teamwork and access enabled.");
@@ -248,6 +248,7 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
  * Retries reuse the same request ID so a reconnect never executes the job twice.
  */
 export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, { pollMs = 1000 } = {}) {
+  requireRemoteTurn(ws, bot, chat, run, task);
   const { hostId } = entry.remote;
   const peers = ws.teamworkPeers;
   const submit = {
@@ -267,6 +268,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
   // The node's approval, shown in this chat: which ask it is, and the owner's answer once given.
   let asked = "";
   let answer = null;
+  let wakeApproval;
   const withdraw = (askId) => {
     for (const [id, item] of ws.interactions.entries)
       if (item.view.nodeAsk === askId) ws.interactions.respond(id, { action: "cancel" }, false);
@@ -307,7 +309,10 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
         resourceName: view.resourceName,
       })
       .then(({ action }) => {
-        if (asked === askId) answer = { askId, action };
+        if (asked === askId) {
+          answer = { askId, action };
+          wakeApproval?.();
+        }
       });
   };
   const controller = new AbortController();
@@ -315,13 +320,24 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
   outgoing.start(entry, pin, { cancelOp: "job.cancel" });
   const helper = { abort: async () => { controller.abort(); await outgoing.cancel(entry.id); } };
   (task.helpers ??= new Set()).add(helper);
+  const onAbort = () => { void helper.abort(); };
+  task.signal?.addEventListener("abort", onAbort, { once: true });
   let operation = "job.submit";
   let finished = false;
   let delay = 0;
   try {
     while (true) {
       requireRemoteTurn(ws, bot, chat, run, task);
-      if (delay) await wait(delay, undefined, { signal: controller.signal });
+      controller.signal.throwIfAborted();
+      if (delay) {
+        // A relayed answer wakes the source immediately, even on older nodes.
+        const wake = new AbortController();
+        wakeApproval = () => wake.abort();
+        try { await wait(delay, undefined, { signal: AbortSignal.any([controller.signal, wake.signal]) }); }
+        catch (error) { if (!wake.signal.aborted) throw error; }
+        finally { wakeApproval = undefined; }
+      }
+      controller.signal.throwIfAborted();
       requireRemoteTurn(ws, bot, chat, run, task);
       // The owner answered the node's approval here: send it back (a dismissal ends the job).
       if (answer) {
@@ -330,8 +346,9 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
       }
       let result;
       try {
-        const body = operation === "job.submit" ? submit : operation === "job.answer" ? { ...receipt, askId: answer.askId, action: answer.action } : receipt;
+        const body = operation === "job.submit" ? submit : operation === "job.answer" ? { ...receipt, askId: answer.askId, action: answer.action } : { ...receipt, waitMs: 2500 };
         result = await peers.call(hostId, operation, body, pin);
+        controller.signal.throwIfAborted();
         if (operation === "job.answer") answer = null;
       } catch (error) {
         if (error.code !== "TEAMWORK_OFFLINE") throw error;
@@ -350,8 +367,11 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
           entry.status = status;
           ws.notify();
         }
+        // Subscribe immediately after submit/answer. Old peers ignore waitMs;
+        // keep the previous poll cadence for repeated nonterminal responses.
+        const fallback = result.status === "working" ? Math.min(pollMs, 500) : pollMs;
+        delay = answer ? 0 : result.ask || operation === "job.status" ? fallback : 0;
         operation = "job.status";
-        delay = answer ? 0 : result.status === "working" ? Math.min(pollMs, 500) : pollMs;
         continue;
       }
       if (result?.status === "completed" && result.result && typeof result.result === "object") {
@@ -367,6 +387,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
       throw new Error("The node host returned an invalid response.");
     }
   } finally {
+    task.signal?.removeEventListener("abort", onAbort);
     task.helpers.delete(helper);
     if (asked) {
       const last = asked;

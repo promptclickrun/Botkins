@@ -304,6 +304,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["node_computer_apps", "teamwork"],
   ["node_computer_observe", "teamwork"],
   ["node_computer_act", "teamwork"],
+  ["node_computer_sequence", "teamwork"],
   ["node_screen_info", "teamwork"],
   ["node_screen_capture", "teamwork"],
   ["node_screen_input", "teamwork"],
@@ -367,6 +368,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["computer_apps", "computerUse"],
   ["computer_observe", "computerUse"],
   ["computer_act", "computerUse"],
+  ["computer_sequence", "computerUse"],
   ["computer_desktop", "computerUse"],
   // simulators
   ["simulator_list", "simulators"],
@@ -495,6 +497,7 @@ const OWNER_ONLY_TOOLS = new Set([
   "node_computer_apps",
   "node_computer_observe",
   "node_computer_act",
+  "node_computer_sequence",
   "node_screen_info",
   "node_screen_capture",
   "node_screen_input",

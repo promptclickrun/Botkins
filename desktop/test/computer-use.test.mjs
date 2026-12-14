@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -215,8 +216,9 @@ test("curated tools observe without screenshots by default, default actions to b
   assert.ok(obsShot.screenshot.data.length > 10);
 
   // 4. computer_act requires Botkins approval when approval="ask"; denying blocks execution.
+  const denied = once(ws.events, "request");
   const deniedPromise = tools.get("computer_act").handler({ action: "click", pid: 4242, element_token: "tok-submit" });
-  await new Promise((r) => setImmediate(r));
+  await denied;
   const pendingDeny = ws.interactions.snapshot().find((r) => r.kind === "permission");
   assert.ok(pendingDeny, "computer_act must prompt for approval");
   ws.interactions.respond(pendingDeny.id, { action: "deny" });
@@ -224,8 +226,9 @@ test("curated tools observe without screenshots by default, default actions to b
   assert.equal(readLog().filter((c) => c.name === "click").length, 0);
 
   // 5. Approving executes with delivery_mode: "background" by default, passes effect/escalation verbatim, and emits to ScreenHost!
+  const approved = once(ws.events, "request");
   const okPromise = tools.get("computer_act").handler({ action: "click", pid: 4242, element_token: "tok-needs-escalation" });
-  await new Promise((r) => setImmediate(r));
+  await approved;
   const pendingAllow = ws.interactions.snapshot().find((r) => r.kind === "permission");
   assert.ok(pendingAllow);
   ws.interactions.respond(pendingAllow.id, { action: "approve" });
@@ -510,6 +513,7 @@ test("approval preview shows typed text with visible control characters and omit
   // hotkey omits remember grant.
   const hotkeyPending = await denyWithPrompt({
     action: "hotkey",
+    element_token: "tok-search",
     pid: 4242,
     keys: ["cmd", "v"],
   });
@@ -633,7 +637,8 @@ test("tree_markdown AT-SPI password text, rotating snapshot_id tokens, integer w
     element_token: "s00000001:60",
   }));
   assert.equal(clicked.ok, true);
-  assert.equal(clicked.element_token, `${setRes.element_token.split(":")[0]}:60`);
+  assert.match(clicked.element_token, /^s\d+:60$/);
+  assert.notEqual(clicked.element_token.split(":")[0], setRes.element_token.split(":")[0], "click must use a fresh snapshot too");
 
   // 4. AT-SPI "password text" role is recognized as secure: computer_act type_text refuses before approval.
   await assert.rejects(

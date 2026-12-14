@@ -19,6 +19,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
 import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
 import { LIST_FILES_OPERATION } from "./node-host.mjs";
+import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters } from "./computer-sequence.mjs";
 import { turnGrants } from "./team-turn.mjs";
 import { canUseProject } from "./access.mjs";
 import { bindRailStep, recordActivity } from "./activity.mjs";
@@ -358,6 +359,21 @@ export class Teamwork {
         },
         handler: (args, invocation) => this.runNodeOperation(chat, bot, run, task, "computer.act", args ?? {}, invocation, "node_computer_act"),
       }),
+      define("node_computer_sequence", {
+        description: `On a node host with computer.step, use tokens from node_computer_observe. ${sequenceDescription}`,
+        parameters: sequenceParameters(true),
+        handler: async ({ host, ...args }, invocation) => {
+          requireRemoteTurn(this.ws, bot, chat, run, task);
+          if (typeof host !== "string" || !host.trim()) throw new Error("Choose a node host ID from list_node_hosts.");
+          // Resolve once. The same identity pin must hold for every single-step job.
+          const discovered = await peerCapabilities(this.ws.teamworkPeers, host.trim());
+          const outcome = await runSequence(args, async step => {
+            requireSequenceAccess(this.ws, bot, chat, run, task, true);
+            return this.runNodeOperation(chat, bot, run, task, "computer.step", { host, ...step }, invocation, "node_computer_sequence", discovered);
+          });
+          return JSON.stringify({ host: discovered.host, ...outcome });
+        },
+      }),
       defineTool("node_screen_info", {
         description: "Inspect available displays and screen/accessibility permission status on a node host.",
         parameters: {
@@ -648,14 +664,14 @@ export class Teamwork {
       this.ws.notify();
     }
   }
-  async runNodeOperation(chat, bot, run, task, operation, args = {}, invocation, toolName) {
+  async runNodeOperation(chat, bot, run, task, operation, args = {}, invocation, toolName, pinned) {
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
     requireRemoteTurn(this.ws, bot, chat, run, task);
     const { host, ...rest } = args;
     const hostId = typeof host === "string" ? host.trim() : "";
     if (!hostId) throw new Error("Choose a node host ID from list_node_hosts.");
-    const discovered = await peerCapabilities(this.ws.teamworkPeers, hostId);
+    const discovered = pinned ?? await peerCapabilities(this.ws.teamworkPeers, hostId);
     requireRemoteTurn(this.ws, bot, chat, run, task);
     if (discovered.unavailable || !discovered.online) {
       throw new Error(discovered.host.name + " is currently unavailable.");
@@ -695,8 +711,9 @@ export class Teamwork {
         { operation, resourceId, params: rest },
         discovered.pin,
       );
-      entry.reply = JSON.stringify(result).slice(0, REPLY_MAX);
+      entry.reply = operation.startsWith("computer.") ? "Native operation completed." : JSON.stringify(result).slice(0, REPLY_MAX);
       entry.status = "answered";
+      if (operation === "computer.step") return result;
       return JSON.stringify({ host: discovered.host, operation, ...result });
     } catch (error) {
       entry.status = task.stopped || task.ended ? "stopped" : "failed";

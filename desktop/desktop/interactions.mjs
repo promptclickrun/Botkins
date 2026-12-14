@@ -178,7 +178,7 @@ export class Interactions {
    * Decides one permission request: Botkins' own rules first, then the person.
    * Returns { allow, interactive? }.
    */
-  async permission(chat, task, request) {
+  async permission(chat, task, request, { signal } = {}) {
     // A turn that has ended approves nothing, even when a teammate it started is still winding down.
     if (task.stopped || task.ended || this.ws.closing) return { allow: false };
     // A Botkins Router reviewer (desktop/router.mjs) reads and reports: anything else is refused, never asked.
@@ -276,8 +276,8 @@ export class Interactions {
         risk: request.risk ?? riskOf(request),
         cwd: request.cwd ?? (["shell", "write"].includes(request.kind) ? this.ws.projects?.folderFor?.(chat) : undefined),
       }),
-    });
-    if (task.stopped || task.ended || !["approve", "remember"].includes(action)) return { allow: false };
+    }, undefined, { signal });
+    if (signal?.aborted || task.stopped || task.ended || !["approve", "remember"].includes(action)) return { allow: false };
     if (action === "remember" && key && !agentTurn) {
       chat.approvals = [...new Set([...(chat.approvals || []), key])];
       this.ws.save();
