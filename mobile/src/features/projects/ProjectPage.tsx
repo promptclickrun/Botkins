@@ -330,7 +330,7 @@ export function ProjectIndex({ project }: { project: Project }) {
     >
       <Stack.Screen
         options={{
-          headerTitle: editing ? "Edit project" : "",
+          headerTitle: editing ? "Edit project" : "Project",
           headerRight: () =>
             editing ? (
               <BarButton title="Cancel" onPress={() => setEditing(false)} />

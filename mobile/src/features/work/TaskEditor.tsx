@@ -1,4 +1,5 @@
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
+import { useDraftExit } from "@/ui/useDraftExit";
 import {
   Archive,
   Check,
@@ -457,10 +458,6 @@ function Editor({
   const workflows = useWorkflows();
   const taskPipeline = task?.pipelineId && task.stageId ? findPipeline(workflows, task.pipelineId) : null;
   const [saving, setSaving] = useState(false);
-  const navigation = useNavigation();
-  const closeAfterApproval = () => {
-    if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
-  };
   const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
   const [updateText, setUpdateText] = useState("");
   const [updateKind, setUpdateKind] = useState<"update" | "correction">("update");
@@ -478,6 +475,13 @@ function Editor({
     })),
   );
   const removedKeys = useRef(new Set<string>());
+  const draft = JSON.stringify([kind, title, body, assignee, orchestrator, reviewers, reviewRule, targetDate,
+    projectId, parentId, priority, start, pipelineId, shipBypass, attachments.map(file => file.key)]);
+  const [initialDraft, setInitialDraft] = useState(draft);
+  const exit = useDraftExit(draft !== initialDraft || !!updateText);
+  const closeAfterApproval = () => {
+    if (draft === initialDraft && !updateText) exit.finish();
+  };
   const fileCounter = useRef(0);
 
   useEffect(() => {
@@ -621,7 +625,10 @@ function Editor({
       task ? "Saved" : isEpic ? "Epic added" : "Task added",
     );
     setSaving(false);
-    if (saved) router.back();
+    if (saved) {
+      setInitialDraft(draft);
+      if (!updateText) exit.finish();
+    }
   };
 
   const reviewing = task?.status === "review" && !isEpic;
@@ -1079,7 +1086,7 @@ function Editor({
       )}
 
       {task?.status === "working" && !!task.chatId && <StopExternalTask chatId={task.chatId} />}
-      {task && <TaskRows task={task} readOnly={readOnly} />}
+      {task && <TaskRows task={task} readOnly={readOnly} exit={exit} />}
     </Sheet>
   );
 }
@@ -1194,7 +1201,7 @@ function StatusActions({
   return null;
 }
 
-function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
+function TaskRows({ task, readOnly, exit }: { task: BotTask; readOnly: boolean; exit: ReturnType<typeof useDraftExit> }) {
   const { colors } = useTheme();
   const remove = () =>
     Alert.alert("Delete this task?", task.title, [
@@ -1203,7 +1210,7 @@ function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
         text: "Delete",
         style: "destructive",
         onPress: () => {
-          router.back();
+          exit.finish();
           void attempt(api.deleteTask(task.id), "Task deleted");
         },
       },
@@ -1214,7 +1221,7 @@ function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
       {
         text: "Archive",
         onPress: () => {
-          router.back();
+          exit.finish();
           void attempt(api.moveTask(task.id, "archived"), "Archived");
         },
       },
@@ -1223,8 +1230,7 @@ function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
   const orchChatId = task.orchestrationChatId;
   const reviewChatId = task.reviewChatId && task.reviewChatId !== orchChatId ? task.reviewChatId : undefined;
   const openTargetChat = (targetId: string) => {
-    router.back();
-    openChatRoute(targetId);
+    exit.leave(() => openChatRoute(targetId));
   };
   return (
     <Group>

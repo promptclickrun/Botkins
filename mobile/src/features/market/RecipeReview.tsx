@@ -34,8 +34,7 @@ function ReviewRequest({ request }: { request?: string }) {
   const { host, name, reason } = useStudioHost();
   useEffect(() => () => clearDraft(request), [request]);
   return (
-    <Page title={draft && "prompt" in draft ? "Design with a bot" : "Review recipe"} keyboard
-      actions={!router.canGoBack() && <Button title="Close" size="sm" variant="secondary" onPress={() => router.replace("/")} />}>
+    <Page title={draft && "prompt" in draft ? "Design with a bot" : "Review recipe"} keyboard>
       {!draft ? <T>This review has expired. Open the recipe again.</T>
         : "error" in draft ? <T>{draft.error}</T>
         : reason || !host ? <T>{reason}</T>

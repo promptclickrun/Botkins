@@ -1,11 +1,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createContext, createElement as el } from "react";
+import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 
-function page(backdrop: string) {
+test("discarding a draft defers follow-up navigation and cannot pop a different screen", async t => {
+  const events: string[] = [];
+  let focused = true;
+  let discard: () => void;
+  const { useDraftExit } = phoneModule("../src/ui/useDraftExit", {
+    "expo-router": {
+      useNavigation: () => ({ isFocused: () => focused, canGoBack: () => true, goBack: () => events.push("back") }),
+      usePreventRemove: () => () => events.push("disable"),
+    },
+    "react-native": { Alert: { alert: (_title, _text, buttons) => { discard = buttons.find(item => item.style === "destructive").onPress; } } },
+  });
+  function Editor() { return el("Editor", useDraftExit(true)); }
+  const screen = await mount(el(Editor));
+  t.after(screen.unmount);
+  const leave = () => screen.root.root.findByType("Editor").props.leave(() => events.push("chat"));
+  leave();
+  assert.deepEqual(events, []);
+  focused = false;
+  await act(async () => discard());
+  assert.deepEqual(events, []);
+  focused = true;
+  leave();
+  await act(async () => discard());
+  assert.deepEqual(events, ["disable", "back", "chat"]);
+});
+
+function page(backdrop: string, pushedTab = false) {
   return phoneModule("../src/ui/Screen", {
-    "expo-router": { useScrollToTop() {} },
+    "expo-router": { useScrollToTop() {}, Stack: { Screen: "NativeOptions" } },
+    "./pageRoot": { usePageRoot: () => pushedTab },
     "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
     "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" } },
     "react-native-keyboard-controller": { KeyboardAwareScrollView: "KeyboardScroll" },
@@ -18,6 +45,16 @@ function page(backdrop: string) {
     "@/state/appUpdate": {}, "@/state/link": {}, "@/state/store": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
   }).Page;
 }
+
+test("pushed pages and off-bar tabs put the title in the native bar once and retain the caption", async t => {
+  for (const tab of [false, true]) {
+    const screen = await mount(el(page("clean", tab), { tab, title: "Tools", caption: "Alfie", quietLink: true }, el("Rows")));
+    t.after(screen.unmount);
+    const root = screen.root.root;
+    assert.equal(root.findByType("NativeOptions").props.options.title, "Tools");
+    assert.deepEqual(root.findAllByType("Text").map(node => node.props.children), ["Alfie"]);
+  }
+});
 
 test("a keyboard-aware tab keeps its menu above the scroller and clears the Island only once", async t => {
   const screen = await mount(el(page("clean"), { title: "Projects", tab: true, keyboard: true, quietLink: true, actions: el("Add") }, el("Search")));

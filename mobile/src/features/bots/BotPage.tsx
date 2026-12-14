@@ -271,7 +271,7 @@ function BotDetail({ bot }: { bot: Bot }) {
 
   return (
     <Page viewKey={segment} pinned={<Segmented options={BOT_PAGE_TABS} value={segment} onChange={setSegment} />}>
-      <Stack.Screen options={{ headerRight: canManage ? () => <EditButton id={bot.id} /> : undefined }} />
+      <Stack.Screen options={{ title: "Bot", headerRight: canManage ? () => <EditButton id={bot.id} /> : undefined }} />
       {prompt.node}
 
       <View style={{ alignItems: "center", gap: space.lg }}>

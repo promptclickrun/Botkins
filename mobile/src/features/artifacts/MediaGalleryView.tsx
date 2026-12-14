@@ -80,7 +80,7 @@ function VideoSlide({ artifact, uri, width, height, active }: { artifact: Artifa
   );
 }
 
-function GallerySlide({ artifact, width, height, active }: { artifact: Artifact; width: number; height: number; active: boolean }) {
+function GallerySlide({ artifact, width, height, active, onZoom }: { artifact: Artifact; width: number; height: number; active: boolean; onZoom: (zoomed: boolean) => void }) {
   const kind = previewKind(artifact);
   const state = useDownloads((all) => all[artifact.id]);
   const thumb = useThumbnail(artifact, 512);
@@ -88,6 +88,10 @@ function GallerySlide({ artifact, width, height, active }: { artifact: Artifact;
   const [asked, setAsked] = useState(!big);
   const [tries, setTries] = useState(0);
   const wanted = active && (asked || !!state?.uri);
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => {
+    if (active) onZoom(zoomed && !!state?.uri && !state.error);
+  }, [active, zoomed, state?.uri, state?.error, onZoom]);
 
   useEffect(() => {
     if (wanted) download(artifact).catch(() => {});
@@ -134,6 +138,8 @@ function GallerySlide({ artifact, width, height, active }: { artifact: Artifact;
       style={{ width, height }}
       maximumZoomScale={6}
       minimumZoomScale={1}
+      onScroll={({ nativeEvent }) => setZoomed((nativeEvent.zoomScale ?? 1) > 1)}
+      scrollEventThrottle={32}
       centerContent
       bouncesZoom
       showsHorizontalScrollIndicator={false}
@@ -193,10 +199,14 @@ export default function MediaGalleryView() {
   const [busy, setBusy] = useState<"save" | "share" | null>(null);
   const reduceMotion = !!useReducedMotion();
   const dragY = useSharedValue(0);
+  const [zoomed, setZoomed] = useState(false);
   const closeGallery = useCallback(() => {
     if (router.canGoBack()) router.back();
+    else router.replace("/artifacts");
   }, []);
   const dismissPan = usePanGesture({
+    enabled: !zoomed,
+    maxPointers: 1,
     activeOffsetY: 16,
     failOffsetY: -10,
     failOffsetX: [-16, 16],
@@ -252,8 +262,8 @@ export default function MediaGalleryView() {
   const current = items[index];
   if (!current) {
     return (
-      <View style={{ flex: 1, backgroundColor: "#000", justifyContent: "center", alignItems: "center" }}>
-        <EmptyState icon={CircleAlert} title="Gallery unavailable" action="Close" onAction={() => router.back()} />
+      <View onAccessibilityEscape={closeGallery} style={{ flex: 1, backgroundColor: "#000", justifyContent: "center", alignItems: "center" }}>
+        <EmptyState icon={CircleAlert} title="Gallery unavailable" action="Close" onAction={closeGallery} />
       </View>
     );
   }
@@ -304,7 +314,8 @@ export default function MediaGalleryView() {
         style={{
           paddingTop: insets.top + 8,
           paddingBottom: 10,
-          paddingHorizontal: space.md,
+          paddingLeft: insets.left + space.md,
+          paddingRight: insets.right + space.md,
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
@@ -312,7 +323,7 @@ export default function MediaGalleryView() {
         }}
       >
         <Tap
-          onPress={() => router.back()}
+          onPress={closeGallery}
           feel="select"
           accessibilityRole="button"
           accessibilityLabel="Close gallery"
@@ -362,7 +373,7 @@ export default function MediaGalleryView() {
           onMomentumScrollEnd={onScroll}
           onScrollEndDrag={onScroll}
           renderItem={({ item, index: slideIndex }) => (
-            <GallerySlide artifact={item} width={width} height={stageHeight} active={slideIndex === index} />
+            <GallerySlide artifact={item} width={width} height={stageHeight} active={slideIndex === index} onZoom={setZoomed} />
           )}
         />
       </View>
@@ -371,7 +382,8 @@ export default function MediaGalleryView() {
         style={{
           paddingTop: 10,
           paddingBottom: Math.max(insets.bottom, 14) + 6,
-          paddingHorizontal: space.lg,
+          paddingLeft: insets.left + space.lg,
+          paddingRight: insets.right + space.lg,
           gap: 12,
           backgroundColor: "rgba(18,20,26,0.72)",
         }}

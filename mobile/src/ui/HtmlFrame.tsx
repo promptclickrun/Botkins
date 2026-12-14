@@ -177,9 +177,10 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     if (phase === "ready" && stateRev !== undefined && held.current) web.current?.injectJavaScript(frameScript({ type: "state", state: held.current.value }));
   }, [stateRev, phase]);
 
+  const fallbackInset = fill && { margin: space.xl, marginTop: top + space.xl, marginBottom: bottom + space.xl };
   if (supported === false)
     return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
+      <View style={[{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }, fallbackInset]}>
         <AppWindow size={18} color={colors.muted} strokeWidth={2} />
         <T variant="footnote" color="muted" style={{ flex: 1 }}>
           Custom view. Update the app on your computer to see it here.
@@ -189,7 +190,7 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
 
   if (phase === "failed")
     return (
-      <View style={[{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }, fill && { margin: space.xl }]} accessibilityRole="alert">
+      <View style={[{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }, fallbackInset]} accessibilityRole="alert">
         <TriangleAlert size={18} color={colors.muted} strokeWidth={2} />
         <T variant="footnote" color="muted" style={{ flex: 1 }}>
           This view didn't load.

@@ -488,8 +488,10 @@ test("TaskEditor keeps unavailable/revoked external actors visible and requires 
   };
   const saved: unknown[] = [];
 
+  let guarded = false;
   const { default: TaskEditor } = phoneModule("../src/features/work/TaskEditor", {
     ...base,
+    "@/ui/useDraftExit": { useDraftExit: (dirty: boolean) => { guarded = dirty; return { finish: () => { guarded = false; } }; } },
     "expo-router": {
       router: { back: () => {} },
       useLocalSearchParams: () => ({ id: "task_1" }),
@@ -531,6 +533,7 @@ test("TaskEditor keeps unavailable/revoked external actors visible and requires 
   const root = screen.root.root;
 
   // Both Assignee and Reviewers display selected fallback chips for revoked/unknown external actors.
+  assert.equal(guarded, false);
   const revokedChips = root.findAllByProps({ label: "Juniper (revoked)", selected: true });
   assert.equal(revokedChips.length, 2, "revoked external agent should stay visible in both Assignee and Reviewers");
   const unknownReviewerChip = root.findByProps({ label: "External agent gone9999 (unavailable)", selected: true });
@@ -550,6 +553,7 @@ test("TaskEditor keeps unavailable/revoked external actors visible and requires 
 
   // Confirming removal drops Juniper from reviewers.
   await act(async () => removeBtn!.onPress?.());
+  assert.equal(guarded, true);
   assert.equal(root.findAllByProps({ accessibilityLabel: "Remove reviewer Juniper (revoked)" }).length, 0);
 
   // Tapping Auto-accept while another unavailable external reviewer remains also asks for confirmation.

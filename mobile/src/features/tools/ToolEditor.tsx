@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
+import { useDraftExit } from "@/ui/useDraftExit";
 import * as Clipboard from "expo-clipboard";
 import { Check, ChevronDown, Copy, FlaskConical, LogIn, LogOut, Trash2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -211,6 +212,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
   const problems = problemsOf(draft);
   const shown = checked ? problems : {};
   const changed = JSON.stringify(draft) !== JSON.stringify(start);
+  const exit = useDraftExit(changed);
   const incompleteTrust = canBgSync && recordTypesFor(draft.trust) === undefined;
   const auth = server?.auth?.type === "oauth" ? server.auth : undefined;
   const waiting = !!auth?.signingIn || starting;
@@ -243,7 +245,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
     // (Only a tool on the web signs in with a browser: a command on the computer keeps its keys in its environment.)
     if (isNew && draft.where === "web" && draft.signIn === "browser") {
       Alert.alert("Sign in to " + draft.name.trim() + "?", "You finish on its sign-in page.", [
-        { text: "Later", style: "cancel", onPress: () => router.back() },
+        { text: "Later", style: "cancel", onPress: () => exit.finish() },
         {
           text: "Sign in",
           onPress: () => {
@@ -255,7 +257,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
       ]);
       return;
     }
-    router.back();
+    exit.finish();
   };
 
   const runTest = async () => {
@@ -284,7 +286,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
         text: "Remove",
         style: "destructive",
         onPress: () => {
-          router.back();
+          exit.finish();
           void attempt(api.removeMcpServer(server.id), "Tool removed");
         },
       },
