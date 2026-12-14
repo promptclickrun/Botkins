@@ -24,7 +24,7 @@ dialog.bot-sheet:has(.wallet-review) .sectionhead { display: none; }
 .botform-foot:has(.wallet-total) .set-button { flex: 1 1 100px; border-radius: 99px; min-height: 44px; white-space: normal; }
 .wallet-merchant strong, .wallet-total { display: block; font-size: calc(18px * var(--text-scale)); }
 .wallet-total { display: flex; justify-content: space-between; flex-wrap: wrap; flex: 1 0 100%; padding: 10px 12px; background: var(--sunken); border-radius: 16px; }
-.wallet-review .decision-summary { margin-block: 6px; }
+.wallet-review .decision-pages .decision-summary { border-block: 6px solid var(--surface); background-clip: padding-box; }
 .wallet-review .decision-item:has(+ .decision-summary) { border-radius: 16px; box-shadow: none; }
 .wallet-review small { display: block; color: var(--muted); font-size: calc(13px * var(--text-scale)); }
 .wallet-review button[aria-expanded] { font: inherit; font-weight: 600; cursor: pointer; background: transparent; color: var(--accent-text); border: 0; min-height: 38px; text-align: left; }

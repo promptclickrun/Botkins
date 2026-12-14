@@ -125,6 +125,7 @@ test("desktop decision sheets", async (t) => {
     const card = page.getByRole("radio", { name: /4242/ });
     if (!await card.isVisible()) await button("Next page").click();
     await card.check();
+    assert.equal(await page.locator(".wallet-review .decision-pages").evaluate(el => el.scrollHeight > el.clientHeight), false);
     assert.equal(await button("Deny").evaluate(el => el.scrollWidth > el.clientWidth || el.clientHeight > 50), false);
     if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/sheetA-wallet.png` });
     assert.equal(await page.evaluate(() => window.choice), undefined);
