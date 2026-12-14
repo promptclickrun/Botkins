@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
 import {
+  A2UI_BOTKINS_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_VERSION,
   applyA2uiMessages,
   hasUnsupportedA2uiComponent,
@@ -16,18 +17,39 @@ import {
   parseRecipeJsonStrict,
   validateRecipe,
 } from "../link-host/a2ui-recipe.mjs";
-import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
+import { mix } from "../src/data/marketColors";
+import type { A2uiActionPayload, A2uiSurface as A2uiSurfaceData } from "../src/link/types";
+import { contrast, themeById, type ThemeDef } from "../src/ui/themes";
 import { mount, phoneModule } from "./render-phone";
 
 const recipePath = new URL("../../recipes/botkins/question-card/1.0.0.recipe.json", import.meta.url).pathname;
 
 function loadMobileSurface(opts: {
   width?: number;
-  onAction?: (...args: unknown[]) => void;
+  appearance?: { theme: ThemeDef; mode: "light" | "dark" };
+  onAction?: (chatId: string, payload: A2uiActionPayload) => void;
   onPatch?: (...args: unknown[]) => void;
 } = {}) {
   const iconStubs = new Proxy({}, { get: (_t, prop) => String(prop) });
   const width = opts.width ?? 375;
+  const useTheme = () => {
+    const { theme, mode } = opts.appearance ?? { theme: themeById("ink"), mode: "light" };
+    return { dark: mode === "dark", mono: theme.mono, colors: theme[mode], type: { footnote: {}, caption: {}, subhead: {} } };
+  };
+  const haptic = { tap() {}, select() {}, success() {}, warn() {} };
+  const { T } = phoneModule("../src/ui/Text", { "react-native": { Text: "Text" }, "./theme": { useTheme } });
+  const { Tap } = phoneModule("../src/ui/Tap", {
+    "react-native": { Pressable: "Tap" },
+    "./haptics": { haptic },
+    "react-native-reanimated": {
+      __esModule: true,
+      default: { createAnimatedComponent: (component: string) => component },
+      useSharedValue: (value: number) => ({ value }),
+      useAnimatedStyle: (style: () => unknown) => style,
+      withTiming: (value: number) => value,
+      withSpring: (value: number) => value,
+    },
+  });
   return phoneModule("../src/features/chat/A2uiSurface", {
     "lucide-react-native": iconStubs,
     "expo-blur": { BlurView: "BlurView" },
@@ -64,8 +86,8 @@ function loadMobileSurface(opts: {
       usePart: () => [],
     },
     "@/state/link": {
-      chatA2uiAction: (...args: unknown[]) => {
-        opts.onAction?.(...args);
+      chatA2uiAction: (chatId: string, payload: A2uiActionPayload) => {
+        opts.onAction?.(chatId, payload);
         return Promise.resolve({ ok: true, idempotent: false, actionId: "a1", route: "bot", surface: {} });
       },
       chatA2uiFunction: () => Promise.resolve({ ok: true, idempotent: false, kind: "callAgentFunction", functionCallId: "f1" }),
@@ -79,27 +101,12 @@ function loadMobileSurface(opts: {
       Badge: "Badge",
       BotAvatar: "BotAvatar",
       Button: "Button",
-      T: "T",
-      Tap: "Tap",
-      haptic: { tap: () => {}, select: () => {}, success: () => {}, warn: () => {} },
+      T,
+      Tap,
+      haptic,
       radius: { xs: 6, sm: 10, md: 14, lg: 18, pill: 999 },
       space: { xs: 4, sm: 8, md: 12, lg: 16 },
-      useTheme: () => ({
-        dark: false,
-        colors: {
-          surface: "#ffffff",
-          sunken: "#f4f5f7",
-          raised: "#ffffff",
-          ink: "#111111",
-          ink2: "#333333",
-          muted: "#666666",
-          line: "#e5e7eb",
-          accent: "#2563eb",
-          accentSoft: "#dbeafe",
-          warning: "#d97706",
-          danger: "#ef4444",
-        },
-      }),
+      useTheme,
     },
     "./navigate": { openChat: () => {}, openSpace: () => {} },
   }) as {
@@ -147,6 +154,60 @@ function findTapByText(root: any, label: string) {
     return collectText(node).includes(label);
   });
 }
+
+test("QuestionCard keeps the selected check and submit label visible and sends the chosen design once", async () => {
+  const surfaceId = "review-demo-choice";
+  const appearance = { theme: themeById("ink"), mode: "dark" as "dark" | "light" };
+  const actions: A2uiActionPayload[] = [];
+  const { A2uiSurface } = loadMobileSurface({ appearance, onAction: (_, payload) => actions.push(payload) });
+  for (const [themeId, mode] of [["ink", "dark"], ["ink", "light"], ["honey", "light"]] as const) {
+    appearance.theme = themeById(themeId);
+    appearance.mode = mode;
+    const { surface } = appearance.theme[mode];
+    for (const submitLabel of ["Use this design", undefined]) {
+      const components = [
+        { id: "root", component: "Card", child: "choice" },
+        {
+          id: "choice", component: "QuestionCard", ...(submitLabel && { submitLabel }),
+          questions: [{ id: "design", prompt: "Which design should we use?", options: [
+            { id: "a", label: "A", badge: "Recommended" }, { id: "b", label: "B" }, { id: "c", label: "C" },
+          ] }],
+          submitAction: { event: { name: "choose_review_entry" } },
+        },
+      ];
+      const { surfaces } = applyA2uiMessages([], [{ version: "1.0", createSurface: { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID, components } }]);
+      const screen = await mount(el(A2uiSurface as never, { surface: surfaces.get(surfaceId), chatId: "review", rich: true }));
+      const submit = () => findTapByText(screen.root, submitLabel ?? "Send");
+      const checkLabel = () => {
+        const button = submit();
+        const [base, animated] = button.props.style;
+        const { backgroundColor, opacity = 1 } = { ...base, ...animated() };
+        const { color } = Object.assign({}, ...button.findByType("Text").props.style);
+        const fill = mix(surface, backgroundColor, opacity);
+        const ratio = contrast(mix(surface, color, opacity), fill);
+        assert.ok(ratio >= 4.5, `${themeId} ${mode}: ${ratio.toFixed(2)}:1 for ${submitLabel ?? "Send"}`);
+        return fill;
+      };
+      assert.equal(submit().props.disabled, true);
+      const disabledFill = checkLabel();
+      await act(async () => findTapByText(screen.root, "Recommended").props.onPress());
+      assert.equal(actions.length, 0);
+      assert.equal(submit().props.disabled, false);
+      assert.notEqual(checkLabel(), disabledFill);
+      const check = screen.root.root.findByType("Check" as never);
+      assert.ok(contrast(check.props.color, check.parent!.props.style.backgroundColor) >= 3);
+      submit().props.onPressIn();
+      checkLabel();
+      submit().props.onPressOut();
+      await act(async () => submit().props.onPress());
+      assert.equal(actions.length, 1);
+      const payload = actions.pop()!;
+      assert.equal(payload.name, "choose_review_entry");
+      assert.deepEqual(payload.context?.answers, { design: { optionId: "a" } });
+      await screen.unmount();
+    }
+  }
+});
 
 test("mobile QuestionCard navigates steps, preserves Q1 answer on Back, tracks skipped, and submits live action", async () => {
   assert.equal(A2UI_BOTKINS_CATALOG_VERSION, 3);

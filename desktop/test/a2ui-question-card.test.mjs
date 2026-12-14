@@ -14,6 +14,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
+import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
+import { contrastRatio, over, parseColor } from "../scripts/gates/color.mjs";
 
 import {
   A2UI_BOTKINS_CATALOG_ID,
@@ -309,6 +311,53 @@ test("Marketplace recipe botkins/question-card validates, expands, gates catalog
   assert.match(submittedHtml, /Canary testers/);
   assert.match(submittedHtml, /Ping team channel/);
   assert.match(submittedHtml, /Start over/);
+});
+
+test("QuestionCard keeps the label and selected check readable under desktop button hover styles", async (t) => {
+  const executablePath = findChromiumExecutable();
+  if (!executablePath) return t.skip("Chromium not installed");
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const { A2uiSurface } = await loadDesktopA2uiSurface();
+  const render = (answers) => {
+    const surface = {
+      surfaceId: "choice", catalogId: A2UI_BOTKINS_CATALOG_ID, dataModel: { answers },
+      components: [{
+        id: "root", component: "QuestionCard", answersPath: "/answers",
+        questions: [{ id: "design", prompt: "Which design?", options: [{ id: "a", label: "A" }] }],
+      }],
+    };
+    return renderToStaticMarkup(React.createElement(A2uiSurface, { surface, chatId: "review" }));
+  };
+  const css = ["style.css", "tokens.css", "a2uiSurface.css", "a2uiQuestionCard.css"]
+    .map((file) => readFileSync(join(repoRoot, "desktop/src", file), "utf8")).join("\n");
+  const checkContrast = async (element) => {
+    const [fg, bg, opacity, card] = await element.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((animation) => animation.finished));
+      const label = el.querySelector(".a2ui-qc-btn-label") ?? el;
+      const style = getComputedStyle(el);
+      return [getComputedStyle(label).color, style.backgroundColor, Number(style.opacity), getComputedStyle(el.closest(".a2ui-surface")).backgroundColor];
+    });
+    const shown = (color) => over({ ...color, a: opacity }, parseColor(card));
+    const fill = over(parseColor(bg), parseColor(card));
+    assert.ok(contrastRatio(shown(over(parseColor(fg), fill)), shown(fill)) >= 4.5, `${fg} on ${bg} at ${opacity} opacity`);
+    return bg;
+  };
+  for (const colorScheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    await page.setContent(`<style>${css}</style>${render({})}${render({ design: { optionId: "a" } })}`);
+    const disabled = page.getByRole("button", { name: "Send", disabled: true });
+    const send = page.getByRole("button", { name: "Send", disabled: false });
+    assert.notEqual(await checkContrast(disabled), await checkContrast(send));
+    await checkContrast(page.locator(".is-selected .a2ui-qc-indicator"));
+    await send.hover();
+    await page.mouse.down();
+    await checkContrast(send);
+    await page.mouse.up();
+    await page.mouse.move(0, 0);
+  }
 });
 
 test("Marketplace build script signs catalog containing botkins/question-card with verified digest", async (t) => {
