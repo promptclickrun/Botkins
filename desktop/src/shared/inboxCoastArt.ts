@@ -243,23 +243,24 @@ export function coastArt(f: CoastFrame, width: number, height: number): CoastLay
   layer("gulls", 78, 136, [ink(birds, mix(f.shore, mist, night), 0.78 * (1 - f.storm), 1.45)],
     { kind: "swell", dx: 13, dy: 4, seconds: 26 }, w * 0.53 - 3 * r, w * 0.59 + r);
 
-  const rise = f.hazard === 'flood' ? 18 : 0;
+  const rise = f.hazard === 'flood' ? 22 : 0;
   const lake = rect(0, horizon - rise, w, water + rise + 1);
   const land = ridges(f, w, horizon, wide);
-  land.push(ink(lake, down([0, mix(sky[2], f.water, 0.14)], [0.48, mix(mist, f.water, 0.74 + 0.13 * night)], [1, mix(f.water, f.shore, 0.28)])));
+  const lakeColor = rise ? mix(f.water, '#476963', 0.72) : f.water;
+  land.push(ink(lake, down([0, mix(sky[2], lakeColor, rise ? 0.67 : 0.14)], [0.48, mix(mist, lakeColor, 0.74 + 0.13 * night)], [1, mix(lakeColor, f.shore, 0.28)])));
   for (let i = 0; i < 2; i++) {
     land.push(ink(texture(238 + i, count * 2, rnd => `M${point(w * rnd(), horizon + water * rnd())}h${round(1 + rnd() * 35)}`), i ? mist : f.shore, i ? 0.24 : 0.13, i ? 0.84 : 0.6));
   }
-  const reflection = (sun + 0.68 * moon) * transmission;
+  const reflection = (sun + 0.68 * moon) * transmission * (rise ? 0.28 : 1);
   layer("lake", horizon - 100, H, land);
   if (gale || rise) {
-    const crest = hurricane ? 10 : rise ? 3 : 6;
+    const crest = hurricane ? 10 : rise ? 7 : 6;
     const foam = texture(635, Math.ceil(count / 2), rnd => {
       const y = horizon - rise + crest + rnd() * (water + rise - crest);
       return `M${point(rnd() * (w + 60) - 30, y)}q${point(8, -crest * rnd())} ${point(14 + rnd() * 16, -1)}t12 0`;
     });
-    layer(rise ? 'high-water' : 'whitecaps', horizon - rise - 3, H + 3, [ink(foam, '#e1f6ff', hurricane ? 0.8 : 0.54, hurricane ? 2 : 1.3)],
-      { kind: 'swell', dx: 9 * wind, dy: 2, seconds: hurricane ? 1.5 : 3.3, pulse: 0.48 });
+    layer(rise ? 'high-water' : 'whitecaps', horizon - rise - 3, H + 3, [ink(foam, '#e1f6ff', hurricane || rise ? 0.8 : 0.54, hurricane || rise ? 2 : 1.3)],
+      { kind: 'swell', dx: rise ? 15 : 9 * wind, dy: 2, seconds: hurricane ? 1.5 : 3.3, pulse: 0.48 });
   }
   const waves = texture(445, count * 2, rnd => `M${point(rnd() * w, horizon + 2 + rnd() * water)}h${round(1 + rnd() * 18)}`);
   layer("ripples", horizon, H, [ink(waves, mist, 0.33, 0.9)],
@@ -289,7 +290,8 @@ export function coastArt(f: CoastFrame, width: number, height: number): CoastLay
 
   if (f.wind) {
     const gusts = texture(186, gale ? 13 : 7, rnd => `M${point((w + 70) * rnd() - 70, 46 + 124 * rnd())}q21 -5 42 -1t37 -2${gale ? 'm-51 6q12 -2 35 0' : ''}`);
-    layer("gust", 10, 208, [ink(gusts, mist, f.wind * (gale ? 0.76 : 0.47), gale ? 1.6 : 1.1)],
+    const streaks = gale ? [ink(gusts, f.shore, 0.18 * f.daylight, 3.5), ink(gusts, '#f4fbff', 0.84, 2)] : [ink(gusts, mist, f.wind * 0.47, 1.1)];
+    layer("gust", 10, 208, streaks,
       { kind: "gust", dx: 113 * wind, dy: 32 * Math.cos(angle) * f.wind, seconds: 6 - 3.5 * f.wind });
   }
   for (const kind of ["rain", "snow", "hail"] as const) {
