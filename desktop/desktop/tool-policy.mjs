@@ -96,6 +96,7 @@ export const VERIFIED_READ_ONLY_TOOLS = new Set([
   "search_plugins",
   "check_app_update",
   // Teamwork & node read-only discovery/file reads
+  "active_work",
   "list_host_teammates",
   "list_node_hosts",
   "list_node_files",
@@ -200,6 +201,8 @@ for (const family of TOOL_FAMILIES) {
  * Everything else defaults to `"deferred"` ("On demand").
  */
 export const DEFAULT_OFF_FAMILIES = new Set(["payments"]);
+// An existing Teamwork family preference did not grant access to another chat's live work.
+const LIVE_WORK_TOOLS = new Set(["active_work", "work_interject"]);
 
 /** Automatic host-level default reason recorded when connecting Stripe Link turns payments on demand. */
 export const LINK_WALLET_AUTO_REASON = "link-wallet";
@@ -289,6 +292,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["task_interject", "tasks"],
   // teamwork
   ["ask_teammate", "teamwork"],
+  ["active_work", "teamwork"],
+  ["work_interject", "teamwork"],
   ["list_host_teammates", "teamwork"],
   ["list_node_hosts", "teamwork"],
   ["list_node_files", "teamwork"],
@@ -616,7 +621,7 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
 
 /** Return the shipped default setting for a tool ("off" for opt-in families, "always" for core tools, "deferred" otherwise). */
 export function defaultSettingForTool(toolName, family = familyForTool(toolName)) {
-  if (DEFAULT_OFF_FAMILIES.has(family)) return "off";
+  if (DEFAULT_OFF_FAMILIES.has(family) || LIVE_WORK_TOOLS.has(toolName)) return "off";
   return DEFAULT_ALWAYS_TOOLS.has(toolName) ? "always" : "deferred";
 }
 
@@ -721,6 +726,11 @@ export function normalizeBotPolicy(raw) {
  *     bot `"mcp"` family override > host server family default > host `"mcp"` family default > shipped default.
  */
 export function resolveBotToolSetting(policy, toolName, family = familyForTool(toolName), hostPolicy = null) {
+  if (LIVE_WORK_TOOLS.has(toolName)) {
+    if (hostPolicy?.families?.teamwork?.setting === "off") return { setting: "off", source: "host", auto: false, reason: null };
+    if (policy?.families?.teamwork === "off") return { setting: "off", source: "family", auto: false, reason: null };
+    if (!SETTING_SET.has(policy?.tools?.[toolName])) return { setting: "off", source: "default", auto: false, reason: null };
+  }
   const toolOverride = policy?.tools?.[toolName];
   if (SETTING_SET.has(toolOverride)) return { setting: toolOverride, source: "tool", auto: false, reason: null };
   const familyOverride = policy?.families?.[family];

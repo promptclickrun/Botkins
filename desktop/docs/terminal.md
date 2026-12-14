@@ -218,8 +218,14 @@ botkins skills add weekly-report --description "Use for the Friday report." --in
 botkins bots tools Nova --off search
 botkins bots tools list Nova
 botkins bots tools set Nova phone off
+botkins bots tools set Nova active_work deferred
+botkins bots tools set Nova work_interject deferred
 botkins bots skills Nova --off weekly-report
 ```
+
+**Live Teamwork** is opt-in per bot. Enable `active_work` alone to let Nova see eligible teammates working on this computer. It can filter by bot, project or topic using shared labels only. Add `work_interject` to let Nova send an update as itself. Both tools require Teamwork. Setting the family to Off blocks both. Each bot needs access to the project.
+
+Ask in a private chat, for example, “Tell Scout to include the invoice in the Migration review.” Nova should ask which run you mean if several match. Only your own private turns that you started and running board tasks Nova can update are eligible. The handle is valid for that run only. Botkins, Copilot and native Codex can accept updates for the next safe step without stopping a tool. Accepted does not confirm the bot read the message. Unsupported or ended turns get nothing, including on their next turn. `botkins chats messages <chat> --json` identifies the sender in `from`.
 
 Use `--sse` only for servers that use the older MCP SSE transport. Pi connects through a local Botkins adapter, under the configured server name and the same per-call approval rules. This does not change how you configure the server on a paired phone.
 

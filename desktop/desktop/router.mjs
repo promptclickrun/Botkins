@@ -1793,11 +1793,12 @@ export class Router {
     return (chat.messages ?? [])
       .filter((m) => (m.role === "user" || m.role === "assistant") && !m.interim && m.runId !== runId && typeof m.text === "string" && m.text.trim())
       .slice(-MAX_RECENT)
-      .map((m) => ({
-        // An outside agent is never the user: named where names go, and only an agent where they do not.
-        from: m.role === "user" ? (m.from?.kind === "agent" ? (roleOnly ? "External agent" : this.scrub(agentSpeaker(m.from))) : roleOnly ? "User" : this.scrub(m.author?.name ?? "Person")) : "Assistant",
-        text: m.text,
-      }));
+      .map((m) => {
+        if (m.role === "assistant") return { from: "Assistant", text: m.text };
+        const agent = agentSpeaker(m.from);
+        const role = agent ? (m.from.kind === "bot" ? "Bot" : "External agent") : "User";
+        return { from: roleOnly ? role : this.scrub(agent || (m.author?.name ?? "Person")), text: m.text };
+      });
   }
 
   /**

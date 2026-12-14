@@ -22,7 +22,7 @@ const nameText = (value) => oneLine(value, 60).replace(/[[\]]/g, "");
 // again here: one line, no brackets to close the line it stands in, and none of the characters that
 // turn text around or take no room (the wide list of desktop/shown-text.mjs).
 const AGENT_UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u180e\u3164\uffa0\ufe00-\ufe0f\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}[\]<>]/gu;
-const agentText = (value, limit) => (typeof value === "string" ? value.replace(AGENT_UNSHOWN, " ").replace(/\s+/g, " ").trim().slice(0, limit).trim() : "");
+export const agentText = (value, limit) => (typeof value === "string" ? value.replace(AGENT_UNSHOWN, " ").replace(/\s+/g, " ").trim().slice(0, limit).trim() : "");
 
 /** An outside agent's name as the model is shown it, or "" when `from` is not an outside agent's mark. */
 export function agentName(from) {
@@ -30,11 +30,10 @@ export function agentName(from) {
 }
 
 /**
- * How a transcript names an outside agent's message: "Gus (external agent)", never "Person" or
- * "User", and never the bare name a bot of this workspace might also answer to. "" for anyone else,
- * so a caller keeps the name it always used.
+ * How a transcript names an agent's message, including updates added to someone's active turn.
  */
 export function agentSpeaker(from) {
+  if (from?.kind === "bot" && from.via) return (agentText(from.name, 60) || "Teammate") + " (bot)";
   if (from?.kind !== "agent") return "";
   const name = agentName(from);
   return name ? name + " (external agent)" : "External agent";

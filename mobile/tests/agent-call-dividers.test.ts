@@ -131,6 +131,12 @@ test("only an outside agent gets the External header instead of a call divider",
   t.after(internal.unmount);
   assert.equal(internal.root.root.findByType("ChatDivider").props.text, "Alfie called Glory");
   assert.equal(internal.root.root.findAllByProps({ label: "External" }).length, 0);
+
+  const update = { ...message, steeredRunId: "r1", from: { kind: "bot", botId: "alfie", name: "Alfie", via: "task" } };
+  const live = await mount(el(IncomingAgentMessage, { ...props, message: update }));
+  t.after(live.unmount);
+  assert.equal(live.root.root.findByType("ChatDivider").props.text, "Live update from Alfie");
+  assert.equal(live.root.root.findByType("Markdown").props.text, update.text);
 });
 
 test("the external reply label follows its run from streaming to history, not the adjacent message", () => {
