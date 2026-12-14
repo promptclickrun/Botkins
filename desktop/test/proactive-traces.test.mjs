@@ -147,7 +147,7 @@ test("verification uses the configured, disposable upkeep session and observes t
   const open = ws.runnerFor.bind(ws);
   const sessions = [];
   ws.runnerFor = async (model, ...args) => {
-    if (model?.model !== choice.model) return open(model, ...args);
+    if (args[1]?.sessionId || model?.model !== choice.model) return open(model, ...args);
     return { provider: { async openSession(options) {
       const entry = { options };
       sessions.push(entry);
@@ -195,7 +195,7 @@ test("a cut-off verdict holds the whole signal, persists only diagnostics and de
   const open = ws.runnerFor.bind(ws);
   const replies = [];
   ws.runnerFor = async (model, ...args) => {
-    if (model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
+    if (args[1]?.sessionId || model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
     return { provider: { openSession(options) {
       const entry = { options };
       replies.push(entry);
@@ -258,7 +258,7 @@ test("only an explicit pre-generation schema rejection can retry without a schem
   const sessions = [];
   let mode;
   ws.runnerFor = async (model, ...args) => {
-    if (model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
+    if (args[1]?.sessionId || model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
     return { provider: { openSession({ outputSchema }) {
       const entry = { schema: !!outputSchema };
       sessions.push(entry);

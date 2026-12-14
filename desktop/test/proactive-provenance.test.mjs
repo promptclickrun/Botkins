@@ -575,6 +575,7 @@ test("manual sweep can discover every rule source through deferred tools even ju
   const { chat, entry } = ws.proactive.routine("pip", "owner");
   const found = [];
   seen.reply = async (prompt, options) => {
+    if (seen.prompts.length > 1) return "[SILENT]";
     const tools = new Map(options.tools.definitions.map((t) => [t.name, t]));
     for (const [server, , names] of sources) {
       for (const name of names) {
@@ -591,6 +592,8 @@ test("manual sweep can discover every rule source through deferred tools even ju
   assert.ok(seen.prompts[0].includes(instructions));
   assert.match(seen.prompts[0], /each source/);
   assert.match(seen.prompts[0], /tool_search/);
+  assert.equal(seen.prompts.length, 2, "discovery alone gets one chance to read the actual sources");
+  assert.match(seen.prompts[1], /no current source reads/);
 });
 
 test("scheduled sweep cites individual batch results with their actual source scopes and ordinary approvals", async (t) => {

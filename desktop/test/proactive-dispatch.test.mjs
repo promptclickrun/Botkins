@@ -101,6 +101,49 @@ test("a verifier outage leaves local signals eligible without repeating the conn
   assert.equal(next.sweep, false);
 });
 
+test("a changed preference triggers a targeted lookup, recovering a personal-only lead on the chosen upkeep model", async (t) => {
+  const calls = [];
+  const { client } = fakeClient(async (id, { prompt }, session) => {
+    calls.push([id.split("-")[0], session.config().model]);
+    if (id.startsWith("silence-")) return { data: { content: "no" } };
+    if (id.startsWith("upkeep-")) {
+      const { candidates, evidence } = JSON.parse(prompt);
+      const verdict = verdictFor(candidates[0], evidence, { quote: "Kiln ready" });
+      return { data: { content: JSON.stringify({ verdicts: [verdict] }) } };
+    }
+    const idea = { method: "alert", title: "Kiln ready", why: "The studio says the kiln is ready.", next: "Collect the pots." };
+    if (calls.length === 1) {
+      assert.match(prompt, /kiln availability/);
+      const memory = JSON.parse(prompt.split("\n\n").at(-2)).find((e) => e.kind === "memory");
+      idea.refs = [memory.id];
+      idea.verification = { status: "secondary_lead", pending: true };
+    } else {
+      const [ref] = (await session.tool("Studio__status", {})).split(" ");
+      idea.refs = [ref];
+    }
+    return { data: { content: JSON.stringify({ candidates: [idea] }) } };
+  });
+  const ws = new Workspace(tempDir(t), client, () => {});
+  t.after(() => ws.stop());
+  ws.state.settings.upkeepModel = { provider: "copilot", model: "chosen-mini" };
+  ws.memory.entries = () => ["I enjoy pottery"];
+  ws.mac.tools = () => [{ name: "Studio__status", parameters: { type: "object" },
+    sourceMeta: { connector: "studio", operation: "status" }, handler: async () => "Kiln ready" }];
+  ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, watch: ["context"], sweepHours: 3 });
+  const gate = ws.proactive.gate("pip");
+  const last = gate.lastSweepAt = Date.now();
+  gate.contextKey = ws.proactive.wake("pip", "scheduled").contextKey;
+  assert.equal(ws.proactive.wake("pip", "scheduled"), null);
+  ws.proactive.learn("pip", "always", "kiln availability");
+  ws.proactive.learn("pip", "never", "shoe sales");
+  const { chat, entry } = ws.proactive.routine("pip");
+  await dispatch(ws, chat, entry, "scheduled");
+  assert.equal(gate.log[0]?.outcome, "alerted", JSON.stringify(gate.log));
+  assert.equal(gate.lastSweepAt, last);
+  assert.deepEqual(calls, ["proactive", "proactive", "upkeep", "silence"].map((name) => [name, "chosen-mini"]));
+  assert.equal(ws.proactive.wake("pip", "scheduled"), null);
+});
+
 test("#916: an upcoming calendar record survives a stale hint and one path repair through scheduled delivery", async (t) => {
   const event = { summary: "Costume fitting", start: new Date(Date.now() + 3600000).toISOString(), room: "Studio B" };
   const packets = [];
