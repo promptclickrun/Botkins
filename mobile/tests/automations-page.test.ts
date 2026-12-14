@@ -18,15 +18,15 @@ function loadAutomationsPage(initialDefault: AutomationsView = "routines") {
       haptic: { select: () => { hapticSelects++; } },
       HoldMenu: (props: { children?: ReactNode }) => el("HoldMenu", props, props.children),
       LiquidSegmented: (props: Record<string, unknown>) => el("LiquidSegmented", props),
-      Page: ({ title, actions, children }: { title: ReactNode; actions: ReactNode; children: ReactNode }) =>
-        el("Page", {}, title, actions, children),
+      Page: ({ pinned, children }: { pinned: ReactNode; children: ReactNode }) =>
+        el("Page", {}, pinned, children),
     },
     { get: (o, k) => (k in o ? o[k as keyof typeof o] : typeof k === "string" ? k : undefined) },
   );
   const { RoutinesPage } = phoneModule("../src/features/work/Work", {
     "@/features/home/InboxUpdates": {},
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
-    "expo-router": { useLocalSearchParams: () => ({}), router: { push: (route: unknown) => routes.push(route) } },
+    "expo-router": { Stack: { Screen: ({ options }) => options.headerRight() }, useLocalSearchParams: () => ({}), router: { push: (route: unknown) => routes.push(route) } },
     "@react-native-menu/menu": { MenuView: "Menu" },
     "lucide-react-native": { Plus: "Plus" },
     "react-native": { View: "View" },

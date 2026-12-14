@@ -1,6 +1,6 @@
-// The Threads list: one recycling list (`@legendapp/list`) of typed items (threadItems.ts), with
-// everything above the rows as its header, so the whole screen scrolls as one list and only the rows
-// near the screen are mounted.
+// The Threads list: one recycling list (`@legendapp/list`) of typed items (threadItems.ts), under a
+// title bar that stays put. Everything between the bar and the rows is the list's header, so it all
+// scrolls as one list and only the rows near the screen are mounted.
 //
 // The gestures belong to the list, not to a row. One pair of pans wraps it: a quick swipe right marks
 // a chat read or unread (readSwipe.ts), and hold-then-move lifts a chat (Home's rule and numbers,
@@ -22,7 +22,7 @@ import { useScrollGate } from "@/ui/useScrollGate";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useScrollToTop } from "expo-router";
 import { Folder, type LucideIcon, Pin } from "lucide-react-native";
-import { memo, type ReactElement, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, type ReactElement, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, I18nManager, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture } from "react-native-gesture-handler";
 import Animated, { type FrameCallback, scrollTo, type SharedValue, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
@@ -315,7 +315,9 @@ export type ChatBoardFrame = {
 export type ChatBoardProps = {
   /** The list, top to bottom (threadItems.ts). */
   items: ThreadItem[];
-  /** Everything above the rows: the title and its actions, the link banner, search and the chips. It scrolls with them. */
+  /** The title and its actions, over the list: it stays put while the list scrolls. */
+  bar?: ReactNode;
+  /** Everything above the rows: the link banner, search and the chips. It scrolls with them. */
   header: ReactElement;
   /** The person's sections; undefined on a computer without them (a chat then has nowhere to be dragged). */
   sections: Section[] | undefined;
@@ -328,7 +330,7 @@ export type ChatBoardProps = {
   onUnpinMessage: (chat: ChatSummary, pin: MessagePin) => void;
 };
 
-export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
+export const ChatBoard = memo(function ChatBoard({ items, bar, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const rtl = Boolean(I18nManager?.isRTL);
@@ -387,9 +389,11 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
   const viewHeight = useRef(0);
   const contentHeight = useRef(0);
   const sharedValues = useMemo(() => ({ scrollOffset: scrollY }), [scrollY]);
+  // The list starts under the title bar, so a dragged chat scrolls it from the bar's bottom edge.
+  const [listTop, setListTop] = useState(0);
   useEffect(() => {
-    edges.value = { top: frame.edgeTop, bottom: frame.edgeBottom };
-  }, [edges, frame.edgeTop, frame.edgeBottom]);
+    edges.value = { top: Math.max(frame.edgeTop, listTop), bottom: frame.edgeBottom };
+  }, [edges, frame.edgeTop, frame.edgeBottom, listTop]);
 
   // The gestures keep the worklets of an earlier render; these read the latest props when they run.
   const latest = useRef({ onDrop, sections, ask: prompt.ask });
@@ -703,8 +707,9 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
     <ThreadLookContext value={look}>
       <ThreadBoardContext value={board}>
         <View style={{ flex: 1 }}>
+          {bar}
           <GestureDetector gesture={gesture}>
-            <View collapsable={false} style={{ flex: 1 }}>
+            <View collapsable={false} style={{ flex: 1 }} onLayout={(event) => setListTop(event.nativeEvent.layout.y)}>
               <AnimatedLegendList<ThreadItem>
                 ref={listRef}
                 refScrollView={scrollRef}

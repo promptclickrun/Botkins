@@ -8,7 +8,7 @@ export default function FrameScreen() {
   const { colors } = useTheme();
   return (
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
-      <Stack.Screen options={{ headerTitle: title || "View" }} />
+      <Stack.Screen options={{ headerTitle: title || "View", headerTransparent: false }} />
       <HtmlFrame frame={frame} height={480} title={title || undefined} fill />
     </View>
   );

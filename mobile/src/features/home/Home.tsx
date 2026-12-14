@@ -252,7 +252,7 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={{ paddingLeft: space.xl + shape.left, paddingRight: space.xl + shape.right, paddingTop: insets.top + space.md, paddingBottom: shape.tabRoom + insets.bottom + space.xxl, gap: space.xl }}
+        contentContainerStyle={{ paddingLeft: space.xl + shape.left, paddingRight: space.xl + shape.right, paddingTop: insets.top + space.xs, paddingBottom: shape.tabRoom + insets.bottom + space.xxl, gap: space.xl }}
         contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"

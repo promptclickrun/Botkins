@@ -141,7 +141,7 @@ export default function RootLayout() {
   // The tabs lay themselves out: their tab bar is that rail.
   const sides = { paddingLeft: shape.left, paddingRight: shape.right };
   const navigation = { ...base, colors: { ...base.colors, background: screenBg, card: screenBg, text: colors.ink, border: colors.line, primary: colors.accent } };
-  // A pushed page: a bare native bar with a back button, the page draws its own title.
+  // Pushed pages opt into a native title when they don't draw one in their content.
   const pageBase = {
     headerShown: true,
     title: "",

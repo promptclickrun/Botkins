@@ -17,7 +17,7 @@ import { api, attempt } from "@/state/link";
 import { type PanelPin, usePrefs } from "@/state/prefs";
 import { panelHeadline } from "@/state/widgetData";
 import { useApp } from "@/state/store";
-import { BackdropLayer, Dot, EmptyState, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Page, radius, space as gap, T, Tap, type TextPromptOptions, tint, useFrozenWhenHidden, useShape, useTabReady, useTextPrompt, useTheme } from "@/ui";
+import { BackdropLayer, CompactHeader, Dot, EmptyState, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Page, radius, space as gap, T, Tap, type TextPromptOptions, tint, useFrozenWhenHidden, useShape, useTabReady, useTextPrompt, useTheme } from "@/ui";
 import { markSpacesRead, openPanel, openShare, openSpace, setPanelPinned, setPinned, useArranging, useSpaceContent, useSpaces, useSpacesOn } from "./data";
 import { spaceIcon } from "./icons";
 import { panelPinsHere, rowLine, spaceSections, spaceTitle, withMove } from "./logic";
@@ -136,7 +136,7 @@ function SpaceTile({ space, spaces, big }: { space: SpaceSummary; spaces: SpaceS
 /**
  * Page's frame for a tab's root, with a scroll view the list can scroll itself: a dragged space
  * near the top or bottom edge scrolls the page (Page has no handle on its scroll view). Keep it
- * like Page's, and like Home's own frame.
+ * like Page's, and like Home's own frame. The title and its actions stay above the scroll view.
  */
 function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: ReactNode; scroll: BoardScroll; scrollEnabled: boolean; actions?: ReactNode }) {
   useScrollToTop(scroll.ref);
@@ -150,9 +150,13 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   const view = useSharedValue(0);
   const content = useSharedValue(0);
   const { edges, offset, max } = scroll;
+  // The scroll view starts under the title bar: a dragged space scrolls it from the bar's bottom edge.
+  const [scrollTop, setScrollTop] = useState(0);
   useEffect(() => {
-    edges.value = { top: insets.top, bottom: height - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom]);
+    edges.value = { top: Math.max(insets.top, scrollTop), bottom: height - shape.tabRoom - insets.bottom };
+  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, scrollTop]);
+  const left = gap.xl + shape.left;
+  const right = gap.xl + shape.right;
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       offset.value = event.contentOffset.y;
@@ -161,16 +165,18 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   return (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+      <CompactHeader title="Spaces" actions={actions} top={insets.top} left={left} right={right} />
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={{ paddingLeft: gap.xl + shape.left, paddingRight: gap.xl + shape.right, paddingTop: insets.top + gap.md, paddingBottom: shape.tabRoom + insets.bottom + gap.xxl, gap: gap.xl }}
+        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: gap.xs, paddingBottom: shape.tabRoom + insets.bottom + gap.xxl, gap: gap.xl }}
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
         scrollEnabled={scrollEnabled}
         onScroll={onScroll}
         scrollEventThrottle={16}
         onLayout={(event) => {
+          setScrollTop(event.nativeEvent.layout.y);
           view.value = event.nativeEvent.layout.height;
           max.value = Math.max(0, content.value - view.value);
         }}
@@ -179,14 +185,6 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
           max.value = Math.max(0, content.value - view.value);
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "flex-end", gap: gap.md, marginBottom: gap.xs }}>
-          <View style={{ flex: 1 }}>
-            <T variant="display" accessibilityRole="header" numberOfLines={2}>
-              Spaces
-            </T>
-          </View>
-          {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: gap.sm, paddingBottom: 3 }}>{actions}</View>}
-        </View>
         <LinkBanner />
         {children}
       </Animated.ScrollView>

@@ -148,6 +148,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     BackdropLayer: "BackdropLayer",
     BotAvatar: "BotAvatar",
     Chip: (props: Record<string, unknown>) => el("Chip", props),
+    CompactHeader: ({ actions, ...props }: Record<string, unknown>) => el("CompactHeader", props, actions as never),
     EmptyState: "EmptyState",
     Glass: "Glass",
     HoldMenu: (props: Record<string, unknown>) => el("HoldMenu", props, props.children as never),

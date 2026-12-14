@@ -1,6 +1,6 @@
 import { panelRefreshing } from "@/state/sessionActivity";
 import { type MenuAction, MenuView } from "@react-native-menu/menu";
-import { type Href, router } from "expo-router";
+import { type Href, router, Stack } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { ChevronDown, ChevronRight, Clock, Ellipsis, ExternalLink, HelpCircle, MessageCircle, Plus, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react-native";
 import { type ComponentRef, createContext, type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -617,7 +617,8 @@ export default function Today() {
   const canCreate = useCan("today", "create");
   if (!canView) return <Page title="Today"><EmptyState title="Your team role can't view Today" /></Page>;
   return (
-    <Page title="Today" actions={canCreate ? <IconButton icon={Plus} label="Create panel" variant="accent" size={44} onPress={openNewPanel} /> : undefined}>
+    <Page>
+      <Stack.Screen options={{ headerTitle: "Today", headerRight: canCreate ? () => <IconButton icon={Plus} label="Create panel" size={44} onPress={openNewPanel} /> : undefined }} />
       <TodayContent />
     </Page>
   );

@@ -89,7 +89,7 @@ test("Project detail keeps its chat dock across local views and scopes activity 
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 30 }) },
     "@/features/chat/navigate": { openChat: (id: string) => opened.push(id) },
     "@/state/link": { attempt: (call) => call, api: { projectChat: async () => "own-chat" } },
-    "@/ui": { ...ui, Glass: "Glass", IconTile: "Tile", Page: ({ children, footer }) => el("Page", null, children, footer) },
+    "@/ui": { ...ui, Glass: "Glass", IconTile: "Tile", Page: ({ children, pinned, footer }) => el("Page", null, el("Pinned", null, pinned), children, footer) },
     "./StudioPages": phoneModule("../src/features/projects/StudioPages", imports), "./StudioCover": { StudioCover: "Cover" },
   };
   const { ProjectIndex } = phoneModule("../src/features/projects/ProjectPage", {
@@ -102,7 +102,7 @@ test("Project detail keeps its chat dock across local views and scopes activity 
   t.after(screen.unmount);
   const root = screen.root.root;
   assert.deepEqual(root.findByType("Plan").props.waiting.map(item => item.request.id), ["live"]);
-  assert.equal(root.findAllByProps({ accessibilityRole: "tab" }).length, 5);
+  assert.equal(root.findByType("Pinned").findAllByProps({ accessibilityRole: "tab" }).length, 5);
   await act(async () => root.findByProps({ accessibilityLabel: "Activity" }).props.onPress());
   assert.equal(root.findAllByType("Plan").length, 0);
   assert.equal(root.findAllByProps({ title: "Outside" }).length, 0);

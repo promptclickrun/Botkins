@@ -1,6 +1,6 @@
 // Every task (the route `/work/tasks`): full 4-view parity with Desktop (Board | List | Epics | Inbox),
 // unified project switcher + saved filters and swimlanes ("task-factory-v1"), Actor role badges (bots + people), reviewer actions, and Epic child tree.
-import { router, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import {
   AlertTriangle,
   Calendar,
@@ -438,7 +438,18 @@ export default function TasksPage() {
   const remaining = allShown.length - shown.length;
 
   return (
-    <TaskPage title="Tasks" actions={add}>
+    <TaskPage viewKey={mode} pinned={synced && activeAll.length > 0 && (
+      <LiquidSegmented
+        options={VIEW_MODES.map((m) => ({
+          value: m.value,
+          label: m.value === "inbox" && inboxItems.length > 0 ? `${m.label} (${inboxItems.length})` : m.label,
+        }))}
+        value={mode}
+        onChange={switchMode}
+        accessibilityLabel="Tasks view"
+      />
+    )}>
+      <Stack.Screen options={{ headerTitle: "Tasks", headerRight: () => add }} />
       {!synced ? (
         <Loading />
       ) : activeAll.length === 0 ? (
@@ -450,17 +461,6 @@ export default function TasksPage() {
         />
       ) : (
         <>
-          {/* 4-view switcher */}
-          <LiquidSegmented
-            options={VIEW_MODES.map((m) => ({
-              value: m.value,
-              label: m.value === "inbox" && inboxItems.length > 0 ? `${m.label} (${inboxItems.length})` : m.label,
-            }))}
-            value={mode}
-            onChange={switchMode}
-            accessibilityLabel="Tasks view"
-          />
-
           {/* Project, Filter and Swimlanes pickers ("task-factory-v1"): glass pills that open a menu, never a sideways scroll */}
           <TaskPickerRows
             project={projects.length > 0 && <GlassPicker testID="tasks-project" name="Project" value={projectMenu.label} actions={projectMenu.actions} onPick={pickFilter} />}

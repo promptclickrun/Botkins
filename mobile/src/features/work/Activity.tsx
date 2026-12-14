@@ -1,5 +1,6 @@
 // What the bots ran lately: Work's Activity page (the icon left of the plus), and the whole of Work
 // for a team member whose role has no routines.
+import { Stack } from "expo-router";
 import { openChat } from "@/features/chat/navigate";
 import { memo, useMemo, useState } from "react";
 import { View } from "react-native";
@@ -160,10 +161,10 @@ export default function Activity() {
   const [view, setView] = useState<"runs" | "workers">("runs");
   if (!synced) return <Page title="Activity"><Loading /></Page>;
   return (
-    <Page title="Activity">
-      {workers && (
-        <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Workers · " + workingCount(workers) : "Workers" }]} value={view} onChange={setView} />
-      )}
+    <Page viewKey={view} pinned={workers && (
+      <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Workers · " + workingCount(workers) : "Workers" }]} value={view} onChange={setView} />
+    )}>
+      <Stack.Screen options={{ headerTitle: "Activity" }} />
       {workers && view === "workers" ? <WorkersList list={workers} /> : <ActivityList />}
     </Page>
   );

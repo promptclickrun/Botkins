@@ -21,7 +21,7 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { useWaitingCount } from "@/features/home/useWorkAccess";
 import { useApp } from "@/state/store";
 import { BAR_MAX } from "@/state/tabs";
-import { BackdropLayer, brand, Glass, HoldMenu, IconButton, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
+import { BackdropLayer, brand, CompactHeader, Glass, HoldMenu, IconButton, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
 import { countIn, type GridItem, type GridMetrics, moved, stepped } from "./grid";
 import { openPlace } from "./open";
 import { usePlaces } from "./usePlaces";
@@ -130,7 +130,8 @@ function EmptyPlace({ zone }: { zone: Zone }) {
 /**
  * Page's frame for a tab's root, with a scroll view the grid can scroll itself: a dragged tile near
  * the top or bottom edge scrolls the page (Page has no handle on its scroll view). Keep it like
- * Page's, and like Home's and the Spaces tab's own frames.
+ * Page's, and like Home's and the Spaces tab's own frames. The title and its actions stay above the
+ * scroll view; search scrolls with the tiles.
  */
 function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; scroll: BoardScroll; scrollEnabled: boolean }) {
   useScrollToTop(scroll.ref);
@@ -145,9 +146,13 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
   const view = useSharedValue(0);
   const content = useSharedValue(0);
   const { edges, offset, max } = scroll;
+  // The scroll view starts under the title bar: a dragged tile scrolls it from the bar's bottom edge.
+  const [scrollTop, setScrollTop] = useState(0);
   useEffect(() => {
-    edges.value = { top: insets.top, bottom: height - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom]);
+    edges.value = { top: Math.max(insets.top, scrollTop), bottom: height - shape.tabRoom - insets.bottom };
+  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, scrollTop]);
+  const left = space.xl + shape.left;
+  const right = space.xl + shape.right;
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       offset.value = event.contentOffset.y;
@@ -156,16 +161,30 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
   return (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+      <CompactHeader
+        title="All"
+        top={insets.top}
+        left={left}
+        right={right}
+        actions={
+          <>
+            {!hasBrief && <IconButton icon={Inbox} label="Inbox" size={44} variant="glass" onPress={() => router.push("/brief")} />}
+            <IconButton icon={ArrowUpDown} label="Arrange tabs" size={44} variant="glass" onPress={() => router.push("/settings/tabs" as Href)} />
+            <SettingsButton />
+          </>
+        }
+      />
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={{ paddingLeft: space.xl + shape.left, paddingRight: space.xl + shape.right, paddingTop: insets.top + space.md, paddingBottom: shape.tabRoom + insets.bottom + space.xxl, gap: space.xl }}
+        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.xs, paddingBottom: shape.tabRoom + insets.bottom + space.xxl, gap: space.xl }}
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
         scrollEnabled={scrollEnabled}
         onScroll={onScroll}
         scrollEventThrottle={16}
         onLayout={(event) => {
+          setScrollTop(event.nativeEvent.layout.y);
           view.value = event.nativeEvent.layout.height;
           max.value = Math.max(0, content.value - view.value);
         }}
@@ -174,18 +193,6 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
           max.value = Math.max(0, content.value - view.value);
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md, marginBottom: space.xs }}>
-          <View style={{ flex: 1 }}>
-            <T variant="display" accessibilityRole="header" numberOfLines={1}>
-              All
-            </T>
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: 3 }}>
-            {!hasBrief && <IconButton icon={Inbox} label="Inbox" size={44} variant="glass" onPress={() => router.push("/brief")} />}
-            <IconButton icon={ArrowUpDown} label="Arrange tabs" size={44} variant="glass" onPress={() => router.push("/settings/tabs" as Href)} />
-            <SettingsButton />
-          </View>
-        </View>
         <LinkBanner />
         {/* Search, and "@bot" to start a thread (features/home/Search.tsx). */}
         <Tap onPress={openSearch} feel="select" accessibilityRole="search" accessibilityLabel="Search, or @bot to start a thread">

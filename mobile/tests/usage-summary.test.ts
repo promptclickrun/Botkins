@@ -36,6 +36,7 @@ function load(report: object, capabilities: string[], tab?: string, member = fal
       useTheme: () => ({ type: { subhead: { fontSize: 18 }, callout: { fontSize: 19 } }, colors: { accent: "#fff", ink: "#fff", ink2: "#ccc", muted: "#999", line: "#222", sunken: "#111", success: "#0f0", warning: "#fa0" } }),
       useTextPrompt: () => ({ ask() {}, node: null }),
       useOnShow: () => true,
+      Page: ({ pinned, children, ...props }) => el("Page", props, pinned, children),
     } as Record<string, unknown>,
     { get: (target, key: string) => (key in target ? target[key] : stub(key)) },
   );
