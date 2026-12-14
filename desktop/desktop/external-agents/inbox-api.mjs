@@ -29,7 +29,7 @@ operation("attachment", "Download an event attachment as base64.", z.strictObjec
   });
 
 const descriptions = {
-  request: "Start work. Omit threadId to create a thread.", claim: "Pick up an incoming request and get its leaseId.",
+  request: "Start work. Omit threadId to create a thread. Only for a decision that needs the owner, add 2 to 6 choices instead of asking the bot to work.", claim: "Pick up an incoming request and get its leaseId.",
   renew: "Extend the current lease.", acknowledge: "Confirm pickup before sending progress or replies.",
   progress: "Report progress without waking the bot.", reply: "Send an intermediate answer and keep working.",
   complete: "Finish work with an optional final answer.", decline: "Decline claimed work before acknowledgement.",

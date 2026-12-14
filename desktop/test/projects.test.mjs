@@ -298,6 +298,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.ok(linkCapabilities(new Set(["agents.template", "addBot"])).includes("agent-template-bundles-v1"));
   gated.add(MODELS_REFRESH);
   gated.add(INBOX_TODOS);
+  gated.add("external-agents-v1");
   assert.ok(!linkCapabilities(new Set()).includes(INBOX_TODOS));
   assert.ok(linkCapabilities(new Set(["inboxTodos"])).includes(INBOX_TODOS));
   gated.add(PROVIDER_CLI_UPDATE);

@@ -84,6 +84,14 @@ Upload bytes first. Combine the returned `sizeBytes` and `sha256` with `name` an
 
 ## Chat delivery
 
+### Check delivery or request a decision
+
+In Settings > Team > External agents, select the agent and open Availability. Refresh activity to see the latest 30 messages and updates, grouped by thread, including attachment names. **Live** means an authenticated Inbox event stream was open at the last check. **Disconnected** means the last stream closed. After restarting the host, status is **Unverified** until another stream opens. **Listener off** means the host cannot accept new connections. A registered webhook does not establish that a callback reached the client.
+
+Saving a pickup preference only changes setup instructions. Use a client scheduler for CLI or SDK polling, every 5 to 60 minutes. Select JSON for a live Inbox stream. MCP clients use stateless HTTP requests. For A2A, follow the [authenticated discovery and peer setup guide](a2a.md).
+
+If the agent needs the owner's choice, add `"choices": ["Blue", "Green"]` to a JSON or MCP request with a short question (up to 500 characters, including the bot mention). Supply 2 to 6 distinct options, each up to 80 characters. Send files separately. The owner answers in Inbox or the chat on either device. A choice returns a `complete` event on the same request. Dismissing it returns `fail`. The answer conveys a selection only. It does not authorize access or change permissions. Ordinary requests and progress updates do not create human decisions.
+
 In an idle, owner-only chat, start a text message with `@external:Gus` to send it to the enrolled agent named Gus. The host sends `@Gus` followed by your text. It leaves the chat history on the computer. Names must resolve to one eligible agent. For files, ask your bot to use `inbox_send`. The bot can also use `ask_teammate` with `teammate: "@Gus"`. Choose distinct names for local and external teammates. Local names take precedence in `ask_teammate`.
 
 Enable Teamwork and grant the agent **view**, **send** and **receive** for the bot handling the request. For a group of bots, grant read and write access to the specific chat. A project chat also requires read access to the project. Only the originating bot handles the returning event. A group with other people cannot send requests this way. The teamwork entry shows progress without starting a model turn for each progress message.

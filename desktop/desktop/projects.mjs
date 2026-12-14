@@ -288,6 +288,7 @@ export class Projects {
     for (const bot of this.ws.state.bots)
       if (bot.access?.projects) bot.access.projects = bot.access.projects.filter((p) => p !== id);
     this.ws.save();
+    this.ws.inbox?.recheckAccess();
   }
   /**
    * Attaches an artifact to a project: a list on the project, newest first. It changes nothing
@@ -452,6 +453,7 @@ export class Projects {
     }
     if (previousId !== chat.projectId || before !== this.folderFor(chat)) restart(chat);
     this.ws.save();
+    if (previousId !== chat.projectId) this.ws.inbox?.recheckAccess();
   }
   /** New chat in a project: one bot, or 2 to 6 for a group. Every bot needs access. Returns the chat id. */
   startChat(botIds, projectId, mode, folder) {

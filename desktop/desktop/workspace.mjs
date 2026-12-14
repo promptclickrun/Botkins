@@ -1745,6 +1745,7 @@ export class Workspace {
       }
     }
     this.save();
+    if (patch && Object.hasOwn(patch, "access")) this.inbox?.recheckAccess();
   }
   setBackgroundSync(kindOrTarget, targetId, targetSetting) {
     const req =
@@ -2344,13 +2345,22 @@ export class Workspace {
       const present = isGroup(chat) ? chat.botIds?.includes(recipeBotId) : chat.botId === recipeBotId;
       if (!present || !this.coordinator.authorCanUseBot(author, recipeBotId)) throw new Error("This card's bot is no longer available here.");
     }
-    const rawCoordinatorId = chat.projectChat && !rawAgent && !recipeBotId ? this.coordinator.botOf(this.projects.projectOf(chat))?.id : undefined;
+    const directExternal = /^@external:/i.test(prompt) && !agentSent && !from;
+    if (directExternal) {
+      if (!isOwnerOnlyChat(this, chat) || author?.memberId || also.length || context.scheduleId != null || context.panelId ||
+          context.taskId || context.workflowRunId || context.recipeEvent || context.reaction || proactiveCheck || chat.workflowId || chat.taskId) {
+        throw new Error("Only the owner can address an external teammate directly in a private chat.");
+      }
+      if (attachments.length || quote || rawMentions?.length || rawMerged?.length) throw new Error("Send one text message. Ask the bot to use inbox_send for files.");
+    }
+    const rawCoordinatorId = chat.projectChat && !rawAgent && !recipeBotId && !context.inbox ? this.coordinator.botOf(this.projects.projectOf(chat))?.id : undefined;
     const coordinatorId = rawCoordinatorId && this.coordinator.authorCanUseBot(author, rawCoordinatorId) ? rawCoordinatorId : undefined;
-    const agent = chat.projectChat ? projectAgentChoice(recipeBotId ? { botId: recipeBotId } : rawAgent ?? (coordinatorId && { botId: coordinatorId })) : undefined;
+    const agent = chat.projectChat && !context.inbox ? projectAgentChoice(recipeBotId ? { botId: recipeBotId } : rawAgent ?? (coordinatorId && { botId: coordinatorId })) : undefined;
+    const hadProjectMember = Boolean(agent && chat.botIds?.includes(agent.botId));
     if (agent) {
       if (!this.coordinator.authorCanUseBot(author, agent.botId)) throw new Error("Your team role can't use that bot.");
       this.projects.projectAgent(chat, agent.botId);
-    } else if (chat.projectChat) {
+    } else if (chat.projectChat && !context.inbox) {
       // No authorized coordinator/picked agent: ensure the chat has at least one authorized speaker before starting a turn.
       const fallback = this.speakersOf(chat, prompt, null, author);
       if (!fallback.length) throw new Error("Your team role can't use any bot in this project chat.");
@@ -2363,16 +2373,26 @@ export class Workspace {
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
     // Group chats are text only (except a project's own chat), and keep their members' names as the title.
-    if (/^@external:/i.test(prompt) && !agentSent && !from) {
-      if (!isOwnerOnlyChat(this, chat) || author?.memberId || also.length || context.scheduleId != null || context.panelId ||
-          context.taskId || context.workflowRunId || context.recipeEvent || context.reaction || proactiveCheck || chat.workflowId || chat.taskId) {
-        throw new Error("Only the owner can address an external teammate directly in a private chat.");
+    if (directExternal) {
+      const candidates = chat.projectChat
+        ? this.speakersOf(chat, prompt, agent ? { agent } : null, author)
+        : isGroup(chat)
+          ? chat.botIds.map((id) => this.state.bots.find((b) => b.id === id)).filter(Boolean)
+          : bot ? [bot] : [];
+      let direct;
+      try {
+        direct = this.teamwork.mention(chat, candidates, prompt);
+      } catch (error) {
+        if (chat.projectChat && agent && !hadProjectMember) {
+          chat.botIds = chat.botIds.filter((id) => id !== agent.botId);
+          delete chat.members?.[agent.botId];
+        }
+        throw error;
       }
-      if (attachments.length || quote || rawMentions?.length || rawMerged?.length) throw new Error("Send one text message. Ask the bot to use inbox_send for files.");
-      const direct = this.teamwork.mention(chat, agent ? this.bot(agent.botId) : bot, prompt);
+      if (agent) chat.lastAgent = agent.botId;
       this.state.runs.unshift(direct);
       chat.time = direct.time;
-      addUserMessage(chat, { role: "user", text: prompt, runId: direct.id, time: direct.time, ...clientMessageTag(clientMessageId) }, voiceId);
+      addUserMessage(chat, { role: "user", text: prompt, runId: direct.id, time: direct.time, ...(agent && { agent }), ...clientMessageTag(clientMessageId) }, voiceId);
       this.save();
       this.notify();
       return Promise.resolve();
@@ -7621,7 +7641,7 @@ export class Workspace {
       policy,
       policyNow: () => this.speakerRouterPolicy(chat, bot, run),
       // Route by what reaches this speaker's model (memberTurn) and run its workers where it works.
-      attachments: chat.projectChat ? this.unseenProjectAttachments(chat, bot, task, memberUnseenFrom(member)) : [],
+      attachments: chat.projectChat && !run.inbox ? this.unseenProjectAttachments(chat, bot, task, memberUnseenFrom(member)) : [],
       folder: this.speakerFolder(bot),
     });
     const record = run.routers?.find((r) => r.botId === bot.id);
@@ -7969,8 +7989,20 @@ export class Workspace {
       }
       // The project card events this catch-up reads; one posted while the member answers is read on its next turn.
       if (Number.isFinite(chat.cardSeq)) (task.cardSeen ??= {})[bot.id] = chat.cardSeq;
-      const catchUpText = run.inbox ? this.inbox.prompt(this.inbox.validate(run, task).event)
-        : catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), unseenFrom) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
+      let catchUpText;
+      if (run.inbox) {
+        const { event } = this.inbox.validate(run, task);
+        if (run.reaction) {
+          catchUpText = this.inbox.prompt(event);
+        } else {
+          const saved = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
+          const body = saved?.text ?? this.inbox.requestText(event);
+          const who = agentSpeaker(saved?.from ?? task.from) || "External agent";
+          catchUpText = `${who}: ${body}\n\n(Reply as ${bot.name}.)`;
+        }
+      } else {
+        catchUpText = catchUp(chat, bot, this.state.bots, this.speakerNamer(chat), unseenFrom) + (run.coordinatorWake ? COORDINATOR_WAKE_NOTE : "");
+      }
       // In a project chat, unseen user attachments (including the current turn's) ride along as
       // real session attachments so the answering agent sees images and files directly.
       const attachments = chat.projectChat && !run.inbox ? this.unseenProjectAttachments(chat, bot, task, unseenFrom) : undefined;

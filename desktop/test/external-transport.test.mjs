@@ -7,6 +7,7 @@ import test from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { ownerActor } from "../desktop/external-agents/principals.mjs";
 import { listenExternal } from "../desktop/external-agents/transport.mjs";
+import { externalAgentHandlers } from "../desktop/external-agents-ipc.mjs";
 import { headlessHost } from "../desktop/host/headless.mjs";
 import { createRuntime } from "../desktop/runtime.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
@@ -65,7 +66,8 @@ async function setup(t, fake = fakeClient(), register) {
     await assert.rejects(fetch(base + "/.well-known/botkins-external"));
     await start(server.port);
   }
-  return { base, discovery, enroll, connect, get ws() { return ws; }, restart };
+  return { base, discovery, enroll, connect, get ws() { return ws; }, restart,
+    get settings() { return externalAgentHandlers({ workspace: ws, getExternal: () => server }); } };
 }
 
 function notifyClient(host, { token, principalId }) {
@@ -218,6 +220,67 @@ async function webhookFixture(t, statuses) {
   const remove = (subscriptionId, token = agent.token) => post(host.base + notifications.unsubscribe, { subscriptionId }, token);
   return { ...client, host, agent, fake, posts, register, remove, target };
 }
+
+test("external choices alone reach the owner's decision queue and survive a restart without a model wake", async t => {
+  const host = await setup(t);
+  const agent = await host.enroll("Juniper");
+  const ask = command({ type: "request", text: "@Pip Which cover?", choices: ["Blue", "Green"] });
+  const submit = async body => (await post(host.base + "/v1/inbox/mutate", body, agent.token)).json();
+  const request = await submit(ask);
+  assert.ok(request.requestId, request.error?.code);
+  const waiting = () => host.ws.interactions.snapshot();
+  await until(() => waiting().length === 1);
+  const [view] = waiting();
+  assert.match(view.title, /Juniper.*Which cover/);
+  assert.deepEqual(view.choices, ask.choices);
+  assert.equal(view.freeform, false);
+  assert.equal(host.ws.state.runs.length, 0);
+  await host.restart();
+  await until(() => waiting().length === 1);
+  assert.equal(waiting()[0].id, view.id);
+  const answer = { action: "answer", value: "Blue" };
+  assert.throws(() => host.ws.interactions.respond(view.id, answer, true, "member"), /owner/);
+  assert.throws(() => host.ws.interactions.respond(view.id, { ...answer, value: "red" }), /Choose/);
+  host.ws.interactions.respond(view.id, answer);
+  assert.throws(() => host.ws.interactions.respond(view.id, answer), /closed/);
+  await submit(ask);
+  const read = await (await post(host.base + "/v1/inbox/read", { botId: "pip" }, agent.token)).json();
+  const results = read.events.filter(e => e.type === "complete");
+  assert.equal(results.length, 1);
+  assert.equal(results[0].requestId, request.requestId);
+  assert.equal(results[0].message.text, "@Juniper Blue");
+  assert.deepEqual(waiting(), []);
+  assert.equal(host.ws.state.runs.length, 0);
+  await submit({ ...ask, idempotencyKey: randomUUID() });
+  await until(() => waiting().length === 1);
+  const [second] = waiting();
+  host.ws.inbox.principals.revokePrincipal(agent.principalId, owner);
+  assert.throws(() => host.ws.interactions.respond(second.id, answer));
+  await until(() => !waiting().length);
+});
+
+test("Settings only counts open authenticated Inbox streams, independently of preferences and webhook registration", async t => {
+  const { host, agent, register, stream } = await webhookFixture(t, []);
+  const status = () => host.settings.externalAgentDetail(agent.principalId).principal.delivery;
+  host.settings.externalAgentSetSetup(agent.principalId, { client: "json", pickup: "live" });
+  assert.equal(status().observed, "unverified");
+  await register({});
+  assert.equal(status().webhooks, 1);
+  assert.equal(status().observed, "unverified");
+  const a = await stream(), b = await stream();
+  assert.equal(status().observed, "live");
+  const other = await host.enroll("Other");
+  assert.equal(host.settings.externalAgentDetail(other.principalId).principal.delivery.observed, "unverified");
+  await a.close();
+  await until(() => status().streams === 1);
+  assert.equal(status().observed, "live");
+  await b.close();
+  await until(() => status().observed === "disconnected");
+  assert.equal(status().webhooks, 1);
+  await host.restart();
+  assert.equal(status().observed, "unverified");
+  assert.equal(status().pickup, "live");
+});
 
 test("webhook replay checkpoints only accepted wakes and keeps retries on one event across restart", async t => {
   const { host, send, call, posts, register, target, fake } = await webhookFixture(t, [503, 204]);

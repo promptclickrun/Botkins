@@ -476,12 +476,19 @@ export class Teamwork {
     (run.teamwork ??= []).push(entry);
     return receipt;
   }
-  mention(chat, bot, prompt) {
+  mention(chat, bots, prompt) {
+    const candidates = (Array.isArray(bots) ? bots : [bots]).filter(b => b && b.teamwork !== false);
     const text = this.ws.scrubOutput(prompt.replace(/^@external:/i, "@"));
-    const matches = this.ws.inbox.enabled && this.enabled && bot.teamwork !== false
-      ? this.ws.inbox.principals.listPrincipals().filter(p => mentioned(text, p.profile.name) && this.ws.inbox.service.host.canRequest(p.id, bot.id, chat.id)) : [];
-    if (matches.length !== 1) throw new Error("Choose one external teammate who can answer in this chat.");
-    const [target] = matches;
+    const principals = this.ws.inbox.enabled && this.enabled
+      ? this.ws.inbox.principals.listPrincipals().filter(p => mentioned(text, p.profile.name)) : [];
+    const pairs = [];
+    for (const bot of candidates) {
+      for (const target of principals) {
+        if (this.ws.inbox.service.host.canRequest(target.id, bot.id, chat.id)) pairs.push({ bot, target });
+      }
+    }
+    if (pairs.length !== 1) throw new Error("Choose one external teammate who can answer in this chat.");
+    const [{ bot, target }] = pairs;
     const time = Date.now();
     const run = { id: randomUUID(), chatId: chat.id, ...(chat.main && { forkId: chat.activeFork }), time, finished: time,
       title: text.slice(0, 100), status: "Completed", detail: "", notify: false };

@@ -35,7 +35,23 @@ export class Interactions {
   snapshot() {
     return [...this.entries.values()].map((e) => e.view);
   }
-  /** The detached questions, the only requests that outlive the program: the workspace file keeps them. */
+  // The Inbox owns persistence and cancellation. Never restore these as detached model questions.
+  syncInbox(pending) {
+    const ids = new Set(pending.filter(item => item.event.message?.choices).map(item => item.ref.requestId));
+    for (const [id, entry] of this.entries) if (entry.inbox && !ids.has(id)) {
+      this.entries.delete(id);
+      this.ws.notify();
+    }
+  }
+  inboxDecision(chat, ref, event, from) {
+    if (this.entries.has(ref.requestId)) return;
+    const view = { kind: "question", id: ref.requestId, chatId: chat.id, botId: ref.botId, time: event.at,
+      title: `External agent ${from.name} asks: ${event.message.text}`, freeform: false, choices: event.message.choices,
+      summary: "Your selection goes back to this agent in the original thread. It does not grant access." };
+    this.entries.set(view.id, { view, chat, inbox: ref });
+    this.ws.notify();
+  }
+  /** Detached model questions are stored in the workspace file. */
   detachedViews() {
     return [...this.entries.values()].filter((entry) => entry.detached).map((entry) => entry.view);
   }
@@ -131,6 +147,13 @@ export class Interactions {
     if (answer.action === "remember" && (!view.remember || view.otpGrant) && !view.dispatch)
       throw new Error("This approval cannot be remembered.");
     if (view.kind === "question") answer = checkQuestionAnswer(view, answer);
+    if (entry.inbox) {
+      if (person !== "owner" || !human) throw new Error("Only the owner can answer this external question.");
+      this.ws.inbox.answerDecision(entry.inbox, answer);
+      this.entries.delete(id);
+      this.ws.notify();
+      return;
+    }
     if (view.kind === "secure") answer = secureAnswer(view, answer);
     if (entry.detached) {
       // Its turn is over: a dismissal just closes the card, and an answer is the person's next message, quoting the question.
@@ -164,7 +187,7 @@ export class Interactions {
     this.ws.agentPayments?.cancel(chatId);
     let dropped = false;
     for (const [id, entry] of [...this.entries])
-      if ((!chatId || entry.view.chatId === chatId) && (detached || (!entry.task?.childId && !entry.detached)) && !(keep && entry.detached)) {
+      if (!entry.inbox && (!chatId || entry.view.chatId === chatId) && (detached || (!entry.task?.childId && !entry.detached)) && !(keep && entry.detached)) {
         clearTimeout(entry.detachTimer);
         if (entry.detached) {
           this.entries.delete(id);

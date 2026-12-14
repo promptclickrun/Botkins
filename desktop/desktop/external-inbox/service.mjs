@@ -54,6 +54,7 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
     return ctx;
   });
   function outboundAccess(principalId, botId, needsReply = false, chatId) {
+    if (!botName(botId)) return { ok: false, reason: "This bot is no longer available." };
     const receive = principals.mayReceive(principalId, botId);
     if (!receive.ok) return receive;
     const policy = principals.effectivePolicy(principalId);
@@ -71,10 +72,14 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
     const send = principals.recheck(provenance, "bot.send", { botId });
     if (!send.ok) return send;
     const id = routes.originChat(event.conversationId);
-    if (!id) return send;
-    const access = outboundAccess(principals.readProvenance(provenance).principalId, botId, true, id);
-    if (!access.ok || event.type !== "request") return access;
-    return principals.recheck(provenance, "chat.write", { id });
+    if (id) {
+      const access = outboundAccess(principals.readProvenance(provenance).principalId, botId, true, id);
+      if (!access.ok || event.type !== "request") return access;
+      return principals.recheck(provenance, "chat.write", { id });
+    }
+    const bound = routes.chatOf(event.conversationId);
+    if (!bound || !chatAccess) return send;
+    return chatAccess(bound, botId, (action, target) => principals.recheck(provenance, action, { id: target }));
   }
   function upload(ctx, bytes) {
     if (!(bytes instanceof Uint8Array)) throw new InboxError("INVALID_INPUT", "Attachment bytes are required.");
@@ -95,6 +100,12 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
     return { name: file.name, mediaType: file.mediaType, bytes: blobs(ctx, event.sender.kind).read(file.sha256) };
   }
   function mutate(ctx, cmd, provenance, binding, outcome) {
+    if (cmd.choices) {
+      if (ctx.actor !== "external" || binding || cmd.text.length > 500 || cmd.attachments?.length) {
+        throw new InboxError("INVALID_INPUT", "Send a short decision with no attachments.");
+      }
+      check(outboundAccess(ctx.principalId, ctx.botId, true));
+    }
     if (cmd.text) {
       const name = ctx.actor === "external" ? botName(ctx.botId) : principals.messageFrom(ctx.principalId)?.name;
       if (!name) missing();
@@ -150,6 +161,7 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
     endRemote(user, botId, requestId, leaseId, outcome) {
       const ctx = externalContext(user, botId, true);
       externalContext(user, botId);
+      recheckWaits(caller(ctx).scope);
       const provenance = principals.provenanceFor(user, { botId });
       const eventId = store.endRemote(ctx, requestId, leaseId, outcome, id => routes.record(id, provenance));
       notify(ctx, eventId, outcome === "canceled" ? requestId : undefined);
@@ -176,11 +188,22 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
       const ctx = externalContext(user, botId, true);
       const cmd = command(input);
       if (cmd.type !== "request" && cmd.type !== "cancel") check(principals.mayReceive(ctx.principalId, botId));
-      return mutate(ctx, cmd, principals.provenanceFor(user, { botId }));
+      try {
+        return mutate(ctx, cmd, principals.provenanceFor(user, { botId }));
+      } catch (error) {
+        if (cmd.type !== "request" && error instanceof InboxError && error.code === "FORBIDDEN") {
+          recheckWaits(caller(ctx).scope);
+        }
+        throw error;
+      }
     },
     get: (user, botId, requestId) => store.get(externalContext(user, botId), requestId),
     read: (user, botId, options) => store.read(externalContext(user, botId), options),
-    available: (user, botId, options) => store.available(externalContext(user, botId), options),
+    available(user, botId, options) {
+      const ctx = externalContext(user, botId);
+      recheckWaits(caller(ctx).scope);
+      return store.available(ctx, options);
+    },
     upload: (user, botId, bytes) => upload(externalContext(user, botId, true), bytes),
     attachment: (user, botId, eventId, attachmentId) => attachment(externalContext(user, botId), eventId, attachmentId),
   });
@@ -199,7 +222,8 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
     return { ...row, status, canReply };
   }
   function eligible({ event, provenance, botId, origin }) {
-    if (botName(botId) && canDeliver(provenance, event, botId).ok) return true;
+    if (botName(botId) && canDeliver(provenance, event, botId).ok &&
+        (!event.message?.choices || outboundAccess(event.sender.id, botId, true).ok)) return true;
     // A filter alone would revive this work if the owner restored access.
     const ctx = context(event.sender.id, botId);
     if (origin) store.discardResume(ctx, event.eventId);
@@ -210,26 +234,42 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
     return false;
   }
 
-  function recheckPending() {
+  function recheckWaits(onlyScope) {
+    let changed = false;
     // An unanswered request has no reply event to recheck. Cancel it as the original bot.
     for (const { scope, requestId, chatId } of routes.openWaits()) {
+      if (onlyScope && scope !== onlyScope) continue;
       const [principalId, botId] = JSON.parse(scope);
       if (outboundAccess(principalId, botId, true, chatId).ok) continue;
       try {
         mutate(context(principalId, botId), { version: 1, type: "cancel", requestId, idempotencyKey: randomUUID() });
+        changed = true;
       } catch (error) {
         // A concurrent terminal event or deletion may already have settled this request.
         if (!(error instanceof InboxError) || !["INVALID_STATE", "NOT_FOUND"].includes(error.code)) throw error;
       }
     }
-    for (const item of routes.pending()) eligible(item);
+    return changed;
+  }
+  function recheckPending() {
+    let changed = recheckWaits();
+    for (const item of routes.pending()) {
+      if (!eligible(item)) changed = true;
+    }
+    return changed;
+  }
+  function recheck() {
+    recheckPending();
+    accessChanged();
   }
   try { webhooks.recheck(); recheckPending(); }
   catch (error) { store.close(); throw error; }
-  const unsubscribe = principals.onChange(accessChanged);
   const offPending = principals.onChange(recheckPending);
+  const unsubscribe = principals.onChange(accessChanged);
   const host = Object.freeze({
     webhooks,
+    recheckPending,
+    recheck,
     canRequest: (principalId, botId, chatId) => !!botName(botId) && outboundAccess(principalId, botId, true, chatId).ok,
     send({ principalId, botId, origin }, input) {
       check(outboundAccess(principalId, botId, true, origin?.chatId));
@@ -264,6 +304,7 @@ export function createInboxService({ dataDir, principals, botName, chatAccess, n
       return routes.latestUpdate(caller(ctx).scope, requestId);
     },
     waitingTurns: () => routes.waitingTurns(),
+    activity: (principalId, botIds) => routes.activity(botIds.map(id => caller(context(principalId, id)).scope)),
     openRequests: () => routes.openWaits().map(({ scope, ...item }) => {
       const [principalId, botId] = JSON.parse(scope);
       return { ...item, principalId, botId };

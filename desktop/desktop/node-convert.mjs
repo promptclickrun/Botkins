@@ -3567,6 +3567,7 @@ export async function removeBotForConversion(ws, botId) {
   if (ws.state.bots[0]) ws.state.bots[0].hidden = false;
   ws.clearCatalogs?.();
   ws.save();
+  ws.inbox?.recheckAccess?.();
   if (typeof ws.agents?.deleteSessions === "function") {
     await ws.agents.deleteSessions(chats, memberSessions).catch(() => {});
   }

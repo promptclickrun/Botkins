@@ -6,7 +6,7 @@ import { check, credential, discover, exchange, InboxError, load, privatePath, r
 
 export { InboxError };
 export type Attachment = { name: string; mediaType: string; sha256: string; sizeBytes: number };
-export type Message = { messageId: string; text: string; attachments: (Attachment & { attachmentId: string })[]; replyTo?: string; replyId?: string };
+export type Message = { messageId: string; text: string; attachments: (Attachment & { attachmentId: string })[]; choices?: string[]; replyTo?: string; replyId?: string };
 type Reference = { conversationId: string; threadId: string; requestId: string; requestMessageId: string;
   state: "pending" | "claimed" | "acknowledged" | "in_progress" | "completed" | "declined" | "failed" | "cancelled" };
 export type Status = Reference & { requestedBy: "bot" | "external"; leaseExpiresAt: number | null };
@@ -132,7 +132,7 @@ export class Inbox {
     return { ...value, leaseId: value.leaseId, leaseExpiresAt: value.leaseExpiresAt };
   }
 
-  send(bot: string, input: Key & Content & { threadId?: string; conversationId?: string }) { return this.mutate(bot, "request", input); }
+  send(bot: string, input: Key & Content & { threadId?: string; conversationId?: string; choices?: string[] }) { return this.mutate(bot, "request", input); }
   claim(bot: string, input: Target & { leaseMs?: number }) { return this.#lease(bot, "claim", input); }
   renew(bot: string, input: Worker & { leaseMs?: number }) { return this.#lease(bot, "renew", input); }
   acknowledge(bot: string, input: Worker) { return this.mutate(bot, "acknowledge", input); }
