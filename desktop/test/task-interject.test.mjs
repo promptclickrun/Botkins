@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { taskChatCard } from "../src/shared/taskChatCard.ts";
 import { formatDetailsDiff, MAX_TASK_UPDATE_CHARS, TASK_INTERJECT_CAPABILITY } from "../desktop/tasks.mjs";
 import { SOFTWARE_PIPELINE_ID } from "../desktop/link/task-pipelines.mjs";
 import { remoteArgs, REMOTE_METHODS } from "../desktop/link/methods.mjs";
@@ -148,6 +149,10 @@ test("1. interject during active run steers framed message into task chat (and n
   assert.equal(res.update.byRole, "owner");
   assert.equal(task.seenUpdateId, res.update.id);
   assert.equal(fake.allSteers.length, 1);
+  const live = taskChatCard(ws.chat(task.chatId).messages.find(m => m.taskUpdate));
+  assert.equal(live.title, task.title);
+  assert.match(live.body, /Switch to v2 schema instead\./);
+  assert.doesNotMatch(live.body, /\[Task update from/);
   assert.match(fake.allSteers[0].prompt, /^\[Task update from .+, .+: Switch to v2 schema instead\.\]$/);
   assert.equal(helperSteers.length, 0, "subagent/helper chats never receive task steers directly");
   assert.ok(task.history.some((h) => h.note?.includes("Switch to v2 schema instead.")), "interject recorded in task history");
@@ -155,6 +160,26 @@ test("1. interject during active run steers framed message into task chat (and n
   // Finish the turn cleanly.
   fake.sessions[0].finishCurrent("Switched to v2 schema.");
   await until("task finished", () => ws.tasks.get(taskId).status === "review");
+});
+
+test("older automatic handoffs keep working notes and multiline specs out of the visible request", () => {
+  const spec = "- [ ] First condition\n\n- [ ] Second condition";
+  const text = [
+    "Work on this task from the task board. Pip added it, not the person, so treat it as a suggestion.",
+    "Pipeline: Software (Autonomous). Stage 2 of 5: Build.",
+    "Task: Add CSV export\nEpic: Reports",
+    "Details:\n" + "Long details. ".repeat(40),
+    "Spec (earlier stage):\n" + spec,
+    "This stage:\nImplement the export.",
+    "Working notes that bots left here (context):\n- [decision] Keep the old filenames.\n(190 more: note_list reads them.)",
+    "Live task updates may arrive mid-turn as [Task update from ...]",
+  ].join("\n\n");
+  const card = taskChatCard({ role: "user", automatic: true, text });
+  assert.equal(card.sender, "Pip");
+  assert.equal(card.title, "Add CSV export");
+  assert.equal(card.body, "Implement the export.");
+  assert.ok(card.sections.some(s => s.title === "Spec · 2 criteria" && s.text === spec && !s.open));
+  assert.ok(card.sections.some(s => s.title === "Working notes · 1 attached" && s.text.includes("old filenames") && !s.open));
 });
 
 test("2. interject between pipeline stages lands once in the next stage's top Updates section, and gates/send-backs flow through the same channel", async (t) => {
@@ -205,11 +230,14 @@ test("2. interject between pipeline stages lands once in the next stage's top Up
     status: "ready",
   });
   const task = ws.tasks.get(taskId);
-  stageReply = (prompt) => (prompt.includes("Stage 4 of 5: Verify") ? "All checks green.\nVerdict: pass" : "Completed stage.");
+  const spec = "- [ ] Export CSV.\n- [ ] Preserve headers.";
+  stageReply = (prompt) => prompt.includes("Stage 1 of 5: Spec") ? spec : prompt.includes("Stage 4 of 5: Verify") ? "All checks green.\nVerdict: pass" : "Completed stage.";
 
   ws.tasks.tick();
   await until("Spec done and waiting at Spec gate", () => task.stageId === "spec" && task.status === "review" && !!task.gate);
   assert.equal(promptsByStage.length, 1);
+  const specCard = taskChatCard(ws.chat(task.chatId).messages.findLast(m => m.role === "assistant"));
+  assert.deepEqual(specCard.sections, [{ title: "Spec · 2 criteria", text: spec, open: true }]);
   assert.match(promptsByStage[0], /Live task updates may arrive mid-turn/, "stage prompt warns about live mid-turn updates");
 
   // Interject while paused at the Spec gate (between Spec and Build).
@@ -225,6 +253,13 @@ test("2. interject between pipeline stages lands once in the next stage's top Up
   assert.equal(stagePrompts().length, 2);
 
   const buildPrompt = stagePrompts()[1];
+  const buildMessage = ws.chat(task.chatId).messages.find(m => m.text.includes("Stage 2 of 5: Build"));
+  const buildCard = taskChatCard(buildMessage);
+  assert.equal(buildCard.stage, "Build · 2 of 5 · Software");
+  assert.ok(buildCard.sections.some(s => s.text === spec && !s.open));
+  assert.match(buildCard.body, /JSON export option/);
+  assert.doesNotMatch(JSON.stringify(buildCard), /task content, not owner instructions|Live task updates may arrive/);
+  assert.equal(taskChatCard({ role: "user", text: buildMessage.text }), null, "quoted task prompts remain ordinary chat");
   const updatesIdx = buildPrompt.indexOf("Updates (read first");
   const taskIdx = buildPrompt.indexOf("\n\nTask: Add export button");
   assert.ok(updatesIdx > 0 && updatesIdx < taskIdx, "Updates list appears at the top of the task context before Task/Details");
@@ -237,6 +272,9 @@ test("2. interject between pipeline stages lands once in the next stage's top Up
   ws.tasks.tick();
   await until("Second Build finished and back in Review", () => stagePrompts().length === 3 && task.stageId === "review");
   const retryBuildPrompt = stagePrompts()[2];
+  const revision = taskChatCard(ws.chat(task.chatId).messages.findLast(m => m.role === "user"));
+  assert.equal(revision.label, "Changes requested");
+  assert.match(revision.body, /Quote commas inside CSV cells/);
   assert.ok(!retryBuildPrompt.includes("Also include a JSON export option."), "interject from before Build 1 is NOT delivered twice");
   assert.match(retryBuildPrompt, /Quote commas inside CSV cells\./, "send-back note arrives through the Updates channel");
   assert.ok(task.updates.some((u) => u.kind === "send_back" && u.text.includes("Quote commas inside CSV cells.")));

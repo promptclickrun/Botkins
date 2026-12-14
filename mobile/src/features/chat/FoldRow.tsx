@@ -22,12 +22,12 @@ import { type Item } from "./turn";
 import { mostIcon } from "./WorkRows";
 import type { StoryLine } from "../../../../desktop/src/shared/workStory";
 
-/** The folds a person opened or closed, by chat and turn. Absent: the turn's default (Work in chat). */
+/** The folds a person opened or closed, by chat and turn or task message section. */
 export const useOpenFolds = create<Record<string, boolean>>(() => ({}));
 export function flipFold(key: string, open: boolean) {
   useOpenFolds.setState({ [key]: !open });
 }
-/** A turn's line is open: the person's choice for it, else Work in chat's (Full opens it). */
+/** The person's choice for this fold, otherwise its initial state. */
 export const useFoldOpen = (key: string, byDefault: boolean): boolean => useOpenFolds((state) => state[key] ?? byDefault);
 
 /**
@@ -139,15 +139,9 @@ function StoryList({ chatId, run, entries }: { chatId: string; run: Run; entries
   );
 }
 
-/**
- * A finished turn's line and, opened, its story. One element for a screen reader: "Worked 2 minutes
- * 14 seconds, 8 steps. Button, collapsed." Used under a reply (Messages.tsx) and on its own for a
- * turn with no reply (FoldRow).
- */
-export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extract<Item, { kind: "fold" }>; hold?: FoldHold }) {
-  const { colors } = useTheme();
-  const key = chatId + ":" + item.run.id;
-  const open = useFoldOpen(key, !!item.open);
+/** Keep the tapped heading in view as its content opens or closes in the feed. */
+export function useAnchoredFold(key: string, byDefault: boolean, hold?: FoldHold) {
+  const open = useFoldOpen(key, byDefault);
   const line = useRef<ComponentRef<typeof View>>(null);
   const whole = useRef<ComponentRef<typeof View>>(null);
   const was = useRef<number | null>(null);
@@ -166,7 +160,17 @@ export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extrac
     was.current = null;
     line.current?.measureInWindow((_x, top) => whole.current?.measureInWindow((_x2, y, _w, height) => hold({ was: before, top, bottom: y + height })));
   }, [open, hold]);
+  return { open, line, whole, toggle };
+}
 
+/**
+ * A finished turn's line and, opened, its story. One element for a screen reader: "Worked 2 minutes
+ * 14 seconds, 8 steps. Button, collapsed." Used under a reply (Messages.tsx) and on its own for a
+ * turn with no reply (FoldRow).
+ */
+export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extract<Item, { kind: "fold" }>; hold?: FoldHold }) {
+  const { colors } = useTheme();
+  const { open, line, whole, toggle } = useAnchoredFold(chatId + ":" + item.run.id, !!item.open, hold);
   const ended = !!item.ending;
   const Chevron = open ? ChevronDown : ChevronRight;
   // "Worked 2m 14s · 8 steps", "· 1 failed" in the danger colour, then what else it says; "Show work" when nothing is known.

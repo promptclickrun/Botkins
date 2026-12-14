@@ -349,6 +349,11 @@ test("board access follows task roles; live sends use the board framing and neve
   assert.equal(board.history.at(-1).by, "pip");
   assert.equal(ws.tasks.unseenUpdates(board).length, 0);
   assert.equal(ws.chat(board.chatId).messages.at(-1).from.via, "task");
+  const { taskChatCard } = await import("../src/shared/taskChatCard.ts");
+  const card = taskChatCard(ws.chat(board.chatId).messages.at(-1));
+  assert.equal(card.title, board.title);
+  assert.equal(card.sender, "Pip");
+  assert.equal(card.body, "Check the layout");
   grant("task_interject", "off");
   assert.equal((await source.lookup())[0].steerable, false);
   await assert.rejects(source.send(row.handle, "denied"));

@@ -493,7 +493,8 @@ export class Pipelines {
     if (task.status !== "working") return;
     const stage = this.stageOfTask(task);
     const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
-    const reply = chat?.messages.findLast((m) => m.runId === run.id && m.role === "assistant" && !m.interim)?.text ?? "";
+    const answer = chat?.messages.findLast((m) => m.runId === run.id && m.role === "assistant" && !m.interim);
+    const reply = answer?.text ?? "";
     if (run.status === "Stopped" || run.ending === "stopped") {
       if (task.stoppedAt == null) {
         task.stoppedAt = Date.now();
@@ -503,6 +504,9 @@ export class Pipelines {
     }
     delete task.stoppedAt;
     if (run.status !== "Completed") return this.block(task, run.detail || run.status);
+    if (stage.id === "spec" && run.pipelineStageId === stage.id && reply.trim() && !answer.actionCard && !answer.a2uiSurfaces?.length) {
+      answer.taskSpec = { title: task.title, sender: this.ws.tasks.botName(run.botId) };
+    }
     const kept = clip(reply, RESULT_KEPT);
     task.result = kept;
     task.stageResults = { ...(task.stageResults ?? {}), [stage.id]: kept };
