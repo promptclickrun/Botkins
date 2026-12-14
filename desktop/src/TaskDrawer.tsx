@@ -22,6 +22,7 @@ import {
 import { Button } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { RichText } from "./RichText";
+import { useAsk } from "./Pages";
 import { externalActors } from "./shared/externalActors";
 import { useExternalActors } from "./useExternalActors";
 import type {
@@ -158,6 +159,7 @@ export function TaskDrawer({
   const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [reviewerPicker, setReviewerPicker] = useState("");
+  const dialogs = useAsk();
   const [saving, setSaving] = useState(false);
   const [updateText, setUpdateText] = useState("");
   const [updateKind, setUpdateKind] = useState<"update" | "correction">("update");
@@ -367,7 +369,14 @@ export function TaskDrawer({
     setReviewerPicker("");
   };
 
-  const removeReviewer = (target: TaskActor) => {
+  const reviewerName = (r: TaskActor) => r.kind === "external"
+    ? external.find(a => a.id === r.id)?.name ?? `${actorDisplayName(r, state.bots, people)} (unavailable)`
+    : actorDisplayName(r, state.bots, people);
+  const removeReviewer = async (target: TaskActor) => {
+    if (!await dialogs.ask({
+      title: `Remove ${reviewerName(target)} as a reviewer?`, confirm: "Remove reviewer", danger: true,
+      body: reviewers.length === 1 ? "Saving will turn on auto-accept for this task." : "The change takes effect when you save.",
+    })) return;
     setReviewers((prev) => prev.filter((r) => !sameActor(r, target)));
   };
 
@@ -763,6 +772,7 @@ export function TaskDrawer({
 
             {kind !== "epic" && (
               <div className="task-reviewers-editor">
+                {dialogs.node}
                 <div className="task-reviewers-head">
                   <span>Reviewers</span>
                   <select
@@ -782,12 +792,12 @@ export function TaskDrawer({
                     reviewers.map((r) => (
                       <span key={actorKey(r)} className={"task-actor-chip kind-" + r.kind}>
                         {r.kind === "bot" ? <BotIcon size={12} aria-hidden="true" /> : <User size={12} aria-hidden="true" />}
-                          <span>{(r.kind === "external" && external.find(a => a.id === r.id)?.name) || actorDisplayName(r, state.bots, people)}</span>
+                        <span>{reviewerName(r)}</span>
                         <button
                           type="button"
                           className="task-chip-remove"
-                          aria-label={"Remove reviewer " + actorDisplayName(r, state.bots, people)}
-                          onClick={() => removeReviewer(r)}
+                          aria-label={"Remove reviewer " + reviewerName(r)}
+                          onClick={() => void removeReviewer(r)}
                         >
                           <X size={11} aria-hidden="true" />
                         </button>
