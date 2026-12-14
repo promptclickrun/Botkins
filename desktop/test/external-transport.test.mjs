@@ -30,7 +30,7 @@ async function setup(t, fake = fakeClient(), register) {
   async function start(port = 0) {
     ws = new Workspace(dir, fake.client, () => {});
     ws.state.settings.toolLoading = "always";
-    server = await listenExternal(ws, port, register);
+    server = await listenExternal(ws, port, register, []);
     ws.resumeActive();
   }
   await start();
@@ -340,6 +340,25 @@ test("cancelling a failed webhook request supersedes its retry and a revoked cre
   await host.restart();
   assert.equal((await remove(id, other.token)).status, 404);
   assert.equal(fake.log.sent.length, 0);
+});
+
+test("A2A peer cancellation aborts the pending webhook and matches the live and polled event", { timeout: 10000 }, async t => {
+  const { host, agent, send, call, stream, posts, register } = await webhookFixture(t, [0, 204]);
+  const { requestId, threadId } = send();
+  await register({ threadId });
+  await until(() => posts.length === 1);
+  const { leaseId } = await (await call("mutate", command({ type: "claim", requestId }))).json();
+  const { cursor } = await (await call("read", { threadId })).json();
+  const live = await stream({ threadId, cursor });
+  const { principals, service } = host.ws.inbox;
+  service.external.endRemote(principals.authenticate(agent.token).caller, "pip", requestId, leaseId, "canceled");
+  assert.equal(posts[0].options.signal.aborted, true);
+  const page = await live.next();
+  assert.deepEqual(page.events.map(e => e.type), ["cancel"]);
+  assert.deepEqual(await (await call("read", { threadId, cursor })).json(), page);
+  await until(() => posts.length === 2);
+  assert.equal(posts[1].body.eventId, page.events[0].eventId);
+  await live.close();
 });
 
 test("an unacknowledged webhook cannot restart its entire retry budget by disconnecting", async t => {

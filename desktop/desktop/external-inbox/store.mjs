@@ -173,6 +173,26 @@ export class InboxStore {
     });
   }
 
+  /** A remote task can be rejected or canceled even after acknowledgement. Only its lease holder can report this.
+   * @param {unknown} context @param {string} requestId @param {string} leaseId @param {"rejected" | "canceled"} outcome
+   * @param {(eventId: string) => void} record */
+  endRemote(context, requestId, leaseId, outcome, record) {
+    const ctx = caller(context);
+    if (ctx.actor !== "external" || !["rejected", "canceled"].includes(outcome)) throw new InboxError("INVALID_INPUT", "Invalid outcome.");
+    return transaction(this.#db, "BEGIN IMMEDIATE", () => {
+      const at = this.#now(), canceled = outcome === "canceled";
+      const updated = this.#db.prepare(`UPDATE requests SET state = ?, finishedAt = ?, leaseId = NULL, leaseExpiresAt = NULL,
+        origin = CASE WHEN ? THEN NULL ELSE origin END
+        WHERE scope = ? AND requestId = ? AND requestedBy = 'bot' AND leaseId = ? AND leaseExpiresAt > ? RETURNING *`)
+        .get(canceled ? "cancelled" : "declined", at, Number(canceled), ctx.scope, parse(id, requestId), parse(id, leaseId), at);
+      if (!updated) throw new InboxError("STALE_LEASE", "The remote task is no longer leased.");
+      if (canceled) this.#db.prepare("UPDATE events SET resume = 0 WHERE requestId = ? AND resume = 1").run(requestId);
+      const { eventId } = this.#append(ctx, canceled ? "cancel" : "decline", storedRequest.parse(updated), at);
+      record(eventId);
+      return eventId;
+    });
+  }
+
   // An earlier cursor can still exist when a later request has been purged.
   // Invalidate both affected streams rather than silently jumping over that gap.
   /** @param {string} scope @param {Row[]} rows */

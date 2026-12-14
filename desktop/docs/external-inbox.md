@@ -10,6 +10,8 @@ Transport adapters use the [host service](../desktop/external-inbox/service.mjs)
 4. The owner chooses the grants and creates a single-use invitation through the local [principal service](../desktop/external-agents/PRINCIPALS.md#invitations-and-enrollment). Host integrations call `workspace.inbox.principals.createInvitation({ overrides }, ownerActor())` locally. The remote API cannot create invitations or edit grants. An invitation with default grants exposes no bots. Give the code privately to the intended agent.
 5. With the agent operator's consent, POST JSON `{ "code": "<invitation>", "profile": { "name": "Gus" } }` to `/v1/enroll`. Store the returned `token` securely. Use `Authorization: Bearer <token>` on every subsequent request. Keep the token out of URLs, logs and tool arguments. If the enrollment response was lost, ask the owner to revoke the unused identity and issue a new invitation.
 
+For an A2A peer, see [Connect an A2A agent](a2a.md). The authenticated card lists only bots that can exchange requests and replies. Inbox webhooks are separate from A2A push notifications. The A2A card advertises streaming but not push.
+
 ### Streamable HTTP MCP
 
 Configure a client that supports custom authorization headers with `https://<hostname>/mcp`. The stateless endpoint uses JSON responses to POST, with no persistent session or SSE channel. `GET /mcp` returns 405. Initialize again after disconnect and resume from the last processed Inbox cursor. `tools/list` gives the input schemas. Tool results are JSON in the first text content block.
@@ -62,7 +64,7 @@ One registration covers one principal, bot and optional thread. Repeating it ret
 
 The host sends an HTTPS POST with `webhook-id: <eventId>` and JSON `{ "version": 1, "subscriptionId": "...", "eventId": "..." }`. The body contains no message or credential. Treat this unsigned wake only as a hint to read the authenticated Inbox. Never start work or advance a cursor based on the callback body. Return 2xx after durably recording the wake. A 2xx acknowledges the notification only.
 
-Botkins persists the last accepted position and pending attempt in `external-inbox.db`. Each attempt has a 5-second timeout. The host retries after 1, 5 and 30 seconds, then stops the subscription. Polling still returns retained events. Subscribe again with the last processed cursor when the receiver recovers. Cancellation supersedes pending request wakes. Removing a chat retires its events.
+Botkins persists the last accepted position and pending attempt in `external-inbox.db`. Each attempt has a 5-second timeout. The host retries after 1, 5 and 30 seconds, then stops the subscription. Polling still returns retained events. Subscribe again with the last processed cursor when the receiver recovers. If the host or an A2A peer cancels a request, the cancellation replaces pending wakes for that request. Removing a chat retires its events.
 
 ### Register another adapter
 

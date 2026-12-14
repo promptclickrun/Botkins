@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { decide } from "../external-agents/policy.mjs";
 import { InboxBlobs } from "./blobs.mjs";
+import { a2aBindings } from "./a2a-bindings.mjs";
 import { caller, command, InboxError } from "./contract.mjs";
 import { InboxRoutes } from "./routes.mjs";
 import { openDatabase } from "./schema.mjs";
@@ -25,6 +26,7 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
   const db = openDatabase(join(dataDir, INBOX_DB));
   const store = new InboxStore(db, { now });
   const routes = new InboxRoutes(db);
+  const a2a = a2aBindings(db);
   const listeners = new Set();
   const accessListeners = new Set();
   const context = (principalId, botId, actor = "bot") => ({ principalId, botId, actor });
@@ -85,7 +87,7 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     resource(ctx, action, file.attachmentId);
     return { name: file.name, mediaType: file.mediaType, bytes: blobs(ctx, event.sender.kind).read(file.sha256) };
   }
-  function mutate(ctx, cmd, provenance) {
+  function mutate(ctx, cmd, provenance, binding, outcome) {
     if (cmd.text) {
       const name = ctx.actor === "external" ? botName(ctx.botId) : principals.messageFrom(ctx.principalId)?.name;
       if (!name) missing();
@@ -98,6 +100,8 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
     }
     let appended = false;
     const result = store.mutate(ctx, cmd, receipt => {
+      if (binding) a2a.bind(caller(ctx).scope, receipt, binding);
+      if (outcome) a2a.answer(receipt.requestId, outcome, receipt.eventId);
       if (provenance) {
         check(canDeliver(provenance, { type: cmd.type, conversationId: receipt.conversationId }, ctx.botId));
         routes.record(receipt.eventId, provenance);
@@ -135,6 +139,31 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
       if (!row || row.principalId !== user.principalId) missing();
       externalContext(user, row.botId);
       webhooks.remove(subscriptionId);
+    },
+    endRemote(user, botId, requestId, leaseId, outcome) {
+      const ctx = externalContext(user, botId, true);
+      externalContext(user, botId);
+      const provenance = principals.provenanceFor(user, { botId });
+      const eventId = store.endRemote(ctx, requestId, leaseId, outcome, id => routes.record(id, provenance));
+      notify(ctx, eventId, outcome === "canceled" ? requestId : undefined);
+    },
+    rounds: (user, botId, taskId) => a2a.rounds(caller(externalContext(user, botId)).scope, taskId),
+    a2aRequest(user, botId, input, binding) {
+      const ctx = externalContext(user, botId, true);
+      const scope = caller(externalContext(user, botId)).scope;
+      const cmd = command(input);
+      if (cmd.type !== "request") throw new InboxError("INVALID_INPUT", "Expected a request.");
+      const prior = a2a.message(scope, binding.messageId);
+      if (prior && (prior.requestId === prior.taskId ? undefined : prior.taskId) !== binding.taskId) {
+        throw new InboxError("IDEMPOTENCY_CONFLICT", "Message belongs to another task.");
+      }
+      const receipt = mutate(ctx, cmd, principals.provenanceFor(user, { botId }), binding);
+      return a2a.lookup(receipt.requestId) ?? missing();
+    },
+    cancelInput(user, botId, requestId) {
+      const ctx = externalContext(user, botId, true);
+      externalContext(user, botId);
+      a2a.cancel(caller(ctx).scope, requestId);
     },
     mutate(user, botId, input) {
       const ctx = externalContext(user, botId, true);
@@ -209,14 +238,15 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
       if (cmd.type !== "cancel" || routes.chatOf(store.get(ctx, cmd.requestId).conversationId) !== chatId) missing();
       return mutate(ctx, cmd);
     },
-    respond(ref, input) {
+    isA2A: ref => !!a2a.lookup(ref.requestId),
+    respond(ref, input, outcome) {
       const { status, canReply } = validate(ref);
       const cmd = command(input);
       if (status.requestedBy !== "external" || cmd.requestId !== ref.requestId) missing();
       if ((cmd.text || cmd.attachments?.length) && !canReply) {
         throw new InboxError("FORBIDDEN", "This request cannot receive a reply.");
       }
-      return mutate(context(ref.principalId, ref.botId), cmd);
+      return mutate(context(ref.principalId, ref.botId), cmd, undefined, undefined, outcome);
     },
     wait: (principalId, botId, requestId) => store.wait(hostContext(principalId, botId), requestId),
     waitingTurns: () => routes.waitingTurns(),
@@ -243,6 +273,7 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
         const [principalId, botId] = JSON.parse(scope);
         store.removeConversation(context(principalId, botId), conversationId);
         accessChanged(conversationId);
+        notify({ principalId, botId }, null);
       }
     },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },

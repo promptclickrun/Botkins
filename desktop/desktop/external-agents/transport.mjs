@@ -5,6 +5,9 @@ import { INBOX_VERSION, parse } from "../external-inbox/contract.mjs";
 import { failure, registerInbox } from "./inbox-api.mjs";
 import { mcp, parseError } from "./mcp.mjs";
 import { registerNotifications } from "./notifications.mjs";
+import { a2a, registerA2A } from "./a2a.mjs";
+import { startPeers } from "./a2a-client.mjs";
+import { configuredPeers } from "./a2a-peer.mjs";
 
 const discovery = "/.well-known/botkins-external";
 const endpoints = { version: INBOX_VERSION, enroll: "/v1/enroll", inbox: "/v1/inbox", mcp: "/mcp" };
@@ -21,9 +24,10 @@ function refuse(res, status, code) {
 
 // Bind a real caller, not a principal ID from the wire. Even long-lived adapters
 // must go through the service again to read each event after a wake.
-function scoped(caller, principals, { external, host }, bots) {
+function scoped(caller, principals, { external, host }, bots, onAccessChange) {
   const api = {
     principalId: caller.principalId,
+    onAccessChange,
     authorize: (action, context) => principals.authorize(caller, action, context),
     bots() {
       const list = bots();
@@ -38,13 +42,14 @@ function scoped(caller, principals, { external, host }, bots) {
       });
     },
   };
-  for (const name of ["read", "get", "available", "mutate", "upload", "attachment", "subscribeWebhook", "unsubscribeWebhook"]) {
+  for (const name of ["read", "get", "available", "mutate", "upload", "attachment", "rounds", "a2aRequest", "cancelInput", "endRemote",
+    "subscribeWebhook", "unsubscribeWebhook"]) {
     api[name] = external[name].bind(null, caller);
   }
   return Object.freeze(api);
 }
 
-export async function listenExternal(workspace, port, install) {
+export async function listenExternal(workspace, port, install, peers) {
   const routes = new Map();
   const register = (method, path, handle) => {
     const key = `${method} ${path}`;
@@ -53,12 +58,13 @@ export async function listenExternal(workspace, port, install) {
   };
   registerInbox(register);
   register("POST", endpoints.mcp, mcp);
+  registerA2A(register);
   const principals = workspace.inbox.principals.externalApi();
   const service = workspace.inbox.service;
   const stop = new AbortController();
-  const installed = install?.(register);
   const notifications = registerNotifications(register, service.host, stop.signal);
-  const extensions = { ...installed, notifications: notifications.discovery };
+  const extensions = { ...install?.(register), notifications: notifications.discovery };
+  const forCaller = caller => scoped(caller, principals, service, () => workspace.state.bots, fn => workspace.inbox.principals.onChange(fn));
 
   async function handle(req, res) {
     res.setHeader("cache-control", "no-store");
@@ -94,7 +100,7 @@ export async function listenExternal(workspace, port, install) {
       }
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
       catch {
-        if (route === mcp) return send(res, 400, parseError());
+        if (route === mcp || route === a2a) return send(res, 400, parseError());
         return refuse(res, 400, "INVALID_INPUT");
       }
     }
@@ -104,7 +110,7 @@ export async function listenExternal(workspace, port, install) {
       const result = principals.enroll(code, profile);
       return result.ok ? send(res, 200, result) : refuse(res, 403, "INVITATION_CLOSED");
     }
-    const api = scoped(auth.caller, principals, service, () => workspace.state.bots);
+    const api = forCaller(auth.caller);
     const value = await route({ api, body, request: req, response: res, signal: stop.signal });
     if (!res.headersSent && !res.destroyed) send(res, res.statusCode, value);
   }
@@ -124,6 +130,13 @@ export async function listenExternal(workspace, port, install) {
     server.close();
     throw error;
   }
+  try {
+    startPeers(workspace.dir, peers ?? configuredPeers(), token => {
+      const auth = principals.authenticate(token);
+      if (!auth.ok) throw new Error("Unknown A2A principal.");
+      return forCaller(auth.caller);
+    }, stop.signal);
+  } catch (error) { console.error("A2A peers unavailable:", error.code ?? "Check the private peer configuration."); }
   return { port: server.address().port, close() {
     stop.abort();
     const closed = once(server, "close");
