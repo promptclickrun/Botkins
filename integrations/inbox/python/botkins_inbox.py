@@ -301,7 +301,11 @@ class Inbox:
                         db.execute("UPDATE seen SET stale=0 WHERE id=?", key)
                 requests = [] if page["hasMore"] or thread_id else self.available(bot, 100)["requests"]
                 if events or requests:
-                    deliver({"events": events, "requests": requests})
+                    result = deliver({"events": events, "requests": requests})
+                    if inspect.isawaitable(result):
+                        if inspect.iscoroutine(result) and inspect.getcoroutinestate(result) == inspect.CORO_CREATED:
+                            result.close()
+                        raise InboxError("SYNCHRONOUS_CALLBACK_REQUIRED")
                 if cursor != page["cursor"]:
                     db.execute("INSERT OR REPLACE INTO checkpoint VALUES (1, ?)", (page["cursor"],))
                 if not page["hasMore"]:

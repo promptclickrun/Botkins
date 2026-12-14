@@ -49,7 +49,7 @@ async function fixture(t) {
   async function start() {
     principals = createExternalPrincipals({ dataDir });
     service = createInboxService({ dataDir, principals, botName: id => bots.find(b => b.id === id)?.name, now: () => clock });
-    listener = await listenExternal({ inbox: { principals, service }, state: { bots } }, 0);
+    listener = await listenExternal({ dir: dataDir, inbox: { principals, service }, state: { bots } }, 0, undefined, []);
   }
   async function stop() { await listener.close(); service.close(); principals.close(); }
   await start();
@@ -206,6 +206,39 @@ except RuntimeError:
   assert.equal(events[0].eventId, job.eventId);
   assert.deepEqual((await c.command(["poll", "pip"])).events, []);
 });
+
+for (const callback of ["worker", "wrapper"]) {
+  test(`Python rejects the awaitable from a ${callback} and replays the page exactly once`, async t => {
+    const f = await fixture(t);
+    const c = f.client();
+    const { principalId } = await c.connect();
+    const job = f.send(principalId);
+    const script = `import json, sys, warnings
+from botkins_inbox import Inbox, InboxError
+class Worker:
+    async def __call__(self, batch):
+        raise AssertionError('async delivery must not run')
+worker = Worker()
+def wrapper(batch):
+    return worker(batch)
+def poll(deliver):
+    Inbox.open().poll('pip', deliver, thread_id=sys.argv[1])
+code = None
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter('always', RuntimeWarning)
+    try:
+        poll(${callback})
+    except InboxError as error:
+        code = error.code
+def replay():
+    events = []
+    poll(lambda batch: events.extend(e['eventId'] for e in batch['events']))
+    return events
+print(json.dumps([code, replay(), replay(), len(caught)]))`;
+    const result = await c.execute(python, ["-I", "-c", script, job.threadId]);
+    assert.deepEqual(JSON.parse(result), ["SYNCHRONOUS_CALLBACK_REQUIRED", [job.eventId], [], 0]);
+  });
+}
 
 test("Python attachment and send receipts interoperate with CLI and follow grant changes", async t => {
   const f = await fixture(t);

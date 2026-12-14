@@ -71,6 +71,8 @@ See the [host contract](../../desktop/docs/external-inbox.md#commands-and-receip
 
 `client.poll(bot, deliver)` calls `deliver({events, requests})` on each nonempty batch. Finish durable handling before returning. Throw or raise to replay the failed page. The CLI checkpoints after writing each JSON line to stdout, not after downstream processing. For durable handoff use the SDK callback. Deduplicate downstream effects by `eventId` because a crash between delivery and commit can repeat a page. Only `requests` indicates claimable work. A request may appear there again after lease expiry.
 
+TypeScript awaits the callback. Python requires a synchronous callback. If it returns an awaitable, `poll` raises `SYNCHRONOUS_CALLBACK_REQUIRED` without recording the page. Retry with a callback that finishes the work before it returns.
+
 SQLite stores cursors and processed event IDs per HTTPS origin, principal, bot and optional thread. Do not overlap workers on one stream. On `CURSOR_EXPIRED`, `poll` scans retained events from the beginning, suppresses known IDs and prunes IDs no longer retained. For manual pagination, do the same with your own checkpoint. The host cannot replay purged events.
 
 The CLI exits 1 with `{"error":{"code":"...","retryable":false}}` on stderr. SDK transport errors expose `InboxError.code` and `.retryable`. Network failures, HTTP 429, 502, 503 and 504 and retryable `UNAVAILABLE` get at most three attempts with 150 and 300 ms delays. Single-use enrollment never retries. The clients verify TLS, refuse redirects and require the v1 discovery paths.
