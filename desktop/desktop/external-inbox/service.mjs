@@ -100,11 +100,14 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
       if (ctx.origin) routes.bind(receipt.conversationId, ctx.origin.chatId);
       appended = true;
     });
-    if (appended) for (const listener of listeners) {
-      try { listener({ principalId: ctx.principalId, botId: ctx.botId, eventId: result.eventId }); }
+    if (appended) notify(ctx, result.eventId);
+    return result;
+  }
+  function notify({ principalId, botId }, eventId) {
+    for (const listener of listeners) {
+      try { listener({ principalId, botId, eventId }); }
       catch (error) { console.error("Inbox notification:", error.message); }
     }
-    return result;
   }
 
   const external = Object.freeze({
@@ -136,12 +139,17 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
   }
   function eligible({ event, provenance, botId, origin }) {
     if (botName(botId) && canDeliver(provenance, event, botId).ok) return true;
-    // A filtered wake would become eligible again if the owner restored access.
-    if (origin) store.discardResume(context(event.sender.id, botId), event.eventId);
+    // A filter alone would revive this work if the owner restored access.
+    const ctx = context(event.sender.id, botId);
+    if (origin) store.discardResume(ctx, event.eventId);
+    else {
+      const eventId = store.retireInbound(ctx, event.requestId);
+      if (eventId) notify(ctx, eventId);
+    }
     return false;
   }
 
-  function recheckWaits() {
+  function recheckPending() {
     // An unanswered request has no reply event to recheck. Cancel it as the original bot.
     for (const { scope, requestId } of routes.openWaits()) {
       const [principalId, botId] = JSON.parse(scope);
@@ -153,11 +161,11 @@ export function createInboxService({ dataDir, principals, botName, now = Date.no
         if (!(error instanceof InboxError) || !["INVALID_STATE", "NOT_FOUND"].includes(error.code)) throw error;
       }
     }
-    for (const item of routes.pending()) if (item.origin) eligible(item);
+    for (const item of routes.pending()) eligible(item);
   }
-  try { recheckWaits(); }
+  try { recheckPending(); }
   catch (error) { store.close(); throw error; }
-  const unsubscribe = principals.onChange(recheckWaits);
+  const unsubscribe = principals.onChange(recheckPending);
   const host = Object.freeze({
     canRequest: (principalId, botId) => !!botName(botId) && outboundAccess(principalId, botId, true).ok,
     send({ principalId, botId, origin }, input) {

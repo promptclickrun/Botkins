@@ -101,6 +101,7 @@ export class InboxStore {
   pendingResumes(context: HostContext, options?: Batch): Resume[];
   markResumed(context: HostContext, eventId: EventId): void;
   discardResume(context: HostContext, eventId: EventId): void;
+  retireInbound(context: HostContext, requestId: RequestId): EventId | null;
   removeConversation(context: HostContext, conversationId: ConversationId): void;
   cleanup(context: HostContext, options?: Batch): number;
   close(): void;

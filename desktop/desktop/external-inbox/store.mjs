@@ -156,6 +156,23 @@ export class InboxStore {
       .run(scope, parse(id, eventId));
   }
 
+  /** Host policy withdrawal is not a worker command. It can precede pickup or invalidate a live lease.
+   * @param {unknown} context @param {string} requestId */
+  retireInbound(context, requestId) {
+    const ctx = caller(context, true);
+    return transaction(this.#db, "BEGIN IMMEDIATE", () => {
+      const at = this.#now();
+      const updated = this.#db.prepare(`UPDATE requests SET
+        state = CASE WHEN state IN ('pending', 'claimed') THEN 'declined' ELSE 'failed' END,
+        finishedAt = ?, leaseId = NULL, leaseExpiresAt = NULL
+        WHERE scope = ? AND requestId = ? AND requestedBy = 'external' AND finishedAt IS NULL
+        RETURNING *`).get(at, ctx.scope, parse(id, requestId));
+      if (!updated) return null;
+      const row = storedRequest.parse(updated);
+      return this.#append(ctx, row.state === "declined" ? "decline" : "fail", row, at).eventId;
+    });
+  }
+
   // An earlier cursor can still exist when a later request has been purged.
   // Invalidate both affected streams rather than silently jumping over that gap.
   /** @param {string} scope @param {Row[]} rows */
@@ -234,7 +251,7 @@ export class InboxStore {
       }
       const at = this.#now();
       const row = cmd.type === "request" ? this.#create(ctx, cmd) : this.#change(ctx, cmd, at);
-      const result = this.#append(ctx, cmd, row, at);
+      const result = this.#append(ctx, cmd.type, row, at, messageFor(cmd, row));
       onAppend?.(result);
       db.prepare("INSERT INTO receipts(keyHash, digest, result, expiresWith) VALUES (?, ?, ?, ?)")
         .run(key, digest, JSON.stringify(result), cmd.type === "request" ? null : row.requestId);
@@ -284,14 +301,13 @@ export class InboxStore {
     return row;
   }
 
-  /** @param {Context} ctx @param {Command} cmd @param {RequestRow} row @param {number} at */
-  #append(ctx, cmd, row, at) {
+  /** @param {Context} ctx @param {Command["type"]} type @param {RequestRow} row @param {number} at @param {ReturnType<typeof messageFor>} message */
+  #append(ctx, type, row, at, message = null) {
     const common = { version: INBOX_VERSION, eventId: randomUUID(), ...reference(row), state: row.state };
     const sender = { kind: ctx.actor, id: ctx.actor === "bot" ? ctx.botId : ctx.principalId };
-    const message = messageFor(cmd, row);
-    const lease = cmd.type === "claim" || cmd.type === "renew";
-    const event = { ...common, at, sender, type: cmd.type, ...(message && { message }), ...(lease && { leaseExpiresAt: row.leaseExpiresAt }) };
-    const resume = row.origin && row.requestedBy === "bot" && (cmd.type === "reply" || row.finishedAt !== null);
+    const lease = type === "claim" || type === "renew";
+    const event = { ...common, at, sender, type, ...(message && { message }), ...(lease && { leaseExpiresAt: row.leaseExpiresAt }) };
+    const resume = row.origin && row.requestedBy === "bot" && (type === "reply" || row.finishedAt !== null);
     this.#db.prepare("INSERT INTO events(eventId, scope, threadId, requestId, data, resume) VALUES (?, ?, ?, ?, ?, ?)")
       .run(event.eventId, ctx.scope, row.threadId, row.requestId, JSON.stringify(event), resume ? 1 : 0);
     return {

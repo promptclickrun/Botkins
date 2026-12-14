@@ -20,7 +20,9 @@ An incoming request stays in SQLite until the conversation is idle. It gets its 
 
 The service stores sealed sender records alongside events in `external-inbox.db`. Chat deletion retires bound conversations. Cancellation clears pending wakes. No model, worker or polling loop waits for an offline agent.
 
-The host rechecks outstanding waits when the Inbox opens and after each committed access change. If an agent can no longer answer a bot request, the host cancels the open request. For an already completed request, it discards unauthorized wakes and keeps the recorded outcome. Restoring access cannot replay those results. A fresh request can use the same thread.
+The host rechecks pending work when the Inbox opens and after each committed access change. If an agent loses permission to send a request, the host declines it before acknowledgement or marks it failed if work has started. This host-only action clears the lease and records a terminal event without sending any message content. A send-only agent can still submit work.
+
+If an agent can no longer answer a bot request, the host cancels the open request. For an already completed request, it discards unauthorized wakes and keeps the recorded outcome. Restoring access cannot restart retired work. A fresh request can use the same thread.
 
 ## Caller and scope
 

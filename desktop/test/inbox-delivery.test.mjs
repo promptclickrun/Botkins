@@ -436,6 +436,49 @@ test("startup retires a denied reply before access is restored, and accepts fres
   assert.deepEqual(ws.state.runs.filter(r => r.inbox).map(r => r.inbox.requestId), [fresh.requestId]);
 });
 
+for (const restart of [false, true]) {
+  test(`revoked inbound work stays retired when send returns ${restart ? "after restart" : "immediately"}`, async t => {
+    const dir = tempDir(t);
+    const fake = fakeClient();
+    let ws = new Workspace(dir, fake.client, () => {});
+    t.after(() => ws.close());
+    const a = enroll(ws.inbox.principals);
+    const b = enroll(ws.inbox.principals, "Pat");
+    const sendOnly = { ...grants, deny: { bots: { pip: ["receive", "view"] } } };
+    ws.inbox.principals.setPrincipalOverrides(b.principalId, sendOnly, owner);
+    const original = request("@Pip old");
+    const stale = ws.inbox.service.external.mutate(a, "pip", original);
+    const valid = ws.inbox.service.external.mutate(b, "pip", request("@Pip unrelated"));
+    assert.equal(ws.inbox.service.host.pending().length, 2);
+    const denied = { ...grants, deny: { bots: { pip: ["send"] } } };
+    if (restart) {
+      ws.close();
+      const offline = createExternalPrincipals({ dataDir: dir });
+      try { offline.setPrincipalOverrides(a.principalId, denied, owner); }
+      finally { offline.close(); }
+      ws = new Workspace(dir, fake.client, () => {});
+      ws.resumeActive();
+    } else {
+      ws.inbox.principals.setPrincipalOverrides(a.principalId, denied, owner);
+    }
+    // No pump or pending read between withdrawal and restoration.
+    const p = ws.inbox.principals;
+    p.setPrincipalOverrides(a.principalId, grants, owner);
+    const user = restart ? p.authenticate(p.issueCredential(a.principalId, owner).token).caller : a;
+    const { host, external } = ws.inbox.service;
+    assert.deepEqual(external.mutate(user, "pip", original), stale);
+    const fresh = external.mutate(user, "pip", request("@Pip fresh", { threadId: stale.threadId }));
+    await until(() => !host.pending().length && !ws.active.size);
+    assert.deepEqual(ws.state.runs.map(r => r.inbox.requestId).sort(), [valid.requestId, fresh.requestId].sort());
+    assert.equal(fake.log.sent.length, 2);
+    assert.equal(external.get(user, "pip", stale.requestId).state, "declined");
+    const history = external.read(user, "pip").events.filter(e => e.requestId === stale.requestId);
+    assert.deepEqual(history.map(e => e.type), ["request", "decline"]);
+    assert.equal(history[1].message, undefined);
+    assert.equal(external.get(user, "pip", fresh.requestId).state, "completed");
+  });
+}
+
 test("a revoked bot grant stops active delivery and a denied helper cannot return a result", async t => {
   const held = Promise.withResolvers();
   const fake = fakeClient(async () => { await held.promise; return { data: { content: "late" } }; });
@@ -455,7 +498,9 @@ test("a revoked bot grant stops active delivery and a denied helper cannot retur
   await until(() => task.stopped, "grant change stopped the active request");
   held.resolve();
   await task.done;
-  assert.equal(external.get(a, "pip", job.requestId).state, "acknowledged");
+  p.setPrincipalOverrides(a.principalId, grants, owner);
+  assert.equal(external.get(a, "pip", job.requestId).state, "failed");
+  assert.deepEqual(ws.inbox.service.host.pending(), []);
   assert.ok(!external.read(a, "pip").events.some(e => e.message?.text.includes("late")));
 });
 
