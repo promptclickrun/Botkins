@@ -301,6 +301,11 @@ export default function SidePane({
     if (active !== panelId) paneAction(chat.id, "select", panelId);
   };
   const remove = (panel: PanePanel) => paneAction(chat.id, "remove", panel.id);
+  useEffect(() => {
+    if (!details?.onRequested) return;
+    select(DETAILS);
+    details.onRequested();
+  }, [details?.onRequested]);
   const pin = (panel: PanePanel) => paneAction(chat.id, panel.pinned ? "unpin" : "pin", panel.id);
 
   // The tab in front stays in view in a strip that scrolls.

@@ -1,6 +1,6 @@
 // Find in chat (Cmd/Ctrl+F): a bar over the transcript that marks matches with the CSS Custom
 // Highlight API. Ranges point into the rendered messages; their DOM is never changed.
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 
 const ALL = "botkins-find";
@@ -50,6 +50,7 @@ function findRanges(root: HTMLElement, query: string): Range[] {
 }
 
 export function ChatFind({
+  openFind,
   root,
   chatId,
   onScreen,
@@ -58,6 +59,7 @@ export function ChatFind({
 }: {
   /** The transcript's scroller. */
   root: RefObject<HTMLElement | null>;
+  openFind?: RefObject<(() => void) | null>;
   chatId: string;
   onScreen: boolean;
   onSearching?: (active: boolean) => void;
@@ -73,6 +75,15 @@ export function ChatFind({
   const searching = open && !!query;
   useLayoutEffect(() => { onSearching?.(searching); }, [searching, onSearching]);
 
+  function show() {
+    setOpen(true);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.select();
+    });
+  }
+  useImperativeHandle(openFind, () => show, []);
+
   useEffect(() => {
     if (!onScreen) return;
     const keys = (e: KeyboardEvent) => {
@@ -82,11 +93,7 @@ export function ChatFind({
       // A full-screen panel or another dialog keeps its own keys.
       if (document.querySelector("dialog[open]")) return;
       e.preventDefault();
-      setOpen(true);
-      requestAnimationFrame(() => {
-        input.current?.focus();
-        input.current?.select();
-      });
+      show();
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);

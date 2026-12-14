@@ -296,6 +296,7 @@ export function useMenu() {
 /* --------------------------------------------------------------- dialogs */
 
 type Ask = {
+  className?: string;
   title: string;
   body?: string;
   confirm: string;
@@ -314,7 +315,7 @@ function AskDialog({ ask, done }: { ask: Ask; done: (answer: string | null) => v
   return createPortal(
     <dialog
       ref={ref}
-      className="ask-dialog"
+      className={ask.className ? `ask-dialog ${ask.className}` : "ask-dialog"}
       aria-label={ask.title}
       onCancel={(e) => {
         e.preventDefault();

@@ -2,6 +2,17 @@
 import { OWNER, viewerOf } from "./peopleView";
 import { teamCan } from "./teamAccess";
 import type { Chat, State } from "./types";
+import { archiveExplanation, clearExplanation, resetExplanation } from "./shared/chatCanvas";
+
+export async function confirmChatAction(
+  action: "Clear chat" | "Archive" | "Reset context",
+  main: boolean,
+  ask: (prompt: { title: string; body: string; confirm: string; danger: boolean }) => Promise<string | null>,
+  run: () => void,
+) {
+  const body = action === "Archive" ? archiveExplanation(main) : action === "Clear chat" ? clearExplanation : resetExplanation;
+  if (await ask({ title: action + "?", body, confirm: action, danger: action === "Reset context" })) run();
+}
 
 export type ChatArchiveOption = {
   kind: "archive" | "restore";

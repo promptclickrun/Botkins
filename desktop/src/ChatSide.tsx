@@ -13,6 +13,8 @@ import "./chatside.css";
  * own; the chat header keeps only a context ring and the ⋯ menu, so these live here as well.
  */
 export type ChatDetails = {
+  /** Explicit request from Chat options, even if another pane tab is selected. */
+  onRequested?: () => void;
   /** The model and thinking level, and the way to change them. */
   model?: { label: string; badge: ReactNode; change: () => void };
   context?: { current: number; limit: number; percent: number };
