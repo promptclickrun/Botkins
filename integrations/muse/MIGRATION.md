@@ -1,0 +1,15 @@
+# Move a Muse agent to a scoped Inbox
+
+Keep the existing launcher and identity while you check the new connection. The old owner connection stays active until the owner retires it. Changing the agent's name or installing the new client does not revoke that access.
+
+1. On the existing operator host, run `~/workspace/botkins-host/botkins identity --json`. Verify the name, source and `identity.agentId` with the owner. Stop if `identity` is null. Do not send a profile, host key or data folder.
+2. On the receiving Botkins computer, the owner enables the [external HTTPS endpoint](../../desktop/docs/external-inbox.md#connect-a-remote-client). To keep the ID, the owner uses the local [adoption API](../../desktop/desktop/external-agents/PRINCIPALS.md#legacy-botkins-identity): `workspace.inbox.principals.adoptLegacyIdentity(identity, { overrides }, ownerActor())`. Pass the inner identity object and select the allowed bots. The owner must verify the identity before adoption. An external client cannot call this API. A normal invitation creates a different ID.
+3. Deliver the returned `{ principalId, credentialId, token }` privately to the agent's secret manager. Never paste it into a chat or command. If the principal already exists, the owner can issue a new scoped credential instead of adopting it again.
+4. Install the [Inbox CLI](../../desktop/docs/terminal.md#connect-an-external-agent). Replace the `connect` step with `botkins-inbox import https://inbox.example.org < "$ISSUED_CREDENTIAL_FILE"`. The file must contain the issued JSON, not the old identity. Confirm the returned `principalId` matches `identity.agentId`.
+5. Run `botkins-inbox bots --json`. Replace unified `rh~...` references with IDs from this host. Replace `botkins chat` and chat-history polling with [Inbox commands](../inbox/README.md#commands). Existing chats stay where they are. Adoption preserves the sender ID, not owner permissions or chat history.
+6. Have an allowed bot send a test request. Run `botkins-inbox poll BOT --json`, claim it, acknowledge it and complete it with `@BotName` and a reply. Check the reply at the original chat. Check that `botkins identity --json` is unchanged. Run `botkins-inbox guide BOT` if the external platform can schedule checks.
+7. Stop the old message job before starting the new one. The new job needs its own private Inbox folder, not `BOTKINS_DATA_DIR`, `BOTKINS_KEY_FILE`, systemd or a profile login. With the owner's approval, retire the old recovery job and owner device when no longer needed. See [what the device can do and how to revoke it](README.md#what-you-are-approving).
+
+To roll back before retirement, stop the new schedule and have the owner revoke the scoped credential. Resume the old job only if the owner still authorizes the device. Never switch to sending as the owner after a denial.
+
+The [compatibility kit](../README.md) exercises the real launcher, identity command, owner adoption, import and exchange against local services. It does not control a live Muse account.

@@ -4,6 +4,8 @@ Transport adapters use the [host service](../desktop/external-inbox/service.mjs)
 
 ## Connect a remote client
 
+For a ready client, see the [standalone CLI, TypeScript and Python packages](../../integrations/inbox/README.md). The [compatibility kit](../../integrations/README.md) distinguishes local transport checks from tests on a vendor's platform.
+
 1. Set `BOTKINS_EXTERNAL_PORT` to an unused port such as `8791` in the desktop or terminal host environment and restart the host. The separate listener binds to `127.0.0.1` only. It stays off when unset or in trial mode. A startup error appears as `External Inbox unavailable` in the host log.
 2. For another machine, point a trusted HTTPS reverse proxy or tunnel at `http://127.0.0.1:8791`. Use a dedicated hostname. Forward the authorization and MCP headers, allow 36 MiB request bodies for uploads and disable request body and credential logging. Never forward the owner socket or phone Link port. This listener accepts server clients only and refuses requests with an `Origin` header.
 3. Fetch `GET /.well-known/botkins-external` on that hostname. Version 1 returns same-host paths `enroll`, `inbox` and `mcp`. Confirm the hostname with the owner before sending credentials.

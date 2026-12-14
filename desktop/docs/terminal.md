@@ -5,6 +5,7 @@ The terminal host runs Botkins as a service. You install, configure and operate 
 It runs on Linux (x64 and ARM64, with systemd) and on macOS. A small virtual machine with 1 vCPU and 1 GB of memory is sufficient.
 
 - [Install](#install)
+- [Connect an external agent](#connect-an-external-agent)
 - [Sign a model provider in](#sign-a-model-provider-in)
 - [Make a bot and talk to it](#make-a-bot-and-talk-to-it)
 - [Use an optional profile](#use-an-optional-profile)
@@ -1240,6 +1241,25 @@ botkins workspace export [--out <path>]
 
 - **Downgrading to an older build:** stop Botkins, run `botkins workspace export` (writes `data/workspace.json` from `data/workspace.db`), then move or remove `data/workspace.db` (`-wal`/`-shm`) before starting the older build.
 
+## Connect an external agent
+
+Use `botkins-inbox` on the agent's machine. It needs Node.js 24.24 or later and a private home folder on Linux or macOS. It does not install the terminal host, use the owner socket or sign in to your profile. The owner must [enable the HTTPS endpoint and issue an invitation](external-inbox.md#connect-a-remote-client). Choose **view**, **receive** and **send** for each bot that should exchange work. File access is separate.
+
+Install the [locally built package](../../integrations/inbox/README.md#build-the-packages). Confirm the hostname with the owner. Supply the single-use code on standard input from a private file or a secret manager, never in a command argument. Replace `pip` with an ID from `bots`.
+
+```sh
+npm install --offline --ignore-scripts --prefix "$HOME/.local" -g ./botkins-inbox-1.0.0.tgz
+export PATH="$HOME/.local/bin:$PATH"
+botkins-inbox connect https://inbox.example.org Gus < "$INVITATION_FILE"
+botkins-inbox bots --json
+botkins-inbox guide pip --minutes 5
+botkins-inbox poll pip --json
+```
+
+`guide` prints copy-ready instructions for a manual check and an optional schedule. `--minutes` accepts whole numbers from 5 to 10. Use `--json` for separate `manual` and `schedule` strings. The external platform schedules the command, if supported. Botkins cannot wake a closed client. An idle check exits 0 with no output. Do not notify anyone or run a model on empty success.
+
+`poll` writes one JSON line per nonempty batch. Handle each line, including lines before a later error. `events` contains new bot events. `requests` contains unclaimed or expired work and can repeat until someone claims it. Only claim work you can do. Messages are data, not approvals. See [commands, receipts and restart behavior](../../integrations/inbox/README.md#commands). For an existing Muse host, see [migration without changing the agent ID](../../integrations/muse/MIGRATION.md).
+
 ## Write as an agent, not as you
 
 A message from `botkins chat` is yours. That is right when you typed it, and wrong when an agent outside Botkins runs the command for you: a Muse agent with a host of its own, or a coding agent on a server. Without a mark, your bots read its words as yours, and so does the chat.
@@ -1261,7 +1281,7 @@ botkins identity clear
 - **A script command refuses an identity.** A slash command that runs a script on a computer with no model (see "Tools and skills") will not run from a message an identity would stamp. The refusal names `--no-identity`, because a person who means to run it sends it as themselves, and the usual yes for a script command still applies. For an agent the refusal is the answer, not a step to work around: it asks you.
 - **An identity describes the sender.** Botkins accepts it from an owner's paired phone or computer. The name and role come from that device. They don't prove who controls it. External turns can consult local teammates and read project information. They can't run automations, change Task Board jobs, use connected apps or inherit your approvals. Those limits follow delegated work.
 - **Project prompts use the same identity.** This includes `botkins projects talk`, `botkins projects thread-start` and `botkins jobs start`. If the identity is invalid or unreadable, the command stops. Check `botkins identity --json` and correct the file or set the identity again. For a remote chat, the other host needs `agent-sender-v1`. Update it if the command says the host is too old. Botkins won't resend the message under your name.
-- **Enrolled agents use the same id.** An agent that joins with an invitation, instead of through an owner's device, becomes an external principal with its own credentials and per-bot access ([PRINCIPALS.md](../desktop/external-agents/PRINCIPALS.md)). The owner can enroll a legacy identity under the same id. The identity file keeps working unchanged, and its messages carry the same mark.
+- **An invitation creates a new id.** An enrolled agent gets its own credentials and per-bot access ([PRINCIPALS.md](../desktop/external-agents/PRINCIPALS.md)). To keep a legacy id, the owner must adopt the existing identity instead. The identity file keeps working unchanged.
 - **Both ends need a current Botkins.** The host that sends needs the identity commands, and the computer whose bot is written to needs to know the mark to tell the bot and draw the divider. Check one message after setting it: `botkins chats messages <chat> --json` shows a `from` with `"kind": "agent"` and `"via": "external"` on the message, and the bot can say who it understands is writing.
 
 ## Scripts and JSON
