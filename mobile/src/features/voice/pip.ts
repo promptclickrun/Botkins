@@ -1,6 +1,7 @@
 // Coordinator for the native floating Picture-in-Picture (PiP) voice avatar window.
 // Pure TypeScript (no React Native or image asset imports) so it can be unit-tested directly.
 import { type FourColors, parseHex, TEMPLATES } from "@/data/lookTemplates";
+import { type ResourceHandle, trackResource } from "@/state/ledger";
 import type { BotkinLook } from "@/link/types";
 import type { VoicePiPAction, VoicePiPStartOptions, VoicePiPUpdateOptions } from "../../../modules/botkins-audio";
 import type { LiveStatus } from "./live/types";
@@ -106,6 +107,8 @@ export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBr
   let lastStatus: LiveStatus | null = null;
   let lastMuted: boolean | null = null;
   let lastLevel = 0;
+  let latestLevel = 0;
+  let rendering: ResourceHandle | null = null;
   let lastSentAt = 0;
 
   const supported = () => {
@@ -117,9 +120,16 @@ export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBr
     }
   };
 
+  function hide() {
+    rendering?.release();
+    rendering = null;
+  }
+
   function stop() {
     if (!active) return;
     active = false;
+    hide();
+    latestLevel = 0;
     lastStatus = null;
     lastMuted = null;
     lastLevel = 0;
@@ -133,6 +143,18 @@ export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBr
       void Promise.resolve(native?.stop()).catch(() => {});
     } catch {
       // Best effort cleanup.
+    }
+  }
+
+  function send(status: LiveStatus, muted: boolean, level: number) {
+    lastStatus = status;
+    lastMuted = muted;
+    lastLevel = level;
+    lastSentAt = now();
+    try {
+      native?.update({ status: liveWireStatus(status), muted, level });
+    } catch {
+      // Ignore transient native update error.
     }
   }
 
@@ -150,9 +172,18 @@ export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBr
       try {
         subscription = native.addListener("action", (event) => {
           if (!active) return;
-          if (event.type === "toggleMute") onToggleMute();
-          else if (event.type === "closed") onClose();
-          else if (event.type === "restored") onRestore?.();
+          if (event.type === "started") {
+            rendering ??= trackResource("animation", "VoicePiP", "visible");
+            // A quiet mic may send no more level events after entry.
+            if (lastStatus && lastMuted !== null && latestLevel !== lastLevel) {
+              send(lastStatus, lastMuted, latestLevel);
+            }
+          } else if (event.type === "toggleMute") onToggleMute();
+          else {
+            hide();
+            if (event.type === "closed") onClose();
+            else if (event.type === "restored") onRestore?.();
+          }
         });
       } catch {
         subscription = null;
@@ -180,21 +211,13 @@ export function createVoicePiPBridge(options: VoicePiPBridgeOptions): VoicePiPBr
       }
       const clamped = Number.isFinite(next.level) ? Math.max(0, Math.min(1, next.level)) : 0;
       const stateChanged = next.status !== lastStatus || next.muted !== lastMuted;
-      const current = now();
+      latestLevel = clamped;
       if (!stateChanged) {
-        if (current - lastSentAt < throttleMs) return;
+        if (!rendering || now() - lastSentAt < throttleMs) return;
         const delta = Math.abs(clamped - lastLevel);
         if (delta < 0.02 && !(clamped === 0 && lastLevel > 0)) return;
       }
-      lastStatus = next.status;
-      lastMuted = next.muted;
-      lastLevel = clamped;
-      lastSentAt = current;
-      try {
-        native.update({ status: liveWireStatus(next.status), muted: next.muted, level: clamped });
-      } catch {
-        // Ignore transient native update error.
-      }
+      send(next.status, next.muted, clamped);
     },
     stop,
   };

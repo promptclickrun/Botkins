@@ -3418,6 +3418,7 @@ export class LinkHost extends EventEmitter {
     let deliveredChats;
     const deliveredChatPages = [];
     const deliveredReasoning = [];
+    let growingThoughtsOnly = session.noText;
     const deliveredText = [];
     for (const name of values.names ?? this.names(partWatching)) {
       let part = values.get(quiet && name === "live" ? "quietLive" : name);
@@ -3505,6 +3506,10 @@ export class LinkHost extends EventEmitter {
         : sent?.snapshot || (known[key] > 0 && known[key] !== version) ? null : undefined;
       if (delta !== undefined) {
         parts.push(JSON.stringify(key) + ":" + JSON.stringify(delta));
+        // Activity can ask for thinking without streaming replies. Only coalesce suffixes
+        // of unfinished thoughts, never a reset, edit, new thought, completion or clear.
+        growingThoughtsOnly &&= !!delta && !delta.order && !delta.remove &&
+          delta.items.every(item => item.from > 0 && item.finished == null && item.add);
         deliveredReasoning.push([chat, { version, snapshot }]);
       }
     }
@@ -3518,7 +3523,10 @@ export class LinkHost extends EventEmitter {
       const remaining = Math.max((session.lastProgress ?? -Infinity) + SUMMARY_PUMP_MS, throttle && interval ? (session.lastNews ?? 0) + interval : 0) - now;
       if (remaining > 0) return Math.min(remaining, pending);
     } else {
-      const gap = chunks && textOnly ? (live ? replyMs : this.chunkTiming.every) : textOnly ? Math.max(interval, TEXT_PUMP_MS) : interval || TEXT_PUMP_MS;
+      const thinkingOnly = growingThoughtsOnly && deliveredReasoning.length === parts.length;
+      const gap = thinkingOnly ? this.chunkTiming.every
+        : chunks && textOnly ? (live ? replyMs : this.chunkTiming.every)
+        : textOnly ? Math.max(interval, TEXT_PUMP_MS) : interval || TEXT_PUMP_MS;
       const last = chunks && live && textOnly ? session.lastWords : session.lastNews;
       const remaining = (last ?? 0) + gap - now;
       if (throttle && (textOnly || interval) && remaining > 0 && !(first && textOnly)) return Math.min(remaining, pending);

@@ -268,3 +268,72 @@ test("a page that changed while kept sends the new messages on return", async (t
   assert.equal(wire.pages, 2);
   assert.equal(useApp.getState().chats[mine.id]?.messages.at(-1)?.text, "Finished while hidden");
 });
+
+for (const [route, relay, stream] of [["direct follow", false, true], ["direct poll", false, false], ["relay", true, true]] as const) {
+  test(`${route}: Activity coalesces growth of one thought without holding a request or its final text`, async t => {
+    const { backend, runs, client, start, advance } = await setup(t, relay, { textStreaming: () => "whole" }, { stream });
+    const run = runs[0];
+    const id = run.chatId;
+    const thought = { id: "t", text: "Checking ", started: Date.now(), finished: undefined as number | undefined };
+    Object.assign(run, { reasoning: [thought] });
+    backend.state.thinking[id] = thought.text;
+    backend.changed();
+    client.watch([id], undefined, []);
+    client.watchReasoning([id]);
+    await start();
+    const received = () => useApp.getState().running[id]?.reasoning?.[0];
+    assert.equal(received()?.text, "Checking ");
+    let updates = 0;
+    t.after(useApp.subscribe((state, prev) => {
+      if (state.running[id]?.reasoning !== prev.running[id]?.reasoning) updates++;
+    }));
+    for (let i = 0; i < 45; i++) {
+      thought.text += "word ";
+      backend.state.thinking[id] = thought.text;
+      backend.changed();
+      await advance(100);
+    }
+    assert.ok(updates >= 2 && updates <= 3, `expected live thought batches, got ${updates}`);
+    backend.state.requests.push({ id: "ask", botId: "helper", chatId: id, title: "Continue?", kind: "permission" });
+    backend.changed();
+    await advance(100);
+    assert.equal(useApp.getState().parts.live?.requests.at(-1)?.id, "ask");
+    assert.equal(received()?.text, thought.text);
+    thought.text += "done";
+    thought.finished = Date.now();
+    backend.changed();
+    await advance(300);
+    assert.equal(received()?.text, thought.text);
+    assert.equal(received()?.finished, thought.finished);
+  });
+}
+
+for (const relay of [false, true]) {
+  test(`${relay ? "relay" : "direct"}: returning from Activity streams the first reply during a pending thought`, async t => {
+    let readingReply = false;
+    const { backend, runs, client, start, advance } = await setup(t, relay, {
+      textStreaming: () => readingReply ? "chunks" : "whole",
+    });
+    const id = runs[0].chatId;
+    const thought = { id: "t", text: "Checking", started: Date.now() };
+    Object.assign(runs[0], { reasoning: [thought] });
+    backend.state.thinking[id] = thought.text;
+    backend.changed();
+    client.watch([id], undefined, []);
+    client.watchReasoning([id]);
+    await start();
+    thought.text += " the latest";
+    backend.state.thinking[id] = thought.text;
+    backend.changed();
+    await advance(100);
+    readingReply = true;
+    client.watch([id]);
+    client.textStreamingChanged();
+    await settle();
+    backend.state.streams[id] = "First";
+    backend.changed();
+    await advance(100);
+    await advance(16);
+    assert.equal(useApp.getState().texts[id]?.stream, "First");
+  });
+}

@@ -1,8 +1,8 @@
 // Floating Picture-in-Picture animated avatar window for background live voice on iOS.
 //
 // Uses AVPictureInPictureController with an AVSampleBufferDisplayLayer (iOS 15+, requires only
-// UIBackgroundModes: ["audio"] — no CallKit or VoIP entitlements). While a live voice session is
-// active, a 1x1 invisible host view feeds Retina-resolution (720-1440px, dynamically adapted via
+// UIBackgroundModes: ["audio"] — no CallKit or VoIP entitlements). A 1x1 host view primes one
+// frame for auto-entry. Only the floating window streams Retina frames (720-1440px, adapted via
 // didTransitionToRenderSize) vector CoreGraphics frames of the bot's Bloub character with
 // audio-reactive glow rings, natural eye blinks, and live status pill.
 // Swiping home or switching apps automatically pops the floating square avatar window into PiP.
@@ -278,7 +278,7 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
 
     let createdTimebase = tb
     let initialPixelSize = Self.alignedPixelSize(Self.designSize * screenScale)
-    // Establish 1:1 Retina aspect ratio immediately before backgrounding.
+    // One sample primes automatic PiP. Leave the render queue idle until entry.
     renderQueue.async { [weak self] in
       guard let self else { return }
       self.renderLayer = displayLayer
@@ -291,7 +291,6 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
       self.ensurePixelBufferPool()
       self.renderFrame()
     }
-    startRenderTimer()
   }
 
   func update(options: PiPUpdateOptions) {
@@ -305,9 +304,7 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     if mutedChanged {
       DispatchQueue.main.async { [weak self] in
         self?.pipController?.invalidatePlaybackState()
-      }
-      renderQueue.async { [weak self] in
-        self?.renderFrame()
+        // Visible PiP picks up the change on its next frame.
       }
     }
   }
@@ -373,8 +370,16 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
 
   // MARK: - AVPictureInPictureControllerDelegate
 
+  func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+    guard isRunning, pictureInPictureController === pipController else { return }
+    // Refresh the sample with the current call state during the transition.
+    renderQueue.async { [weak self] in self?.renderFrame() }
+  }
+
   func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+    guard isRunning, pictureInPictureController === pipController, !isPiPActive else { return }
     isPiPActive = true
+    startRenderTimer()
     restoring = false
     onAction(["type": "started"])
     renderQueue.async { [weak self] in
@@ -386,12 +391,18 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     _ pictureInPictureController: AVPictureInPictureController,
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
   ) {
+    guard isRunning, pictureInPictureController === pipController else {
+      completionHandler(false)
+      return
+    }
     restoring = true
     onAction(["type": "restored"])
     completionHandler(true)
   }
 
   func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+    guard pictureInPictureController === pipController else { return }
+    stopRenderTimer()
     let wasRestoring = restoring
     restoring = false
     isPiPActive = false
@@ -404,6 +415,8 @@ private final class VoicePiPController: NSObject, AVPictureInPictureControllerDe
     _ pictureInPictureController: AVPictureInPictureController,
     failedToStartPictureInPictureWithError error: Error
   ) {
+    guard pictureInPictureController === pipController else { return }
+    stopRenderTimer()
     isPiPActive = false
   }
 

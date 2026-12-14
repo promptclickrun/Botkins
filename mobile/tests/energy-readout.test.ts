@@ -181,3 +181,16 @@ test("the energy switch persists, counts store commits only while on, and tells 
   assert.equal(ledger.isLedgerEnabled(), true);
   energy.setEnergySwitch(false);
 });
+
+test("a release from a previous collection cannot erase a live record or restore old data", () => {
+  setLedgerSwitch(true);
+  const old = trackResource("timer", "previous", "old");
+  setLedgerSwitch(false);
+  setLedgerSwitch(true);
+  const current = trackResource("poll", "current", "new");
+  old.release();
+  const snapshot = ledgerSnapshot();
+  assert.deepEqual(snapshot.active.map(entry => entry.owner), ["current"]);
+  assert.deepEqual(snapshot.recentStopped, []);
+  current.release();
+});

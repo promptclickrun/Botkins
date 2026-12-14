@@ -9,7 +9,8 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
 import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createStore, type StoreApi, useStore } from "zustand";
+import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
 import Animated, { FadeIn, ReduceMotion, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
@@ -393,6 +394,26 @@ function QuoteBar({ text, onRemove }: { text: string; onRemove: () => void }) {
 
 const nameFromUri = (uri: string, fallback: string) => decodeURIComponent(uri.split("/").pop() || "") || fallback;
 
+/** One store for the lifetime of this chat screen, including when the voice dock covers the field.
+ * Only the composer follows each edit. The header cares when typing starts or stops. */
+export function useComposerDraft(chatId: string) {
+  const store = useMemo(() => createStore<string>(() => drafts.get(chatId)?.text ?? ""), [chatId]);
+  const hasText = useStore(store, text => text.trim().length > 0);
+  useLayoutEffect(() => store.subscribe(text => keepDraft(chatId, { text })), [chatId, store]);
+  return { store, hasText };
+}
+
+type DraftProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange" | "onSend"> & {
+  draft: StoreApi<string>;
+  onSend: (text: string, options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
+};
+
+export function ComposerWithDraft({ draft, onSend, ...props }: DraftProps) {
+  const value = useStore(draft);
+  return <Composer {...props} value={value} onChange={draft.setState}
+    onSend={(options, mentions) => onSend(draft.getState(), options, mentions)} />;
+}
+
 export function Composer({
   chatId,
   botId,
@@ -556,10 +577,13 @@ export function Composer({
   const knownCaps = useMemo(() => catalogWithOptions(catalog.items ?? [], pickedCaps), [catalog.items, pickedCaps]);
   const slash = focused && hasSlashText ? slashMenu(parseSlashInput(value, clampedCaret), knownCaps) : null;
   const typedSub = slash?.mode === "subcommand" ? slash : null;
-  const roster = group ? (members ?? []).flatMap((id) => bots.get(id) ?? []) : teammates([...bots.values()], botId, teamworkOn);
-  const segments = promptSegments(value, knownCaps, referenceLabels(
+  // Ordinary typing needs neither the full bot roster nor the record and command indexes.
+  const roster = !value.includes("@") ? [] : group
+    ? (members ?? []).flatMap((id) => bots.get(id) ?? [])
+    : teammates([...bots.values()], botId, teamworkOn);
+  const segments = /[/@#]/.test(value) ? promptSegments(value, knownCaps, referenceLabels(
     refs.map(refLabel), mentions, [...chatPeople, ...roster, ...(group ? [{ name: "everyone" }] : [])], records.data,
-  ));
+  )) : [];
   const labels = tagLabels(segments);
   const taggedText = labels.length ? segments.map((part, i) => part.kind === "text" ? part.text : (
     <Text key={i} style={{ backgroundColor: colors.accentSoft, color: colors.ink }}>
@@ -834,6 +858,10 @@ export function Composer({
   const [measure, setMeasure] = useState({ lines: 1, widest: 0, lineHeight: type.body.lineHeight, height: type.body.lineHeight });
   const leading = ROW;
   const compactWidth = rowWidth > 0 && trailingWidth > 0 ? Math.max(0, rowWidth - leading - trailingWidth - 8) : 0;
+  // A changed glyph width matters only at the expansion boundary. Retain the exact width
+  // for rotation and changes to the controls without a second render for every keystroke.
+  const latestMeasure = useRef(measure);
+  useLayoutEffect(() => setMeasure(latestMeasure.current), [compactWidth]);
   const expanded = composerExpanded({ text: value, lines: measure.lines, widest: measure.widest, compactWidth });
   const geometry = editorGeometry({ lineHeight: measure.lineHeight, contentHeight: measure.height });
   // Animate only while typing: a chat switch or a restored draft lands in place.
@@ -981,7 +1009,11 @@ export function Composer({
                     lineHeight: Math.ceil(lines[0].height),
                     height: Math.ceil(lines.reduce((sum, line) => sum + line.height, 0)),
                   };
-                  setMeasure((last) => (last.lines === next.lines && last.widest === next.widest && last.lineHeight === next.lineHeight && last.height === next.height ? last : next));
+                  latestMeasure.current = next;
+                  if (next.lineHeight !== measure.lineHeight || next.height !== measure.height ||
+                    next.lines !== measure.lines || (compactWidth > 0 && (next.widest > compactWidth) !== (measure.widest > compactWidth))) {
+                    setMeasure(next);
+                  }
                 }}
                 style={[type.body, { position: "absolute", top: 0, left: 0, width: measureWidth, opacity: 0 }]}
               >

@@ -6,7 +6,7 @@
 // 3. Keeps composer-model's right hitSlop at 0 so it never overlaps into Send.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, createRef, useState } from "react";
+import { act, createElement as el, createRef, Profiler, useState } from "react";
 import * as compose from "../src/features/chat/compose";
 import * as rail from "../src/features/chat/rail";
 import { mount, phoneModule } from "./render-phone";
@@ -19,6 +19,8 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
   const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   const hapticCalls = { tap: 0, select: 0 };
 
+  const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
+  for (const [id, draft] of overrides.drafts ?? []) split.drafts.set(id, draft);
   const ComposerMod = phoneModule("../src/features/chat/Composer", {
     "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", p, p.children as never) },
     "expo-router": { router: { push() {} } },
@@ -62,7 +64,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
     },
     "@/features/models/ModelPickerHost": { usePickerHost: () => ({ live: true, access: { member: false, manage: true } }) },
     "./people": { chatMentionPeople: () => [], myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
-    "./split": { drafts: overrides.drafts ?? new Map(), keepDraft: () => {} },
+    "./split": split,
     "@/state/link": { api: { "link.chat.typing": async () => {} }, attempt: async () => {} },
     "@/state/store": { showToast: () => {} },
     "@/link/pr-reference": { draftPulls: () => [] },
@@ -585,4 +587,109 @@ test("a member without chat controls can queue text but cannot interrupt, stop, 
     const attach = screen.root.root.find(n => n.props.accessibilityLabel === "Attach");
     assert.match(attach.props.accessibilityHint, /role/);
   }
+});
+
+test("the iOS field ignores width-only text measurements until they change its layout", async t => {
+  const { ComposerMod } = loadComposer();
+  let commits = 0;
+  const screen = await mount(el(Profiler, { id: "composer", onRender: () => { commits++; } },
+    el(ComposerMod.Composer, {
+      chatId: "layout", botId: "bot", bots: new Map(), model: { name: "Model", provider: "copilot" },
+      value: "hello", onChange() {}, inputRef: createRef(), keyboardProgress: { value: 1 }
+    })));
+  t.after(screen.unmount);
+  const surface = screen.root.root.findByProps({ testID: "composer-surface" });
+  const size = (width: number) => ({ nativeEvent: { layout: { width } } });
+  const boxes = () => surface.findAll(n => n.type === ("View" as never) && !!n.props.onLayout);
+  await act(async () => {
+    boxes()[0].props.onLayout(size(360));
+    boxes().at(-1)!.props.onLayout(size(108));
+  });
+  const measure = (width: number, count = 1) => act(async () => {
+    const copy = surface.find(n => !!n.props.onTextLayout);
+    copy.props.onTextLayout({ nativeEvent: { lines: Array.from({ length: count }, () => ({ width, height: 24 })) } });
+  });
+  const field = () => surface.findByProps({ testID: "composer-input" });
+  await measure(20);
+  commits = 0;
+  for (const width of [40, 60, 80, 100]) await measure(width);
+  assert.equal(commits, 0, "a wider line that still fits needs no second composer render");
+  await measure(220);
+  assert.equal(commits, 1, "crossing the compact width expands the field");
+  await measure(250);
+  assert.equal(commits, 1);
+  await measure(250, 4);
+  assert.equal(field().props.scrollEnabled, true);
+  await measure(80);
+  assert.equal(field().props.scrollEnabled, false);
+});
+
+test("ordinary typing stays inside the field and sends the freshest draft even during a reply", async t => {
+  const { ComposerMod } = loadComposer();
+  const typing: boolean[] = [];
+  const sent: string[] = [];
+  const ref = createRef();
+  function Chat() {
+    const { store, hasText } = ComposerMod.useComposerDraft("test");
+    typing.push(hasText);
+    return el(ComposerMod.ComposerWithDraft, {
+      draft: store, chatId: "test", botId: "test", working: true, bots: new Map(),
+      model: { name: "Model", provider: "copilot" }, inputRef: ref, keyboardProgress: { value: 1 },
+      onSend: async (value: string) => {
+        sent.push(value);
+        store.setState("");
+        return true;
+      }
+    });
+  }
+  const screen = await mount(el(Chat));
+  t.after(screen.unmount);
+  const field = () => screen.root.root.findByProps({ testID: "composer-input" });
+  const input = field();
+  for (const value of ["i", "it", "its", "it’s", "it’s ready"]) {
+    await act(async () => field().props.onChangeText(value));
+  }
+  assert.deepEqual(typing, [false, true], "the chat only needs to know when typing starts");
+  assert.equal(field(), input);
+  assert.equal(field().props.value, undefined, "native editing stays uncontrolled");
+  const send = screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send");
+  await act(async () => {
+    field().props.onChangeText("it’s ready!");
+    send.props.onPress();
+  });
+  assert.deepEqual(sent, ["it’s ready!"]);
+  assert.deepEqual(typing, [false, true, false]);
+});
+
+test("switching chats and restoring a failed send keep unsent edits with their own chat", async t => {
+  const drafts = new Map([["a", { text: "First" }], ["b", { text: "Second" }]]);
+  const { ComposerMod } = loadComposer({ drafts });
+  function Chat({ id }: { id: string }) {
+    const { store } = ComposerMod.useComposerDraft(id);
+    return el(ComposerMod.ComposerWithDraft, {
+      draft: store, chatId: id, botId: "test", bots: new Map(), key: id, inputRef: createRef(),
+      model: { name: "Model", provider: "copilot" }, keyboardProgress: { value: 1 },
+      onSend: async (value: string) => {
+        store.setState("");
+        await Promise.resolve();
+        store.setState((current: string) => [value, current].filter(Boolean).join("\n"));
+        return false;
+      },
+    });
+  }
+  const screen = await mount(el(Chat, { id: "a" }));
+  t.after(screen.unmount);
+  const field = () => screen.root.root.findByProps({ testID: "composer-input" });
+  const switchTo = (id: string) => act(async () => screen.root.update(el(Chat, { id })));
+  assert.deepEqual(field().children, ["First"]);
+  await act(async () => field().props.onChangeText("First draft"));
+  await switchTo("b");
+  assert.deepEqual(field().children, ["Second"]);
+  await switchTo("a");
+  assert.deepEqual(field().children, ["First draft"]);
+  await act(async () => {
+    screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress();
+    field().props.onChangeText("new edit");
+  });
+  assert.deepEqual(field().children, ["First draft\nnew edit"]);
 });

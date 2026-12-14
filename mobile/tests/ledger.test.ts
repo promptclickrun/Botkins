@@ -64,3 +64,24 @@ test("enabled ledger tracks start, ticks, failures, stop, and reports zero activ
   assert.equal(bgSnap.recentStopped.length, 5);
   assert.ok(bgSnap.recentStopped.every((e) => typeof e.stoppedAt === "number" && e.stoppedAt >= e.startedAt));
 });
+
+test("restarting counts keeps live handles and resets their intervals and failures", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1 });
+  setLedgerEnabled(true);
+  const timer = trackResource("timer", "readout", "refresh");
+  timer.bump(3);
+  timer.fail("old failure");
+  t.mock.timers.tick(1000);
+  resetLedger();
+  const current = ledgerSnapshot();
+  assert.equal(current.activeByKind.timer, 1);
+  assert.equal(current.active[0].startedAt, 1001);
+  assert.equal(current.active[0].ticks, 0);
+  assert.equal(current.active[0].lastFailure, undefined);
+  const poll = trackResource("poll", "sync", "follow");
+  timer.bump();
+  timer.release();
+  assert.equal(ledgerSnapshot().recentStopped[0].ticks, 1);
+  assert.deepEqual(ledgerSnapshot().active.map(entry => entry.owner), ["sync"]);
+  poll.release();
+});
