@@ -181,6 +181,8 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   if (sheet && !hosted && (!controls.has('number') || !controls.has('cvc') ||
       !(controls.has('expiry') || (controls.has('expMonth') && controls.has('expYear'))))) return reject('no_card_fields');
   const form = formOf(button || controls.values().next().value);
+  const required = el => el.required || el.getAttribute("aria-required")?.trim().toLowerCase() === "true";
+  const requiredFields = [...controls.keys()].filter(key => card && required(controls.get(key)));
   if (sheet && [...controls.values()].some(el => formOf(el) !== form)) return reject('ambiguous_scope');
   const container = '[data-testid*="checkout" i],[class*="checkout" i],[id*="checkout" i],[class*="payment" i],[id*="payment" i]';
   const scope = group || (form || button || controls.values().next().value)?.closest(container) || form || doc;
@@ -265,7 +267,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
     const value = amounts.values().next().value;
     return amounts.size === 0 ? null : amounts.size === 1 && Number.isSafeInteger(value) ? value : -1;
   };
-  const check = (expected) => {
+  const check = (expected, submitting = false) => {
     if (!live() || merchant() !== account) throw new Error();
     const now = fields();
     const current = pick(buttons(), equivalent);
@@ -277,7 +279,12 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
         current.shared !== shared || controls.size !== now.size ||
         (button && formOf(button) !== form) || children.some((el, i) => sources[i] &&
           (!usable(el) || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
-    for (const [key, el] of controls) if (el !== now.get(key) || formOf(el) !== form) throw new Error();
+    for (const [key, el] of controls) {
+      if (el !== now.get(key) || formOf(el) !== form) throw new Error();
+      if (card && (requiredFields.includes(key) !== required(el) || (submitting && required(el) && !el.value.trim()))) {
+        return { refused: "order_mismatch" };
+      }
+    }
     if (!destinationOK() || actionKey() !== action) return { refused: "cross_site_action" };
     // The shared order proof reads the merchant total. Independently check
     // processor totals, if present, without treating a line price as the total.
@@ -294,7 +301,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   });
   return {
     inspect() {
-      return { ...check(), identity, action, account, fields: [...controls.keys()], pay: Boolean(button),
+      return { ...check(), identity, action, account, fields: [...controls.keys()], requiredFields, pay: Boolean(button),
         children: sources };
     },
     child(i) { return children[i]; },
@@ -330,7 +337,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
       }
     },
     submit(expected, order) {
-      const result = check(expected);
+      const result = check(expected, true);
       if (result.refused) return result;
       if (!button || button.matches(':disabled,[aria-disabled="true"]')) return { refused: "no_submit_button" };
       // Never put payment fields in a GET URL, even on the approved origin.
@@ -477,7 +484,7 @@ class Checkout {
     this.submitter = buttons[0];
     this.id = createHash("sha256").update(JSON.stringify([
       this.tab.id, this.version, this.method, this.account,
-      this.frames.map(f => [f.key, f.info.identity, f.info.action, f.info.fields]),
+      this.frames.map(f => [f.key, f.info.identity, f.info.action, f.info.fields, f.info.requiredFields]),
     ])).digest("hex");
     return true;
   }
@@ -485,7 +492,7 @@ class Checkout {
   // Compare destinations across a host-initiated reload, where DOM and loader IDs must change.
   destinations() {
     return JSON.stringify([this.method, this.account, this.frames.map(({ frame, info }) =>
-      [frame.url, frame.urlFragment, info.action, info.fields, info.pay])]);
+      [frame.url, frame.urlFragment, info.action, info.fields, info.requiredFields, info.pay])]);
   }
 
   async visit(sessionId, tree, origin, depth) {
@@ -547,7 +554,7 @@ class Checkout {
     }
   }
 
-  async verify(amount) {
+  async verify(amount, submitting = false) {
     const keys = new Set();
     const collect = tree => {
       keys.add(frameKey(tree.frame));
@@ -557,7 +564,7 @@ class Checkout {
     if (this.frames.some(f => !keys.has(f.key))) throw new Error();
     for (const f of this.relevant) {
       const needsAmount = f.info.value != null;
-      const check = await f.run(function(expected) { return this.check(expected); }, needsAmount ? amount : null);
+      const check = await f.run(function(expected, submitting) { return this.check(expected, submitting); }, needsAmount ? amount : null, submitting);
       if (check.refused) return check;
       if (check.value != null && check.value !== amount) return { refused: "amount_mismatch", value: check.value };
     }
@@ -579,6 +586,11 @@ class Checkout {
     };
     const before = await this.verify(amount);
     if (before.refused) return outcome(before);
+    // Check every processor frame before writing even the first field.
+    if (this.card && args.submit && this.recipients.some(({ info }) => info.requiredFields.some(key =>
+      key === "expiry" ? !args.card.expMonth || !args.card.expYear : !String(args.card[key] ?? "").trim()))) {
+      return outcome({ refused: "order_mismatch" });
+    }
     const guards = [];
     for (const [sessionId, guard] of this.sessions) {
       const frame = this.frames.find(f => f.sessionId === sessionId);
@@ -614,7 +626,7 @@ class Checkout {
     for (const recipient of this.recipients) {
       if (recipient.webAccount && await recipient.merchant() !== this.account) throw new Error();
     }
-    const last = await this.verify(amount);
+    const last = await this.verify(amount, args.submit === true);
     if (last.refused) return outcome(last);
     if (!guarded()) return outcome({ refused: "cross_site_action" });
     if (args.submit !== true) return outcome();
@@ -856,6 +868,7 @@ export class NativePayments {
         if (check.refused || !check.value) return { supported: false, refusalCode: REFUSALS.has(check.refused) ? check.refused : 'total_unreadable' };
         this.inspections.set(tab, { id: checkout.id, card });
         return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
+          ...(card && { requiredCardFields: checkout.recipients.flatMap(f => f.info.requiredFields) }),
           ...(dirty && { tabId: tab.id, ...(args.savedCardReview && { docToken: tab.docToken }) }),
           ...(checkout.processor && { processor: checkout.processor, savedCardReview: checkout.id }),
           ...(!card && { merchantAccountId: checkout.account }) };

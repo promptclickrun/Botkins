@@ -8,10 +8,14 @@ export type WalletReview = {
   total: string;
   items: { label: string; detail: string; amount: string }[];
   costs: { label: string; amount: string }[];
-  cards: { key: string; brand: string; last4: string }[];
+  cards: { key: string; brand: string; last4: string; nickname?: string; unavailable?: string }[];
 };
 
 export type WalletSheet = { view: WalletReview; decide: (card: string | null) => void };
+
+export function initialWalletCard(view: WalletReview) {
+  return view.cards.length === 1 && !view.cards[0].unavailable ? view.cards[0].key : null;
+}
 
 export async function reviewWallet(
   send: (context: Record<string, unknown>) => Promise<{ route: string; walletReview?: WalletReview } | null>,

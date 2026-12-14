@@ -67,8 +67,37 @@ export function buildPaymentApprovalA2uiMessages({
   ];
 }
 
-export function walletReview({ bot, order, currency, amount }, review, cards) {
+export function missingWalletField(required, card) {
+  if (required.includes("cvc") && !card.cvc) return "This store requires a security code. Update the card in Wallet or choose another card.";
+  if (required.includes("cardholderName") && !card.cardholderName?.trim()) return "Add the cardholder name in Wallet or choose another card.";
+  if (required.includes("postalCode") && !card.postalCode?.trim()) return "Add the billing postal code in Wallet or choose another card.";
+}
+
+export function walletReview({ bot, order, currency, amount, requiredCardFields }, review, cards) {
   const money = value => formatMinorUnits(value, currency);
+  const choices = cards.map(({ key, entry, cvv }) => {
+    const { brand, last4, cardholderName, billingZip } = entry.card;
+    const name = entry.name.normalize("NFKC").trim().replace(/\s+/gu, " ");
+    // A free-form credential name might itself contain a card number or code.
+    const nickname = /^[\p{L}\p{M} .’'&-]+$/u.test(name) ? name : undefined;
+    const unavailable = missingWalletField(requiredCardFields, { cvc: cvv, cardholderName, postalCode: billingZip });
+    return { key, brand: normalizeCardBrand(brand) || "Card", last4, nickname, unavailable };
+  });
+  const labels = new Map();
+  const masks = new Set();
+  const repeated = new Set();
+  for (const choice of choices) {
+    const mask = `${choice.brand}:${choice.last4}`;
+    if (masks.has(mask)) repeated.add(mask);
+    masks.add(mask);
+    const label = `${mask}:${choice.nickname?.toLowerCase() ?? ""}`;
+    const previous = labels.get(label);
+    if (previous) previous.unavailable = choice.unavailable = "Rename these cards in Wallet so you can tell them apart.";
+    else labels.set(label, choice);
+  }
+  for (const choice of choices) {
+    if (!repeated.has(`${choice.brand}:${choice.last4}`)) delete choice.nickname;
+  }
   return {
     review, agent: bot.name, merchant: order.merchantName, origin: order.origin, delivery: order.delivery,
     total: `${money(amount)} ${currency.toUpperCase()}`,
@@ -77,6 +106,6 @@ export function walletReview({ bot, order, currency, amount }, review, cards) {
       detail: `${item.quantity} × ${money(item.unitAmount)}`, amount: money(item.quantity * item.unitAmount),
     })),
     costs: order.totals.filter(row => row.type !== "total").map(row => ({ label: row.displayText, amount: money(row.amount) })),
-    cards: cards.map(({ key, entry }) => ({ key, brand: normalizeCardBrand(entry.card.brand) || "Card", last4: entry.card.last4 })),
+    cards: choices,
   };
 }

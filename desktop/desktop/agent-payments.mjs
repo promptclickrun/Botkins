@@ -9,7 +9,7 @@ import {
   redactPaymentSecrets, shouldContinuePolling, validateLinkExternalUrl, validateSpendRequestInput,
 } from "./link-wallet.mjs";
 import { checkOrderTerms, checkoutJournal, checkoutOrder, compareOrder, confirmedOrderId, linkOrderTerms, manualFillTarget } from "./link-checkout.mjs";
-import { buildPaymentApprovalA2uiMessages, walletReview } from "./payment-review.mjs";
+import { buildPaymentApprovalA2uiMessages, missingWalletField, walletReview } from "./payment-review.mjs";
 
 export { buildPaymentApprovalA2uiMessages };
 
@@ -252,6 +252,12 @@ export class AgentPayments {
     if (result?.supported === false && result.refusalCode) refuseInspection(state, result.refusalCode);
     if (state.browserDeviceId === 'native' && result?.tabId) state.tabId = result.tabId;
     if (state.manual) return manualFillTarget(state, result);
+    if (state.localCard) {
+      const required = result?.requiredCardFields;
+      if (!Array.isArray(required)) throw new Error("Cannot verify the required card fields. Review checkout again.");
+      if (phase === "review") state.requiredCardFields = [...required];
+      else if (JSON.stringify(required) !== JSON.stringify(state.requiredCardFields)) refuseInspection(state, "checkout_changed");
+    }
     return checkoutOrder(result, state.tabOrigin, state.credentialType);
   }
 
@@ -404,8 +410,9 @@ export class AgentPayments {
         .map(c => ({ key: randomUUID(), entry: state.store.find(c.id), cvv: c.fields.includes("cvv") }));
       if (!cards.length) throw new Error("Add a card with a current expiry date in Settings › Credentials › Wallet first.");
       const review = randomUUID();
-      state.sheet = { review, cards };
-      return { ...answer, walletReview: walletReview(state, review, cards) };
+      const view = walletReview(state, review, cards);
+      state.sheet = { review, cards, unavailable: new Map(view.cards.map(c => [c.key, c.unavailable])) };
+      return { ...answer, walletReview: view };
     }
     if (!state.sheet || state.sheet.review !== context.review) throw new Error("Reopen Wallet on an updated device to review this order.");
     if (context.decision === "deny" && count === 2) {
@@ -414,6 +421,8 @@ export class AgentPayments {
     }
     const selected = state.sheet.cards.find(c => c.key === context.card);
     if (context.decision !== "approve" || count !== 3 || !selected) throw new Error("Choose a card in Wallet.");
+    const unavailable = state.sheet.unavailable.get(selected.key);
+    if (unavailable) throw new Error(unavailable);
     state.finishReview(selected);
     return answer;
   }
@@ -785,6 +794,7 @@ export class AgentPayments {
       }
       if (isCard) {
         payload.card = wireCard(raw.card);
+        if (state.localCard && missingWalletField(state.requiredCardFields, payload.card)) throw new Error("Incomplete Wallet card.");
         const { number, cvc } = payload.card;
         cardMeta = { cardBrand: normalizeCardBrand(raw.card.brand), cardLast4: number.slice(-4) };
         secrets = buildPanScrubVariants(number);

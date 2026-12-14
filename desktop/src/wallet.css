@@ -23,7 +23,9 @@
   border-radius: 12px;
   padding: 0 12px;
   cursor: pointer;
-  text-transform: capitalize;
 }
+.wallet-review label:has(:disabled) { cursor: not-allowed; padding-block: 8px; }
+.wallet-brand { text-transform: capitalize; }
+.wallet-review label > svg, .wallet-review input[type="radio"] { flex-shrink: 0; }
 .wallet-review label:has(:checked) { background: var(--sunken); }
 .wallet-review input[type="radio"] { margin-left: auto; width: 17px; height: 17px; accent-color: var(--accent); }

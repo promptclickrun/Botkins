@@ -1,18 +1,18 @@
 import { useState } from "react";
 import { CreditCard, LockKeyhole } from "lucide-react";
 import { Sheet } from "./SettingsRows";
-import type { WalletSheet } from "./shared/paymentReview";
+import { initialWalletCard, type WalletSheet } from "./shared/paymentReview";
 import "./wallet.css";
 
 export function WalletPanel({ view, decide }: WalletSheet) {
-  const [selected, select] = useState(view.cards[0].key);
+  const [selected, select] = useState(() => initialWalletCard(view));
   const deny = () => decide(null);
   return (
     <Sheet title="Review purchase" close={deny} submit={() => {}} footer={
       <>
         <strong className="wallet-total">Total {view.total}</strong>
         <button type="button" className="set-button" onClick={deny}>Deny</button>
-        <button type="button" className="set-button primary" onClick={() => decide(selected)}>
+        <button type="button" className="set-button primary" disabled={!selected} onClick={() => decide(selected)}>
           <LockKeyhole size={15} aria-hidden /> Approve
         </button>
       </>
@@ -35,8 +35,10 @@ export function WalletPanel({ view, decide }: WalletSheet) {
           {view.cards.map(card => (
             <label key={card.key}>
               <CreditCard size={18} aria-hidden />
-              <span>{card.brand} •••• {card.last4}</span>
-              <input type="radio" name="wallet-card" checked={selected === card.key} onChange={() => select(card.key)} />
+              <span>{card.nickname && `${card.nickname} · `}<span className="wallet-brand">{card.brand}</span> •••• {card.last4}
+                {card.unavailable && <small>{card.unavailable}</small>}
+              </span>
+              <input type="radio" name="wallet-card" disabled={!!card.unavailable} checked={selected === card.key} onChange={() => select(card.key)} />
             </label>
           ))}
         </fieldset>

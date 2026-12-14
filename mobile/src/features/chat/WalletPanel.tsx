@@ -3,12 +3,12 @@ import { Modal, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CheckCircle2, ChevronDown, ChevronRight, Circle, CreditCard, Lock } from "lucide-react-native";
 import { Button, radius, space, T, Tap, useTheme } from "@/ui";
-import type { WalletSheet } from "../../../../desktop/src/shared/paymentReview";
+import { initialWalletCard, type WalletSheet } from "../../../../desktop/src/shared/paymentReview";
 
 export function WalletPanel({ view, decide }: WalletSheet) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const [selected, select] = useState(view.cards[0].key);
+  const [selected, select] = useState(() => initialWalletCard(view));
   const [items, showItems] = useState(true);
   const [fees, showFees] = useState(false);
   const deny = () => decide(null);
@@ -43,10 +43,14 @@ export function WalletPanel({ view, decide }: WalletSheet) {
               const checked = selected === card.key;
               const Mark = checked ? CheckCircle2 : Circle;
               return (
-                <Tap key={card.key} accessibilityRole="radio" accessibilityState={{ checked }} onPress={() => select(card.key)}
+                <Tap key={card.key} accessibilityRole="radio" disabled={!!card.unavailable} preserveOpacity
+                  accessibilityState={{ checked, disabled: !!card.unavailable }} onPress={() => select(card.key)}
                   style={[styles.row, styles.card, checked && { backgroundColor: colors.sunken }]}>
                   <CreditCard color={colors.ink} size={20} />
-                  <T weight="600" style={[styles.flex, { textTransform: "capitalize" }]}>{card.brand} •••• {card.last4}</T>
+                  <View style={styles.flex}>
+                    <T weight="600">{card.nickname && `${card.nickname} · `}{card.brand.charAt(0).toUpperCase() + card.brand.slice(1)} •••• {card.last4}</T>
+                    {!!card.unavailable && <T variant="subhead" color="muted">{card.unavailable}</T>}
+                  </View>
                   <Mark color={checked ? colors.ink : colors.muted} size={20} />
                 </Tap>
               );
@@ -62,7 +66,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
           </View>
           <View style={styles.row}>
             <Button variant="secondary" title="Deny" size="lg" style={styles.flex} onPress={deny} />
-            <Button title="Approve" icon={Lock} size="lg" style={styles.flex} onPress={() => decide(selected)} />
+            <Button title="Approve" icon={Lock} size="lg" disabled={!selected} style={styles.flex} onPress={() => decide(selected)} />
           </View>
         </View>
       </View>

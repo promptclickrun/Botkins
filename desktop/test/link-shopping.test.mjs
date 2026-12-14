@@ -67,7 +67,7 @@ function fixture(t, dir = mkdtempSync(join(tmpdir(), "botkins-shop-"))) {
     paymentInspect: async (device, payload) => {
       assert.equal(device, "native");
       seen.inspections.push(payload.phase);
-      return { supportsOrderGuard: true, checkout: structuredClone(checkout), ...(payload.phase === "receipt" && { receipt }) };
+      return { supportsOrderGuard: true, requiredCardFields: [], checkout: structuredClone(checkout), ...(payload.phase === "receipt" && { receipt }) };
     },
     paymentCardFill: async (device, payload) => {
       assert.equal(device, "native");
@@ -240,7 +240,7 @@ test("review opens only on the tapping device without embedding a URL or implici
 async function withWallet(f) {
   const store = new Credentials({ dir: f.dir, searchPath: [] });
   const card = { brand: "Visa", expiryMonth: "12", expiryYear: "2099" };
-  await store.save({ kind: "payment-card", name: "Other", card, fields: { number: "4111111111111111" } });
+  const other = await store.save({ kind: "payment-card", name: "Other", card, fields: { number: "4111111111119876" } });
   const id = await store.save({ kind: "payment-card", name: "Selected", card, fields: { number: "4242424242429876", cvv: "847" } });
   f.ws.secureInputs = { getCredentials: () => store, rememberSecrets() {} };
   f.wallet.isConnected = () => false;
@@ -248,8 +248,26 @@ async function withWallet(f) {
   const event = (context, actor) => f.act("payment_wallet", actor, { context });
   const open = () => event({ openWallet: true }).walletReview;
   const approve = (view, actor) => event({ review: view.review, decision: "approve", card: view.cards[1].key }, actor);
-  return { open, approve, event, store, id };
+  return { open, approve, event, store, id, other };
 }
+
+test("Wallet blocks indistinguishable cards and keeps nicknames private", async t => {
+  const f = fixture(t);
+  const { open, approve, event, store, other } = await withWallet(f);
+  t.after(() => f.payments.cancel(f.chat.id));
+  await store.save({ id: other, name: "SELECTED" });
+  const buying = f.tools.payment_request(f.args);
+  await new Promise(resolve => setImmediate(resolve));
+  const view = open();
+  assert.ok(view.cards.every(card => /rename/i.test(card.unavailable)));
+  assert.throws(() => approve(view), /rename/i);
+  await store.save({ id: other, name: "4111111111119876" });
+  const fresh = open();
+  assert.doesNotMatch(JSON.stringify(fresh), /4111111111119876/);
+  event({ review: fresh.review, decision: "deny" });
+  assert.doesNotMatch(JSON.stringify([await buying, f.run]), /SELECTED/);
+  assert.equal(f.seen.fills.length, 0);
+});
 
 test("only an owner phone or computer can open or answer a Wallet sheet over Link", async () => {
   const call = deviceCall({ handlers: { "chat.a2uiAction": () => true }, workspace: {}, folders: {} });
@@ -290,7 +308,7 @@ for (const scenario of ["deny", "changed", "origin", "replaced card", "uncertain
     assert.throws(() => approve(old));
     assert.throws(() => approve(view, "member:1"));
     assert.throws(() => event({ review: view.review, decision: "approve", card: id }));
-    assert.equal(view.cards[1].last4, "9876");
+    assert.deepEqual(view.cards.map(c => [c.brand, c.last4, c.nickname]), [["visa", "9876", "Other"], ["visa", "9876", "Selected"]]);
     assert.equal(f.seen.fills.length, 0);
     assert.equal(f.seen.created.length, 0);
     if (scenario === "changed") f.checkout.delivery = "Pickup";
@@ -310,7 +328,8 @@ for (const scenario of ["deny", "changed", "origin", "replaced card", "uncertain
     assert.equal(result.credentialType, "wallet");
     assert.equal(result.ordered, scenario === "confirmed");
     assert.equal(f.seen.fills.length, ["confirmed", "uncertain"].includes(scenario) ? 1 : 0);
-    assert.doesNotMatch(JSON.stringify([view, f.run, result]), /4242424242429876|4111111111111111|cred-/);
+    assert.doesNotMatch(JSON.stringify([view, f.run, result]), /4242424242429876|4111111111119876|cred-/);
+    assert.doesNotMatch(JSON.stringify([f.run, result]), /Selected/);
     if (scenario === "uncertain") {
       assert.equal(result.status, "uncertain");
       await assert.rejects(f.tools.payment_request(f.args), /already attempted/);
@@ -334,7 +353,7 @@ for (const method of ["Link", "Wallet"]) test(`real browser through owner ${meth
       <div data-line-item data-quantity="2" data-unit-amount="1500"><span class="item-name">Working in Public</span>
       <span class="item-variant">Hardcover</span></div><div class="shipping-total">Shipping $5.00</div>
       <div class="delivery-summary">Standard, Friday to Home</div><div id="order-total">Total $35.00</div>
-      <input autocomplete="cc-number"><button type="button">Pay now</button></form>
+      <input autocomplete="cc-number">${local ? '<input autocomplete="cc-csc" required>' : ''}<button type="button">Pay now</button></form>
       <script>document.querySelector('button').onclick=async()=>{await fetch('/placed');document.forms[0].innerHTML=
         '<h1 data-order-id="order-17">Order confirmed</h1><div id="order-total">Total $35.00</div>'}</script>`);
   });
@@ -356,7 +375,14 @@ for (const method of ["Link", "Wallet"]) test(`real browser through owner ${meth
   }
   assert.equal(submissions,0);
   assert.match(JSON.stringify(f.surface()), /Working in Public/);
-  if (local) local.approve(local.open());
+  if (local) {
+    t.after(() => agent.cancel(f.chat.id));
+    const view = local.open();
+    assert.match(view.cards[0].unavailable, /security code/i);
+    assert.throws(() => local.event({ review: view.review, decision: "approve", card: view.cards[0].key }), /security code/i);
+    assert.equal(submissions, 0);
+    local.approve(view);
+  }
   else {
     const reply = f.act("payment_review", "owner", {context:{openOnDevice:true}});
     assert.equal(reply.reviewUrl,f.spend.approval_url);
