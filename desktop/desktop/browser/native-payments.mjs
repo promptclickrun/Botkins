@@ -25,7 +25,7 @@ function mirrored(buttons) {
   const [first] = buttons;
   const caption = el => el.innerText.trim().replace(/\s+/g, ' ');
   if (!buttons.every(el => el.tagName === 'BUTTON' && el.type === 'submit' &&
-    (first.form || (el.getAttribute('type') === 'submit' && !el.hasAttribute('form') && !el.closest('form'))) &&
+    (first.form || (el.matches(':not([type]),[type="submit" i]') && !el.hasAttribute('form') && !el.closest('form'))) &&
     el.form === first.form && caption(el) === caption(first) &&
     !el.matches('[onclick],:disabled,[aria-disabled="true"],[name],[formnovalidate]') &&
     ['formaction','formmethod','formtarget','formenctype','value'].every(a => el.getAttribute(a) === first.getAttribute(a)))) return null;
@@ -39,9 +39,20 @@ function mirrored(buttons) {
 
 class CheckoutRefusal extends Error {}
 
+// Serialized into both inspection and order proof. A payment option may have
+// the same native type as a submitter. Only complete actions enter the group
+// whose form, common container and order evidence are checked below.
+function orderAction(el, currency) {
+  const label = (el.tagName === 'INPUT' ? el.value : el.innerText || '').trim().replace(/\s+/g, ' ');
+  const action = label.match(/^(?:pay(?: now)?|place order|complete order|subscribe|checkout|submit payment)(?: (.+))?$/i);
+  if (!action || !action[1]) return !!action;
+  const price = action[1].match(/^([A-Z]{3}|(?:US|CA|AU)?\$|€|£|¥)?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*([A-Z]{3})?$/i);
+  return !!price && [price[1], price[2]].every(code => !code || !/^[a-z]{3}$/i.test(code) || code.toLowerCase() === currency.toLowerCase());
+}
+
 // Serialized into a fresh isolated world. The remote object retains the inspected
 // nodes, not their values. A navigation destroys the object, even on a same-URL reload.
-function checkoutDocument({ href, origin, top, card, stripe, currency, decimals }, proof, equivalent) {
+function checkoutDocument({ href, origin, top, card, stripe, currency, decimals }, proof, equivalent, isAction) {
   const doc = document;
   const live = () => document === doc && location.href === href && globalThis.origin === origin &&
     (window === window.top) === top && doc.readyState === "complete" && !doc.prerendering;
@@ -54,8 +65,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   };
   const label = (el) => (el.tagName === "INPUT" ? el.value : el.innerText || "").trim().replace(/\s+/g, " ");
   const buttons = () => all("button,input[type=submit],[role=button]").filter((el) => visible(el) &&
-    (/^(pay|place order|complete order|subscribe|checkout|submit payment)\b/i.test(label(el)) ||
-      el.matches('[data-testid="hosted-payment-submit-button"],[data-testid="pay-button"]')));
+    (isAction(el, currency) || el.matches('[data-testid="hosted-payment-submit-button"],[data-testid="pay-button"]')));
   const formOf = (el) => el?.form || el?.closest("form") || null;
   const submitters = buttons();
   const [button] = submitters;
@@ -328,8 +338,8 @@ function cardValues(fields, card) {
 const frameKey = f => [f.id, f.parentId, f.loaderId, f.securityOrigin, f.url, f.urlFragment].join("\n");
 // Only fixed source is serialized. All values travel as separate CDP arguments.
 const protectedMerchant = `function(href, origin) { return (${linkMerchant}).call(this, href, origin, ${prepareDocumentLink}); }`;
-const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}); }`;
-const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${nativeProof}, ${mirrored}); }`;
+const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}, ${orderAction}); }`;
+const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${nativeProof}, ${mirrored}, ${orderAction}); }`;
 
 class Checkout {
   constructor(engine, tab, args, card, signal) {
