@@ -24,7 +24,7 @@ Try these in order and use the first one that works:
 
 ## 3. Prepare the checkout page for payment
 
-The protected payment refuses a tab where page scripts ran. **Don't use `browser_eval` or `browser_cdp` on the checkout tab.** Use `browser_snapshot`, `browser_click`, `browser_select` and `browser_scroll` only. If you need a script to study the page, run it in a separate tab and close that tab. If a refusal says `scripted_browser`, close every built-in browser tab (this restarts it) and open the checkout again.
+Avoid `browser_eval` and `browser_cdp` throughout the built-in browser during shopping. Before review Botkins can restart Chromium and reopen checkout. If automatic recovery is unavailable, use `browser_restart` and reopen checkout. Never retry a submitted payment. For hosted saved cards use `use_credential` with `page_fill` and omit `fields` and `submit`.
 
 At checkout:
 1. Go to the final review page, the one with the Place order, Pay or Complete order button.

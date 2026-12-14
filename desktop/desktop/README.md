@@ -24,6 +24,10 @@ BOTKINS_HOST_NAME=Studio server
 3. In the paired phone's screen settings, choose **View**. Confirm with the phone's biometric or passcode prompt and open the screen. Choose **Control** and confirm again to click or type on the virtual display. **Off** takes effect immediately for all paired devices. The chosen mode survives restarts. A phone paired before presence-key enrollment needs to pair again to enable viewing or control.
 4. To sign in to a site, ask a bot in a private owner chat to open it with `browser_open` in the unified built-in Chromium browser and fill it through `use_credential` or `request_secure_input` with `operation: "page_fill"`. Pick or approve the credential on your paired device when Botkins shows the destination and fields. The link host resolves your choice and the workspace fills the browser.
 
+For a saved card in a verified hosted checkout, use `use_credential` with `page_fill` in built-in Chromium. Omit `fields` and `submit`. Approve the merchant and payment processor once. This fills the card without placing an order. Explicit field mappings remain on the approved page. For purchases use `payment_request`.
+
+If a browser script ran, Botkins can restart persistent Chromium and reopen the exact HTTPS checkout before review. It asks first if other tabs may lose edits. If automatic recovery is unavailable, save your work before approving `browser_restart`. Reopen checkout and review the order again.
+
 The phone reports whether the virtual display is available and which device last changed access. If the display is unavailable, run `docker compose ps` and `docker compose logs workspace`. To stop both services and keep their data, run `docker compose down`. The workspace and the phone link have separate persistent volumes.
 
 ### How consent works

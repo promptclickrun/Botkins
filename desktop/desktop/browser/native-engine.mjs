@@ -435,6 +435,12 @@ export class NativeBrowserEngine {
 
       await Promise.all([
         this.cdp.send("Page.enable", {}, { sessionId, signal }),
+        this.cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+          worldName: SECURE_WORLD_NAME,
+          source: `globalThis.__botkinsEdited = false;
+            for (const type of ['input','change']) addEventListener(type, () => { globalThis.__botkinsEdited = true; }, true);
+            addEventListener('reset', () => { globalThis.__botkinsEdited = false; }, true);`,
+        }, { sessionId, signal }).catch(() => {}),
         this.cdp.send("DOM.enable", {}, { sessionId, signal }),
         this.cdp.send("Runtime.enable", {}, { sessionId, signal }),
         this.cdp.send("Network.enable", {}, { sessionId, signal }),
@@ -663,6 +669,23 @@ export class NativeBrowserEngine {
       this.inFlight = Math.max(0, this.inFlight - 1);
       this._touch();
     }
+  }
+
+  async hasPendingEdits(tab, signal) {
+    // Only a boolean leaves the isolated world. Treat inaccessible editors and
+    // child frames conservatively; never read a password or card input.
+    try {
+      const { executionContextId } = await this._getIsolatedWorld(tab, signal);
+      const { result } = await this.cdp.send('Runtime.callFunctionOn', {
+        executionContextId, returnByValue: true,
+        functionDeclaration: function () {
+          if (document.querySelector('iframe')) return true;
+          return globalThis.__botkinsEdited !== false && (globalThis.__botkinsEdited === true ||
+            !!document.querySelector('input,textarea,select,[contenteditable],[role=textbox]'));
+        }.toString(),
+      }, { sessionId: tab.sessionId, signal, timeoutMs: 1500 });
+      return result?.value !== false;
+    } catch { return true; }
   }
 
   async _tabs(signal) {

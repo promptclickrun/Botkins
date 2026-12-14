@@ -3,6 +3,8 @@ import http from "node:http";
 import { describe, it } from "node:test";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
+import { BrowserRouter } from "../desktop/browser/router.mjs";
+import { NativePayments } from '../desktop/browser/native-payments.mjs';
 
 const executable = findChromiumExecutable();
 const card = () => ({ number: "0000000000000000", expMonth: 3, expYear: 2032, cvc: "000" });
@@ -17,7 +19,7 @@ const total = `<h1 data-testid="merchant-name">Fixture Store</h1>
   <span id="total" data-testid="order-total" data-currency="USD">Order total: $12.34</span>`;
 const pay = `<button type="button" onclick="window.clicks++">Pay</button>`;
 const terms = { credentialType: "card", currency: "usd", expectedAmount: 1234 };
-const refused = /Refused protected checkout/;
+const refused = error => Boolean(error.code && !error.message.includes(error.code) && error.message.length > 15);
 
 function reviewed(args, inspected) {
   assert.equal(inspected.supported, true);
@@ -60,7 +62,75 @@ async function fixture(t, html, { plain = false } = {}) {
   return { engine, open, observe, args: { tabId, origin, ...terms } };
 }
 
+it('restarts before review, preserves the exact checkout URL and confirms only pending edits', async () => {
+  const origin = 'https://shop.example';
+  const url = `${origin}/checkout?cart=fixture#payment`;
+  for (const dirty of [false, true]) {
+    const pipe = {};
+    const engine = {
+      cdp: pipe, profilePersistent: true, _isPersistent: () => true,
+      payments: { scripted: new WeakSet([pipe]) }, tabsById: new Map([[1, { id: 1, url }], [2, { id: 2 }]]),
+      hasPendingEdits: async () => dirty,
+      close: async () => { engine.cdp = null; engine.tabsById.clear(); },
+      ensureStarted: async () => { engine.cdp = {}; },
+      call: async (name, input) => { assert.equal(name, 'browser_open'); assert.equal(input.url, url); return { tabId: 3, url }; },
+    };
+    const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
+    let prompts = 0;
+    const recover = confirm => router.recoverCheckout(1, origin, undefined, () => {}, confirm);
+    if (dirty) {
+      await assert.rejects(recover(async () => false), /cancelled/);
+      assert.equal(engine.cdp, pipe);
+    }
+    assert.equal(await recover(async n => { prompts += n; return true; }), 3);
+    assert.equal(prompts, Number(dirty));
+    assert.notEqual(engine.cdp, pipe);
+  }
+});
+
 describe("Protected native checkout in isolated Chromium", { skip: !executable }, () => {
+  for (const saved of [false, true]) it(`one-page checkout with a separate PCI origin (${saved ? 'saved' : 'virtual'} card)`, async t => {
+    const pci = http.createServer((req, res) => {
+      res.setHeader('Content-Type','text/html');
+      res.end(`<!doctype html><form>${fields}</form><script>document.addEventListener('input', () => parent.postMessage('field', '*'))</script>`);
+    });
+    await new Promise(resolve => pci.listen(0, '127.0.0.1', resolve));
+    t.after(() => pci.close());
+    const processor = `http://127.0.0.1:${pci.address().port}`;
+    const { engine, args, observe } = await fixture(t, `<form>${total}
+      <label>Contact<input type=email></label><label>Delivery<input autocomplete="shipping street-address"></label>
+      <label>Shipping method<select><option>Standard</option></select></label>
+      <input autocomplete="billing postal-code">
+      <div style="position:absolute;left:-9999px"><input id="autofill_firstName"><input id="autofill_address1">
+        <input id="autofill_postalCode" autocomplete="postal-code"></div>
+      <input tabindex="-1" style="position:absolute;clip:rect(0,0,0,0)" autocomplete="cc-number">
+      <input style="width:0;height:0;border:0;padding:0" autocomplete="cc-exp"><div inert>${fields}</div>
+      <iframe src="${processor}/card"></iframe><button type="button">Pay now</button></form>
+      <script>window.eventsSeen=0;onmessage=e=>{if(e.origin==='${processor}'&&e.data==='field')eventsSeen++}</script>`);
+    engine.payments = new NativePayments(engine, processor);
+    const bound = await engine.bindTab(args.tabId, args.origin, { allowLocalHttp: true });
+    const review = await engine.paymentInspect({ ...args, phase: 'review', ...(saved && { savedCardReview: true, docToken: bound.docToken }) });
+    const request = reviewed(args, review);
+    if (saved) {
+      assert.equal(review.processor, processor);
+      Object.assign(request, { processor, savedCardReview: review.savedCardReview, docToken: bound.docToken });
+      await assert.rejects(engine.paymentCardFill({ ...request, processor: args.origin, card: card() }), refused);
+    }
+    const result = await engine.paymentCardFill({ ...request, submit: false, card: card() });
+    assert.equal(result.filled, true);
+    assert.deepEqual(result.filledFields.sort(), ['cvc','expiry','number']);
+    assert.deepEqual(await observe('[eventsSeen,inputs,clicks]'), [3,0,0]);
+  });
+  it('excludes autofill mirrors but rejects a second active card field', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}
+      <input type="hidden" autocomplete="cc-number"><div aria-hidden="TRUE"><input id="autofill_cvv" autocomplete="cc-csc"></div>
+      <input autocomplete="shipping postal-code"><input autocomplete="billing postal-code">${pay}</form>`);
+    const review = () => engine.paymentInspect({ ...args, phase: 'review' });
+    reviewed(args, await review());
+    await observe(`document.querySelector('[aria-hidden]').removeAttribute('aria-hidden')`);
+    assert.equal((await review()).refusalCode, 'duplicate_fields');
+    assert.equal(await observe('inputs'), 0);
+  });
   it("pins mirrored submitters and fills only the open card sheet", async t => {
     const place = '<button type="submit">Place order</button>';
     const { engine, args, observe } = await fixture(t, `<form method="post" onsubmit="event.preventDefault(); clicks++">
@@ -300,9 +370,12 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
   });
 
   it("rejects stale listings, wrong origins, restricted callers and replaced frame documents", async t => {
-    const { engine, args, observe } = await fixture(t, `${total}<iframe src="/fields"></iframe>${pay}`);
+    const { engine, args, observe, open } = await fixture(t, `${total}<iframe src="/fields"></iframe>${pay}`);
     const review = { ...args, phase: "review" };
+    const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
     for (const options of [{ member: true }, { unattended: true }]) {
+      assert.ok(!router.tools(options).some(tool => tool.name === 'browser_restart'));
+      await assert.rejects(router.restartNative(options, async () => true));
       await assert.rejects(engine.paymentInspect(review, options), refused);
     }
     await assert.rejects(engine.paymentInspect({ ...review, origin: "http://127.0.0.1:1" }), refused);
@@ -324,7 +397,16 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     await assert.rejects(engine.paymentCardFill({ ...pinned, card: card() }), refused);
     assert.equal(await observe("frames[0].inputs"), 0);
     await engine.call("browser_eval", { tabId: args.tabId, expression: "1" });
-    await assert.rejects(engine.paymentInspect(review), /Restart built-in Chromium/);
+    await assert.rejects(engine.paymentInspect(review), /browser_restart/);
+    assert.ok(router.tools().some(tool => tool.name === 'browser_restart'));
+    const pipe = engine.cdp;
+    const tab = engine.tabsById.get(args.tabId);
+    assert.equal(await engine.hasPendingEdits(tab), true); // embedded editor, unknown state
+    await assert.rejects(router.restartNative({}, async () => false));
+    assert.equal(engine.cdp, pipe);
+    await router.restartNative({}, async () => true);
+    assert.notEqual(engine.cdp, pipe);
+    assert.equal((await engine.paymentInspect({ ...review, tabId: await open() })).supported, true);
   });
 
   it("requires review and rejects changed merchants or items at the same price before writing", async t => {

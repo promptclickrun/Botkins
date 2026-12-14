@@ -1,6 +1,7 @@
 // Only descriptions and random handles cross the provider boundary. Values belong to one
 // live tool invocation's turn and have no representation in the workspace or its snapshots.
 import { randomUUID } from "node:crypto";
+import { checkoutHelp, confirmPendingEdits } from './browser/checkout-help.mjs';
 import { basename } from "node:path";
 import { Worker } from "node:worker_threads";
 import { defineTool } from "./providers/provider.mjs";
@@ -1296,6 +1297,18 @@ export class SecureInputs {
     if (typeof bridge?.secureFill !== "function") return undefined;
     return (p, vals, signal) => {
       const isNative = p.extension?.kind === "native" || p.extension?.deviceId === "native";
+      if (p.hostedPlan) {
+        if (p.hostedKeys) vals = Object.fromEntries(Object.entries(p.hostedKeys).map(([kind, key]) => [kind, vals[key]]));
+        const expiry = /^(\d{2})\/(\d{2}|\d{4})$/.exec(vals.expiry);
+        if (!isNative || member || unattended || p.submit || !expiry || !vals.cvv || !vals.number) throw new Error('Invalid hosted card fill.');
+        return bridge.paymentCardFill('native', { ...p.hostedPlan, submit: false, card: {
+          number: vals.number, cvc: vals.cvv, expMonth: Number(expiry[1]),
+          expYear: Number(expiry[2]) + (expiry[2].length === 2 ? 2000 : 0),
+        } }, { signal, member, unattended }).then(result => {
+          if (!result?.filled || result.submitted !== false || result.submitRefused || !result.secretTabProtected) throw new Error('Hosted card fill was not confirmed.');
+          return { filled: ['number', 'expiry', 'cvv'].map(key => p.hostedKeys?.[key] ?? key), missing: [] };
+        });
+      }
       const fields = p.fields
         .filter((f) => Object.hasOwn(vals, f.key))
         .map((f) =>
@@ -1926,6 +1939,32 @@ export class SecureInputs {
       active();
       if (!privateChat()) throw new Error("Use a private owner chat for this operation.");
     };
+    const reviewHosted = async target => {
+      checkPrivate();
+      if (isWorkflowCredTurn || run?.workflowRunId || run?.scheduleId != null || run?.taskId || run?.unattended || task?.unattended ||
+          run?.proactive || chat?.subagent || chat?.hostDispatch || !target.docToken || target.deviceId !== 'native') {
+        throw new Error('Open checkout in a private owner chat.');
+      }
+      const bridge = this.#browserBridge();
+      const { origin } = target;
+      const inspect = () => bridge.paymentInspect('native', {
+        tabId: target.tabId, origin, docToken: target.docToken, credentialType: 'card', phase: 'review', savedCardReview: true,
+      }, { signal: AbortSignal.timeout(15_000) });
+      const review = await inspect().catch(async error => {
+        if (error?.code !== 'scripted_browser' || !bridge.recoverCheckout) throw error;
+        target.tabId = await bridge.recoverCheckout(target.tabId, origin, task.signal, checkPrivate,
+          count => confirmPendingEdits(this.ws, { chat, task, bot }, count));
+        checkPrivate();
+        target.docToken = (await bridge.bindTab('native', target.tabId, origin, { signal: task.signal })).docToken;
+        if (!target.docToken) throw new Error(checkoutHelp('checkout_changed'));
+        return inspect();
+      });
+      checkPrivate();
+      if (!review?.supported || !review.processor || !review.savedCardReview || !review.checkout ||
+          review.checkout.origin !== origin || review.checkout.amount !== review.pageTotal) throw new Error(checkoutHelp(review?.refusalCode));
+      return { tabId: target.tabId, origin, docToken: target.docToken, processor: review.processor, savedCardReview: review.savedCardReview,
+        expectedOrder: review.checkout, currency: review.checkout.currency, expectedAmount: review.pageTotal };
+    };
 
     const request = defineTool("request_secure_input", {
       family: "secureInputs",
@@ -1984,6 +2023,15 @@ export class SecureInputs {
             }
           }
         }
+        if (plan.operation === 'page_fill' && plan.extension?.kind === 'native' && plan.preset === 'payment-card' && !plan.submit &&
+            plan.fields.length === 3 && plan.fields.every(f => !f.selector && !f.ref && !f.name && !f.id)) {
+          const keys = Object.fromEntries(plan.fields.map(f => [f.credentialField ?? f.key, f.key]));
+          if (keys.number && keys.expiry && keys.cvv) {
+            plan.hostedKeys = keys;
+            plan.hostedPlan = await reviewHosted(plan.extension);
+            plan.title = `Fill card on ${plan.origin} via ${plan.hostedPlan.processor}?`;
+          }
+        }
         const detail = plan.native
           ? [
               `${operations.native_fill}${cleanLine(plan.native.app, 120) ? ` (${cleanLine(plan.native.app, 120)})` : ""}`,
@@ -1995,6 +2043,7 @@ export class SecureInputs {
           ? [
               `${plan.submit ? operations.page_fill_submit : operations.page_fill} ${plan.origin}`,
               `Browser: ${plan.extension.browserLabel}`,
+              ...(plan.hostedPlan ? [`Card processor: ${plan.hostedPlan.processor} (fill only)`] : []),
               ...(plan.extension.tabTitle ? [`Tab: ${plan.extension.tabTitle}`] : []),
               `URL: ${plan.url}`,
               ...plan.fields.map(f => `${f.label} → ${f.key}`),
@@ -2214,6 +2263,7 @@ export class SecureInputs {
           defineTool("use_credential", {
             family: "secureInputs",
             description:
+              'For hosted payment-card fields in built-in Chromium use page_fill without fields or submit. This always requires one-time approval of the merchant and processor. ' +
               "Use a saved credential (login, API key, payment card, or ID card) by ID from find_saved_credentials (from the Botkins vault or directly from a ready password manager like Proton Pass, 1Password, or Bitwarden without manual linking) for: (1) origin-pinned browser fill (`page_fill` across connected browser extensions, built-in Chromium `target: { browser: \"native\", tabId? }`, or the desktop chat's `side_pane_web` viewer; omit `fields` for fail-closed auto-mapping on standard login or TOTP pages; pass optional `submit: true` or `{ ref, selector, buttonText, pressEnter }` to submit with origin enforcement; standing grants for fill and fill+submit are tracked separately), (2) native desktop password field fill (`native_fill` with `target: { pid, element_token, window_id? }` from `computer_observe`, strictly ask-only with no standing grants), (3) HTTPS requests (`https_form`, `bearer_get`, `https_header`), or (4) verified trusted-executable CLI `env_exec` (absolute path, output suppressed). Never exposes values. Runs immediately under an owner standing grant (except `native_fill`, which always asks); otherwise raises an owner approval card first.",
             parameters: {
               type: "object",
@@ -2224,6 +2274,7 @@ export class SecureInputs {
                 operation: { type: "string", enum: USE_CREDENTIAL_SCHEMA_OPS },
                 destination: text,
                 fields: {
+                  description: 'For payment cards in built-in Chromium omit fields and submit. Use explicit mappings only for top-page inputs, never hosted card frames.',
                   type: "array",
                   minItems: 1,
                   maxItems: MAX_SECURE_FIELDS,
@@ -2571,7 +2622,9 @@ export class SecureInputs {
 
               // Effective standing-grant operation: keep `page_fill` and `page_fill_submit` grants strictly separate.
               const grantOp = isPageOp ? (submitSpec ? "page_fill_submit" : "page_fill") : operation;
-              const isAskOnlyOp = ASK_ONLY_OPERATIONS.has(grantOp);
+              const hostedCard = operation === 'page_fill' && entry.kind === 'payment-card' &&
+                extensionTarget?.kind === 'native' && !rawArgs.fields?.length && !submitSpec;
+              const isAskOnlyOp = hostedCard || ASK_ONLY_OPERATIONS.has(grantOp);
 
               // Normalize field mappings & determine which credential parts are needed.
               const rawFields = Array.isArray(rawArgs.fields) && rawArgs.fields.length ? rawArgs.fields : null;
@@ -2589,6 +2642,8 @@ export class SecureInputs {
                 }
                 const src = rawFields?.[0]?.source || defaultSource;
                 fieldPlan = [{ key: "value", source: src }];
+              } else if (hostedCard) {
+                fieldPlan = ['number', 'expiry', 'cvv'].map(source => ({ key: source, source }));
               } else if (isAutoMap) {
                 if (rawArgs.totp || entry.kind === "totp") {
                   fieldPlan = [{ key: "totp", source: "totp", autoMap: true }];
@@ -2679,11 +2734,18 @@ export class SecureInputs {
                 );
               }
 
+              let hostedPlan;
+              if (hostedCard) {
+                if (extensionTarget.origin !== pinnedDest) throw new Error(checkoutHelp('origin_changed'));
+                hostedPlan = await reviewHosted(extensionTarget);
+                pinnedDestLabel = `${pinnedDest} via ${hostedPlan.processor} (fill only)`;
+                activeGrant = null;
+              }
               if (isWorkflowCredTurn) {
                 // Workflow attachment acts as an owner grant without URL/origin pinning or prior standing grant.
                 grantLevel = "workflow";
                 activeGrant = null;
-              } else if (!decision.allowed) {
+              } else if (hostedCard || !decision.allowed) {
                 const opLabel = OPERATION_LABELS[grantOp] || grantOp;
                 const sourceLabel =
                   entry.source === "onepassword"
@@ -2880,6 +2942,7 @@ export class SecureInputs {
                 const plan = {
                   operation,
                   credentialKind: entry.kind,
+                  ...(hostedPlan && { hostedPlan }),
                   url: targetUrl || undefined,
                   origin: webOps.includes(operation) ? pinnedDest : undefined,
                   destination: pinnedDest,

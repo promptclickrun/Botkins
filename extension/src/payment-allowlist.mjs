@@ -9,6 +9,7 @@
 //   - checkoutshopper-*.adyen.com
 //   - assets.braintreegateway.com
 //   - checkout.shopifycs.com
+//   - checkout.pci.shopifyinc.com
 //   - *.squarecdn.com
 //
 // Every non-payment secure fill (`secure.fill`) remains strictly top-frame (`frameIds: [0]`).
@@ -17,6 +18,7 @@ export const PAYMENT_IFRAME_EXACT_HOSTS = Object.freeze(new Set([
   "js.stripe.com",
   "assets.braintreegateway.com",
   "checkout.shopifycs.com",
+  "checkout.pci.shopifyinc.com",
 ]));
 
 const DNS_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";

@@ -194,7 +194,8 @@ export class BrowserRouter {
     const hasNative = !unattended && this._isNativeOn();
     if (!hasExt && !hasNative) return [];
 
-    return BROWSER_TOOLS
+    const restart = { name: 'browser_restart', description: 'Restart built-in Chromium after owner confirmation. Closes all built-in tabs and loses unsaved work. Reopen checkout afterward.', parameters: { type: 'object', properties: {}, additionalProperties: false } };
+    return (hasNative ? [...BROWSER_TOOLS, restart] : BROWSER_TOOLS)
       .filter((tool) => !(unattended && UNATTENDED_BLOCKED_TOOLS.has(tool.name)))
       .map((tool) => ({
         name: tool.name,
@@ -203,6 +204,50 @@ export class BrowserRouter {
         readOnly: tool.readOnly === true,
         source: "browser",
       }));
+  }
+
+  async recoverCheckout(tabId, origin, signal, check, confirm) {
+    const engine = this.nativeEngine;
+    const tab = engine?.tabsById.get(tabId);
+    const changed = () => Object.assign(new Error('Reopen the merchant’s checkout to continue.'), { code: 'checkout_changed' });
+    check();
+    if (!tab || !engine.payments.scripted.has(engine.cdp) || tab.paymentNavigating || !engine.profilePersistent ||
+        !engine._isPersistent() || !this._isNativeOn()) throw changed();
+    const version = tab.navigationVersion;
+    const url = new URL(tab.url);
+    if (url.origin !== origin || url.username || url.password || url.protocol !== 'https:') throw changed();
+    await this.restartNative({ signal }, async () => {
+      let dirty = 0;
+      for (const other of engine.tabsById.values()) {
+        if (other === tab) continue;
+        if (other.pendingDialog || other.paymentNavigating || await engine.hasPendingEdits(other, signal)) dirty++;
+      }
+      if (dirty && !await confirm?.(dirty)) return false;
+      check();
+      engine.checkWorkingStep?.();
+      return engine.tabsById.get(tabId) === tab && tab.navigationVersion === version && tab.url === url.href && !tab.paymentNavigating;
+    });
+    check();
+    const opened = await engine.call('browser_open', { url: url.href }, { signal }).catch(() => { throw changed(); });
+    if (opened.url !== url.href || !opened.tabId) throw changed();
+    return opened.tabId;
+  }
+
+  async restartNative({ member, unattended, signal }, confirm) {
+    const engine = this.nativeEngine;
+    const ready = () => !member && !unattended && !signal?.aborted && this._isNativeOn() && this.nativeEngine === engine &&
+      !engine.inFlight && !engine.starting && !engine.closing && !engine.payments.locked && !engine.payments.busy &&
+      ![...engine.tabsById.values()].some(tab => tab.secretLock);
+    if (!ready()) throw new Error('Finish the active browser task before restarting Chromium.');
+    const previous = engine.cdp;
+    const fingerprint = () => JSON.stringify([...engine.tabsById.values()].map(t => [t.id, t.navigationVersion]));
+    const before = fingerprint();
+    if (await confirm(engine.tabsById.size) !== true || !ready() || engine.cdp !== previous || before !== fingerprint()) throw new Error('Browser restart cancelled.');
+    await engine.close();
+    for (const [key, pin] of this.pins) if (pin.browser === 'native') this.pins.delete(key);
+    await engine.ensureStarted(signal);
+    if (!engine.cdp || engine.cdp === previous || engine.cdp.closed) throw new Error('Browser restart failed.');
+    return { browser: 'native', restarted: true };
   }
 
   async _listBrowsers({ unattended = false } = {}) {
