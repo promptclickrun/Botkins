@@ -62,33 +62,67 @@ async function fixture(t, html, { plain = false, path = '/checkout' } = {}) {
   return { engine, open, observe, args: { tabId, origin, ...terms } };
 }
 
-it('restarts before review, preserves the exact checkout URL and confirms only pending edits', async () => {
-  const origin = 'https://shop.example';
-  const url = `${origin}/checkout?cart=fixture#payment`;
-  for (const dirty of [false, true]) {
-    const pipe = {};
-    const engine = {
-      cdp: pipe, profilePersistent: true, _isPersistent: () => true,
-      payments: { scripted: new WeakSet([pipe]) }, tabsById: new Map([[1, { id: 1, url }], [2, { id: 2 }]]),
-      hasPendingEdits: async () => dirty,
-      close: async () => { engine.cdp = null; engine.tabsById.clear(); },
-      ensureStarted: async () => { engine.cdp = {}; },
-      call: async (name, input) => { assert.equal(name, 'browser_open'); assert.equal(input.url, url); return { tabId: 3, url }; },
-    };
-    const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
-    let prompts = 0;
-    const recover = confirm => router.recoverCheckout(1, origin, undefined, () => {}, confirm);
-    if (dirty) {
-      await assert.rejects(recover(async () => false), /cancelled/);
-      assert.equal(engine.cdp, pipe);
-    }
-    assert.equal(await recover(async n => { prompts += n; return true; }), 3);
-    assert.equal(prompts, Number(dirty));
-    assert.notEqual(engine.cdp, pipe);
-  }
-});
-
 describe("Protected native checkout in isolated Chromium", { skip: !executable }, () => {
+  it('clears legacy interception on the checkout session and rechecks a late script before filling', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    const { tabId } = args;
+    const send = engine.cdp.send.bind(engine.cdp);
+    const patterns = [];
+    // Current Chromium removed this CDP method. Emulate only its acknowledgement.
+    engine.cdp.send = async (method, params, options) => {
+      if (method !== 'Network.setRequestInterception') return send(method, params, options);
+      assert.equal(options.sessionId, engine.tabsById.get(tabId).sessionId);
+      patterns.push(params.patterns);
+      return {};
+    };
+    await engine.call('browser_cdp', { tabId, method: 'Network.setRequestInterception', params: { patterns: [{ urlPattern: '*' }] } });
+    await engine.call('browser_eval', { tabId, expression: 'window.beforeFill = true' });
+    assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
+    assert.deepEqual(patterns, [[{ urlPattern: '*' }], []]);
+    assert.deepEqual(await observe('[!!window.beforeFill, inputs]'), [false, 3]);
+  });
+  it('does not carry approval through a same-price order change before cleanup', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    await engine.call('browser_eval', { tabId: args.tabId, expression: `document.querySelector('.item-name').textContent = 'Bowl'` });
+    await assert.rejects(engine.paymentCardFill({ ...request, card: card() }), { code: 'order_mismatch' });
+    assert.equal(await observe('inputs'), 0);
+  });
+  for (const fallback of [false, true]) it(`cleans persistent hooks and fills after ${fallback ? 'tab replacement' : 'reload'}`, async t => {
+    const path = '/checkout?cart=fixture#payment';
+    const { engine, args, open } = await fixture(t, `<form>${total}${fields}${pay}</form>`, { path });
+    const pipe = engine.cdp;
+    const other = engine.tabsById.get(await open());
+    const read = async (tab, expression) => (await pipe.send('Runtime.evaluate', { expression, returnByValue: true }, { sessionId: tab.sessionId })).result.value;
+    await read(other, `document.body.appendChild(document.createElement('textarea')).value = 'unsaved'`);
+    const cdp = (method, params) => engine.call('browser_cdp', { tabId: args.tabId, method, params });
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'window.fixtureHook = true' });
+    await cdp('Runtime.addBinding', { name: 'fixtureBinding' });
+    await assert.rejects(cdp('Fetch.enable', {}), /blocked/);
+    const send = pipe.send.bind(pipe);
+    const calls = [];
+    pipe.send = async (method, params, options) => {
+      calls.push(method);
+      if (fallback && method === 'Page.removeScriptToEvaluateOnNewDocument') throw new Error('fixture');
+      return send(method, params, options);
+    };
+    const review = await engine.paymentInspect({ ...args, phase: 'review' });
+    const tabId = review.tabId ?? args.tabId;
+    const tab = engine.tabsById.get(tabId);
+    assert.equal(tabId !== args.tabId, fallback);
+    assert.equal(engine.tabsById.has(args.tabId), !fallback);
+    assert.equal(await read(tab, 'location.href'), args.origin + path);
+    assert.equal(await read(tab, `!window.fixtureHook && !window.fixtureBinding`), true);
+    if (!fallback) for (const method of ['Page.removeScriptToEvaluateOnNewDocument','Runtime.removeBinding']) {
+      assert.ok(calls.includes(method) && calls.indexOf(method) < calls.indexOf('Page.reload'));
+    }
+    const request = reviewed({ ...args, tabId }, review);
+    assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
+    assert.equal(await read(tab, 'inputs'), 3);
+    assert.equal(engine.cdp, pipe);
+    assert.equal(await read(other, `document.querySelector('textarea').value`), 'unsaved');
+  });
   it('uses the summary on a token checkout and checks any price on the button (#978)', async t => {
     const { engine, args, observe } = await fixture(t, `<main><form method="post">${fields}
       <button>Pay now</button></form>
@@ -139,11 +173,15 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
       <script>window.eventsSeen=0;onmessage=e=>{if(e.origin==='${processor}'&&e.data==='field')eventsSeen++}</script>`);
     engine.payments = new NativePayments(engine, processor);
     const bound = await engine.bindTab(args.tabId, args.origin, { allowLocalHttp: true });
+    if (saved) await engine.call('browser_eval', { tabId: args.tabId, expression: 'window.beforeReview = true' });
     const review = await engine.paymentInspect({ ...args, phase: 'review', ...(saved && { savedCardReview: true, docToken: bound.docToken }) });
     const request = reviewed(args, review);
     if (saved) {
       assert.equal(review.processor, processor);
-      Object.assign(request, { processor, savedCardReview: review.savedCardReview, docToken: bound.docToken });
+      assert.ok(review.docToken && review.docToken !== bound.docToken);
+      assert.equal(await observe('!!window.beforeReview'), false);
+      Object.assign(request, { processor, savedCardReview: review.savedCardReview, docToken: review.docToken });
+      await assert.rejects(engine.paymentCardFill({ ...request, docToken: bound.docToken, card: card() }), refused);
       await assert.rejects(engine.paymentCardFill({ ...request, processor: args.origin, card: card() }), refused);
     }
     const result = await engine.paymentCardFill({ ...request, submit: false, card: card() });
@@ -347,10 +385,17 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
   });
 
   it("binds Link to the inspected account and clears the synthetic token", async t => {
-    const { engine, args, observe } = await fixture(t, `<form data-stripe-merchant-account="acct_fixture">
+    const { engine, args, observe, open } = await fixture(t, `<form data-stripe-merchant-account="acct_fixture">
       ${total}<input type="hidden" name="link_pay_token">${pay}</form>`);
+    const sibling = await open();
+    await engine.call('browser_cdp', { tabId: sibling, method: 'Page.addScriptToEvaluateOnNewDocument', params: { source: 'window.fixtureHook = true' } });
+    await observe('window.beforeReview = true');
     const link = { ...args, credentialType: "link_pay_token" };
     const inspected = await engine.paymentInspect({ ...link, phase: "review" });
+    assert.equal(await observe('!!window.beforeReview'), false);
+    await engine.call('browser_navigate', { tabId: sibling, action: 'reload' });
+    const siblingState = await engine.cdp.send('Runtime.evaluate', { expression: '!!window.fixtureHook' }, { sessionId: engine.tabsById.get(sibling).sessionId });
+    assert.equal(siblingState.result.value, false);
     assert.equal(inspected.method, "stripe_dom");
     assert.equal(inspected.merchantAccountId, "acct_fixture");
     const payload = { ...reviewed(link, inspected), token: "fixture-only", merchantAccountId: "acct_other" };
@@ -452,7 +497,7 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     await assert.rejects(engine.paymentCardFill({ ...pinned, card: card() }), refused);
     assert.equal(await observe("frames[0].inputs"), 0);
     await engine.call("browser_eval", { tabId: args.tabId, expression: "1" });
-    await assert.rejects(engine.paymentInspect(review), /browser_restart/);
+    assert.equal((await engine.paymentInspect(review)).supported, true);
     assert.ok(router.tools().some(tool => tool.name === 'browser_restart'));
     const pipe = engine.cdp;
     const tab = engine.tabsById.get(args.tabId);

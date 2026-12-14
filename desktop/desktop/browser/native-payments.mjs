@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { prepareDocumentLink } from "./link-webmcp.mjs";
 import { orderProof } from "./order-proof.mjs";
 import { checkoutHelp } from './checkout-help.mjs';
+import { settlePage } from './ax.mjs';
 import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin } from "./policy.mjs";
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
@@ -481,6 +482,12 @@ class Checkout {
     return true;
   }
 
+  // Compare destinations across a host-initiated reload, where DOM and loader IDs must change.
+  destinations() {
+    return JSON.stringify([this.method, this.account, this.frames.map(({ frame, info }) =>
+      [frame.url, frame.urlFragment, info.action, info.fields, info.pay])]);
+  }
+
   async visit(sessionId, tree, origin, depth) {
     const { frame } = tree;
     if (this.frames.length >= 24 || depth > 4 || !frame.loaderId || frame.unreachableUrl || frame.securityOrigin !== origin ||
@@ -651,14 +658,92 @@ export class NativePayments {
     this.fixtureOrigin = fixtureOrigin;
     this.engine = engine;
     this.locks = new WeakMap();
-    this.scripted = new WeakSet();
+    this.scriptEpoch = new WeakMap();
+    this.cleaned = new WeakMap();
+    this.hooks = new WeakMap();
     this.inspections = new WeakMap();
     this.busy = false;
   }
 
   get locked() { return this.locks.get(this.engine.cdp)?.active === true; }
 
-  markScripted() { this.scripted.add(this.engine.cdp); }
+  markScripted(tab) {
+    this.scriptEpoch.set(this.engine.cdp, Symbol());
+    if (!this.hooks.has(tab)) this.hooks.set(tab, { scripts: new Map(), bindings: new Set() });
+    return this.hooks.get(tab);
+  }
+
+  async removeHooks(signal) {
+    const { cdp, tabsById } = this.engine;
+    let complete = true;
+    for (const owner of [...tabsById.values()]) {
+      const hooks = this.hooks.get(owner);
+      if (!hooks) continue;
+      const remove = (method, params) => cdp.send(method, params, { sessionId: owner.sessionId, signal, timeoutMs: 3000 });
+      try {
+        for (const [identifier, method] of hooks.scripts) await remove(method, { identifier });
+        for (const name of hooks.bindings) await remove('Runtime.removeBinding', { name });
+        if (hooks.interception) await remove('Network.setRequestInterception', { patterns: [] });
+        if (hooks.unknown) complete = false;
+        else this.hooks.delete(owner);
+      } catch (error) {
+        if (signal?.aborted || cdp.closed) throw error;
+        complete = false;
+      }
+    }
+    return complete;
+  }
+
+  async cleanCheckout(tab, origin, signal) {
+    const { engine } = this;
+    const { cdp } = engine;
+    const version = tab.navigationVersion;
+    const current = (target, expected) => {
+      engine.checkWorkingStep?.();
+      if (signal?.aborted || engine.cdp !== cdp || cdp.closed || engine.tabsById.get(target.id) !== target ||
+          engine.tabIdByTarget.get(target.targetId) !== target.id || target.navigationVersion !== expected ||
+          target.paymentNavigating || target.pendingDialog || target.secretLock) throw new Error();
+    };
+    current(tab, version);
+    const send = (method, params = {}) => cdp.send(method, params, { sessionId: tab.sessionId, signal, timeoutMs: 3000 });
+    const { frameTree: { frame } } = await send('Page.getFrameTree');
+    const url = new URL(frame.url + (frame.urlFragment || ''));
+    if (!frame.loaderId || frame.id !== tab.targetId || url.origin !== origin || url.username || url.password) throw new Error();
+    const oldToken = tab.docToken;
+    let replace = !await this.removeHooks(signal);
+    current(tab, version);
+    let target = tab;
+    if (!replace) {
+      try {
+        await send('Page.reload', { loaderId: frame.loaderId, ignoreCache: true });
+        await settlePage(cdp, tab.sessionId, { signal });
+        const fresh = (await send('Page.getFrameTree')).frameTree.frame;
+        replace = !fresh.loaderId || fresh.loaderId === frame.loaderId;
+      } catch {
+        replace = true;
+      }
+    }
+    if (replace) {
+      current(tab, version);
+      const opened = await engine._open({ url: url.href, active: engine.activeTabId === tab.id }, signal);
+      current(tab, version);
+      target = engine.tabsById.get(opened.tabId);
+      if (!target || target === tab || opened.url !== url.href) throw new Error();
+    }
+    const expected = replace ? target.navigationVersion : version + 1;
+    current(target, expected);
+    const bound = await engine._bindTab(target.id, origin, { signal, allowLocalHttp: engine.allowPrivate });
+    current(target, expected);
+    if (!bound.docToken || bound.docToken === oldToken || bound.url !== url.href) throw new Error();
+    if (replace) {
+      current(tab, version);
+      await engine._closeTab({ tabId: tab.id }, signal);
+      current(target, expected);
+    }
+    this.cleaned.set(target, this.scriptEpoch.get(cdp));
+    target.paymentListedVersion = expected;
+    return target;
+  }
 
   redactedTabs() {
     const { tabId, origin } = this.locks.get(this.engine.cdp);
@@ -681,7 +766,7 @@ export class NativePayments {
     const inspect = action === "inspect";
     const receipt = inspect && args?.phase === "receipt";
     const card = action === "card" || (inspect && args?.credentialType === "card");
-    const tab = engine.tabsById.get(args?.tabId);
+    let tab = engine.tabsById.get(args?.tabId);
     const cdp = engine.cdp;
     let lock = this.locks.get(cdp);
     let checkout;
@@ -689,7 +774,7 @@ export class NativePayments {
     try {
       if (options.member || options.unattended || options.signal?.aborted || !cdp || cdp.closed ||
           !Number.isSafeInteger(args?.tabId) || args.tabId < 1 || !tab || tab.id !== args.tabId ||
-          engine.tabIdByTarget.get(tab.targetId) !== tab.id || this.busy || engine.inFlight || this.scripted.has(cdp)) throw new Error();
+          engine.tabIdByTarget.get(tab.targetId) !== tab.id || this.busy || engine.inFlight) throw new Error();
       if (typeof args.origin !== "string" || !isApprovedSubmitOrigin(args.origin, args.origin, { allowLocalHttp: engine.allowPrivate })) throw new Error();
       // AgentPayments lists tabs before fetching a credential from Link. Reject a
       // reload during that await, even when it returns to the same merchant URL.
@@ -709,6 +794,28 @@ export class NativePayments {
       this.busy = acquired = true;
       engine.inFlight++;
       engine._touch();
+      const dirty = this.scriptEpoch.get(cdp) !== this.cleaned.get(tab);
+      const pin = this.inspections.get(tab);
+      let destinations;
+      let reviewedOrder;
+      let docToken = args.docToken;
+      if (dirty && !receipt) {
+        if (args.savedCardReview && (!docToken || docToken !== tab.docToken)) throw new Error();
+        if (!inspect || args.phase !== 'review') {
+          // Scripting between review and fill cannot excuse a stale approval.
+          checkout = new Checkout(engine, tab, args, card, options.signal);
+          if (pin?.card !== card || !await checkout.open() || pin.id !== checkout.id) throw new CheckoutRefusal('checkout_changed');
+          destinations = checkout.destinations();
+          reviewedOrder = (await checkout.readProof('recheck'))?.checkout;
+          if (!reviewedOrder) throw new CheckoutRefusal('order_mismatch');
+          await checkout.close();
+          const version = checkout.version;
+          checkout = null;
+          if (version !== tab.navigationVersion) throw new CheckoutRefusal('checkout_changed');
+        }
+        tab = await this.cleanCheckout(tab, args.origin, options.signal);
+        docToken = tab.docToken;
+      }
       checkout = new Checkout(engine, tab, args, card, options.signal);
       if (receipt) {
         checkout.proof.expectedOrder = lock.order;
@@ -718,41 +825,50 @@ export class NativePayments {
         return result?.receipt ? result : { supported: false };
       }
       const supported = await checkout.open();
+      if (destinations && (!supported || destinations !== checkout.destinations())) throw new CheckoutRefusal('checkout_changed');
+      if (reviewedOrder) {
+        // The isolated world's order pin is document-local. Rebuild it from the refreshed page.
+        checkout.proof.claimedOrder = reviewedOrder;
+        const fresh = await checkout.readProof('quote');
+        if (JSON.stringify(fresh?.checkout) !== JSON.stringify(reviewedOrder)) throw new CheckoutRefusal('order_mismatch');
+      }
+      const reviewedId = destinations ? pin.id : checkout.id;
       // A saved card has a separate, one-use authorization. Never broaden it to
       // merchant fields or another checkout reviewed while the prompt was open.
       if (args.savedCardReview) {
         const targets = checkout.recipients?.filter(f => f.info.fields.some(k => ['number','expiry','expMonth','expYear','cvc'].includes(k))) || [];
         const keys = new Set(targets.flatMap(f => f.info.fields));
         const processor = targets[0]?.origin;
-        if (!card || !supported || args.submit || !args.docToken || args.docToken !== tab.docToken ||
+        if (!card || !supported || args.submit || !docToken || docToken !== tab.docToken ||
             targets.some(f => f.top || f.origin !== processor) || processor === args.origin ||
             !keys.has('number') || !keys.has('cvc') || !(keys.has('expiry') || (keys.has('expMonth') && keys.has('expYear'))) ||
-            (!inspect && (args.savedCardReview !== checkout.id || processor !== args.processor))) throw new Error();
+            (!inspect && (args.savedCardReview !== reviewedId || processor !== args.processor))) throw new Error();
         checkout.processor = processor;
       }
-      const pin = this.inspections.get(tab);
       if (inspect) {
         if (!supported) return { supported: false, refusalCode: card ? 'no_card_fields' : 'no_token_target' };
         if (!checkout.submitter?.top) return { supported: false, refusalCode: 'no_submit_button' };
         if (!["review", "fill", "submit"].includes(args.phase) ||
-            (args.phase !== "review" && pin?.id !== checkout.id)) return { supported: false, refusalCode: 'checkout_changed' };
+            (args.phase !== "review" && pin?.id !== reviewedId)) return { supported: false, refusalCode: 'checkout_changed' };
         const proof = await checkout.readProof(args.phase === "review" ? "quote" : "recheck");
         if (!proof?.checkout) return { supported: false, refusalCode: 'order_mismatch' };
         const check = await checkout.verify(proof.checkout.amount);
         if (check.refused || !check.value) return { supported: false, refusalCode: REFUSALS.has(check.refused) ? check.refused : 'total_unreadable' };
         this.inspections.set(tab, { id: checkout.id, card });
         return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
+          ...(dirty && { tabId: tab.id, ...(args.savedCardReview && { docToken: tab.docToken }) }),
           ...(checkout.processor && { processor: checkout.processor, savedCardReview: checkout.id }),
           ...(!card && { merchantAccountId: checkout.account }) };
       }
       if (!supported || !checkout.submitter?.top || !args.expectedOrder || (!card && checkout.account !== args.merchantAccountId) ||
-          pin?.card !== card || checkout.id !== pin.id) throw new Error();
+          pin?.card !== card || reviewedId !== pin.id) throw new Error();
       lock = { tabId: tab.id, origin: args.origin, action, active: false };
       this.locks.set(cdp, lock);
-      return await checkout.fill(args, lock);
+      const result = await checkout.fill(args, lock);
+      return tab.id === args.tabId ? result : { ...result, tabId: tab.id };
     } catch (cause) {
       // CDP, document and WebMCP exceptions may include values. Never propagate them.
-      const code = this.scripted.has(cdp) ? 'scripted_browser' : cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
+      const code = cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
       if (inspect && !receipt && cause instanceof CheckoutRefusal && code !== 'frame_origin') return { supported: false, refusalCode: code };
       const error = new Error(checkoutHelp(code));
       error.code = code;

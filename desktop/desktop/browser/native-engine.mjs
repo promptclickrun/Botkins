@@ -1572,7 +1572,7 @@ export class NativeBrowserEngine {
     }
     const expression = String(args?.expression || "");
     if (!expression.trim()) throw new Error("browser_eval requires a JavaScript `expression`.");
-    this.payments.markScripted();
+    this.payments.markScripted(tab);
     const res = await this.cdp.send(
       "Runtime.evaluate",
       {
@@ -1603,8 +1603,29 @@ export class NativeBrowserEngine {
     if (method === "Page.navigate" && params.url) {
       await assertSafeNavigationUrl(params.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
     }
-    this.payments.markScripted();
-    const result = await this.cdp.send(method, params, { sessionId: tab.sessionId, signal });
+    const hooks = this.payments.markScripted(tab);
+    let result;
+    try {
+      result = await this.cdp.send(method, params, { sessionId: tab.sessionId, signal });
+    } catch (error) {
+      // A lost response can leave a registration without a removal handle.
+      if (error.code !== -32601) hooks.unknown = true;
+      throw error;
+    }
+    switch (method) {
+      case 'Page.addScriptToEvaluateOnNewDocument':
+      case 'Page.addScriptToEvaluateOnLoad':
+        if (result?.identifier) hooks.scripts.set(result.identifier, method.replace('Page.add', 'Page.remove'));
+        else hooks.unknown = true;
+        break;
+      case 'Page.removeScriptToEvaluateOnNewDocument':
+      case 'Page.removeScriptToEvaluateOnLoad': hooks.scripts.delete(params.identifier); break;
+      case 'Runtime.addBinding': hooks.bindings.add(params.name); break;
+      case 'Runtime.removeBinding': hooks.bindings.delete(params.name); break;
+      case 'Network.setRequestInterception': hooks.interception = params.patterns?.length !== 0; break;
+      // Fetch is reserved for installNavigationGuard. Never disable that guard.
+      case 'Fetch.enable': hooks.unknown = true; break;
+    }
     return { tabId: tab.id, method, result };
   }
 
