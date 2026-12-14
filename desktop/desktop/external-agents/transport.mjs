@@ -4,6 +4,7 @@ import { z } from "zod";
 import { INBOX_VERSION, parse } from "../external-inbox/contract.mjs";
 import { failure, registerInbox } from "./inbox-api.mjs";
 import { mcp, parseError } from "./mcp.mjs";
+import { registerNotifications } from "./notifications.mjs";
 
 const discovery = "/.well-known/botkins-external";
 const endpoints = { version: INBOX_VERSION, enroll: "/v1/enroll", inbox: "/v1/inbox", mcp: "/mcp" };
@@ -37,7 +38,9 @@ function scoped(caller, principals, { external, host }, bots) {
       });
     },
   };
-  for (const name of ["read", "get", "available", "mutate", "upload", "attachment"]) api[name] = external[name].bind(null, caller);
+  for (const name of ["read", "get", "available", "mutate", "upload", "attachment", "subscribeWebhook", "unsubscribeWebhook"]) {
+    api[name] = external[name].bind(null, caller);
+  }
   return Object.freeze(api);
 }
 
@@ -50,10 +53,12 @@ export async function listenExternal(workspace, port, install) {
   };
   registerInbox(register);
   register("POST", endpoints.mcp, mcp);
-  const extensions = install?.(register);
   const principals = workspace.inbox.principals.externalApi();
   const service = workspace.inbox.service;
   const stop = new AbortController();
+  const installed = install?.(register);
+  const notifications = registerNotifications(register, service.host, stop.signal);
+  const extensions = { ...installed, notifications: notifications.discovery };
 
   async function handle(req, res) {
     res.setHeader("cache-control", "no-store");
@@ -113,6 +118,12 @@ export async function listenExternal(workspace, port, install) {
   });
   server.listen(port, "127.0.0.1");
   await once(server, "listening");
+  try { notifications.start(); }
+  catch (error) {
+    stop.abort();
+    server.close();
+    throw error;
+  }
   return { port: server.address().port, close() {
     stop.abort();
     const closed = once(server, "close");

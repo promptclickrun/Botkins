@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
+import https from "node:https";
 import { createServer } from "node:net";
 import test from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -9,7 +10,7 @@ import { listenExternal } from "../desktop/external-agents/transport.mjs";
 import { headlessHost } from "../desktop/host/headless.mjs";
 import { createRuntime } from "../desktop/runtime.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
-import { until } from "./quiet-turns.mjs";
+import { settle, until } from "./quiet-turns.mjs";
 import { Workspace } from "./starter.mjs";
 
 const owner = ownerActor();
@@ -20,6 +21,9 @@ const post = (url, body, token, headers) => fetch(url, { method: "POST", body: J
   headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }), ...headers } });
 
 async function setup(t, fake = fakeClient(), register) {
+  const env = process.env;
+  process.env = { ...env, BOTKINS_EXTERNAL_WEBHOOKS: "" };
+  t.after(() => { process.env = env; });
   const dir = tempDir(t);
   let ws, server;
   const close = async () => { await server.close(); ws.close(); };
@@ -61,8 +65,298 @@ async function setup(t, fake = fakeClient(), register) {
     await assert.rejects(fetch(base + "/.well-known/botkins-external"));
     await start(server.port);
   }
-  return { base, enroll, connect, get ws() { return ws; }, restart };
+  return { base, discovery, enroll, connect, get ws() { return ws; }, restart };
 }
+
+function notifyClient(host, { token, principalId }) {
+  const call = (name, fields) => post(host.base + "/v1/inbox/" + name, { botId: "pip", ...fields }, token);
+  const send = (key = randomUUID(), threadId, chatId = "chat") => host.ws.inbox.service.host.send({
+    principalId, botId: "pip", origin: { chatId, turnId: key, unattended: true },
+  }, { version: 1, type: "request", text: "@Gus review", idempotencyKey: key, threadId });
+  async function stream(fields) {
+    const res = await call("subscribe", { modes: ["stream", "poll"], ...fields });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /^text\/event-stream/);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    return {
+      close: () => reader.cancel(),
+      async next() {
+        while (!buffer.includes("\n\n")) {
+          const { value, done } = await reader.read();
+          if (done) return null;
+          buffer += value;
+        }
+        const end = buffer.indexOf("\n\n");
+        const frame = buffer.slice(0, end).split("\n");
+        buffer = buffer.slice(end + 2);
+        const data = JSON.parse(frame.find(line => line.startsWith("data: ")).slice(6));
+        assert.ok(frame.includes(`id: ${data.cursor}`));
+        return data;
+      },
+    };
+  }
+  return { call, send, stream };
+}
+
+test("live events and polling share committed IDs and cursors across disconnect and restart", { timeout: 10000 }, async t => {
+  const fake = fakeClient();
+  const host = await setup(t, fake, () => ({ other: "/extra" }));
+  const { call, send, stream } = notifyClient(host, await host.enroll("Gus"));
+  const live = await stream();
+  const { notifications, other } = host.discovery.extensions;
+  assert.equal(other, "/extra");
+  assert.equal(notifications.subscribe, "/v1/inbox/subscribe");
+  assert.equal(notifications.poll, "/v1/inbox/read");
+  assert.deepEqual(notifications.modes, ["stream", "poll"]);
+  const a = send("first");
+  assert.deepEqual(send("first"), a);
+  const b = send("second");
+  const first = await live.next();
+  assert.equal(first.events[0].eventId, a.eventId);
+  const second = await live.next();
+  assert.equal(second.events[0].eventId, b.eventId);
+  assert.notEqual(a.threadId, b.threadId);
+  assert.deepEqual(await (await call("read", { cursor: first.cursor })).json(), second);
+  await live.close();
+  const c = send("third", a.threadId);
+  await host.restart();
+  const poll = await (await call("subscribe", { modes: ["unknown", "webhook", "poll"], cursor: second.cursor })).json();
+  assert.equal(poll.mode, "poll");
+  assert.deepEqual(poll.events.map(e => e.eventId), [c.eventId]);
+  const d = send("fourth", b.threadId);
+  const again = await stream({ cursor: poll.cursor });
+  const last = await again.next();
+  assert.deepEqual(last.events.map(e => e.eventId), [d.eventId]);
+  assert.deepEqual((await (await call("read", { cursor: last.cursor })).json()).events, []);
+  const pickup = command({ type: "claim", requestId: d.requestId, idempotencyKey: d.eventId });
+  const lease = await (await call("mutate", pickup)).json();
+  assert.ok(lease.leaseId);
+  const duplicate = await (await call("read", { cursor: poll.cursor })).json();
+  assert.deepEqual(duplicate.events.map(e => e.eventId), [d.eventId, lease.eventId]);
+  assert.deepEqual(await (await call("mutate", pickup)).json(), lease);
+  assert.deepEqual((await again.next()).events, [duplicate.events[1]]);
+  await again.close();
+  await settle();
+  assert.equal(fake.log.sent.length, 0);
+  assert.equal(host.ws.active.size, 0);
+});
+
+test("thread subscriptions reject other scopes and close on cancellation followed by chat removal", { timeout: 10000 }, async t => {
+  const fake = fakeClient();
+  const host = await setup(t, fake);
+  const gus = await host.enroll("Gus");
+  const { call, send, stream } = notifyClient(host, gus);
+  const other = notifyClient(host, await host.enroll("Other"));
+  const chatId = host.ws.createChat("pip");
+  const a = send("a", undefined, chatId);
+  const b = send("b");
+  const sub = { modes: ["stream"], threadId: a.threadId };
+  assert.equal((await other.call("subscribe", sub)).status, 404);
+  assert.equal((await call("subscribe", { ...sub, botId: "scout" })).status, 403);
+  assert.equal((await call("subscribe", { ...sub, modes: ["unknown"] })).status, 400);
+  const live = await stream(sub);
+  const { cursor } = await live.next();
+  assert.equal((await call("subscribe", { ...sub, threadId: b.threadId, cursor })).status, 409);
+  send("more", b.threadId);
+  const cancel = host.ws.inbox.service.host.cancel({ principalId: gus.principalId, botId: "pip", chatId },
+    { type: "cancel", version: 1, idempotencyKey: "cancel", requestId: a.requestId });
+  assert.deepEqual((await live.next()).events.map(e => e.eventId), [cancel.eventId]);
+  await host.ws.agents.deleteChat(chatId);
+  assert.equal(await live.next(), null);
+  await host.restart();
+  assert.equal((await call("subscribe", sub)).status, 404);
+  assert.deepEqual((await (await call("available")).json()).requests.map(row => row.threadId), [b.threadId, b.threadId]);
+  assert.equal(fake.log.sent.length, 0);
+});
+
+test("a committed revocation closes idle streams even when the grant is restored immediately", { timeout: 10000 }, async t => {
+  const host = await setup(t);
+  const agent = await host.enroll("Gus");
+  const { call, stream, send } = notifyClient(host, agent);
+  const p = host.ws.inbox.principals;
+  const live = await stream();
+  p.setPrincipalOverrides(agent.principalId, { bots: { view: pip, send: pip } }, owner);
+  p.setPrincipalOverrides(agent.principalId, grants, owner);
+  send();
+  assert.equal(await live.next(), null);
+  const again = await stream();
+  const { cursor } = await again.next();
+  p.revokeCredential(agent.credentialId, owner);
+  assert.equal(await again.next(), null);
+  assert.equal((await call("subscribe", { modes: ["stream"], cursor })).status, 401);
+});
+
+async function webhookFixture(t, statuses) {
+  const fake = fakeClient();
+  const host = await setup(t, fake);
+  const agent = await host.enroll("Gus");
+  const target = "https://hooks.example.org/notify";
+  process.env.BOTKINS_EXTERNAL_WEBHOOKS = JSON.stringify({ [agent.principalId]: target });
+  const posts = [];
+  t.mock.method(https, "request", (url, options, callback) => {
+    const req = new EventEmitter();
+    req.end = body => {
+      posts.push({ url: url.href, options, body: JSON.parse(body) });
+      const statusCode = statuses.shift() ?? 204;
+      if (statusCode) callback({ statusCode, destroy() {} });
+      else options.signal.addEventListener("abort", () => req.emit("error", options.signal.reason), { once: true });
+    };
+    return req;
+  });
+  await host.restart();
+  const { notifications } = (await (await fetch(host.base + "/.well-known/botkins-external")).json()).extensions;
+  assert.ok(notifications.modes.includes("webhook"));
+  assert.ok(!JSON.stringify(notifications).includes(target));
+  const client = notifyClient(host, agent);
+  const register = async fields => {
+    const response = await client.call("subscribe", { modes: ["webhook", "poll"], ...fields });
+    const receipt = await response.json();
+    assert.equal(receipt.mode, "webhook");
+    return receipt.subscriptionId;
+  };
+  const remove = (subscriptionId, token = agent.token) => post(host.base + notifications.unsubscribe, { subscriptionId }, token);
+  return { ...client, host, agent, fake, posts, register, remove, target };
+}
+
+test("webhook replay checkpoints only accepted wakes and keeps retries on one event across restart", async t => {
+  const { host, send, call, posts, register, target, fake } = await webhookFixture(t, [503, 204]);
+  send("seen");
+  const { cursor } = await (await call("read")).json();
+  const a = send("unseen");
+  const subscriptionId = await register({ cursor });
+  assert.ok(subscriptionId);
+  assert.equal(await register({ cursor }), subscriptionId);
+  await until(() => posts.length > 0);
+  const b = send("next", a.threadId);
+  assert.equal(posts.length, 1);
+  await host.restart();
+  await until(() => posts.length === 3, "retry and next wake");
+  assert.deepEqual(posts.map(p => p.body.eventId), [a.eventId, a.eventId, b.eventId]);
+  assert.deepEqual(posts[0].body, { version: 1, subscriptionId, eventId: a.eventId });
+  assert.ok(posts.every(p => p.url === target && !p.options.headers.authorization && p.options.method === "POST"));
+  await host.restart();
+  const c = send("last");
+  await until(() => posts.length === 4);
+  assert.equal(posts[3].body.eventId, c.eventId);
+  const replay = await (await call("read", { cursor })).json();
+  assert.deepEqual(replay.events.map(e => e.eventId), [a.eventId, b.eventId, c.eventId]);
+  assert.equal(fake.log.sent.length, 0);
+});
+
+test("a webhook times out and backs off without holding a worker or consuming the poll queue", async t => {
+  const { send, call, posts, register, fake, host } = await webhookFixture(t, [0, 503, 302, 429]);
+  const subscriptionId = await register();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const job = send();
+  await settle();
+  assert.equal(posts.length, 1);
+  const tick = async ms => { t.mock.timers.tick(ms); await settle(); };
+  await tick(4999);
+  assert.equal(posts[0].options.signal.aborted, false);
+  await tick(1);
+  assert.equal(posts[0].options.signal.aborted, true);
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const [i, delay] of [1000, 5000, 30000].entries()) {
+    await tick(delay - 1);
+    assert.equal(posts.length, i + 1);
+    await tick(1);
+    assert.equal(posts.length, i + 2);
+  }
+  await tick(10 * 60_000);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(posts.length, 4);
+  assert.ok(posts.every(p => p.body.subscriptionId === subscriptionId && p.body.eventId === job.eventId));
+  assert.equal(fake.log.sent.length, 0);
+  assert.equal(host.ws.active.size, 0);
+  t.mock.timers.reset();
+  const { events, cursor } = await (await call("read")).json();
+  assert.deepEqual(events.map(e => e.eventId), [job.eventId]);
+  assert.deepEqual((await (await call("read", { cursor })).json()).events, []);
+  assert.equal((await (await call("available")).json()).requests[0].requestId, job.requestId);
+});
+
+test("only the configured principal can use or stop its webhook, and revocation aborts pending delivery", async t => {
+  const { host, agent, register, remove, send, call, posts } = await webhookFixture(t, [0, 0, 0]);
+  const other = await host.enroll("Other");
+  const alternate = notifyClient(host, other);
+  const modes = ["webhook", "poll"];
+  assert.equal((await (await alternate.call("subscribe", { modes })).json()).mode, "poll");
+  assert.equal((await call("subscribe", { modes, url: "https://other.example.org" })).status, 400);
+  const id = await register();
+  assert.equal((await remove(id, other.token)).status, 404);
+  send();
+  await until(() => posts.length === 1);
+  assert.equal((await remove(id)).status, 200);
+  assert.equal(posts[0].options.signal.aborted, true);
+  const next = await register();
+  await until(() => posts.length === 2);
+  const p = host.ws.inbox.principals;
+  p.setPrincipalOverrides(agent.principalId, { ...grants, deny: { bots: { pip: ["view"] } } }, owner);
+  p.setPrincipalOverrides(agent.principalId, grants, owner);
+  assert.equal(posts[1].options.signal.aborted, true);
+  assert.equal((await remove(next)).status, 404);
+  await host.restart();
+  send();
+  await settle();
+  assert.equal(posts.length, 2);
+  await register();
+  await until(() => posts.length === 3);
+  host.ws.inbox.principals.revokePrincipal(agent.principalId, owner);
+  assert.equal(posts[2].options.signal.aborted, true);
+  assert.equal((await call("read")).status, 401);
+});
+
+test("deleting a chat during a bot-wide webhook stops that POST without replaying accepted events", async t => {
+  const { host, send, posts, register } = await webhookFixture(t, [204, 0, 204]);
+  await register();
+  const kept = send("kept");
+  await until(() => posts.length === 1);
+  const chatId = host.ws.createChat("pip");
+  const removed = send("removed", undefined, chatId);
+  await until(() => posts.length === 2);
+  await host.ws.agents.deleteChat(chatId);
+  assert.equal(posts[1].options.signal.aborted, true);
+  const next = send("next");
+  await until(() => posts.length >= 3);
+  assert.deepEqual(posts.map(p => p.body.eventId), [kept.eventId, removed.eventId, next.eventId]);
+});
+
+test("cancelling a failed webhook request supersedes its retry and a revoked credential cannot resume it", async t => {
+  const { host, agent, send, call, posts, register, remove, fake } = await webhookFixture(t, [503, 503]);
+  const a = send("a");
+  send("b");
+  const id = await register({ threadId: a.threadId });
+  await until(() => posts.length === 1);
+  const cancel = host.ws.inbox.service.host.cancel({ principalId: agent.principalId, botId: "pip", chatId: "chat" },
+    { type: "cancel", version: 1, requestId: a.requestId, idempotencyKey: "stop" });
+  await settle();
+  assert.deepEqual(posts.map(p => p.body.eventId), [a.eventId, cancel.eventId]);
+  const claim = command({ type: "claim", requestId: a.requestId });
+  assert.equal((await call("mutate", claim)).status, 409);
+  const p = host.ws.inbox.principals;
+  const other = p.issueCredential(agent.principalId, owner);
+  p.revokeCredential(agent.credentialId, owner);
+  await host.restart();
+  assert.equal((await remove(id, other.token)).status, 404);
+  assert.equal(fake.log.sent.length, 0);
+});
+
+test("an unacknowledged webhook cannot restart its entire retry budget by disconnecting", async t => {
+  const { host, send, posts, register } = await webhookFixture(t, [0, 0]);
+  await register();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  send();
+  await settle();
+  assert.equal(posts.length, 1);
+  await host.restart();
+  await settle();
+  assert.equal(posts.length, 1, "the host retained backoff for the interrupted attempt");
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0].body.eventId, posts[1].body.eventId);
+});
 
 test("MCP reconnect resumes two offline threads once at their own turns", async t => {
   const jobs = [];

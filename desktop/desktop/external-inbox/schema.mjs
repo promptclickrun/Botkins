@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { InboxError } from "./contract.mjs";
 
 export const storedRequest = z.object({
   conversationId: z.string(), threadId: z.string(), requestId: z.string(), requestMessageId: z.string(),
@@ -43,6 +44,19 @@ const schema = `
   CREATE TABLE epochs (scope TEXT NOT NULL, threadId TEXT NOT NULL, epoch TEXT NOT NULL, PRIMARY KEY(scope, threadId)) STRICT;
   PRAGMA user_version = 1;
 `;
+
+/** @param {DatabaseSync} db @param {string} scope @param {string | undefined} threadId @param {string | null | undefined} cursor */
+export function streamPosition(db, scope, threadId, cursor) {
+  const epoch = db.prepare("SELECT epoch FROM epochs WHERE scope = ? AND threadId = ?").get(scope, threadId ?? "")?.epoch ?? "0";
+  const prefix = `1.${threadId ? "t" : "i"}.${epoch}.`;
+  if (cursor == null) return { prefix, after: 0 };
+  const row = cursor.startsWith(prefix) && db.prepare("SELECT seq, threadId FROM events WHERE scope = ? AND eventId = ?")
+    .get(scope, cursor.slice(prefix.length));
+  if (!row || typeof row.seq !== "number" || (threadId && threadId !== row.threadId)) {
+    throw new InboxError("CURSOR_EXPIRED", "Read the retained Inbox again without a cursor.");
+  }
+  return { prefix, after: row.seq };
+}
 
 /** @template T @param {DatabaseSync} db @param {"BEGIN" | "BEGIN IMMEDIATE"} begin @param {() => T} fn */
 export function transaction(db, begin, fn) {
