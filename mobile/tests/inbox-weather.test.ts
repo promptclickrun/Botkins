@@ -1,5 +1,4 @@
-// The phone and desktop run the same provider and lifecycle cases.
-import "../../desktop/test/inbox-weather.test.mjs";
+// Phone-specific weather view and lifecycle checks.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act, createElement } from "react";
