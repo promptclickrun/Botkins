@@ -8,8 +8,8 @@ function InboxChat({ id, expanded }: { id: string; expanded: boolean }) {
   const viewer = useInboxViewer(id);
   return (
     <InboxChatSheet initiallyExpanded={expanded}>
-      {height => viewer?.viewChats ? <ChatScreen sheet={{ height, live: viewer.live, chat: viewer.chat }} />
-        : <EmptyState title="This chat is no longer available" />}
+      {(height, header) => viewer?.viewChats ? <ChatScreen sheet={{ height, header, live: viewer.live, chat: viewer.chat }} />
+        : <>{header()}<EmptyState title="This chat is no longer available" /></>}
     </InboxChatSheet>
   );
 }
