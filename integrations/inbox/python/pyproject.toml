@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "botkins-inbox"
+version = "1.0.0"
+description = "Scoped Botkins Inbox v1 client"
+requires-python = ">=3.10"
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.setuptools]
+py-modules = ["botkins_inbox"]
