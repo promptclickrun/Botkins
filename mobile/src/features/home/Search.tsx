@@ -94,14 +94,13 @@ export default function Search() {
     router.back();
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
       openThread(item.target, inbox === "1" && item.messageIndex !== undefined ? { at: String(item.messageIndex) } : undefined);
-    }
-    else if (item.kind === "bot") {
+    } else if (item.kind === "bot") {
       const viewer = access(item.target);
       if (!viewer?.chat) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
-      else if (carousel) {
+      else if (carousel && inbox !== "1") {
         setPrefs({ homeBot: item.target });
         router.navigate("/" as Href);
-      } else void openBotChat(item.target, undefined, viewer);
+      } else void openBotChat(item.target, undefined, viewer, openThread);
     } else if (item.kind === "project") router.push({ pathname: "/projects/[id]", params: { id: item.target } } as unknown as Href);
     else if (item.kind === "place") openPlace(item.target as Parameters<typeof openPlace>[0]);
     else if (item.kind === "setting") router.push(item.target as Href);

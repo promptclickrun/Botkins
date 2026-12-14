@@ -313,6 +313,12 @@ function App() {
   const pendingSpaceRef = useRef<{ space: string; panel?: string } | null>(null);
   /** The bot whose page is open, or "". */
   const [profileId, setProfileId] = useState("");
+  // A profile can cover Inbox without changing page. A late creation must not open
+  // over that profile, a different thread, or even a later visit to Inbox.
+  const inboxVisit = useMemo(() => page === "Inbox" && !profileId && !routeChatId ? {} : null,
+    [page, profileId, routeChatId]);
+  const currentInboxVisit = useRef(inboxVisit);
+  currentInboxVisit.current = inboxVisit;
   // Defer the main pane's route values so clicking a sidebar item updates the sidebar's selected
   // highlight in the press frame, and heavy page content follows in a low-priority commit.
   // When switching between chats, hold the previous thread rendered for up to 150 ms while the
@@ -666,10 +672,6 @@ function App() {
       setError("");
     });
   }
-  /**
-   * Opens a chat. `place` is where it shows: "Chats" is Threads, beside the list of threads; "Home"
-   * is Main, beside the person's bots (a bot was picked, and this is its chat).
-   */
   /** Opens a worker as its own thread, beside Threads with its parent chat selected. */
   function openWorker(row: ChildWorkRow) {
     leave(() => {
@@ -682,6 +684,7 @@ function App() {
   function open(id: string, messageIndex?: number, place: ChatPlace | "Projects" = "Chats") {
     leave(() => {
       if (place === "Inbox") {
+        if (!inboxVisit || inboxVisit !== currentInboxVisit.current) return;
         const current = updates.workspace();
         if (!state || !current || inboxSession(state) !== inboxSession(current)) return;
         const thread = current.chats.find(c => c.id === id);
@@ -917,10 +920,10 @@ function App() {
   // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
   const keepsMain = !state?.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
   // A bot's Main chat shows on Main: it is what picking the bot there opens.
-  async function mainChat(id: string) {
-    if (!keepsMain) return newChat(id, "Home");
+  async function mainChat(id: string, place: ChatPlace = "Home") {
+    if (!keepsMain) return newChat(id, place);
     const key = await api.mainChat(id);
-    await openNew(key, "Home");
+    await openNew(key, place);
     return key;
   }
   function showInboxMain(b: Bot) {
@@ -980,13 +983,13 @@ function App() {
       if (cancelInboxOpen.current === cancel) void request().catch(finish);
     });
   }
-  function botChat(b: Bot) {
+  function botChat(b: Bot, place: ChatPlace = "Home") {
     leave(() => {
       cancelInboxOpen.current?.();
       // Settings › Chat › When you select a bot: "Main chat", when this computer keeps one.
       if (keepsMain && (state?.settings.botTap ?? "main") === "main" && state && teamCan(state, "chats", "create")) {
         markBotRead(b.id);
-        void mainChat(b.id).catch(fail);
+        void mainChat(b.id, place).catch(fail);
         return;
       }
       const chats = state?.chats.filter((c) => c.botId === b.id && personalChat(c)) ?? [];
@@ -1000,9 +1003,9 @@ function App() {
         const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId, project);
         if (blank) {
           if (blank.archived) reopenedChats.current.add(blank.id);
-          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id, undefined, "Home")).catch(fail);
+          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id, undefined, place)).catch(fail);
         }
-        else void newChat(b.id, "Home", project?.id).catch(fail);
+        else void newChat(b.id, place, project?.id).catch(fail);
         return;
       }
       let visited: string | null = null;
@@ -1016,10 +1019,10 @@ function App() {
         ?? recent[0];
       if (c) {
         markBotRead(b.id, c.id);
-        open(c.id, undefined, "Home");
+        open(c.id, undefined, place);
       } else {
         markBotRead(b.id);
-        if (state && teamCan(state, "chats", "create")) void newThread(b.id, "Home").catch(fail);
+        if (state && teamCan(state, "chats", "create")) void newThread(b.id, place).catch(fail);
         else nav("Chats");
       }
     });
@@ -1457,10 +1460,9 @@ function App() {
   const pickFromPalette = (item: PaletteItem) => {
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
       open(item.target, item.messageIndex, palette === "inbox" ? "Inbox" : "Chats");
-    }
-    else if (item.kind === "bot") {
+    } else if (item.kind === "bot") {
       const b = state.bots.find((x) => x.id === item.target);
-      if (b) botChat(b);
+      if (b) botChat(b, palette === "inbox" ? "Inbox" : "Home");
     } else if (item.kind === "project") projects({ projectId: item.target });
     else if (item.kind === "place") goPlace(item.target as Place | "All" | "Inbox");
     else if (item.kind === "setting") settings(item.target);
@@ -2092,11 +2094,11 @@ function App() {
         {(modal === "chat" || modal === "group") && canStart && (
           <NewChat
             key={inboxSession(state)}
-            state={inbox ? { ...state, bots: inbox.createWith } : state}
+            state={inbox && inboxVisit ? { ...state, bots: inbox.createWith } : state}
             groupOnly={modal === "group"}
             project={chatProject}
             fail={fail}
-            open={id => openNew(id, inbox && !sheet ? "Inbox" : "Chats")}
+            open={id => openNew(id, inboxVisit ? "Inbox" : "Chats")}
           />
         )}
         {modal === "bot" && (

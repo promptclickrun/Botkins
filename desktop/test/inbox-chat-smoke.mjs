@@ -336,6 +336,15 @@ async function pinnedView() {
   };
   const recent = page.locator(".inbox-resume").filter({ hasText: "Other chat" });
   const other = page.getByRole("dialog", { name: "Other chat" });
+  const search = async query => {
+    await page.getByRole("button", { name: "Search Inbox" }).click();
+    await page.locator(".palette input").fill(query);
+    await page.locator(".palette").getByText(query, { exact: true }).first().click();
+  };
+  await page.evaluate(() => { window.fixture.settings.botTap = "main"; window.publish(); });
+  await search("Scout");
+  await expect(sheet).toContainText("In Main");
+  await sheet.getByRole("button", { name: "Close Main chat" }).click();
   await recent.click();
   await expect(other).toContainText("Not Main");
   await other.getByRole("button", { name: "Close chat" }).click();
@@ -343,6 +352,10 @@ async function pinnedView() {
   await choose("half", "full");
   await page.reload();
   await recent.click();
+  await expect(page.locator(".conversation")).toContainText("Not Main");
+  await expect(page.locator(".inbox")).toHaveCount(0);
+  await page.locator(".team-inbox").click();
+  await search("Other chat");
   await expect(page.locator(".conversation")).toContainText("Not Main");
   await expect(page.locator(".inbox")).toHaveCount(0);
   await page.locator(".team-inbox").click();

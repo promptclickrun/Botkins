@@ -33,7 +33,7 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
     "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
     "react-native": { TextInput: "Input", View: "View", ScrollView: "ScrollView" },
     "@/features/all/placeIcons": { PLACE_ICONS: {} }, "@/features/all/open": {}, "@/features/chat/navigate": { openChat: id => opened.push(id) },
-    "@/features/chat/open": { openBotChat: id => opened.push(id), openInboxChat: id => opened.push(`inbox:${id}`) },
+    "@/features/chat/open": { openBotChat: (id, _tap, _viewer, open) => open(id), openInboxChat: id => opened.push(`inbox:${id}`) },
     "./useWorkAccess": { useWorkAccess: () => () => ({ view: true, chat: true, createChat: true, viewChats: true, projects: true, live: true }) },
     "@/features/all/usePlaces": { usePlaces: () => ["chats", "projects", "work"] },
     "@/state/hooks": { useBots: () => source.bots, useChats: () => source.chats, usePart: () => source.projects, useMember: () => false, useCan: () => true },
@@ -41,7 +41,7 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
       attempt: promise => promise, startBotThread: async bot => `thread:${bot}`,
       api: { send: (id, prompt) => opened.push([id, prompt]) },
     },
-    "@/state/prefs": { usePrefs: pick => pick({ mainChat: "brief" }) },
+    "@/state/prefs": { usePrefs: pick => pick({ mainChat: inbox ? "carousel" : "brief" }) },
     "@/ui": new Proxy({ useTheme: () => ({ colors: {}, control: { field: 44 }, type: {} }), radius: {}, space: {} },
       { get: (kit, key) => key in kit ? kit[key] : key }),
   }).default;
@@ -67,5 +67,5 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
   assert.deepEqual(labels(), ["Recent threads", "Go to"]);
   await type("glory");
   list.findByType("Row").props.onPress();
-  assert.deepEqual(opened, ["back", "g"]);
+  assert.deepEqual(opened, ["back", inbox ? "inbox:g" : "g"]);
 });

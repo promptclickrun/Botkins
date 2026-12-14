@@ -51,7 +51,7 @@ export async function markChatsPageRead() {
  * Selecting a bot opens Main chat by default. It can open the latest chat or a new one, as the person
  * chose in Settings › Chat ("When you select a bot"; chatForTap in habits.ts has the rule).
  */
-export async function openBotChat(botId: string, tap = useChatPrefs.getState().botTap, viewer?: { live: boolean; main: boolean; personId: string; createChat: boolean; viewChats: boolean }) {
+export async function openBotChat(botId: string, tap = useChatPrefs.getState().botTap, viewer?: { live: boolean; main: boolean; personId: string; createChat: boolean; viewChats: boolean }, openThread = openChat) {
   const { chats = [], meta } = useApp.getState().parts;
   // In the unified Inbox the merged meta can belong to an entirely different computer.
   const main = viewer?.main ?? meta?.capabilities.includes("main-chat-v1");
@@ -60,7 +60,7 @@ export async function openBotChat(botId: string, tap = useChatPrefs.getState().b
   const held = tap === "new" && defaultThreadProject(botId) ? null : chatForTap(chats, botId, tap === "main" && !main ? "latest" : tap, person);
   if (viewer && (!viewer.live || !viewer.createChat || !viewer.viewChats)) {
     // A cached chat can open while reconnecting. Never create, unarchive or mark read offline.
-    if (viewer.viewChats && held && !held.archived) openChat(held.id);
+    if (viewer.viewChats && held && !held.archived) openThread(held.id);
     else router.push({ pathname: "/bot/[id]", params: { id: botId } });
     return;
   }
@@ -68,7 +68,7 @@ export async function openBotChat(botId: string, tap = useChatPrefs.getState().b
   if (held?.archived) api.setChatFlags(held.id, { archived: false }).catch(() => {});
   void markBotRead(botId, { quiet: true });
   const id = held?.id ?? (await attempt(tap === "main" && main ? api.mainChat(botId) : startBotThread(botId)));
-  if (id) openChat(id);
+  if (id) openThread(id);
 }
 
 /** Inbox changes the initial frame, not which chat or message was selected. */
