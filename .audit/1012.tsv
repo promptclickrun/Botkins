@@ -1,0 +1,2 @@
+ts	phase	decision	why	evidence	result
+2026-12-14T19:54:03Z	build	Reuse checkout frame traversal and clear storage on the checkout page session	The baseline kept both the fixture registration and its cache after reload	desktop/test/native-payments.test.mjs	focused Chromium cases passed
