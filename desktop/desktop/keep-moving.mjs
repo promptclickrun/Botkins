@@ -159,9 +159,9 @@ export function senderKey(item) {
 
 /**
  * Whether a queued message may be read together with the ones beside it: a command (`/compact`) and a
- * spoken line each need a turn of their own.
+ * spoken line each need a turn of their own. A recipe event is data, not a person's message.
  */
-export const mergeable = (item) => typeof item?.text === "string" && !item.text.startsWith("/") && !item.voiceId && !item.taskReviewId;
+export const mergeable = (item) => typeof item?.text === "string" && !item.text.startsWith("/") && !item.voiceId && !item.taskReviewId && !item.recipeEvent;
 
 /**
  * Takes the next turn's messages off the front of a chat's queue: the first one, and each message

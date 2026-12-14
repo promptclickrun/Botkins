@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readRecipePreferences } from "./recipe-preferences.mjs";
 import {
   canonicalRecipeJson,
   formatRecipeErrors,
@@ -154,6 +155,19 @@ function writeImmutableBlob(storeDir, recipe, digest) {
   return blobPath;
 }
 
+// Host management calls omit botId. Agent callers must always pass the running bot,
+// never a value from tool arguments. A restriction applies to every version of the id.
+export function recipeAccess(ws, id, opts) {
+  if (!Object.hasOwn(opts, "botId")) return {};
+  if (!opts.botId) return null;
+  const { botIds, usage } = readRecipePreferences(ws, id) ?? {};
+  if (botIds != null && (!Array.isArray(botIds) || (botIds.length && !botIds.includes(opts.botId)))) return null;
+  // Hints are searchable tool-result data, never model instructions or public recipe bytes.
+  const hint = opts.includeUsage && typeof usage === "string"
+    ? usage.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, 500) : "";
+  return hint ? { usage: hint } : {};
+}
+
 function matchesQuery(entry, query) {
   if (!query) return true;
   const q = query.trim().toLowerCase();
@@ -161,6 +175,7 @@ function matchesQuery(entry, query) {
   if (entry.id.toLowerCase().includes(q)) return true;
   if (entry.title.toLowerCase().includes(q)) return true;
   if (entry.description.toLowerCase().includes(q)) return true;
+  if (entry.usage?.toLowerCase().includes(q)) return true;
   if (Array.isArray(entry.tags) && entry.tags.some((t) => String(t).toLowerCase().includes(q))) return true;
   return false;
 }
@@ -218,6 +233,12 @@ export function listRecipes(ws, opts = {}) {
   const query = typeof opts.query === "string" ? opts.query : "";
   const results = [];
   const seen = new Set();
+  const add = (summary) => {
+    const access = recipeAccess(ws, summary.id, opts);
+    if (!access) return;
+    Object.assign(summary, access);
+    if (matchesQuery(summary, query)) results.push(summary);
+  };
 
   const builtins = loadBuiltinRecipes();
   for (const item of builtins.values()) {
@@ -234,7 +255,7 @@ export function listRecipes(ws, opts = {}) {
       visibility: item.visibility,
       readOnly: true,
     };
-    if (matchesQuery(summary, query)) results.push(summary);
+    add(summary);
   }
 
   const storeDir = storeDirFor(ws);
@@ -258,7 +279,7 @@ export function listRecipes(ws, opts = {}) {
         visibility: String(rec.visibility || "private"),
         readOnly: rec.source !== "local",
       };
-      if (matchesQuery(summary, query)) results.push(summary);
+      add(summary);
     }
 
     for (const item of scanInstalledDiskRecipes(storeDir).values()) {
@@ -276,7 +297,7 @@ export function listRecipes(ws, opts = {}) {
         visibility: item.visibility,
         readOnly: true,
       };
-      if (matchesQuery(summary, query)) results.push(summary);
+      add(summary);
     }
   }
 
@@ -289,13 +310,16 @@ export function listRecipes(ws, opts = {}) {
  */
 export function getRecipe(ws, rawId, opts = {}) {
   const resolvedId = resolveRecipeId(rawId);
-  if (!resolvedId) return null;
+  if (!parseRecipeId(resolvedId)) return null;
+  const access = recipeAccess(ws, resolvedId, opts);
+  if (!access) return null;
 
   const builtins = loadBuiltinRecipes();
   if (builtins.has(resolvedId)) {
     const item = builtins.get(resolvedId);
     const envelope = JSON.parse(JSON.stringify(item.envelope));
     return {
+      ...access,
       id: item.id,
       version: item.version,
       sha256: item.sha256,
@@ -319,7 +343,9 @@ export function getRecipe(ws, rawId, opts = {}) {
     const verEntry = rec.versions?.[targetVersion];
     if (verEntry && verEntry.digest) {
       const envelope = readBlobChecked(storeDir, verEntry.digest);
+      if (envelope.id !== resolvedId) throw new Error("Stored recipe id does not match the index.");
       return {
+        ...access,
         id: resolvedId,
         version: envelope.version,
         sha256: verEntry.digest,
@@ -340,6 +366,7 @@ export function getRecipe(ws, rawId, opts = {}) {
   }
   const envelope = JSON.parse(JSON.stringify(installedDisk.envelope));
   return {
+    ...access,
     id: installedDisk.id,
     version: installedDisk.version,
     sha256: installedDisk.sha256,
@@ -350,6 +377,21 @@ export function getRecipe(ws, rawId, opts = {}) {
     sampleData: envelope.sampleData,
     envelope,
   };
+}
+
+// Display state belongs to the exact bytes that created the surface. A new save can
+// reuse a version string, so do not load a replacement template by id alone.
+export function pinnedStudioRecipe(ws, surface) {
+  const { recipeId, version, sha256 } = surface.recipe;
+  const opts = { botId: surface.ownerBotId, version };
+  if (isLocalRecipeId(recipeId) && recipeAccess(ws, recipeId, opts)) {
+    const envelope = readBlobChecked(storeDirFor(ws), sha256);
+    if (envelope.id === recipeId && envelope.version === version) return envelope;
+  } else if (!isLocalRecipeId(recipeId)) {
+    const record = getRecipe(ws, recipeId, opts);
+    if (record?.sha256 === sha256) return record.envelope;
+  }
+  throw new Error("This version of the recipe is not available.");
 }
 
 /**
@@ -387,6 +429,7 @@ export function saveLocalRecipe(ws, opts = {}) {
     );
   }
 
+  if (!recipeAccess(ws, recipe.id, opts)) throw new Error("Recipe not available.");
   const builtins = loadBuiltinRecipes();
   if (builtins.has(recipe.id)) {
     throw new Error(`Built-in recipe "${recipe.id}" is read-only; save edits under "local/<slug>".`);
@@ -394,7 +437,7 @@ export function saveLocalRecipe(ws, opts = {}) {
 
   const index = readLocalIndex(storeDir);
   const existing = index.recipes[recipe.id];
-  if (existing && existing.source && existing.source !== "local") {
+  if ((existing && existing.source && existing.source !== "local") || (!existing && scanInstalledDiskRecipes(storeDir).has(recipe.id))) {
     throw new Error(`Installed recipe "${recipe.id}" is read-only; save edits under "local/<slug>".`);
   }
 
