@@ -1063,22 +1063,24 @@ export class BrowserTools {
           ? result.filledFields.filter((f) => typeof f === "string" && SAFE_CARD_FILL_FIELDS.has(f))
           : [],
         frameCount: Number.isInteger(result?.frameCount) ? result.frameCount : 0,
-        submitted: result?.submitted === true,
+        submitted: result?.submitUnknown === true ? null : result?.submitted === true,
+        ...(result?.submitUnknown === true && { submitUnknown: true }),
         secretTabProtected: result?.secretTabProtected === true,
       };
       if (Number.isInteger(result?.pageTotal)) out.pageTotal = result.pageTotal;
-      if (SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
+      if (!out.submitUnknown && SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
       return entry.resolve(out);
     }
     if (entry.tool.paymentLptFill) {
       const out = {
         filled: result?.filled === true,
         ...(["stripe_dom", "webmcp"].includes(result?.method) && { method: result.method }),
-        submitted: result?.submitted === true,
+        submitted: result?.submitUnknown === true ? null : result?.submitted === true,
+        ...(result?.submitUnknown === true && { submitUnknown: true }),
         secretTabProtected: result?.secretTabProtected === true,
       };
       if (Number.isInteger(result?.pageTotal)) out.pageTotal = result.pageTotal;
-      if (SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
+      if (!out.submitUnknown && SAFE_SUBMIT_REFUSALS.has(result?.submitRefused)) out.submitRefused = result.submitRefused;
       return entry.resolve(out);
     }
     if (entry.tool.paymentInspect) {
