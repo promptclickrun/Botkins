@@ -81,6 +81,7 @@ import { PERMISSIONS_CAPABILITY } from "./tool-policy.mjs";
 import { releasePage, scheduleUpdateChecks } from "./updates.mjs";
 import { TELEMETRY_CAPABILITY, Telemetry } from "./telemetry.mjs";
 import { COMPACTION_MODELS, Workspace } from "./workspace.mjs";
+import { fetchHeadlines } from "./feed-headlines.mjs";
 import { NativeBrowserEngine } from "./browser/native-engine.mjs";
 import { BrowserRouter } from "./browser/router.mjs";
 import { guardWorkingTools, WorkingTab } from "./browser/working-tab.mjs";
@@ -505,6 +506,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   });
   const told = heldTeam && teamFromCut(heldTeam, (chatId) => workspace.state.chats.find((chat) => chat.id === chatId));
   workspace = new Workspace(dataDir, providers, notify, {
+    fetchHeadlines,
     updates,
     team: told ? told.team : () => link && ({ ...link.teamForApp(), people: teamPeople(link.store.data.team, link.ownerName()) }),
     // A chat's people and whether its alerts are the owner's: the link keeps invites (capability
@@ -2504,6 +2506,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       sentinel?.stop();
       stopDiskNotices();
       workspace.closing = true;
+      workspace.proactive.feed?.close();
       void workspace.channels.stopAll().catch(() => {});
       workspace.reactionTurns?.close();
       workspace.voiceContext?.close();

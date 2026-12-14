@@ -133,7 +133,7 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
       if (!res?.changed) {
         setStatus("No changes to save.");
       } else if (res.queued) {
-        setStatus("Saved. A fresh Feed post is queued.");
+        setStatus("Saved. Check queued.");
       } else {
         setStatus("Saved.");
       }
@@ -148,7 +148,7 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
     <div className="feed-brief" aria-label="Feed Brief">
       <div className="feed-brief-head">
         <label htmlFor="desktop-feed-brief" className="feed-brief-label">
-          Feed Brief
+          Topics important to you
         </label>
         {status && (
           <span className="feed-brief-status" role="status">
@@ -168,7 +168,7 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
             setDraft(e.target.value);
             if (status) setStatus("");
           }}
-          placeholder="Steer your Feed in plain text (for example: more local events and shipping updates, less generic tech news)."
+          placeholder="Add to what your bots know. For example, more space news, less celebrity coverage."
         />
         {canEdit && (
           <button

@@ -12,6 +12,7 @@ import { memberCanSpaces, memberManagesBot, memberSeesBot, personName } from "./
 import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive-rules.mjs";
 
 import { decisionContext, fact, personalEvidence, withRecall } from "./proactive-context.mjs";
+import { FeedDiscovery } from "./feed-discovery.mjs";
 import { digest, evaluateSuggestions, learningView, METHODS, rateSuggestion, rememberSuggestion, reviewFrom, SKILL_STEPS } from "./proactive-learning.mjs";
 import { rememberRead } from "./proactive-verifier.mjs";
 import { allowBackgroundServer, prepareBackgroundTools } from "./background-sync.mjs";
@@ -172,8 +173,9 @@ export function signals(state, requests, watch, now, scope, keep = new Set()) {
 }
 
 export class Proactive {
-  constructor(ws) {
+  constructor(ws, fetchHeadlines) {
     this.ws = ws;
+    if (fetchHeadlines) this.feed = new FeedDiscovery(ws, fetchHeadlines);
     // Saved in an earlier shape (one bot was the agent, then one person per bot), it is brought over once.
     const { settings, state } = migrateProactive(ws.state.settings.proactive, ws.state.proactive);
     ws.state.settings.proactive = settings;
@@ -191,7 +193,9 @@ export class Proactive {
       if (!this.active(botId, who)) continue;
       const found = this.routine(botId, who);
       if (!found || !this.current(found.chat, who) || this.ws.active.has(found.chat.id)) continue;
-      if (found.entry?.deliver?.to === "feed") return found;
+      const config = this.config(botId);
+      if (this.feed && config.watch.includes("context") && (who !== OWNER || config.sweepHours > 0)) return found;
+      if (found.entry?.deliver?.to === "feed") fallback = found;
       if (!fallback) fallback = found;
     }
     if (fallback) return fallback;
