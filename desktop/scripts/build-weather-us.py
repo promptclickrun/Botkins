@@ -31,9 +31,17 @@ def rings():
         yield [' '.join(ring[i:i+32]) for i in range(0, len(ring), 32)]
 
 
+def valid_point(row):
+    # NOAA includes placeholder coordinates. Check raw values before rounding.
+    lat, lon = row.get('lat'), row.get('lon')
+    return (type(lat) in (int, float) and -90 <= lat <= 90 and
+            type(lon) in (int, float) and -180 <= lon <= 180)
+
+
 rows = json.loads(gzip.decompress(download(STATIONS)))
 stations = sorted({f"{row['lat']:.3f},{row['lon']:.3f}" for row in rows
-                   if row['country'] in ('US', 'PR', 'VI', 'GU', 'MP', 'AS') and 'METAR' in row['siteType']})
+                   if row.get('country') in ('US', 'PR', 'VI', 'GU', 'MP', 'AS')
+                   and 'METAR' in (row.get('siteType') or []) and valid_point(row)})
 assert len(stations) >= 1500
 output = pathlib.Path(__file__).resolve().parents[1] / 'src/shared/inboxUsStations.json'
 output.write_text(json.dumps(dict(source=STATIONS, boundary=BOUNDARY, generator='desktop/scripts/build-weather-us.py',
