@@ -299,7 +299,7 @@ try {
   await publish();
   const column = page.locator(".chat-column");
   const closeRail = async () => {
-    const close = page.getByRole("button", { name: "Close side pane" });
+    const close = page.getByRole("button", { name: "Close Studio" });
     if (await close.isVisible()) await close.click();
   };
   await expect(column.locator(".live-thought")).toContainText(secondThought);
@@ -359,7 +359,7 @@ try {
   // A group turn under way is the rail's live segment too, and it opens Activity.
   await page.locator(".cw-rail-seg.live").click();
   await expect(page.locator(".activity-inspector")).toContainText("Pip is checking");
-  await page.getByRole("button", { name: "Close side pane" }).click();
+  await page.getByRole("button", { name: "Close Studio" }).click();
   groupRun.status = "Completed";
   groupRun.finished = groupNow + 50;
   await publish();

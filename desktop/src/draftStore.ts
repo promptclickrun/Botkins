@@ -1,14 +1,26 @@
 // What the person has typed in each chat's message box, kept outside React's state of the whole
 // window: a keystroke tells only the message box of that chat, so the window does not draw again for
 // every letter. Kept for the window's session only, as the drafts always were.
+import type { Attachment } from "./types";
 import { useCallback, useSyncExternalStore } from "react";
 
+const noFiles: Attachment[] = [];
 type Drafts = Record<string, string>;
 
 export class DraftStore {
   private values: Drafts = {};
+  private files = new Map<string, Attachment[]>();
   private listeners = new Map<string, Set<() => void>>();
 
+  // Only keep file references in this window. A view switch unmounts its
+  // composer but must never clear the draft, even on an interrupted send.
+  attachments = (key: string) => this.files.get(key) ?? noFiles;
+  setAttachments = (key: string, next: Attachment[] | ((current: Attachment[]) => Attachment[])) => {
+    const files = typeof next === "function" ? next(this.attachments(key)) : next;
+    if (files.length) this.files.set(key, files);
+    else this.files.delete(key);
+    this.listeners.get(key)?.forEach(fn => fn());
+  };
   /** Every draft, by chat id ("home" for Home's box). */
   all = (): Readonly<Drafts> => this.values;
   get = (key: string) => this.values[key] ?? "";

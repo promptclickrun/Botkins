@@ -123,7 +123,9 @@ import ContextDetails from "./ContextDetails";
 import { chatLine, runningApi, type CostRun } from "./shared/costMeter";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
 import type { ChatDetails } from "./ChatSide";
-import SidePane, { paneAction, useNarrow, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
+import { StudioReview } from "./desk/StudioReview";
+import { StudioDivider } from "./desk/StudioDivider";
+import Studio, { paneAction, useNarrow, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
 import { showsWorkers, WorkerLedger } from "./ChildWork";
 import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import ComputerScreen from "./ComputerScreen";
@@ -432,12 +434,17 @@ function ChatViewBody({
   openBot,
   newThread,
   threads,
-  listShown,
   row,
   paneAsDrawer,
   backToInbox,
   onPaneBeside,
+  workspaceNavigation,
+  studioRequest,
+  studioOpened,
 }: {
+  workspaceNavigation?: ReactNode;
+  studioRequest?: { chatId: string; panelId?: string };
+  studioOpened?: (id: string) => void;
   updates: WindowState;
   /** Key of the window's stream store, not the computer used to resolve a file. */
   workspace: string;
@@ -449,7 +456,7 @@ function ChatViewBody({
   bot: Bot;
   back: () => void;
   botSettings: () => void;
-  prefill: (text: string) => void;
+  prefill: (text: string, append?: boolean) => void;
   pickModel: () => void;
   side?: SideAnswer;
   dismissSide: () => void;
@@ -473,13 +480,11 @@ function ChatViewBody({
   /** Starts a new thread with this chat's bot: the card's Thread button. */
   newThread?: () => void;
   threads?: () => void;
-  /** Whether the full sidebar is taking up space beside this chat. */
-  listShown?: boolean;
   /** Told whether the side pane is open beside the chat (not as a drawer), so the window can fold the side column for it. */
   onPaneBeside?: (beside: boolean) => void;
   /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
   row?: ReactNode;
-  /** The side pane opens over the chat, only when asked for (a project's workspace, src/ProjectWorkspace.tsx). */
+  /** An embedded thread in the project workspace or Inbox has its own header and visibility. */
   paneAsDrawer?: boolean;
   backToInbox?: boolean;
 }) {
@@ -686,8 +691,10 @@ function ChatViewBody({
   const doing = activityLabel(activity);
   // A chat starts with the whole canvas. A fresh panel request can still open its views.
   const [paneChat, setPaneChat] = useState<string>();
-  // Studio's chat dock always uses a drawer, even on a wide display.
-  const narrow = useNarrow(!!listShown) || !!paneAsDrawer;
+  const [focusStudio, setFocusStudio] = useState(false);
+  // A wide Studio takes the available stage even inside a project or Inbox.
+  // Keep the threshold independent of the folding sidebar to prevent flicker.
+  const narrow = useNarrow();
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
   const [gallery, setGallery] = useState<(MediaGalleryOpen & { chatId: string })>();
@@ -713,12 +720,13 @@ function ChatViewBody({
   }, [paneBeside, onPaneBeside]);
   useEffect(() => () => onPaneBeside?.(false), [onPaneBeside]);
   // Switching threads restores the full canvas. Resizing the same thread keeps its current view.
-  useEffect(() => setPaneChat(undefined), [chat.id]);
+  useEffect(() => { setPaneChat(undefined); setFocusStudio(false); }, [chat.id]);
   const showPane = (open: boolean) => setPaneChat(open ? chat.id : undefined);
   // The person opens or closes the pane: the app hears of it, so a bot doesn't open it again this turn.
   const toggleSide = () => {
-    showPane(!paneShown);
-    paneAction(chat.id, paneShown ? "closed" : "opened");
+    if (paneShown) return closePane();
+    showPane(true);
+    paneAction(chat.id, "opened");
     if (narrow && !paneShown) requestAnimationFrame(() => document.querySelector<HTMLElement>(".side-pane.drawer :is([role=tab][aria-selected=true], .pane-close)")?.focus());
   };
   // One object for as long as the chat and computer are the same: the messages' Markdown is not read again for a new one.
@@ -791,13 +799,53 @@ function ChatViewBody({
       setGallery({ ...open, chatId: chat.id });
     },
   }), [chat.id, bot.id, hostId, remoteHost, artifactRevision]);
-  const closePane = () => {
-    showPane(false);
-    paneAction(chat.id, "closed");
-    detailsButton.current?.focus();
+  const clearInspectors = () => {
+    setInspect(undefined);
+    setInspectWorker(undefined);
+    setPull(undefined);
+    setPreview(undefined);
   };
-  // A bot asked for the pane to open on a panel, or to close.
-  usePaneAsk(state, chat, (close) => showPane(!close), !paneAsDrawer || onScreen);
+  const hideStudio = () => {
+    showPane(false);
+    setFocusStudio(false);
+    clearInspectors();
+    if (document.activeElement?.closest(".side-pane")) detailsButton.current?.focus({ preventScroll: true });
+  };
+  const closePane = () => {
+    hideStudio();
+    paneAction(chat.id, "closed");
+    detailsButton.current?.focus({ preventScroll: true });
+  };
+  // A new bot request takes precedence over the previously opened local inspector.
+  // Automatic dismissal must not count as a user veto for the rest of the turn.
+  usePaneAsk(state, chat, close => {
+    if (close) hideStudio();
+    else { clearInspectors(); showPane(true); }
+  }, !paneAsDrawer || onScreen);
+  useEffect(() => {
+    if (studioRequest?.chatId !== chat.id) return;
+    clearInspectors();
+    const id = studioRequest.panelId;
+    // A launch from a workspace must not restore a live screen or device
+    // simply because that happened to be the last active tab.
+    if (id && panels.some(p => p.id === id && p.kind !== "screen" && p.kind !== "device")) paneAction(chat.id, "select", id);
+    else if (chat.pane?.active) paneAction(chat.id, "select", null);
+    paneAction(chat.id, "opened");
+    showPane(true);
+  }, [studioRequest, chat.id]);
+  useEffect(() => {
+    if (paneShown) studioOpened?.(chat.id);
+  }, [paneShown, chat.id, studioOpened]);
+  useEffect(() => {
+    if (!paneShown || !onScreen) return;
+    return window.botkins.onPrefill(({ chatId }) => {
+      if (chatId !== chat.id) return;
+      // The draft needs to be visible after a frame supplies a response.
+      if (narrow) hideStudio();
+      else setFocusStudio(false);
+      requestAnimationFrame(() => main.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus());
+    });
+  }, [paneShown, onScreen, chat.id, narrow]);
   const unseen = !paneShown && panels.some((p) => p.unseen);
   const userCount = useMemo(() => chat.messages.reduce((count, m) => count + (m.role === "user" ? 1 : 0), 0), [chat.messages]);
   const sentCount = userCount + queued.length + pending.length;
@@ -1468,6 +1516,24 @@ function ChatViewBody({
     void confirmChatAction(action, !!chat.main, prompt => chatDialog.ask({ ...prompt, className: "chat-confirm" }), () => {
       if (currentTarget.current === target) run();
     });
+  const suggestEdits = async (panel: (typeof panels)[number]) => {
+    const note = await chatDialog.ask({
+      title: "Suggest edits", body: "Review your message in chat before sending it.",
+      field: { label: "What would you change in “" + panel.title + "”?", value: "", max: 4000 },
+      confirm: "Add to draft",
+    });
+    if (!note || currentTarget.current !== target) return;
+    prefill("For “" + panel.title + "”, " + note, true);
+    if (narrow) hideStudio();
+    else setFocusStudio(false);
+  };
+  const removeStudioItem = async (panel: (typeof panels)[number]) => {
+    const yes = await chatDialog.ask({ title: "Close “" + panel.title + "”?",
+      body: "This removes the tab from this thread on all your devices.", confirm: "Close tab", danger: true });
+    if (!yes || currentTarget.current !== target) return;
+    try { await window.botkins.sidePane(chat.id, "remove", panel.id); }
+    catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+  };
   const resetContext = () => confirm("Reset context", () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message)));
   const canvasAction = (action: "clear" | "show") => void window.botkins.changeMainFork(chat.id, action, undefined, chat.activeFork).catch((e) => setNotice(e.message));
   const archiving = useRef(false);
@@ -2158,7 +2224,15 @@ function ChatViewBody({
   };
 
   return (
-    <div className={"conversation" + (paneShown ? " with-side" : "") + (paneShown && narrow ? " with-drawer" : "")}>
+    <div data-focus-studio={paneBeside && focusStudio} className={"conversation" + (paneShown ? " with-side" : "") + (paneShown && narrow ? " with-drawer" : "")}>
+      {paneBeside && workspaceNavigation && <header className="desk-bar studio-titlebar">
+        <div className="desk-start"><span>{project?.name ?? bot.name}</span><i>/</i><strong>{panels.find(p => p.id === chat.pane?.active)?.title || chat.title || "Thread"}</strong></div>
+        {workspaceNavigation}
+        <div className="desk-end">
+          <StudioReview key={target} state={state} chatId={chat.id} />
+          <button type="button" className="studio-focus" aria-pressed={focusStudio} onClick={() => setFocusStudio(!focusStudio)}>
+          <PanelRight size={17} />{focusStudio ? "Show chat" : "Focus"}</button></div>
+      </header>}
       <div className="chat-main" ref={main}
         onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
         onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); dropRecipe(e.dataTransfer); } }}
@@ -2276,14 +2350,14 @@ function ChatViewBody({
           <button
             ref={detailsButton}
             className={"chathead-icon chathead-details" + (panels.length ? " has-panels" : "")}
-            aria-label="Chat views"
-            title={paneShown ? "Hide chat views" : "Show chat views"}
+            aria-label={paneShown ? "Hide Studio" : "Open Studio"}
+            title={paneShown ? "Hide Studio" : "Open Studio and chat views"}
             aria-expanded={paneShown}
             aria-description={unseen ? "Something new" : undefined}
             onClick={toggleSide}
             onKeyDown={(e) => { if (paneShown && e.key === "Escape") closePane(); }}
           >
-            <PanelRight size={18} />
+            <PanelRight size={18} />{!paneShown && <span>Studio</span>}
             {unseen && <i className="pane-dot" aria-hidden="true" />}
           </button>
           <ChatOptions
@@ -2319,7 +2393,6 @@ function ChatViewBody({
         }}
       />
       <div className="messages-wrap">
-        {chatDialog.node}
         <ChatFind
           openFind={openFind}
           key={marker?.at}
@@ -2583,10 +2656,7 @@ function ChatViewBody({
               paneAction(chat.id, "select", panel.id);
               paneAction(chat.id, "opened");
               showPane(true);
-            }} onContextMenu={event => screenMenu.show(event, "Screen", [{ label: "Close screen", icon: X, run: () => {
-              if (chat.pane?.active === panel.id && paneShown) closePane();
-              paneAction(chat.id, "remove", panel.id);
-            } }])}>
+            }} onContextMenu={event => screenMenu.show(event, "Screen", [{ label: "Close screen", icon: X, run: () => void removeStudioItem(panel) }])}>
               <Monitor size={20} /> {panel.title}
             </button>
           ))}
@@ -2773,9 +2843,11 @@ function ChatViewBody({
       </div>
       {menu && <MessageDrawer key={`${menu.index}-${menu.cardCapture?.title ?? ""}`} target={drawerFor(menu.message, menu.index, menu.cardCapture)} close={() => setMenu(undefined)} />}
       </div>
+      {chatDialog.node}
+      {paneShown && <StudioDivider key={narrow ? "drawer" : "split"} split="studio" drawer={narrow} />}
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (
-        <SidePane key={chat.id} inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
+        <Studio key={chat.id} empty={hideStudio} remove={removeStudioItem} suggest={composer && !chat.hostDispatch ? suggestEdits : undefined} inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
       )}
       {computer && !computer.member && computer.state === "online" && onScreen && watching?.hostId === computer.id && watching.chatId === chat.id &&
         <ComputerScreen key={computer.id + "/" + chat.id} host={computer} close={closeComputer} />}

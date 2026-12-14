@@ -179,7 +179,7 @@ try {
   // A fresh chat keeps the conversation wide. Opening its views keeps the bot's details accessible.
   await expect(pane()).toBeVisible(long);
   await expect(page.locator(".side-pane .chat-side")).toBeVisible();
-  await expect(page.getByRole("tablist", { name: "Side pane tabs" })).toHaveCount(1);
+  await expect(page.getByRole("tablist", { name: "Studio tabs" })).toHaveCount(1);
   await expect(tab("Thread")).toHaveAttribute("aria-selected", "true");
   await tab("Plan").click();
   await expect(page.getByRole("tabpanel", { name: "Plan" })).toBeVisible();
@@ -187,7 +187,7 @@ try {
   await expect(page.getByRole("tabpanel", { name: "Activity" })).toBeVisible();
   await tab("Thread").click();
   await expect(tab("Artifacts")).toBeVisible();
-  await expect.poll(paneWidth, long).toBe(316);
+  await expect.poll(paneWidth, long).toBeGreaterThan(760);
   await bothThemes("01-details");
 
   // ---- The person closes it: the app hears "closed".
@@ -221,6 +221,7 @@ try {
   await expect(tab("Screen")).toHaveAttribute("aria-selected", "true");
   await screenCard.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Close screen" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Close tab", exact: true }).click();
   await expect(pane()).toHaveCount(0);
   await expect(screenCard).toHaveCount(0);
   await clearCalls();
@@ -236,8 +237,12 @@ try {
   await expect(page.locator(".pane-table th").first()).toHaveText("Plant");
   await expect(page.locator(".pane-table tbody tr")).toHaveCount(40);
   await expect(page.locator(".pane-table tbody tr").nth(1).locator("td").first()).toHaveText("Chard");
+  await page.getByRole("button", { name: "Phone preview" }).click();
+  await expect.poll(() => page.locator(".pane-bodies").evaluate(el => el.clientWidth)).toBe(390);
   const scroll = await page.locator(".pane-table").evaluate((el) => ({ x: el.scrollWidth > el.clientWidth, y: el.scrollHeight > el.clientHeight, sticky: getComputedStyle(el.querySelector("th")).position }));
   assert.deepEqual(scroll, { x: true, y: true, sticky: "sticky" });
+  await page.getByRole("button", { name: "Desktop preview" }).click();
+  await expect.poll(() => page.locator(".pane-bodies").evaluate(el => el.clientWidth)).toBeGreaterThan(500);
   // The conversation keeps its own column: the composer and Scroll to latest stay beside the pane.
   const layout = await page.evaluate(() => {
     const side = document.querySelector(".side-pane").getBoundingClientRect();
@@ -277,20 +282,23 @@ try {
   await expect(viewer).toHaveCount(1);
   await tab("Thread").click();
   await expect.poll(calls).toEqual([[main, "select", table.id], [main, "select"]]);
-  await expect.poll(paneWidth).toBe(316);
+  await expect.poll(paneWidth).toBeGreaterThan(760);
   await tab("Plant list").click();
   await expect.poll(paneWidth, long).toBeGreaterThan(400);
   // How wide the pane is beside a panel, in a smaller and a larger window.
   for (const width of [1280, 1600]) {
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 900), width);
-    await expect.poll(paneWidth).toBe(Math.round(Math.min(680, Math.max(380, width * 0.4))));
+    await expect.poll(async () => {
+      const available = await page.locator(".conversation").evaluate(el => el.clientWidth);
+      return Math.abs(await paneWidth() - Math.min(available * .65, available - 404));
+    }).toBeLessThanOrEqual(1);
     await shot("02-table-" + width + "-light");
   }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
   await clearCalls();
 
   // ---- Closing the pane: "closed", and the same seq again doesn't open it.
-  await page.getByRole("button", { name: "Close side pane", exact: true }).click();
+  await page.getByRole("button", { name: "Close Studio", exact: true }).click();
   await expect(pane()).toHaveCount(0);
   await expect.poll(calls).toEqual([[main, "closed"]]);
   assert.equal((await realPane(main)).closed.runId, turn, "the app knows the person closed it during this turn");
@@ -346,6 +354,10 @@ try {
   await clearCalls();
   await page.locator(".pane-tab", { has: tab("Example site") }).hover();
   await page.getByRole("button", { name: "Close tab Example site", exact: true }).click();
+  const confirmTab = page.getByRole("dialog", { name: /Close.*Example site/ });
+  await expect(confirmTab).toBeVisible();
+  assert.deepEqual(await calls(), []);
+  await confirmTab.getByRole("button", { name: "Close tab", exact: true }).click();
   await expect.poll(calls).toEqual([[main, "remove", web.id]]);
   await expect(tab("Example site")).toHaveCount(0, long);
   await expect(page.locator(".side-pane webview")).toHaveCount(0);
@@ -371,7 +383,7 @@ try {
   await setPane(main, { panels: eight, active: eight[7].id, ask: ask(5, eight[7].id) });
   await expect(tab("Bed map")).toHaveAttribute("aria-selected", "true", long);
   await expect(pane().getByRole("tab")).toHaveCount(13);
-  const strip = await page.getByRole("tablist", { name: "Side pane tabs" }).evaluate((el) => ({ scrolls: el.scrollWidth > el.clientWidth, inView: (() => { const t = el.querySelector('[aria-selected="true"]').getBoundingClientRect(), s = el.getBoundingClientRect(); return t.right <= s.right + 1 && t.left >= s.left - 1; })() }));
+  const strip = await page.getByRole("tablist", { name: "Studio tabs" }).evaluate((el) => ({ scrolls: el.scrollWidth > el.clientWidth, inView: (() => { const t = el.querySelector('[aria-selected="true"]').getBoundingClientRect(), s = el.getBoundingClientRect(); return t.right <= s.right + 1 && t.left >= s.left - 1; })() }));
   assert.deepEqual(strip, { scrolls: true, inView: true });
   await clearCalls();
   await tab("Bed map").focus();
@@ -391,7 +403,7 @@ try {
   }
 
   // ---- A first look at a chat with an old ask: the pane stays as the person left it (closed).
-  await page.getByRole("button", { name: "Close side pane", exact: true }).click();
+  await page.getByRole("button", { name: "Close Studio", exact: true }).click();
   await expect(pane()).toHaveCount(0);
   await openChat(old);
   await page.waitForTimeout(800);
@@ -404,12 +416,12 @@ try {
   await openChat(running);
   await expect(pane()).toBeVisible(long);
   await expect(page.locator(".pane-meta")).toContainText("Opened by Patch");
-  await page.getByRole("button", { name: "Close side pane", exact: true }).click();
+  await page.getByRole("button", { name: "Close Studio", exact: true }).click();
 
   // ---- A group chat: its side-pane button is present before bot panels, which follow Artifacts.
   await openChat(group);
   await expect(toggle()).toHaveCount(1);
-  await expect(toggle()).toHaveAccessibleName("Chat views");
+  await expect(toggle()).toHaveAccessibleName("Open Studio");
   await setPane(group, { panels: [{ ...table, botId: "scout" }], active: table.id, ask: { seq: 1, panelId: table.id, runId: turn, botId: "scout", at: Date.now() } });
   await expect(pane()).toBeVisible(long);
   await expect(tab("Thread")).toHaveCount(0);
@@ -421,13 +433,13 @@ try {
   await expect(page.locator(".pane-meta")).toContainText("Opened by Scout");
   await pane().getByRole("tab", { name: "Plan", exact: true }).click();
   await expect(page.locator(".pane-meta")).toHaveCount(0);
-  await expect.poll(paneWidth).toBe(316);
+  await expect.poll(paneWidth).toBeGreaterThan(760);
   await tab("Plant list").click();
-  await expect(page.getByRole("button", { name: "Chat views", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Hide Studio", exact: true })).toBeVisible();
   await shot("08-group-light");
 
   // ---- A narrow window: a drawer over the conversation, with a scrim and a close button.
-  await page.getByRole("button", { name: "Close side pane", exact: true }).click();
+  await page.getByRole("button", { name: "Close Studio", exact: true }).click();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(980, 800));
   await openChat(main);
   await expect(pane()).toHaveCount(0);

@@ -61,7 +61,7 @@ const lanes: { status: TaskStatus; label: string; hint: string }[] = [
 const PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
 const MOVABLE_STATUSES: TaskStatus[] = ["later", "ready", "review", "blocked", "done"];
 
-export type TasksTarget = { taskId?: string; projectId?: string; view?: TasksViewMode; filter?: TaskFilter; n: number };
+export type TasksTarget = { create?: boolean; taskId?: string; projectId?: string; view?: TasksViewMode; filter?: TaskFilter; n: number };
 
 function encodeActor(actor: TaskActor | null | undefined): string {
   return actor ? `${actor.kind}:${actor.id}` : "";
@@ -197,6 +197,7 @@ export default function TasksPage({
       setEpicFilter(epic ?? "");
       setConditions(rest);
     }
+    if (target.create) openNew({ status: "ready", kind: "task", projectId: target.projectId });
     if (target.taskId) {
       const found = (state.tasks ?? []).find((t) => t.id === target.taskId);
       if (found) openTask(found);

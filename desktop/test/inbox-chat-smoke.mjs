@@ -196,7 +196,7 @@ async function exercise(mode) {
   await expect(page.locator(".conversation")).toHaveCount(1);
   await expect(page.locator(".conversation")).toContainText("Live answer continues");
   if (mode === "regular") {
-    await button("Chat views").click();
+    await button("Open Studio").click();
     await button("Clear chat").click();
     await page.locator(".ask-dialog").getByRole("button", { name: "Clear chat" }).click();
     const messages = page.locator(".conversation .messages");
@@ -212,7 +212,7 @@ async function exercise(mode) {
     await button("Show earlier messages").click();
     await expect(messages).toContainText("In Main");
     await expect(composer).toHaveValue("Next draft");
-    await button("Chat views").click();
+    await button("Hide Studio").click();
   }
   await page.locator(".team-inbox").click();
   await page.setViewportSize({ width: 760, height: 560 });

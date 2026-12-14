@@ -21,6 +21,7 @@ const entry = `
   import '/src/ui.css';
   import '/src/sidebar.css';
   import '/src/redo.css';
+  import '/src/desk/desktop.css';
   const root = createRoot(document.querySelector('.settings-host'));
   window.data.bots.forEach((bot, i) => bot.look = { head: HEADS[i].id, palette: 'original' });
   window.render = () => {

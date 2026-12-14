@@ -223,12 +223,12 @@ try {
   );
   await expect(dialog()).toBeHidden();
   // The side pane's Details names the model with its provider's mark and thinking level (it moved there from the header).
-  await button("Chat views").click();
+  await button("Open Studio").click();
   const header = page.getByRole("button", { name: /^Model: / });
   await expect(header).toContainText(model.name);
   await expect(header).toContainText(effortLabel(model.efforts[0]));
   await expect(header.locator(".provider-icon[data-provider=copilot]")).toHaveCount(1);
-  await button("Close side pane").click();
+  await button("Close Studio").click();
   await entry().click();
   await entry().fill("/btw");
   await expect(

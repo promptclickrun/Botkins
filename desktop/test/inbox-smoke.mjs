@@ -21,6 +21,7 @@ const { output } = await build({
     import "./ui.css";
     import "./sidebar.css";
     import "./redo.css";
+    import "./desk/desktop.css";
     let root = createRoot(document.querySelector("main"));
     window.remount = () => { root.unmount(); root = createRoot(document.querySelector("main")); };
     window.draw = state => {
@@ -300,6 +301,9 @@ try {
   await button(/^Clear Complete a form/).click();
   await button("Back to Optional").click();
   await category(/Questions/).click();
+  // At phone width the custom answer can be on the next decision page.
+  await expect(page.getByRole("radio", { name: /Morning/ })).toBeVisible();
+  if (!await input.isVisible()) await button("Next page").click();
   await input.fill("Unsent draft");
   await button("Clear all 2").click();
   await expect(optional).toHaveCount(0);

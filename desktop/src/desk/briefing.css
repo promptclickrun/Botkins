@@ -1,0 +1,202 @@
+/* Weather still owns the daylight clock, alert styling and moving sky. The
+   illustration fades into that sky and into the live surface at the horizon. */
+.daybreak[data-briefing=true] {
+  --sky: clamp(312px,44vh,480px);
+  --coast-type: #101820;
+  --coast-tint: #ffffff45;
+  --coast-overlay: #fffcf82b;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.daybreak[data-briefing=true] .daybreak-art {
+  height: var(--sky);
+  inset: 0 0 auto;
+  mask-image: linear-gradient(black 59%, #000e 72%, transparent 100%);
+}
+.daybreak[data-briefing=true] .daybreak-art::after {
+  background: linear-gradient(105deg, var(--coast-overlay), transparent 62%), url("./coast.webp") center / cover no-repeat;
+  opacity: .95;
+}
+.daybreak[data-briefing=true][data-cloudy=true] .daybreak-art::after {
+  opacity: .76;
+  filter: saturate(.68);
+}
+.daybreak[data-briefing=true][data-night=true] { --coast-type: #fff; --coast-overlay: #0d1e3b9c; --coast-tint: #131f3166; }
+.daybreak[data-briefing=true][data-night=true] .daybreak-art::after {
+  background: linear-gradient(110deg, #07162cdd, #09254d6b), url("./coast.webp") center / cover no-repeat;
+  opacity: .79;
+}
+.daybreak[data-briefing=true] .desk-switch {
+  position: absolute;
+  top: clamp(12px,1.6vh,20px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--coast-type);
+  background: var(--coast-tint);
+  border-color: #ffffff73;
+  z-index: 1;
+}
+.daybreak[data-briefing=true] .daybreak-actions { top: 16px; right: auto; left: clamp(12px,1.6cqi,26px); }
+.daybreak[data-briefing=true] .inbox-tools { gap: 4px; }
+.daybreak[data-briefing=true] .inbox-tool:not([aria-pressed=true],[aria-expanded=true]),
+.daybreak[data-briefing=true] .daybreak-weather:not(.daybreak-warning) {
+  border: 0;
+  background: var(--coast-tint);
+  color: var(--coast-type);
+  backdrop-filter: blur(14px);
+  box-shadow: none;
+}
+.daybreak[data-briefing=true] .inbox-tool:hover { background-color: var(--canvas); color: var(--ink); }
+.daybreak[data-briefing=true] .daybreak-weather:not(.daybreak-warning) {
+  position: absolute;
+  right: clamp(10px,1.6cqi,24px);
+  top: 16px;
+  max-width: 24%;
+}
+.daybreak[data-briefing=true] .daybreak-warning { margin: -28px auto 10px; position: relative; }
+.brief-greeting, .brief-composer, .inbox[data-briefing=true] .inbox-columns {
+  width: min(90%,1080px);
+  margin: 0 auto;
+}
+.daybreak[data-briefing=true] .brief-greeting {
+  min-height: calc(var(--sky) * .68);
+  padding: clamp(85px,10.65vh,118px) 0 34px;
+  color: var(--coast-type);
+  font-size: clamp(1rem,1.64cqi,1.22rem);
+  letter-spacing: -.018em;
+}
+.daybreak[data-briefing=true] .daybreak-date { padding: 0; font-size: inherit; color: inherit; }
+.daybreak[data-briefing=true] h1 {
+  margin: 8px 0 5px;
+  font-size: calc(clamp(32px,4.16cqi,50px) * var(--text-scale));
+  font-weight: 740;
+  line-height: 1.1;
+  letter-spacing: -.049em;
+  max-width: 80%;
+}
+.brief-greeting p { max-width: 76%; font-size: 1.14em; font-weight: 490; }
+.brief-composer { padding: 0 2.4%; position: relative; }
+:root .brief-composer .composer-shell .composer-glass.lg-glass {
+  --lg-glass: color-mix(in srgb, var(--canvas) 68%, transparent);
+  --lg-blur: 22px;
+  --composer-outline: color-mix(in srgb, var(--raised) 84%, transparent);
+  border-radius: 24px;
+  box-shadow: var(--desk-inset), var(--desk-lift), 0 0 0 1px var(--composer-outline);
+}
+:root .brief-composer .composer-glass.lg-glass:focus-within { --composer-outline: var(--line-strong); }
+:root .brief-composer .composer-body { padding: 19px 22px 12px; }
+:root .brief-composer .composer-editor > :is(textarea,.composer-highlights) { font-size: clamp(1.08rem,1.8cqi,1.27rem); line-height: 1.44; }
+:root .brief-composer .composer-editor > textarea::placeholder { color: var(--muted); }
+:root .brief-composer .composer-bar { padding: 0 16px 13px; gap: 6px; }
+.composer-bar button.desk-target { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; color: var(--ink); white-space: nowrap; }
+.composer-bar button.desk-target > span:not(.bot-avatar) { overflow: hidden; text-overflow: ellipsis; max-width: 15ch; }
+.composer-bar button.desk-target:disabled { opacity: 1; }
+:root .brief-composer .composer-send { width: 39px; height: 39px; }
+:root .brief-composer .composer-control { font-size: clamp(.88rem,1.4cqi,1rem); font-weight: 510; }
+.brief-composer .composer-send:disabled { opacity: .88; }
+.inbox[data-briefing=true] .inbox-columns {
+  flex-direction: column;
+  padding-top: clamp(26px,4vh,48px);
+  gap: 30px;
+}
+.inbox[data-briefing=true] :is(.inbox-primary,.inbox-extra) { width: 100%; gap: clamp(20px,2.65vh,32px); }
+.inbox[data-briefing=true] .inbox-extra:not(:empty) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(340px,100%),1fr)); }
+.inbox[data-briefing=true] .inbox-activity { grid-column: 1/-1; }
+.inbox[data-briefing=true] .inbox-title h2 { font-size: clamp(1.4rem,2.65cqi,1.95rem); font-weight: 690; letter-spacing: -.037em; }
+.brief-total { font-size: .76em; color: var(--muted); font-weight: 450; }
+.brief-decision { display: flex; gap: 6px; align-items: center; }
+.brief-decision + .brief-decision { border-top: 1px solid var(--desk-line); }
+.inbox[data-briefing=true] .inbox-item:not([aria-expanded=true]) {
+  padding: 8px 4px;
+  min-height: clamp(66px,7.9vh,84px);
+  gap: 16px;
+  text-align: left;
+  flex: 1;
+}
+.inbox[data-briefing=true] .inbox-title { margin-bottom: 5px; }
+.inbox[data-briefing=true] .inbox-item .inbox-item-text strong { font-size: clamp(1.04rem,1.68cqi,1.24rem); font-weight: 650; letter-spacing: -.024em; }
+.inbox[data-briefing=true] .inbox-item .inbox-item-text small { font-size: clamp(.9rem,1.45cqi,1.02rem); }
+.brief-act,.brief-panel {
+  display: inline-flex;
+  height: 37px;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 14px;
+  border-radius: 10px;
+  font-size: .94rem;
+  font-weight: 550;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+}
+.brief-decision .inbox-item:is(:hover,:focus-visible) .brief-act { background: var(--accent); color: var(--on-accent); }
+.brief-progress { display: inline-flex; align-items: center; gap: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+.brief-progress progress, .work-map progress { height: 6px; width: clamp(80px,14cqi,184px); appearance: none; border: 0; border-radius: 12px; overflow: hidden; }
+.brief-progress progress { width: clamp(80px,17cqi,204px); height: 8px; }
+.brief-progress progress::-webkit-progress-bar { background: var(--desk-line); }
+.brief-progress progress[data-segments=true] {
+  mask-image: repeating-linear-gradient(to right, black 0 calc(100% / var(--steps) - 3px), transparent calc(100% / var(--steps) - 3px) calc(100% / var(--steps)));
+}
+@container inbox (min-width: 940px) {
+  .brief-decision { gap: 15px; }
+  .brief-decision .brief-panel { min-height: 54px; min-width: 135px; justify-content: center; color: white; border: 0;
+    background: linear-gradient(#060b1199,#060b1199),url("./kallur.webp") center 56% / cover; }
+  .brief-decision .brief-panel:hover { filter: brightness(1.16); }
+}
+.brief-progress progress::-webkit-progress-value { border-radius: inherit; background: #497ffd; }
+.inbox[data-briefing=true] .inbox-decisions.group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.inbox[data-briefing=true] .inbox-decisions .inbox-category.group-row {
+  width: auto;
+  min-height: 30px;
+  height: auto;
+  padding: 4px 11px;
+  border-radius: 99px;
+  background: var(--surface);
+  border: 1px solid var(--desk-line);
+  gap: 7px;
+}
+.inbox[data-briefing=true] .inbox-decisions .inbox-category:is(:hover,:focus-visible) { background: var(--active); }
+.inbox[data-briefing=true] .inbox-decisions .inbox-category::after,
+.inbox[data-briefing=true] .inbox-decisions :is(.row-sub,.row-chevron) { display: none; }
+.inbox[data-briefing=true] .inbox-decisions :is(.row-title,.row-value) { font-size: .8rem; font-weight: 520; }
+@container inbox (max-width: 800px) {
+  .daybreak[data-briefing=true] .desk-switch button { padding-inline: 11px; gap: 6px; font-size: .85rem; }
+  .daybreak[data-briefing=true] .inbox-tool { width: 32px; height: 34px; }
+  .daybreak[data-briefing=true] .daybreak-weather:not(.daybreak-warning) { max-width: 20%; min-height: 34px; font-size: .8rem; padding: 6px; }
+  .brief-composer .composer-model-pick :is(.composer-model-name,.composer-model-more) { display: none; }
+  .brief-greeting, .brief-composer, .inbox[data-briefing=true] .inbox-columns { width: 93%; }
+}
+@container inbox (max-width: 640px) {
+  .daybreak[data-briefing=true] .desk-switch { top: 10px; }
+  .daybreak[data-briefing=true] .daybreak-actions { top: 62px; left: 4%; }
+  .daybreak[data-briefing=true] .daybreak-weather:not(.daybreak-warning) { top: 62px; max-width: 48%; right: 4%; }
+  .daybreak[data-briefing=true] .brief-greeting { padding-top: 112px; min-height: 236px; }
+  .daybreak[data-briefing=true] .brief-greeting p { font-size: 1rem; max-width: 100%; }
+  .daybreak[data-briefing=true] .daybreak-art::after { background-size: auto, cover; background-position: 70% center; }
+  :root .brief-composer .composer-bar { flex-wrap: wrap; padding-inline: 9px; }
+  .brief-composer .composer-bar .composer-actions { margin-left: auto; }
+  .inbox[data-briefing=true] .inbox-item:not([aria-expanded=true]) { gap: 8px; }
+  .brief-progress progress, .brief-act svg { display: none; }
+  .brief-panel, .brief-act { padding: 0 8px; font-size: .83rem; }
+}
+.brief-unavailable {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  justify-content: space-between;
+  border: 1px solid var(--desk-line);
+  border-radius: 20px;
+  padding: 18px 22px;
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--desk-lift);
+}

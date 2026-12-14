@@ -26,6 +26,8 @@ async function start(data, home) {
   page.on("pageerror", (e) => errors.push(e.message));
   // Signed in as a made-up account, so the first step offers Continue whatever this computer's sign-in is.
   await signedInAs(app);
+  // This test exercises the first-bot carousel. The default Briefing has a side list.
+  await page.evaluate(() => localStorage.setItem("botkins.startScreen.v1", "carousel"));
   await page.reload();
   await page.waitForFunction(() => !!window.botkins);
 }
@@ -72,6 +74,7 @@ try {
   await expect(steps.locator("h2")).toHaveText(["Connect a model provider", "Create your first bot", "Say hello"]);
   assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["open", "next", "next"]);
   // The other ways to use Botkins here are links at the foot.
+  await page.locator("summary").filter({ hasText: "Advanced setup" }).click();
   for (const other of ["Connect to another computer", "Join a team", "Set up as a node host"]) await expect(button(other)).toBeVisible();
   await button("Join a team").click();
   await heading("Join a team").waitFor();
@@ -196,9 +199,9 @@ try {
   await heading("Create your first bot").waitFor();
   await expect(heading("Home")).toHaveCount(0);
   await expect(button("Bring in agents I already have")).toHaveCount(0);
-  // The three starters, each one of the app's own characters with a line about what it does.
+  // The current starters and the option to start from scratch.
   const starters = page.getByRole("group", { name: "Starters" }).getByRole("button");
-  await expect(starters.locator("strong")).toHaveText(["Chief of Staff", "Coding partner", "Money manager"]);
+  await expect(starters.locator("strong")).toHaveText(["Chief of Staff", "Trip Planner", "Inbox Helper", "Writing Partner", "Home Manager", "Coding Partner", "Start from scratch"]);
   await starters.first().click();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Chief of Staff");
   await starters.first().click();
@@ -215,7 +218,7 @@ try {
   // The form's own checks still apply.
   await page.getByLabel("Name", { exact: true }).fill("Nova");
   await page.getByLabel("Role", { exact: true }).fill("Everyday helper");
-  await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Help me plan my day.");
+  await page.getByRole("textbox", { name: "What should it help with?", exact: true }).fill("Help me plan my day.");
   await button("Create bot").click();
   // Making the bot opens its chat, with a few things to try.
   await expect(page.getByRole("group", { name: "Your bots" }).locator(".botrow-tag")).toContainText("Nova");

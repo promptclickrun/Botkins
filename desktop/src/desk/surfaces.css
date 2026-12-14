@@ -1,0 +1,171 @@
+/* Shared typography and materials. The content of user pages, rich frames,
+   code, charts and media retain their own scales and color spaces. */
+:root :is(.page-title,.nav-page-title,.wiki-view-title,.profile-title,.gadget-head h1,.sectionhead h1,.set-study-head h1,.space-head h1) {
+  font-family: var(--font-display);
+  font-weight: 715;
+  letter-spacing: -.042em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+:root :is(.page-head,.work-bar,.wiki-home-head,.set-study-head,.botform-top,.sectionhead) :is(h1,.page-title,.nav-page-title) { font-size: clamp(1.7rem,2.45vw,2.3rem); }
+:root :is(.page,.set-page,.wiki-page,.studio-paper,.profile-card,.task-drawer,.welcome-card) h2:not(.visually-hidden) {
+  font-weight: 670;
+  letter-spacing: -.029em;
+}
+:root :is(.page,.chat-side,.set-page,.md-sheet,.agent-menu,dialog) .group-label,
+:root .settings-page.settings-study .set-group-label,
+:root .sidecol .botnav-label {
+  font-family: var(--font-body);
+  font-weight: 560;
+  color: var(--muted);
+  letter-spacing: -.006em;
+  font-size: .87rem;
+  text-transform: none;
+}
+:root .set-page .set-group > h3, :root .page .page-section > .group-label,
+:root .page .int-grouphead, :root .project-page .group-label {
+  color: var(--ink);
+  font-size: 1.14rem;
+  font-weight: 630;
+  letter-spacing: -.025em;
+}
+:root :is(.page-heading,.nav-page,.set-page,.chat-side) :is(.page-sub,.group-foot,.set-foot) { line-height: 1.5; letter-spacing: -.008em; }
+:root :is(.page,.set-page,.ask-dialog,.task-dialog,.welcome-card,.pane-body,.md-sheet) :is(.row-title,.set-name,.nav-row-text,.task-tile-title,.service-title,.card-title) {
+  letter-spacing: -.016em;
+  font-weight: 590;
+}
+:root :is(.btn,.set-button,.secondary,.primary,.mp-button,.studio-tool-btn,.pw-icon,.wiki-button,.wf-button,.chathead-icon,.icon-btn,.composer-control,.chip) {
+  letter-spacing: -.012em;
+  transition: background-color .13s ease, color .13s ease, box-shadow .16s ease, scale .12s var(--desk-ease);
+}
+:root :is(.btn,.set-button,.mp-button,.pw-icon,.wiki-button,.wf-button,.icon-btn,.studio-tool-btn,.pane-tool) { border-radius: 11px; }
+:root :is(.btn,.set-button,.primary,.secondary,.icon-btn,.pane-tool,.chip,.desk-switch button,.desk-bar button,.group-row,.agent-menu button,.palette-row,.set-sidebar button,.studio-tab,.composer-send):active:not(:disabled) { scale: .975; }
+:root :is(.btn.primary,.set-button.primary,.ask-actions .primary,.task-drawer .primary,.welcome-primary,.quick-chat-send-btn) {
+  border-radius: 12px;
+  letter-spacing: -.015em;
+  font-weight: 595;
+  box-shadow: inset 0 1px 0 #ffffff18,0 1px 3px #0001;
+}
+:root :is(.btn.soft,.set-button:not(.primary,.danger),.ask-actions .secondary,.mp-dock .secondary) {
+  border: 1px solid var(--desk-line);
+  border-radius: 11px;
+  background: color-mix(in srgb,var(--raised) 84%,transparent);
+  color: var(--ink-2);
+}
+:root :is(.btn.soft,.set-button:not(.primary,.danger),.ask-actions .secondary,.mp-dock .secondary):hover:not(:disabled) { background: var(--active); }
+:root :is(.page,.set-pane,.ask-dialog,.task-dialog,.section-dialog,.model-dialog,.wiki-dialog,.welcome-card,.int-sheet) :is(input:not([type]),input[type=text],input[type=url],input[type=password],select,textarea):not(.composer-editor > *, .set-search *, .cm-content) {
+  border-color: var(--desk-line);
+  border-radius: 11px;
+}
+:root :is(.agent-menu,dialog,.page,.set-pane,.studio-chooser,.desk-switch,.pane-head) :focus-visible { outline-offset: 2px; }
+:root .group-row:focus-visible, :root .side-pane .pane-tab button:focus-visible { outline-offset: -2px; }
+:root :is(.btn,.set-button,.icon-btn,.desk-bar button,.chip,.sidecol button,.set-sidebar button,.menu-button,.quick-chat-shell button) svg { stroke-width: 1.85; }
+:root .composer-shell .composer-glass.lg-glass {
+  border-radius: 22px;
+  --lg-glass: color-mix(in srgb, var(--raised) 86%, transparent);
+  --composer-outline: var(--desk-line);
+  --composer-shadow: var(--desk-lift);
+}
+:root .composer-shell .composer-glass.lg-glass:focus-within { --composer-outline: var(--line-strong); }
+:root .composer-shell .composer-glass .composer-editor textarea::placeholder { color: var(--muted); }
+:root .composer-shell .composer-icon-button { border-radius: 99px; }
+:root .composer-shell .composer-attach { background: var(--hover); }
+:root .composer-shell .composer-bar { padding: 0 10px 10px; }
+:root .composer-shell .composer-control { border-radius: 11px; }
+:root .chat-main .chathead .chathead-title h2 { font-weight: 655; letter-spacing: -.024em; }
+:root .conversation article.user .user-bubble { border-radius: 21px 21px 7px 21px; }
+:root .conversation .assistant-bubble { letter-spacing: -.006em; }
+:root .conversation .chathead:not(.with-row) { min-height: 64px; }
+:root .conversation .chathead .chathead-icon { border-radius: 11px; }
+:root :is(.chat-with-list,.composer-shell) :is(.context-rail,.composer-tiles,.chat-chip,.route-chip,.turn-tag) { letter-spacing: -.012em; }
+
+/* Navigation, detail cards, work lists and output trays */
+:root .content > .page { padding-top: clamp(14px,2.35vh,28px); }
+:root :is(.page,.set-page,.wiki-page,.space-page,.profile-card,.studio-scroll,.task-drawer,.goal-ws,.voice-detail,.int-section) > .group:not(.bots),
+:root .page .page-section > .group,
+:root .settings-page .set-card,
+:root :is(.profile-card,.botform-card,.usage-card,.app-card,.wf-approval-card,.wiki-section-card,.epic-card,.provider-card,.voice-engine-card,.mp-panel,.task-card,.crew-card,.goal-letter-card,.goal-study-card,.feed-brief,.studio-paper,.today-panel,.board-panel,.space-note,.a2ui-botkins-card,.chat-card,.request-panel .ask-card,.run-detail) {
+  border-radius: var(--card-radius);
+  border-color: var(--desk-line);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--desk-line) 65%, transparent),0 2px 6px #141a2705;
+}
+:root :is(.page,.set-page,.profile-card,.wiki-page,.studio-scroll,.task-drawer) :is(.group-row,.set-row,.nav-row,.studio-list-row) { border-color: var(--desk-line); }
+:root :is(.group,.set-card,.studio-paper) :is(.group-row,.set-row,.studio-list-row) + :is(.group-row,.set-row,.studio-list-row) { border-top-color: var(--desk-line); }
+:root :is(.page,.chat-main,.wiki-page,.studio-stage,.set-page) :is(.chip,.set-pill,.run-badge,.task-status,.task-priority,.row-tag,.studio-tab-count) { font-weight: 540; letter-spacing: -.01em; border-radius: 99px; }
+:root :is(.chip.on,.chip[aria-pressed=true],.chat-chip[aria-current=true]) { box-shadow: 0 1px 4px #10142010; }
+:root :is(.work-tabs,.studio-tabs,.set-views,.usage-tabs,.board-tabs,.routine-tabs,.int-mem-tabs,.artifacts-filters,.wf-inspector-tabs,.mp-controls) {
+  border-radius: 16px;
+  border-color: var(--desk-line);
+}
+:root :is(.work-tabs,.studio-tabs,.set-views,.usage-tabs,.board-tabs,.routine-tabs,.int-mem-tabs,.artifacts-filters,.wf-inspector-tabs) > button { border-radius: 12px; font-weight: 540; letter-spacing: -.014em; }
+:root :is(.work-tabs,.studio-tabs,.set-views,.usage-tabs,.board-tabs,.routine-tabs,.int-mem-tabs,.artifacts-filters,.wf-inspector-tabs) > button:is(.active,.selected,[aria-selected=true]) { font-weight: 635; }
+:root .settings-page.settings-study { background: var(--desk-ground); --set-edge: var(--desk-line); }
+:root .settings-page.settings-study .set-pane { background: var(--canvas); border-left: 1px solid var(--desk-line); margin: 0; border-radius: 0; box-shadow: none; }
+:root .settings-page.settings-study .set-title { font-size: 1.56rem; font-weight: 690; }
+:root .settings-page.settings-study .set-nav-list { padding-inline: 14px; }
+:root .settings-page.settings-study .set-sidebar [role=tab] { font-size: .92rem; min-height: 38px; border-radius: 10px; }
+:root .settings-page.settings-study .set-sidebar [role=tab][aria-selected=true] { background: var(--active); color: var(--ink); box-shadow: none; }
+:root .settings-page.settings-study .set-search { background: color-mix(in srgb, var(--canvas) 72%, transparent); border-radius: 11px; }
+:root .settings-page.settings-study .set-search kbd { border: 0; }
+:root .settings-page.settings-study .set-topline { border-bottom: 1px solid var(--desk-line); background: var(--desk-popup); }
+:root .settings-page.settings-study .set-card { border-radius: 17px; border-color: var(--desk-line); }
+:root :is(.wiki-nav,.studio-workspace,.wf-topbar,.project-workspace,.task-drawer,.files-panel,.wiki-page-head,.run-detail-bar) { border-color: var(--desk-line); }
+:root :is(.project-workspace,.studio-workspace) .studio-bar { background: var(--canvas); border-bottom: 1px solid var(--desk-line); }
+:root .studio-workspace .studio-body { background: var(--desk-ground); padding-top: 10px; }
+:root .studio-workspace :is(.studio-stage,.studio-chat-dock) { border-color: var(--desk-line); border-radius: 18px; }
+:root .studio-workspace .studio-project-title { font-weight: 655; letter-spacing: -.028em; }
+:root .studio-workspace .studio-scroll .studio-paper { box-shadow: none; }
+:root :is(.tasks-page,.wf-page,.usage-page,.activity-page,.routines,.wiki-page,.project-page,.market-page,.space-page) :is(.lane-head,.epic-strip-head,.wf-node-title,.task-tile-title,.card-title,.usage-chat-title,.app-section-title,.run-detail-title,.row-title,.board-title,.wiki-view-title) { letter-spacing: -.024em; }
+:root :is(.wf-node,.task-tile,.app-featured-card,.bot-card,.studio-paper,.today-panel,.market-card,.recipe-card,.usage-ctx-card,.workflow-action-card,.board-card,.project-result-card,.team-detail) { border-radius: 18px; border-color: var(--desk-line); }
+
+/* Dialogs, including custom confirmation sheets, detached menus and portalled
+   pickers. Keep the existing focus traps, placement math and scrolling roots. */
+:root dialog:not(.space-opened-panel,.media-gallery,.computer-screen,.fullscreen,.screen-dialog),
+:root :is(.md-sheet,.canvas-drawer,.task-drawer,.board-provenance-drawer,.a2ui-modal-dialog,.a2ui-triage-drawer,.model-dialog,.int-sheet,.space-sheet,.pick-dialog,.daybreak-sheet,.wiki-dialog,.app-catalog-sheet,.team-detail,.chat-confirm,.alert-dialog,.live-panel) {
+  border-radius: 23px;
+  border: 1px solid var(--desk-line);
+  box-shadow: var(--desk-float),var(--desk-inset);
+  background-color: var(--raised);
+  color: var(--ink);
+}
+:root dialog::backdrop { background: #11152240; backdrop-filter: blur(5px) saturate(.94); }
+:root[data-mode=dark] dialog::backdrop { background: #0008; }
+:root dialog :is(h1,h2,.title):not(.md *, .visually-hidden), :root .decision-sheet .request-title { font-weight: 675; letter-spacing: -.032em; }
+:root :is(section,div).decision-sheet { border: 1px solid var(--desk-line); background: var(--desk-popup); box-shadow: var(--desk-lift); backdrop-filter: var(--glass-blur); }
+:root .decision-sheet :is(.decision-option,.ask-option,.request-choice) { border-color: var(--desk-line); border-radius: 15px; }
+:root :is([role=menu],.agent-menu,.model-pop,.template-pop,.color-pop,.profile-popover,.task-filter-popover,.wf-field-popover,.wf-picker-popover,.wf-popover,.wf-switcher-popover,.scroll-timeline-popover,.project-agent-menu,.studio-menu,.slash-menu,.mention-menu,.context-pop,.artifact-menu,.chat-file-menu,.host-menu,.command-palette,.palette,.profile-menu,.my-template-menu,.audio-menu,.plugin-more-menu,.project-menu,.voice-dock,.set-model-dialog) {
+  border-radius: 17px;
+  border-color: var(--desk-line);
+  color: var(--ink);
+  background-color: var(--desk-popup);
+  box-shadow: var(--desk-float),var(--desk-inset);
+  backdrop-filter: var(--glass-blur);
+}
+:root :is([role=menu],.agent-menu,.palette,.slash-menu,.mention-menu,.host-menu,.studio-menu,.template-pop,.context-pop,.model-pop) :is([role=menuitem],[role=menuitemradio],.palette-row,.mention-row,.slash-row,.template-row) {
+  border-radius: 11px;
+  font-size: .92rem;
+  letter-spacing: -.012em;
+}
+:root dialog.palette { border-radius: 23px; }
+:root .palette .palette-title { font-size: 1rem; font-weight: 560; }
+:root .palette .palette-group { color: var(--muted); font-size: .81rem; font-weight: 530; text-transform: none; letter-spacing: -.005em; }
+:root .palette .palette-row[aria-selected=true] { background: var(--active); color: var(--ink); }
+:root .palette .palette-row[aria-selected=true] .palette-detail { color: var(--muted); }
+:root :is(.welcome-card,.firstrun-card,.firstbot-card,.setup-card) { letter-spacing: -.012em; }
+:root .welcome-art img { object-fit: cover; content: url("./coast.webp"); }
+:root :is(.welcome-card,.firstrun-card,.setup-card) h1 { font-weight: 715; letter-spacing: -.044em; }
+:root :is(.setup-choice,.firstbot-starter,.harness-option,.welcome-action,.welcome-provider-list) { border-color: var(--desk-line); border-radius: 16px; }
+:root :is(.quick-chat-shell,.dictation-capture,.quick-chat-composer,.voice-strip,.voice-perm-card,.voice-engine-card,.quick-chat-input) { border-color: var(--desk-line); border-radius: 21px; }
+:root .quick-chat-shell .quick-chat-head { background: var(--desk-ground); border-bottom: 1px solid var(--desk-line); }
+:root .quick-chat-shell .quick-chat-empty-title { letter-spacing: -.035em; font-weight: 660; }
+@media(prefers-reduced-motion:no-preference) {
+  :root :is(.page > .page-head,.set-study-head,.studio-paper,.wiki-home-head,.work-map .graph-area.list,.inbox-reader) { animation: desk-reveal .19s var(--desk-ease); }
+  :root :is(.agent-menu,.palette[open],.studio-menu,.template-pop,.task-filter-popover) { animation: desk-reveal .16s var(--desk-ease); }
+  @keyframes desk-reveal { from { opacity: 0; translate: 0 5px; } }
+}
+@media(prefers-reduced-motion:reduce) {
+  :root :is(.btn,.set-button,.secondary,.primary,.mp-button,.studio-tool-btn,.pw-icon,.wiki-button,.wf-button,.chathead-icon,.icon-btn,.composer-control,.chip,.desk-switch button) { transition: none; }
+}
+@media(prefers-reduced-transparency:reduce) {
+  :root :is(.desk-switch.blg-surface,dialog,[role=menu],.decision-sheet) { background-color: var(--raised); backdrop-filter: none; }
+}

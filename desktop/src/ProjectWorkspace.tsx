@@ -64,11 +64,12 @@ import { actorDisplayName, effectiveAssignee, type PersonOption } from "./shared
 import type { TaskFilter } from "./shared/taskFactory";
 import { THREAD_FILTERS, type ThreadFilter } from "./shared/projectCoordinator";
 import type { Artifact, Bot, BotTask, Chat, Project, ProjectChanges as RepoChanges, State } from "./types";
+import { StudioDivider } from "./desk/StudioDivider";
 import "./project-workspace.css";
 
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 const plural = (n: number, one: string, many = one + "s") => n + " " + (n === 1 ? one : many);
-const STUDIO_DRAWER_WIDTH = 860;
+const STUDIO_DRAWER_WIDTH = 900;
 
 export type ProjectDetailsSection = "overview" | "tasks" | "chats" | "todos" | "artifacts" | "panels" | "changes" | "access" | "jobs" | "coordinator";
 
@@ -702,6 +703,7 @@ export default function ProjectWorkspace({
           </div>
         </div>
 
+        {chatVisible && <StudioDivider key={narrow ? "drawer" : "split"} split="project" drawer={narrow} />}
         {narrow && chatVisible && <div className="studio-drawer-scrim" aria-hidden="true" onClick={() => setChatVisible(false)} />}
 
         {/* Always-mounted real ChatView + composer dock */}
