@@ -23,6 +23,7 @@ import {
   isSecretField,
   looksDangerous,
   looksSecret,
+  measuredRowHeight,
   rememberNote,
   requestPages,
   reviewBlocks,
@@ -34,6 +35,17 @@ test("request pages use the full room before reserving navigation, keeping large
   assert.deepEqual(requestPages([50, 0, 90], 150, 10, 44), [0]);
   assert.deepEqual(requestPages([50, 0, 90, 300, 40, 40], 150, 10, 44), [0, 2, 3, 4]);
   assert.deepEqual(requestPages([50, -1, 90], 100, 10, 44), [0]);
+});
+
+test("keyboard and rotation keep off-page questions and choices reachable", () => {
+  const rows = [60, 180, 48];
+  for (const active of [2, 0]) {
+    const resized = rows.map((height, i) => measuredRowHeight(height, i === active ? height : 0, i !== active));
+    assert.deepEqual(requestPages(resized, 160, 10, 44), [0, 1, 2]);
+    assert.deepEqual(requestPages(resized, 320, 10, 44), [0]);
+  }
+  assert.equal(measuredRowHeight(180, 92.5, true), 93);
+  assert.equal(measuredRowHeight(180, 0, false), 0);
 });
 
 test("review preserves every line and a surrogate pair across the size boundary", () => {
