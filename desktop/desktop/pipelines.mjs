@@ -351,7 +351,6 @@ export class Pipelines {
     const bot = this.ws.bot(actor.id);
     const from = task.status;
     const resuming = task.stageRun?.stageId === stage.id || !!task.pendingNote;
-    this.ws.tasks.cancelCoalesce(task.id, { markQueued: true });
     const unseen = this.ws.tasks.unseenUpdates(task);
     const prevSeenId = task.seenUpdateId;
     const prevSeenSeq = task.seenUpdateSeq;

@@ -913,7 +913,7 @@ export const projectsCommands = {
           as: { type: "string", value: "actor", about: "Author actor (defaults to owner; must be owner, creator, orchestrator, or reviewer)" },
         },
         arguments: [{ name: "task", required: true }, { name: "text", required: false, many: true }],
-        details: "Records an update on the task (up to 4,000 characters) and steers it live into the assignee's active turn on harnesses that support steering (Botkins, Copilot, native ChatGPT), coalescing bursts to at most once every 10 seconds. When idle, between stages, waiting at a gate, or on a harness without live steering, it queues for the next turn or stage.",
+        details: "Records an update on the task (up to 4,000 characters) and steers it live into the assignee's active turn on harnesses that support steering (Botkins, Copilot, native ChatGPT) in arrival order. When idle, between stages, waiting at a gate, or on a harness without live steering, it queues for the next turn or stage.",
         async run(context) {
           if (!context.args.length) throw usage("Name the task (its title or id), then give the update.");
           const words = await wordsOrFile(context, 1, "update");
