@@ -2264,7 +2264,7 @@ export class Workspace {
   }
   send(chatId, text, options = {}) {
     if (this.closing) throw new Error("Botkins is closing");
-    const { attachments: files, quote: rawQuote, mentions: rawMentions, promptTags, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, ...context } = options;
+    const { attachments: files, quote: rawQuote, mentions: rawMentions, promptTags, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, taskResult, ...context } = options;
     // The Botkins Router policy routed work hands on (a task, a pipeline stage): checked, and only from Botkins itself
     // (the Link drops it: link/methods.mjs). A member's or a channel's message never carries one.
     const routerPolicy = !author?.memberId ? policyField(rawPolicy) : null;
@@ -2394,9 +2394,13 @@ export class Workspace {
     const tz = this.ownerMessageTz(chat, { ...context, author, from, proactiveCheck });
     const turnLoc = this.ownerMessageLocation(chat, { ...context, author, from, proactiveCheck });
     if (turnLoc) this.turnLocations.set(run.id, turnLoc);
+    // Resumes and live corrections don't include the title. Keep the title at delivery, even after a rename or prune.
+    const taskTitle = context.taskId && this.state.tasks?.find(t => t.id === context.taskId)?.title;
     const message = addUserMessage(chat, {
       role: "user",
       text: prompt,
+      ...(taskTitle && { taskTitle }),
+      ...(context.taskReviewId && taskResult && { taskResult }),
       ...clientMessageTag(clientMessageId),
       ...messageTags(prompt, promptTags),
       runId: run.id,
@@ -2906,7 +2910,7 @@ export class Workspace {
           steeredRunId: active.run.id,
           time: Date.now(),
           ...(from && { from }),
-          ...((board || !from) && { taskUpdate: true }),
+          ...((board || !from) && { taskUpdate: true, taskTitle: board?.title ?? this.state.tasks?.find(t => t.id === taskId)?.title }),
         });
         // A live-only update belongs to this run. The normal task queue would replay it
         // on a later stage or move the seen cursor past other pending updates.
@@ -3000,7 +3004,7 @@ export class Workspace {
         ...(next.agentOrigin && { agentOrigin: next.agentOrigin }),
         ...(next.notify === false && { notify: false }),
         ...(next.title && { title: next.title }),
-        ...(next.taskReviewId && { taskReviewId: next.taskReviewId }),
+        ...(next.taskReviewId && { taskReviewId: next.taskReviewId, taskResult: next.taskResult }),
         ...(next.allowScript === true && !rest.length && { allowScript: true }),
         voiceId: next.voiceId,
         clientMessageId: next.clientMessageId,

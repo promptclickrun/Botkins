@@ -9,6 +9,7 @@ import type { PullRequestCheck, PullRequestMore } from "../../../desktop/src/sha
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+import type { TaskMessageFields } from "../../../desktop/src/shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
@@ -419,7 +420,7 @@ export type ProjectThreadStatus = {
   threads: { chatId: string; title: string; bot: string | null; botId: string; kind: "job" | "task" | "epic" | "chat"; state: string; startedBy?: "coordinator" | "person"; where?: string; branch?: string; lastReply?: string; updatedAt: number }[];
   tasks: { id: string; title: string; kind: string; status: string; bot: string | null; chatId?: string; problem?: string; result?: string }[];
 };
-export type Message = {
+export type Message = TaskMessageFields & {
   /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
   projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to ("project-chat-v1"). */
