@@ -179,6 +179,8 @@ test("typed and picked skills share one native run, offer options and delete in 
     assert.equal(input().children[0].children[1], "alarm");
     await choose();
     assert.equal(current, "/alarm at ");
+    assert.equal(menu().argument, "<time>");
+    assert.deepEqual(menu().options, []);
     await type("/alarm at");
     assert.equal(current, "");
     assert.equal(input().children.length, 0);

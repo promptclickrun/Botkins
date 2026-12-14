@@ -26,8 +26,9 @@ import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { brand, Glass, haptic, HoldMenu, ProviderIcon, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
 import { boardKindLabel, findSlashParent, insertSlashTag, resolveCommandOptions, stripSlashRange, teammates, toInput } from "./compose";
-import { catalogWithOptions, insertTag, parseSlashInput, slashMenu } from "../../../../desktop/src/shared/composerSlash";
-import { deletedTag, promptSegments, referenceLabels, tagLabels } from "../../../../desktop/src/shared/promptTags";
+import { catalogWithOptions, insertTag, parseSlashInput, slashArgumentHint, slashMenu } from "../../../../desktop/src/shared/composerSlash";
+import { useTagIcon } from "@/ui/inlineTags";
+import { deletedTag, promptSegments, referenceLabels, tagInk, tagLabels } from "../../../../desktop/src/shared/promptTags";
 import { COMPOSER_TRANSITION_MS, composerChrome, composerExpanded, compactInsets, EDITOR_INSET, editorGeometry, EXPANDED_EDITOR_INSET, MAX_LINES, ROW, sendHitBox } from "./composerLayout";
 import { documentPickerModule, imagePickerModule, NEEDS_UPDATE } from "./native";
 import { pastedFiles, showPasteRow, type PastePayload } from "./paste";
@@ -575,7 +576,9 @@ export function Composer({
   const pulls = usePullRequests(sigil === "#", canListPulls, chatId, query);
 
   const knownCaps = useMemo(() => catalogWithOptions(catalog.items ?? [], pickedCaps), [catalog.items, pickedCaps]);
-  const slash = focused && hasSlashText ? slashMenu(parseSlashInput(value, clampedCaret), knownCaps) : null;
+  const parsed = focused && hasSlashText ? parseSlashInput(value, clampedCaret) : null;
+  const slash = slashMenu(parsed, knownCaps);
+  const argument = slashArgumentHint(parsed, knownCaps);
   const typedSub = slash?.mode === "subcommand" ? slash : null;
   // Ordinary typing needs neither the full bot roster nor the record and command indexes.
   const roster = !value.includes("@") ? [] : group
@@ -585,9 +588,10 @@ export function Composer({
     refs.map(refLabel), mentions, [...chatPeople, ...roster, ...(group ? [{ name: "everyone" }] : [])], records.data,
   )) : [];
   const labels = tagLabels(segments);
+  const tagIcon = useTagIcon();
   const taggedText = labels.length ? segments.map((part, i) => part.kind === "text" ? part.text : (
-    <Text key={i} style={{ backgroundColor: colors.accentSoft, color: colors.ink }}>
-      <Text style={{ backgroundColor: colors.accent, color: colors.onAccent, fontWeight: "700" }}>{part.text[0]}</Text>{part.text.slice(1)}
+    <Text key={i} style={{ color: tagInk(colors) }}>
+      <Text style={tagIcon}>{part.text[0]}</Text>{part.text.slice(1)}
     </Text>
   )) : null;
   const hasInlineTags = taggedText !== null;
@@ -602,7 +606,7 @@ export function Composer({
   let loading = false;
   let note: string | undefined;
   const slashAtStart = (typedSub ?? trigger)?.start === 0;
-  if (sigil === "/" && !typedSub) {
+  if (sigil === "/" && !typedSub && !argument) {
     // "/model" and "/compact" change the chat itself: its starter's (and the owner's), not someone's who was invited.
     options = slashOptions(query, catalog.items, colors.muted, slashAtStart).filter((option) => option.action === "model" ? !!onModel || canPick : mine || !option.action);
     loading = catalog.loading;
@@ -618,7 +622,7 @@ export function Composer({
     options = [...recordOptions(query, records.data, colors.muted), ...(pullsShown ? pullOptions(pulls.value?.items ?? [], colors) : [])];
     loading = records.loading || (pullsShown && pulls.loading && !pulls.value);
     note = records.error || (canListPulls && pulls.value?.reason) || undefined;
-  } else if (typedSub) {
+  } else if (typedSub && !argument) {
     const parent = findSlashParent(knownCaps, typedSub.parent, slashAtStart);
     if (parent) {
       const prefix = [parent.command.replace(/^\//, ""), ...typedSub.path].join(" ");
@@ -626,7 +630,7 @@ export function Composer({
     }
   }
   // A subcommand list shows only when something in it fits what is typed.
-  const listOpen = typedSub ? options.length > 0 : !!trigger;
+  const listOpen = !!argument || (typedSub ? options.length > 0 : !!trigger);
 
   // TextInput paints its own attributed text. Never mix native `text` props with children:
   // Fabric concatenates them. Keep plain typing native to preserve predictions and marked text.
@@ -945,6 +949,7 @@ export function Composer({
           onPick={pick}
           loading={loading}
           note={note}
+          argument={argument}
           label={sigil === "/" || typedSub ? (slashAtStart ? "Commands, skills and tools" : "Skills and tools") : sigil === "@" ? "Mention a person, bot, project, page or file" : "Mention a project, page, file or pull request"}
         />
       )}

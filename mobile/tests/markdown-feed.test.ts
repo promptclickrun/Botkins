@@ -44,7 +44,6 @@ const { Markdown } = phoneModule("../src/ui/Markdown", {
   "./Tap": { Tap: "Tap" },
   "./theme": { useTheme: () => ({ colors, type }), radius: { md: 14 }, space: { xs: 4, sm: 8, md: 12 } },
   "./LinkHold": { LinkHold: createContext(null), MessageLink: createContext(openLink), openLink, linkPress: (_hold: unknown, _url: string, open: () => void) => ({ onPress: open }) },
-  "./inlineTags": { InlineTagsContext: createContext(null), withTags: (text: string, _tags: unknown, _color: unknown, key: string, render: (text: string, key: string) => unknown) => render(text, key) },
 });
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
 const lines = (text: string) => text.split("\n").length;
@@ -65,7 +64,7 @@ test("sent prompt tags leave code alone and keep task and pull actions", async (
   }));
   t.after(screen.unmount);
   assert.equal(shown(screen.root.toJSON()), "Ask @Pip for /alarm at 7. See #Launch and #1 Fix or /alarm at.");
-  const tags = screen.root.root.findAll(n => n.props.style?.backgroundColor === "accentSoft");
+  const tags = screen.root.root.findAll(n => n.props.style?.color === "accentText" && !n.props.style.backgroundColor);
   assert.deepEqual(tags.map(shown), ["@Pip", "/alarm at", "#Launch", "#1 Fix"]);
   tags[2].props.onPress();
   assert.deepEqual(opened, ["#Launch"]);

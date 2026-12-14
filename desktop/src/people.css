@@ -72,24 +72,20 @@ article.user.from-person > .msg-actions {
   right: auto;
 }
 
-/* "@Name" in a message: a rounded pill with the person's picture or the bot's face. */
+/* Inline names use the same accent as other composer references. */
 .mention-tag {
   display: inline-flex;
   /* The tag's words sit on the line's baseline; the small picture is centered beside them. */
   align-items: baseline;
   gap: 4px;
-  padding: 0 7px 0 3px;
-  margin: 0 1px;
-  border-radius: 999px;
   vertical-align: baseline;
   line-height: 1.45;
   font-weight: 500;
   white-space: nowrap;
-  background: color-mix(in srgb, var(--person, var(--accent)) 14%, transparent);
-  color: color-mix(in srgb, var(--person, var(--accent)) 82%, var(--ink));
+  color: var(--tag-ink, var(--accent-text));
 }
-.mention-tag.is-bot {
-  --person: var(--accent);
+.mention-tag > :first-child + .mention-tag-text .mention-sigil {
+  font-size: 0;
 }
 .mention-tag > .person-badge,
 .mention-tag > .bot-avatar {
@@ -122,10 +118,4 @@ article.user.from-person > .msg-actions {
 }
 .your-picture-page {
   margin-bottom: 8px;
-}
-
-/* In a person's own bubble the tag keeps to the bubble's ink. */
-article.user .mention-tag {
-  background: color-mix(in srgb, var(--bubble-ink, currentColor) 14%, transparent);
-  color: inherit;
 }

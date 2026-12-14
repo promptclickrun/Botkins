@@ -2,6 +2,8 @@ import "react-native-reanimated";
 import "@/device/geofences";
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, useNavigationContainerRef, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
+import { useFonts } from "expo-font";
+import { TagFontReady } from "@/ui/inlineTags";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Appearance, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -49,6 +51,10 @@ sweepAbandonedMemoryImportCache();
 export { Failed as ErrorBoundary };
 
 export default function RootLayout() {
+  const [tagFontReady, tagFontError] = useFonts({ BotkinsTags: require("../../../desktop/src/shared/BotkinsTags.ttf") });
+  useEffect(() => {
+    if (tagFontError) console.warn("Could not load inline command icons", tagFontError);
+  }, [tagFontError]);
   const theme = useTheme();
   const shape = useShape();
   const { colors } = theme;
@@ -179,6 +185,7 @@ export default function RootLayout() {
       {booted && <KeyboardProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
+        <TagFontReady.Provider value={tagFontReady}>
         <ThemeProvider value={navigation}>
           {demo && <DemoBanner />}
           <EdgeSwipeHost>
@@ -409,6 +416,7 @@ export default function RootLayout() {
           </EdgeSwipeHost>
           <ToastHost />
         </ThemeProvider>
+        </TagFontReady.Provider>
         </PerfProbe>
       </KeyboardProvider>}
       {cover !== "off" && <LaunchCover holding={cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}

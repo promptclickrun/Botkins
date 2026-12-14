@@ -43,7 +43,6 @@ const { Markdown } = phoneModule("../src/ui/Markdown", {
   "expo-clipboard": {}, "lucide-react-native": {}, "react-native": native,
   "@/state/chatPrefs": prefs, "./haptics": {}, "./Tap": {}, "./theme": { useTheme: () => ({ colors: { ink: "ink" }, type: { callout: {}, footnote: {}, small: {} } }) },
   "./LinkHold": { LinkHold: createContext(null), MessageLink: createContext(openLink), openLink },
-  "./inlineTags": { InlineTagsContext: createContext(null), withTags: (text: string, _tags: unknown, _color: unknown, key: string, render: (text: string, key: string) => unknown) => render(text, key) },
 });
 const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
   "@/state/store": storeModule, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) }, "@/state/chatPrefs": prefs,

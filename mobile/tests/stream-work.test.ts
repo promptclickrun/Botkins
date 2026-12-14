@@ -23,7 +23,6 @@ const { Markdown } = phoneModule("../src/ui/Markdown", {
   "expo-clipboard": {}, "lucide-react-native": {}, "react-native": native, marked: { Marked: CountedMarked },
   "@/state/chatPrefs": prefs, "./haptics": {}, "./Tap": {}, "./theme": { useTheme: () => theme },
   "./LinkHold": { LinkHold: createContext(null), MessageLink: createContext(openLink), openLink },
-  "./inlineTags": { InlineTagsContext: createContext(null), withTags: (text, _tags, _color, key, render) => render(text, key) },
 });
 let selections = 0;
 const countedStore = {

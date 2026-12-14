@@ -623,7 +623,7 @@ dialog p {
   z-index: 5;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 17px;
   box-shadow: var(--shadow);
   max-height: min(300px, 37vh);
   overflow: auto;
@@ -641,10 +641,15 @@ dialog p {
   color: var(--muted);
   padding: 6px 8px;
 }
-.slash-menu button {
-  display: flex;
+.slash-menu button,
+.slash-menu .argument-help {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  overflow-wrap: anywhere;
   text-align: left;
-  border-radius: var(--radius-sm);
+  border-radius: 11px;
   width: 100%;
   padding: 7px 8px;
   justify-content: space-between;
@@ -657,11 +662,14 @@ dialog p {
 }
 .slash-menu strong,
 .slash-menu small {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  display: block;
+  white-space: normal;
+  font-weight: 500;
 }
 .slash-menu small {
+  color: var(--muted);
+  margin-top: 2px;
+  font-weight: 400;
   font-size: calc(12px * var(--text-scale));
 }
 .slash-menu em {

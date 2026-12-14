@@ -4,6 +4,13 @@ type Named = { name: string };
 type Titled = { title: string };
 type Records = { projects?: Named[]; tasks?: Titled[]; wiki?: Titled[]; files?: Named[] };
 
+/** Ink's accent is the body color. Keep references distinguishable in both modes. */
+export function tagInk({ accentText, ink }: { accentText: string; ink: string }) {
+  if (accentText !== ink) return accentText;
+  if (ink === "#000000") return "#99218F";
+  return ink?.toLowerCase() === "#ffffff" ? "#F267E8" : accentText;
+}
+
 /** Names are for recognition only. Typing a label never grants access to a record. */
 export function referenceLabels(picked: readonly string[], mentions: readonly { label: string }[], people: readonly Named[], records?: Records) {
   return [
