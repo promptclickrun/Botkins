@@ -1,8 +1,5 @@
-// What a bot is waiting on, docked above the composer: an approval, a question, a form or a secure
-// input. Every word can be read: the question, each choice and a command wrap onto as many lines as
-// they need, and when the card is taller than its room its body scrolls while the buttons stay in
-// reach. The heading folds the card to one line ("Gordie has a question") so the chat behind it
-// can be read, and opens it again. The words and the behaviour are the desktop app's
+// A floating sheet in chat and an embedded panel in Work. Keep drafts mounted when folded.
+// The words and the behaviour are the desktop app's
 // (desktop/src/RequestPanel.tsx): a choice is picked, then sent with "Send answer".
 //
 // Secrets are typed masked or picked from saved credentials (the computer fills those in, so the
@@ -10,7 +7,7 @@
 // destructive turns red and asks for a press-and-hold on Allow. A secure input (request/SecureInput)
 // sends its values to the computer only. The plain logic is in request/logic.ts and
 // request/secure.ts, tested by tests/requests.test.ts.
-import { Check, ChevronDown, ChevronUp, CircleHelp, Hand, Lock, ShieldAlert } from "lucide-react-native";
+import { Check, ChevronDown, ChevronUp, CircleHelp, Folder, Hand, Info, ListChecks, Lock, ShieldAlert, Undo2, X } from "lucide-react-native";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, findNodeHandle, Keyboard, StyleSheet, Switch, type TextInputInstance, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -34,11 +31,12 @@ import {
   looksDangerous,
   looksSecret,
   rememberNote,
+  reviewBlocks,
   splitChoice,
   wordsFor,
 } from "./request/logic";
 import { approvalBadges, approvalHeading, approvalRows, type AskQuestion, expiryCaption, hasContext, questionCaption, questionSteps, rememberAsCheck, rememberCheckLabel, sendLabel, stepAnswer, stepLabel, togglePick } from "./request/askCard";
-import { AnswerField, ChoiceRow, Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, LinkLine, Pair, type Picked, SecretInput, useReveal } from "./request/parts";
+import { AnswerField, ChoiceGroup, ChoiceRow, Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, LinkLine, Pair, type Picked, SecretInput, useReveal } from "./request/parts";
 import { useRequestFocus } from "./request/focus";
 import { isKnownKind, secureFieldsOf, UNKNOWN_LINE } from "./request/secure";
 import { SecureInput } from "./request/SecureInput";
@@ -69,7 +67,7 @@ function Head({ request }: { request: AgentRequest }) {
   const safe = request.kind === "permission";
   return (
     <View style={{ gap: space.xs }}>
-      <T variant="headline" selectable>
+      <T variant="title2" selectable>
         {safe ? shownText(request.title) : request.title}
       </T>
       {!!request.label && (
@@ -123,11 +121,13 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
   const rows = approvalRows(request);
   const expiry = expiryCaption(request.expiresAt);
   const main = check && remember ? "Always allow" : check ? "Approve" : words.main;
+  const missing = request.review && !request.detail;
   return (
     <Frame
       room={room}
+      review
       actions={
-        <View style={{ gap: space.xs }}>
+        missing ? <Button title="Deny" variant="secondary" disabled={!!busy} onPress={() => void respond({ action: "deny" }, "deny")} /> : <View style={{ gap: space.xs }}>
           <Pair
             quiet={{ label: words.quiet, render: (style) => <Button title={words.quiet} variant="secondary" style={style} loading={busy === "deny"} disabled={!!busy} onPress={() => void respond({ action: "deny" }, "deny")} /> }}
             main={
@@ -209,20 +209,29 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
         </View>
       )}
       {!!request.preview && !request.credentialGrant && !request.otpGrant && <Code danger={danger}>{shownText(request.preview, { lines: true })}</Code>}
-      {rows.map(([name, value]) => (
-        <View key={name} style={{ flexDirection: "row", gap: space.md }}>
-          <T variant="footnote" color="muted" style={{ width: 92 }}>
-            {name}
-          </T>
-          <T variant="footnote" selectable style={{ flex: 1 }}>
-            {shownText(value)}
-          </T>
+      {rows.length > 0 && (
+        <View style={{ backgroundColor: colors.sunken, borderRadius: radius.lg, paddingHorizontal: space.lg }}>
+          {rows.map(([name, value], i) => {
+            const Icon = name === "Directory" ? Folder : name === "Undo" ? Undo2 : name === "What changes" ? ListChecks : Info;
+            return (
+              <View key={name} style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md, borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.lineStrong }}>
+                <Icon size={20} color={colors.ink2} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <T variant="footnote" color="muted">{name}</T>
+                  <T variant="callout" selectable>{shownText(value)}</T>
+                </View>
+              </View>
+            );
+          })}
         </View>
-      ))}
-      <Detail request={request} />
+      )}
+      {missing && <T color="danger">The full request is missing. You can’t approve it.</T>}
+      {!!request.detail && (detailMode(request) === "open"
+        ? reviewBlocks(shownText(request.detail, { lines: true })).map((block, i) => <Code key={`detail-${i}`} danger={danger}>{block}</Code>)
+        : <Detail request={request} />)}
       {!!request.url && <LinkLine url={request.url} />}
       {check ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 54, backgroundColor: colors.sunken, borderRadius: radius.lg, padding: space.md }}>
           <T variant="subhead" style={{ flex: 1 }}>
             {rememberCheckLabel(request.remember!)}
           </T>
@@ -355,6 +364,7 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
 
   return (
     <Frame
+      key={step.id}
       room={room}
       actions={
         <View style={{ gap: space.xs }}>
@@ -391,7 +401,7 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
           {request.title}
         </T>
       )}
-      <T variant="headline" selectable>
+      <T variant="title2" selectable>
         {many ? step.prompt : request.title}
       </T>
       {!many && !!request.label && (
@@ -406,24 +416,24 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
           {DETACHED_LINE}
         </T>
       )}
-      {index === 0 && <Detail request={request} />}
-      {index === 0 && <Context request={request} />}
+      {index === 0 && !!request.detail && <Detail request={request} />}
+      {index === 0 && hasContext(request) && <Context request={request} />}
       {!!request.url && <LinkLine url={request.url} />}
       {step.options.length > 0 && (
-        <View accessibilityRole={step.multiSelect ? undefined : "radiogroup"} style={{ gap: space.sm }}>
+        <ChoiceGroup multiple={step.multiSelect} limit={room < 380 ? 2 : 4}>
           {step.options.map((option, i) => {
             // A plain choice ("Staging — safe to break") still reads as a label and a description.
             const parts = option.description ? { label: option.label, description: option.description } : splitChoice(option.label);
             const on = (picked[step.id] ?? []).includes(option.label);
             const badges = (option.recommended || option.badge) && (
-              <View style={{ flexDirection: "row", gap: space.xs }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
                 {option.recommended && <Badge label="Recommended" tone="accent" />}
                 {!!option.badge && <Badge label={option.badge} />}
               </View>
             );
             return <ChoiceRow key={step.id + i + ":" + option.label} parts={parts} selected={on} multiple={!!step.multiSelect} badges={badges || undefined} disabled={!!busy} onPress={() => choose(option.label)} />;
           })}
-        </View>
+        </ChoiceGroup>
       )}
       {(step.allowCustom || (!many && freeAnswerShown(request))) &&
         (secret ? (
@@ -521,7 +531,7 @@ function Form({ request, room, onPrivate }: { request: AgentRequest; room: numbe
       }
     >
       <Head request={request} />
-      <Detail request={request} />
+      {!!request.detail && <Detail request={request} />}
       {!!request.url && <LinkLine url={request.url} />}
       {properties.map(([key, field]) => {
         const label = field.title ?? key;
@@ -565,11 +575,11 @@ function Form({ request, room, onPrivate }: { request: AgentRequest; room: numbe
                   {field.description}
                 </T>
               )}
-              <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ gap: space.sm }}>
+              <ChoiceGroup label={label} limit={room < 380 ? 2 : 4}>
                 {choices.map((choice) => (
                   <ChoiceRow key={choice.value} parts={{ label: choice.label }} selected={values[key] === choice.value} disabled={!!busy} onPress={() => set(key, choice.value)} />
                 ))}
-              </View>
+              </ChoiceGroup>
             </View>
           );
         return <FormText key={key} label={label} field={field} value={values[key]} onChange={(value) => set(key, value)} disabled={!!busy} />;
@@ -599,22 +609,24 @@ function Unknown({ request, room }: { request: AgentRequest; room: number }) {
  * The card for a bot's request. `count` is how many requests wait in the chat ("1 of 3" beside the
  * heading). `maxHeight` is the most room the card may take; past it, its body scrolls.
  */
-export function RequestPanel({ request, bot, maxHeight, count }: { request: AgentRequest; bot?: Bot; maxHeight: number; count?: number }) {
+export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal }: { request: AgentRequest; bot?: Bot; maxHeight: number; count?: number; onFold?: () => void; onReveal?: () => void }) {
   const theme = useTheme();
   const { colors } = theme;
   const unified = useApp((s) => s.unified);
   const hostName = unified ? request.hostName || bot?.hostName : undefined;
   const [open, setOpen] = useState(true);
+  const [headerHeight, setHeaderHeight] = useState(0);
   const head = useRef<ComponentRef<typeof View>>(null);
   const asked = useRequestFocus((state) => (state.id === request.id ? state.seq : 0));
   useEffect(() => {
     if (!asked) return;
+    onReveal?.();
     setOpen(true);
     haptic.select();
     const node = head.current && findNodeHandle(head.current);
     if (node) AccessibilityInfo.setAccessibilityFocus(node);
     useRequestFocus.setState({ id: undefined });
-  }, [asked]);
+  }, [asked, onReveal]);
   // After a secret answer, one quiet line stands in until the bot moves on.
   const [sent, setSent] = useState<string | null>(null);
   const kind = request.kind;
@@ -623,9 +635,9 @@ export function RequestPanel({ request, bot, maxHeight, count }: { request: Agen
   const secureFields = secure ? secureFieldsOf(request) : [];
   const title = kind === "permission" ? approvalHeading(request, bot?.name, danger) : heading(kind, bot?.name, danger);
   const of = countLabel(count);
-  const tone = danger ? "danger" : secure ? "info" : "warning";
+  const tone = danger ? "danger" : secure ? "info" : "ink";
   // The card's room under its heading.
-  const room = Math.max(120, maxHeight - Math.max(52, theme.control.row));
+  const room = Math.max(80, maxHeight - (headerHeight || Math.max(64, theme.control.row)) - 2);
 
   // A screen reader hears that a bot is waiting.
   useEffect(() => {
@@ -643,10 +655,11 @@ export function RequestPanel({ request, bot, maxHeight, count }: { request: Agen
     );
 
   const toggle = () => {
+    if (onFold) return onFold();
     if (open) Keyboard.dismiss();
     setOpen(!open);
   };
-  const Fold = open ? ChevronDown : ChevronUp;
+  const Fold = onFold ? X : open ? ChevronDown : ChevronUp;
   const mark = danger ? (
     <ShieldAlert size={18} color={colors.danger} strokeWidth={2.4} />
   ) : secure ? (
@@ -654,15 +667,16 @@ export function RequestPanel({ request, bot, maxHeight, count }: { request: Agen
   ) : !isKnownKind(kind) ? (
     <CircleHelp size={18} color={colors.warning} strokeWidth={2.4} />
   ) : bot ? (
-    <BotAvatar bot={bot} size={24} state="waiting" />
+    <BotAvatar bot={bot} size={34} state="waiting" />
   ) : (
     <Hand size={16} color={colors.warning} strokeWidth={2.4} />
   );
 
   return (
-    <Animated.View entering={FadeInDown.duration(220)} style={[{ backgroundColor: colors.surface, borderRadius: radius.lg, maxHeight }, lift(theme, 2)]}>
-      <View style={{ flexShrink: 1, borderRadius: radius.lg, overflow: "hidden", borderWidth: danger || secure ? 1 : StyleSheet.hairlineWidth, borderColor: danger ? colors.danger : secure ? colors.info : colors.lineStrong }}>
-        <View ref={head} collapsable={false}>
+    <Animated.View entering={FadeInDown.duration(220)} style={[{ backgroundColor: colors.raised, borderRadius: radius.xl, maxHeight }, lift(theme, 2)]}>
+      <View style={{ flexShrink: 1, borderRadius: radius.xl, overflow: "hidden", borderWidth: danger || secure ? 1 : StyleSheet.hairlineWidth, borderColor: danger ? colors.danger : secure ? colors.info : colors.line }}>
+        <View ref={head} collapsable={false} onLayout={event => setHeaderHeight(Math.ceil(event.nativeEvent.layout.height))}>
+        {!!onFold && <View style={{ width: 46, height: 5, borderRadius: radius.pill, alignSelf: "center", backgroundColor: colors.lineStrong, marginTop: space.sm, marginBottom: space.xs }} />}
         <Tap
           onPress={toggle}
           feel="select"
@@ -675,10 +689,10 @@ export function RequestPanel({ request, bot, maxHeight, count }: { request: Agen
           style={{ minHeight: Math.max(52, theme.control.row), flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.lg, paddingRight: space.sm, paddingVertical: space.xs, backgroundColor: danger ? colors.dangerSoft : secure ? colors.infoSoft : undefined }}
         >
           {mark}
-          <T variant="subhead" weight="700" color={tone} numberOfLines={open ? undefined : 1} style={{ flex: 1 }}>
-            {title}
-          </T>
-          {!!hostName && <Badge label={hostName} tone="neutral" />}
+          <View style={{ flex: 1 }}>
+            <T variant="subhead" weight="600" color={tone} numberOfLines={open ? undefined : 1}>{title}</T>
+            {!!hostName && <T variant="footnote" color="muted">{hostName}</T>}
+          </View>
           {!!of && (
             <T variant="footnote" weight="600" color="muted">
               {of}

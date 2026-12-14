@@ -3,15 +3,15 @@
 // mono, a fold for the full request, the press-and-hold Allow, and two buttons that sit side by
 // side only when neither label would be cut.
 import * as WebBrowser from "expo-web-browser";
-import { Check, ChevronDown, ChevronRight, Globe, Lock, X } from "lucide-react-native";
-import { createContext, type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance, type ViewStyle } from "react-native";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Globe, Lock, X } from "lucide-react-native";
+import { Children, createContext, isValidElement, type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, { useAnimatedProps, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
 import type { CredentialRef } from "@/link/types";
 import { Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
-import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf } from "./logic";
+import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf, requestPages } from "./logic";
 
 export type Picked = { ref: CredentialRef; name: string };
 
@@ -31,12 +31,24 @@ export function useReveal() {
   return { ref, onFocus: () => revealer.focus(ref.current), onBlur: () => revealer.blur(ref.current) };
 }
 
-/**
- * A card's body, which scrolls inside the card when it is taller than the room, and under it the
- * buttons, which stay put. When even the buttons would take most of the room (the largest text
- * with the keyboard up), they go at the end of what scrolls, so the body is never squeezed away.
- */
-export function Frame({ children, actions, room }: { children: ReactNode; actions?: ReactNode; room: number }) {
+function PageNav({ page, count, go }: { page: number; count: number; go: (page: number) => void }) {
+  const { colors } = useTheme();
+  const style = { width: 48, height: 44, alignItems: "center", justifyContent: "center" } as const;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+      <Tap accessibilityRole="button" accessibilityLabel="Previous page" disabled={!page} onPress={() => go(page - 1)} style={style}>
+        <ChevronLeft color={page ? colors.ink : colors.faint} size={21} />
+      </Tap>
+      <T variant="footnote" color="muted" accessibilityLiveRegion="polite">{`Page ${page + 1} of ${count}`}</T>
+      <Tap accessibilityRole="button" accessibilityLabel="Next page" disabled={page + 1 >= count} onPress={() => go(page + 1)} style={style}>
+        <ChevronRight color={page + 1 < count ? colors.ink : colors.faint} size={21} />
+      </Tap>
+    </View>
+  );
+}
+
+/** Keep native inputs mounted across pages. The anchor follows the focused row on keyboard resize. */
+export function Frame({ children, actions, room, review = false }: { children: ReactNode; actions?: ReactNode; room: number; review?: boolean }) {
   const { colors } = useTheme();
   const scroll = useRef<ScrollViewInstance>(null);
   const content = useRef<ViewInstance>(null);
@@ -47,6 +59,21 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
   const flashed = useRef(false);
   const [overflow, setOverflow] = useState(false);
   const [actionsHeight, setActionsHeight] = useState(0);
+  const [heights, setHeights] = useState<Record<string, number>>({});
+  const [anchor, setAnchor] = useState(0);
+  const rows = Children.toArray(children);
+  const keys = rows.map((row, i) => String(isValidElement(row) ? row.key ?? i : i));
+  const available = room - actionsHeight - space.lg - 2 * space.md - space.xs;
+  const pages = requestPages(keys.map(key => heights[key] ?? -1), available, space.md, 44);
+  const page = pages.filter(start => start <= anchor).length - 1;
+  const last = page === pages.length - 1;
+  const navigate = (next: number) => {
+    if (pages[next] === undefined) return;
+    if (focused.current) Keyboard.dismiss();
+    focused.current = null;
+    setAnchor(pages[next]);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
   // The room at which the buttons last went into the scroll. Moving them remounts them, and a Pair
   // remounts side by side until it measures, which is shorter: without this latch a card on the
   // edge moved its buttons in and out on every layout, flickering too fast to press.
@@ -90,7 +117,12 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
     }
   };
 
-  const buttons = actions ? <View onLayout={(event) => setActionsHeight(Math.ceil(event.nativeEvent.layout.height))}>{actions}</View> : null;
+  const measuring = review && (!actionsHeight || keys.some(key => heights[key] === undefined));
+  const buttons = actions ? <View pointerEvents={measuring ? "none" : "auto"} accessibilityElementsHidden={measuring} importantForAccessibility={measuring ? "no-hide-descendants" : "auto"} style={{ opacity: measuring ? 0 : 1 }} onLayout={(event) => setActionsHeight(Math.ceil(event.nativeEvent.layout.height))}>{actions}</View> : null;
+  const footer = <>
+    {pages.length > 1 && <PageNav page={page} count={pages.length} go={navigate} />}
+    {review && !last ? <Button title="Continue review" wide onPress={() => navigate(page + 1)} /> : buttons}
+  </>;
   return (
     <RevealContext.Provider value={revealer}>
       <ScrollView
@@ -114,16 +146,48 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
         }}
       >
         <View ref={content} style={{ paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: tight ? space.lg : space.md, gap: space.md }}>
-          {children}
-          {tight && buttons}
+          {rows.map((row, i) => {
+            const key = keys[i];
+            const hidden = heights[key] === 0 || i < pages[page] || i >= (pages[page + 1] ?? rows.length);
+            return (
+              <View key={key} pointerEvents={hidden ? "none" : "auto"} accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+                style={hidden ? { position: "absolute", left: space.lg, right: space.lg, top: 0, height: 0, overflow: "hidden" } : undefined}>
+                <View onLayout={event => {
+                  const height = Math.ceil(event.nativeEvent.layout.height);
+                  setHeights(old => old[key] === height ? old : { ...old, [key]: height });
+                }}>
+                  <RevealContext.Provider value={{ ...revealer, focus: view => { setAnchor(i); revealer.focus(view); } }}>{row}</RevealContext.Provider>
+                </View>
+              </View>
+            );
+          })}
+          {tight && footer}
         </View>
       </ScrollView>
-      {!tight && !!buttons && <View style={{ paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: overflow ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.line }}>{buttons}</View>}
+      {!tight && !!buttons && <View style={{ paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: overflow ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.line }}>{footer}</View>}
     </RevealContext.Provider>
   );
 }
 
 // --- Choices --------------------------------------------------------------------------------
+
+export function ChoiceGroup({ children, multiple, label, limit = 4 }: { children: ReactNode; multiple?: boolean; label?: string; limit?: number }) {
+  const { colors } = useTheme();
+  const [index, setIndex] = useState(0);
+  const items = Children.toArray(children);
+  const count = Math.ceil(items.length / limit);
+  const page = Math.max(0, Math.min(index, count - 1));
+  return (
+    <View style={{ borderRadius: radius.lg, backgroundColor: colors.sunken, overflow: "hidden" }}>
+      <View accessibilityRole={multiple ? undefined : "radiogroup"} accessibilityLabel={label}>
+        {items.slice(page * limit, (page + 1) * limit).map((item, i) => (
+          <View key={i} style={{ marginHorizontal: space.md, borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.lineStrong }}>{item}</View>
+        ))}
+      </View>
+      {count > 1 && <PageNav page={page} count={count} go={setIndex} />}
+    </View>
+  );
+}
 
 /** One choice: a full-width row, its label and description wrapping as far as they need, checked when chosen. */
 export function ChoiceRow({ parts, selected, onPress, disabled, badges, multiple }: { parts: ChoiceParts; selected: boolean; onPress: () => void; disabled?: boolean; badges?: ReactNode; multiple?: boolean }) {
@@ -140,17 +204,13 @@ export function ChoiceRow({ parts, selected, onPress, disabled, badges, multiple
       accessibilityLabel={choiceLabel(parts)}
       accessibilityState={{ checked: selected, disabled: !!disabled }}
       style={({ pressed }) => ({
-        minHeight: Math.max(44, control.field),
+        minHeight: Math.max(54, control.field),
         flexDirection: "row",
         alignItems: "center",
         gap: space.md,
         paddingVertical: space.sm + 2,
-        paddingLeft: space.md + 2,
-        paddingRight: space.md,
-        borderRadius: radius.md,
-        borderWidth: 1.5,
-        borderColor: selected ? colors.accent : pressed ? colors.lineStrong : colors.line,
-        backgroundColor: selected ? colors.accentSoft : pressed ? colors.sunken : "transparent",
+        paddingHorizontal: space.xs,
+        backgroundColor: pressed ? colors.accentSoft : "transparent",
         opacity: disabled && !selected ? 0.5 : 1,
       })}
     >
@@ -198,6 +258,7 @@ export function AnswerField({ text, onChangeText, inputRef, label, disabled }: {
     <View ref={ref}>
       <TextInput
         ref={inputRef}
+        defaultValue={text}
         multiline
         onChangeText={onChangeText}
         onFocus={onFocus}
@@ -439,8 +500,8 @@ export function Pair({ quiet, main }: { quiet: PairButton; main: PairButton }) {
   const side = fitsSideBySide(width, [quiet, main], size, emFor(type.headline.fontFamily), space.sm);
   return (
     <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ flexDirection: side ? "row" : "column", gap: space.sm }}>
-      {side ? quiet.render({ flex: 1 }) : main.render({ alignSelf: "stretch" })}
-      {side ? main.render({ flex: 1 }) : quiet.render({ alignSelf: "stretch" })}
+      {side ? quiet.render({ flex: 1, borderRadius: radius.pill, minHeight: 48 }) : main.render({ alignSelf: "stretch", borderRadius: radius.pill, minHeight: 48 })}
+      {side ? main.render({ flex: 1, borderRadius: radius.pill, minHeight: 48 }) : quiet.render({ alignSelf: "stretch", borderRadius: radius.pill, minHeight: 48 })}
     </View>
   );
 }

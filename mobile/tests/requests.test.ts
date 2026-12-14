@@ -24,9 +24,25 @@ import {
   looksDangerous,
   looksSecret,
   rememberNote,
+  requestPages,
+  reviewBlocks,
   splitChoice,
   wordsFor,
 } from "../src/features/chat/request/logic";
+
+test("request pages use the full room before reserving navigation, keeping large rows whole", () => {
+  assert.deepEqual(requestPages([50, 0, 90], 150, 10, 44), [0]);
+  assert.deepEqual(requestPages([50, 0, 90, 300, 40, 40], 150, 10, 44), [0, 2, 3, 4]);
+  assert.deepEqual(requestPages([50, -1, 90], 100, 10, 44), [0]);
+});
+
+test("review preserves every line and a surrogate pair across the size boundary", () => {
+  const script = "a".repeat(219) + "🌊" + "line\r\n".repeat(13);
+  const blocks = reviewBlocks(script);
+  assert.equal(blocks.join(""), script);
+  assert.ok(blocks[0].endsWith("🌊"));
+  assert.equal(blocks.length, 4);
+});
 import {
   cleanValue,
   detectSecurePreset,

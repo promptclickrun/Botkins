@@ -245,7 +245,7 @@ export function SecureInput({ request, fields, bot, room, onSent }: { request: A
       }
     >
       <View style={{ gap: space.xs }}>
-        <T variant="headline" selectable>
+        <T variant="title2" selectable>
           {request.title}
         </T>
         {!!request.detail && (

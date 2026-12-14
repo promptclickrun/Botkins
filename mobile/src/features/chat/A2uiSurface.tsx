@@ -687,6 +687,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
   const deckScrollRefs = useRef<Map<string, { scrollTo?: (opts: { x: number; animated?: boolean }) => void } | null>>(new Map());
   const prevDeckStatusesRef = useRef<Record<string, string[]>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
+  const [choicePages, setChoicePages] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [wallet, setWallet] = useState<WalletSheet | null>(null);
   const panel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
@@ -2065,12 +2066,10 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
             accessibilityLabel={a11yLabel || title}
             style={[
               {
-                padding: 14,
-                borderRadius: 14,
-                borderWidth: 1,
-                borderColor: approvalPalette.border,
-                backgroundColor: approvalPalette.bg,
-                gap: space.xs,
+                padding: space.lg,
+                borderRadius: radius.lg,
+                backgroundColor: status === "pending" ? colors.raised : approvalPalette.bg,
+                gap: space.md,
               },
               flexStyle,
             ]}
@@ -2092,13 +2091,12 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
             )}
             {typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
             {status === "pending" && (!!comp.approveAction || !!comp.rejectAction) && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginTop: 4 }}>
+              <View style={{ flexDirection: "row-reverse", flexWrap: "wrap", gap: space.sm, marginTop: 4 }}>
                 {!!comp.approveAction && (
                   <Button
                     title={approveLabel}
                     variant="primary"
-                    size="sm"
-                    style={{ borderRadius: 999 }}
+                    style={{ borderRadius: radius.pill, flexGrow: 1, minHeight: 48 }}
                     loading={busyId === `${comp.id}:approve`}
                     disabled={busyId !== null}
                     onPress={() => runApproval("approved", comp.approveAction)}
@@ -2109,8 +2107,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   <Button
                     title={rejectLabel}
                     variant="secondary"
-                    size="sm"
-                    style={{ borderRadius: 999 }}
+                    style={{ borderRadius: radius.pill, flexGrow: 1, minHeight: 48 }}
                     loading={busyId === `${comp.id}:reject`}
                     disabled={busyId !== null}
                     onPress={() => runApproval("rejected", comp.rejectAction)}
@@ -5944,12 +5941,17 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         }
         const disabled = busyId === comp.id;
         const submitDisabled = disabled || !currentAnswered;
+        const pageKey = scopedId(comp.id, ctx.scopePath) + ":" + current.id;
+        const limit = screen.height < 700 || screen.fontScale > 1.2 ? 3 : 4;
+        const count = Math.ceil(current.options.length / limit);
+        const page = Math.min(choicePages[pageKey] ?? 0, count - 1);
+        const turnPage = (index: number) => setChoicePages(old => ({ ...old, [pageKey]: index }));
 
         return (
           <View style={{ gap: 11 }}>
             <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <T variant="subhead" weight="600">
+                <T variant="title2" weight="700">
                   {current.prompt}
                 </T>
                 {current.description ? (
@@ -5973,15 +5975,15 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Dismiss"
-                  style={{ width: 26, height: 26, borderRadius: 7, alignItems: "center", justifyContent: "center" }}
+                  style={{ width: 44, height: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.sunken }}
                 >
                   <X size={14} color={colors.muted} />
                 </Tap>
               )}
             </View>
 
-            <View style={{ gap: 7 }} accessibilityRole="radiogroup">
-              {current.options.map((opt, idx) => {
+            <View style={{ backgroundColor: colors.sunken, borderRadius: radius.lg, paddingHorizontal: space.md }} accessibilityRole="radiogroup">
+              {current.options.slice(page * limit, (page + 1) * limit).map((opt, idx) => {
                 const selected = currentAns?.optionId === opt.id;
                 return (
                   <Tap
@@ -5994,63 +5996,40 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     accessibilityRole="radio"
                     accessibilityState={{ selected, checked: selected, disabled }}
                     style={{
-                      flexDirection: "row",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      paddingHorizontal: 11,
-                      paddingVertical: 10,
-                      borderRadius: radius.sm,
-                      borderWidth: 1,
-                      borderColor: selected ? colors.accent : colors.line,
-                      backgroundColor: selected ? colors.accentSoft : colors.sunken,
+                      flexDirection: "row-reverse",
+                      alignItems: "center",
+                      gap: space.md,
+                      paddingVertical: space.md,
+                      minHeight: 54,
+                      borderTopWidth: idx ? StyleSheet.hairlineWidth : 0,
+                      borderColor: colors.lineStrong,
                     }}
                   >
                     <View
                       style={{
-                        minWidth: 19,
-                        minHeight: 19,
-                        marginTop: 1,
+                        minWidth: 22,
+                        minHeight: 22,
                         borderRadius: 999,
                         borderWidth: 1,
-                        borderColor: selected ? colors.accent : colors.line,
-                        backgroundColor: selected ? colors.accent : colors.surface,
+                        borderColor: selected ? colors.accent : colors.muted,
+                        backgroundColor: selected ? colors.accent : "transparent",
                         alignItems: "center",
                         justifyContent: "center",
                       }}
                     >
-                      {selected ? (
-                        <Check size={11} color={colors.onAccent} strokeWidth={2.75} />
-                      ) : (
-                        <T variant="caption" color="muted" weight="600" style={{ fontSize: 10.5, lineHeight: 14, fontVariant: ["tabular-nums"] }}>
-                          {idx + 1}
-                        </T>
-                      )}
+                      {selected && <Check size={14} color={colors.onAccent} strokeWidth={2.75} />}
                     </View>
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                        <T variant="footnote" weight="500" style={{ flex: 1, minWidth: 0 }}>
+                      <View style={{ gap: 2 }}>
+                        <T variant="callout" weight="600">
                           {opt.label}
                         </T>
                         {opt.badge ? (
-                          <View
-                            style={{
-                              paddingHorizontal: 6,
-                              paddingVertical: 1,
-                              borderRadius: 999,
-                              backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.06)",
-                              flexShrink: 1,
-                              minWidth: 0,
-                              maxWidth: "45%",
-                            }}
-                          >
-                            <T variant="caption" color="muted" numberOfLines={1} style={{ fontSize: 10.5 }}>
-                              {opt.badge}
-                            </T>
-                          </View>
+                          <T variant="footnote" color="accentText" weight="600">{opt.badge}</T>
                         ) : null}
                       </View>
                       {opt.description ? (
-                        <T variant="caption" color="muted">
+                        <T variant="subhead" color="muted">
                           {opt.description}
                         </T>
                       ) : null}
@@ -6059,6 +6038,15 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                 );
               })}
 
+            </View>
+            {count > 1 && (
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <Tap accessibilityRole="button" accessibilityLabel="Previous choices" disabled={!page} onPress={() => turnPage(page - 1)} style={{ padding: 12 }}><ArrowLeft color={page ? colors.ink : colors.faint} size={20} /></Tap>
+                <T variant="footnote" color="muted">{`Page ${page + 1} of ${count}`}</T>
+                <Tap accessibilityRole="button" accessibilityLabel="Next choices" disabled={page + 1 === count} onPress={() => turnPage(page + 1)} style={{ padding: 12 }}><ArrowRight color={page + 1 < count ? colors.ink : colors.faint} size={20} /></Tap>
+              </View>
+            )}
+            <View>
               {current.allowCustom && (
                 <View
                   style={{
@@ -6067,9 +6055,9 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     gap: 10,
                     paddingHorizontal: 11,
                     paddingVertical: 8,
-                    borderRadius: radius.sm,
+                    borderRadius: radius.lg,
+                    minHeight: 50,
                     borderWidth: 1,
-                    borderStyle: currentAns?.customText && !currentAns?.optionId ? "solid" : "dashed",
                     borderColor: currentAns?.customText && !currentAns?.optionId ? colors.accent : colors.line,
                     backgroundColor: currentAns?.customText && !currentAns?.optionId ? colors.accentSoft : colors.sunken,
                   }}
@@ -6179,7 +6167,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                 )}
               </View>
 
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: "auto" }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginLeft: "auto", maxWidth: "100%" }}>
                 {!isFirst && (
                   <Tap
                     disabled={disabled}
@@ -6188,7 +6176,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                       setStep(activeIndex - 1);
                     }}
                     accessibilityRole="button"
-                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
+                    style={{ paddingHorizontal: 14, justifyContent: "center", minHeight: 44, borderRadius: radius.pill, backgroundColor: colors.sunken }}
                   >
                     <T variant="footnote" color="muted" weight="500">
                       {backLabel}
@@ -6207,7 +6195,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                       else submitAnswers(next);
                     }}
                     accessibilityRole="button"
-                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
+                    style={{ paddingHorizontal: 14, justifyContent: "center", minHeight: 44, borderRadius: radius.pill, backgroundColor: colors.sunken }}
                   >
                     <T variant="footnote" color="muted" weight="500">
                       {skipLabel}
@@ -6224,9 +6212,11 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   }}
                   accessibilityRole="button"
                   style={{
-                    paddingHorizontal: 13,
-                    paddingVertical: 7,
-                    borderRadius: 8,
+                    paddingHorizontal: space.lg,
+                    paddingVertical: space.sm,
+                    minHeight: 46,
+                    justifyContent: "center",
+                    borderRadius: radius.pill,
                     backgroundColor: submitDisabled ? colors.sunken : colors.accent,
                   }}
                 >
