@@ -70,7 +70,7 @@ import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "../../../../desktop/src/shared/paymentReview";
 import { WalletPanel } from "./WalletPanel";
-import { Badge, BotAvatar, Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
+import { Badge, BotAvatar, Button, FullTextScale, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
 import {
@@ -644,10 +644,13 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
 
 export function A2uiSurface(props: Props) {
   // A follow-up can delete a card while its message stays mounted. Retire its effects with it.
-  return props.surface.deleted ? null : <LiveA2uiSurface {...props} />;
+  if (props.surface.deleted) return null;
+  const walletCard = props.surface.surfaceId.startsWith("payment_approval_") && props.surface.components.some(c => c.id === "payment_wallet");
+  const card = <LiveA2uiSurface key={walletCard ? props.surface.surfaceId : undefined} {...props} walletCard={walletCard} />;
+  return walletCard ? <FullTextScale.Provider value>{card}</FullTextScale.Provider> : card;
 }
 
-function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props) {
+function LiveA2uiSurface({ chatId, surface, rich, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
   const theme = useTheme() as ReturnType<typeof useTheme> & { mono?: boolean };
   const { colors, dark } = theme;
   const isMono = Boolean(theme?.mono);
@@ -690,7 +693,10 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
   const [choicePages, setChoicePages] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [wallet, setWallet] = useState<WalletSheet | null>(null);
-  const panel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
+  const panel = wallet && walletCard && <WalletPanel {...wallet} />;
+  const walletBusy = useRef(false);
+  const [walletDone, setWalletDone] = useState(false);
+  const confirmButtons = walletCard ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
   const [pendingConfirm, setPendingConfirm] = useState<
@@ -1198,7 +1204,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         setBusyId(null);
       }
     }
-    if (!actionObj.event || busyId) return false;
+    if (!actionObj.event || busyId || walletBusy.current || walletDone) return false;
 
     const checkErrors = evaluateChecks(comp, activeModel, ctx);
     if (checkErrors.length) {
@@ -1221,14 +1227,18 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       ...(surface.sendDataModel ? { dataModel: activeModel } : {}),
     };
 
+    // Two presses can arrive before React commits the disabled state.
+    walletBusy.current = walletCard;
     setBusyId(comp.id);
     markOptimisticButton(comp.id, "sending");
     setError("");
     haptic?.tap?.();
     try {
       if (onAction) await onAction(chatId, payload);
-      else if (surface.surfaceId.startsWith("payment_approval_") && resolved.name === "payment_wallet" && comp.id === resolved.name) {
+      else if (walletCard && resolved.name === "payment_wallet" && comp.id === resolved.name) {
         await reviewWallet(walletActions(chatId, payload), setWallet);
+        // A burst can hit the underlying review button before the host replaces this card.
+        setWalletDone(true);
         markOptimisticButton(comp.id, null);
         return true;
       } else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
@@ -1248,6 +1258,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           markOptimisticButton(comp.id, null);
           return false;
         }
+        if (walletCard && resolved.name === "payment_cancel") setWalletDone(true);
       }
       markOptimisticButton(comp.id, "sent");
       haptic?.success?.();
@@ -1257,6 +1268,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       setError(e instanceof Error ? e.message : String(e));
       return false;
     } finally {
+      walletBusy.current = false;
       setBusyId(null);
     }
   };
@@ -1267,8 +1279,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     return (
       <View
-        accessible
-        accessibilityLabel={`Interactive UI ${surface.surfaceId}`}
+        accessible={!walletCard}
+        accessibilityLabel={walletCard ? undefined : `Interactive UI ${surface.surfaceId}`}
         style={{
           backgroundColor: colors.sunken,
           borderRadius: radius.lg,
@@ -1334,14 +1346,14 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     <T variant="caption" weight="600" style={{ flex: 1, minWidth: 110 }}>
                       {activeConfirm.prompt}
                     </T>
-                    <View style={{ flexDirection: "row", gap: 6 }}>
+                    <View style={confirmButtons}>
                       <Button
                         title={activeConfirm.confirmLabel}
                         variant="primary"
                         size="sm"
                         style={{ borderRadius: 999 }}
                         loading={busyId === act.componentId}
-                        disabled={busyId !== null}
+                        disabled={busyId !== null || walletDone}
                         accessibilityLabel={activeConfirm.confirmLabel}
                         onPress={() => {
                           setPendingConfirm((prev) => {
@@ -1353,11 +1365,11 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                         }}
                       />
                       <Button
-                        title="Cancel"
+                        title={walletCard ? "Keep request" : "Cancel"}
                         variant="secondary"
                         size="sm"
                         style={{ borderRadius: 999 }}
-                        accessibilityLabel="Cancel confirmation"
+                        accessibilityLabel={walletCard ? "Keep request" : "Cancel confirmation"}
                         onPress={() =>
                           setPendingConfirm((prev) => {
                             const copy = { ...prev };
@@ -1377,7 +1389,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   variant={act.variant === "primary" ? "primary" : "secondary"}
                   size="sm"
                   loading={busyId === act.componentId}
-                  disabled={!isClientNav && busyId !== null}
+                  disabled={!isClientNav && (busyId !== null || walletDone)}
                   accessibilityLabel={act.label}
                   onPress={() => {
                     if (confirmCfg) {
@@ -1504,7 +1516,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       case "Badge":
       case "StatusBadge": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        return <Badge label={label} tone={badgeTone(comp.tone)} />;
+        return <Badge label={label} tone={badgeTone(comp.tone)} wrap={walletCard} />;
       }
       case "Metric": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
@@ -6481,7 +6493,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         const hasModalOpener = typeof ctx.modalOpener === "function";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         const answered = !hasModalOpener && Boolean(a2uiActionReceipt(surface, comp.id, comp.action, ctx));
-        const disabled = answered || (!hasModalOpener && !isClientNav && busyId !== null) || checkErrs.length > 0;
+        const disabled = answered || (!hasModalOpener && !isClientNav && (busyId !== null || walletDone)) || checkErrs.length > 0;
         const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
         const optState = optimisticButtons[comp.id];
         const confirmCfg =
@@ -6523,7 +6535,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
               <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
                 {activeConfirm.prompt}
               </T>
-              <View style={{ flexDirection: "row", gap: 6 }}>
+              <View style={confirmButtons}>
                 <Button
                   title={activeConfirm.confirmLabel}
                   variant="primary"
@@ -6543,11 +6555,11 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   }}
                 />
                 <Button
-                  title="Cancel"
+                  title={walletCard ? "Keep request" : "Cancel"}
                   variant="secondary"
                   size="sm"
                   style={{ borderRadius: 999 }}
-                  accessibilityLabel="Cancel confirmation"
+                  accessibilityLabel={walletCard ? "Keep request" : "Cancel confirmation"}
                   onPress={() =>
                     setPendingConfirm((prev) => {
                       const copy = { ...prev };

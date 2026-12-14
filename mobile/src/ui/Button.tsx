@@ -1,10 +1,11 @@
 import { LinearGradient } from "expo-linear-gradient";
+import { useContext } from "react";
 import type { LucideIcon } from "lucide-react-native";
 import { type AccessibilityState, ActivityIndicator, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import { usePrefs } from "@/state/prefs";
 import { Glass, hasGlass } from "./Glass";
 import { Tap } from "./Tap";
-import { T } from "./Text";
+import { FullTextScale, T } from "./Text";
 import { radius, slopFor, useTheme } from "./theme";
 
 export type ButtonProps = {
@@ -26,7 +27,9 @@ export type ButtonProps = {
 export function Button({ title, onPress, variant = "primary", size = "md", icon: Icon, loading, disabled, wide, wrapLabel, style, accessibilityLabel }: ButtonProps) {
   const { colors, dark, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
-  const height = control.button[size];
+  const full = useContext(FullTextScale);
+  const height = full ? Math.max(48, control.button[size]) : control.button[size];
+  const hitSlop = full ? 0 : slopFor(height);
   const corner = size === "sm" ? radius.sm : radius.md;
   const padX = size === "sm" ? 14 : 20;
   const useGlass = variant === "glass" || (variant === "secondary" && (hasBackdrop || hasGlass()));
@@ -43,7 +46,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
     <>
       {loading ? <ActivityIndicator color={look.fg} /> : Icon ? <Icon size={size === "sm" ? 16 : 19} color={look.fg} strokeWidth={2.2} /> : null}
       {!loading && (
-        <T variant={text} weight="600" color={look.fg} center={wrapLabel} numberOfLines={wrapLabel ? undefined : 1} style={{ flexShrink: 1 }}>
+        <T variant={text} weight="600" color={look.fg} center={full || wrapLabel} numberOfLines={full || wrapLabel ? undefined : 1} style={{ flexShrink: 1 }}>
           {title}
         </T>
       )}
@@ -58,7 +61,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
         disabled={disabled || loading}
         accessibilityLabel={accessibilityLabel ?? title}
         accessibilityState={{ disabled: !!disabled, busy: !!loading }}
-        hitSlop={slopFor(height)}
+        hitSlop={hitSlop}
         style={[wide ? { alignSelf: "stretch" } : { alignSelf: "flex-start", maxWidth: "100%", flexShrink: 1 }, style]}
       >
         <Glass
@@ -88,7 +91,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
       disabled={disabled || loading}
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: !!disabled, busy: !!loading }}
-      hitSlop={slopFor(height)}
+      hitSlop={hitSlop}
       style={[
         {
           minHeight: height,

@@ -32,7 +32,7 @@ export { Skeleton, type SkeletonProps } from "./Skeleton";
 export { Slider } from "./Slider";
 export { Tap } from "./Tap";
 export { type TextPromptOptions, useTextPrompt } from "./TextPrompt";
-export { T } from "./Text";
+export { FullTextScale, T } from "./Text";
 export { badgeColors, BODY_FONT, brand, type ControlMetrics, type ControlSize, CONTROLS, DISPLAY_FONT, lift, radius, slopFor, space, TEXT_SIZES, type Theme, type TypeScale, tint, type as typeScale, useTheme, useType } from "./theme";
 export { DEFAULT_FONT, type FontId, fontsFor } from "./fonts";
 export { type Colors, THEMES, type ThemeDef, themeById } from "./themes";
