@@ -41,7 +41,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     const shop = url.pathname.match(/\/checkouts\/(?:cn\/|c\/)?([a-z0-9_-]{6,160})(?:\/|$)/i)?.[1];
     const ids = all("[data-checkout-id]");
     const rawId = distinct(ids.map(el => clean(el.getAttribute("data-checkout-id"), 200)), true) || shop;
-    if (!rawId || !/^[a-z0-9_-]+$/i.test(rawId)) fail();
+    if (rawId ? !/^[a-z0-9_-]+$/i.test(rawId) : !mirrored) fail();
     const merchantName = clean(distinct([
       ...all("[data-merchant-name]").map(el => clean(el.getAttribute("data-merchant-name"))),
       ...all('[data-testid="merchant-name"],.logo__text,header .shop-name').map(text),
@@ -86,10 +86,18 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     if (accountId) base.merchantAccountId = accountId;
 
     // Never transmit a Shopify checkout URL token or persist it in the host journal.
-    const identify = async () => {
-      if (!shop) return rawId;
-      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([shop, rawId])));
-      return "shop_" + Array.from(new Uint8Array(hash), n => String.fromCharCode(97 + (n >> 4), 97 + (n & 15))).join("");
+    const identify = async facts => {
+      if (!shop && rawId) return rawId;
+      if (!rawId && receipt) {
+        // A marker-free confirmation cannot bind a different document. Only
+        // accept the consumed SPA pin and the complete original itemization.
+        const prior = globalThis.__botkinsOrderPin;
+        if (!prior?.used || prior.tabId !== tabId || prior.rawId || !rows.length || !same(prior.checkout, expectedOrder)) return null;
+        return prior.checkout.checkoutId;
+      }
+      const key = shop ? [shop, rawId] : [url.pathname, facts];
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(key)));
+      return (shop ? "shop_" : "dom_") + Array.from(new Uint8Array(hash), n => String.fromCharCode(97 + (n >> 4), 97 + (n & 15))).join("");
     };
     const buttons = all('button,input[type="submit"],[role="button"]').filter(el =>
       /^(?:pay|place order|complete order|submit payment|subscribe)\b/i.test(el.tagName === "INPUT" ? el.value : el.innerText.trim()));
@@ -161,13 +169,15 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     }
 
     const [button] = buttons;
-    if (!button || (buttons.length > 1 && !mirrored?.(buttons)) || button.tagName !== "BUTTON" || all("[data-order-status],[data-order-id]").length) fail();
+    const shared = buttons.length > 1 ? mirrored?.(buttons) : null;
+    if (!button || (buttons.length > 1 && !shared) || button.tagName !== "BUTTON" || all("[data-order-status],[data-order-id]").length) fail();
     const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
     if (!caption || (caption[1] && price(caption[1]) !== amount)) fail();
     const form = button.form || button.closest("form");
-    const scope = button.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || form ||
-      (mirrored && buttons.length > 1 && button.closest('[data-reactroot],#root,#__next'));
-    const inScope = el => scope.contains(el) || (shop && el.closest(".order-summary"));
+    const structural = !form && shared;
+    if (!rawId && !structural) fail();
+    const scope = structural || button.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || form;
+    const inScope = el => scope.contains(el) || (!structural && shop && el.closest(".order-summary"));
     if (!scope || !rows.length || !totals.every(inScope) || !rows.every(inScope)) fail();
     const destination = [form?.getAttribute("action"), button.getAttribute("formaction")].map(action => {
       const dest = new URL(action || url.href, doc.baseURI);
@@ -187,16 +197,16 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     const pin = globalThis.__botkinsOrderPin;
     const matches = pin && pin.tabId === tabId && pin.href === url.href && pin.rawId === rawId && pin.button === button &&
       pin.buttons?.length === buttons.length && buttons.every((el, i) => pin.buttons[i] === el) &&
-      pin.form === form && same(pin.destination, destination) && same(pin.facts, facts) && !pin.used;
+      pin.scope === scope && pin.form === form && same(pin.destination, destination) && same(pin.facts, facts) && !pin.used;
     if (phase === "recheck") {
       if (!matches || !pin.checkout) fail();
       return { supportsOrderGuard: true, checkout: pin.checkout };
     }
     if (phase === "quote") {
       if (pin?.used) fail();
-      const next = { tabId, href: url.href, rawId, button, buttons, form, destination, facts };
+      const next = { tabId, href: url.href, rawId, button, buttons, form, scope, destination, facts };
       globalThis.__botkinsOrderPin = next;
-      return identify().then(checkoutId => {
+      return identify(facts).then(checkoutId => {
         next.checkout = { checkoutId, ...facts };
         return { supportsOrderGuard: true, checkout: next.checkout };
       });

@@ -32,14 +32,14 @@ function reviewed(args, inspected) {
   return { ...args, expectedOrder: inspected.checkout };
 }
 
-async function fixture(t, html) {
+async function fixture(t, html, { plain = false } = {}) {
   const engine = new NativeBrowserEngine({ executable, persist: false, displayMode: "headless", allowPrivate: true });
   const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     res.end(`<!doctype html><title>Fixture</title><script>
       window.clicks = window.inputs = 0;
       document.addEventListener('input', () => window.inputs++);
-    </script>${req.url === "/fields" ? fields : `<main data-checkout-id="fixture-checkout">${html}</main>`}`);
+    </script>${req.url === "/fields" ? fields : plain ? `<body><div id="app-shell">${html}</div></body>` : `<main data-checkout-id="fixture-checkout">${html}</main>`}`);
   });
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   t.after(async () => {
@@ -92,11 +92,15 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     const place = '<button type="submit">Place order</button>';
     const { engine, args, observe } = await fixture(t, `${place}${total}<input id="cvv">${place}
       <div role="dialog" hidden><input id="number"><input id="expirationDate"><input id="cvv"></div>
-      <script>document.querySelectorAll('button').forEach((b,i) => b.addEventListener('click', () => clicks += i + 1))</script>`);
+      <script>document.querySelectorAll('button').forEach((b,i) => b.addEventListener('click', () => clicks += i + 1))</script>`, { plain: true });
     const review = { ...args, phase: 'review' };
     assert.equal((await engine.paymentInspect(review)).refusalCode, 'saved_card_only');
     await observe(`document.querySelector('[role=dialog]').hidden = false`);
-    const pinned = reviewed(args, await engine.paymentInspect(review));
+    const inspected = await engine.paymentInspect(review);
+    assert.equal(inspected.supported, true);
+    assert.match(inspected.checkout.checkoutId, /^dom_[a-p]{64}$/);
+    const pinned = { ...args, expectedOrder: inspected.checkout };
+    assert.deepEqual(await engine.paymentInspect({ ...pinned, phase: 'submit' }), inspected);
     const fill = () => engine.paymentCardFill({ ...pinned, card: card(), submit: true });
     for (const attr of ['value','name','formaction','formtarget']) {
       await observe(`document.querySelectorAll('button')[1].setAttribute('${attr}','different')`);
@@ -105,7 +109,34 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     }
     assert.deepEqual(await observe('[document.forms.length, inputs, clicks]'), [0,0,0]);
     assert.equal((await fill()).submitted, true);
-    assert.deepEqual(await observe(`[inputs, clicks, document.querySelector('main > input').value === '', [...document.querySelectorAll('[role=dialog] input')].every(el=>!!el.value)]`), [3,1,true,true]);
+    assert.deepEqual(await observe(`[inputs, clicks, document.querySelector('#app-shell > input').value === '', [...document.querySelectorAll('[role=dialog] input')].every(el=>!!el.value)]`), [3,1,true,true]);
+    const receipt = () => engine.paymentInspect({ ...args, phase: 'receipt', checkoutId: inspected.checkout.checkoutId });
+    await observe(`document.querySelectorAll('button').forEach(b => b.remove()); document.querySelector('#app-shell').insertAdjacentHTML('beforeend','<h2 data-order-id="ord_fixture">Order confirmed</h2>'); document.querySelector('.item-name').textContent = 'Wrong item'`);
+    assert.equal((await receipt()).supported, false);
+    await observe(`document.querySelector('.item-name').textContent = 'Mug'`);
+    assert.equal((await receipt()).receipt?.orderId, 'ord_fixture');
+  });
+
+  it("refuses disconnected checkout evidence and rechecks the pinned container", async t => {
+    const place = '<button type="submit">Place order</button>';
+    const { engine, args, observe } = await fixture(t, `<section>${place}${fields}${total}${place}</section>`, { plain: true });
+    const review = () => engine.paymentInspect({ ...args, phase: 'review' });
+    const inspected = await review();
+    assert.equal(inspected.supported, true);
+    await observe(`const root = document.querySelector('section'); const shell = root.parentElement; shell.append(document.querySelector('#total'))`);
+    const attempt = () => engine.paymentCardFill({ ...args, expectedOrder: inspected.checkout, card: card(), submit: true });
+    const blocked = await attempt();
+    assert.equal(blocked.submitRefused, 'order_mismatch');
+    assert.equal(blocked.filled, false);
+    assert.equal(blocked.submitted, false);
+    assert.equal((await review()).supported, false);
+    await observe(`root.append(document.querySelector('#total')); shell.append(...document.querySelectorAll('input'))`);
+    assert.equal((await review()).supported, false);
+    await observe(`root.append(...document.querySelectorAll('input')); document.body.append(document.querySelector('button'))`);
+    assert.equal((await review()).supported, false);
+    await observe(`root.prepend(document.body.lastElementChild); const replacement = document.createElement('div'); replacement.append(...root.childNodes); root.replaceWith(replacement)`);
+    await assert.rejects(attempt(), refused);
+    assert.deepEqual(await observe('[inputs, clicks]'), [0,0]);
   });
 
   it("keeps hosted fields inside nested sheet wrappers and ignores unrelated dialogs", async t => {

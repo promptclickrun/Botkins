@@ -23,13 +23,18 @@ function allowedProcessor(url, card, local) {
 // The order proof independently checks the itemized terms in that root.
 function mirrored(buttons) {
   const [first] = buttons;
-  const scope = el => el.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || el.closest('[data-reactroot],#root,#__next');
   const caption = el => el.innerText.trim().replace(/\s+/g, ' ');
-  return !!(first.form || scope(first)) && buttons.every(el => el.tagName === 'BUTTON' && el.type === 'submit' &&
+  if (!buttons.every(el => el.tagName === 'BUTTON' && el.type === 'submit' &&
     (first.form || (el.getAttribute('type') === 'submit' && !el.hasAttribute('form') && !el.closest('form'))) &&
-    el.form === first.form && scope(el) === scope(first) && caption(el) === caption(first) &&
+    el.form === first.form && caption(el) === caption(first) &&
     !el.matches('[onclick],:disabled,[aria-disabled="true"],[name],[formnovalidate]') &&
-    ['formaction','formmethod','formtarget','formenctype','value'].every(a => el.getAttribute(a) === first.getAttribute(a)));
+    ['formaction','formmethod','formtarget','formenctype','value'].every(a => el.getAttribute(a) === first.getAttribute(a)))) return null;
+  if (first.form) return first.form;
+  // Never widen to the whole page to pull in a disconnected sheet or total.
+  for (let node = first.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+    if (buttons.every(el => node.contains(el))) return node;
+  }
+  return null;
 }
 
 class CheckoutRefusal extends Error {}
@@ -55,7 +60,8 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   const submitters = buttons();
   const [button] = submitters;
   const reject = refusalCode => ({ inspect: () => ({ refusalCode }) });
-  if (submitters.length > 1 && !equivalent(submitters)) return reject('multiple_submit_buttons');
+  const shared = submitters.length > 1 ? equivalent(submitters) : null;
+  if (submitters.length > 1 && !shared) return reject('multiple_submit_buttons');
   const sheetSelector = 'dialog[open],[role="dialog"],[aria-modal="true"]';
   const cardSheets = () => {
     if (!card) return [];
@@ -66,8 +72,8 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   const sheets = cardSheets();
   if (sheets.length > 1) return reject('ambiguous_scope');
   const [sheet] = sheets;
-  const checkoutRoot = el => el?.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || el?.closest('[data-reactroot],#root,#__next');
-  const group = !button?.form && checkoutRoot(button);
+  const group = !button?.form && (shared || button?.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]'));
+  if (shared && sheet && !shared.contains(sheet)) return reject('ambiguous_scope');
   const fields = () => {
     const found = new Map();
     const add = (key, el) => {
@@ -93,7 +99,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
     const plainNumbers = [];
     for (const el of all("input,select")) {
       if (sheet && !sheet.contains(el)) continue;
-      if (!sheet && group && (checkoutRoot(el) !== group || formOf(el))) continue;
+      if (!sheet && group && (!group.contains(el) || formOf(el))) continue;
       if (!sheet && button?.form && formOf(el) !== button.form) continue;
       if (!visible(el) || el.matches(":disabled") || el.readOnly || !/^(text|tel|password|number|month|select-one)$/.test(el.type)) continue;
       const keys = new Set();
@@ -202,9 +208,10 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
     const now = fields();
     const pay = buttons();
     const currentSheets = cardSheets();
-    if ((group && checkoutRoot(button) !== group) || currentSheets.length !== sheets.length || currentSheets[0] !== sheet ||
+    if ((group && !group.contains(button)) || (shared && sheet && !shared.contains(sheet)) ||
+        currentSheets.length !== sheets.length || currentSheets[0] !== sheet ||
         pay.length !== submitters.length || pay.some((el, i) => el !== submitters[i]) ||
-        (pay.length > 1 && !equivalent(pay)) || controls.size !== now.size ||
+        (pay.length > 1 && equivalent(pay) !== shared) || controls.size !== now.size ||
         (button && formOf(button) !== form) || children.some((el, i) => sources[i] &&
           (!visible(el) || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
     for (const [key, el] of controls) if (el !== now.get(key) || formOf(el) !== form) throw new Error();
