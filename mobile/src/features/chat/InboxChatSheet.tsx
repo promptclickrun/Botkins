@@ -9,6 +9,7 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
+import { rowTop } from "@/features/home/strip";
 import { Glass, IconButton, radius, space, Tap, useTheme } from "@/ui";
 import { shouldDismissSheetDown } from "@/ui/edgeSwipe";
 
@@ -70,19 +71,18 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
       }
     },
   });
-  const safeTop = insets.top;
+  // The header itself is the drag target. Keep a small edge gap until the sheet
+  // reaches the status bar, then follow the same safe top as the other chat headers.
+  const safeTop = rowTop(insets.top);
   const sheet = useAnimatedStyle(() => ({
     marginTop: top.value,
-    paddingTop: Math.max(0, safeTop - top.value),
+    paddingTop: Math.max(space.xs, safeTop - top.value),
     transform: [{ translateY: pull.value }],
     borderTopLeftRadius: Math.min(radius.xl, top.value), borderTopRightRadius: Math.min(radius.xl, top.value),
   }));
   const header: SheetHeader = content => (
     <GestureDetector gesture={pan}>
       <View collapsable={false} style={{ paddingHorizontal: space.sm, paddingBottom: space.xs }}>
-        <View style={{ height: 18, alignItems: "center", justifyContent: "center" }}>
-          <View style={{ width: 38, height: 5, borderRadius: radius.pill, backgroundColor: colors.lineStrong }} />
-        </View>
         <Glass style={{ flexDirection: "row", alignItems: "center", minHeight: 50, borderRadius: radius.pill, paddingHorizontal: space.xs }}>
           <IconButton label="Close chat" icon={X} size={44} onPress={close} />
           {content ?? <View style={{ flex: 1 }} />}
