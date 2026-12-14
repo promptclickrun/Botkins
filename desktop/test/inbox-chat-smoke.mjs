@@ -146,6 +146,21 @@ async function exercise(mode) {
   const sheet = page.getByRole("dialog", { name: "Main chat" });
   await expect(sheet).toContainText(mode === "remote" ? "Studio Main" : "In Main");
   await expect(sheet).not.toContainText("Not Main");
+  await button("Chat options").click();
+  const options = page.getByRole("menu", { name: "Chat options" });
+  await expect(options.getByRole("menuitem").last()).toHaveAccessibleName("Reset context");
+  await expect(options.getByRole("menuitem").first()).toBeFocused();
+  assert.ok(await options.getByRole("menuitem").evaluateAll(rows => rows.every(row => row.getBoundingClientRect().height >= 44)));
+  await shot("options");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".ask-dialog")).toContainText("You can’t undo this.");
+  await page.keyboard.press("Escape");
+  for (const label of ["Clear chat", "Archive"]) {
+    await button("Chat options").click();
+    await options.getByRole("menuitem", { name: label, exact: true }).click();
+    await page.locator(".ask-dialog").getByRole("button", { name: "Cancel" }).click();
+  }
   const grip = await button("Expand Main chat").boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
@@ -216,6 +231,8 @@ async function exercise(mode) {
   await page.locator(".team-inbox").click();
   await pin.click();
   await button("Chat options").click();
+  await expect(options.getByRole("menuitem", { name: "Reset context" })).toBeDisabled();
+  await options.getByRole("menuitem", { name: "More" }).click();
   await page.getByText("Bot settings", { exact: true }).click();
   await expect(sheet).toHaveCount(0);
   const profile = page.locator(".bot-profile");
@@ -424,6 +441,13 @@ async function pinnedView() {
   await page.locator(".palette input").fill("Other chat");
   await page.locator(".palette").getByText("Other chat", { exact: true }).first().click();
   await expect(other).toContainText("Not Main");
+  await other.getByRole("button", { name: "Chat options" }).click();
+  const menu = other.getByRole("menu", { name: "Chat options" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: /Clear chat|Reset context/ })).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: "Find in chat" }).click();
+  await expect(other.getByRole("searchbox", { name: "Find in chat" })).toBeFocused();
+  await page.keyboard.press("Escape");
   await other.getByRole("button", { name: "Close chat" }).click();
   await recent.click();
   await expect(other).toContainText("Not Main");

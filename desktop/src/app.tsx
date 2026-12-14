@@ -1818,6 +1818,7 @@ function App() {
             pending={pending}
             bot={deferredBot}
             backToInbox={fullInbox}
+            threads={actions.showChats}
             back={() => inboxChat ? setChatId("") : nav("Chats")}
             botSettings={() => settings("Bot")}
             prefill={prefill}

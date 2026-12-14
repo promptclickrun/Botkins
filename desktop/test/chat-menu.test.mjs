@@ -23,7 +23,7 @@ globalThis.__capturedGlisseMenus = capturedMenus;
 await build({
   stdin: {
     contents: `
-      export { chatArchiveOption, runChatArchive, runChatRestore } from "./chatOptions";
+      export { chatArchiveOption, runChatArchive, runChatRestore, confirmChatAction } from "./chatOptions";
       export { ChatOptions } from "./ChatView";
       export { rowMenuItems } from "./Pages";
     `,
@@ -54,7 +54,22 @@ await build({
             import React from "react";
             const N = (p) => React.createElement("div", null, p?.children);
             export const Button = (p) => React.createElement("button", null, p.children);
-            export const Glass = N;
+            export const Glass = (props) => {
+              if (props.role === 'menu') {
+                const items = [];
+                function walk(nodes) {
+                  React.Children.forEach(nodes, child => {
+                    if (!React.isValidElement(child)) return;
+                    if (child.props.role === 'menuitem') items.push({label: child.props['aria-label'], onSelect: child.props.onClick});
+                    else if (child.props.role === 'separator') items.push('separator');
+                    else walk(child.props.children);
+                  });
+                }
+                walk(props.children);
+                globalThis.__capturedGlisseMenus.push({items});
+              }
+              return N(props);
+            };
             export const Input = N;
             export const Menu = (props) => {
               globalThis.__capturedGlisseMenus.push(props);
@@ -187,6 +202,30 @@ test("desktop in-chat ChatOptions offers Archive/Restore and never Delete for Ma
   assert.equal(chatArchiveOption(state, memberMain), null, "owner viewing another member's Main chat cannot archive it");
   assert.equal(chatArchiveOption(chatMember, ownerThread), null, "invited member cannot archive starter's thread");
   assert.equal(chatArchiveOption(viewOnlyMember, memberMain), null, "view-only member cannot archive");
+});
+
+test("grouped menu keeps Main actions gated and Reset last", () => {
+  const run = () => {};
+  const props = { state: makeState(), fail: run, onArchive: run, find: run, threads: run, details: run,
+    controls: { clearCanvas: run, compact: run, reset: run } };
+  const labels = main => renderChatOptions({ ...props, chat: makeChat({main}) }).menu.items.map(i => i.label ?? i);
+  assert.deepEqual(labels(true), ["Find in chat", "Threads", "Clear chat", "Archive", "separator", "Details and model", "Compact context", "More", "separator", "Reset context"]);
+  assert.deepEqual(labels(false), ["Find in chat", "Threads", "Archive", "separator", "Details and model", "Compact context", "More"]);
+});
+
+test("Clear, Archive and Reset wait for approval; only Reset is destructive", async () => {
+  for (const action of ["Clear chat", "Archive", "Reset context"]) {
+    let runs = 0;
+    for (const answer of [null, "ok"]) {
+      await mod.confirmChatAction(action, true, async prompt => {
+        assert.equal(prompt.confirm, action);
+        assert.equal(!!prompt.danger, action === "Reset context");
+        assert.match(prompt.body, action === "Reset context" ? /can’t undo/ : action === "Archive" ? /next Main chat/ : /keeps its context/);
+        return answer;
+      }, () => runs++);
+      assert.equal(runs, answer ? 1 : 0);
+    }
+  }
 });
 
 test("desktop archiving a Main Chat retires it and opens the fresh Main Chat; errors stay in place", async () => {

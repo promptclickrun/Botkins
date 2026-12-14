@@ -109,6 +109,7 @@ try {
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   await expect(page.locator(".chathead h2")).toHaveText("Pip");
   await page.locator(".chathead").getByRole("button", { name: "Chat options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Invite…", exact: true }).click();
   const people = page.getByRole("dialog", { name: "People in this chat" });
   const rows = people.getByRole("list", { name: "People" }).getByRole("listitem");

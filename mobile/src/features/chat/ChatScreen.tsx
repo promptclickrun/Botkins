@@ -5,13 +5,14 @@ import { CompactionPill } from "./CompactionPill";
 import { isCompactCommand } from "./compactionModel";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
-import { MenuView } from "@react-native-menu/menu";
+import { openPlace } from "@/features/all/open";
+import { ChatOptions } from "./ChatOptions";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Alert, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
-import { canvasPage, clearedLabel, clearExplanation } from "../../../../desktop/src/shared/chatCanvas";
+import { Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCanvas";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
@@ -37,7 +38,7 @@ import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/feature
 import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { chatDockRoom, dockGap } from "@/ui/shape";
-import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, slopFor, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
@@ -74,7 +75,7 @@ import { clampMatch, closeChatFind, followMatch, findMatches, openChatFind, useC
 import { ComposerWithDraft, type ModelPill, type SendOptions, useComposerDraft } from "./Composer";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
-import { drafts, keepDraft, useChatSplit } from "./split";
+import { drafts, keepDraft, setChatListShown, useChatSplit } from "./split";
 import { RECORDS_ONLY_TEXT, withRail } from "./rail";
 import { sessionTodos, todoLabel } from "../../../link-host/session-todos";
 import { openTodoSheet } from "./todoSheetOpen";
@@ -217,11 +218,10 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const cacheSummary = context?.cache ? formatCacheStatus(context.cache, cacheNow) : null;
   const diff = useChangeCounts(project?.id, chat.folder ?? project?.folder);
   const files = useFilesMenu(chat.id); // Files mount
+  const [open, setOpen] = useState(false);
   const actions = [
     // The project's uncommitted changes lead, as their counts: a green +added and a red −removed (a menu row takes one color per image, so each count is its own).
     ...(project?.folder ? [changesAction(diff, colors)] : []),
-    // Where the bar has no meter of its own, the menu's button is the meter and this line is its number.
-    ...(used !== undefined ? [{ id: "context", title: "Context · " + used + "% used" + (cacheSummary ? " · " + cacheSummary : ""), image: "circle.dashed" }] : []),
     ...(canStart && bot && !chat.botIds ? [{ id: "new", title: "Start a side thread", image: "bubble.left.and.text.bubble.right" }] : []),
     ...(!chat.main && canShare && (mine ? teamSize > 1 : place === "invited") ? [{ id: "people", title: invite ? "Invite" : "People in this chat", image: mine ? "person.badge.plus" : "person.2" }] : []),
     // Before the first message the chat can still change its project and mode.
@@ -229,27 +229,32 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     ...(panes > 0 ? [{ id: "pane", title: "Side pane", image: "sidebar.right" }] : []),
     ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
-    ...(started ? [{ id: "find", title: "Find in chat", image: "magnifyingglass" }] : []),
-    ...(started && manage && chat.main && chat.canvasClear !== undefined && (chat.createdBy ?? "owner") === person ? [{ id: "clearCanvas", title: "Clear chat", image: "eraser" }] : []),
-    ...inChatManageActions({ chat, person, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }).filter((action) => action.id === "pin" ? canPin : action.id === "delete" ? remove : manage),
+    ...inChatManageActions({ chat, person, started, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }).filter((action) => action.id === "pin" ? canPin : action.id === "delete" ? remove : manage),
   ];
   return (
     <>
     {prompt.node}
-    <MenuView
+    {open && <ChatOptions
+      key={JSON.stringify([chat.hostId, chat.id, chat.activeFork])}
+      contextSummary={used !== undefined ? "Context · " + used + "% used" + (cacheSummary ? " · " + cacheSummary : "") : undefined}
+      main={chat.main}
+      started={started}
       actions={actions}
-      onPressAction={({ nativeEvent }) => {
-        const action = nativeEvent.event;
+      onClose={() => setOpen(false)}
+      onPick={(action) => {
+        setOpen(false);
+        if (action === "threads") {
+          const split = useChatSplit.getState();
+          if (!round && split.active && split.id === chat.id) return setChatListShown(true);
+          return openPlace("chats");
+        }
         if (runProjectChoice(chat, action, savesMode)) return;
         if (action === "context") return void router.push({ pathname: "/chat/context", params: { id: chat.id } });
         if (action === "pane") return void onPane?.();
         if (files.run(action)) return; // Files mount
         if (action === "simulator") return void simulatorOpen?.();
         if (action === "find") return void openChatFind(chat.id);
-        if (action === "clearCanvas") return Alert.alert("Clear chat?", clearExplanation, [
-          { text: "Cancel", style: "cancel" },
-          { text: "Clear chat", onPress: () => void attempt(api.changeMainFork(chat.id, "clear", undefined, chat.activeFork)) },
-        ]);
+        if (action === "clearCanvas") return void attempt(api.changeMainFork(chat.id, "clear", undefined, chat.activeFork));
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
         if (action.startsWith("changes") && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
         else if (action === "new" && bot)
@@ -265,20 +270,21 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
         else if (action === "archive") onArchive();
         else if (action === "restore") onRestore();
       }}
-    >
+    />}
+    <Tap onPress={() => setOpen(true)} hitSlop={slopFor(round ?? 44)} accessibilityRole="button" accessibilityLabel={"Chat options" + (used !== undefined ? ", context " + used + "% used" : "")}>
       {round ? (
-        <View accessible accessibilityRole="button" accessibilityLabel={"Chat options" + (used !== undefined ? ", context " + used + "% used" : "")} style={{ width: round, height: round }}>
+        <View style={{ width: round, height: round }}>
           <Glass interactive style={{ width: round, height: round, borderRadius: round / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
             <Ellipsis size={Math.round(round * 0.5)} color={colors.ink} strokeWidth={2.2} />
           </Glass>
           {used !== undefined && <ContextRing size={round + 2 * RING_OUT} percent={used} style={{ position: "absolute", left: -RING_OUT, top: -RING_OUT }} />}
         </View>
       ) : (
-        <View accessible accessibilityRole="button" accessibilityLabel="Chat options" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+        <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
           <Ellipsis size={22} color={colors.ink} strokeWidth={2.2} />
         </View>
       )}
-    </MenuView>
+    </Tap>
     </>
   );
 }
