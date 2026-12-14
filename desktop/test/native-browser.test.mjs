@@ -597,7 +597,7 @@ describe("BrowserRouter (extension-first, native fallback, trust & vault isolati
       /restricted to the host owner/i,
     );
 
-    // Payment methods remain strictly paired-extension-only.
+    // A pre-checkout native engine cannot silently fall back to a paired tab.
     await assert.rejects(
       router.paymentInspect("native", { tabId: 1, origin: "https://example.com" }),
       /Chromium extension/i,

@@ -307,7 +307,37 @@ const SAFE_PAYMENT_ERROR_MESSAGES = new Map([
   ["not_supported", "This checkout page does not support the requested payment method."],
 ]);
 const SECRET_ASK_TOOLS = new Set(["payment.cardFill", "payment.lptFill", "secure.fill"]);
-const SAFE_SUBMIT_REFUSALS = new Set(["cross_site_action", "origin_changed", "amount_mismatch", "total_unreadable", "no_submit_button"]);
+const SAFE_SUBMIT_REFUSALS = new Set(["order_mismatch", "cross_site_action", "origin_changed", "amount_mismatch", "total_unreadable", "no_submit_button"]);
+
+// The private checkout protocol is deliberately narrower than arbitrary browser
+// answers. Never forward page text, field values, URLs or unrecognized terms.
+function paymentProof(result, args) {
+  const receipt = args.phase === "receipt";
+  const value = receipt ? result?.receipt : result?.checkout;
+  const text = (s, max) => typeof s === "string" && s.length <= max && s.trim() &&
+    !/[\p{Cc}\p{Cf}]|(?:\d[ -]?){12,}|\b(?:lpt|tok|pm|sk|lsrq)_/iu.test(s);
+  const only = (obj, keys) => obj && typeof obj === "object" && Object.keys(obj).every(k => keys.includes(k));
+  const base = ["origin", "checkoutId", "merchantName", "merchantAccountId", "amount", "currency"];
+  if (result?.supportsOrderGuard !== true || !value || !args.origin || value.origin !== args.origin ||
+      !text(value.checkoutId, 200) || !text(value.merchantName, 140) || !Number.isSafeInteger(value.amount) || value.amount < 1 ||
+      typeof value.currency !== "string" || !/^[a-z]{3}$/.test(value.currency) ||
+      (args.credentialType === "card" ? value.merchantAccountId !== undefined :
+        !text(value.merchantAccountId, 120) || !/^acct_[A-Za-z0-9_]+$/.test(value.merchantAccountId))) return null;
+  if (receipt) {
+    if (!only(value, [...base, "verified", "status", "orderId"]) || value.checkoutId !== args.checkoutId ||
+        value.verified !== true || value.status !== "confirmed" || !text(value.orderId, 80) ||
+        !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value.orderId)) return null;
+    return { supportsOrderGuard: true, receipt: value };
+  }
+  if (!only(value, [...base, "lineItems", "totals", "delivery", "expressCheckout"]) || value.expressCheckout !== false ||
+      !text(value.delivery, 240) || !Array.isArray(value.lineItems) || !value.lineItems.length || value.lineItems.length > 50 ||
+      !value.lineItems.every(i => only(i, ["name", "variant", "sku", "quantity", "unitAmount"]) && text(i.name, 160) &&
+        (i.variant === null || text(i.variant, 160)) && (i.sku === undefined || text(i.sku, 100)) &&
+        Number.isSafeInteger(i.quantity) && i.quantity > 0 && Number.isSafeInteger(i.unitAmount) && i.unitAmount >= 0) ||
+      !Array.isArray(value.totals) || value.totals.length > 20 || !value.totals.every(t =>
+        only(t, ["type", "displayText", "amount"]) && text(t.type, 40) && text(t.displayText, 120) && Number.isSafeInteger(t.amount))) return null;
+  return { supportsOrderGuard: true, checkout: value };
+}
 const SAFE_CARD_FILL_FIELDS = new Set([
   "number",
   "expiry",
@@ -640,7 +670,8 @@ export class BrowserTools {
 
     const tabId = Number(payload?.tabId);
     const origin = String(payload?.origin || "").trim();
-    if (!Number.isInteger(tabId) || tabId < 0) {
+    if (!Number.isInteger(tabId) || tabId < 0 || (payload.phase !== undefined &&
+        (!["review", "fill", "submit", "receipt"].includes(payload.phase) || !["card", "link_pay_token"].includes(payload.credentialType)))) {
       return Promise.reject(new Error("Invalid payment inspect payload."));
     }
 
@@ -651,6 +682,8 @@ export class BrowserTools {
       tool: "payment.inspect",
       args: {
         tabId,
+        ...(payload.phase && { phase: payload.phase, credentialType: payload.credentialType }),
+        ...(payload.phase === "receipt" && { checkoutId: payload.checkoutId }),
         ...(origin && { origin }),
         ...(payload?.currency && { currency: String(payload.currency) }),
         ...(payload?.allowLocalHttp === true && { allowLocalHttp: true }),
@@ -715,6 +748,8 @@ export class BrowserTools {
         tabId,
         ...(origin && { origin }),
         token,
+        ...(payload.expectedOrder !== undefined && { expectedOrder: structuredClone(payload.expectedOrder) }),
+        ...(payload.idempotencyKey && { idempotencyKey: payload.idempotencyKey }),
         ...(Number.isInteger(payload?.expectedAmount) && { expectedAmount: payload.expectedAmount }),
         ...(payload?.currency && { currency: String(payload.currency) }),
         ...(payload?.merchantAccountId && { merchantAccountId: String(payload.merchantAccountId) }),
@@ -812,6 +847,8 @@ export class BrowserTools {
         tabId,
         ...(origin && { origin }),
         card,
+        ...(payload.expectedOrder !== undefined && { expectedOrder: structuredClone(payload.expectedOrder) }),
+        ...(payload.idempotencyKey && { idempotencyKey: payload.idempotencyKey }),
         ...(Number.isInteger(payload?.expectedAmount) && { expectedAmount: payload.expectedAmount }),
         ...(payload?.currency && { currency: String(payload.currency) }),
         submit: payload?.submit === true,
@@ -966,7 +1003,7 @@ export class BrowserTools {
     if (entry.tool.paymentLptFill) {
       const out = {
         filled: result?.filled === true,
-        method: result?.method === "stripe_dom" ? "stripe_dom" : "webmcp",
+        ...(["stripe_dom", "webmcp"].includes(result?.method) && { method: result.method }),
         submitted: result?.submitted === true,
         secretTabProtected: result?.secretTabProtected === true,
       };
@@ -975,6 +1012,19 @@ export class BrowserTools {
       return entry.resolve(out);
     }
     if (entry.tool.paymentInspect) {
+      if (entry.ask.args.phase) {
+        const proof = paymentProof(result, entry.ask.args);
+        if (!proof) return entry.resolve({ supported: false });
+        if (proof.receipt) return entry.resolve(proof);
+        const { merchantName, merchantAccountId, amount } = proof.checkout;
+        if (result.supported !== true || (result.pageTotal != null && result.pageTotal !== amount) ||
+            result.merchantAccountId !== merchantAccountId || (result.merchantName && result.merchantName !== merchantName)) {
+          return entry.resolve({ supported: false });
+        }
+        return entry.resolve({ ...proof, supported: true, merchantName, pageTotal: amount,
+          ...(merchantAccountId && { merchantAccountId }),
+          ...(["stripe_dom", "webmcp", "virtual_card"].includes(result.method) && { method: result.method }) });
+      }
       const out = {
         supported: result?.supported === true,
         ...(result?.method && { method: String(result.method).slice(0, 32) }),

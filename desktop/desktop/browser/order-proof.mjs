@@ -82,7 +82,8 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       "data-stripe-total-amount", "data-amount-cents"], /^(?:(?:order |grand |checkout )?total(?: due)?|amount due)\s*:?\s*/i)));
     if (!amount || (expectedAmount != null && amount !== expectedAmount)) fail();
     const base = { origin, merchantName, amount, currency: code.toLowerCase() };
-    if (merchantAccountId || (receipt && account)) base.merchantAccountId = merchantAccountId || account;
+    const accountId = receipt ? account : merchantAccountId;
+    if (accountId) base.merchantAccountId = accountId;
 
     // Never transmit a Shopify checkout URL token or persist it in the host journal.
     const identify = async () => {
@@ -92,48 +93,9 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     };
     const buttons = all('button,input[type="submit"],[role="button"]').filter(el =>
       /^(?:pay|place order|complete order|submit payment|subscribe)\b/i.test(el.tagName === "INPUT" ? el.value : el.innerText.trim()));
-    if (receipt) {
-      if (buttons.length || all('[data-order-status]').some(el => !/^(confirmed|ordered)$/i.test(el.getAttribute("data-order-status")))) fail();
-      const status = all('[data-order-status],[data-testid="order-confirmation"],.os-step__title,h1,h2')
-        .some(el => /^(?:your )?order (?:is |has been )?(?:confirmed|placed)[.!]?$/i.test(el.innerText.trim()));
-      if (!status) fail();
-      const orderId = distinct([
-        ...all("[data-order-id]").map(el => clean(el.getAttribute("data-order-id"), 80)),
-        ...all('.os-order-number,[data-testid="order-number"],[itemprop="orderNumber"]').map(el => text(el).replace(/^(?:order(?: number)?\s*)?#?\s*/i, "")),
-      ]);
-      if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(orderId) || /^\d{3,4}$/.test(orderId)) fail();
-      return identify().then(checkoutId => {
-        const result = { ...base, checkoutId, orderId, verified: true, status: "confirmed" };
-        if (expectedOrder && !Object.keys({ ...base, checkoutId }).every(k => result[k] === expectedOrder[k])) return refused;
-        return { supportsOrderGuard: true, receipt: result };
-      });
-    }
-
-    const [button] = buttons;
-    if (buttons.length !== 1 || button.tagName !== "BUTTON" || all("[data-order-status],[data-order-id]").length) fail();
-    const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
-    if (!caption || (caption[1] && price(caption[1]) !== amount)) fail();
-    const form = button.form || button.closest("form");
-    const scope = button.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || form;
-    if (!scope || !totals.every(el => scope.contains(el) || (shop && el.closest(".order-summary")))) fail();
-    const destination = [form?.getAttribute("action"), button.getAttribute("formaction")].map(action => {
-      const dest = new URL(action || url.href, doc.baseURI);
-      if (dest.origin !== origin || dest.protocol !== url.protocol || dest.username || dest.password) fail();
-      return dest.href;
-    });
-    if (doc.querySelector('base[target]:not([target="_self"])') || [form?.getAttribute("target"), button.getAttribute("formtarget")]
-      .some(t => t && t.toLowerCase() !== "_self") || (form && button.type === "submit" &&
-        (button.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() !== "post")) fail();
-
     const rows = all('[data-line-item],[data-line-item-id],[data-testid="line-item"],.product[data-variant-id],[itemprop="orderedItem"]');
-    if (!rows.length || rows.length > 50 || rows.some(row => !scope.contains(row) && !(shop && row.closest(".order-summary")))) fail();
-    const recurring = /\b(?:subscription|subscribe|recurring|renews?|auto[- ]?renew(?:al)?|installments?|per (?:month|week|year)|monthly|annually|free trial)\b/i;
-    if (recurring.test(scope.innerText) || doc.querySelector('[data-selling-plan-id]:not([data-selling-plan-id=""]),[data-recurring="true"],[data-subscription="true"]')) fail();
-    const oneTime = el => el.matches('[data-one-time="true"],[data-purchase-type="one-time"],[data-recurring="false"]') ||
-      (shop && el.getAttribute("data-selling-plan-id") === "") || all('[data-testid="purchase-type"],.purchase-option', el)
-        .some(node => /^one[- ]time(?: purchase| payment)?$/i.test(text(node)));
+    if (rows.length > 50) fail();
     const lineItems = rows.map(row => {
-      if (recurring.test(row.innerText) || (!oneTime(scope) && !oneTime(row))) fail();
       const name = clean(read(row, ["data-name", "data-product-name"], '.product__description__name,[data-testid="product-name"],[itemprop="name"],.item-name'));
       const variant = read(row, ["data-variant"], '.product__description__variant,[data-testid="variant"],.item-variant,[itemprop="model"]', true);
       if (!variant && !row.matches('[data-has-variants="false"]')) fail();
@@ -149,7 +111,23 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       const identity = [sku, variantId].filter(Boolean).join(" / ");
       return { name, variant: variant && clean(variant), ...(identity && { sku: clean(identity, 100) }), quantity, unitAmount };
     });
-    const subtotal = lineItems.reduce((sum, row) => sum + row.quantity * row.unitAmount, 0);
+    if (receipt) {
+      if (!expectedOrder || account !== (expectedOrder.merchantAccountId ?? null) || buttons.length ||
+          all('[data-order-status]').some(el => !/^(confirmed|ordered)$/i.test(el.getAttribute("data-order-status")))) fail();
+      const status = all('[data-order-status],[data-testid="order-confirmation"],.os-step__title,h1,h2')
+        .some(el => /^(?:your )?order (?:is |has been )?(?:confirmed|placed)[.!]?$/i.test(el.innerText.trim()));
+      if (!status || all('[data-order-status],[data-testid="order-confirmation"],.os-step__title,h1,h2')
+        .some(el => /\b(?:failed|pending|cancelled|canceled|declined|processing|refunded)\b/i.test(el.innerText))) fail();
+      const orderId = distinct([
+        ...all("[data-order-id]").map(el => clean(el.getAttribute("data-order-id"), 80)),
+        ...all('.os-order-number,[data-testid="order-number"],[itemprop="orderNumber"]').map(el => text(el).replace(/^(?:order(?: number)?\s*)?#?\s*/i, "")),
+      ]);
+      if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(orderId) || /^\d{3,4}$/.test(orderId)) fail();
+      // Reject partial or conflicting itemization instead of silently discarding it.
+      if (rows.length && !same(lineItems, expectedOrder.lineItems)) fail();
+      base.orderId = orderId;
+    }
+    const subtotal = (receipt ? expectedOrder.lineItems : lineItems).reduce((sum, row) => sum + row.quantity * row.unitAmount, 0);
     if (!Number.isSafeInteger(subtotal)) fail();
     const adjustments = [];
     for (const [type, displayText, selector, keys, prefix] of [
@@ -159,26 +137,61 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
       ["fee", "Fee", '[data-fee-cents]', ["data-fee-cents"], /^fee\s*:?\s*/i],
     ]) {
       const matches = all(`${selector},[data-total-type="${type}"]`);
-      if (!matches.length && type !== "shipping") continue;
+      if (!matches.length && (receipt || type !== "shipping")) continue;
       if (matches.length !== 1) fail();
       const value = money(matches[0], [...keys, "data-amount-cents"], prefix, type === "shipping");
       if (type === "subtotal" && value !== subtotal) fail();
       adjustments.push({ type, displayText, amount: value });
     }
     if (all('[data-total-type]').some(el => !["subtotal", "shipping", "tax", "fee", "total"].includes(el.dataset.totalType)) ||
-        adjustments.reduce((v, row) => v + (row.type === "subtotal" ? 0 : row.amount), subtotal) !== amount) fail();
+        (!receipt && adjustments.reduce((v, row) => v + (row.type === "subtotal" ? 0 : row.amount), subtotal) !== amount)) fail();
     const delivery = distinct([...all("[data-delivery]").map(el => clean(el.dataset.delivery, 240)),
       ...all('[data-testid="delivery-summary"],.delivery-summary').map(text)], true);
     const method = all('[data-testid="shipping-method"],.shipping-method,[data-review-section="shipping-method"] .review-block__content');
     const address = all('[data-testid="shipping-address"],.shipping-address,[data-review-section="shipping-address"] .review-block__content');
     const parts = delivery ? [delivery] : [];
-    if (!delivery || method.length || address.length) parts.push(distinct(method.map(text)), distinct(address.map(text)));
+    if ((!receipt && !delivery) || method.length || address.length) parts.push(distinct(method.map(text)), distinct(address.map(text)));
+    if (receipt) {
+      if ((parts.length && clean(parts.join(", "), 240) !== expectedOrder.delivery) ||
+          adjustments.some(row => !expectedOrder.totals.some(t => same(t, row)))) fail();
+      return identify().then(checkoutId => {
+        if (checkoutId !== expectedOrder.checkoutId || !Object.keys(base).every(k => k === "orderId" || base[k] === expectedOrder[k])) return refused;
+        return { supportsOrderGuard: true, receipt: { ...base, checkoutId, verified: true, status: "confirmed" } };
+      });
+    }
+
+    const [button] = buttons;
+    if (buttons.length !== 1 || button.tagName !== "BUTTON" || all("[data-order-status],[data-order-id]").length) fail();
+    const caption = text(button).match(/^(?:pay(?: now)?|place order|complete order|submit payment)(?:\s+(.+))?$/i);
+    if (!caption || (caption[1] && price(caption[1]) !== amount)) fail();
+    const form = button.form || button.closest("form");
+    const scope = button.closest('[data-checkout-id],#checkout,.checkout,[data-testid="checkout"]') || form;
+    const inScope = el => scope.contains(el) || (shop && el.closest(".order-summary"));
+    if (!scope || !rows.length || !totals.every(inScope) || !rows.every(inScope)) fail();
+    const destination = [form?.getAttribute("action"), button.getAttribute("formaction")].map(action => {
+      const dest = new URL(action || url.href, doc.baseURI);
+      if (dest.origin !== origin || dest.protocol !== url.protocol || dest.username || dest.password) fail();
+      return dest.href;
+    });
+    if (doc.querySelector('base[target]:not([target="_self"])') || [form?.getAttribute("target"), button.getAttribute("formtarget")]
+      .some(t => t && t.toLowerCase() !== "_self") || (form && button.type === "submit" &&
+        (button.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() !== "post")) fail();
+    const recurring = /\b(?:subscription|subscribe|recurring|renews?|auto[- ]?renew(?:al)?|installments?|per (?:month|week|year)|monthly|annually|free trial)\b/i;
+    if (recurring.test(scope.innerText) || doc.querySelector('[data-selling-plan-id]:not([data-selling-plan-id=""]),[data-recurring="true"],[data-subscription="true"]')) fail();
+    const oneTime = el => el.matches('[data-one-time="true"],[data-purchase-type="one-time"],[data-recurring="false"]') ||
+      (shop && el.getAttribute("data-selling-plan-id") === "") || all('[data-testid="purchase-type"],.purchase-option', el)
+        .some(node => /^one[- ]time(?: purchase| payment)?$/i.test(text(node)));
+    if (rows.some(row => recurring.test(row.innerText) || (!oneTime(scope) && !oneTime(row)))) fail();
     const facts = { ...base, lineItems, totals: adjustments, delivery: clean(parts.join(", "), 240), expressCheckout: false };
     const pin = globalThis.__botkinsOrderPin;
     const matches = pin && pin.tabId === tabId && pin.href === url.href && pin.rawId === rawId && pin.button === button &&
       pin.form === form && same(pin.destination, destination) && same(pin.facts, facts) && !pin.used;
+    if (phase === "recheck") {
+      if (!matches || !pin.checkout) fail();
+      return { supportsOrderGuard: true, checkout: pin.checkout };
+    }
     if (phase === "quote") {
-      if (pin && !matches) fail();
+      if (pin?.used) fail();
       const next = { tabId, href: url.href, rawId, button, form, destination, facts };
       globalThis.__botkinsOrderPin = next;
       return identify().then(checkoutId => {

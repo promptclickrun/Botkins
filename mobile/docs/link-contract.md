@@ -208,6 +208,10 @@ A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first
 
 Only the host sends `payment.inspect`, `payment.cardFill` and `payment.lptFill` to a paired browser. For a purchase, inspection must return `supportsOrderGuard: true` and a complete one-time `checkout` before the host requests approval. An old extension without this result cannot place an order. Both fills accept `expectedOrder` and check it before writing and again at submit. Receipt inspection returns only a confirmed merchant order tied to the checkout. These private asks add no client calls or browser tools.
 
+Inspection takes `tabId`, `origin`, `credentialType` (`card` or `link_pay_token`) and `phase`. `review` pins the merchant document and checkout button. `fill` and `submit` read the current order against that pin. `checkout` includes `checkoutId`, `origin`, `merchantName`, `merchantAccountId` for tokens, `amount` in minor units, lowercase `currency`, `lineItems`, `totals`, `delivery` and `expressCheckout: false`. Missing or conflicting facts stop checkout. A fill with `submit: false` never clicks. `submitted: true` reports a click only.
+
+For `phase: "receipt"`, send the reviewed `checkoutId` on the same tab. Only a matching merchant confirmation returns `receipt` with `verified: true`, `status: "confirmed"`, `orderId`, checkout and merchant identifiers, amount and currency. Missing confirmation means the order remains uncertain. Do not retry the purchase.
+
 `link-host/methods.mjs` (`REMOTE_METHODS`) lists the app's calls. A call that opens a window, a file dialog or the browser on the host is not in it. The link's own calls start with `link.`; `Calls` in `types.ts` types all of them. Check `meta.capabilities` before using a feature, and say "Update the app on your computer" when its name is missing.
 
 With `client-message-id-v1`, a client may include a locally generated `clientMessageId` in the options for `send`. The host echoes it on the queued item and on the user message when delivered. A client can show the message immediately and replace its local row when either echo arrives. Each press of Send gets its own ID, even for identical text.

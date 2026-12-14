@@ -8,7 +8,7 @@ import { inspectTarget } from "../../desktop/desktop/browser/execution.mjs";
 import { orderProof } from "../../desktop/desktop/browser/order-proof.mjs";
 import { evaluateCardFillFrameUrl, isAllowedPaymentIframeHost } from "./payment-allowlist.mjs";
 
-export const DRIVER_VERSION = "0.7.0";
+export const DRIVER_VERSION = "0.7.1";
 
 const BLOCKED_IFRAME_SCHEMES = [
   "chrome-extension:",
@@ -3211,6 +3211,9 @@ export function createDomDriver(win = globalThis) {
           } catch {}
         }
 
+        if (opts.order && !orderProof(opts.order)?.verified) {
+          return { ok: true, filled: false, submitted: false, submitRefused: "order_mismatch" };
+        }
         if (el.tagName.toLowerCase() === "select") {
           const ok =
             item.field === "expMonth"
@@ -3373,6 +3376,9 @@ export function createDomDriver(win = globalThis) {
       }
 
       const elWin = getWin(input, win);
+      if (opts.order && !orderProof(opts.order)?.verified) {
+        return { ok: true, filled: false, submitted: false, submitRefused: "order_mismatch" };
+      }
       setNativeValue(input, token, elWin);
       const meta = { kind: "secret", wasPassword: false };
       secretEntries.set(input, meta);
