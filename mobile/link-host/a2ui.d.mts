@@ -114,6 +114,16 @@ export function decodePointerToken(token: string): string;
 export function splitPointer(path: string): string[];
 export function getDataAtPointer(dataModel: unknown, pointer: string, scopePath?: string): any;
 export function setDataAtPointer(dataModel: unknown, path: string, value: unknown): Record<string, any>;
+type AnswerContext = { scopePath?: string; itemIndex?: number };
+type AnswerSurface = Pick<A2uiSurfaceState, "surfaceId" | "acted">;
+export function a2uiAnswerField(comp: Record<string, unknown>, field: "selected" | "value" | "status" | "answers" | "activeIndex", data: unknown, ctx: AnswerContext): { path: string; value: unknown };
+export function a2uiActionReceipt(surface: AnswerSurface, source: string, action: unknown, ctx: AnswerContext): Record<string, unknown> | undefined;
+export function resolveDecisionStatus(surface: AnswerSurface, comp: Record<string, unknown>, data: unknown, ctx: AnswerContext): string;
+export function resolveQuestionCardState(surface: AnswerSurface, comp: Record<string, unknown>, data: unknown, ctx: AnswerContext): {
+  stepPath: string; answersPath: string; statusPath: string;
+  activeIndex: number; status: string; hasAnswers: boolean;
+  answers: Record<string, { optionId?: string; customText?: string }>;
+};
 export function resolveDynamicValue(value: unknown, dataModel: unknown, ctx?: Record<string, any>, depth?: number): any;
 export function resolveDynamicString(value: unknown, dataModel: unknown, ctx?: Record<string, any>): string;
 export function resolveDynamicNumber(value: unknown, dataModel: unknown, ctx?: Record<string, any>): number;

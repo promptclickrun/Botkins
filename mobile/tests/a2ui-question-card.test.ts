@@ -11,6 +11,9 @@ import {
   A2UI_BOTKINS_CATALOG_VERSION,
   applyA2uiMessages,
   hasUnsupportedA2uiComponent,
+  setDataAtPointer,
+  summarizeA2uiSurface,
+  validateA2uiPatchDataPayload,
 } from "../link-host/a2ui.mjs";
 import {
   expandRecipeToA2uiMessages,
@@ -154,6 +157,54 @@ function findTapByText(root: any, label: string) {
     return collectText(node).includes(label);
   });
 }
+
+test("unbound answers survive remounts, and only a successful Send closes the question", async () => {
+  const surfaceId = "review";
+  const { surfaces } = applyA2uiMessages([], [{ version: "1.0", createSurface: {
+    surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID, components: [{
+      id: "root", component: "QuestionCard", status: "pending", questions: [
+        { id: "day", prompt: "When?", options: [{ id: "sat", label: "Saturday" }] },
+        { id: "place", prompt: "Where?", options: [{ id: "park", label: "Park" }], allowCustom: true },
+      ],
+    }],
+  } }]);
+  const saved = surfaces.get(surfaceId)!;
+  let attempts = 0;
+  const { A2uiSurface } = loadMobileSurface({
+    onPatch: (_, payload) => {
+      for (const { path, value } of validateA2uiPatchDataPayload(payload).patches) {
+        saved.dataModel = setDataAtPointer(saved.dataModel, path, value);
+      }
+    },
+    onAction: (_, payload) => {
+      if (++attempts === 1) throw new Error("Queue full");
+      assert.equal(payload.dataModel, undefined);
+      assert.deepEqual(payload.context?.answers, { day: { optionId: "sat" }, place: { customText: "Library" } });
+    },
+  });
+  const open = () => mount(el(A2uiSurface as never, { surface: structuredClone(saved), chatId: "chat", rich: true }));
+  let screen = await open();
+  const press = (label: string) => act(async () => findTapByText(screen.root, label).props.onPress());
+  await press("Saturday");
+  await press("Continue");
+  await screen.unmount();
+  screen = await open();
+  assert.match(collectText(screen.root.toJSON()), /Where\?/);
+  await act(async () => screen.root.root.findByType("TextInput" as never).props.onChangeText("Library"));
+  await press("Send");
+  assert.match(collectText(screen.root.toJSON()), /Queue full/);
+  await screen.unmount();
+  screen = await open();
+  assert.equal(screen.root.root.findByType("TextInput" as never).props.value, "Library");
+  await press("Send");
+  await screen.unmount();
+  screen = await open();
+  assert.match(collectText(screen.root.toJSON()), /Answers sent.*Saturday.*Library/);
+  assert.equal(findTapByText(screen.root, "Send"), undefined);
+  assert.equal(attempts, 2);
+  assert.match(summarizeA2uiSurface(saved).text, /Answers sent/);
+  await screen.unmount();
+});
 
 test("QuestionCard keeps the selected check and submit label visible and sends the chosen design once", async () => {
   const surfaceId = "review-demo-choice";

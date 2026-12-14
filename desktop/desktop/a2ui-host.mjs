@@ -1146,13 +1146,18 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
       ok: true,
       idempotent: true,
       actionId: action.actionId,
-      surface: workingSurface,
+      surface,
       ...acted[action.actionId],
     };
   }
 
   const recordOutcome = (outcome, extraSurfaceFields = {}) => {
-    const nextActed = { ...acted, [action.actionId]: { ...outcome, actedBy: actor, actedAt: Date.now() } };
+    const receipt = { ...outcome, actedBy: actor, actedAt: Date.now() };
+    // Keep the accepted answers independent of later model replacements and edits from stale clients.
+    if (isPlainObject(action.context.answers) && surface.components.some(c => c.id === action.sourceComponentId && c.component === "QuestionCard")) {
+      receipt.answers = action.context.answers;
+    }
+    const nextActed = { ...acted, [action.actionId]: receipt };
     const keys = Object.keys(nextActed);
     if (keys.length > A2UI_LIMITS.maxActedRecords) {
       for (const old of keys.slice(0, keys.length - A2UI_LIMITS.maxActedRecords)) delete nextActed[old];
@@ -1306,15 +1311,15 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
     actor !== "owner" && actor.startsWith("member:")
       ? ws.memberAuthor(actor.slice("member:".length))
       : undefined;
+  const turn = ws.submit(chat.id, prompt, {
+    ...(author ? { author } : {}),
+    delivery: "queue",
+  });
   const res = recordOutcome({
     route: "bot",
     chatId: chat.id,
     actionName: action.name,
     botId: workingSurface.ownerBotId || chat.botId,
-  });
-  const turn = ws.submit(chat.id, prompt, {
-    ...(author ? { author } : {}),
-    delivery: "queue",
   });
   return { ...res, turn };
 }

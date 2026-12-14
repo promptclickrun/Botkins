@@ -31,6 +31,7 @@ export interface A2uiQuestionCardProps {
   questions: A2uiQuestionItem[];
   activeIndex: number;
   answers: A2uiQuestionAnswersMap;
+  hasAnswers?: boolean;
   status?: string;
   allowSkip?: boolean;
   allowDismiss?: boolean;
@@ -75,6 +76,7 @@ export default function A2uiQuestionCard({
   questions,
   activeIndex,
   answers,
+  hasAnswers = true,
   status = "pending",
   allowSkip = true,
   allowDismiss = false,
@@ -101,8 +103,6 @@ export default function A2uiQuestionCard({
   const clampedStep = safeTotal > 0 ? Math.max(0, Math.min(safeTotal - 1, activeIndex)) : 0;
   const current = safeTotal > 0 ? questions[clampedStep] : null;
 
-  const [localSubmitted, setLocalSubmitted] = useState(false);
-  const [localDismissed, setLocalDismissed] = useState(false);
   const [customFocused, setCustomFocused] = useState(false);
 
   const pendingFocusRef = useRef(false);
@@ -111,14 +111,12 @@ export default function A2uiQuestionCard({
   const stepButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
-    setLocalSubmitted(false);
-    setLocalDismissed(false);
     pendingFocusRef.current = false;
   }, [previewResetKey]);
 
   const normalizedStatus = status.trim().toLowerCase();
-  const isSubmitted = normalizedStatus === "submitted" || localSubmitted;
-  const isDismissed = normalizedStatus === "dismissed" || localDismissed;
+  const isSubmitted = normalizedStatus === "submitted";
+  const isDismissed = normalizedStatus === "dismissed";
 
   useEffect(() => {
     if (!pendingFocusRef.current || isSubmitted || isDismissed || !current) return;
@@ -191,7 +189,6 @@ export default function A2uiQuestionCard({
       goToStep(clampedStep + 1);
       return;
     }
-    setLocalSubmitted(true);
     onSubmit(answers);
   };
 
@@ -208,20 +205,16 @@ export default function A2uiQuestionCard({
     if (!isLastStep) {
       goToStep(clampedStep + 1);
     } else {
-      setLocalSubmitted(true);
       onSubmit(next);
     }
   };
 
   const handleDismiss = () => {
     if (disabled || busy) return;
-    setLocalDismissed(true);
     onDismiss?.();
   };
 
   const handleStartOver = () => {
-    setLocalSubmitted(false);
-    setLocalDismissed(false);
     onAnswersChange({});
     pendingFocusRef.current = true;
     onStepChange(0);
@@ -331,7 +324,7 @@ export default function A2uiQuestionCard({
           )}
         </div>
         {submittedSubtitle && <p className="a2ui-qc-description">{submittedSubtitle}</p>}
-        <dl className="a2ui-qc-summary">
+        {hasAnswers && <dl className="a2ui-qc-summary">
           {questions.map((q) => {
             const label = formatAnswerLabel(q, answers[q.id]);
             const skipped = label === "Skipped";
@@ -342,7 +335,7 @@ export default function A2uiQuestionCard({
               </div>
             );
           })}
-        </dl>
+        </dl>}
       </div>
     );
   }

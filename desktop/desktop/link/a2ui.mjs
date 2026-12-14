@@ -3035,6 +3035,67 @@ export function resolveActionEvent(action, dataModel, ctx = {}) {
   };
 }
 
+// Unbound controls need a stable JSON Pointer too. A List can render the same component in many scopes.
+export function a2uiAnswerField(comp, field, data, ctx) {
+  const initial = field === "selected" ? comp.selected ?? comp.selectedId : comp[field];
+  const binding = field === "answers" ? comp.answersPath : initial?.["@path"];
+  const scope = ctx.scopePath || "";
+  if (typeof binding === "string") {
+    const path = binding.startsWith("/") ? binding : `${scope.replace(/\/$/, "")}/${binding}`;
+    return { path, value: getDataAtPointer(data, path) };
+  }
+  // Each property must fit the model's 128-character key limit, even with long IDs.
+  const key = JSON.stringify([comp.id, scope]).match(/[^]{1,120}/g)
+    .map(part => `k${part.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("/");
+  const path = `/_botkinsAnswers/${key}/${field}`;
+  return { path, value: getDataAtPointer(data, path) ?? initial };
+}
+
+export function a2uiActionReceipt(surface, source, action, ctx) {
+  const name = action?.event?.name?.trim();
+  if (!name || !surface.acted) return undefined;
+  const prefix = `${surface.surfaceId}:${source}:${name}`;
+  return surface.acted[`${prefix}:${ctx.itemIndex ?? 0}`.slice(0, 128)] ??
+    (ctx.itemIndex === undefined ? surface.acted[prefix] : undefined);
+}
+
+export function resolveDecisionStatus(surface, comp, data, ctx) {
+  const status = resolveDynamicString(comp.status, data, ctx) || "pending";
+  if (status !== "pending" || !surface.acted) return status;
+  if (comp.component === "ApprovalCard") {
+    if (a2uiActionReceipt(surface, `${comp.id}:approve`, comp.approveAction, ctx)) return "approved";
+    if (a2uiActionReceipt(surface, `${comp.id}:reject`, comp.rejectAction, ctx)) return "rejected";
+  } else if (Array.isArray(comp.actions) && !comp.status?.["@path"]) {
+    const choice = comp.actions.find((a, i) => a && a2uiActionReceipt(surface, `${comp.id}:${a.id ?? i}`, a.action, ctx));
+    if (choice) return choice.nextStatus ?? (choice.action.event.name === "dismiss" ? "dismissed" : "confirmed");
+  }
+  return status;
+}
+
+export function resolveQuestionCardState(surface, comp, data, ctx) {
+  const step = a2uiAnswerField(comp, "activeIndex", data, ctx);
+  const draft = a2uiAnswerField(comp, "answers", data, ctx);
+  const status = a2uiAnswerField(comp, "status", data, ctx);
+  const submit = comp.submitAction ?? { event: { name: "question_card.submit" } };
+  const sent = a2uiActionReceipt(surface, comp.id, submit, ctx) ?? a2uiActionReceipt(surface, `${comp.id}:submit`, submit, ctx);
+  const dismissed = a2uiActionReceipt(surface, comp.id, comp.dismissAction, ctx);
+  const raw = sent?.answers ?? draft.value;
+  const answers = {};
+  if (isPlainObject(raw)) {
+    for (const [id, answer] of Object.entries(raw)) {
+      if (!isPlainObject(answer) || FORBIDDEN_KEYS.has(id)) continue;
+      if (typeof answer.optionId === "string" && answer.optionId.trim()) answers[id] = { optionId: answer.optionId.trim() };
+      else if (typeof answer.customText === "string" && answer.customText) answers[id] = { customText: answer.customText };
+    }
+  }
+  return {
+    stepPath: step.path, answersPath: draft.path, statusPath: status.path,
+    activeIndex: Math.trunc(resolveDynamicNumber(step.value, data, ctx)),
+    answers, hasAnswers: isPlainObject(raw),
+    status: sent ? "submitted" : dismissed ? "dismissed" : resolveDynamicString(status.value, data, ctx).trim().toLowerCase() || "pending",
+  };
+}
+
 // ── Surface State Application & Integrity Checks ───────────────────────────
 
 function childRefsOfComponent(c, registry, surfaceCatalogId) {
@@ -3372,6 +3433,10 @@ export function summarizeA2uiSurface(surface) {
           ? interpolateA2uiTemplate(resolveDynamicString(c.labelTemplate, data, ctx), data, ctx).trim()
           : "";
         const label = templated || labelOf(c.child, ctx) || c.action?.event?.name || c.action?.functionCall?.["@call"] || "Action";
+        if (a2uiActionReceipt(surface, c.id, c.action, ctx)) {
+          lines.push(`${label} [Sent]`);
+          break;
+        }
         actions.push({
           componentId: c.id,
           label,
@@ -3391,7 +3456,7 @@ export function summarizeA2uiSurface(surface) {
       case "Slider":
       case "DateTimeInput": {
         const label = c.label ? resolveDynamicString(c.label, data, ctx).trim() : c.id;
-        const val = resolveDynamicValue(c.value, data, ctx);
+        const val = resolveDynamicValue(c.component === "ChoicePicker" ? a2uiAnswerField(c, "value", data, ctx).value : c.value, data, ctx);
         const formatted = Array.isArray(val) ? val.join(", ") : val === undefined || val === null ? "" : String(val);
         lines.push(formatted ? `${label}: ${formatted}` : label);
         break;
@@ -3473,7 +3538,9 @@ export function summarizeA2uiSurface(surface) {
         const t = resolveDynamicString(c.title, data, ctx).trim();
         const s = c.summary ? resolveDynamicString(c.summary, data, ctx).trim() : "";
         if (t) lines.push(s ? `${t} — ${s}` : t);
-        if (c.approveAction) {
+        const status = resolveDecisionStatus(surface, c, data, ctx);
+        if (status !== "pending") lines.push(status);
+        if (status === "pending" && c.approveAction) {
           actions.push({
             componentId: `${c.id}:approve`,
             label: c.approveLabel ? resolveDynamicString(c.approveLabel, data, ctx).trim() : "Approve",
@@ -3483,7 +3550,7 @@ export function summarizeA2uiSurface(surface) {
             itemIndex: ctx.itemIndex,
           });
         }
-        if (c.rejectAction) {
+        if (status === "pending" && c.rejectAction) {
           actions.push({
             componentId: `${c.id}:reject`,
             label: c.rejectLabel ? resolveDynamicString(c.rejectLabel, data, ctx).trim() : "Reject",
@@ -3527,7 +3594,7 @@ export function summarizeA2uiSurface(surface) {
       case "ActionRow": {
         const title = resolveDynamicString(c.title, data, ctx).trim();
         const subtitle = c.subtitle !== undefined ? resolveDynamicString(c.subtitle, data, ctx).trim() : "";
-        const status = c.status !== undefined ? resolveDynamicString(c.status, data, ctx).trim() : "pending";
+        const status = resolveDecisionStatus(surface, c, data, ctx);
         if (title) lines.push(`${title}${subtitle ? ` (${subtitle})` : ""}${status && status !== "pending" ? ` [${status}]` : ""}`);
         if (status === "pending" && Array.isArray(c.actions)) {
           c.actions.forEach((act, ai) => {
@@ -3596,7 +3663,7 @@ export function summarizeA2uiSurface(surface) {
       case "CompareCards": {
         const heading = c.title !== undefined ? resolveDynamicString(c.title, data, ctx).trim() : "";
         if (heading) lines.push(heading);
-        const selected = c.selected !== undefined ? resolveDynamicString(c.selected, data, ctx).trim() : "";
+        const selected = resolveDynamicString(a2uiAnswerField(c, "selected", data, ctx).value, data, ctx).trim();
         const options = resolveDynamicValue(c.options, data, ctx);
         if (Array.isArray(options)) {
           for (const opt of options.slice(0, 8)) {
@@ -3611,7 +3678,7 @@ export function summarizeA2uiSurface(surface) {
       }
       case "SlotGrid": {
         const heading = c.title !== undefined ? resolveDynamicString(c.title, data, ctx).trim() : "";
-        const selected = c.selected !== undefined ? resolveDynamicString(c.selected, data, ctx).trim() : "";
+        const selected = resolveDynamicString(a2uiAnswerField(c, "selected", data, ctx).value, data, ctx).trim();
         if (heading) lines.push(selected ? `${heading} (Selected: ${selected})` : heading);
         const days = resolveDynamicValue(c.days, data, ctx);
         if (Array.isArray(days)) {
@@ -3695,7 +3762,7 @@ export function summarizeA2uiSurface(surface) {
       }
       case "OptionList": {
         const heading = c.title !== undefined ? resolveDynamicString(c.title, data, ctx).trim() : "";
-        const selected = c.selected !== undefined ? resolveDynamicString(c.selected, data, ctx).trim() : "";
+        const selected = resolveDynamicString(a2uiAnswerField(c, "selected", data, ctx).value, data, ctx).trim();
         if (heading) lines.push(selected ? `${heading} (Selected: ${selected})` : heading);
         const options = resolveDynamicValue(c.options, data, ctx);
         if (Array.isArray(options)) {
@@ -3781,10 +3848,19 @@ export function summarizeA2uiSurface(surface) {
       case "QuestionCard": {
         const rawQuestions = resolveDynamicValue(c.questions, data, ctx);
         const questions = Array.isArray(rawQuestions) ? rawQuestions.filter(isPlainObject).slice(0, 12) : [];
-        const status = c.status !== undefined ? resolveDynamicString(c.status, data, ctx).trim().toLowerCase() : "pending";
+        const { status, answers, hasAnswers } = resolveQuestionCardState(surface, c, data, ctx);
+        if (status === "dismissed") {
+          lines.push("Dismissed");
+          break;
+        }
         if (status === "submitted") {
           const title = c.submittedTitle !== undefined ? resolveDynamicString(c.submittedTitle, data, ctx).trim() : "Answers sent";
           if (title) lines.push(title);
+          if (hasAnswers) for (const q of questions) {
+            const answer = answers[q.id];
+            const option = Array.isArray(q.options) && q.options.find(o => o?.id === answer?.optionId);
+            lines.push(`${resolveDynamicString(q.prompt, data, ctx)}: ${resolveDynamicString(option?.label, data, ctx) || answer?.customText?.trim() || "Skipped"}`);
+          }
         } else if (questions.length > 0) {
           questions.forEach((q, idx) => {
             const prompt = q.prompt !== undefined ? resolveDynamicString(q.prompt, data, ctx).trim() : "";
