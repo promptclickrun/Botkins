@@ -120,12 +120,11 @@ export function DeviceSimulatorsSection({
                 </p>
 
                 <p className="access-cua-note">
-                  <strong>Streaming &amp; input toolchain (MIT):</strong>{" "}
-                  {status.toolchain.installed
-                    ? `Installed (${Object.entries(status.toolchain.versions)
-                        .map(([k, v]) => `${k}@${v}`)
-                        .join(", ")})`
-                    : "Not installed. Optional: adds faster streaming and iOS touch input."}
+                  <strong>Simulator controls:</strong>{" "}
+                  {status.toolchain.nativeTouch ? "iOS touch included with Botkins."
+                    : status.toolchain.installed ? "Simulator tools installed."
+                    : status.capabilities.ios ? "Install simulator tools on this Mac for touch input."
+                    : "Android uses adb. Paired computers provide their own controls."}
                 </p>
 
                 {remoteHosts.length > 0 && (
@@ -138,12 +137,12 @@ export function DeviceSimulatorsSection({
                 )}
 
                 {error && <p className="access-cua-warn">{error}</p>}
-                {status.toolchain.lastError && !error && (
-                  <p className="access-cua-warn">{status.toolchain.lastError}</p>
+                {status.toolchain.error && !error && (
+                  <p className="access-cua-warn">{status.toolchain.error}</p>
                 )}
               </div>
 
-              {!status.toolchain.installed && (
+              {!status.toolchain.installed && !status.toolchain.nativeTouch && (status.capabilities.ios || status.capabilities.android) && (
                 <div className="access-cua-actions">
                   <button type="button" onClick={() => void installToolchain()} disabled={installing || busy}>
                     <Download size={13} /> {installing ? "Installing toolchain…" : "Install simulator toolchain"}

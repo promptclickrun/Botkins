@@ -4,9 +4,8 @@
 // - Off by default (`settings.deviceSimulators === false`). Agent tools require a second opt-in
 //   switch (`settings.deviceSimulatorAgentControl === true`) and are NEVER exposed in member chats
 //   or unattended runs (routines, scheduled tasks, helpers, panel refreshes).
-// - Uses pinned MIT-licensed packages (`expo-device-hub@0.26.1`, `agent-device@0.21.41`) installed
-//   on demand into `<data>/tools/simulators/`, plus graceful native fallback via `xcrun simctl`,
-//   `adb`, and `emulator` so discovery/control works even before the optional toolchain is installed.
+// - Apple silicon builds ship the native touch helper. Xcode and adb provide local capture.
+//   The full hub and agent-device are optional installs under `<data>/tools/simulators/`.
 // - Loopback-only hub: binds 127.0.0.1 on an ephemeral OS port with a per-launch random bearer token.
 // - Zero extra relay infrastructure: frames are size-bounded (<= 512 KiB) and travel over Botkins'
 //   existing encrypted Link WebSocket (desktop/phone) and encrypted teamwork peer channel (Node Hosts).
@@ -17,6 +16,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineTool } from "./providers/provider.mjs";
 import { turnLive } from "./child-work.mjs";
 
@@ -41,12 +41,15 @@ export const SIMULATOR_HARDWARE_KEYS = Object.freeze([
 ]);
 
 const ENV_PROBE_TTL_MS = 30_000;
+const macToolEnv = () => ({ ...process.env, PATH: `${process.env.PATH || "/usr/bin:/bin"}:/opt/homebrew/bin:/usr/local/bin` });
 const HOSTS_CACHE_TTL_MS = 15_000;
 const DEVICE_HOST_CACHE_TTL_MS = 60_000;
 const HUB_START_TIMEOUT_MS = 15_000;
 const DEFAULT_FRAME_MAX_WIDTH = 720;
 const DEFAULT_FRAME_QUALITY = 70;
 const MAX_TEXT_LENGTH = 500;
+const TOUCH_IDLE_MS = 10_000;
+const pixel = (value, size) => String(Math.min(size - 1, Math.round(value * size)));
 const DEVICE_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
 const UUID_RE = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 const IOS_REQUIRES_MAC_MSG =
@@ -82,6 +85,15 @@ export function validateSimulatorInput(raw) {
     throw new Error("Simulator input action must be an object.");
   }
   const kind = String(raw.kind ?? raw.type ?? "").trim().toLowerCase();
+  if (kind === "touch") {
+    const { phase, gestureId, x, y } = raw;
+    if (!["begin", "move", "end", "cancel"].includes(phase)) throw new Error("Invalid touch phase.");
+    if (typeof gestureId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(gestureId)) throw new Error("Invalid touch gesture ID.");
+    if (![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) {
+      throw new Error("Touch requires numeric x and y between 0 and 1.");
+    }
+    return { kind, type: kind, phase, gestureId, x, y };
+  }
   if (kind === "tap") {
     const x = Number(raw.x);
     const y = Number(raw.y);
@@ -124,7 +136,7 @@ export function validateSimulatorInput(raw) {
     }
     return { kind: "key", type: "key", key };
   }
-  throw new Error("Unsupported simulator input kind; must be tap, swipe, text, or key.");
+  throw new Error("Unsupported simulator input kind; must be touch, tap, swipe, text, or key.");
 }
 
 /** Parses `xcrun simctl list devices available -j` output into normalized simulator entries. */
@@ -368,6 +380,7 @@ export class DeviceSimulators {
     this.fetch = options.fetch ?? globalThis.fetch;
     this.loadSimNative = options.loadSimNative ?? null;
     this.toolsRoot = options.toolsRoot ?? join(ws.dir, "tools", "simulators");
+    this.bundledTouch = options.bundledTouch ?? join(process.resourcesPath || fileURLToPath(new URL("../vendor/", import.meta.url)), "simulator-touch", "native", "serve-sim-native.node");
     this.hub = null; // { child, port, token, baseUrl }
     this.hubStarting = null;
     this.installing = null;
@@ -375,7 +388,11 @@ export class DeviceSimulators {
     this.envCache = null;
     this.hostsCache = null; // { at, value }
     this.deviceHostCache = new Map(); // deviceId -> { hostId, hostName, platform, name, state, at }
-    this.lastDimensions = new Map(); // deviceId -> { width, height }
+    this.lastDimensions = new Map(); // Original capture pixels, before transport resizing.
+    this.androidMotion = new Map();
+    this.iosPointSizes = new Map();
+    this.touches = new Map();
+    this.inputQueues = new Map();
     this.simNative = undefined;
     this.simHids = new Map(); // deviceId -> { hid, orientation }
   }
@@ -403,10 +420,11 @@ export class DeviceSimulators {
         installedVersions = null;
       }
     }
-    const hubInstalled = existsSync(hubPkg) || existsSync(hubBin);
+    const hubInstalled = existsSync(hubPkg) && existsSync(hubBin);
     const agentInstalled = existsSync(agentBin);
     return {
       installed: hubInstalled && agentInstalled,
+      nativeTouch: this.platform === "darwin" && this.enabled() && Boolean(this.getSimNative()?.SimHID),
       installing: Boolean(this.installing),
       root: this.toolsRoot,
       hubBin: hubInstalled ? hubBin : null,
@@ -470,17 +488,17 @@ export class DeviceSimulators {
         const res = await this.exec(
           npmCmd,
           ["install", "--no-audit", "--no-fund", "--omit=dev", "--prefix", stageDir, ...specs],
-          { timeout: 180_000 },
+          { timeout: 180_000, ...(this.platform === "darwin" && { env: macToolEnv() }) },
         );
         if (res.code !== 0) {
-          const detail = (res.stderr || res.stdout || "npm install failed").trim().slice(0, 400);
+          const detail = res.missing ? "npm was not found on this computer." : (res.stderr || res.stdout || "npm install failed").trim().slice(0, 400);
           throw new Error(`Could not install simulator toolchain: ${detail}`);
         }
         writeFileSync(
           join(stageDir, "versions.json"),
           JSON.stringify({ ...SIMULATOR_TOOL_VERSIONS, installedAt: Date.now() }, null, 2),
         );
-        this.stopHub();
+        await this.stopHub();
         const backup = existsSync(this.toolsRoot) ? `${this.toolsRoot}.old-${randomUUID().slice(0, 6)}` : null;
         if (backup) renameSync(this.toolsRoot, backup);
         try {
@@ -506,7 +524,8 @@ export class DeviceSimulators {
     return run;
   }
 
-  stopHub() {
+  async stopHub() {
+    await this.releaseTouches();
     const current = this.hub;
     this.hub = null;
     this.hubStarting = null;
@@ -536,7 +555,7 @@ export class DeviceSimulators {
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         env: {
-          ...process.env,
+          ...(this.platform === "darwin" ? macToolEnv() : process.env),
           EXPO_DEVICE_HUB_TOKEN: token,
           DEVICE_HUB_TOKEN: token,
           HOST: "127.0.0.1",
@@ -544,6 +563,11 @@ export class DeviceSimulators {
         },
       });
       let exited = false;
+      child.once("error", (error) => {
+        exited = true;
+        this.lastInstallError = `Could not start the simulator hub: ${error.message}`;
+        if (this.hub?.child === child) this.hub = null;
+      });
       child.once("exit", () => {
         exited = true;
         if (this.hub?.child === child) this.hub = null;
@@ -1014,6 +1038,10 @@ export class DeviceSimulators {
       return remote && typeof remote === "object" ? { ...remote, hostId: target } : remote;
     }
     const resolvedPlatform = plat ?? (await this.inferLocalPlatform(id));
+    await this.releaseTouches(id);
+    this.simHids.delete(id);
+    this.androidMotion.delete(id);
+    this.lastDimensions.delete(id);
     try {
       const endpoint = resolvedPlatform === "ios" ? "/vendor/serve-sim/grid/api/shutdown" : "/api/devices/shutdown";
       const res = await this.hubFetch(endpoint, {
@@ -1141,16 +1169,20 @@ export class DeviceSimulators {
       "native",
       "serve-sim-native.node",
     );
-    if (!existsSync(addonPath)) {
-      return null;
+    const req = createRequire(import.meta.url);
+    for (const candidate of [this.bundledTouch, addonPath]) {
+      if (!existsSync(candidate)) continue;
+      try {
+        const native = req(candidate);
+        if (!native?.SimHID) throw new Error("Missing SimHID export");
+        this.nativeError = "";
+        this.simNative = native;
+        return native;
+      } catch (error) {
+        this.nativeError = `Simulator controls failed to load (${error.code || "invalid helper"}). Update Botkins on the Mac.`;
+      }
     }
-    try {
-      const req = createRequire(import.meta.url);
-      this.simNative = req(addonPath);
-    } catch {
-      this.simNative = null;
-    }
-    return this.simNative;
+    return null;
   }
 
   async sendIosNativeInput(deviceId, cleanAction, dims) {
@@ -1181,6 +1213,11 @@ export class DeviceSimulators {
     };
 
     try {
+      if (cleanAction.type === "touch") {
+        const phase = cleanAction.phase === "cancel" ? "end" : cleanAction.phase;
+        await hid.touch(phase, cleanAction.x, cleanAction.y, width, height, 0);
+        return true;
+      }
       if (cleanAction.type === "tap") {
         await hid.touch("begin", cleanAction.x, cleanAction.y, width, height, 0);
         await sleep(40);
@@ -1252,7 +1289,7 @@ export class DeviceSimulators {
       }
       return false;
     } catch (err) {
-      this.simHids.delete(deviceId);
+      if (cleanAction.type !== "touch") this.simHids.delete(deviceId);
       throw err;
     }
   }
@@ -1364,14 +1401,19 @@ export class DeviceSimulators {
       throw new Error(`Simulator frame exceeds ${SIMULATOR_MAX_FRAME_BYTES}-byte transport ceiling. Install ffmpeg for JPEG compression.`);
     }
 
-    const dims = imageDimensions(finalBuf);
-    if (dims.width > 0 && dims.height > 0) {
-      this.lastDimensions.set(id, dims);
+    const original = imageDimensions(raw);
+    const dims = finalBuf === raw ? original : imageDimensions(finalBuf);
+    if (original.width > 0 && original.height > 0) {
+      this.lastDimensions.set(id, original);
     }
+    const controls = resolvedPlatform === "android"
+      ? { inputMode: await this.supportsAndroidTouch(id) ? "touch" : "actions" }
+      : this.iosControls();
     return {
       hostId: LOCAL_HOST_ID,
       deviceId: id,
       platform: resolvedPlatform,
+      ...controls,
       mime: finalMime,
       width: dims.width,
       height: dims.height,
@@ -1380,6 +1422,137 @@ export class DeviceSimulators {
       capturedAt: Date.now(),
       source,
     };
+  }
+
+  iosControls() {
+    if (this.getSimNative()?.SimHID) return { inputMode: "touch" };
+    const tools = this.toolchainInfo();
+    if (tools.agentDeviceBin) return { inputMode: "actions" };
+    if (tools.installing) return { inputMode: "preparing" };
+    return {
+      inputMode: "unavailable",
+      inputError: this.nativeError || tools.error || "Install simulator tools in Settings > Access on the Mac running this simulator.",
+    };
+  }
+
+  async supportsAndroidTouch(id) {
+    const cached = this.androidMotion.get(id);
+    if (cached && Date.now() - cached.at < ENV_PROBE_TTL_MS) return cached.supported;
+    // Older Android versions print usage to stderr and exit nonzero with no arguments.
+    const res = await this.exec(resolveAndroidBinary("adb", this.platform), ["-s", id, "shell", "input"], { timeout: 4000 });
+    const usage = /\bmotionevent\b[^\r\n]*/i.exec(`${res.stdout}\n${res.stderr}`)?.[0] ?? "";
+    const supported = /\bDOWN\b/i.test(usage) && /\bMOVE\b/i.test(usage) && /\bUP\b/i.test(usage);
+    this.androidMotion.set(id, { at: Date.now(), supported, cancel: /\bCANCEL\b/i.test(usage) });
+    return supported;
+  }
+
+  async androidDimensions(id) {
+    const dims = this.lastDimensions.get(id);
+    if (dims) return dims;
+    const res = await this.exec(resolveAndroidBinary("adb", this.platform), ["-s", id, "shell", "wm", "size"], { timeout: 4000 });
+    const size = [...String(res.stdout).matchAll(/(?:Physical|Override) size:\s*(\d+)x(\d+)/g)].at(-1);
+    if (res.code !== 0 || !Number(size?.[1]) || !Number(size?.[2])) throw new Error("Could not determine Android screen size. Open a simulator frame first.");
+    return { width: Number(size[1]), height: Number(size[2]) };
+  }
+
+  async iosPointDimensions(id, dims) {
+    let size = this.iosPointSizes.get(id);
+    if (!size) {
+      // XCTest uses points. Recent Xcode versions omit screen dimensions from the device type plist.
+      const [width, height, scale] = await Promise.all(["WIDTH", "HEIGHT", "SCALE"].map(async key => {
+        const result = await this.exec("xcrun", ["simctl", "getenv", id, `SIMULATOR_MAINSCREEN_${key}`], { timeout: 4000 });
+        if (result.code !== 0) throw new Error(result.stderr.trim() || "Could not read iOS simulator screen dimensions.");
+        return Number(result.stdout);
+      }));
+      size = { width: width / scale, height: height / scale };
+      if (!Object.values(size).every((v) => Number.isFinite(v) && v >= 1)) throw new Error("Invalid iOS simulator screen dimensions.");
+      this.iosPointSizes.set(id, size);
+    }
+    return (dims.width > dims.height) === (size.width > size.height) ? size : { width: size.height, height: size.width };
+  }
+
+  queueInput(id, run, moveId) {
+    const tail = this.inputQueues.get(id);
+    if (moveId && tail?.moveId === moveId) {
+      tail.run = run;
+      return tail.result;
+    }
+    const item = { run, moveId };
+    const next = async () => {
+      item.moveId = undefined;
+      try {
+        return await item.run();
+      } finally {
+        if (this.inputQueues.get(id) === item) this.inputQueues.delete(id);
+      }
+    };
+    item.result = (tail?.result ?? Promise.resolve()).then(next, next);
+    this.inputQueues.set(id, item);
+    return item.result;
+  }
+
+  async sendTouch(id, contact, action) {
+    const { platform, dims, cancel } = contact;
+    if (platform === "ios") {
+      if (!(await this.sendIosNativeInput(id, action, dims))) throw new Error("iOS touch requires native simulator input.");
+      return;
+    }
+    const event = { begin: "DOWN", move: "MOVE", end: "UP", cancel: cancel ? "CANCEL" : "UP" }[action.phase];
+    const args = ["-s", id, "shell", "input", "motionevent", event, pixel(action.x, dims.width), pixel(action.y, dims.height)];
+    const res = await this.exec(resolveAndroidBinary("adb", this.platform), args, { timeout: 4000 });
+    if (res.code !== 0 || /error:|unknown command|invalid arguments/i.test(`${res.stdout}\n${res.stderr}`)) {
+      throw new Error(res.stderr.trim() || res.stdout.trim() || "Android touch failed.");
+    }
+  }
+
+  async cancelTouch(id, contact = this.touches.get(id)) {
+    if (!contact || this.touches.get(id) !== contact) return;
+    this.touches.delete(id);
+    clearTimeout(contact.timer);
+    try {
+      await this.sendTouch(id, contact, { ...contact.action, phase: "cancel" });
+    } catch (err) {
+      this.simHids.delete(id);
+      console.warn("Could not release simulator touch:", err.message);
+    }
+  }
+
+  async releaseTouches(deviceId) {
+    const ids = deviceId ? [deviceId] : new Set([...this.touches.keys(), ...this.inputQueues.keys()]);
+    await Promise.all([...ids].map((id) => this.queueInput(id, () => this.cancelTouch(id))));
+  }
+
+  async handleTouch(id, platform, action) {
+    let contact = this.touches.get(id);
+    if (action.phase === "begin") {
+      if (contact?.action.gestureId === action.gestureId) throw new Error("Touch gesture already started.");
+      if (platform === "android" && !(await this.supportsAndroidTouch(id))) throw new Error("This Android device does not support touch events.");
+      if (platform === "ios" && !this.getSimNative()?.SimHID) throw new Error("iOS touch requires native simulator input.");
+      const dims = platform === "android" ? await this.androidDimensions(id) : this.lastDimensions.get(id) ?? { width: 390, height: 844 };
+      if (contact) await this.cancelTouch(id, contact);
+      contact = { platform, dims, action, cancel: this.androidMotion.get(id)?.cancel };
+      this.touches.set(id, contact);
+    } else if (contact?.action.gestureId !== action.gestureId || contact.platform !== platform) {
+      throw new Error("Touch gesture is no longer active.");
+    }
+    clearTimeout(contact.timer);
+    try {
+      await this.sendTouch(id, contact, action);
+    } catch (err) {
+      await this.cancelTouch(id, contact);
+      this.simHids.delete(id);
+      throw err;
+    }
+    if (action.phase === "end" || action.phase === "cancel") {
+      this.touches.delete(id);
+    } else {
+      contact.action = action;
+      contact.timer = setTimeout(() => this.queueInput(id, () => {
+        if (contact.action === action) return this.cancelTouch(id, contact);
+      }), TOUCH_IDLE_MS);
+      contact.timer.unref?.();
+    }
+    return { ok: true, hostId: LOCAL_HOST_ID, deviceId: id, action };
   }
 
   /** Sends validated pointer/swipe/text/hardware input to a simulator/emulator. */
@@ -1397,27 +1570,39 @@ export class DeviceSimulators {
       const remote = await this.forwardToNode(target, "input", { deviceId: id, platform: plat, input: cleanAction });
       return remote && typeof remote === "object" ? { ...remote, hostId: target } : remote;
     }
-    const resolvedPlatform = plat ?? (await this.inferLocalPlatform(id));
+    const moveId = cleanAction.type === "touch" && cleanAction.phase === "move" ? `${plat}:${cleanAction.gestureId}` : undefined;
+    return this.queueInput(id, async () => {
+      const resolvedPlatform = plat ?? (await this.inferLocalPlatform(id));
+      if (!this.enabled() || this.ws.closing) throw new Error("Simulator controls are off.");
+      if (cleanAction.type === "touch") return this.handleTouch(id, resolvedPlatform, cleanAction);
+      await this.cancelTouch(id);
+      return this.sendLocalAction(id, resolvedPlatform, cleanAction);
+    }, moveId);
+  }
+
+  async sendLocalAction(id, resolvedPlatform, cleanAction) {
+    const pointer = cleanAction.type === "tap" || cleanAction.type === "swipe";
     const dims = this.lastDimensions.get(id) ?? { width: 390, height: 844 };
 
     // 1. Android via adb input (fast, reliable, no daemon required).
     if (resolvedPlatform === "android") {
       const adb = resolveAndroidBinary("adb", this.platform);
+      const screen = pointer ? await this.androidDimensions(id) : null;
       if (cleanAction.type === "tap") {
-        const px = Math.round(cleanAction.x * dims.width);
-        const py = Math.round(cleanAction.y * dims.height);
-        const res = await this.exec(adb, ["-s", id, "shell", "input", "tap", String(px), String(py)], { timeout: 6000 });
+        const px = pixel(cleanAction.x, screen.width);
+        const py = pixel(cleanAction.y, screen.height);
+        const res = await this.exec(adb, ["-s", id, "shell", "input", "tap", px, py], { timeout: 6000 });
         if (res.code !== 0) throw new Error(res.stderr.trim() || "Android tap failed.");
         return { ok: true, hostId: LOCAL_HOST_ID, deviceId: id, action: cleanAction };
       }
       if (cleanAction.type === "swipe") {
-        const x1 = Math.round(cleanAction.x1 * dims.width);
-        const y1 = Math.round(cleanAction.y1 * dims.height);
-        const x2 = Math.round(cleanAction.x2 * dims.width);
-        const y2 = Math.round(cleanAction.y2 * dims.height);
+        const x1 = pixel(cleanAction.x1, screen.width);
+        const y1 = pixel(cleanAction.y1, screen.height);
+        const x2 = pixel(cleanAction.x2, screen.width);
+        const y2 = pixel(cleanAction.y2, screen.height);
         const res = await this.exec(
           adb,
-          ["-s", id, "shell", "input", "swipe", String(x1), String(y1), String(x2), String(y2), String(cleanAction.durationMs)],
+          ["-s", id, "shell", "input", "swipe", x1, y1, x2, y2, String(cleanAction.durationMs)],
           { timeout: 8000 },
         );
         if (res.code !== 0) throw new Error(res.stderr.trim() || "Android swipe failed.");
@@ -1461,26 +1646,28 @@ export class DeviceSimulators {
       if (await this.sendIosNativeInput(id, cleanAction, dims)) {
         return { ok: true, hostId: LOCAL_HOST_ID, deviceId: id, action: cleanAction };
       }
-    } catch {
+    } catch (error) {
       this.simHids.delete(id);
+      // A partial swipe or text entry must never be replayed by another backend.
+      throw error;
     }
 
     // 3. Fallback: agent-device CLI (when installed) or expo-device-hub helper.
     const tc = this.toolchainInfo();
     if (tc.agentDeviceBin) {
-      const px = (v, size) => String(Math.round(v * size));
+      const points = pointer ? await this.iosPointDimensions(id, dims) : null;
       let args = null;
-      if (cleanAction.type === "tap") {
-        args = ["--udid", id, "press", px(cleanAction.x, dims.width), px(cleanAction.y, dims.height)];
-      } else if (cleanAction.type === "swipe") {
+      if (points && cleanAction.type === "tap") {
+        args = ["--udid", id, "press", pixel(cleanAction.x, points.width), pixel(cleanAction.y, points.height)];
+      } else if (points && cleanAction.type === "swipe") {
         args = [
           "--udid",
           id,
           "swipe",
-          px(cleanAction.x1, dims.width),
-          px(cleanAction.y1, dims.height),
-          px(cleanAction.x2, dims.width),
-          px(cleanAction.y2, dims.height),
+          pixel(cleanAction.x1, points.width),
+          pixel(cleanAction.y1, points.height),
+          pixel(cleanAction.x2, points.width),
+          pixel(cleanAction.y2, points.height),
         ];
       } else if (cleanAction.type === "text") {
         args = ["--udid", id, "type", cleanAction.text];
@@ -1489,8 +1676,9 @@ export class DeviceSimulators {
         if (map[cleanAction.key]) args = ["--udid", id, map[cleanAction.key]];
       }
       if (args) {
-        const res = await this.exec(tc.agentDeviceBin, args, { timeout: 10_000 });
+        const res = await this.exec(tc.agentDeviceBin, args, { timeout: 10_000, env: macToolEnv() });
         if (res.code === 0) return { ok: true, hostId: LOCAL_HOST_ID, deviceId: id, action: cleanAction };
+        throw new Error(res.missing ? "Simulator input tools are missing on the Mac." : "The Mac could not send input to this simulator. Check the simulator and try again.");
       }
     }
 
@@ -1506,7 +1694,7 @@ export class DeviceSimulators {
     } catch {
       // Fall through to descriptive error.
     }
-    throw new Error("Install the simulator toolchain in Settings › Simulators to send interactive touch/key input to iOS Simulators.");
+    throw new Error(this.iosControls().inputError || "This simulator does not support that control.");
   }
 
   /** Opens or updates a `kind: "device"` tab in a chat's Side Pane (used by Desktop/Phone UI). */
@@ -1943,6 +2131,6 @@ export class DeviceSimulators {
   }
 
   close() {
-    this.stopHub();
+    return this.stopHub();
   }
 }

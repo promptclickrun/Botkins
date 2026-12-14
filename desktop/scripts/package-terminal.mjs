@@ -65,6 +65,9 @@ export function build({ out, only = TARGETS, npm = process.env.npm_execpath, log
       if (npm) execFileSync(process.execPath, [npm, ...npmArgs], { cwd: stage, stdio: "inherit" });
       else execFileSync("npm", npmArgs, { cwd: stage, stdio: "inherit" });
       const modules = join(stage, "node_modules");
+      if (target === "macos-arm64") {
+        execFileSync(process.execPath, [join(root, "scripts", "simulator-touch.mjs"), join(stage, "vendor", "simulator-touch")], { stdio: "inherit" });
+      }
       for (const dir of LEFT_OUT) rmSync(join(modules, dir), { recursive: true, force: true });
       for (const dir of existsSync(join(modules, "@anthropic-ai")) ? readdirSync(join(modules, "@anthropic-ai")) : []) if (dir.startsWith("claude-agent-sdk-")) rmSync(join(modules, "@anthropic-ai", dir), { recursive: true, force: true });
       for (const scope of ["@microsoft", "@koromix"]) for (const dir of existsSync(join(modules, scope)) ? readdirSync(join(modules, scope)) : []) if (/-linuxmusl-|-musl-/.test(dir)) rmSync(join(modules, scope, dir), { recursive: true, force: true });

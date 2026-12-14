@@ -1264,15 +1264,15 @@ export type SimulatorStatus = {
   toolchain: {
     installed: boolean;
     installing: boolean;
-    dir: string;
-    versions: Record<string, string>;
-    hub: { available: boolean; bin: string };
-    agentDevice: { available: boolean; bin: string };
-    lastError: string;
+    nativeTouch?: boolean;
+    installedVersions?: Record<string, string | number> | null;
+    error?: string;
   };
   hubRunning: boolean;
 };
 export type SimulatorFrame = {
+  inputMode?: "touch" | "actions" | "preparing" | "unavailable";
+  inputError?: string;
   mime: string;
   data: string;
   bytes: number;
@@ -1284,6 +1284,7 @@ export type SimulatorFrame = {
   platform: "ios" | "android";
 };
 export type SimulatorInputAction =
+  | { kind: "touch"; phase: "begin" | "move" | "end" | "cancel"; gestureId: string; x: number; y: number }
   | { kind: "tap"; x: number; y: number }
   | { kind: "swipe"; x1: number; y1: number; x2: number; y2: number; durationMs?: number }
   | { kind: "text"; text: string }

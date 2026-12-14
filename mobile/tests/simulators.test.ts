@@ -34,6 +34,13 @@ test("all 9 simulators.* Link methods are owner-only and validate arguments", ()
   assert.throws(() => remoteArgs("simulators.input", [{ deviceId: "UDID", action: { kind: "key", key: "bad" } }]), /Unsupported hardware key/);
 });
 
+test("Link carries a bounded simulator contact to the selected node", () => {
+  const action = { kind: "touch", phase: "move", gestureId: "g-1", x: 0.2, y: 1 };
+  const send = (patch: object) => remoteArgs("simulators.input", [{ hostId: "mac", deviceId: "UDID", action: { ...action, ...patch } }]);
+  assert.deepEqual(send({ extra: true }), [{ hostId: "mac", deviceId: "UDID", action }]);
+  for (const patch of [{ phase: "press" }, { gestureId: "" }, { x: null }, { y: 1.1 }]) assert.throws(() => send(patch), /touch/i);
+});
+
 test("simulatorFeedPlan uses lower resolution and slower pacing over relay than direct LAN", () => {
   const relay = simulatorFeedPlan("relay");
   const direct = simulatorFeedPlan("local");
