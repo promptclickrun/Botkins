@@ -3500,7 +3500,7 @@ export class Workspace {
   }
   /** Storage statistics for workspace.json and run history. */
   workspaceStats() {
-    return tracked("workspace.stats", () => computeWorkspaceStats(this));
+    return tracked("workspace.stats", () => ({ ...computeWorkspaceStats(this), automation: this.automationMetrics.snapshot() }));
   }
   /**
    * Prunes old run payloads (`trim`) or old run records (`delete`), serialized via the

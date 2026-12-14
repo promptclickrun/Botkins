@@ -314,6 +314,17 @@ async function handoff(ctx, state, browser) {
   const { tabs } = await invoke("browser_tabs", { browser: device });
   const tab = tabs.find((t) => t.id === tabId);
   check(tab && checkoutUrl(tab.url, state, true).href === settled.href, "The checkout tab changed. Stop here.");
+  if (ctx.ws.workingTab) {
+    ctx.active();
+    const working = ctx.ws.workingTab;
+    working.target(device, tabId, choices[0].name);
+    await working.pause({ browser: device, tabId });
+    const pane = ctx.ws.sidepane;
+    const panel = pane.pane(ctx.chat).panels.find(p => p.kind === "screen") ??
+      pane.add(ctx.chat, ctx.bot, ctx.run, { kind: "screen", title: "Screen" });
+    pane.front(ctx.chat, ctx.bot, ctx.run, panel);
+    ctx.ws.save();
+  }
   return { browser: device, tabId, origin: settled.origin, buyerRequired: true, submitted: false,
     next: "The buyer must review and finish in this tab. Stop automation here." };
 }

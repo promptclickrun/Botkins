@@ -4,6 +4,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AgentPayments } from "../desktop/agent-payments.mjs";
+import { createServer } from "node:http";
+import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
+import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
+import { BrowserRouter } from "../desktop/browser/router.mjs";
+import { WorkingTab, guardWorkingTools } from "../desktop/browser/working-tab.mjs";
 import * as link from "../desktop/link-wallet.mjs";
 const { LinkWallet } = link;
 import { applyBotA2uiMessages, handleChatA2uiAction, handleChatA2uiPatchData } from "../desktop/a2ui-host.mjs";
@@ -129,6 +134,50 @@ test("review opens only on the tapping device without embedding a URL or implici
   await pending;
   assert.equal(f.seen.credentials, 0);
   assert.equal(f.seen.fills.length, 0);
+});
+
+test("real browser through owner Link action and receipt, exactly one local order", { skip: !findChromiumExecutable(), timeout: 20000 }, async t => {
+  const f = fixture(t);
+  let submissions = 0;
+  const server = createServer((req, res) => {
+    if (req.url === "/placed") { submissions++; return res.end(); }
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><form method="post" data-checkout-id="cart-7" data-currency="USD" data-merchant-name="Bookshop" data-one-time="true">
+      <div data-line-item data-quantity="2" data-unit-amount="1500"><span class="item-name">Working in Public</span>
+      <span class="item-variant">Hardcover</span></div><div class="shipping-total">Shipping $5.00</div>
+      <div class="delivery-summary">Standard, Friday to Home</div><div id="order-total">Total $35.00</div>
+      <input autocomplete="cc-number"><button type="button">Pay now</button></form>
+      <script>document.querySelector('button').onclick=async()=>{await fetch('/placed');document.forms[0].innerHTML=
+        '<h1 data-order-id="order-17">Order confirmed</h1><div id="order-total">Total $35.00</div>'}</script>`);
+  });
+  await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const engine = new NativeBrowserEngine({ persist: false, displayMode: "headless", allowPrivate: true });
+  t.after(async () => { await engine.close(); server.closeAllConnections(); server.close(); });
+  const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: () => true });
+  guardWorkingTools(f.ws, new WorkingTab(engine), router);
+  const {tabId} = await router.call("browser_open", {browser:"native",url:origin+"/"});
+  f.ws.workingTab.target("native", tabId);
+  f.spend.merchant_url = origin;
+  const agent = f.ws.agentPayments = new AgentPayments(f.ws, { linkWallet: f.wallet, browserTools: router, pollIntervalMs: 15, pollTimeoutMs: 6000 });
+  const request = agent.tools(f.bot,f.chat,f.run,f.task).find(tool => tool.name === "payment_request");
+  const purchase = request.handler({ ...f.args, merchantUrl:origin, tabId });
+  const deadline = Date.now()+3500;
+  while (!f.run.a2uiSurfaces.length && Date.now()<deadline) {
+    await Promise.race([purchase, new Promise(r=>setTimeout(r,20))]);
+  }
+  assert.equal(submissions,0);
+  assert.match(JSON.stringify(f.surface()), /Working in Public/);
+  const reply = f.act("payment_review", "owner", {context:{openOnDevice:true}});
+  assert.equal(reply.reviewUrl,f.spend.approval_url);
+  f.spend.status = "approved";
+  const result = JSON.parse(await purchase);
+  assert.equal(result.ordered,true,JSON.stringify(result));
+  assert.equal(result.orderId,"order-17");
+  assert.equal(submissions,1);
+  assert.equal(f.seen.credentials,1);
+  assert.throws(()=>f.act("payment_review"));
+  assert.doesNotMatch(JSON.stringify([f.run,result]), /4242424242429876|app\.link\.com/);
 });
 
 test("callback only wakes a matching poll to re-read Link; a callback is never approval", async (t) => {
