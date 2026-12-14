@@ -920,7 +920,11 @@ test("only the places that mean a person may mark a message as one: the code nam
   // Link may only strip the flag. It cannot grant permission to run scripts.
   const link = readFileSync(join(dir, "link/methods.mjs"), "utf8");
   assert.doesNotMatch(link.replace("allowScript: _script,", ""), /allowScript/);
-  assert.deepEqual(found.sort(), ["device-call.mjs", "link/methods.mjs", "main.mjs", "providers/copilot/commands.mjs", "routines.mjs", "runtime.mjs", "script-commands.mjs", "tasks.mjs", "terminal/control.mjs", "workspace.mjs"].filter((file) => found.includes(file)).sort());
+  // Active work may only read the mark to exclude automated turns. It cannot set it.
+  const activeWork = readFileSync(join(dir, "active-work.mjs"), "utf8");
+  assert.match(activeWork, /run\.allowScript !== true/);
+  assert.doesNotMatch(activeWork.replace("run.allowScript !== true", ""), /allowScript/);
+  assert.deepEqual(found.sort(), ["active-work.mjs", "device-call.mjs", "link/methods.mjs", "main.mjs", "providers/copilot/commands.mjs", "routines.mjs", "runtime.mjs", "script-commands.mjs", "tasks.mjs", "terminal/control.mjs", "workspace.mjs"].filter((file) => found.includes(file)).sort());
   for (const file of ["proactive.mjs", "spaces.mjs", "voicedesk.mjs", "panels.mjs", "reaction-turns.mjs", "teamwork.mjs", "host-dispatch.mjs", "terminal/control-spaces.mjs", "terminal/control-chats.mjs"]) assert.equal(found.includes(file), false, file + " does not mark a message as a person's");
 });
 

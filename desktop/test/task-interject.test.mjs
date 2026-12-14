@@ -502,7 +502,7 @@ test("5. permissions, author framing, length cap, Link RPC validation, and CLI c
   assert.equal(toolOut.update.text, "Tool update");
 });
 
-test("6. rapid updates steer the same session in order without a cooldown or next-turn replay", async (t) => {
+for (const mode of ["sequential", "concurrent"]) test(`6. ${mode} updates steer the same session in order without a cooldown or next-turn replay`, async (t) => {
   const dir = makeTempDir(t);
   const fake = makeSteerableClient();
   const ws = new Workspace(dir, fake.client, () => {});
@@ -517,10 +517,12 @@ test("6. rapid updates steer the same session in order without a cooldown or nex
   const session = fake.sessions[0];
   session.emit({ type: "tool.execution_start", data: { toolCallId: "held", toolName: "read" } });
   const messages = ["Update one", "Update two", "Update three"];
-  for (const text of messages) {
+  const send = async (text) => {
     const result = await ws.tasks.interject(taskId, text);
     assert.equal(result.delivery, "steered");
-  }
+  };
+  if (mode === "concurrent") await Promise.all(messages.map(send));
+  else for (const text of messages) await send(text);
   assert.equal(fake.allTurns.length, 1);
   assert.ok(fake.allSteers.every((s) => s.session === session));
   assert.deepEqual(session.steers.join("\n").match(/Update \w+/g), messages);
