@@ -2,6 +2,14 @@
 
 This service runs separately from any personal Botkins host. Each successful invitation creates a new Link identity and sample workspace. The invitation cannot pair a phone by itself. Link accepts one pairing, through `relay.botkins.app` only. The service never listens for direct Link traffic.
 
+## Reviewer walkthrough
+
+1. Open the invitation on a phone with no paired computer or profile. Alternatively, choose **Try a demo with a code** on Welcome and enter the 12-character code. Read the disclosure and tap **Agree and start demo**.
+2. Open Mira's chat and send a sample text message. Replies stream into the chat. Chat cannot create board tasks. Tools, voice and attachments are unavailable in this demo.
+3. Open **Tasks**, tap **+** (New task) and enter **Draft three launch headlines**. Choose **Mira** under **Assignee**, leave **Ready** selected and tap **Add**. Open the task in **Done** to read its result.
+4. If the demo server restarts while the task is running, open it in **Later** and tap **Start now**. The server does not resend interrupted requests automatically.
+5. Tap **End demo** and confirm to remove the sample workspace and return to Welcome.
+
 ## Build and test on Linux
 
 Use Node 24.2 or later, npm and GNU coreutils. Install the mobile test dependencies from the mobile lockfile. From the repository root:

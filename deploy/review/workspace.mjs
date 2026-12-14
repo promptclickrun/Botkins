@@ -74,10 +74,11 @@ export function workspace(dir, fresh, chat) {
   const { state } = fixture;
   state.streams = {};
   for (const run of state.runs) {
-    if (run.status !== 'Running') continue;
-    Object.assign(run, { status: 'Interrupted', finished: Date.now() });
+    // Earlier demo snapshots used the step status for an active run.
+    if (run.status !== 'Working' && run.status !== 'Running') continue;
+    Object.assign(run, { status: 'Interrupted', finished: Date.now(), detail: 'The demo restarted before the reply finished.' });
     const task = state.tasks.find(t => t.threadChatId === run.chatId && t.status === 'working');
-    if (task) Object.assign(task, { status: 'later', problem: 'Demo restarted. Start the task again.' });
+    if (task) Object.assign(task, { status: 'later', updatedAt: run.finished, problem: 'Demo restarted. Start the task again.' });
   }
   const active = new Map();
   let operations = [];
@@ -98,12 +99,12 @@ export function workspace(dir, fresh, chat) {
     if (typeof text !== 'string' || !text.trim() || text.length > 8000 || options?.attachments?.length) throw new Error('Send a text message under 8,000 characters.');
     const bot = fixture.bot(room.projectChat && options?.agent ? options.agent.botId : room.botId);
     const time = Date.now(), id = randomUUID();
-    const run = { id, chatId: room.id, botId: bot.id, title: text.slice(0, 80), time, steps: [], status: 'Running', detail: '',
+    const run = { id, chatId: room.id, botId: bot.id, title: text.slice(0, 80), time, steps: [], status: 'Working', detail: '',
       usage: { input: 0, output: 0, model: 'OpenRouter Free', cost: 0 } };
     state.runs.unshift(run);
     room.messages.push({ role: 'user', text, time, runId: id, clientMessageId: options?.clientMessageId });
     room.time = time;
-    if (task) Object.assign(task, { status: 'working', threadChatId: room.id, updatedAt: time });
+    if (task) Object.assign(task, { status: 'working', threadChatId: room.id, updatedAt: time, problem: undefined });
     state.streams[room.id] = '';
     const controller = new AbortController();
     active.set(room.id, controller);
@@ -123,8 +124,9 @@ export function workspace(dir, fresh, chat) {
         if (!answer.trim() || controller.signal.aborted) throw new Error('No reply');
         run.status = 'Completed';
       } catch {
-        run.status = controller.signal.aborted ? 'Stopped' : 'Failed';
+        run.status = controller.signal.aborted ? 'Stopped' : 'Needs you';
         answer = controller.signal.aborted ? 'Reply stopped.' : 'Free chat is temporarily unavailable. Try again later.';
+        run.detail = answer;
       }
       if (closed) return;
       active.delete(room.id);

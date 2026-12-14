@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ const { pair, LinkClient } = load('../../mobile/src/link/client.ts', import.meta
 const { parsePairingUrl } = load('../../mobile/src/link/pairing.ts', import.meta.url);
 const { relayFetch } = load('../../mobile/src/link/relay.ts', import.meta.url);
 const { allocateDemo, demoTransport, readDemo, releaseDemo } = load('../../mobile/src/state/hostedDemo.ts', import.meta.url);
+const { underWay, endingOf } = load('../../mobile/src/features/chat/turn.ts', import.meta.url);
 
 function directory(t) {
   const dir = mkdtempSync(join(tmpdir(), 'host-test-'));
@@ -91,8 +92,8 @@ test('two pinned phones pair once through separate relay rooms and reconnect to 
         await host.stop();
         host = await open(dir, touch, false);
         assert.equal(host.pairingUrl, null);
-        await delay(50);
         link = client();
+        await t.waitFor(() => link.call('models'));
       },
     };
   }
@@ -106,6 +107,15 @@ test('two pinned phones pair once through separate relay rooms and reconnect to 
   await a.call('send', room, 'Write a line.');
   const sync = await a.call('link.sync', { wait: 0, watch: [room] });
   assert.equal(sync.parts['chat:' + room].messages.at(-1).text, 'First reply');
+  const taskId = await a.call('saveTask', newTask());
+  const done = await t.waitFor(async () => {
+    const { parts } = await a.call('link.sync', { wait: 0 });
+    const task = parts.tasks.find(row => row.id === taskId);
+    assert.equal(task.status, 'done');
+    return task;
+  });
+  assert.equal(done.result, 'First reply');
+  assert.equal((await b.call('link.sync', { wait: 0 })).parts.tasks.some(row => row.id === taskId), false);
   await assert.rejects(b.call('mainChat', id));
   for (const method of ['link.pair.start', 'link.screen.info', 'link.device.set', 'link.credentials.list', 'readFile', 'link.upload', 'spaces.dbExec', 'plugins.install']) {
     await assert.rejects(a.call(method), /unavailable in the demo/);
@@ -113,6 +123,71 @@ test('two pinned phones pair once through separate relay rooms and reconnect to 
   await a.restart();
   assert.equal(await a.call('mainChat', id), room);
   assert.ok((await b.call('agents.browse', {})).agents.length > 0);
+});
+
+function newTask() {
+  return {
+    kind: 'task', title: 'Draft three launch headlines', body: '', status: 'ready',
+    assignee: { kind: 'bot', id: 'bot-mira' }, botId: 'bot-mira', priority: 'normal',
+    reviewers: [], review: 'auto', attachments: [],
+  };
+}
+
+test('New task shows live work on the phone, recovers after restart and completes on explicit retry', async t => {
+  const dir = directory(t);
+  const relay = new FakeRelay();
+  const held = Promise.withResolvers();
+  const pending = t.mock.fn(() => held.promise);
+  let host = await opener(pending, relay.WebSocket)(dir, () => {}, true);
+  const fetcher = relayFetch(() => assert.fail('No direct route'), { WebSocket: relay.WebSocket, idleMs: 50 });
+  const paired = await pair(fetcher, parsePairingUrl(host.pairingUrl), { name: 'Demo phone', platform: 'ios' });
+  const client = () => new LinkClient(paired, { fetch: fetcher, onParts() {}, onState() {} });
+  let phone = client();
+  t.after(async () => { phone.stop(); await host.stop(); held.resolve(reply()); });
+  const id = await phone.call('saveTask', newTask());
+  const sync = async (...watch) => (await phone.call('link.sync', { wait: 0, watch })).parts;
+  const task = parts => parts.tasks.find(row => row.id === id);
+  const active = task(await sync());
+  assert.equal(active.status, 'working');
+  const room = active.threadChatId;
+  const run = (await sync(room))['run:' + room];
+  assert.equal(underWay(run)?.chatId, room);
+  assert.equal(pending.mock.callCount(), 1);
+  phone.stop();
+  fetcher.rest({ force: true });
+  await host.stop();
+  held.resolve(reply());
+  const retry = t.mock.fn(reply);
+  host = await opener(retry, relay.WebSocket)(dir, () => {}, false);
+  phone = client();
+  const restored = await t.waitFor(() => sync(room));
+  assert.equal(endingOf(restored['run:' + room])?.kind, 'interrupted');
+  assert.equal(task(restored).status, 'later');
+  assert.equal(retry.mock.callCount(), 0);
+  await phone.call('startTask', id);
+  const done = task(await sync(room));
+  assert.equal(done.status, 'done');
+  assert.equal(done.result, 'First reply');
+  assert.equal(done.problem, undefined);
+  assert.equal(retry.mock.callCount(), 1);
+});
+
+test('a pre-upgrade Running task is interrupted without replaying its provider request', t => {
+  const dir = directory(t);
+  workspace(dir, true, reply).close();
+  const path = join(dir, 'sample.json');
+  const saved = JSON.parse(readFileSync(path, 'utf8'));
+  const run = saved.state.runs[0];
+  run.status = 'Running';
+  delete run.finished;
+  Object.assign(saved.state.tasks[0], { status: 'working', threadChatId: run.chatId });
+  writeFileSync(path, JSON.stringify(saved));
+  const backend = workspace(dir, false, () => assert.fail('No automatic retry'));
+  t.after(() => backend.close());
+  const { runs, tasks } = backend.snapshot();
+  assert.equal(endingOf(runs[0])?.kind, 'interrupted');
+  assert.equal(tasks[0].status, 'later');
+  assert.match(tasks[0].problem, /Start the task again/);
 });
 
 test('sample approvals, project tasks, live text and usage survive restart; incomplete streams fail', async t => {
@@ -139,6 +214,6 @@ test('sample approvals, project tasks, live text and usage survive restart; inco
   assert.equal(backend.snapshot().requests.length, 0);
   await backend.call('send', [task.threadChatId, 'Continue']);
   await delay(20);
-  assert.equal(backend.snapshot().runs[0].status, 'Failed');
+  assert.equal(endingOf(backend.snapshot().runs[0])?.kind, 'failed');
   backend.close();
 });
