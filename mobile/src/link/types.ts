@@ -1,5 +1,15 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type {
+  ExternalAgentDetail,
+  ExternalAgentsOverview,
+  ExternalAuditEvent,
+  ExternalCreatedInvitation,
+  ExternalIssuedCredential,
+  ExternalPolicyPartial,
+  ExternalRole,
+  ExternalSetupPrefs,
+} from "../../../desktop/src/shared/externalAgents";
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "../../../desktop/src/shared/recipeDrafts";
 export type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "../../../desktop/src/shared/recipeDrafts";
@@ -1943,7 +1953,7 @@ export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
-export type TaskActorKind = "bot" | "person";
+export type TaskActorKind = "bot" | "person" | "external";
 export type TaskActor = { kind: TaskActorKind; id: string };
 export type TaskReviewRule = "all" | "any";
 export type TaskReviewDecision = {
@@ -4412,6 +4422,21 @@ export type Calls = {
   // ---- Teams ("teams-v1")
   "link.team.get"(): Extract<TeamPart, { roles: Role[] }>;
   "link.team.saveRole"(role: Role): Extract<TeamPart, { roles: Role[] }>;
+  // ---- External agents ("external-agents-v1", owner-device-only)
+  externalAgentsOverview(): ExternalAgentsOverview;
+  externalAgentDetail(principalId: string): ExternalAgentDetail;
+  externalAgentCreateInvitation(input?: { roleId?: string; overrides?: ExternalPolicyPartial; note?: string; ttlMs?: number; setup?: ExternalSetupPrefs }): ExternalCreatedInvitation;
+  externalAgentRevokeInvitation(invitationId: string): ExternalAgentsOverview;
+  externalAgentSetRole(principalId: string, roleId: string): ExternalAgentDetail;
+  externalAgentSetOverrides(principalId: string, overrides: ExternalPolicyPartial): ExternalAgentDetail;
+  externalAgentSetSetup(principalId: string, setup: ExternalSetupPrefs): ExternalAgentDetail;
+  externalAgentRevoke(principalId: string): ExternalAgentsOverview;
+  externalAgentSaveRole(input: { id?: string; name: string; policy: ExternalPolicyPartial }): { role: ExternalRole; roles: ExternalRole[] };
+  externalAgentDeleteRole(roleId: string): { roles: ExternalRole[] };
+  externalAgentIssueCredential(principalId: string): ExternalIssuedCredential;
+  externalAgentRotateCredential(credentialId: string): ExternalIssuedCredential;
+  externalAgentRevokeCredential(credentialId: string): ExternalAgentDetail;
+  externalAgentAudit(options?: { principalId?: string; before?: number; limit?: number }): ExternalAuditEvent[];
   "link.team.deleteRole"(id: string): Extract<TeamPart, { roles: Role[] }>;
   "link.team.saveGroup"(group: Group): Extract<TeamPart, { roles: Role[] }>;
   "link.team.deleteGroup"(id: string, moveTo?: string): Extract<TeamPart, { roles: Role[] }>;

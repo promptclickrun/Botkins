@@ -1,3 +1,23 @@
+import type {
+  ExternalAgentDetail,
+  ExternalAgentsOverview,
+  ExternalAuditEvent,
+  ExternalCreatedInvitation,
+  ExternalIssuedCredential,
+  ExternalPolicyPartial,
+  ExternalRole,
+  ExternalSetupPrefs,
+} from "./shared/externalAgents";
+export type {
+  ExternalAgentDetail,
+  ExternalAgentsOverview,
+  ExternalAuditEvent,
+  ExternalCreatedInvitation,
+  ExternalIssuedCredential,
+  ExternalPolicyPartial,
+  ExternalRole,
+  ExternalSetupPrefs,
+} from "./shared/externalAgents";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { TaskMessageFields } from "./shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
@@ -2657,6 +2677,21 @@ declare global {
       spaceToolScopes(spaceId?: string): Promise<{ spaces: SpaceScopeSummary[] } | SpaceScopeSummary>;
       /** Sets or clears one Space's connector scope (inherit, off, read, write). */
       setSpaceToolScope(spaceId: string, target: string, level: ConnectorScopeLevel): Promise<SpaceScopeSummary>;
+      /** External agents directory, templates, invitations, listener status and resource catalog ("external-agents-v1"). */
+      externalAgentsOverview(): Promise<ExternalAgentsOverview>;
+      externalAgentDetail(principalId: string): Promise<ExternalAgentDetail>;
+      externalAgentCreateInvitation(input?: { roleId?: string; overrides?: ExternalPolicyPartial; note?: string; ttlMs?: number; setup?: ExternalSetupPrefs }): Promise<ExternalCreatedInvitation>;
+      externalAgentRevokeInvitation(invitationId: string): Promise<ExternalAgentsOverview>;
+      externalAgentSetRole(principalId: string, roleId: string): Promise<ExternalAgentDetail>;
+      externalAgentSetOverrides(principalId: string, overrides: ExternalPolicyPartial): Promise<ExternalAgentDetail>;
+      externalAgentSetSetup(principalId: string, setup: ExternalSetupPrefs): Promise<ExternalAgentDetail>;
+      externalAgentRevoke(principalId: string): Promise<ExternalAgentsOverview>;
+      externalAgentSaveRole(input: { id?: string; name: string; policy: ExternalPolicyPartial }): Promise<{ role: ExternalRole; roles: ExternalRole[] }>;
+      externalAgentDeleteRole(roleId: string): Promise<{ roles: ExternalRole[] }>;
+      externalAgentIssueCredential(principalId: string): Promise<ExternalIssuedCredential>;
+      externalAgentRotateCredential(credentialId: string): Promise<ExternalIssuedCredential>;
+      externalAgentRevokeCredential(credentialId: string): Promise<ExternalAgentDetail>;
+      externalAgentAudit(options?: { principalId?: string; before?: number; limit?: number }): Promise<ExternalAuditEvent[]>;
       /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
       linkWalletStatus(options?: { refresh?: boolean }): Promise<LinkWalletStatus>;
       /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
@@ -5097,7 +5132,7 @@ export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
-export type TaskActorKind = "bot" | "person";
+export type TaskActorKind = "bot" | "person" | "external";
 export type TaskActor = { kind: TaskActorKind; id: string };
 export type TaskReviewRule = "all" | "any";
 export type TaskReviewDecision = {

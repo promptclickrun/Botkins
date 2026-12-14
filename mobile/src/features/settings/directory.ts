@@ -76,7 +76,7 @@ export function directory(a: Access): Section[] {
   speech("keys", "Keys and servers", "/settings/voice/keys", "voice providers", voice);
   speech("local", "Local voice models", "/settings/voice/models", "speech downloads", voice && has("local-voice-models-v1"));
   const team = group("Team & people");
-  team("team", "Team", "/settings/team", "members invite requests roles groups admin mode", owner && has("teams-v1"));
+  team("team", "Team", "/settings/team", "members invite requests roles groups admin mode external agents inbox principals templates revoke", owner && has("teams-v1"));
   team("teamwork", "Teamwork", "/settings/teamwork", "handoff delegate help other computer", owner);
   team("people", "People", "/people", "groups relationships aliases closeness contacts family", owner);
   const connections = group("Apps & skills");

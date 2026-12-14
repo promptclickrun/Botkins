@@ -936,7 +936,7 @@ const PEOPLE_GRAPH_HOST_METHODS = new Set([
 ]);
 
 const RECIPE_DRAFT_METHODS = new Set(["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"]);
-const SETTINGS_HOST_METHODS = new Set([
+export const SETTINGS_HOST_METHODS = new Set([
   ...RECIPE_DRAFT_METHODS,
   // The computer's own app: what it runs and its updates. Settings shows the chosen computer's
   // name and version (its `meta`), so "Update" must update that computer and no other.
@@ -1060,6 +1060,21 @@ const SETTINGS_HOST_METHODS = new Set([
   "setRoutineToolScope",
   "spaceToolScopes",
   "setSpaceToolScope",
+  // External agents ("external-agents-v1")
+  "externalAgentsOverview",
+  "externalAgentDetail",
+  "externalAgentCreateInvitation",
+  "externalAgentRevokeInvitation",
+  "externalAgentSetRole",
+  "externalAgentSetOverrides",
+  "externalAgentSetSetup",
+  "externalAgentRevoke",
+  "externalAgentSaveRole",
+  "externalAgentDeleteRole",
+  "externalAgentIssueCredential",
+  "externalAgentRotateCredential",
+  "externalAgentRevokeCredential",
+  "externalAgentAudit",
   "link.credentials.copy",
 ]);
 

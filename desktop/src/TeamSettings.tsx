@@ -29,19 +29,21 @@ import type {
   TeamScope,
 } from "./types";
 import { isolationHelp, reductionHelp, isolate, isolatedActions, changeSelection, accessRows, actionLabel, ownerOnly, roleScopes, roleGuidance, roleSummary, scopeHelp, toggleRoleAction } from "./shared/teamRoles";
+import ExternalAgentsSettings from "./ExternalAgentsSettings";
 import "./team.css";
 
 const api = window.botkins;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 const roleForGroup = (team: OwnerTeam, id: string) => team.roles.find((role) => role.id === team.groups.find((group) => group.id === id)?.roleId);
-export type TeamView = "audit" | "requests" | "invite" | "members" | "groups" | "roles";
+export type TeamView = "audit" | "requests" | "invite" | "members" | "groups" | "roles" | "external";
 const VIEWS: { id: TeamView; label: string }[] = [
   { id: "requests", label: "Requests" },
   { id: "invite", label: "Invite" },
   { id: "members", label: "Members" },
   { id: "groups", label: "Groups" },
   { id: "roles", label: "Roles" },
+  { id: "external", label: "External agents" },
   { id: "audit", label: "Activity" },
 ];
 const ownerTeam = (state: State): OwnerTeam | undefined =>
@@ -247,6 +249,7 @@ function OwnerSettings({ state, initialView = "requests" }: { state: State; init
           {view === "members" && <Members {...actions} />}
           {view === "groups" && <Groups {...actions} />}
           {view === "roles" && <Roles {...actions} extended={extended} fine={fine} edit={setEditingRole} />}
+          {view === "external" && <ExternalAgentsSettings key={state.remote?.using?.id ?? "local"} state={state} />}
         </>
       )}
       {error && (
