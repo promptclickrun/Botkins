@@ -34,9 +34,24 @@ function reviewed(args, inspected) {
   return { ...args, expectedOrder: inspected.checkout };
 }
 
+function worker(res) {
+  res.writeHead(200, { 'content-type': 'application/javascript' });
+  res.end('self.addEventListener("activate", event => event.waitUntil(clients.claim()))');
+}
+
+async function registerWorker(engine, tabId) {
+  const { value } = await engine.call('browser_eval', { tabId, expression: `(async () => {
+    await caches.open('fixture');
+    await navigator.serviceWorker.register('/worker.js');
+    return !!(await navigator.serviceWorker.ready).active;
+  })()` });
+  assert.equal(value, true);
+}
+
 async function fixture(t, html, { plain = false, path = '/checkout' } = {}) {
   const engine = new NativeBrowserEngine({ executable, persist: false, displayMode: "headless", allowPrivate: true });
   const server = http.createServer((req, res) => {
+    if (req.url === '/worker.js') return worker(res);
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     res.end(`<!doctype html><title>Fixture</title><script>
       window.clicks = window.inputs = 0;
@@ -99,11 +114,70 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     await assert.rejects(engine.paymentCardFill({ ...request, card: card() }), { code: 'order_mismatch' });
     assert.equal(await observe('inputs'), 0);
   });
+  it('removes a scripted worker and cache before checkout review and fill', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    await registerWorker(engine, args.tabId);
+    const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    assert.deepEqual(await observe(`Promise.all([navigator.serviceWorker.getRegistrations().then(r => r.length),
+      caches.has('fixture'), !!navigator.serviceWorker.controller, inputs])`), [0, false, false, 0]);
+    assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
+  });
+  it('closes a popup holding the checkout handle and replaces the checkout', async t => {
+    const { engine, args } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const pipe = engine.cdp;
+    await engine.call('browser_eval', { tabId: args.tabId, expression: '1' });
+    const { result } = await pipe.send('Runtime.evaluate', { userGesture: true, awaitPromise: true,
+      expression: `new Promise(resolve => { const w = open('/fields'); w.onload = () => resolve(w.opener === window) })` },
+      { sessionId: engine.tabsById.get(args.tabId).sessionId });
+    assert.equal(result.value, true);
+    const pages = async () => (await pipe.send('Target.getTargets')).targetInfos.filter(p => p.type === 'page' && p.url.startsWith(args.origin));
+    const before = await pages();
+    assert.equal(before.length, 2);
+    const review = await engine.paymentInspect({ ...args, phase: 'review' });
+    const request = reviewed({ ...args, tabId: review.tabId }, review);
+    assert.notEqual(review.tabId, args.tabId);
+    assert.deepEqual((await pages()).map(p => p.targetId), [engine.tabsById.get(review.tabId).targetId]);
+    assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
+    assert.equal(engine.cdp, pipe);
+  });
+  it('continues cleanup when a sibling closes during enumeration', async t => {
+    const { engine, args, open } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const sibling = await open();
+    const id = engine.tabsById.get(sibling).targetId;
+    await engine.call('browser_eval', { tabId: sibling, expression: '1' });
+    const send = engine.cdp.send.bind(engine.cdp);
+    engine.cdp.send = async (method, params, options) => {
+      if (method === 'Target.closeTarget' && params.targetId === id) {
+        const destroyed = new Promise(resolve => {
+          const off = engine.cdp.onEvent((event, data) => {
+            if (event === 'Target.targetDestroyed' && data.targetId === id) { off(); resolve(); }
+          });
+        });
+        await send(method, params, options);
+        await destroyed;
+      }
+      return send(method, params, options);
+    };
+    reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    assert.equal(engine.tabsById.has(sibling), false);
+  });
+  it('refuses the fill when clearing storage fails', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    await engine.call('browser_eval', { tabId: args.tabId, expression: '1' });
+    const send = engine.cdp.send.bind(engine.cdp);
+    engine.cdp.send = async (method, ...rest) => {
+      if (method === 'Storage.clearDataForOrigin') throw new Error('fixture');
+      return send(method, ...rest);
+    };
+    await assert.rejects(engine.paymentCardFill({ ...request, card: card() }), { code: 'checkout_changed' });
+    assert.equal(await observe('inputs'), 0);
+  });
   for (const fallback of [false, true]) it(`cleans persistent hooks and fills after ${fallback ? 'tab replacement' : 'reload'}`, async t => {
     const path = '/checkout?cart=fixture#payment';
-    const { engine, args, open } = await fixture(t, `<form>${total}${fields}${pay}</form>`, { path });
+    const { engine, args } = await fixture(t, `<form>${total}${fields}${pay}</form>`, { path });
     const pipe = engine.cdp;
-    const other = engine.tabsById.get(await open());
+    const other = [...engine.tabsById.values()].find(tab => tab.id !== args.tabId);
     const read = async (tab, expression) => (await pipe.send('Runtime.evaluate', { expression, returnByValue: true }, { sessionId: tab.sessionId })).result.value;
     await read(other, `document.body.appendChild(document.createElement('textarea')).value = 'unsaved'`);
     const cdp = (method, params) => engine.call('browser_cdp', { tabId: args.tabId, method, params });
@@ -165,6 +239,7 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
   });
   for (const saved of [false, true]) it(`one-page checkout with a separate PCI origin (${saved ? 'saved' : 'virtual'} card)`, async t => {
     const pci = http.createServer((req, res) => {
+      if (req.url === '/worker.js') return worker(res);
       res.setHeader('Content-Type','text/html');
       res.end(`<!doctype html><form>${fields}</form><script>document.addEventListener('input', () => parent.postMessage('field', '*'))</script>`);
     });
@@ -183,11 +258,27 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
       <script>window.eventsSeen=0;onmessage=e=>{if(e.origin==='${processor}'&&e.data==='field')eventsSeen++}</script>`);
     engine.payments = new NativePayments(engine, processor);
     const bound = await engine.bindTab(args.tabId, args.origin, { allowLocalHttp: true });
-    if (saved) await engine.call('browser_eval', { tabId: args.tabId, expression: 'window.beforeReview = true' });
+    let sibling;
+    if (saved) {
+      sibling = (await engine.call('browser_open', { url: `${processor}/card` })).id;
+      await registerWorker(engine, sibling);
+      await engine.call('browser_eval', { tabId: args.tabId, expression: 'window.beforeReview = true' });
+    }
     const review = await engine.paymentInspect({ ...args, phase: 'review', ...(saved && { savedCardReview: true, docToken: bound.docToken }) });
     const request = reviewed(args, review);
     if (saved) {
       assert.equal(review.processor, processor);
+      assert.equal(engine.tabsById.has(sibling), false);
+      const session = { sessionId: engine.tabsById.get(args.tabId).sessionId };
+      const { frameTree } = await engine.cdp.send('Page.getFrameTree', {}, session);
+      const { executionContextId } = await engine.cdp.send('Page.createIsolatedWorld', {
+        frameId: frameTree.childFrames[0].frame.id,
+      }, session);
+      const { result } = await engine.cdp.send('Runtime.evaluate', {
+        contextId: executionContextId, awaitPromise: true, returnByValue: true,
+        expression: `Promise.all([location.origin, navigator.serviceWorker.getRegistrations().then(r => r.length), caches.has('fixture')])`,
+      }, session);
+      assert.deepEqual(result.value, [processor, 0, false]);
       assert.ok(review.docToken && review.docToken !== bound.docToken);
       assert.equal(await observe('!!window.beforeReview'), false);
       Object.assign(request, { processor, savedCardReview: review.savedCardReview, docToken: review.docToken });
@@ -403,9 +494,7 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     const link = { ...args, credentialType: "link_pay_token" };
     const inspected = await engine.paymentInspect({ ...link, phase: "review" });
     assert.equal(await observe('!!window.beforeReview'), false);
-    await engine.call('browser_navigate', { tabId: sibling, action: 'reload' });
-    const siblingState = await engine.cdp.send('Runtime.evaluate', { expression: '!!window.fixtureHook' }, { sessionId: engine.tabsById.get(sibling).sessionId });
-    assert.equal(siblingState.result.value, false);
+    assert.equal(engine.tabsById.has(sibling), false);
     assert.equal(inspected.method, "stripe_dom");
     assert.equal(inspected.merchantAccountId, "acct_fixture");
     const payload = { ...reviewed(link, inspected), token: "fixture-only", merchantAccountId: "acct_other" };
