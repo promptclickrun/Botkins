@@ -382,6 +382,7 @@ function ChatViewBody({
   listShown,
   row,
   paneAsDrawer,
+  backToInbox,
   onPaneBeside,
 }: {
   updates: WindowState;
@@ -426,6 +427,7 @@ function ChatViewBody({
   row?: ReactNode;
   /** The side pane opens over the chat, only when asked for (a project's workspace, src/ProjectWorkspace.tsx). */
   paneAsDrawer?: boolean;
+  backToInbox?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   // Two-state follow FSM: content growth never releases follow; only explicit user scroll/wheel/touch/key intent does.
@@ -2104,8 +2106,8 @@ function ChatViewBody({
           menu. The model is in the message box and in Details; threads, Compact and Reset context
           are in the ring's popover and in Details; Invite and Bot settings are in ⋯ and Details. */}
       <div className={"chathead" + (row ? " with-row" : "")}>
-        {!chat.main && !paneAsDrawer && (
-          <button className="chathead-back" aria-label="Back to threads" title="Back to threads" onClick={back}>
+        {(backToInbox || (!chat.main && !paneAsDrawer)) && (
+          <button className="chathead-back" aria-label={backToInbox ? "Back to Inbox" : "Back to threads"} title={backToInbox ? "Back to Inbox" : "Back to threads"} onClick={back}>
             <ArrowLeft size={18} />
           </button>
         )}

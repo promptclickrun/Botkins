@@ -336,6 +336,19 @@ async function pinnedView() {
   };
   const recent = page.locator(".inbox-resume").filter({ hasText: "Other chat" });
   const other = page.getByRole("dialog", { name: "Other chat" });
+  const back = page.getByRole("button", { name: "Back to Inbox", exact: true });
+  const inbox = await page.locator(".inbox").elementHandle();
+  await page.evaluate(() => {
+    const chat = window.fixture.chats.find(c => c.id === "recent");
+    chat.loaded = { from: 12, total: 14 };
+    chat.messages.push({ role: "assistant", text: "Exact anchor", time: 21 });
+    window.publish();
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (options?.block === "center") window.centered = this.id;
+      return scroll.call(this, options);
+    };
+  });
   const search = async query => {
     await page.getByRole("button", { name: "Search Inbox" }).click();
     await page.locator(".palette input").fill(query);
@@ -354,21 +367,27 @@ async function pinnedView() {
   await expect(other).toContainText("Not Main");
   await other.getByRole("button", { name: "Close chat" }).click();
   await expect(recent).toBeFocused();
+  await search("Exact anchor");
+  await expect(other).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.centered)).toBe("message-recent-13");
+  await other.getByRole("button", { name: "Close chat" }).click();
   await choose("half", "full");
-  await page.reload();
   await recent.click();
   await expect(page.locator(".conversation")).toContainText("Not Main");
-  await expect(page.locator(".inbox")).toHaveCount(0);
-  await page.locator(".team-inbox").click();
-  await search("Other chat");
-  await expect(page.locator(".conversation")).toContainText("Not Main");
-  await expect(page.locator(".inbox")).toHaveCount(0);
-  await page.locator(".team-inbox").click();
+  await expect(page.locator(".inbox")).toBeHidden();
+  await back.click();
+  assert.ok(await inbox.evaluate(el => el.isConnected));
+  await page.evaluate(() => { window.centered = null; });
+  await search("Exact anchor");
+  await expect.poll(() => page.evaluate(() => window.centered)).toBe("message-recent-13");
+  await expect(page.locator(".inbox")).toBeHidden();
+  await back.click();
+  await page.reload();
   await pin.click();
   await expect(page.locator(".conversation")).toContainText("Studio Main");
   await expect(sheet).toHaveCount(0);
-  await expect(page.locator(".inbox")).toHaveCount(0);
-  await page.locator(".team-inbox").click();
+  await expect(page.locator(".inbox")).toBeHidden();
+  await back.click();
   await expect(pin).toBeVisible();
   await choose("full", "half");
   await recent.click();
@@ -380,10 +399,20 @@ async function pinnedView() {
   await expect(other).toHaveCount(0);
   await expect(page.locator(".conversation")).toContainText("Not Main");
   assert.equal(await held.evaluate(el => el.isConnected && el.value), "Keep the thread draft");
-  await page.locator(".team-inbox").click();
+  await back.click();
   await pin.click();
   await expect(sheet).toContainText("Studio Main");
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([what]) => what === "main" || what === "new")), []);
+  await sheet.getByRole("button", { name: "Close Main chat" }).click();
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").fill("Threads");
+  await page.locator(".palette").getByText("Threads", { exact: true }).first().click();
+  await expect(page.locator(".inbox")).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").fill("Other chat");
+  await page.locator(".palette").getByText("Other chat", { exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "Back to threads" })).toBeVisible();
+  await expect(other).toHaveCount(0);
   await page.close();
 }
 

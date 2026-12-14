@@ -10,7 +10,7 @@ import { resolveSwitchHold, SWITCH_HOLD_MS } from "./transcriptViewport";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
 import { syncedSwitches, syncedWork } from "./shared/workStory";
 import { detectClientTimeZone } from "./shared/timezones";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { Activity, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Inbox as InboxIcon,
@@ -292,14 +292,16 @@ function App() {
   const [routeChatId, setChatId] = useState("");
   const inbox = useMemo(() => page === "Inbox" && state ? inboxBots(state) : undefined,
     [page, state?.bots, state?.chats, state?.team, state?.remote]);
-  const [sheetOrigin, setSheetOrigin] = useState<{ session: string; pin: boolean }>();
+  const [sheetOrigin, setSheetOrigin] = useState<{ session: string; pin: boolean; full: boolean }>();
   const cancelInboxOpen = useRef<(() => void) | null>(null);
   const sheetChat = inbox && routeChatId ? state?.chats.find(c => c.id === routeChatId) : undefined;
-  const sheet = !!(sheetChat && inbox && state && sheetOrigin && (sheetOrigin.pin
+  const inboxChat = !!(sheetChat && inbox && state && sheetOrigin && (sheetOrigin.pin
     ? sheetOrigin.session === inboxSession(state) && inbox.all.some(b => b.id === sheetChat.botId && inboxMain(state, b)?.id === routeChatId)
     : sheetOrigin.session === inboxThreadSession(state, sheetChat)));
   // Never render, mark read or send through a stale sheet after a role, host or viewer change.
-  const chatId = page === "Inbox" && !sheet ? "" : routeChatId;
+  const chatId = page === "Inbox" && !inboxChat ? "" : routeChatId;
+  const sheet = inboxChat && !sheetOrigin?.full;
+  const fullInbox = inboxChat && !sheet;
   useEffect(() => { if (routeChatId && !chatId) setChatId(""); }, [routeChatId, chatId]);
   // Thinking that grows shows only in its own chat (src/hotState.ts, subscribeLive): beside Threads
   // or on Main the window draws again for it only when it is the open chat's. Other pages may show
@@ -658,7 +660,7 @@ function App() {
     if (look) applyAppearance(look);
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
-  const chatVisible = sheet || page === "Chats" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
+  const chatVisible = inboxChat || page === "Chats" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
   const onScreen = chatVisible && chatId && !modal ? chatId : null;
   useEffect(() => {
     void api.viewing(onScreen).catch(() => {});
@@ -693,8 +695,7 @@ function App() {
         const session = thread && inboxThreadSession(current, thread);
         const previous = state.chats.find(c => c.id === id);
         if (!session || (previous && inboxThreadSession(state, previous) !== session)) return;
-        if (state.settings.inboxPinView === "full") place = "Chats";
-        else setSheetOrigin({ session, pin: false });
+        setSheetOrigin({ session, pin: false, full: state.settings.inboxPinView === "full" });
       }
       setWorker(undefined);
       if (place === "Inbox") {
@@ -935,8 +936,7 @@ function App() {
     const session = inboxSession(state);
     const full = state.settings.inboxPinView === "full";
     function show(id: string) {
-      if (full) setPage("Home");
-      else setSheetOrigin({ session, pin: true });
+      setSheetOrigin({ session, pin: true, full });
       setWorker(undefined);
       setMessageTarget(null);
       setChatId(id);
@@ -1461,7 +1461,8 @@ function App() {
     : null;
   const pickFromPalette = (item: PaletteItem) => {
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
-      open(item.target, item.messageIndex, inboxSearch ? "Inbox" : "Chats");
+      const from = inboxSearch && item.kind === "message" ? state.chats.find(c => c.id === item.target)?.loaded?.from ?? 0 : 0;
+      open(item.target, item.messageIndex == null ? undefined : from + item.messageIndex, inboxSearch ? "Inbox" : "Chats");
     } else if (item.kind === "bot") {
       const b = state.bots.find((x) => x.id === item.target);
       if (b) botChat(b, inboxSearch ? "Inbox" : "Home");
@@ -1712,6 +1713,7 @@ function App() {
           </div>
         )}
         {!hostDown && !mainPending && showingInbox && canInbox && (
+          <Activity mode={fullInbox ? "hidden" : "visible"}>
           <Inbox
             state={state}
             openChat={openInboxThread}
@@ -1719,7 +1721,7 @@ function App() {
             openProject={(id) => projects({ projectId: id })}
             openActivity={work.activity}
             openMain={showInboxMain}
-            sheetOpen={sheet}
+            sheetOpen={inboxChat}
             search={() => setPalette(true)}
             allBots={canViewAgents && state.bots.length ? () => nav("Bots") : undefined}
             newBot={canCreateBot ? actions.addBot : undefined}
@@ -1727,6 +1729,7 @@ function App() {
             newGroup={inbox?.createWith.some((a, i, bots) => bots.some((b, j) => j > i && a.hostId === b.hostId)) ? () => setModal("group") : undefined}
             fail={fail}
           />
+          </Activity>
         )}
         {sheet && <div className="inbox-scrim" onClick={() => setChatId("")} />}
         {hostDown ? (
@@ -1735,7 +1738,7 @@ function App() {
           <div className="content">
             <LoadingGrid label="Loading" />
           </div>
-        ) : showingInbox && canInbox && !sheet ? null : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
+        ) : showingInbox && canInbox && !inboxChat ? null : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
           <div className="chat-with-list">
             <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
           </div>
@@ -1796,7 +1799,7 @@ function App() {
         ) : deferredChat && deferredBot ? (
           <div className={sheet ? "chat-with-list inbox-chat" : "chat-with-list"} role={sheet ? "dialog" : undefined}
             aria-modal={sheet || undefined} aria-label={sheet ? (deferredChat.main ? "Main chat" : deferredChat.title || "Chat") : undefined}>
-          {sheet && <InboxSheet main={!!deferredChat.main} close={() => setChatId("")} expand={() => setPage(sheetOrigin?.pin ? "Home" : "Chats")} />}
+          {sheet && <InboxSheet main={!!deferredChat.main} close={() => setChatId("")} expand={() => setSheetOrigin(origin => origin && { ...origin, full: true })} />}
           <ChatView
             workspace={host}
             paneAsDrawer={sheet}
@@ -1814,7 +1817,8 @@ function App() {
             chat={deferredChat}
             pending={pending}
             bot={deferredBot}
-            back={() => sheet ? setChatId("") : nav("Chats")}
+            backToInbox={fullInbox}
+            back={() => inboxChat ? setChatId("") : nav("Chats")}
             botSettings={() => settings("Bot")}
             prefill={prefill}
             pickModel={() => setModal("model")}
