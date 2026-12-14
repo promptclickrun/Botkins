@@ -3,7 +3,7 @@
 // no imports so both apps (and node's test runner) load it alone. The computer's own copy of the stats and the filter checks is
 // desktop/link/task-factory.mjs (used by the CLI and push alerts); test/factory-polish.test.mjs keeps the two the same.
 
-export type FactoryActor = { kind: "bot" | "person"; id: string };
+export type FactoryActor = { kind: "bot" | "person" | "external"; id: string };
 export type FactoryStageEntry = { stageId: string; name: string; enteredAt: number; exitedAt?: number; outcome?: string };
 export type FactoryTask = {
   id: string;
@@ -234,7 +234,7 @@ export function swimlanePatch(mode: SwimlaneMode, key: string): { priority: "low
     if (key === NO_LANE) return { assignee: null };
     const at = key.indexOf(":");
     const kind = key.slice(0, at);
-    return kind === "bot" || kind === "person" ? { assignee: { kind, id: key.slice(at + 1) } } : null;
+    return kind === "bot" || kind === "person" || kind === "external" ? { assignee: { kind, id: key.slice(at + 1) } } : null;
   }
   return null;
 }

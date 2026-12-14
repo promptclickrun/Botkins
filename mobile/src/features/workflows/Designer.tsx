@@ -180,7 +180,7 @@ function Designer({ id }: { id: string }) {
     for (const n of draft.nodes) {
       for (const p of analysis[n.id]?.problems ?? []) out.push({ nodeId: n.id, text: `${n.label}: ${p.message}` });
       if (n.kind === "output" && n.config?.destination !== "github" && !n.config?.card && !n.config?.a2ui && !String(n.config?.template ?? "").trim()) out.push({ nodeId: n.id, text: `${n.label}: the message is empty, so the run fails here.` });
-      if (n.kind === "agent" && !n.config?.botId && !n.config?.botName) out.push({ nodeId: n.id, text: `${n.label}: choose a bot.` });
+      if (n.kind === "agent" && !n.config?.botId && !n.config?.botName && n.config?.actor?.kind !== "external") out.push({ nodeId: n.id, text: `${n.label}: choose a teammate.` });
       if (n.kind === "agent" && !String(n.config?.prompt ?? "").trim()) out.push({ nodeId: n.id, text: `${n.label}: write a prompt.` });
       if (n.kind === "agent" && Array.isArray(n.config?.credentials) && n.config.credentials.length > 0 && externalTrigger && n.config.allowExternalCredentials !== true) {
         out.push({ nodeId: n.id, text: `${n.label}: confirm external-trigger credentials opt-in.` });

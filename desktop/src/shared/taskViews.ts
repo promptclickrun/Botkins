@@ -4,7 +4,7 @@
 
 export type TasksViewMode = "board" | "list" | "epics" | "inbox";
 
-export type TaskActorKind = "bot" | "person";
+export type TaskActorKind = "bot" | "person" | "external";
 export type TaskActor = { kind: TaskActorKind; id: string };
 export type TaskReviewRule = "all" | "any";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
@@ -208,6 +208,7 @@ export function actorDisplayName(
   people: readonly PersonOption[],
 ): string {
   if (!actor) return "Unassigned";
+  if (actor.kind === "external") return "External agent " + actor.id.slice(-8);
   if (actor.kind === "bot") {
     return bots.find((b) => b.id === actor.id)?.name ?? actor.id;
   }

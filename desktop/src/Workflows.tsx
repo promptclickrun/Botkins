@@ -843,6 +843,7 @@ export function WorkflowsView({
         )}
 
         <WorkflowInspector
+          host={state.remote?.using}
           workflow={draft}
           node={selectedNode}
           analysis={selectedNode ? analysis[selectedNode.id] : undefined}

@@ -4,7 +4,9 @@ import { CheckCircle2, Copy, ExternalLink, KeyRound, Plus, RefreshCw, Trash2, Tr
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Linking, Modal, View } from "react-native";
 import type { WorkflowGithubCatalog, WorkflowGithubDelivery, WorkflowGithubStatus, WorkflowNode, WorkflowRun, WorkflowTriggerKind } from "@/link/types";
-import { useBots, useCapability, useChats, useModelsFor, usePart, useRoutines } from "@/state/hooks";
+import { useBots, useCapability, useChats, useModelsFor, usePart, useRoutines, useWorkflows } from "@/state/hooks";
+import { externalActors, workflowTarget } from "../../../../desktop/src/shared/externalActors";
+import { useExternalActors } from "../work/useExternalActors";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Button, Field, Group, IconButton, Label, radius, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
@@ -117,6 +119,7 @@ function StepBody({ workflowId, triggerNodes, runs, isOwner = true, autoOpenCred
         )}
         {(node.kind === "agent" || node.kind === "model") && (
           <AskEditor
+            workflowId={workflowId}
             node={node}
             triggerNodes={triggerNodes}
             isOwner={isOwner}
@@ -1163,6 +1166,7 @@ function GithubOutputEditor({
 }
 
 function AskEditor({
+  workflowId,
   node,
   triggerNodes,
   isOwner,
@@ -1172,6 +1176,7 @@ function AskEditor({
   fields,
   analysis,
 }: {
+  workflowId: string;
   node: WorkflowNode;
   triggerNodes: WorkflowNode[];
   isOwner: boolean;
@@ -1184,13 +1189,21 @@ function AskEditor({
   const cfg = node.config ?? {};
   const bots = useBots();
   // The step's bot runs it on its own computer, with that computer's models.
+  const workflow = useWorkflows().find(w => w.id === workflowId);
+  const directory = useExternalActors(isOwner && node.kind === "agent" && !cfg.credentials?.length);
+  const targets = externalActors(directory, bots, "workflows", workflowId, workflow?.projectId);
+  const externalId = cfg.actor?.kind === "external" ? cfg.actor.id : undefined;
   const { value: models } = useModelsFor(bots.find((b) => b.id === cfg.botId)?.hostId);
   const outputs: { name: string; type?: string; choices?: string[] }[] = Array.isArray(cfg.outputFields) ? cfg.outputFields : [];
   const setOutputs = (next: typeof outputs) => setConfig({ outputFields: next });
   return (
     <View style={{ gap: space.lg }}>
       {node.kind === "agent" ? (
-        <Choice label="Bot" options={bots.map((b) => ({ value: b.id, label: b.name }))} value={cfg.botId ?? bots.find((b) => b.name === cfg.botName)?.id} onChange={(botId: string) => setConfig({ botId, botName: bots.find((b) => b.id === botId)?.name })} />
+        <Choice label="Teammate" options={[
+          ...bots.map(b => ({ value: b.id, label: b.name })),
+          ...targets.map(a => ({ value: `external:${a.id}`, label: `${a.name} (external)` })),
+        ]} value={externalId ? `external:${externalId}` : cfg.botId ?? bots.find(b => b.name === cfg.botName)?.id}
+          onChange={(value: string) => setConfig({ ...workflowTarget(value, targets), botName: bots.find(b => b.id === value)?.name })} />
       ) : (() => {
         const rawModel =
           typeof cfg.model === "string"
@@ -1222,7 +1235,7 @@ function AskEditor({
         return <Choice label="Model" options={options} value={selectedValue} onChange={(model: string) => setConfig({ model: model || undefined })} />;
       })()}
       <TemplateField label="Prompt" value={cfg.prompt ?? ""} onChange={(prompt) => setConfig({ prompt })} fields={fields} problems={problemsFor(analysis, "prompt")} placeholder={node.kind === "agent" ? "What should the bot do?" : "What should the model answer?"} />
-      {node.kind === "agent" && (
+      {node.kind === "agent" && !externalId && (
         <CredentialsSection
           triggerNodes={triggerNodes}
           credentials={Array.isArray(cfg.credentials) ? cfg.credentials : []}

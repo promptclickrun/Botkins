@@ -32,6 +32,8 @@ import type {
 } from "@/link/types";
 import { useBots, useCapability, useMember, usePart, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { externalActors, type ExternalChoice } from "../../../../desktop/src/shared/externalActors";
+import { useExternalActors } from "./useExternalActors";
 import { showToast, useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import {
@@ -117,6 +119,7 @@ export default function TaskEditor() {
 
 /** Horizontal Actor chip picker (bots + people + optional none). */
 function ActorChips({
+  external = [],
   bots,
   people,
   value,
@@ -127,6 +130,7 @@ function ActorChips({
   bots: Bot[];
   people: readonly PersonOption[];
   value: TaskActor | null;
+  external?: ExternalChoice[];
   onChange: (actor: TaskActor | null) => void;
   none?: string;
   disabled?: boolean;
@@ -141,6 +145,8 @@ function ActorChips({
       pointerEvents={disabled ? "none" : "auto"}
     >
       {!!none && <Chip label={none} selected={value === null} onPress={() => onChange(null)} />}
+      {external.map(agent => <Chip key={agent.id} label={`${agent.name} (external)`}
+        selected={value?.kind === "external" && value.id === agent.id} onPress={() => onChange({ kind: "external", id: agent.id })} />)}
       {bots.map((bot) => (
         <Chip
           key={"bot:" + bot.id}
@@ -165,6 +171,7 @@ function ActorChips({
 
 /** Multi-select reviewer chip picker (bots + people). */
 function ReviewerChips({
+  external,
   bots,
   people,
   values,
@@ -174,6 +181,7 @@ function ReviewerChips({
   bots: Bot[];
   people: readonly PersonOption[];
   values: TaskActor[];
+  external: ExternalChoice[];
   onChange: (next: TaskActor[]) => void;
   disabled?: boolean;
 }) {
@@ -191,6 +199,10 @@ function ReviewerChips({
       pointerEvents={disabled ? "none" : "auto"}
     >
       <Chip label="Auto-accept" selected={values.length === 0} onPress={() => onChange([])} />
+      {external.map(agent => {
+        const actor: TaskActor = { kind: "external", id: agent.id };
+        return <Chip key={agent.id} label={`${agent.name} (external)`} selected={values.some(r => sameActor(r, actor))} onPress={() => toggle(actor)} />;
+      })}
       {people.map((person) => {
         const actor: TaskActor = { kind: "person", id: person.id };
         const selected = values.some((r) => sameActor(r, actor));
@@ -302,6 +314,7 @@ function Editor({
   const [projectId, setProjectId] = useState<string | null>(
     task ? (task.projectId ?? null) : (initialProjectId ?? parentEpicInit?.projectId ?? null),
   );
+  const external = externalActors(useExternalActors(), bots, "tasks", task?.id, projectId);
   const [parentId, setParentId] = useState<string | null>(
     task ? (task.parentId ?? null) : initialKind === "epic" ? null : initialParentId,
   );
@@ -448,7 +461,7 @@ function Editor({
   const save = async () => {
     if (!ready) return;
     setSaving(true);
-    const hasBotRev = reviewers.some((r) => r.kind === "bot");
+    const hasBotRev = reviewers.some((r) => r.kind !== "person");
     const hasPersonRev = reviewers.some((r) => r.kind === "person");
     const derivedReview: TaskReviewMode = !reviewers.length ? "auto" : hasBotRev && !hasPersonRev ? "bot" : "person";
     const readyAttachments = attachments
@@ -645,7 +658,7 @@ function Editor({
       {!isEpic && (
         <View>
           <Label>Assignee</Label>
-          <ActorChips bots={shownBots} people={people} value={assignee} onChange={setAssignee} none="Unassigned" disabled={structureLocked} />
+          <ActorChips external={external} bots={shownBots} people={people} value={assignee} onChange={setAssignee} none="Unassigned" disabled={structureLocked} />
         </View>
       )}
 
@@ -657,7 +670,7 @@ function Editor({
       {!isEpic && (
         <View style={{ gap: space.sm }}>
           <Label>Reviewers</Label>
-          <ReviewerChips bots={shownBots} people={people} values={reviewers} onChange={setReviewers} disabled={locked} />
+          <ReviewerChips external={external} bots={shownBots} people={people} values={reviewers} onChange={setReviewers} disabled={locked} />
           {reviewers.length > 1 && (
             <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
               <Segmented options={REVIEW_RULES} value={reviewRule} onChange={setReviewRule} />
