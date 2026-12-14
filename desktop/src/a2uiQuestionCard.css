@@ -75,14 +75,6 @@
 }
 
 /* Small inset padding keeps focus rings unclipped without horizontal overhang. */
-.a2ui-qc-options {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 2px;
-  min-width: 0;
-}
-
 .a2ui-qc-option {
   position: relative;
   display: flex;
@@ -169,7 +161,7 @@
 }
 
 .a2ui-qc-option-label {
-  font-size: 13px;
+  font-size: calc(15px * var(--text-scale));
   font-weight: 500;
   line-height: 1.35;
   color: var(--ink);
@@ -189,7 +181,7 @@
 }
 
 .a2ui-qc-option-desc {
-  font-size: 12px;
+  font-size: calc(13px * var(--text-scale));
   line-height: 1.38;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -240,11 +232,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
   min-width: 0;
   flex-wrap: wrap;
 }
+.a2ui-qc-progress:not(:has(.a2ui-qc-steps)), .a2ui-qc-skipped[hidden] { display: none; }
+.a2ui-qc-progress, .a2ui-qc-steps { flex-wrap: wrap; }
+.a2ui-qc-footer .a2ui-qc-actions { padding-top: 0; }
 
 .a2ui-qc-progress {
   display: inline-flex;

@@ -3,7 +3,8 @@
 // rich fields (desktop/desktop/ask.mjs, approval-fields.mjs) add to it when they are there. The
 // plain logic is shared with the phone in src/shared/askCard.ts.
 import { useEffect, useId, useState } from "react";
-import { ChevronRight, ExternalLink } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, Pencil } from "lucide-react";
+import { DecisionCode, DecisionPages, RequestDetails } from "./DecisionPages";
 import { BotAvatar } from "./Avatar";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
@@ -45,10 +46,16 @@ function useReply(req: AgentRequest) {
   return { busy, error, reply };
 }
 
-function Header({ bot, title, caption, count, waiting, hostName, hostId }: { bot?: Bot; title: string; caption?: string; count: number; waiting?: boolean; hostName?: string; hostId?: string }) {
+export function RequestHeader({ bot, title, caption, count, hostName, hostId, expiresAt }: { bot?: Bot; title: string; caption?: string; count: number; hostName?: string; hostId?: string; expiresAt?: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
   return (
     <header className="ask-head">
-      {bot ? <BotAvatar bot={bot} size={30} state="waiting" /> : <span className="ask-head-dot" aria-hidden="true" />}
+      {bot ? <BotAvatar bot={bot} size={28} state="waiting" animated={false} /> : <span className="ask-head-dot" aria-hidden="true" />}
       <div className="ask-head-words">
         <strong>
           {title}
@@ -60,14 +67,9 @@ function Header({ bot, title, caption, count, waiting, hostName, hostId }: { bot
           )}
         </strong>
         {caption && <small>{caption}</small>}
+        {expiresAt && <small>{expiryCaption(expiresAt, now)}</small>}
       </div>
       {count > 1 && <small className="ask-count">1 of {count}</small>}
-      {waiting && (
-        <span className="ask-badge tone-warning ask-waiting">
-          <span className="ask-pulse" aria-hidden="true" />
-          Waiting on you
-        </span>
-      )}
     </header>
   );
 }
@@ -76,13 +78,13 @@ function Context({ req }: { req: AgentRequest }) {
   const [open, setOpen] = useState(false);
   if (!hasContext(req)) return null;
   return (
-    <div className="ask-context">
+    <>
       <button type="button" className="ask-context-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={14} className={open ? "open" : undefined} aria-hidden="true" />
         {open ? "Hide context" : "Show context"}
       </button>
       {open && (
-        <div className="ask-context-body">
+        <div data-page-group="" className="ask-context-body">
           {req.context?.map((section, i) => (
             <section key={i}>
               <h4>{section.heading}</h4>
@@ -123,7 +125,7 @@ function Context({ req }: { req: AgentRequest }) {
           )}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -169,8 +171,8 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
 
   if (sent && !error)
     return (
-      <section className="request-panel ask-card" role="region" aria-label="Clarifying question">
-        <Header bot={bot} title={questionHeading(botName)} caption={questionCaption(req)} count={count} />
+      <section className="request-panel decision-sheet" role="region" aria-label="Clarifying question">
+        <RequestHeader bot={bot} title={questionHeading(botName)} caption={questionCaption(req)} count={count} />
         <p className="ask-sent" role="status">
           Sent
         </p>
@@ -179,8 +181,8 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
 
   const title = many ? step.prompt : req.title;
   return (
-    <section className="request-panel ask-card" role="region" aria-label="Clarifying question">
-      <Header bot={bot} title={questionHeading(botName)} caption={questionCaption(req)} count={count} waiting hostName={req.hostName} hostId={req.hostId} />
+    <section className="request-panel decision-sheet" role="region" aria-label="Clarifying question">
+      <RequestHeader bot={bot} title={`${botName} · Question`} caption={questionCaption(req)} count={count} hostName={req.hostName} hostId={req.hostId} />
       {req.askedBy && <small className="request-member">Asked by {req.askedBy.name}'s turn</small>}
       {req.detached && <small className="request-member">{DETACHED_LINE}</small>}
       <form
@@ -189,7 +191,7 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
           if (current) next();
         }}
       >
-        <div className="request-scroll" tabIndex={0} aria-label="Request details">
+        <DecisionPages key={step.id} className="request-scroll" label={title}>
           {many && (
             <div className="ask-steps" aria-label={stepLabel(index, steps.length)}>
               <small>{stepLabel(index, steps.length)}</small>
@@ -204,10 +206,10 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
           <p className="request-title">{title}</p>
           {req.summary && index === 0 && <p className="ask-summary">{req.summary}</p>}
           {many && step.description && <p className="ask-summary">{step.description}</p>}
-          {req.preview && <pre>{req.preview}</pre>}
+          {req.preview && <DecisionCode text={req.preview} />}
           {index === 0 && <Context req={req} />}
           {!!step.options.length && (
-            <div className="ask-options" role={step.multiSelect ? "group" : "radiogroup"} aria-label={title}>
+            <div data-page-group="" className="ask-options" role={step.multiSelect ? "group" : "radiogroup"} aria-label={title}>
               {step.options.map((option) => {
                 const on = (picked[step.id] ?? []).includes(option.label) && !(typed[step.id] ?? "").trim();
                 return (
@@ -224,7 +226,7 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
                       setSkipped({ ...skipped, [step.id]: false });
                     }}
                   >
-                    <span className={"ask-mark" + (step.multiSelect ? " square" : "")} aria-hidden="true" />
+                    <span className={"ask-mark" + (step.multiSelect ? " square" : "")} aria-hidden="true">{on && <Check size={14} />}</span>
                     <span className="ask-option-words">
                       <span className="ask-option-label">
                         {option.label}
@@ -240,12 +242,14 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
           )}
           {step.allowCustom && (
             <label htmlFor={id + index} className="ask-custom">
-              {step.options.length ? "Or type your own answer" : "Your answer"}
+              {step.options.length ? <Pencil size={16} aria-hidden="true" /> : "Your answer"}
               <textarea
                 id={id + index}
+                aria-label={step.options.length ? "Write another answer" : "Your answer"}
+                placeholder={step.options.length ? "Write another answer" : undefined}
                 value={typed[step.id] ?? ""}
                 maxLength={32000}
-                rows={2}
+                rows={step.options.length ? 1 : 2}
                 disabled={!!busy}
                 onChange={(e) => {
                   setTyped({ ...typed, [step.id]: e.target.value });
@@ -255,7 +259,7 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
             </label>
           )}
           {many && step.skippable && req.defaultIfSkipped && <small className="ask-default">If you skip it: {req.defaultIfSkipped}</small>}
-        </div>
+        </DecisionPages>
         <div className="request-controls">
           {index > 0 ? (
             <button type="button" disabled={!!busy} onClick={() => setIndex(index - 1)}>
@@ -285,21 +289,16 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
 
 export function ApprovalCard({ req, bot, botName, count }: { req: AgentRequest; bot?: Bot; botName: string; count: number }) {
   const [always, setAlways] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [lastPage, setLastPage] = useState(false);
   const { busy, error, reply } = useReply(req);
   const badges = approvalBadges(req);
   const rows = approvalRows(req);
-  useEffect(() => {
-    if (!req.expiresAt) return;
-    const timer = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(timer);
-  }, [req.expiresAt]);
   const shown = decisionText;
   return (
-    <section className="request-panel ask-card" role="region" aria-label="Approval request">
-      <Header bot={bot} title={approvalHeading(req, botName)} caption={expiryCaption(req.expiresAt, now)} count={count} hostName={req.hostName} hostId={req.hostId} />
+    <section className="request-panel decision-sheet" role="region" aria-label="Approval request">
+      <RequestHeader bot={bot} title={shown(approvalHeading(req, botName))} expiresAt={req.expiresAt} count={count} hostName={req.hostName} hostId={req.hostId} />
       {req.askedBy && <small className="request-member">Asked by {req.askedBy.name}'s turn</small>}
-      <div className="request-scroll" tabIndex={0} aria-label="Request details">
+      <DecisionPages className="request-scroll" onLastPage={setLastPage}>
         {!!badges.length && (
           <div className="ask-badges">
             {badges.map((badge) => (
@@ -312,9 +311,9 @@ export function ApprovalCard({ req, bot, botName, count }: { req: AgentRequest; 
         {/* An approval is a decision: its words go through the rule for such text (src/pluginStarts.ts). */}
         <p className="request-title">{shown(req.title)}</p>
         {req.label && <small className="request-label">{shown(req.label)}</small>}
-        {req.preview && <pre className="ask-command">{shown(req.preview)}</pre>}
+        {req.preview && <DecisionCode text={shown(req.preview)} />}
         {!!rows.length && (
-          <dl className="ask-details">
+          <dl data-page-group="" className="ask-details">
             {rows.map(([name, value]) => (
               <div key={name}>
                 <dt>{name}</dt>
@@ -324,10 +323,7 @@ export function ApprovalCard({ req, bot, botName, count }: { req: AgentRequest; 
           </dl>
         )}
         {req.detail && (
-          <details className="request-raw" open={req.preview ? undefined : true}>
-            <summary>Full request</summary>
-            <pre>{shown(req.detail)}</pre>
-          </details>
+          <RequestDetails text={shown(req.detail)} expanded={!req.preview} />
         )}
         {req.remember && (
           <label className="ask-always">
@@ -335,12 +331,12 @@ export function ApprovalCard({ req, bot, botName, count }: { req: AgentRequest; 
             {rememberCheckLabel(req.remember)}
           </label>
         )}
-      </div>
+      </DecisionPages>
       <div className="request-controls">
         <button type="button" disabled={!!busy} onClick={() => void reply({ action: "deny" }, "deny")}>
           Deny
         </button>
-        <button className="primary" type="button" disabled={!!busy} onClick={() => void reply({ action: always && req.remember ? "remember" : "approve" }, "approve")}>
+        <button className="primary" type="button" disabled={!!busy || !lastPage} onClick={() => void reply({ action: always && req.remember ? "remember" : "approve" }, "approve")}>
           {always && req.remember ? "Always allow" : "Approve"}
         </button>
       </div>

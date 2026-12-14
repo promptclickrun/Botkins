@@ -55,6 +55,7 @@ function loadSurface(
     },
   );
   return phoneModule("../src/features/chat/A2uiSurface", {
+    "./WalletPanel": { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": {
       BlurView: "BlurView",
@@ -2073,5 +2074,4 @@ test("Mobile A2uiSurface preview mode isolates all host fallbacks while keeping 
   });
   assert.equal(tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox")!.findAllByType("Polyline" as never).length, 0);
 });
-
 

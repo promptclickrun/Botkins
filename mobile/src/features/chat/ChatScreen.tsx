@@ -11,7 +11,7 @@ import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "ex
 import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Keyboard, Platform, Pressable, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCanvas";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -802,11 +802,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: windowHeight } = useWindowDimensions();
   const screenHeight = sheet?.height ?? windowHeight;
-  // A bot's request leaves room for the bar above it and the composer below it, also over the keyboard.
+  // The request overlay shares the chat's keyboard-adjusted viewport.
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const visibleChatHeight = Math.max(240, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 120);
-  const requestRoom = Math.max(200, Math.min(screenHeight * 0.6, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 168));
+  const [requestHeight, setRequestHeight] = useState(0);
+  const [foldedRequest, setFoldedRequest] = useState<string>();
   const ledgerMaxHeight = Math.max(88, Math.min(280, Math.round(visibleChatHeight * 0.42)));
   const chat = useChat(chatId);
   const context = useApp((state) => chatContext(state, chat));
@@ -1368,7 +1369,13 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? todoHeight + space.sm : 0;
-  const slotCounts = { requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
+  const request = canChat ? requests[0] : undefined;
+  const folded = request && foldedRequest === request.id;
+  const foldRequest = () => {
+    Keyboard.dismiss();
+    setFoldedRequest(request?.id);
+  };
+  const slotCounts = { requests: folded ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
   const room = { top: topBar + banners, dock: listDock + todoRoom, bottom: dock + todoRoom };
@@ -1408,7 +1415,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {!paneId && !sheet && header}
       {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }} onLayout={event => setRequestHeight(Math.floor(event.nativeEvent.layout.height))}>
         {!view && !pending.length ? (
           <View style={{ flex: 1, justifyContent: "center" }}>
             <Loading />
@@ -1464,9 +1471,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               <ComposerSlot
                 counts={slotCounts}
                 parts={{
-                  request: canChat && requests[0] ? (
+                  request: folded ? (
                     <View style={{ paddingHorizontal: space.md }}>
-                      <RequestPanel key={requests[0].id} request={requests[0]} bot={bots.get(requests[0].botId) ?? bot} maxHeight={requestRoom} count={requests.length} />
+                      <Chip label={requests.length > 1 ? `${requests.length} requests` : request.kind === "permission" ? "Review approval" : "Review request"} onPress={() => setFoldedRequest(undefined)} />
                     </View>
                   ) : undefined,
                   side: side ? (
@@ -1528,6 +1535,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             </View>
           </View>
         </View>
+        {request && (
+          <View accessibilityViewIsModal onAccessibilityEscape={foldRequest} style={[StyleSheet.absoluteFill, { display: folded ? "none" : "flex", justifyContent: "flex-end", alignItems: "center", padding: space.sm }]}>
+            <Pressable accessibilityLabel="Minimize request" accessibilityRole="button" onPress={foldRequest} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
+            <View style={{ width: "100%", maxWidth: 560, flexShrink: 1 }}>
+              <RequestPanel key={request.id} request={request} bot={bots.get(request.botId) ?? bot} maxHeight={Math.max(120, (requestHeight || visibleChatHeight) - insets.top - 2 * space.sm)} count={requests.length} onFold={foldRequest} onReveal={() => setFoldedRequest(undefined)} />
+            </View>
+          </View>
+        )}
       </View>
       <Animated.View style={spacer} />
     </View>

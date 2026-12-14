@@ -4,7 +4,7 @@
 // (single active player, https/Botkins-served URLs only, no autoplay with sound), two-way function
 // calls (callRendererFunction <-> rendererFunctionResponse, callAgentFunction <-> agentFunctionResponse),
 // and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off mode.
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "./shared/paymentReview";
 import { WalletPanel } from "./WalletPanel";
@@ -113,6 +113,7 @@ import A2uiQuestionCard, {
   type A2uiQuestionOption,
 } from "./A2uiQuestionCard";
 import { BotAvatar, type AvatarState } from "./Avatar";
+import { DecisionPages } from "./DecisionPages";
 import { errorText } from "./SettingsRows";
 import type {
   A2uiActionPayload,
@@ -308,6 +309,7 @@ type Props = {
   chatId: string;
   surface: A2uiSurfaceData;
   bots?: BotRecord[];
+  author?: BotRecord;
   spaces?: AccessibleSpace[];
   rich?: boolean;
   readOnly?: boolean;
@@ -442,6 +444,7 @@ export default function A2uiSurface({
   chatId,
   surface,
   bots,
+  author,
   spaces,
   rich = true,
   readOnly = false,
@@ -1109,7 +1112,9 @@ export default function A2uiSurface({
   const rootRenderId = unwrapCardId("root");
   const unwrapRootCard = rootRenderId !== "root";
   const rootRenderComp = byId.get(rootRenderId);
-  const isFramelessRoot = Boolean(rootRenderComp && SELF_CONTAINED_ROOT_COMPONENTS.has(rootRenderComp.component));
+  const checkout = surface.surfaceId.startsWith("payment_approval_") && rootRenderComp?.component === "Column" &&
+    Array.isArray(rootRenderComp.children) && (rootRenderComp.children.includes("payment_review") || rootRenderComp.children.includes("payment_wallet"));
+  const isFramelessRoot = checkout || Boolean(rootRenderComp && SELF_CONTAINED_ROOT_COMPONENTS.has(rootRenderComp.component));
   const rootA11yLabel =
     unwrapRootCard && rootComp?.["@accessibility"]?.label !== undefined
       ? resolveDynamicString(rootComp["@accessibility"].label, dataModel, { scopePath: "" })
@@ -1128,6 +1133,13 @@ export default function A2uiSurface({
         {expandedDismissed && renderNode(rootRenderId, { scopePath: "" }, 0)}
       </section>
     );
+  }
+
+  function decisionContext(kind: string) {
+    return <div className="decision-context">
+      {author && <><BotAvatar bot={author} size={28} animated={false} /><strong>{author.name}</strong> · </>}
+      {kind}
+    </div>;
   }
 
   function renderChildren(children: unknown, ctx: RenderCtx, depth: number, inline = false): ReactNode {
@@ -1521,6 +1533,15 @@ export default function A2uiSurface({
         const approveLabel = comp.approveLabel !== undefined ? resolveDynamicString(comp.approveLabel, dataModel, ctx) : "Approve";
         const rejectLabel = comp.rejectLabel !== undefined ? resolveDynamicString(comp.rejectLabel, dataModel, ctx) : "Reject";
         const riskTone = risk === "high" ? "negative" : risk === "medium" ? "warning" : "positive";
+        const child = typeof comp.child === "string" ? byId.get(comp.child) : undefined;
+        const details = <>
+          {summary && <p className="a2ui-text decision-summary">{summary}</p>}
+          {status === "pending" && child?.component === "Column" && Array.isArray(child.children) ? (
+            <div data-page-group="">
+              {child.children.map((id, i) => <div key={i} className="decision-item">{renderNode(String(id), ctx, depth + 2)}</div>)}
+            </div>
+          ) : typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
+        </>;
         const handleDecision = async (decision: "approved" | "rejected", actionObj: any) => {
           if (readOnly || busyId !== null) return;
           setOptimisticApprovals((prev) => ({ ...prev, [comp.id]: { decision, syncing: true } }));
@@ -1542,10 +1563,11 @@ export default function A2uiSurface({
         };
         return (
           <div
-            className={`a2ui-botkins-card a2ui-approval-card status-${status}${isOptimisticPending ? " is-optimistic" : ""}`}
+            className={`a2ui-botkins-card a2ui-approval-card status-${status}${status === "pending" ? " decision-sheet" : ""}${isOptimisticPending ? " is-optimistic" : ""}`}
             style={weightStyle}
             aria-label={a11yLabel || title}
           >
+            {status === "pending" && decisionContext("Approval")}
             <div className="a2ui-botkins-card-head">
               <span className="a2ui-botkins-card-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <ShieldAlert size={15} aria-hidden="true" />
@@ -1558,20 +1580,9 @@ export default function A2uiSurface({
                 </span>
               </div>
             </div>
-            {summary && <p className="a2ui-text">{summary}</p>}
-            {typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
+            {status === "pending" && (summary || child) ? <DecisionPages label={title}>{details}</DecisionPages> : details}
             {status === "pending" && (Boolean(comp.approveAction) || Boolean(comp.rejectAction)) && (
-              <div className="a2ui-row" style={{ gap: 8 }}>
-                {Boolean(comp.approveAction) && (
-                  <button
-                    type="button"
-                    className="a2ui-btn primary"
-                    disabled={readOnly || busyId !== null}
-                    onClick={() => void handleDecision("approved", comp.approveAction)}
-                  >
-                    {approveLabel}
-                  </button>
-                )}
+              <div className="decision-actions">
                 {Boolean(comp.rejectAction) && (
                   <button
                     type="button"
@@ -1580,6 +1591,16 @@ export default function A2uiSurface({
                     onClick={() => void handleDecision("rejected", comp.rejectAction)}
                   >
                     {rejectLabel}
+                  </button>
+                )}
+                {Boolean(comp.approveAction) && (
+                  <button
+                    type="button"
+                    className="a2ui-btn primary"
+                    disabled={readOnly || busyId !== null}
+                    onClick={() => void handleDecision("approved", comp.approveAction)}
+                  >
+                    {approveLabel}
                   </button>
                 )}
               </div>
@@ -4027,6 +4048,7 @@ export default function A2uiSurface({
 
         return (
           <A2uiQuestionCard
+            context={decisionContext("Question")}
             key={compKey}
             id={compKey}
             questions={questions}
@@ -4159,6 +4181,24 @@ export default function A2uiSurface({
         );
       }
       case "Column": {
+        // The host sends checkout as Card > Column. Keep the catalog buttons
+        // (including confirmation, read-only and Link routing) intact.
+        if (checkout && comp === rootRenderComp && Array.isArray(comp.children)) {
+          const children = comp.children.map(String);
+          const actions = ["payment_cancel", "payment_wallet", "payment_review", "payment_show_browser"];
+          const details = children.filter(child => child !== "title" && child !== "amount_metric" && !actions.includes(child));
+          return <div className="a2ui-botkins-card decision-sheet" style={weightStyle} aria-label={a11yLabel}>
+            {decisionContext("Checkout")}
+            <div className="decision-merchant">{renderNode("title", ctx, depth + 1)}</div>
+            <DecisionPages label="Order details">
+              {details.map(child => <div key={child} className="decision-item">{renderNode(child, ctx, depth + 1)}</div>)}
+            </DecisionPages>
+            {children.includes("amount_metric") && renderNode("amount_metric", ctx, depth + 1)}
+            <div className="decision-actions">
+              {actions.filter(action => children.includes(action)).map(action => <Fragment key={action}>{renderNode(action, ctx, depth + 1)}</Fragment>)}
+            </div>
+          </div>;
+        }
         const style: CSSProperties = {
           ...weightStyle,
           ...(typeof comp.justify === "string" && JUSTIFY_MAP[comp.justify] ? { justifyContent: JUSTIFY_MAP[comp.justify] } : {}),

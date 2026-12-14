@@ -1692,6 +1692,7 @@ function ChatViewBody({
             key={surface.surfaceId}
             chatId={chat.id}
             surface={surface}
+            author={speakerOf(m.botId)}
             bots={state.bots}
             spaces={state.spaces}
             openChat={openChat}
@@ -2078,6 +2079,7 @@ function ChatViewBody({
                       key={surface.surfaceId}
                       chatId={chat.id}
                       surface={surface}
+                      author={speakerOf(m.botId)}
                       bots={state.bots}
                       spaces={state.spaces}
                       openChat={openChat}
@@ -2128,6 +2130,7 @@ function ChatViewBody({
                     key={surface.surfaceId}
                     chatId={chat.id}
                     surface={surface}
+                    author={speakerOf(m.botId)}
                     bots={state.bots}
                     spaces={state.spaces}
                     openChat={openChat}
@@ -2499,6 +2502,7 @@ function ChatViewBody({
                         key={surface.surfaceId}
                         chatId={chat.id}
                         surface={surface}
+                        author={speakerOf(message.botId)}
                         bots={state.bots}
                         spaces={state.spaces}
                         openChat={openChat}

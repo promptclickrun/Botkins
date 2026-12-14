@@ -663,7 +663,7 @@ export default function Composer({
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             // ArrowUp from an empty box (no text and no chips) goes to the request waiting over it, to answer it from the keyboard (shared/composerStack.ts).
-            const request = e.currentTarget.closest(".composewrap")?.querySelector<HTMLElement>(".request-panel button:not([disabled])");
+            const request = e.currentTarget.closest(".composewrap")?.querySelector<HTMLElement>(".request-panel button:not(:disabled, [data-off-page], [data-off-page] *)");
             if (focusRequestOnArrowUp({ key: e.key, empty: !draft.trim() && !mentions.length && !refs.length, menuOpen: !!(show || mentioning || visible), request: !!request, modifiers: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
               e.preventDefault();
               request!.focus();

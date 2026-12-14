@@ -26,7 +26,7 @@ test("phone question panel sends only the selected external decision to the orig
     "./request/parts": {
       Frame: ({ children, actions }: { children: ReactNode; actions: ReactNode }) => el("View", null, children, actions),
       Pair: ({ quiet, main }: Record<string, { render(): ReactNode }>) => el("View", null, quiet.render(), main.render()),
-      ChoiceRow: "ChoiceRow", useReveal: () => ({}),
+      ChoiceGroup: "ChoiceGroup", ChoiceRow: "ChoiceRow", useReveal: () => ({}),
     },
   });
   const request = { kind: "question", id: "inbox-q", chatId: "chat", botId: "pip", time: 1,

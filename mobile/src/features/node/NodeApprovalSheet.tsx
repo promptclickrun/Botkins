@@ -4,10 +4,10 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { ShieldAlert, ShieldCheck } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { looksDangerous, wordsFor } from "@/features/chat/request/logic";
-import { Code, Disclosure, HOLD_EXTRA, HoldToAllow, Pair } from "@/features/chat/request/parts";
+import { looksDangerous, reviewBlocks, wordsFor } from "@/features/chat/request/logic";
+import { Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, Pair } from "@/features/chat/request/parts";
 import { switchToHost, whenSynced } from "@/features/open/opening";
 import type { AgentRequest, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
@@ -41,6 +41,7 @@ export default function NodeApprovalSheet() {
   }>();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const [height, setHeight] = useState(0);
   const [ready, setReady] = useState(!host);
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -113,16 +114,8 @@ export default function NodeApprovalSheet() {
     `Target: ${request.targetHostName || hostName}`,
   ].filter(Boolean);
 
-  return (
-    <View style={{ flex: 1, paddingBottom: Math.max(insets.bottom, space.lg) }}>
-      <ScrollView
-        contentContainerStyle={{
-          paddingHorizontal: space.xl,
-          paddingTop: space.xl,
-          paddingBottom: space.lg,
-          gap: space.md,
-        }}
-      >
+  const missing = request.review && !request.detail;
+  const header = (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <View
             style={{
@@ -140,45 +133,15 @@ export default function NodeApprovalSheet() {
             <T variant="footnote" color="muted">
               Node host approval
             </T>
-            <T variant="subhead" weight="600" numberOfLines={2}>
+            <T variant="subhead" weight="600">
               {shownText(subtitleParts.join(" · "))}
             </T>
           </View>
         </View>
 
-        <T variant="headline" selectable>
-          {shownText(request.title)}
-        </T>
-
-        {!!request.label && (
-          <T variant="subhead" color="muted" selectable>
-            {shownText(request.label, { lines: true })}
-          </T>
-        )}
-
-        {!!request.preview && (
-          <Code danger={danger}>{shownText(request.preview, { lines: true })}</Code>
-        )}
-
-        {!!request.detail &&
-          (request.preview && !request.review ? (
-            <Disclosure title="Full request">
-              <Code>{shownText(request.detail, { lines: true })}</Code>
-            </Disclosure>
-          ) : (
-            <Code danger={danger}>{shownText(request.detail, { lines: true })}</Code>
-          ))}
-      </ScrollView>
-
-      <View
-        style={{
-          paddingHorizontal: space.xl,
-          paddingTop: space.md,
-          borderTopWidth: 1,
-          borderTopColor: colors.line,
-          gap: space.xs,
-        }}
-      >
+  );
+  const actions = missing ? <Button title="Deny" disabled={!!busy} onPress={() => void respond({ action: "deny" }, "deny")} /> : (
+      <View style={{ gap: space.xs }}>
         <Pair
           quiet={{
             label: words.quiet,
@@ -249,6 +212,24 @@ export default function NodeApprovalSheet() {
             }
           />
         )}
+      </View>
+  );
+  return (
+    <View style={{ flex: 1, paddingHorizontal: space.sm, justifyContent: "flex-end", paddingBottom: Math.max(insets.bottom, space.lg) }}>
+      <View onLayout={event => setHeight(event.nativeEvent.layout.height)} style={{ flex: 1, justifyContent: "flex-end" }}>
+        <View style={{ flexShrink: 1, borderRadius: radius.xl, backgroundColor: colors.raised, overflow: "hidden" }}>
+          <View style={{ width: 46, height: 5, borderRadius: radius.pill, backgroundColor: colors.lineStrong, alignSelf: "center", marginVertical: space.sm }} />
+          <Frame key={request.id} review deny={() => void respond({ action: "deny" }, "deny")} room={Math.max(100, height - 2 * space.sm - 5)} actions={actions}>
+            {header}
+            <T variant="title2" selectable>{shownText(request.title)}</T>
+            {!!request.label && <T variant="subhead" color="muted" selectable>{shownText(request.label, { lines: true })}</T>}
+            {!!request.preview && <Code danger={danger}>{shownText(request.preview, { lines: true })}</Code>}
+            {missing && <T color="danger">The full request is missing. You can’t approve it.</T>}
+            {!!request.detail && (request.preview && !request.review ? (
+              <Disclosure title="Full request"><Code>{shownText(request.detail, { lines: true })}</Code></Disclosure>
+            ) : reviewBlocks(shownText(request.detail, { lines: true })).map((block, i) => <Code key={i} danger={danger}>{block}</Code>))}
+          </Frame>
+        </View>
       </View>
     </View>
   );

@@ -79,6 +79,7 @@ function loadMobileSurface(workflow?: { alert: Function; action: Function }) {
     },
   );
   return phoneModule("../src/features/chat/A2uiSurface", {
+    "./WalletPanel": { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": { BlurView: "BlurView" },
     "expo-clipboard": { setStringAsync: async () => true },
