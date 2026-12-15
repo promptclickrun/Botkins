@@ -209,15 +209,24 @@ Every other part of the workspace has commands too: chats, routines, projects, t
 
 ## Tools and skills
 
-A **tool** is something a bot can call. One that you add is an MCP server: a program that this computer starts, or a web address. A **skill** is a set of instructions that a bot reads when a task needs them. Each bot has every tool and skill that is on, unless you take one from that bot.
+A **tool** is something a bot can call. One that you add is an MCP server: a program that this computer starts, or a web address. A **skill** is a set of instructions that a bot reads when a task needs them.
+
+**Choose who gets a new item.** With no flags, a bot's shell installs it only for the calling bot (`BOTKINS_BOT_ID`). In a terminal with no bot context you must choose. Repeat `--bot <name|id>` for the exact list. The caller gets it only if listed. `--all-bots` includes every current and future bot. Do not combine these options. Use IDs from `botkins bots list` if names repeat. A missing or ambiguous bot stops the whole install.
+
+This applies to `skills add`, `install`, `upload` and `add-folder`, `tools add`, `connect` and `import`, and `marketplace install` for skills and packs. Place the options before `--` and keep them on retries. In Settings, choose one or more bots under **Use for**, or choose **All bots**. Replacing an existing skill or updating a server keeps its assignments. Use the bot's own switches to change them later.
+
+If a bot has a learned, template or private Market skill with the same name, `botkins bots skills` controls that copy. Renaming the shared skill keeps its own assignments. Retiring or removing the private copy reveals the shared one only if that bot has access.
 
 ```sh
-botkins tools add files --command npx --env API_KEY -- -y @example/files-mcp
-botkins tools add search --url https://mcp.example.com/v1 --header Authorization
-botkins tools add legacy --url https://mcp.example.com/sse --sse
+botkins tools add files --bot Nova --command npx --env API_KEY -- -y @example/files-mcp
+botkins tools add search --bot Nova --bot Pip --url https://mcp.example.com/v1 --header Authorization
+botkins tools add legacy --all-bots --url https://mcp.example.com/sse --sse
+botkins tools import servers.json --bot Pip
 botkins tools list
 botkins tools test files
-botkins skills add weekly-report --description "Use for the Friday report." --instructions-file report.md
+botkins skills add weekly-report --bot Nova --description "Use for the Friday report." --instructions-file report.md
+botkins skills upload notes.md --bot Nova --bot Pip
+botkins skills add-folder ./reports --all-bots
 botkins bots tools Nova --off search
 botkins bots tools list Nova
 botkins bots tools set Nova phone off
@@ -259,7 +268,8 @@ Use `--sse` only for servers that use the older MCP SSE transport. Pi connects t
 - `botkins tools catalog [--category <id>]` lists the apps you can add without typing an address. `botkins tools connect <id>` adds one: an app that signs in with a browser is signed in next with `botkins tools sign-in`; a key is asked for without showing it, or read with `--secrets <path>` (`{ "key": "value" }`, `-` for standard input); an app that is a program shows the exact line that will run and needs your yes (`--yes` with no terminal). Run it again with `--secrets` to give an app a new key.
 - `botkins skills add-script <name> --description <text> (--script <text> | --script-file <path>) [--hint <text>] [--options <json>]` makes a script command: a slash command that runs a script on this computer with no model (`/name some words` in any chat). It shows the whole script and its revision (a hash of the name, description and script) first, and asks; with no terminal, read it with no flag (exit code 2), show it to the person, and run the command again with `--yes --revision <the revision>`: the yes is for that script only, and the service refuses a revision that is not the script's. The same holds for the socket call (`skills.saveScript` needs `{ agreed: true, revision }`, and `skills.review` gives the revision). Typing a script command through `botkins chat <bot> -m "/name words"` (or `chat.send`) shows the command and its words and asks too, and with no terminal needs `--yes`: the words after the name are a bot's to choose. A script runs without Botkins' own secrets or the usual credential variables (names with TOKEN, SECRET, PASSWORD, API_KEY and the like, and every BOTKINS_ variable but BOTKINS_SOCKET and BOTKINS_DATA_DIR). The words after the name reach the script in `$BOTKINS_ARGS` and on standard input. No bot is offered it as a skill. A routine whose prompt is `/name words`, or a task whose details (else title) are, runs the script with no model and its output is the result. So `botkins routines add|edit|duplicate` and `botkins tasks add|edit|move|start` show the command, its words and its script when they save or start one, and ask; with no terminal they need `--yes`. At the socket those calls carry `{ "agreed": true }` as the last argument once the person agreed (`routines.add` also takes `fastSchedule`), and are refused with the code `NEEDS_SCRIPT_YES` and the text to show without it. A team member whose role may use skills can run one by typing it; only the owner adds, changes or removes one. `botkins skills show <name>` prints the script. `--hint` (what to type after the name) and `--options` (a JSON list of subcommands, `{name, description, hint, options}`, up to 3 levels) are what the "/" menu suggests; a change that gives neither keeps the ones it has, and `--options '[]'` removes them. The revision covers them too; the script's SHA-256 pin is of the script alone.
 - `botkins skills upload <file>` imports Markdown or a zip and enables each skill. To use the skills.sh catalog, run `botkins skills search <query>`, read `botkins skills preview <id>`, then use its ten-minute token with `botkins skills install <preview-token>`.
-- `botkins skills edit`, `remove`, `enable` and `disable` change a skill. `botkins skills add-folder <path>` adds a skill from its folder, or links a folder of skills. The folder must be in the home folder of the user that runs Botkins, or on a plugged-in disk; `botkins folders` lists what you can choose, and on a server you copy the folder there first. A plugin folder is not taken as a folder of skills, because a plugin can run commands.
+- `botkins skills edit`, `remove`, `enable` and `disable` change a skill. `botkins skills add-folder <path> --bot Nova` copies one skill or links a folder of skills. A copied skill keeps the name in `SKILL.md`. Without a name, `Weekly Report` becomes `weekly-report`. A linked skill uses the folder's bot selection when it first becomes available, even if another copy previously took precedence. Later per-bot changes stick while the same folder supplies the skill.
+- Choose a folder in your home folder or on a connected disk. `botkins folders` lists the available locations. On a server, copy the folder there first. A plugin folder is not taken as a folder of skills, because a plugin can run commands.
 - **A skill's header and the question.** A skill is a folder with a `SKILL.md`, and that file has a header with the skill's `name` and `description`. A header can have more keys. In other tools, `allowed-tools` lets a skill use tools with no question, and `hooks` or `mcp-servers` start programs. In Botkins a skill's header does none of that: Botkins asks before a command runs, as it does with no skill, and the header starts nothing. A check that uses the real runtime holds this for each version of the runtime (`test/skill-allowed-tools-live.mjs`).
 - **Code Mode.** With the default Botkins harness, run `botkins preferences set codeMode on` to let a bot combine allowed Botkins tools in a JavaScript program and return just the result. Use `botkins preferences set codeMode off` to disable it. It defaults to off and takes effect on the next turn.
 - **Keep chats warm.** The Botkins harness leaves this off by default. Use `botkins preferences set cacheWarming on` to send a keep-alive every 5 minutes for up to an hour from the latest regular model request. Each idle chat can make up to 11 extra requests. These use tokens and may cost extra. Use `botkins preferences set cacheWarming off` to stop further requests. The separate `longPromptCache` option asks for longer retention without sending extra requests.
@@ -306,7 +316,7 @@ botkins plugins bots memory --bot Nova
 
 ## Apps (Composio)
 
-Marketplace › Apps: the apps of your own Composio account. The computer's Composio tool (the tool at `https://connect.composio.dev/mcp`) does the work with its own sign-in, so the apps you connect are the ones your bots can use. Sign it in once: Sign in with Composio in the app's window, or `botkins tools add composio --url https://connect.composio.dev/mcp` and then `botkins tools sign-in composio`.
+Marketplace › Apps: the apps of your own Composio account. The computer's Composio tool (the tool at `https://connect.composio.dev/mcp`) does the work with its own sign-in. Choose which bots can use it when you sign in with Composio in the app's window, or run `botkins tools add composio --bot Nova --url https://connect.composio.dev/mcp` and then `botkins tools sign-in composio`.
 
 ```sh
 botkins apps list gmail

@@ -2,7 +2,7 @@
 // their accounts. Screens read it with useComposio and call its actions; no network code lives in them.
 import * as WebBrowser from "expo-web-browser";
 import { create } from "zustand";
-import type { McpServer } from "@/link/types";
+import type { InstallBots, McpServer } from "@/link/types";
 import { api } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { signIn as authSignIn, signOut as authSignOut, grantForComputer, loadSession, MCP_URL, onSignInEnded, REDIRECT_URI, SignInEnded } from "./auth";
@@ -51,7 +51,7 @@ export type ComposioState = {
   connect(slug: string): Promise<boolean>;
   cancelConnect(slug: string): void;
   removeAccount(slug: string, accountId: string): Promise<void>;
-  enableForBots(): Promise<void>;
+  enableForBots(bots: InstallBots | undefined, current: () => boolean): Promise<void>;
 };
 
 const isActive = (account: Account) => account.status === "active";
@@ -322,26 +322,30 @@ export const useComposio = create<ComposioState>((set, get) => ({
     }
   },
 
-  async enableForBots() {
+  async enableForBots(bots, current) {
     if (get().botsBusy) return;
     set({ botsBusy: true });
     try {
       const parts = useApp.getState().parts;
       const server = findServer(parts.mcp);
-      const id = server?.id ?? (await api.saveMcpServer({ name: "composio", type: "http", url: MCP_URL, oauth: {} }));
+      if (!current() || (!server && !bots)) throw new Error("Choose bots on the current computer.");
+      const id = server?.id ?? (await api.saveMcpServer({ name: "composio", type: "http", url: MCP_URL, oauth: {}, bots }));
+      if (!current()) throw new Error("Reconnect to the same computer to finish signing in.");
       if (server && !server.enabled) await api.setMcpServerEnabled(id, true);
+      if (!current()) throw new Error("Reconnect to the same computer to finish signing in.");
       const auth = server?.auth;
       const signedIn = !!server && (auth?.type !== "oauth" || (auth.signedIn && !auth.needsSignIn));
       if (signedIn) {
-        showToast("Your bots can use these apps", "success");
+        showToast("Connected for assigned bots", "success");
         return;
       }
       if (parts.meta?.capabilities.includes("adoptMcpSignIn")) {
         // The computer gets a grant of its own: refresh tokens rotate, so one can't be shared.
         const grant = await grantForComputer();
         if (!grant) return;
+        if (!current()) throw new Error("Reconnect to the same computer to finish signing in.");
         await api["link.adoptMcpSignIn"](id, grant);
-        showToast("Your bots can use these apps", "success");
+        showToast("Connected for assigned bots", "success");
       } else {
         await api.signInMcpServer(id);
         showToast("Finish signing in on your computer");

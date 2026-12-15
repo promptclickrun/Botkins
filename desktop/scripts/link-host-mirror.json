@@ -38,6 +38,7 @@
     "grant.mjs",
     "index.mjs",
     "input.mjs",
+    "install-bots.mjs",
     "json-cache.mjs",
     "main-chat.mjs",
     "managers.mjs",

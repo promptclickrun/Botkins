@@ -34,6 +34,8 @@ import { profileFiles, readProfile } from "./bot-profile-files.mjs";
 import { rebuildDomainsForBot, rebuildPeopleIndexForBot } from "./people-graph.mjs";
 import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
+import { applyInstallDefaults, assignInstall, forgetBotSwitches, sharedSkillOff } from "./link/install-bots.mjs";
+import { parseSkill } from "./link/skill-format.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
 import { helperSessionId } from "./teamwork.mjs";
@@ -488,6 +490,12 @@ function chatSchedulesOf(chats) {
   return list;
 }
 
+function customSkillName(dir) {
+  const file = join(dir, "SKILL.md");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+  return parseSkill(readFileSync(file, "utf8").slice(0, 60000), basename(dir)).name;
+}
+
 function listCustomSkillDirs(ws) {
   const skillsDir = join(ws.dir, "skills");
   if (!existsSync(skillsDir)) return [];
@@ -495,7 +503,8 @@ function listCustomSkillDirs(ws) {
   for (const entry of readdirSync(skillsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
     const full = join(skillsDir, entry.name);
-    if (existsSync(join(full, "SKILL.md"))) out.push({ name: entry.name, dir: full });
+    const name = customSkillName(full);
+    if (name) out.push({ name, dir: full });
   }
   return out;
 }
@@ -1198,8 +1207,7 @@ export function inspectLocalWorkspace(ws) {
     const profiles = readBotProfileMap(ws, bot.id);
     const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === bot.id);
     const projectRefs = listBotProjectRefs(ws, bot.id, chats, panels);
-    const offSkills = new Set(Array.isArray(bot.skillsOff) ? bot.skillsOff : []);
-    const enabledCustomSkills = customSkills.filter((skill) => !offSkills.has(skill.name)).map((skill) => skill.name);
+    const enabledCustomSkills = customSkills.filter((skill) => !sharedSkillOff(ws.state, bot, skill.name)).map((skill) => skill.name);
     const botPlugins = pluginRecords
       .filter((row) => row.enabled && (row.bots === "all" || (Array.isArray(row.bots) && row.bots.includes(bot.id))))
       .map((row) => ({ id: row.id, name: row.name || row.id }));
@@ -1575,10 +1583,9 @@ export function exportBotBundle(
   });
 
   // Collect custom skills enabled for this bot.
-  const offSkills = new Set(Array.isArray(bot.skillsOff) ? bot.skillsOff : []);
   const skills = listCustomSkillDirs(ws)
-    .filter((skill) => !offSkills.has(skill.name))
-    .map((skill) => ({ name: skill.name, files: readSkillFiles(skill.dir) }))
+    .filter((skill) => !sharedSkillOff(ws.state, bot, skill.name))
+    .map((skill) => ({ name: basename(skill.dir), files: readSkillFiles(skill.dir) }))
     .filter((skill) => skill.files.length > 0);
 
   // Plugin enablement metadata only (never secrets or unreviewed local executables).
@@ -2199,9 +2206,17 @@ export function readBackImportedBot(ws, importRecord) {
   const projectRefs = Array.isArray(bot.migratedProjectRefs) ? bot.migratedProjectRefs : [];
   const traces = readTracesRaw(ws, bot.id);
 
+  // Verify the target's additional off switches before comparing the source's original ones.
+  const sourceBot = { ...bot };
+  for (const field of ["skillsOff", "mcpOff"]) {
+    const added = importRecord.localOff?.[field];
+    if (!added?.length) continue;
+    if (!added.every(key => bot[field]?.includes(key))) throw new Error("The imported bot's local access changed. Review the transfer again.");
+    sourceBot[field] = bot[field].filter(key => !added.includes(key));
+  }
   return computeBundleManifest({
     version: isV2 ? CONVERT_SCHEMA_VERSION : 1,
-    bot,
+    bot: sourceBot,
     profileFiles: profileMap,
     memory,
     ...(feedTaste && { feedTaste }),
@@ -2233,7 +2248,7 @@ function writeBotProfileDirect(ws, botId, file, text) {
   }
 }
 
-function writeImportedSkill(ws, skill) {
+function writeImportedSkill(ws, skill, targetBotId, trackCreated) {
   if (!skill || typeof skill.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(skill.name)) return false;
   const base = join(ws.dir, "skills");
   mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -2242,6 +2257,7 @@ function writeImportedSkill(ws, skill) {
     // Already exists on target; keep existing skill rather than clobbering silently.
     return true;
   }
+  trackCreated(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const rootReal = realpathSync(dir);
   for (const file of skill.files ?? []) {
@@ -2253,6 +2269,9 @@ function writeImportedSkill(ws, skill) {
     mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
     writeFileSync(dest, Buffer.from(file.contentBase64, "base64"), { mode: 0o600 });
   }
+  const name = customSkillName(dir);
+  if (!name) throw new Error("The transferred skill is missing its SKILL.md file.");
+  assignInstall(ws.state, "skillsOff", [name], [targetBotId]);
   return true;
 }
 
@@ -2416,6 +2435,12 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
   incomingBot.migratedPluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   incomingBot.migratedProjectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
 
+  applyInstallDefaults(ws.state, incomingBot);
+  const localOff = {};
+  for (const field of ["skillsOff", "mcpOff"]) {
+    const additions = incomingBot[field]?.filter(key => !bundle.bot[field]?.includes(key));
+    if (additions?.length) localOff[field] = additions;
+  }
   ws.state.bots.push(incomingBot);
 
   // Import chats with remapped IDs where needed to prevent collisions.
@@ -2727,7 +2752,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
   // Import custom skills.
   const importedSkillNames = [];
   for (const skill of bundle.skills ?? []) {
-    if (writeImportedSkill(ws, skill)) importedSkillNames.push(skill.name);
+    if (writeImportedSkill(ws, skill, targetBotId, trackCreated)) importedSkillNames.push(skill.name);
   }
 
   // Apply plugin enablement for plugins already installed on the target host.
@@ -2757,6 +2782,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     botName: incomingBot.name,
     bundleVersion: Number(bundle.version ?? 1),
     skillNames: importedSkillNames,
+    ...(Object.keys(localOff).length && { localOff }),
     ...(Object.keys(reverseFrameIdRemaps).length > 0 && { frameIdRemaps: reverseFrameIdRemaps }),
     schemaVersion: isV2 ? CONVERT_SCHEMA_VERSION : 1,
     manifest,
@@ -3540,6 +3566,7 @@ export async function removeBotForConversion(ws, botId) {
   ws.mcpApps?.removeChats?.([...chatIds]);
   ws.inbox?.removeChats([...chatIds]);
   ws.state.bots = ws.state.bots.filter((b) => b.id !== botId);
+  forgetBotSwitches(ws.state, botId);
   ws.state.chats = ws.state.chats.filter((c) => !chatIds.has(c.id));
   ws.state.runs = ws.state.runs.filter((r) => !chatIds.has(r.chatId));
   for (const panel of ws.state.panels) {

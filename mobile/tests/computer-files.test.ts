@@ -139,10 +139,10 @@ test("the demo computer shows its folders, and a chosen one becomes a project or
   await assert.rejects(backend.call("updateProject", [other.id, { folder: "/etc" }]), /can be chosen from here/);
 
   const folders = backend.state.skills.folders.length;
-  assert.deepEqual(await backend.call("addSkillFolderAt", [home.folders[0].path]), { kind: "folder", name: home.folders[0].name, count: 0 });
+  assert.deepEqual(await backend.call("addSkillFolderAt", [home.folders[0].path, { bots: "all" }]), { kind: "folder", name: home.folders[0].name, count: 1 });
   assert.equal(backend.state.skills.folders.length, folders + 1);
   assert.equal(backend.state.skills.folders.at(-1).path, home.folders[0].path);
-  await assert.rejects(backend.call("addSkillFolderAt", [home.folders[0].path]), /already/);
+  await assert.rejects(backend.call("addSkillFolderAt", [home.folders[0].path, { bots: "all" }]), /already/);
 });
 
 test("the demo computer clears its cache and sends its own test notification", async () => {

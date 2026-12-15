@@ -164,6 +164,7 @@ export class BotkinsHarnessProvider extends SessionPool {
     const base = await cliEnv({},this.env);
     const env = Object.fromEntries(Object.entries(base).filter(([key]) => /^(path|home|userprofile|systemroot|windir|comspec|pathext|appdata|localappdata|temp|tmp|tmpdir|lang|lc_.*|shell)$/i.test(key)));
     if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+    if (base.BOTKINS_SOCKET) env.BOTKINS_SHELL_SOCKET = base.BOTKINS_SOCKET;
     // A bot's shell keeps the computer's temporary folder; the host itself writes on the data folder's disk.
     for (const key of ['TMPDIR','TMP','TEMP']) if (env[key] !== undefined) env['BOTKINS_SHELL_'+key] = env[key];
     try {

@@ -65,8 +65,10 @@ import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/c
 import type { SpaceContent, SpaceNotify, SpaceShareInput, SpaceStart, SpaceSummary } from "./spaces";
 import type { HotMessage } from "./hotState";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
+/** Explicit bot scope for installing a new skill or tool ("install-bots-v1"): "all" (including future bots) or chosen bot IDs. */
+export type InstallBotsScope = "all" | string[];
 /** `hostId`: the computer in use when it was picked; the upload goes there or nowhere (desktop/remote-dialogs.mjs). */
-export type SkillUpload = { filename: string; data: string; replace?: string[]; hostId?: string };
+export type SkillUpload = { filename: string; data: string; replace?: string[]; bots?: InstallBotsScope; hostId?: string };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
 export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
 /** Where a featured skill comes from: its repository at a pinned commit, its license and who wrote it. */
@@ -248,6 +250,7 @@ export type Bot = {
   backupModel?: ModelChoice;
   /** Skills (by name) and MCP servers (by id) from Settings that this bot leaves out. */
   skillsOff?: string[];
+  catalogSkills?: { name: string; description: string }[];
   mcpOff?: string[];
   /** false keeps this bot out of Teamwork: it neither asks teammates nor is asked. */
   teamwork?: boolean;
@@ -1882,7 +1885,7 @@ export type State = {
   proactive?: ProactivePart;
   /** Project workspaces. One with a folder is also a coding project. */
   projects?: Project[];
-  /** MCP servers every bot can use (Settings › MCP servers). Secret values never reach the page. */
+  /** MCP servers on this computer (Settings › MCP servers). Secret values never reach the page. */
   mcpServers?: McpServer[];
   /** Goes up whenever the wiki changes; read the wiki itself with wikiTree() and wikiPage(). */
   wiki?: { revision: number };
@@ -2584,7 +2587,7 @@ declare global {
       ): Promise<{ saved: boolean; path?: string }>;
       /** Saves a chat's transcript on this computer, with the save dialog ("chat-export-v1"). */
       saveChatExport(file: { name: string; text: string }): Promise<{ saved: boolean; path?: string }>;
-      // Skills and MCP servers for every bot (Settings)
+      // Skills and MCP servers (Settings)
       /** Adds a server, or changes one when `id` is set. Returns its id. */
       saveMcpServer(data: McpServerInput): Promise<string>;
       setMcpServerEnabled(id: string, enabled: boolean): Promise<void>;
@@ -2720,15 +2723,15 @@ declare global {
       /** Local agent payment audit log entries (never contains PAN, CVC, or tokens). */
       linkWalletAudit(options?: { limit?: number }): Promise<LinkPaymentAuditEntry[]>;
       /** Adds the servers in pasted MCP JSON ({ "mcpServers": { … } }). */
-      importMcpServers(json: string): Promise<{ added: string[]; skipped: string[] }>;
+      importMcpServers(json: string, options?: { bots?: InstallBotsScope }): Promise<{ added: string[]; skipped: string[] }>;
       /** Asks for a JSON file and adds its servers. null when the person cancels. */
-      importMcpServerFile(): Promise<{ added: string[]; skipped: string[] } | null>;
+      importMcpServerFile(options?: { bots?: InstallBotsScope }): Promise<{ added: string[]; skipped: string[] } | null>;
       /** Every skill Botkins can see, plus the linked skill folders and plugin folders. */
       skills(): Promise<{ skills: SkillInfo[] } & SkillFolders>;
       /** One of Botkins' own skills, for editing. */
       readSkill(name: string): Promise<{ name: string; description: string; instructions: string }>;
       /** Creates a skill, or rewrites one of Botkins' own when `original` is its current name. Returns its name. */
-      saveSkill(data: { name: string; description: string; instructions: string; original?: string }): Promise<string>;
+      saveSkill(data: { name: string; description: string; instructions: string; original?: string; bots?: InstallBotsScope }): Promise<string>;
       removeSkill(name: string): Promise<void>;
       /** Creates a script command, or rewrites one when `original` is its current name ("script-commands-v1"). Returns its name. */
       "skills.saveScript"(data: ScriptCommand & { original?: string }): Promise<string>;
@@ -2736,9 +2739,9 @@ declare global {
       setSkillEnabled(name: string, enabled: boolean): Promise<void>;
       /** Asks for a folder: a skill is copied in; a folder of skills or a plugin is linked. null when cancelled. */
       /** A plugin folder is installed as a plugin, switched off (`id`, `enabled: false`); it is never linked as a folder of skills. */
-      addSkillFolder(): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
+      addSkillFolder(options?: { bots?: InstallBotsScope }): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
       /** The same, for a folder chosen with the folder browser on the computer in use (another computer has no dialog here). */
-      addSkillFolderAt(path: string): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
+      addSkillFolderAt(path: string, options?: { bots?: InstallBotsScope }): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
       removeSkillFolder(id: string): Promise<void>;
       revealSkill(name: string): Promise<void>;
       /** Which skills (names) and MCP servers (ids) one bot leaves out. */
@@ -2789,14 +2792,14 @@ declare global {
       "skills.upload"(file: SkillUpload): Promise<SkillImportResult>;
       "skillsCatalog.search"(query: string): Promise<CatalogSkill[]>;
       "skillsCatalog.preview"(id: string): Promise<CatalogPreview>;
-      "skillsCatalog.install"(token: string, replace?: string[]): Promise<SkillImportResult>;
+      "skillsCatalog.install"(token: string, replace?: string[], options?: { bots?: InstallBotsScope }): Promise<SkillImportResult>;
       "skillsCatalog.featured"(): Promise<FeaturedSkill[]>;
       "market.catalog"(): Promise<MarketCatalog>;
       "market.skillImage"(id: string): Promise<string>;
       "market.skillPreview"(id: string): Promise<MarketSkillReview>;
-      "market.skillInstall"(token: string, options?: { bots?: "all" | string[]; replace?: string[] }): Promise<SkillImportResult>;
+      "market.skillInstall"(token: string, options?: { bots?: InstallBotsScope; replace?: string[] }): Promise<SkillImportResult>;
       "market.packPreview"(id: string): Promise<MarketPackReview>;
-      "market.packInstall"(token: string, options?: { bots?: "all" | string[]; replace?: string[]; commit?: string }): Promise<SkillImportResult & { plugins: string[] }>;
+      "market.packInstall"(token: string, options?: { bots?: InstallBotsScope; replace?: string[]; commit?: string }): Promise<SkillImportResult & { plugins: string[] }>;
       "market.templatePreview"(id: string): Promise<MarketTemplateReview>;
       "market.templateInstall"(token: string, options?: { routines?: string[]; commit?: string; name?: string }): Promise<{ botId: string; skills: string[]; plugins: string[] }>;
       "market.recipeList"?(options?: { refresh?: boolean; clientCatalogVersion?: number }): Promise<MarketRecipeListResult>;
@@ -2807,7 +2810,7 @@ declare global {
       "market.recipeDraftInstall"(reviewToken: string, options: MarketRecipeDraftInstallOptions): Promise<MarketRecipeDraftInstallResult>;
       "market.recipeDraftExport"(id: string): Promise<A2uiRecipeEnvelope>;
       "mcpCatalog.list"(): Promise<McpCatalog>;
-      "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string }): Promise<McpCatalogAdded>;
+      "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBotsScope }): Promise<McpCatalogAdded>;
       "piPackages.browse"(query?: { query?: string; page?: number }): Promise<{ packages: PiPackageListing[]; nextPage?: number }>;
       "piPackages.preview"(name: string): Promise<PiPackageVersion>;
       "piPackages.list"(): Promise<InstalledPiPackage[]>;
@@ -3639,6 +3642,8 @@ export type McpServerInput = {
   name: string;
   type: "stdio" | "http" | "sse";
   enabled?: boolean;
+  /** Explicit bot scope when creating a new server ("install-bots-v1"). Omit when editing an existing server. */
+  bots?: InstallBotsScope;
   backgroundSync?: BackgroundSyncSetting;
   /** Source hints, or null to reset to auto. */
   recordTypes?: SourceRecordType[] | null;

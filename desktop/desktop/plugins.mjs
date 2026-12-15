@@ -561,7 +561,7 @@ export class Plugins {
     return this.serialize(async () => {
       const { folder, preview, revision } = await this.catalog.addFolder(path);
       if (this.records.some((r) => r.preview.id === preview.id)) throw new Error("This folder is already installed.");
-      const row = { folder, preview, revision, sourceFolder: path, enabled: options?.enabled !== false, bots: "all", installedAt: Date.now(), refs: {}, reading: READING };
+      const row = { folder, preview, revision, sourceFolder: path, enabled: options?.enabled !== false, bots: this.scope(options?.bots ?? "all"), installedAt: Date.now(), refs: {}, reading: READING };
       this.save(row);
       return this.public(row);
     });

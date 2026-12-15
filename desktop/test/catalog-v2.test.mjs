@@ -2,7 +2,7 @@
 // commit, packs, and version 3 templates, against a catalog folder on this computer and a fake GitHub.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
@@ -121,14 +121,33 @@ test("a catalog skill installs every file at its pinned blob, for chosen bots on
   assert.match(readFileSync(join(folder, "starter/engine.js"), "utf8"), /1\.1\.0/);
 });
 
+test("a private Market install and update leave a scoped shared copy off underneath", async t => {
+  const { ws, id, v2 } = await setup(t);
+  const name = "speaker-notes";
+  const pip = ws.bot("pip");
+  const install = async () => v2.skillInstall((await v2.skillPreview(name + "@" + id)).token, { bots: [pip.id] });
+  const notes = () => skillSupport({ skills: ws.integrations.skillsFor(pip) }).list.find(s => s.name === name)?.description;
+  ws.integrations.saveSkill({ name, description: "Shared", instructions: "Write notes.", bots: ["scout"] });
+  await install();
+  assert.equal(notes(), "speaker-notes does a thing");
+  ws.integrations.setBotIntegrations(pip.id, { skillsOff: [name] });
+  await install();
+  assert.equal(notes(), undefined, "an update keeps the private switch");
+  ws.integrations.setBotIntegrations(pip.id, { skillsOff: [] });
+  rmSync(join(ws.integrations.botCatalogDirectory(pip), name, "SKILL.md"));
+  assert.equal(notes(), undefined, "a missing private file cannot expose the shared copy");
+  ws.integrations.removeBotCatalogSkill(pip, name);
+  assert.equal(notes(), undefined, "removing the private copy does not grant the shared one");
+});
+
 test("a shared install records the listing, and installing it again is its update", async (t) => {
   const { ws, id, v2 } = await setup(t);
   const review = await v2.skillPreview("speaker-notes@" + id);
-  assert.deepEqual((await v2.skillInstall(review.token)).added, ["speaker-notes"]);
+  assert.deepEqual((await v2.skillInstall(review.token, { bots: "all" })).added, ["speaker-notes"]);
   assert.deepEqual(ws.integrations.skillState.listings["speaker-notes"].version, "1.2.0");
   assert.equal(ws.integrations.skillState.listings["speaker-notes"].catalog, id);
   const again = await v2.skillPreview("speaker-notes@" + id);
-  assert.deepEqual((await v2.skillInstall(again.token)).conflicts, [], "its own listing replaces itself");
+  assert.deepEqual((await v2.skillInstall(again.token, { bots: "all" })).conflicts, [], "its own listing replaces itself");
 });
 
 test("a symbolic link or a path that leaves the folder refuses the skill", async (t) => {
@@ -204,7 +223,7 @@ test("`botkins marketplace install` refuses with no terminal unless given --yes 
   assert.equal(calls.includes("market.skillInstall"), false, "nothing was installed");
   const { commit } = (await v2.skillPreview(skill)).listing;
   assert.equal(await main(["marketplace", "install", skill, "--yes", "--revision", "0".repeat(40)], io), 1, "another commit is refused");
-  assert.equal(await main(["marketplace", "install", skill, "--yes", "--revision", commit], io), 0);
+  assert.equal(await main(["marketplace", "install", skill, "--yes", "--revision", commit, "--all-bots"], io), 0);
   assert.ok(calls.includes("market.skillInstall"));
 });
 

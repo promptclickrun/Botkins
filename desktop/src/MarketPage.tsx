@@ -8,6 +8,8 @@ import { CatalogEntryPage, FeaturedCard, AppCard, useMcpCatalog } from "./McpCat
 import { DESKTOP_A2UI_CATALOG_VERSION, RecipeCard, RecipeDetailView, supportsRecipeMarket } from "./MarketRecipes";
 import { useFeaturedSkills, useMarketAgents } from "./marketCache";
 import { appsBlocks, botSections, jobLine } from "./marketLogic";
+import { errorText } from "./SettingsRows";
+import { settingsHostId, settingsState } from "./settingsHost";
 import { memberTeam, teamCan } from "./teamAccess";
 import "./settings.css";
 import "./plugins.css";
@@ -38,15 +40,41 @@ export default function MarketPage({
   /** Opens an installed skill in Settings › Skills. Without it, Settings opens on Skills. */
   openSkill?: (name: string) => void;
 }) {
+  const scoped = useMemo(() => settingsState(state), [state]);
+  const [problem, setProblem] = useState("");
   const open = openSkill ?? (() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Skills" })));
+  if (!scoped) {
+    return (
+      <div className="int-section plugin-settings page wide market-page">
+        <div className="page-head">
+          <div className="page-heading">
+            <h1 className="page-title">Market</h1>
+          </div>
+        </div>
+        <p className="set-status error-text" role="alert">
+          {problem || "The selected computer is offline."}
+        </p>
+        <button
+          type="button"
+          className="set-button"
+          onClick={() => void api.setSettingsHost("local").catch((e) => setProblem(errorText(e)))}
+        >
+          Use this computer
+        </button>
+      </div>
+    );
+  }
+  const host = settingsHostId(scoped);
+  const scopedBots = state.remote?.unified ? scoped.bots : bots;
   return (
     <PluginsSettings
+      key={host}
       page
-      state={state}
-      bots={bots}
+      state={scoped}
+      bots={scopedBots}
       createBot={createBot}
       openSkill={open}
-      home={(go, refreshed) => <Discover state={state} go={go} createBot={createBot} refreshed={refreshed} />}
+      home={(go, refreshed) => <Discover state={scoped} go={go} createBot={createBot} refreshed={refreshed} />}
     />
   );
 }

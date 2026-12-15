@@ -4,7 +4,7 @@
 // commit that was looked at, as `botkins plugins install` takes a plugin's revision.
 import { CliError, EXIT, table, usage } from "../output.mjs";
 import { confirm } from "./input.mjs";
-import { safe, shellWord } from "./tools.mjs";
+import { INSTALL_OPTIONS, INSTALL_USAGE, installTargets, safe, shellWord } from "./tools.mjs";
 
 const call = (context, method, ...args) => context.client.call(method, ...args);
 const show = (context, text) => void context.stderr.write(text + "\n");
@@ -202,9 +202,9 @@ export const marketplaceCommands = {
       },
       install: {
         summary: "Install a skill or pack, or make a bot from a template",
-        usage: "botkins marketplace install <id> [--bot <bot>]… [--routine <name>]… [--no-routines] [--revision <commit>] [--yes]",
+        usage: "botkins marketplace install <id>" + INSTALL_USAGE + " [--routine <name>]… [--no-routines] [--revision <commit>] [--yes]",
         options: {
-          bot: { type: "string", multiple: true, value: "bot", about: "A bot that gets the skill or pack, by id. Give it again for each one (every bot without it)" },
+          ...INSTALL_OPTIONS,
           routine: { type: "string", multiple: true, value: "name", about: "For a template: a routine to keep (all of them without it)" },
           "no-routines": { type: "boolean", about: "For a template: keep none of its routines" },
           revision: { type: "string", value: "commit", about: "The catalog commit that you looked at (`botkins marketplace show` prints it)" },
@@ -225,7 +225,8 @@ export const marketplaceCommands = {
             throw usage("Installing from a marketplace needs a person's yes. Look at it with `botkins marketplace show -- " + shellWord(id, "<its id>") + "`, then give `--yes --revision=<its catalog commit>`.");
           } else if (!(await confirm(context, kind === "template" ? "Make this bot?" : "Install it?"))) return EXIT.failed;
           if (o.revision !== undefined && o.revision !== commit) throw new CliError("The catalog changed after you looked at it. Look at it again.");
-          const bots = o.bot?.length ? o.bot : undefined;
+          if (kind === "template" && (o.bot || o["all-bots"])) throw usage("A template creates its own bot. Use --bot or --all-bots only for skills and packs.");
+          const bots = kind === "template" ? undefined : await installTargets(context);
           if (kind === "skill") return void context.print(await call(context, "market.skillInstall", review.token, { ...(bots && { bots }) }), (r) => (r.conflicts?.length ? "A skill with this name is installed already: " + r.conflicts.map(safe).join(", ") : "Installed " + r.added.map(safe).join(", ") + "."));
           if (kind === "pack") return void context.print(await call(context, "market.packInstall", review.token, { commit, ...(bots && { bots }) }), (r) => (r.conflicts?.length ? "A skill with this name is installed already: " + r.conflicts.map(safe).join(", ") : "Installed " + [...r.added, ...r.plugins].map(safe).join(", ") + "."));
           const routines = o["no-routines"] ? [] : o.routine?.length ? o.routine : undefined;

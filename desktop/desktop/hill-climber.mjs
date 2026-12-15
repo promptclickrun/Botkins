@@ -1706,7 +1706,7 @@ export class HillClimber {
     if (!skill || isRetiredLearnedSkill(skill)) throw new Error("That learned skill is gone.");
     const shared = this.ws.integrations.skills().find((s) => s.name === name);
     if (shared && shared.origin !== "botkins") throw new Error("A " + shared.origin + " skill named " + name + " exists; it can't be replaced from here.");
-    return this.ws.integrations.saveSkill({ name, description: skill.description, instructions: skill.instructions, ...(shared && { original: name }) });
+    return this.ws.integrations.saveSkill({ name, description: skill.description, instructions: skill.instructions, ...(shared ? { original: name } : { bots: "all" }) });
   }
 
   /** The person's words, the bot's replies and failed tools of one chat of this bot, capped. */

@@ -44,7 +44,24 @@ const one = (context, what) => {
   if (context.args.length !== 1) throw usage(what);
   return context.args[0];
 };
+export const INSTALL_USAGE = " [--bot <name|id>]… [--all-bots]";
+export const INSTALL_OPTIONS = {
+  bot: { type: "string", multiple: true, value: "name|id", about: "Repeat for exactly these bots, including the caller only if named. Without flags, only the calling bot. From your terminal, choose bots or use --all-bots." },
+  "all-bots": { type: "boolean", about: "Give new items to every bot, including future bots. Cannot be combined with --bot." },
+};
+export async function installTargets({ options, env, client }) {
+  const bots = options.bot;
+  if (options["all-bots"]) {
+    if (bots) throw usage("Give --bot or --all-bots, not both.");
+    return "all";
+  }
+  const caller = env.BOTKINS_BOT_ID;
+  if (bots ? !bots.length || bots.some(ref => !ref.trim()) : !caller?.trim())
+    throw usage("Choose at least one bot with --bot <name|id> or use --all-bots. Only a calling bot can omit both.");
+  return client.call("install.targets", bots ? { bots } : { caller });
+}
 const SKILL_CONFIRM = {
+  ...INSTALL_OPTIONS,
   ...YES,
   replace: { type: "string", multiple: true, value: "name", about: "Confirm replacement of this existing skill with --yes. Repeat for each name." },
 };
@@ -334,7 +351,7 @@ const toolText = (tool) =>
 export const tools = {
   tools: {
     summary: "Add, change and remove the tools (MCP servers) that bots can call",
-    details: "A tool is something a bot can call. One that you add is an MCP server: a program this computer starts, or a web address. Each bot gets every tool that is on, unless it is turned off for that bot (`botkins bots tools`).",
+    details: "A tool you add is an MCP server: a program this computer starts, or a web address. Only the calling bot gets it by default. Repeat --bot for exactly those bots, or choose --all-bots. A human terminal must choose. Change access later with `botkins bots tools`.",
     commands: {
       list: {
         summary: "List the tools",
@@ -356,14 +373,15 @@ export const tools = {
       },
       connect: {
         summary: "Add an app from the catalog, or give it a new key",
-        usage: "botkins tools connect <id> [--secrets <path>] [--yes]",
-        options: { ...YES, secrets: { type: "string", value: "path", about: "The keys as JSON, { \"key\": \"value\" }, from a file or - for standard input" } },
+        usage: "botkins tools connect <id> [--secrets <path>] [--yes]" + INSTALL_USAGE,
+        options: { ...INSTALL_OPTIONS, ...YES, secrets: { type: "string", value: "path", about: "The keys as JSON, { \"key\": \"value\" }, from a file or - for standard input" } },
         details: "An app that signs in with a browser is added, then signed in with `botkins tools sign-in`. A key is asked for without showing it, or read with --secrets; it goes to the vault and is never printed. An app that is a program shows the exact line that will run and needs your yes (--yes with no terminal).",
         async run(context) {
           const id = one(context, "Name the app by its id from `botkins tools catalog`.");
           const { entries } = await context.client.call("mcpCatalog.list");
           const entry = entries.find((item) => item.id === id);
           if (!entry) throw usage("No app in the catalog has the id " + safe(id) + ". See `botkins tools catalog`.");
+          if (entry.added && (context.options.bot || context.options["all-bots"])) throw usage("This tool is already installed. Change access with `botkins bots tools`.");
           const options = {};
           if (entry.transport === "stdio") {
             if (!(await mayRun(context, { name: entry.name, runs: entry.command.split(" "), env: entry.env }))) {
@@ -372,6 +390,7 @@ export const tools = {
             }
             options.confirm = entry.command;
           }
+          if (!entry.added) options.bots = await installTargets(context);
           if (entry.commandChanged) context.note(safe(entry.name) + " is moving to a newer version. A saved key only goes to the command it was saved for, so it needs its key again.");
           if (entry.keys.length && (!entry.added || entry.keysSet === false || entry.commandChanged || context.options.secrets !== undefined)) options.keys = await catalogKeys(context, entry);
           const result = await context.client.call("mcpCatalog.add", id, options);
@@ -387,10 +406,10 @@ export const tools = {
       },
       add: {
         summary: "Add a tool: a program this computer starts, or a web address",
-        usage: "botkins tools add <name> (--command <program> [--cwd <dir>] [--env <NAME>]… | --url <address> [--sse] [--header <NAME>]… [--client-id <id>] [--scope <text>] [--client-secret]) [--exposure <direct|deferred|codemode>] [--secrets <path>] [--yes] [-- <argument>…]",
-        options: TOOL_OPTIONS,
+        usage: "botkins tools add <name> (--command <program> [--cwd <dir>] [--env <NAME>]… | --url <address> [--sse] [--header <NAME>]… [--client-id <id>] [--scope <text>] [--client-secret]) [--exposure <direct|deferred|codemode>] [--secrets <path>] [--yes]" + INSTALL_USAGE + " [-- <argument>…]",
+        options: { ...TOOL_OPTIONS, ...INSTALL_OPTIONS },
         arguments: [{ name: "name", required: true }, { name: "argument", required: false, many: true }],
-        details: "The program's own arguments come last, after `--`, so that one may start with a dash: `botkins tools add files --command npx -- -y @example/files`. A value is never a word on the command line. Name each environment value or header (`--env API_KEY`), and give the values in a JSON file (`--secrets values.json`, or `--secrets -` for standard input), or type them when asked. A tool that is a program is shown before it is added, and needs your yes.",
+        details: "The program's own arguments come last, after `--`, so that one may start with a dash: `botkins tools add files --bot Nova --command npx -- -y @example/files`. A value is never a word on the command line. Name each environment value or header (`--env API_KEY`), and give the values in a JSON file (`--secrets values.json`, or `--secrets -` for standard input), or type them when asked. A tool that is a program is shown before it is added, and needs your yes.",
         async run(context) {
           const [name, ...args] = context.args;
           if (!name) throw usage("Give the tool a name (letters, numbers, dashes or underscores).");
@@ -407,16 +426,18 @@ export const tools = {
             if (headers.length || o.sse || o["client-id"] !== undefined || o.scope !== undefined || o["client-secret"]) throw usage("--header, --sse, --client-id, --scope and --client-secret are for a web address.");
             const line = [o.command, ...args];
             if (!(await mayRun(context, { name, runs: line, cwd: o.cwd, env }))) return EXIT.failed;
+            const bots = await installTargets(context);
             const values = await secrets(context, { env });
-            data = { name, type: "stdio", command: o.command, args, ...(o.cwd !== undefined && { cwd: o.cwd }), ...(exposure && { exposure }), env: values.env };
+            data = { name, bots, type: "stdio", command: o.command, args, ...(o.cwd !== undefined && { cwd: o.cwd }), ...(exposure && { exposure }), env: values.env };
           } else {
             if (args.length || o.cwd !== undefined || env.length) throw usage("--cwd, --env and the arguments after -- are for a program.");
             if (o["client-secret"] && o["client-id"] === undefined) throw usage("A client secret needs its client ID (--client-id).");
+            const bots = await installTargets(context);
             const values = await secrets(context, { headers, clientSecret: o["client-secret"] === true });
             const signIn = o["client-id"] !== undefined || o.scope !== undefined;
-            data = { name, type: o.sse ? "sse" : "http", url: o.url, ...(exposure && { exposure }), headers: values.headers, ...(signIn && { oauth: { clientId: o["client-id"], scope: o.scope, ...(values.clientSecret && { clientSecret: values.clientSecret }) } }) };
+            data = { name, bots, type: o.sse ? "sse" : "http", url: o.url, ...(exposure && { exposure }), headers: values.headers, ...(signIn && { oauth: { clientId: o["client-id"], scope: o.scope, ...(values.clientSecret && { clientSecret: values.clientSecret }) } }) };
           }
-          context.print(await context.client.call("tools.add", data, { agreed: o.command !== undefined }), (tool) => "Added " + safe(tool.name) + ". Every bot has it now; `botkins bots tools <bot> --off " + shellWord(tool.name, "<the tool>") + "` takes it from one. Try it with `botkins tools test " + shellWord(tool.name, "<the tool>") + "`." + (hasUnshown(tool.name) ? " Take the tool's name from `botkins tools list --json`: it has a character that cannot be written in a command." : ""));
+          context.print(await context.client.call("tools.add", data, { agreed: o.command !== undefined }), (tool) => "Added " + safe(tool.name) + ". Use `botkins bots tools <bot> --off " + shellWord(tool.name, "<the tool>") + "` to turn it off for one bot. Try it with `botkins tools test " + shellWord(tool.name, "<the tool>") + "`." + (hasUnshown(tool.name) ? " Take the tool's name from `botkins tools list --json`: it has a character that cannot be written in a command." : ""));
         },
       },
       edit: {
@@ -577,8 +598,8 @@ export const tools = {
       },
       import: {
         summary: "Add the tools of a JSON file, such as another app's MCP settings",
-        usage: "botkins tools import <file> [--yes]",
-        options: YES,
+        usage: "botkins tools import <file> [--yes]" + INSTALL_USAGE,
+        options: { ...YES, ...INSTALL_OPTIONS },
         details: "The file is { \"mcpServers\": { \"name\": { \"command\": \"npx\", \"args\": [\"…\"] } } }, or the same under \"servers\". \"-\" reads standard input. Every tool of the file is shown before anything is added: a program with its line, its folder and the names of its environment values, a web address with the names of its headers. One yes adds what was shown. A tool whose name is taken is left out.",
         async run(context) {
           const file = one(context, "Name the JSON file, or - for standard input.");
@@ -604,7 +625,8 @@ export const tools = {
           const programs = fresh.filter((tool) => tool.kind === "command");
           show(context, ["This file adds " + (fresh.length === 1 ? "this tool" : "these " + fresh.length + " tools") + ":", ...fresh.flatMap((tool) => (tool.kind === "command" ? programLines(tool) : ["  " + safe(tool.name) + ": reaches " + safe(tool.url), ...(tool.headers.length ? ["      with the headers " + tool.headers.map(safe).join(", ")] : [])])), ...(programs.length ? [(programs.length === 1 ? "One of them starts a program" : programs.length + " of them start programs") + " on this computer, as the user that runs Botkins. " + WHERE] : []), ...(taken.length ? ["Left out, because the name is taken: " + taken.map(safe).join(", ") + "."] : [])].join("\n"));
           if (!(await confirm(context, "Add " + (fresh.length === 1 ? "it" : "these " + fresh.length + " tools") + (programs.length ? " and let Botkins start " + (programs.length === 1 ? "the program" : "the " + programs.length + " programs") : "") + "?"))) return EXIT.failed;
-          context.print(await context.client.call("tools.import", json, { agreed: programs.length > 0 }), (result) => (result.added.length ? "Added " + result.added.map(safe).join(", ") + "." : "Nothing was added.") + (result.skipped.length ? " Left out: " + result.skipped.map(safe).join(", ") + " (the name is taken, or the limit of 50 tools is reached)." : ""));
+          const bots = await installTargets(context);
+          context.print(await context.client.call("tools.import", json, { agreed: programs.length > 0, bots }), (result) => (result.added.length ? "Added " + result.added.map(safe).join(", ") + "." : "Nothing was added.") + (result.skipped.length ? " Left out: " + result.skipped.map(safe).join(", ") + " (the name is taken, or the limit of 50 tools is reached)." : ""));
         },
       },
       "sign-in": {
@@ -671,17 +693,19 @@ export const tools = {
         },
       },
       install: {
-        summary: "Install the previously previewed files", usage: "botkins skills install <preview-token> [--yes] [--replace <name>]…", options: SKILL_CONFIRM,
+        summary: "Install the previously previewed files", usage: "botkins skills install <preview-token> [--yes] [--replace <name>]…" + INSTALL_USAGE, options: SKILL_CONFIRM,
         async run(context) {
           const token = one(context, "Give the token from skills preview.");
-          if (await confirm(context, "Install and enable the reviewed skill?")) await finishImport(context, replace => context.client.call("skillsCatalog.install", token, replace));
+          const bots = await installTargets(context);
+          if (await confirm(context, "Install and enable the reviewed skill?")) await finishImport(context, replace => context.client.call("skillsCatalog.install", token, replace, { bots }));
         },
       },
       upload: {
-        summary: "Upload Markdown or a skill archive", usage: "botkins skills upload <file> [--yes] [--replace <name>]…", options: SKILL_CONFIRM,
+        summary: "Upload Markdown or a skill archive", usage: "botkins skills upload <file> [--yes] [--replace <name>]…" + INSTALL_USAGE, options: SKILL_CONFIRM,
         async run(context) {
           const file = pickedSkill(one(context, "Choose a .md or .zip file."));
-          await finishImport(context, replace => context.client.call("skills.upload", {...file, replace}));
+          const bots = await installTargets(context);
+          await finishImport(context, replace => context.client.call("skills.upload", { ...file, bots, replace }));
         },
       },
       list: {
@@ -700,8 +724,9 @@ export const tools = {
       },
       add: {
         summary: "Add a skill that Botkins keeps",
-        usage: "botkins skills add <name> --description <text> (--instructions <text> | --instructions-file <path>)",
+        usage: "botkins skills add <name> --description <text> (--instructions <text> | --instructions-file <path>)" + INSTALL_USAGE,
         options: {
+          ...INSTALL_OPTIONS,
           description: { type: "string", value: "text", about: "One line that says when a bot should use it" },
           instructions: { type: "string", value: "text", about: "What the bot should do" },
           "instructions-file": { type: "string", value: "path", about: "Read the instructions from a file (\"-\" reads standard input)" },
@@ -712,7 +737,8 @@ export const tools = {
           if (o.description === undefined) throw usage("Give --description: one line that says when a bot should use the skill.");
           if ((o.instructions === undefined) === (o["instructions-file"] === undefined)) throw usage("Give --instructions or --instructions-file, one of them.");
           const instructions = o.instructions ?? (await textFrom(context, o["instructions-file"], "file"));
-          context.print(await skillResult(context, "skills.save", { name, description: o.description, instructions }), (skill) => "Added " + safe(skill.name) + ". Every bot has it now; `botkins bots skills <bot> --off " + shellWord(skill.name, "<the skill>") + "` takes it from one." + (hasUnshown(skill.name) ? " Take the skill's name from `botkins skills list --json`: it has a character that cannot be written in a command." : ""));
+          const bots = await installTargets(context);
+          context.print(await skillResult(context, "skills.save", { name, description: o.description, instructions, bots }), (skill) => "Added " + safe(skill.name) + ". Use `botkins bots skills <bot> --off " + shellWord(skill.name, "<the skill>") + "` to turn it off for one bot." + (hasUnshown(skill.name) ? " Take the skill's name from `botkins skills list --json`: it has a character that cannot be written in a command." : ""));
         },
       },
       "add-script": {
@@ -831,10 +857,11 @@ export const tools = {
       },
       "add-folder": {
         summary: "Add a skill from its folder, or link a folder of skills",
-        usage: "botkins skills add-folder <path>",
+        usage: "botkins skills add-folder <path>" + INSTALL_USAGE,
+        options: INSTALL_OPTIONS,
         details: "The folder must be in the home folder of the user that runs Botkins, or on a plugged-in disk (`botkins folders` lists what can be chosen); on a server, copy it there first. A folder with a SKILL.md is copied into Botkins. A folder of such folders is linked and read where it is. A plugin folder is not taken here: it can run commands.",
         async run(context) {
-          context.print(await context.client.call("skills.addFolder", resolve(one(context, "Give the folder's path."))), (added) => (added.kind === "skill" ? "Added the skill " + added.name + "." : added.kind === "folder" ? "Linked " + added.name + " (" + added.count + " skill" + (added.count === 1 ? "" : "s") + ")." : "Linked the plugin folder " + added.name + "."));
+          context.print(await context.client.call("skills.addFolder", resolve(one(context, "Give the folder's path.")), { bots: await installTargets(context) }), (added) => (added.kind === "skill" ? "Added the skill " + added.name + "." : added.kind === "folder" ? "Linked " + added.name + " (" + added.count + " skill" + (added.count === 1 ? "" : "s") + ")." : "Linked the plugin folder " + added.name + "."));
         },
       },
       "remove-folder": {
@@ -868,7 +895,7 @@ export const botTools = {
       off: MANY("Take the tool from this bot"),
       exposure: { type: "string", multiple: true, value: "tool=mode", about: "Override how Pi exposes one MCP server for this bot (direct, deferred, codemode, or default)" },
     },
-    details: "Every bot has each tool that is on (`botkins tools list`). --off takes one from this bot only. --exposure tool=deferred overrides Pi's MCP exposure for this bot (use tool=default to inherit the server default). Use `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>` for per-bot tool policy.",
+    details: "Use --on or --off for this bot only. The tool must also be on in `botkins tools list`. --exposure tool=deferred overrides Pi's MCP exposure for this bot (use tool=default to inherit the server default). Use `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>` for per-bot tool policy.",
     async run(context) {
       const ref = one(context, "Name the bot (its name or id).");
       const { on, off, exposure } = context.options;
@@ -889,7 +916,7 @@ export const botTools = {
       const now = on?.length || off?.length || toolsExposure
         ? await context.client.call("bots.tools.set", ref, { ...(on && { toolsOn: on }), ...(off && { toolsOff: off }), ...(toolsExposure && { toolsExposure }) })
         : await context.client.call("bots.tools", ref);
-      context.print(now, (bot) => (bot.tools.length ? table(["TOOL", "FOR " + bot.name.toUpperCase(), "FOR EVERY BOT", "EXPOSURE"], bot.tools.map((tool) => [tool.name, tool.on ? "on" : "off", tool.enabled ? "on" : "off", tool.exposureOverride ? tool.exposure + " (bot)" : (tool.exposure ?? "direct")])) : "No tools yet. Add one with `botkins tools add`."));
+      context.print(now, (bot) => (bot.tools.length ? table(["TOOL", "FOR " + bot.name.toUpperCase(), "WORKSPACE", "EXPOSURE"], bot.tools.map((tool) => [tool.name, tool.on ? "on" : "off", tool.enabled ? "on" : "off", tool.exposureOverride ? tool.exposure + " (bot)" : (tool.exposure ?? "direct")])) : "No tools yet. Add one with `botkins tools add`."));
     },
     commands: {
       list: {

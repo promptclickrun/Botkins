@@ -27,9 +27,9 @@ try {
   writeFileSync(join(skillFolder, "SKILL.md"), "---\nname: garden\ndescription: Keeps the garden.\n---\nWater on Thursday.");
   const handlers = {
     skills: () => ({ skills: [], folders: [], plugins: [], disabled: [] }),
-    "skills.upload": (file) => (uploads.push(file.filename), { added: ["weather"], conflicts: [] }),
+    "skills.upload": (file) => (uploads.push([file.filename, file.bots]), { added: ["weather"], conflicts: [] }),
     listFolders: (path) => ({ path: path ?? join(dir, "host-skills"), parent: null, folders: [{ name: "garden", path: skillFolder }] }),
-    addSkillFolderAt: (path) => (folders.push(path), { kind: "skill", name: "garden" }),
+    addSkillFolderAt: (path, { bots }) => (folders.push([path, bots]), { kind: "skill", name: "garden" }),
   };
   link = new LinkHost({
     dir: join(dir, "link"),
@@ -37,7 +37,7 @@ try {
     managerSearchPath: [],
     backend: {
       info: () => ({ app: "botkins", version: "9.9.9", platform: "linux" }),
-      capabilities: [REMOTE_HOSTS],
+      capabilities: [REMOTE_HOSTS, "install-bots-v1"],
       snapshot: () => ws.snapshot(),
       subscribe: (fn) => (watchers.add(fn), () => watchers.delete(fn)),
       call: async (method, args) => {
@@ -91,15 +91,19 @@ try {
   await settings.getByRole("button", { name: /^Skills/ }).click();
   await settings.getByRole("button", { name: "Add skill" }).first().click();
   await page.getByRole("menuitem", { name: "Upload skill" }).click();
+  const upload = page.getByRole("dialog", { name: "Upload skill" });
+  await upload.getByRole("checkbox", { name: "Pip" }).check();
+  await upload.getByRole("button", { name: "Upload skill" }).click();
   await expect(settings.getByText("Added 1 skill.")).toBeVisible({ timeout: 30_000 });
-  assert.deepEqual(uploads, ["weather.md"]);
+  assert.deepEqual(uploads, [["weather.md", ["pip"]]]);
   // Add from folder: the folder browser lists Cloud's folders, and the one chosen is added there.
   await settings.getByRole("button", { name: "Add from folder…" }).click();
   const sheet = page.getByRole("dialog").filter({ hasText: "garden" }).last();
   await sheet.getByText("garden", { exact: true }).click();
+  await sheet.getByRole("checkbox", { name: /All bots/ }).check();
   await sheet.getByRole("button", { name: /^(Choose|Use|Add)/ }).last().click();
   await expect(settings.getByText("Added the skill garden.")).toBeVisible({ timeout: 30_000 });
-  assert.deepEqual(folders, [skillFolder]);
+  assert.deepEqual(folders, [[skillFolder, "all"]]);
   assert.deepEqual(errors, []);
   console.log("Owner's window on Cloud: credentials loaded and checked, a skill uploaded, a folder added there.");
 } finally {

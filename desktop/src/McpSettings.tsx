@@ -22,13 +22,16 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { BackgroundSyncSetting, Credential, Credentials, McpServer, McpServerInput, State } from "./types";
+import type { BackgroundSyncSetting, Credential, Credentials, InstallBotsScope, McpServer, McpServerInput, State } from "./types";
 import { recordTypesFor, sourceTrust, trustHint, trustSummary } from "./shared/sourceTrust";
 import SourceTrustField from "./SourceTrustField";
 import { when } from "./wikiModel";
 import { useAsk } from "./Pages";
 import { Group, Sheet, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
+import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
+import { teamCan } from "./teamAccess";
+import { UpdateHost } from "./UpdateHost";
 import MacTools from "./MacTools";
 import { CatalogSheet, supportsMcpCatalog } from "./McpCatalog";
 import SavedCredentials, { CredentialsIntro } from "./SavedCredentials";
@@ -67,9 +70,13 @@ export function signInText(s: McpServer) {
   return "No sign-in";
 }
 
-/** Settings › MCP servers: connections every bot can use, with Add server, Import…, Test and Sign in. */
+/** Settings › MCP servers: tool connections on this computer, with Add server, Import…, Test and Sign in. */
 export default function McpSettings({ state, credentials }: { state: State; credentials?: () => void }) {
-  const servers = state.mcpServers ?? [];
+  const target = resolveInstallTarget(state);
+  const servers = target.targetState.mcpServers ?? [];
+  const canCreate = teamCan(target.targetState, "mcp", "create");
+  const isOwner = !target.isMember;
+  const installBlocked = target.needsUpdate || target.offline;
   const [editing, setEditing] = useState<{ server?: McpServer } | null>(null);
   const [importing, setImporting] = useState(false);
   const [cataloging, setCataloging] = useState(false);
@@ -137,7 +144,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
     });
     if (ok) await run(() => api.removeMcpServer(s.id), "Removed " + s.name + ".");
   }
-  const actions = (
+  const actions = (catalogShown || isOwner || canCreate) ? (
     <span className="int-actions">
       {catalogShown && (
         <button type="button" className="set-button" onClick={() => setCataloging(true)}>
@@ -145,18 +152,22 @@ export default function McpSettings({ state, credentials }: { state: State; cred
           Add from catalog
         </button>
       )}
-      <button type="button" className="set-button" onClick={() => setImporting(true)}>
-        <Upload size={14} />
-        Import…
-      </button>
-      <button type="button" className="set-button primary" onClick={() => setEditing({})}>
-        <Plus size={14} />
-        Add server
-      </button>
+      {isOwner && (
+        <button type="button" className="set-button" disabled={installBlocked} onClick={() => setImporting(true)}>
+          <Upload size={14} />
+          Import…
+        </button>
+      )}
+      {canCreate && (
+        <button type="button" className="set-button primary" disabled={installBlocked} onClick={() => setEditing({})}>
+          <Plus size={14} />
+          Add server
+        </button>
+      )}
     </span>
-  );
+  ) : null;
   const on = servers.filter((s) => s.enabled).length;
-  const canBgSync = canSetBackgroundSync(state);
+  const canBgSync = canSetBackgroundSync(target.targetState);
   const vaultNote = (
     <>
       Keys and sign-ins are encrypted on this computer and never shown again.{" "}
@@ -169,7 +180,12 @@ export default function McpSettings({ state, credentials }: { state: State; cred
   );
   return (
     <div className="int-section" {...stopCancel}>
-      <MacTools state={state} />
+      <MacTools state={target.targetState} />
+      {target.needsUpdate && target.remoteHost && (canCreate || isOwner) && (
+        <Group>
+          <UpdateHost name={target.remoteHost.name} hostId={target.remoteHost.id} what="add or import MCP servers from here" />
+        </Group>
+      )}
       {servers.length > 0 && (
         <div className="set-toolbar int-toolbar">
           <span className="int-count">
@@ -197,7 +213,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
             </span>
             <strong>No MCP servers yet</strong>
             <p>
-              A server gives every bot more tools, such as a ticket system or a database.
+              A server gives bots more tools, such as a ticket system or a database.
             </p>
             {actions}
           </div>
@@ -206,7 +222,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
         <Group
           footer={
             <>
-              Every bot can use the servers that are on. {vaultNote}
+              Each server works for the bots assigned to it. {vaultNote}
             </>
           }
         >
@@ -366,6 +382,8 @@ export default function McpSettings({ state, credentials }: { state: State; cred
       {editing && (
         <ServerSheet
           server={editing.server}
+          target={target}
+          canCreate={canCreate}
           canBgSync={canBgSync}
           close={() => setEditing(null)}
           saved={(name) => {
@@ -379,6 +397,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
       {cataloging && <CatalogSheet state={state} close={() => setCataloging(false)} />}
       {importing && (
         <ImportSheet
+          target={target}
           close={() => setImporting(false)}
           done={(r) => {
             setImporting(false);
@@ -646,11 +665,27 @@ const METHODS: { id: Method; label: string; hint: string }[] = [
 ];
 
 /** Add server / Edit server. Secret values are write-only: the form says a value is saved and offers to replace it. */
-function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; canBgSync: boolean; close: () => void; saved: (name: string) => void }) {
+function ServerSheet({
+  server,
+  target,
+  canCreate,
+  canBgSync,
+  close,
+  saved,
+}: {
+  server?: McpServer;
+  target: InstallTarget;
+  canCreate: boolean;
+  canBgSync: boolean;
+  close: () => void;
+  saved: (name: string) => void;
+}) {
   const [name, setName] = useState(server?.name ?? "");
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
   const [backgroundSync, setBackgroundSync] = useState<BackgroundSyncSetting>(server?.backgroundSync === "deny" ? "deny" : "allow");
   const [trust, setTrust] = useState(() => sourceTrust(server?.recordTypes));
   const recordTypes = recordTypesFor(trust);
+  const selectedBots = !server ? validInstallBots(bots, target) : null;
   const [remote, setRemote] = useState(server ? server.type !== "stdio" : false);
   const [transport, setTransport] = useState<"http" | "sse">(server?.type === "sse" ? "sse" : "http");
   const [command, setCommand] = useState(server?.command ?? "");
@@ -708,11 +743,15 @@ function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; 
   }
   async function submit() {
     if (canBgSync && recordTypes === undefined) return setError(trustHint(trust));
+    if (!server && !selectedBots) {
+      setError("Choose which bots can use this server.");
+      return;
+    }
     setError("");
     let input: McpServerInput;
     try {
       input = {
-        ...(server && { id: server.id }),
+        ...(server ? { id: server.id } : selectedBots && { bots: selectedBots }),
         name: name.trim(),
         type: remote ? transport : "stdio",
         enabled: server?.enabled ?? true,
@@ -759,7 +798,7 @@ function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; 
           <button type="button" className="set-button" onClick={close}>
             Cancel
           </button>
-          <button className="set-button primary" disabled={busy || (canBgSync && recordTypes === undefined)}>
+          <button className="set-button primary" disabled={busy || (!server && (!canCreate || !selectedBots)) || (canBgSync && recordTypes === undefined)}>
             {busy ? "Saving…" : server ? "Save server" : "Add server"}
           </button>
         </>
@@ -966,6 +1005,15 @@ function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; 
           </label>
         </>
       )}
+      {!server && (
+        <InstallBotsPicker
+          target={target}
+          value={bots}
+          onChange={setBots}
+          disabled={busy}
+          what="add MCP servers from here"
+        />
+      )}
       {canBgSync && (
         <div className="int-field">
           <SwitchRow
@@ -985,15 +1033,30 @@ function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; 
 }
 
 /** Import…: paste MCP JSON, or choose a JSON file such as one from Claude, VS Code or another agent app. */
-function ImportSheet({ close, done }: { close: () => void; done: (r: { added: string[]; skipped: string[] }) => void }) {
+function ImportSheet({
+  target,
+  close,
+  done,
+}: {
+  target: InstallTarget;
+  close: () => void;
+  done: (r: { added: string[]; skipped: string[] }) => void;
+}) {
   const [text, setText] = useState("");
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function go(fn: () => Promise<{ added: string[]; skipped: string[] } | null>) {
+  const selectedBots = validInstallBots(bots, target);
+  async function go(fn: (chosen: InstallBotsScope) => Promise<{ added: string[]; skipped: string[] } | null>) {
+    const chosen = validInstallBots(bots, target);
+    if (!chosen) {
+      setError("Choose which bots can use these servers.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const r = await fn();
+      const r = await fn(chosen);
       if (r) done(r);
       else setBusy(false);
     } catch (e) {
@@ -1005,10 +1068,15 @@ function ImportSheet({ close, done }: { close: () => void; done: (r: { added: st
     <Sheet
       title="Import MCP servers"
       close={close}
-      submit={() => void go(() => api.importMcpServers(text))}
+      submit={() => void go((chosen) => api.importMcpServers(text, { bots: chosen }))}
       footer={
         <>
-          <button type="button" className="set-button int-foot-left" disabled={busy} onClick={() => void go(() => api.importMcpServerFile())}>
+          <button
+            type="button"
+            className="set-button int-foot-left"
+            disabled={busy || !selectedBots}
+            onClick={() => void go((chosen) => api.importMcpServerFile({ bots: chosen }))}
+          >
             <FileUp size={14} />
             From a file…
           </button>
@@ -1020,12 +1088,13 @@ function ImportSheet({ close, done }: { close: () => void; done: (r: { added: st
           <button type="button" className="set-button" onClick={close}>
             Cancel
           </button>
-          <button className="set-button primary" disabled={busy || !text.trim()}>
+          <button className="set-button primary" disabled={busy || !text.trim() || !selectedBots}>
             {busy ? "Importing…" : "Import"}
           </button>
         </>
       }
     >
+      <InstallBotsPicker target={target} value={bots} onChange={setBots} disabled={busy} what="import MCP servers from here" />
       <label>
         MCP JSON
         <textarea

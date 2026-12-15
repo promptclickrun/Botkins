@@ -64,8 +64,8 @@ export function demoCatalogAdd(backend, id, options = {}) {
   const name = existing?.name ?? entry.id;
   const serverId =
     entry.transport === "stdio"
-      ? backend.handlers.saveMcpServer.call(backend, { ...(existing && { id: existing.id }), name, type: "stdio", command: "npx", args: ["-y", entry.package + "@" + entry.version], env: { BRAVE_API_KEY: key ?? null } })
-      : backend.handlers.saveMcpServer.call(backend, { ...(existing && { id: existing.id }), name, type: "http", url: entry.url, ...(entry.auth === "key" && { headers: { Authorization: key ? "Bearer " + key : null } }), ...(entry.auth === "oauth" && !existing && { oauth: {} }) });
+      ? backend.handlers.saveMcpServer.call(backend, { ...(existing ? { id: existing.id } : { bots: options.bots }), name, type: "stdio", command: "npx", args: ["-y", entry.package + "@" + entry.version], env: { BRAVE_API_KEY: key ?? null } })
+      : backend.handlers.saveMcpServer.call(backend, { ...(existing ? { id: existing.id } : { bots: options.bots }), name, type: "http", url: entry.url, ...(entry.auth === "key" && { headers: { Authorization: key ? "Bearer " + key : null } }), ...(entry.auth === "oauth" && !existing && { oauth: {} }) });
   const server = backend.server(serverId);
   server.enabled = true;
   const signedIn = server.auth?.type === "oauth" && server.auth.signedIn;

@@ -9,15 +9,18 @@ import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Button, Field, Sheet } from "@/ui";
 import { importText } from "./shared";
+import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 
 const EXAMPLE = '{\n  "mcpServers": {\n    "github": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-github"]\n    }\n  }\n}';
 
 export default function ToolImport() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const selection = useInstallBots();
   const send = async (json: string) => {
+    if (!selection.bots || !selection.current()) return showToast("Choose bots on the current computer.", "error");
     setBusy(true);
-    const result = await attempt(api.importMcpServers(json));
+    const result = await attempt(api.importMcpServers(json, { bots: selection.bots }));
     setBusy(false);
     if (!result) return;
     showToast(importText(result), result.added.length ? "success" : "info");
@@ -30,7 +33,8 @@ export default function ToolImport() {
     if (file) await send(file.text);
   };
   return (
-    <Sheet title="Import MCP servers" action="Import" onAction={() => void run()} actionDisabled={!text.trim()} actionLoading={busy}>
+    <Sheet title="Import MCP servers" action="Import" onAction={() => void run()} actionDisabled={!text.trim() || !selection.bots} actionLoading={busy}>
+      <InstallBotsPicker selection={selection} busy={busy} />
       <Field
         label="MCP JSON"
         placeholder={EXAMPLE}
@@ -45,7 +49,7 @@ export default function ToolImport() {
         autoFocus
         style={{ minHeight: 220 }}
       />
-      <Button title="From a file…" icon={FileUp} variant="secondary" disabled={busy} onPress={() => void fromFile()} />
+      <Button title="From a file…" icon={FileUp} variant="secondary" disabled={busy || !selection.bots} onPress={() => void fromFile()} />
     </Sheet>
   );
 }

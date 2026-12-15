@@ -34,6 +34,7 @@ import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../..
 import type { RoutineRunDetail, RoutineRunList } from "../../../desktop/src/shared/routineRuns";
 import type { ImageGen, ImageSettings, ImageSettingsPatch, ImageTestResult } from "../../../desktop/src/shared/imageGen";
 
+export type InstallBots = "all" | string[];
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
 export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
@@ -271,6 +272,7 @@ export type Bot = {
   /** This bot's own backup model ("model-failover-v1"), before Settings' Backup model. */
   backupModel?: ModelChoice;
   skillsOff?: string[];
+  catalogSkills?: { name: string; description: string }[];
   mcpOff?: string[];
   teamwork?: boolean;
   /** Self-improvement and background upkeep: only overrides are kept; on is the default (the computer's desktop/hill-climber.mjs, desktop/upkeep.mjs). */
@@ -2145,6 +2147,7 @@ export type McpServer = {
   auth?: McpAuth;
 };
 export type McpServerInput = {
+  bots?: InstallBots;
   id?: string;
   name: string;
   type: "stdio" | "http" | "sse";
@@ -4155,7 +4158,7 @@ export type Calls = {
   goalLeadRespond(botId: string, leadId: string, decision: "convert" | "dismiss", options?: { category?: string; title?: string; body?: string; parentGoalId?: string }): { lead: GoalLeadEntry; goal?: BoardItem };
   skills(): { skills: SkillInfo[] };
   readSkill(name: string): SkillDetail;
-  saveSkill(skill: { name: string; description: string; instructions: string; original?: string }): string;
+  saveSkill(skill: SkillDetail & ({ original: string } | { bots: InstallBots })): string;
   removeSkill(name: string): void;
   /** Creates a script command, or rewrites one when `original` is its current name ("script-commands-v1"). Returns its name. */
   "skills.saveScript"(command: ScriptCommand & { original?: string }): string;
@@ -4222,7 +4225,7 @@ export type Calls = {
   /** A Today panel's own routine: when it refreshes itself, and with what instructions. */
   routine(panelId: string, data: { action: "set" | "pause" | "resume" | "remove"; cron?: string; prompt?: string; timezone?: string }): void;
   /** Adds tool servers from pasted JSON (the `mcpServers` shape other apps use). */
-  importMcpServers(json: string): { added: string[]; skipped: string[] };
+  importMcpServers(json: string, options: { bots: InstallBots }): { added: string[]; skipped: string[] };
   /** The second step of connecting a model service that gives a code to type in. */
   finishProviderService(id: string, serviceId: string, attempt: string, code: string): { done: boolean };
   cancelProviderService(id: string, serviceId: string): void;
@@ -4230,7 +4233,7 @@ export type Calls = {
   removeSkillFolder(id: string): void;
   /** Adds a skill, a plugin or a folder of skills from a folder chosen in the folder browser. Needs "folders-v1". */
   /** A plugin folder is never linked: it is installed as a plugin (`id`, `enabled`; "plugin-starts-v1"). It arrives on; a computer up to 0.17.2 added it off. */
-  addSkillFolderAt(path: string): { kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean };
+  addSkillFolderAt(path: string, options: { bots: InstallBots }): { kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean };
   renameProject(id: string, name: string): void;
   /** What changed in a project's folder, one file's changes as text, and committing all of it. */
   projectChanges(id: string, folder?: string, detail?: "counts"): ProjectChanges;
@@ -4296,10 +4299,10 @@ export type Calls = {
   "plugins.refresh"(): PluginMarketplace[];
   // ---- Agent templates ("agent-templates-v1", docs/agent-templates.md)
   /** In the catalogs' own order. `query` (at most 200 characters) matches name, role, summary, category and keywords. `categories` counts what the other filters leave. */
-  "skills.upload"(file: SkillUpload): SkillImportResult;
+  "skills.upload"(file: SkillUpload & { bots: InstallBots }): SkillImportResult;
   "skillsCatalog.search"(query: string): CatalogSkill[];
   "skillsCatalog.preview"(id: string): CatalogPreview;
-  "skillsCatalog.install"(token: string, replace?: string[]): SkillImportResult;
+  "skillsCatalog.install"(token: string, replace: string[], options: { bots: InstallBots }): SkillImportResult;
   /** The featured shelf ("skills-featured-v1"): upstream skills pinned to a commit. Preview and install them by id. */
   "skillsCatalog.featured"(): FeaturedSkill[];
   /** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1"). */
@@ -4314,7 +4317,7 @@ export type Calls = {
   /** The direct apps catalog ("mcp-catalog-v1"). */
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */
-  "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string }): McpCatalogAdded;
+  "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBots }): McpCatalogAdded;
   "piPackages.browse"(query?: { query?: string; page?: number }): { packages: PiPackageListing[]; nextPage?: number };
   "piPackages.preview"(name: string): PiPackageVersion;
   "piPackages.list"(): InstalledPiPackage[];

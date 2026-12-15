@@ -7,6 +7,7 @@ import type { FeaturedSkill, MarketAgent, MarketRecipeListResult, McpCatalog } f
 import { useCan, useCapability, useOnline, usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { type AppState, useApp } from "@/state/store";
+import { installHost } from "@/state/unified";
 import { AGENTS_CAPABILITY } from "./agents/logic";
 import { CATALOG_CAPABILITY, FEATURED_CAPABILITY } from "./catalog";
 
@@ -28,14 +29,14 @@ export function loadMcpCatalog(): Promise<void> {
     again = true;
     return running;
   }
-  const host = useApp.getState().pairing?.serverId;
+  const host = installHost(useApp.getState());
   running = api["mcpCatalog.list"]()
     .then(
       (catalog) => {
-        if (useApp.getState().pairing?.serverId === host) useCatalogStore.setState({ host, catalog, error: undefined });
+        if (installHost(useApp.getState()) === host) useCatalogStore.setState({ host, catalog, error: undefined });
       },
       (error: unknown) => {
-        if (useApp.getState().pairing?.serverId !== host) return;
+        if (installHost(useApp.getState()) !== host) return;
         const message = error instanceof Error ? error.message : "The apps didn't load.";
         useCatalogStore.setState((was) => (was.host === host ? { ...was, error: message } : { host, error: message }));
       },
@@ -55,7 +56,7 @@ export function useMcpCatalog() {
   const supported = useCapability(CATALOG_CAPABILITY);
   const allowed = useCan("mcp", "view");
   const online = useOnline();
-  const host = useApp((state) => state.pairing?.serverId);
+  const host = useApp(installHost);
   const tools = usePart("mcp");
   const ready = supported && allowed && online && !!host;
   useEffect(() => {
@@ -86,7 +87,7 @@ let featuredInflight: { key: string; promise: Promise<void> } | undefined;
 let templatesInflight: { host: string; promise: Promise<void> } | undefined;
 
 export function loadFeaturedSkills(skillsVersion: number, force = false): Promise<void> {
-  const host = useApp.getState().pairing?.serverId;
+  const host = installHost(useApp.getState());
   if (!host) return Promise.resolve();
   const key = host + "|" + skillsVersion;
   const current = useFeaturedStore.getState();
@@ -98,12 +99,12 @@ export function loadFeaturedSkills(skillsVersion: number, force = false): Promis
   const promise = api["skillsCatalog.featured"]()
     .then(
       (value) => {
-        if (useApp.getState().pairing?.serverId === host) {
+        if (installHost(useApp.getState()) === host) {
           useFeaturedStore.setState({ host, key, value, error: undefined, at: Date.now(), loading: false });
         }
       },
       (error: unknown) => {
-        if (useApp.getState().pairing?.serverId !== host) return;
+        if (installHost(useApp.getState()) !== host) return;
         const message = error instanceof Error ? error.message : "That didn't load.";
         useFeaturedStore.setState((was) => (was.host === host ? { ...was, key, error: message, loading: false } : { host, key, error: message, loading: false }));
       },
@@ -149,7 +150,7 @@ export function useFeaturedSkills() {
   const supported = useCapability(FEATURED_CAPABILITY);
   const allowed = useCan("skills", "read");
   const online = useOnline();
-  const host = useApp((state) => state.pairing?.serverId);
+  const host = useApp(installHost);
   const skills = usePart("skills");
   const skillsVer = versionOf(skills);
   const ready = supported && allowed && online && !!host;

@@ -12,6 +12,7 @@ import { pluginCalls, pluginHref, usePluginsReady } from "@/features/market/plug
 import { refresh, useCapability, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
+import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { Button, Chip, EmptyState, Group, IconTile, Loading, Row, Sheet, space, T, useTheme } from "@/ui";
 
 /** What the chosen folder is for: a new project, a project's own folder (`id`), skills, or a plugin ("plugins-v1"). */
@@ -27,6 +28,7 @@ export default function FolderPicker() {
   const params = useLocalSearchParams<{ use?: Use; id?: string }>();
   const use: Use = params.use && params.use in WORDS ? params.use : "project";
   const words = WORDS[use];
+  const selection = useInstallBots();
   const pluginsOk = usePluginsReady() || use !== "plugin";
   const { colors } = useTheme();
   const can = useCapability("folders-v1") && pluginsOk;
@@ -38,7 +40,7 @@ export default function FolderPicker() {
   const [result, setResult] = useState<{ key: string; list?: FolderList; error?: string }>();
   const [good, setGood] = useState<FolderList>();
   const [busy, setBusy] = useState(false);
-  const key = (at ?? "") + ":" + tries;
+  const key = selection.host + ":" + (at ?? "") + ":" + tries;
 
   useEffect(() => {
     if (!can || !online) return;
@@ -78,7 +80,8 @@ export default function FolderPicker() {
     }
     let done = false;
     if (use === "skills") {
-      const added = await attempt(api.addSkillFolderAt(list.path));
+      if (!selection.bots || !selection.current()) return setBusy(false);
+      const added = await attempt(api.addSkillFolderAt(list.path, { bots: selection.bots }));
       if (added) {
         showToast(addedSkillsNote(added), "success");
         void refresh("skills");
@@ -99,7 +102,8 @@ export default function FolderPicker() {
 
   const place = list && placeOf(list);
   return (
-    <Sheet title={words.title} action={words.action} onAction={() => void choose()} actionDisabled={!list || busy || !online} actionLoading={busy}>
+    <Sheet title={words.title} action={words.action} onAction={() => void choose()} actionDisabled={!list || busy || !online || (use === "skills" && !selection.bots)} actionLoading={busy}>
+      {use === "skills" && <InstallBotsPicker selection={selection} busy={busy} />}
       {!can ? (
         <EmptyState icon={Folder} title="Update the app on your computer" />
       ) : !loaded ? (

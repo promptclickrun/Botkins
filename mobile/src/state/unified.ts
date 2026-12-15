@@ -936,9 +936,16 @@ const PEOPLE_GRAPH_HOST_METHODS = new Set([
 ]);
 
 const RECIPE_DRAFT_METHODS = new Set(["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"]);
+export const INSTALL_METHODS = new Set([
+  "saveSkill", "skills.upload", "addSkillFolderAt", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
+  "saveMcpServer", "importMcpServers", "mcpCatalog.add",
+]);
 export const WALLET_PROFILE_METHODS = new Set(["walletProfile", "walletSaveProfile"]);
 export const SHOP_WALLET_METHODS = new Set(["shopWalletStatus", "shopWalletAction"]);
 export const SETTINGS_HOST_METHODS = new Set([
+  ...INSTALL_METHODS,
+  "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder", "skillsCatalog.preview", "skillsCatalog.search", "skillsCatalog.featured",
+  "mcpCatalog.list", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "link.adoptMcpSignIn",
   ...RECIPE_DRAFT_METHODS,
   ...WALLET_PROFILE_METHODS,
   ...SHOP_WALLET_METHODS,
@@ -976,12 +983,10 @@ export const SETTINGS_HOST_METHODS = new Set([
   "deleteChatSection",
   "addProject",
   "addProjectFolder",
-  "saveMcpServer",
   "deleteMcpServer",
   "toggleMcpServer",
   "setBackgroundSync",
   "setSourceRecordTypes",
-  "saveSkill",
   "deleteSkill",
   "toggleSkill",
   "saveCredential",
@@ -1037,9 +1042,7 @@ export const SETTINGS_HOST_METHODS = new Set([
   "market.catalog",
   "market.skillImage",
   "market.skillPreview",
-  "market.skillInstall",
   "market.packPreview",
-  "market.packInstall",
   "market.templatePreview",
   "market.templateInstall",
   "market.recipeList",
@@ -1198,6 +1201,10 @@ export function activeSettingsHostId(input: {
   return input.unified ? (input.settingsHost ?? input.primaryHostId) : input.primaryHostId;
 }
 
+export function installHost(state: { unified: boolean; settingsHostId: string | null; pairing?: { serverId: string } | null }) {
+  return activeSettingsHostId({ unified: state.unified, settingsHost: state.settingsHostId, primaryHostId: state.pairing?.serverId ?? null }) ?? undefined;
+}
+
 /** Host-scoped capability resolution (never leaks primary capabilities onto a secondary unified host). */
 export function resolveHostCapability(input: {
   name: string;
@@ -1260,7 +1267,7 @@ export function routeMobileCall(
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
   // Private forms stay on the selected computer. Form text is never a route.
-  if (RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method)) {
+  if (INSTALL_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method)) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;

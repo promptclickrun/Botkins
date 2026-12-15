@@ -247,10 +247,14 @@ test("source guidance preserves legacy choices and accepts new topics", () => {
 
 test("the demo computer imports servers, unlinks skill folders and finishes a sign-in with a code", async () => {
   const backend = new MockBackend({ speed: 0.01 });
-  const result = await backend.call("importMcpServers", [JSON.stringify({ mcpServers: { linear: { url: "https://x" }, github: { command: "npx", args: ["-y", "server-github"] } } })]);
+  const [first, second] = backend.state.bots;
+  const result = await backend.call("importMcpServers", [JSON.stringify({ mcpServers: { linear: { url: "https://x" }, github: { command: "npx", args: ["-y", "server-github"] } } }), { bots: [first.id] }]);
   assert.deepEqual(result, { added: ["github"], skipped: ["linear"] });
   assert.ok(backend.state.mcpServers.some((server: { name: string; type: string }) => server.name === "github" && server.type === "stdio"));
-  await assert.rejects(backend.call("importMcpServers", ["not json"]));
+  const added = backend.state.mcpServers.find((server: { name: string }) => server.name === "github");
+  assert.ok(!first.mcpOff?.includes(added.id));
+  assert.ok(second.mcpOff.includes(added.id));
+  await assert.rejects(backend.call("importMcpServers", ["not json", { bots: "all" }]));
 
   const before = await backend.call("skills", []);
   assert.equal(before.skills.length > 8, true);
@@ -271,7 +275,7 @@ test("the demo computer imports servers, unlinks skill folders and finishes a si
 
 test("the demo computer keeps a tool's own OAuth client and working folder, never a secret", async () => {
   const backend = new MockBackend();
-  const id = await backend.call("saveMcpServer", [{ name: "acme", type: "http", url: "https://acme.example/mcp", headers: {}, oauth: { clientId: "abc", scope: "read", clientSecret: "s3cret" } }]);
+  const id = await backend.call("saveMcpServer", [{ name: "acme", bots: "all", type: "http", url: "https://acme.example/mcp", headers: {}, oauth: { clientId: "abc", scope: "read", clientSecret: "s3cret" } }]);
   const server = backend.state.mcpServers.find((item: { id: string }) => item.id === id);
   assert.equal(server.auth.clientId, "abc");
   assert.equal(server.auth.clientSecret, true);
@@ -279,7 +283,7 @@ test("the demo computer keeps a tool's own OAuth client and working folder, neve
   await backend.call("saveMcpServer", [{ id, name: "acme", type: "http", url: "https://acme.example/mcp", headers: {}, oauth: { clientId: "abc", clientSecret: null } }]);
   assert.equal(backend.state.mcpServers.find((item: { id: string }) => item.id === id).auth.clientSecret, true);
 
-  const local = await backend.call("saveMcpServer", [{ name: "files", type: "stdio", command: "npx", args: [], env: {}, cwd: "/Users/me/tools" }]);
+  const local = await backend.call("saveMcpServer", [{ name: "files", bots: "all", type: "stdio", command: "npx", args: [], env: {}, cwd: "/Users/me/tools" }]);
   assert.equal(backend.state.mcpServers.find((item: { id: string }) => item.id === local).cwd, "/Users/me/tools");
 });
 

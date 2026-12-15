@@ -52,6 +52,20 @@ test("confirmation replaces a legacy nested skill at its stored path", async (t)
   assert.equal(skills.readSkill("notes").instructions, "New text");
 });
 
+test("a replacement keeps the old assignments while new files in the batch use the selected bots", async t => {
+  const skills = setup(t);
+  const [a, b, c] = skills.ws.state.bots;
+  await uploadSkill(skills, { ...file("old.md", "Original instructions"), bots: [a.id] });
+  const update = { ...file("both.zip", archive(["old/SKILL.md", "extra/SKILL.md"])), bots: [b.id, c.id] };
+  assert.deepEqual(await uploadSkill(skills, update), { added: [], conflicts: ["old"] });
+  assert.deepEqual((await uploadSkill(skills, { ...update, replace: ["old"] })).added.sort(), ["extra", "old"]);
+  for (const bot of [a, b, c]) {
+    const off = skills.skillsFor(bot).disabled;
+    assert.equal(off.includes("old"), bot !== a);
+    assert.equal(off.includes("extra"), bot === a);
+  }
+});
+
 test("the computer refuses unsafe paths, special entries, empty catalogs and oversized archives", async (t) => {
   const skills = setup(t);
   for (const path of ["../x", "/bad", "C:/x"]) {
@@ -122,7 +136,11 @@ test("installation uses the files of the reviewed tree and returns a navigable i
   await assert.rejects(catalog.install("invalid"), /preview again/);
   const preview = await catalog.preview(id);
   assert.equal(preview.text, manifest);
-  assert.deepEqual((await catalog.install(preview.token)).added, ["testing"]);
+  await assert.rejects(catalog.install(preview.token), /Choose at least one bot/);
+  const [first, second] = skills.ws.state.bots;
+  assert.deepEqual((await catalog.install(preview.token, [], { bots: [first.id] })).added, ["testing"]);
+  assert.ok(!skills.skillsFor(first).disabled.includes("testing"));
+  assert.ok(skills.skillsFor(second).disabled.includes("testing"));
   assert.equal(readFileSync(join(skills.ownSkillDir("testing"), "scripts/run"), "utf8"), "run");
   assert.equal((await catalog.search("test"))[0].installed, "testing");
 });

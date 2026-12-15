@@ -58,16 +58,13 @@ Unlocking a password manager, what is inside one, linking or copying a field of 
 ## After a change
 Each change leaves a line in the log (`botkins logs`). When you are done, say in one line what you changed.
 
-## Example: look
+To see the bots and Nova's tools, run `botkins bots list --json` and `botkins bots tools Nova --json`. Nothing changed, so you ask nothing.
 
-Your person asks what bots there are and what tools Nova has.
+## Who gets a new skill or tool
 
-```
-botkins bots list --json
-botkins bots tools Nova --json
-```
-
-Tell them what you found in a few plain words. Nothing changed, so you ask nothing.
+- Without flags, only the calling bot gets it. This applies to `skills add`, `upload`, `install` and `add-folder`, `tools add`, `connect` and `import`, and Market skills and packs. A human terminal or shell without `BOTKINS_BOT_ID` must choose bots. Use `botkins bots list --json` for IDs.
+- Repeat `--bot <name|id>` for the exact list. Include yourself by naming yourself too: `botkins skills upload notes.md --bot Nova --bot Pip`. For Pip alone: `botkins tools add Notes --url https://example.com/mcp --bot Pip`. Use `--all-bots` only when asked for every current and future bot: `botkins skills add-folder ./reports --all-bots`. Never combine them. Put flags before `--`. Keep the same choice on retries and follow the approval rules above.
+- Edits keep assignments. Check or change them with `botkins bots skills <bot>` or `botkins bots tools <bot>` and `--on <item>` or `--off <item>`.
 
 ## Script commands: a slash command that runs a script, with no model
 

@@ -1331,6 +1331,8 @@ const HOST_SCOPED_CALLS = new Set([
 
 // Host-level settings route before scanning arguments. Names and form values are never routes.
 const SETTINGS_ONLY = new Set([
+  "saveSkill", "addSkillFolder", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
+  "saveMcpServer", "importMcpServers", "importMcpServerFile", "mcpCatalog.add",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "externalAgentsOverview", "externalAgentDetail", "externalAgentCreateInvitation", "externalAgentRevokeInvitation",
   "externalAgentSetRole", "externalAgentSetOverrides", "externalAgentSetSetup", "externalAgentRevoke",

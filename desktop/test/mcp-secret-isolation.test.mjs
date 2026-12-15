@@ -436,9 +436,9 @@ test("MCP exposure defaults to direct, passes through Pi & McpSse, and is config
     return { exit, out, err, json: () => JSON.parse(out) };
   };
 
-  assert.equal((await botkins(["tools", "add", "Home_Assistant", "--url", "https://ha.example/mcp"])).exit, 0);
-  assert.equal((await botkins(["tools", "add", "HiveAttic", "--url", "https://hive.example/mcp"])).exit, 0);
-  assert.equal((await botkins(["tools", "add", "exa", "--url", "https://exa.example/mcp", "--exposure", "codemode"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "Home_Assistant", "--all-bots", "--url", "https://ha.example/mcp"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "HiveAttic", "--all-bots", "--url", "https://hive.example/mcp"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "exa", "--all-bots", "--url", "https://exa.example/mcp", "--exposure", "codemode"])).exit, 0);
 
   // Server-level edit via --exposure
   const editRes = await botkins(["tools", "edit", "HiveAttic", "--exposure", "deferred"]);

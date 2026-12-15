@@ -380,13 +380,14 @@ test("spawned bash and stdio tools omit host keystore settings", async t => {
   const { session, spec, faux } = await fixture(t, { mcpFor: undefined, gateFor: undefined });
   spec.handlers = { permission: () => ({ allow: true }) };
   spec.sourcesOnly = false;
+  spec.botId = "nova";
   const sample = join(spec.folder, "sample");
   const receipt = join(spec.folder, "receipt");
   const check = 'import {writeFileSync} from "node:fs"; writeFileSync(process.argv[2], JSON.stringify([process.env.BOTKINS_KEY_FILE,process.env.BOTKINS_KEY_SOURCE]));';
   spec.mcpServers = { notes: { type: "stdio", command: process.execPath, args: ["--import", "data:text/javascript," + encodeURIComponent(check), join(import.meta.dirname, "fixtures/sample-mcp.mjs"), sample, receipt] } };
-  faux.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command: 'printf "%s:%s" "$BOTKINS_KEY_FILE" "$BOTKINS_KEY_SOURCE" > shell-env' }), { stopReason: "toolUse" }), fauxAssistantMessage("Done")]);
+  faux.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command: 'printf "%s:%s:%s" "$BOTKINS_BOT_ID" "$BOTKINS_KEY_FILE" "$BOTKINS_KEY_SOURCE" > shell-env' }), { stopReason: "toolUse" }), fauxAssistantMessage("Done")]);
   await session.send({ prompt: "Check" });
-  assert.deepEqual([readFileSync(join(spec.folder, "shell-env"), "utf8"), JSON.parse(readFileSync(sample))], [":", [null, null]]);
+  assert.deepEqual([readFileSync(join(spec.folder, "shell-env"), "utf8"), JSON.parse(readFileSync(sample))], ["nova::", [null, null]]);
   assert.equal(process.env.BOTKINS_KEY_FILE, "synthetic-parent-marker");
 });
 

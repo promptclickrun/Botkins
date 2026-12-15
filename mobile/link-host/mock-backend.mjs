@@ -17,6 +17,7 @@ import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
 import { DEMO_FEATURED, demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
 import { uploadSkill } from "./skill-import.mjs";
+import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, installBots, renameSharedSkill } from "./install-bots.mjs";
 import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { currentBotBundle, templateBundle, templateFileBundle, templateForReader } from "./template-bundle.mjs";
@@ -1717,7 +1718,7 @@ export class MockBackend {
     // A chat's workspace files ("workspace-files-v1"): BOTKINS_DEV_FILES=off is a computer from before them.
     if (process.env.BOTKINS_DEV_FILES !== "off") this.capabilities.push(WORKSPACE_FILES);
     // "plugins-v1" (docs/plugins.md): made-up catalogs and installs. One plugin starts installed.
-    this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "a2ui-catalog-v3", "a2ui-recipes-market-v1");
+    this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "install-bots-v1", "a2ui-catalog-v3", "a2ui-recipes-market-v1");
     this.demoRecipesInstalled = new Map();
     this.demoRecipeTokens = new Map();
     this.capabilities.push("a2ui-recipe-drafts-v1", "a2ui-recipe-workflows-v1");
@@ -2377,6 +2378,7 @@ export class MockBackend {
     if (who === "owner") delete bot.createdBy;
     else bot.createdBy = who;
     if (bundle) bot.bundle = bundle;
+    applyInstallDefaults(this.state, bot);
     this.state.bots.push(bot);
     this.mainChat(bot.id, who);
     for (const routine of [...(bundle?.routines ?? [])].reverse()) {
@@ -3325,6 +3327,7 @@ export class MockBackend {
     deleteBot(id) {
       this.bot(id);
       this.state.bots = this.state.bots.filter((b) => b.id !== id);
+      forgetBotSwitches(this.state, id);
       this.state.chats = this.state.chats.filter((c) => c.botId !== id);
     },
     duplicateBot(id) {
@@ -3351,6 +3354,7 @@ export class MockBackend {
         const bot = { id: "bot-" + randomUUID().slice(0, 8), name: agent.name, role: agent.role, instructions: agent.instructions, face: "idle", ...(agent.summary && { summary: agent.summary }), origin: { provider: agent.provider, agent: agent.agent } };
         const person = this.caller?.id ?? "owner";
         if (person !== "owner") bot.createdBy = person;
+        applyInstallDefaults(this.state, bot);
         this.state.bots.push(bot);
         this.mainChat(bot.id, person);
         return bot.id;
@@ -4298,8 +4302,7 @@ export class MockBackend {
         if (!skill) throw new Error(bot.name + " has no learned skill named " + name + ".");
         const now = Date.now();
         const windowDays = skill.measure?.windowDays ?? 21;
-        skill.updatedAt = new Date(now).toISOString();
-        skill.measure = {
+        const measure = {
           evidence: skill.measure?.evidence ?? [],
           proxy: skill.measure?.proxy ?? "Matching friction signals",
           successCriterion: skill.measure?.successCriterion ?? "Matching friction signal rate drops.",
@@ -4308,11 +4311,20 @@ export class MockBackend {
           status,
           rationale: status === "kept" ? "Marked kept by owner." : status === "retired" ? "Retired by owner." : "Restored by owner for a new review window.",
         };
+        changePrivateSkill(this.state, bot, name, () => {
+          skill.updatedAt = new Date(now).toISOString();
+          skill.measure = measure;
+        });
       };
       if (patch?.keepSkill) transition(patch.keepSkill, "kept");
       if (patch?.retireSkill) transition(patch.retireSkill, "retired");
       if (patch?.restoreSkill) transition(patch.restoreSkill, "trial");
-      if (patch?.forgetSkill) bot.learnedSkills = ensureSkills().filter((s) => s.name !== patch.forgetSkill);
+      if (patch?.forgetSkill) {
+        const list = ensureSkills();
+        changePrivateSkill(this.state, bot, patch.forgetSkill, () => {
+          bot.learnedSkills = list.filter(s => s.name !== patch.forgetSkill);
+        });
+      }
       for (const key of ["on", "report", "upkeep"]) if (next[key] !== false) delete next[key];
       bot.learning = Object.keys(next).length ? next : undefined;
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
@@ -5946,16 +5958,24 @@ export class MockBackend {
       if (!skill) throw new Error("Unknown skill");
       return { name: skill.name, description: skill.description, instructions: skill.instructions ?? "" };
     },
-    saveSkill({ name, description, instructions, original }) {
+    saveSkill({ name, description, instructions, original, bots }) {
       const clean = text(name, 64, "name").toLowerCase().replace(/[^a-z0-9-]+/g, "-");
       if (this.skillList.find((s) => s.name === original)?.command === "script") throw new Error("This is a script command. Change it as one: its script is shown for a decision.");
-      const existing = this.skillList.find((s) => s.name === (original ?? clean));
-      if (existing) Object.assign(existing, { name: clean, description, instructions });
-      else this.skillList.unshift({ name: clean, description, instructions, path: "/skills/" + clean, origin: "botkins", enabled: true, editable: true });
+      const existing = original && this.skillList.find((s) => s.name === original);
+      if (original && !existing) throw new Error("Unknown skill");
+      if (this.skillList.some(s => s !== existing && s.name === clean)) throw new Error("A skill named " + clean + " already exists.");
+      if (existing) {
+        Object.assign(existing, { name: clean, description, instructions });
+        renameSharedSkill(this.state, original, clean);
+      } else {
+        assignInstall(this.state, "skillsOff", [clean], installBots(this.state, bots));
+        this.skillList.unshift({ name: clean, description, instructions, path: "/skills/" + clean, origin: "botkins", enabled: true, editable: true });
+      }
       return clean;
     },
     removeSkill(name) {
       this.skillList = this.skillList.filter((s) => s.name !== name);
+      assignInstall(this.state, "skillsOff", [name], "all");
     },
     // A script command ("script-commands-v1"): the owner's alone. The demo keeps it in memory and never runs it.
     "skills.saveScript"({ name, description, script, hint, options, original }) {
@@ -5988,17 +6008,24 @@ export class MockBackend {
     },
     // Stops using a linked folder or plugin, and its skills with it; the folder itself is left alone.
     // "Add from folder…" with a folder chosen in the folder browser. It stays where it is and is read from there.
-    addSkillFolderAt(path) {
+    addSkillFolderAt(path, options) {
       chosenFolder(path);
+      const bots = installBots(this.state, options?.bots);
       // A plugin folder is never linked as a folder of skills: it is installed as a plugin, switched on.
       if (this.pluginStarts && DEMO_FOLDER_PLUGINS[path] && path !== "/Users/demo/team-skills") {
         const record = this.addPluginFolder(path);
+        record.bots = bots;
         return { kind: "plugin", name: record.listing.name, id: record.id, enabled: true };
       }
       const { folders } = this.state.skills;
       if (folders.some((folder) => folder.path === path)) throw new Error("That folder is already added.");
-      this.state.skills = { ...this.state.skills, folders: [...folders, { id: "folder-" + randomUUID().slice(0, 6), path }] };
-      return { kind: "folder", name: posix.basename(path), count: 0 };
+      const folderId = "folder-" + randomUUID().slice(0, 6);
+      const name = slug(posix.basename(path));
+      if (this.skillList.some(skill => skill.name === name)) throw new Error("That skill is already installed.");
+      this.state.skills = { ...this.state.skills, folders: [...folders, { id: folderId, path }] };
+      this.skillList.push({ name, path, folderId, origin: "folder", description: "A skill from this folder." });
+      assignInstall(this.state, "skillsOff", [name], bots);
+      return { kind: "folder", name: posix.basename(path), count: 1 };
     },
     removeSkillFolder(id) {
       const { folders, plugins } = this.state.skills;
@@ -6032,6 +6059,7 @@ export class MockBackend {
         return input.id;
       }
       const server = { id: "mcp-" + randomUUID().slice(0, 8), ...fields };
+      assignInstall(this.state, "mcpOff", [server.id], installBots(this.state, input.bots));
       this.state.mcpServers.push(server);
       return server.id;
     },
@@ -6106,7 +6134,8 @@ export class MockBackend {
       this.server(id).auth = { type: "oauth", signedIn: false, signingIn: false, canRenew: false, clientSecret: false };
     },
     // Pasted JSON in the "mcpServers" shape other apps use. A server whose name exists is skipped.
-    importMcpServers(json) {
+    importMcpServers(json, options) {
+      const bots = installBots(this.state, options?.bots);
       let parsed;
       try {
         parsed = JSON.parse(String(json ?? ""));
@@ -6124,13 +6153,15 @@ export class MockBackend {
           continue;
         }
         const remote = typeof entry.url === "string";
+        const id = "mcp-" + randomUUID().slice(0, 8);
         this.state.mcpServers.push({
-          id: "mcp-" + randomUUID().slice(0, 8),
+          id,
           name: text(name, 60, "name"),
           type: remote ? (entry.type === "sse" ? "sse" : "http") : "stdio",
           enabled: true,
           ...(remote ? { url: entry.url, auth: { type: entry.headers ? "header" : "none" }, ...(entry.headers && { headers: Object.keys(entry.headers) }) } : { command: String(entry.command ?? ""), args: Array.isArray(entry.args) ? entry.args.map(String) : [], env: Object.keys(entry.env ?? {}), ...(entry.cwd && { cwd: String(entry.cwd) }) }),
         });
+        assignInstall(this.state, "mcpOff", [id], bots);
         added.push(name);
       }
       return { added, skipped };
@@ -6784,6 +6815,7 @@ export class MockBackend {
     },
     // The demo uses the same upload reader and keeps the resulting skills in memory.
     "skills.upload"(file) {
+      const bots = installBots(this.state, file.bots);
       return uploadSkill({
         importSkillFolders: (folders, replace) => {
           const skills = folders.map(folder => parseSkill(readFileSync(join(folder, "SKILL.md"), "utf8"), basename(folder)));
@@ -6791,10 +6823,12 @@ export class MockBackend {
           if (conflicts.length) return {added: [], conflicts};
           const added = skills.map(s => s.name);
           if (new Set(added.map(slug)).size !== added.length) throw new Error("Duplicate skill name.");
+          const fresh = added.filter(name => !this.skillList.some(old => old.name === name));
+          assignInstall(this.state, "skillsOff", fresh, bots);
           this.skillList = this.skillList.filter(old => !added.includes(old.name));
           for (const skill of skills) {
             this.skillList.unshift({...skill, path: "/skills/" + slug(skill.name), origin: "botkins", enabled: true, editable: true});
-            this.handlers.setSkillEnabled.call(this, skill.name, true);
+            if (fresh.includes(skill.name)) this.handlers.setSkillEnabled.call(this, skill.name, true);
           }
           if (added.includes(this.demoSkill.name)) this.demoInstalled = false;
           return {added, conflicts: []};
@@ -6829,12 +6863,12 @@ export class MockBackend {
       this.catalogToken = randomUUID();
       return {name: this.demoSkill.name, description: "Review a design.", text: DESIGN_SKILL, token: this.catalogToken};
     },
-    async "skillsCatalog.install"(token, replace) {
+    async "skillsCatalog.install"(token, replace, options) {
       if (!token || token !== this.catalogToken) throw new Error("Open the preview again.");
       const item = this.catalogFeatured;
       const text = item ? "---\nname: " + item.name + "\ndescription: " + JSON.stringify(item.summary) + "\n---\n\nA demo copy.\n" : DESIGN_SKILL;
       const data = Buffer.from(text).toString("base64");
-      const result = await this.handlers["skills.upload"].call(this, {filename: (item?.name ?? "design-review") + ".md", data, replace});
+      const result = await this.handlers["skills.upload"].call(this, {filename: (item?.name ?? "design-review") + ".md", data, replace, bots: options?.bots});
       if (result.added.length) this.demoInstalled = true;
       return result;
     },

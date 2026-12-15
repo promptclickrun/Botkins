@@ -751,7 +751,7 @@ test("a plugin folder picked under Skills is installed as a plugin, switched on,
   const setup = await paired();
   const { link, client, until, plugin, parts } = setup;
   try {
-    const added = await client.call<{ kind: string; name: string; id?: string; enabled?: boolean }>("addSkillFolderAt", "/Users/demo/Code/review-kit");
+    const added = await client.call<{ kind: string; name: string; id?: string; enabled?: boolean }>("addSkillFolderAt", "/Users/demo/Code/review-kit", { bots: "all" });
     assert.deepEqual(added, { kind: "plugin", name: "review-kit", id: "review-kit@folder", enabled: true });
     await until(() => plugin("review-kit@folder")?.enabled === true, "the plugin, on");
     assert.deepEqual(plugin("review-kit@folder")!.contents.hooks.map((hook) => [hook.event, hook.command, hook.timeoutSec]), [["preToolUse", "sh ${PLUGIN_ROOT}/check.sh", 5]]);

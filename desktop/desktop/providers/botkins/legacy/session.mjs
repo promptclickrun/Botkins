@@ -10,7 +10,7 @@ import { scrubText,scrubDetails,scrubStream } from '../gate.mjs';
 import { closeMcp } from '../mcp.mjs';
 import { orderedSteering } from '../capabilities/steering.capability.mjs';
 
-const facts = ['folder','coding','sourcesOnly','temporary','unattended','autonomous','instructions','context','cacheRetention','compaction','inference','model','sessionId','established','hasReplies','nativeDialogs','packages','maxOutputTokens','outputSchema'];
+const facts = ['botId','folder','coding','sourcesOnly','temporary','unattended','autonomous','instructions','context','cacheRetention','compaction','inference','model','sessionId','established','hasReplies','nativeDialogs','packages','maxOutputTokens','outputSchema'];
 // Events that come between two parts of the same reply text, so they don't show its held-back tail.
 const STREAM_QUIET = new Set(['assistant.reasoning_delta','turn.timing','tool.execution_partial_result']);
 const declarations = tools => (tools ?? []).map(({name,description,parameters,defer}) => ({name,description,parameters,defer}));

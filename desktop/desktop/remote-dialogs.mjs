@@ -89,9 +89,11 @@ export function remoteDialogs({ bind, dialogs, documents, pdf = null }) {
       const kinds = { zip: ["Zip archive", "zip"], html: ["Web page", "html"], pdf: ["PDF", "pdf"] }[given.format] ?? ["File", "*"];
       return saveAnswer(file, { title: "Export wiki", fallback: "Wiki export." + kinds[1], filters: [{ name: kinds[0], extensions: [kinds[1]] }] });
     },
-    importMcpServerFile: async (bound) => {
+    importMcpServerFile: async (bound, [options]) => {
       const path = await chooseFile(bound, { title: "Import MCP servers", filters: [{ name: "MCP configuration", extensions: ["json"] }] });
-      return path ? bound.call("importMcpServers", [(await chosenText(path)).slice(0, 1_000_000)]) : null;
+      if (!path) return null;
+      const json = (await chosenText(path)).slice(0, 1_000_000);
+      return bound.call("importMcpServers", options ? [json, options] : [json]);
     },
     // A skill file is read here and uploaded, with its replace step, to the same computer (uploadSkill below).
     pickSkillUpload: async (bound) => {

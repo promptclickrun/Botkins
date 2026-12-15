@@ -42,7 +42,7 @@ export default function Capabilities() {
                   key={skill.name}
                   title={skill.name}
                   subtitle={skill.description}
-                  value={skill.learned ? "Learned" : !skill.shared ? "Bot template" : everyone ? "Off for everyone" : undefined}
+                  value={skill.learned ? "Learned" : skill.market ? "From Market" : !skill.shared ? "Bot template" : everyone ? "Off for everyone" : undefined}
                   toggled={!everyone && !bot.skillsOff?.includes(skill.name)}
                   disabled={everyone}
                   onToggle={(on) => void attempt(api.setBotIntegrations(bot.id, { skillsOff: toggle(bot.skillsOff, skill.name, on) }))}

@@ -1896,6 +1896,9 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (method === "saveMcpServer" && args[0]?.recordTypes !== undefined) {
     return "Only the owner can change record types.";
   }
+  const selection = method === "skillsCatalog.install" ? args[2]?.bots : ["saveSkill", "skills.upload", "saveMcpServer"].includes(method) ? args[0]?.bots : undefined;
+  if (selection === "all" && role.bots !== "all") return "Choose bots your team role can see.";
+  if (Array.isArray(selection) && selection.some(id => !visible(role, id))) return "That bot isn't available to your team role.";
   const bot = botIdOf(method, args);
   const botIds = Array.isArray(bot) ? bot : bot == null ? [] : [bot];
   if (botIds.length) {

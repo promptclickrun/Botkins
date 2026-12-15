@@ -5,6 +5,8 @@ import type { CatalogSkill, CatalogPreview, FeaturedSkill, SkillSource, State } 
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { useAsk } from "./Pages";
 import { teamCan } from "./teamAccess";
+import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection } from "./InstallBotsPicker";
+import { UpdateHost } from "./UpdateHost";
 import MarketCatalog, { supportsMarketV2 } from "./MarketCatalog";
 import { useBuiltInSkills, useFeaturedSkills } from "./marketCache";
 import "./plugins.css";
@@ -25,16 +27,27 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<CatalogSkill[]>();
   const [detail, setDetail] = useState<{ from: Origin; preview: CatalogPreview }>();
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const dialogs = useAsk();
-  const using = state.remote?.using;
-  const supported = !using || using.capabilities.includes("skills-catalog-v1");
-  const shelf = supported && (!using || using.capabilities.includes(FEATURED)) && typeof api["skillsCatalog.featured"] === "function";
+  const target = resolveInstallTarget(state);
+  const using = target.remoteHost;
+  const supported = !using || (using.capabilities?.includes("skills-catalog-v1") ?? false);
+  const shelf = supported && (!using || (using.capabilities?.includes(FEATURED) ?? false)) && typeof api["skillsCatalog.featured"] === "function";
+  const canCreate = teamCan(target.targetState, "skills", "create");
+  const canReplace = teamCan(target.targetState, "skills", "manage");
+  const selectedBots = validInstallBots(bots, target);
   const cacheKey = refreshed + revision;
-  const { data: featured, error: featuredError } = useFeaturedSkills(state.remote, shelf, cacheKey);
-  const { data: builtIn } = useBuiltInSkills(state.remote, supported, cacheKey);
+  const { data: featured, error: featuredError } = useFeaturedSkills(target.targetState.remote, shelf, cacheKey);
+  const { data: builtIn } = useBuiltInSkills(target.targetState.remote, supported, cacheKey);
+  useEffect(() => {
+    setDetail(undefined);
+    setBots(null);
+    setRows(undefined);
+    setError("");
+  }, [target.hostId]);
   useEffect(() => {
     let live = true;
     setRows(undefined);
@@ -56,7 +69,7 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
       live = false;
       clearTimeout(timer);
     };
-  }, [query, supported, refreshed, revision]);
+  }, [query, supported, refreshed, revision, target.hostId]);
   const groups = useMemo(() => {
     const out = new Map<string, FeaturedSkill[]>();
     for (const skill of featured ?? []) out.set(skill.group, [...(out.get(skill.group) ?? []), skill]);
@@ -76,18 +89,37 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
   }
   async function install() {
     if (!detail) return;
+    const chosen = validInstallBots(bots, target);
+    if (!chosen) {
+      setError("Choose which bots can use this skill.");
+      return;
+    }
     const { token } = detail.preview;
-    let result = await api["skillsCatalog.install"](token);
+    let result = await api["skillsCatalog.install"](token, [], { bots: chosen });
     if (result.conflicts.length) {
+      if (!canReplace) throw new Error("Your team role cannot replace existing skills: " + result.conflicts.join(", ") + ".");
       if (!(await dialogs.ask({ title: "Replace existing skills?", body: result.conflicts.join(", "), confirm: "Replace", danger: true }))) return;
-      result = await api["skillsCatalog.install"](token, result.conflicts);
+      result = await api["skillsCatalog.install"](token, result.conflicts, { bots: chosen });
     }
     if (!result.added.length) throw new Error("The skills changed. Open the preview again.");
     setDetail({ ...detail, preview: { ...detail.preview, installed: result.added[0] } });
     setRevision((n) => n + 1);
   }
-  const preview = (from: Origin) => void act(async () => setDetail({ from, preview: await api["skillsCatalog.preview"](from.id) }));
-  if (!supported) return <p className="set-status">Update the app on your computer to browse skills.</p>;
+  const preview = (from: Origin) =>
+    void act(async () => {
+      const next = await api["skillsCatalog.preview"](from.id);
+      setBots(null);
+      setDetail({ from, preview: next });
+    });
+  if (!supported) {
+    return using ? (
+      <Group>
+        <UpdateHost name={using.name} hostId={using.id} what="browse and install skills from here" />
+      </Group>
+    ) : (
+      <p className="set-status">Update the app on your computer to browse skills.</p>
+    );
+  }
   const shownError = error || featuredError;
   const message = shownError && (
     <p role="alert" className="set-status error-text">
@@ -195,7 +227,11 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
         <Sheet
           wide
           title={detail.preview.name}
-          close={() => setDetail(undefined)}
+          close={() => {
+            setDetail(undefined);
+            setBots(null);
+            setError("");
+          }}
           submit={() => {}}
           footer={
             <>
@@ -205,7 +241,7 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
                   Installed · Open skill
                 </button>
               ) : (
-                <button type="button" className="set-button primary" disabled={busy || !teamCan(state, "skills", "create")} onClick={() => void act(install)}>
+                <button type="button" className="set-button primary" disabled={busy || !canCreate || !selectedBots} onClick={() => void act(install)}>
                   Install
                 </button>
               )}
@@ -251,6 +287,16 @@ export default function MarketSkills({ state, refreshed, openSkill }: { state: S
               {detail.from.label}
               {detail.from.link && <> · {outLink(detail.from.link.url, detail.from.link.text)}</>}
             </p>
+          )}
+          {!detail.preview.installed && canCreate && (
+            <InstallBotsPicker
+              target={target}
+              value={bots}
+              onChange={setBots}
+              disabled={busy}
+              what="install skills from here"
+              grouped
+            />
           )}
           <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{detail.preview.text}</pre>
         </Sheet>
