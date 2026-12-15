@@ -153,6 +153,18 @@ test("legacy sync and invalid opt-ins retain the full live bytes", async (t) => 
   const quiet = await sync({});
   assert.notEqual(quiet.v.live, legacy.v.live);
   const key = "text:" + id;
+  const request = { watch: [id], epoch: link.epoch, have: quiet.v, appends: { [id]: { id: quiet.parts[key].id, stream: 3, thinking: 4 } } };
+  const prior = await client.call("link.sync", request);
+  assert.deepEqual(prior.v, quiet.v, "clients that did not opt in keep the full map");
+  const compact = await client.call("link.sync", { ...request, reuseTextVersions: true });
+  assert.deepEqual(compact.versionChanges, {});
+  assert.equal(compact.v, null);
+  assert.deepEqual(compact.parts, prior.parts);
+  const dropped = await client.call("link.sync", { ...request, reuseTextVersions: true, have: { ...quiet.v, "chat:old": 1 } });
+  assert.deepEqual(dropped.v, quiet.v, "a dropped watch must clear its acknowledgement");
+  const reset = await client.call("link.sync", { ...request, reuseTextVersions: true, epoch: "old" });
+  assert.deepEqual(reset.v, quiet.v);
+  assert.equal(reset.parts[key].stream.from, 0);
   const expired = await client.call("link.sync", { watch: [id], epoch: "old", appends: { [id]: { id: quiet.parts[key].id, stream: 3, thinking: 4 } } });
   assert.equal(expired.parts[key].stream.from, 0);
   const oversized = await sync({ [id]: { id: quiet.parts[key].id, stream: 500, thinking: 4 } });

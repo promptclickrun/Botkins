@@ -201,7 +201,7 @@ test("permissions and exact turn identity are checked again behind a pending ste
   await target.finish(); await source.finish();
 });
 
-test("work_interject on Standard preserves the held tool and drains all three at its next boundary", async t => {
+test("work_interject on Botkins legacy preserves the held tool and drains all three at its next boundary", async t => {
   const { ws, grant, start } = setup(t);
   grant("active_work"); grant("work_interject");
   const folder = tempDir(t);

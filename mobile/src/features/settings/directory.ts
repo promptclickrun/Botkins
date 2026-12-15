@@ -105,7 +105,7 @@ export function directory(a: Access): Section[] {
   advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
   advanced("about", "About", "/settings/about", "version update energy battery diagnostics");
   const runtime = group("Runtime");
-  runtime("harness", "Harness", "/settings/harness", "botkins Latest Legacy engine next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
+  runtime("harness", "Harness", "/settings/harness", "botkins legacy engine pi-based opencode latest next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
   runtime("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
   runtime("images", "Image generation", "/settings/images", "pictures", owner);
   group("Settings")("history", "Recent changes", "/settings/history", "undo");

@@ -9,17 +9,17 @@
 //
 // To grow a figure on purpose, raise it in that file in the same change and say why in the pull
 // request. When the text shrinks, lower the figure, so the room that was won stays won.
-// (The Next engine's own file and shell tools, about 6,200 characters, come from the engine
-// program and are not counted here; `node test/next-cache-audit-live.mjs` shows the whole request.)
+// (The Botkins harness's own file and shell tools, about 6,200 characters, come from the engine
+// program and are not counted here; `node test/botkins-cache-audit-live.mjs` shows the whole request.)
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
-import { sessionPrompt } from "../desktop/providers/botkins/next/config.mjs";
-import { PLAN_INSTRUCTIONS, updatePlanTool } from "../desktop/providers/pi/plan.mjs";
-import { STABLE_BRIDGE } from "../desktop/harness/next-names.mjs";
+import { sessionPrompt } from "../desktop/providers/botkins/default/config.mjs";
+import { PLAN_INSTRUCTIONS, updatePlanTool } from "../desktop/providers/shared/plan.mjs";
+import { STABLE_BRIDGE } from "../desktop/harness/botkins-names.mjs";
 
 const BUDGET = JSON.parse(readFileSync(new URL("./fixtures/context-budget.json", import.meta.url), "utf8"));
 /** A tool as the model is told of it. */

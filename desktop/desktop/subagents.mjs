@@ -16,7 +16,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
 import { bounded, listenChild, recordChildReasoning, turnLive } from "./child-work.mjs";
-import { validateSelection } from "./preferences.mjs";
+import { DEFAULT_HARNESS_ENGINE, validateSelection } from "./preferences.mjs";
 import { canonicalModelId } from "./model-ids.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
 
@@ -375,8 +375,8 @@ export class Subagents {
     for (const [i, spec] of prepared.entries()) {
       if (!spec.profile) continue;
       const runner = this.ws.harness.runner(spec.modelOverride);
-      if (runner?.id !== "botkins" || runner.engineFor?.() !== "next") {
-        throw new Error(`Subagent #${i + 1}: choose a model that runs on Botkins Latest for this plugin profile.`);
+      if (runner?.id !== "botkins" || runner.engineFor?.() !== DEFAULT_HARNESS_ENGINE) {
+        throw new Error(`Subagent #${i + 1}: choose a model that runs on the Botkins harness for this plugin profile.`);
       }
     }
     const handles = prepared.map((spec) => this._spawn(chat, bot, run, task, bucket, spec));

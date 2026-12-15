@@ -17,7 +17,7 @@ export const PLUGINS = "plugins-v1";
 export const PLUGIN_STARTS = "plugin-starts-v1";
 function limitsFor(preview) {
   const limits = [
-    "The Botkins harness (Latest) loads skills, slash commands and subagent profiles. Both Botkins engines and Pi support plugin hooks and MCP servers.",
+    "The Botkins harness loads skills, slash commands and subagent profiles. Both built-in harnesses and Pi support plugin hooks and MCP servers.",
     "Copilot loads skills, agents and commands and can run command hooks and MCP servers.",
     "Direct Claude, Codex, OpenCode and ACP sessions use plugin skills only.",
   ];

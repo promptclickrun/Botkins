@@ -269,6 +269,8 @@ iPhone Duo (iOS 27.1) has two displays and a hinge. Built 2026-11-21 from the ow
 
 ## Navigation
 
+**Inbox tab.** Each press of Inbox on either bottom bar resets the existing page to the top, including after rearranging tabs. Returning from a detail or closing a sheet keeps your place. The press belongs to the tab navigator so it also reaches an Inbox that was suspended while hidden. Check that the weather header resumes when it becomes visible again.
+
 **Phone layout.** The `index` route stays the launch target even when Threads is to its left. `src/features/home/Main.tsx` selects Inbox (`InboxPage.tsx`, saved as `brief`), List or Carousel. Keep existing preferences, custom pins, no-bot setup and member restrictions. Projects uses the `studio` route on the bar and `/projects` as a page. Work stays in All and can be pinned. A phone's Projects pin survives desktop sidebar sync. The earlier defaults below are historical.
 
 **Inbox weather.** With location enabled, tap the small refresh icon beside the forecast. Check that the current weather stays visible, the sheet stays closed and repeated taps share one refresh. Scroll the header out of view and check that weather requests stop. While visible, US stations check regional warnings every minute. A quiet feed reuses the public station for up to 15 minutes. Matching an active warning needs a fresh device location. On iOS, scroll the forecast back to the top, then drag down. Reverse the drag to keep the sheet open or finish it to dismiss. The forecast and weather alerts share the native swipe gesture.

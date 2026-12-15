@@ -1,5 +1,5 @@
 // Targeted tests for Option B Chat Context window:
-// - Non-overlapping 4-way context breakdown across Next, Standard, Copilot, and other harnesses
+// - Non-overlapping 4-way context breakdown across Botkins, Botkins legacy, Copilot, and other harnesses
 // - Proportional clamping to currentTokens and zero double-counting between Tools/Subagents/System
 // - TTFT capture and Link serialization (`parts.mjs`)
 // - Shared pure math (`desktop/src/shared/contextBudget.ts`)
@@ -136,7 +136,7 @@ test("resolveContextBreakdown clamps overhead proportionally so 4 buckets always
   assert.deepEqual(zero, { system: 0, tools: 0, subagents: 0, conversation: 0 });
 });
 
-test("Standard engine timingHooks + usageEvents emit 4-part session.usage_info", () => {
+test("Botkins legacy harness timingHooks + usageEvents emit 4-part session.usage_info", () => {
   const handlers = new Map();
   const emitted = [];
   const session = {
@@ -174,7 +174,7 @@ test("Standard engine timingHooks + usageEvents emit 4-part session.usage_info",
   );
 });
 
-test("Next engine reportContext emits 4-way split and ClaudeDeferralRegistry updates post-deferral breakdown", () => {
+test("Botkins harness reportContext emits 4-way split and ClaudeDeferralRegistry updates post-deferral breakdown", () => {
   const emitted = [];
   const session = Object.create(OpenCodeSession.prototype);
   session.turn = {};
@@ -196,7 +196,7 @@ test("Next engine reportContext emits 4-way split and ClaudeDeferralRegistry upd
     5000,
   );
 
-  // When Claude deferral is active on Next/Standard, adjustContextToolTokens updates active tools
+  // When Claude deferral is active on either built-in harness, adjustContextToolTokens updates active tools
   // without altering Anthropic's already-real currentTokens.
   const registry = new ClaudeDeferralRegistry({ enabled: true, minTools: 2 });
   const prepared = registry.prepareRequest("next-s1", {

@@ -97,7 +97,10 @@ for (const [on, otherWork, relay] of [[true, false, false], [true, true, false],
       assert.ok(received <= max && draws <= received && received - draws <= 1, "at most one reply render per batch, not per token");
       assert.ok(wire.pushes - before.pushes + wire.syncs - before.syncs <= max + 1, "bound all deliveries including progress");
       assert.ok(updates <= max + 1 && selections <= max * 4 + 2);
-      assert.ok(lexed > 0 && lexed < (relay ? 85_000 : 120_000), "format the growing paragraph only at the route cadence");
+      const bytes = wire.receivedBytes - before.receivedBytes;
+      const budget = otherWork ? (relay ? 48_000 : 65_000) : (relay ? 18_000 : 25_000);
+      assert.ok(bytes < budget, "avoid repeating unchanged part versions, received " + bytes);
+      assert.ok(lexed < 5_000, "plain text lexer work should stay proportional to the answer, got " + lexed);
     } else {
       assert.equal(received, 0);
       assert.equal(draws, 0);

@@ -133,7 +133,7 @@ export class Providers {
     if (provider.harness) return (await this.harnessStatuses()).find((s) => s.id === provider.id);
     return (await this.statuses()).find((s) => s.id === provider.id);
   }
-  /** Each Pi-compatible harness, as statuses() reports a provider, with `harness: true`. */
+  /** Each harness-only provider, as statuses() reports a provider, with `harness: true`. */
   async harnessStatuses() {
     return Promise.all(
       this.harnesses.map(async (provider) => {

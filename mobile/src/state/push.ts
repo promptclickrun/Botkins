@@ -33,7 +33,7 @@ import { routeForNotification } from "./pushRouting";
 import { hostOfId, idForHost, unscopeId } from "./unified";
 import { useApp } from "./store";
 import { useMemo } from "react";
-import { createRegistrar } from "./pushRegistrar";
+import { createRegistrar, widgetOnlyWake } from "./pushRegistrar";
 
 const KEY = "botkins.push.v1";
 const TASK = "botkins-push";
@@ -138,6 +138,19 @@ const canPush = () => !useApp.getState().hostedDemo && !!useApp.getState().parts
  * Which cards this phone asks for: one for all Botkins ("activity-all-v1"), one per Botkin
  * ("activity-bots-v1"), or null for one per chat. Each needs the computer to name it and this build to draw it.
  */
+let customWidget: boolean | undefined;
+
+/** Share the same iOS installation read as the widget writer. */
+export function reportCustomWidget(installed: boolean) {
+  if (customWidget === installed) return;
+  customWidget = installed;
+  if (usePush.getState().wanted) void register();
+}
+
+function widgetInterest(capabilities?: readonly string[]) {
+  return capabilities?.includes("widget-wakes-v1") ? customWidget : undefined;
+}
+
 function cardMode(): "all" | "bots" | null {
   const capabilities = useApp.getState().parts.meta?.capabilities ?? [];
   if (capabilities.includes("activity-all-v1") && typeof Activities?.startAllCard === "function") return "all";
@@ -227,25 +240,25 @@ const registrar = createRegistrar({
     return token.type === "ios" && typeof token.data === "string" ? token.data : null;
   },
   async said(token) {
-    const { pairing } = useApp.getState();
+    const { pairing, parts } = useApp.getState();
     const pooled = isUnifiedActive()
       ? pooledEntries()
           .filter((e) => e.link === "online" && e.parts.meta?.capabilities.includes("push-v1"))
-          .map((e) => e.pairing.serverId)
+          .map((e) => e.pairing.serverId + ":" + widgetInterest(e.parts.meta?.capabilities))
           .sort()
           .join(",")
       : "";
-    return [pairing?.serverId, pairing?.deviceId, pooled, token, await pushEnv(), startToken ?? "", cardMode()].join();
+    return [pairing?.serverId, pairing?.deviceId, pooled, token, await pushEnv(), startToken ?? "", cardMode(), widgetInterest(parts.meta?.capabilities)].join();
   },
   async send(token) {
     const cards = cardMode();
     const payload = { token, env: await pushEnv(), ...(startToken && { start: startToken }), ...(cards && { cards }) };
     if (isUnifiedActive()) {
       const online = pooledEntries().filter((e) => e.link === "online" && e.parts.meta?.capabilities.includes("push-v1"));
-      await Promise.all(online.map((e) => callHost(e.pairing.serverId, "link.push.register", payload)));
+      await Promise.all(online.map((e) => callHost(e.pairing.serverId, "link.push.register", { ...payload, customWidget: widgetInterest(e.parts.meta?.capabilities) })));
       return;
     }
-    await api["link.push.register"](payload);
+    await api["link.push.register"]({ ...payload, customWidget: widgetInterest(useApp.getState().parts.meta?.capabilities) });
   },
   sent() {
     usePush.setState({ status: "on", problem: null });
@@ -1013,7 +1026,7 @@ if (native) {
   // A push that wakes the app in the background: a bot asked this phone something, or a chat alert
   // arrived with content-available so we can pull compact deltas before the person opens the thread.
   try {
-    native.TaskManager.defineTask(TASK, async () => {
+    native.TaskManager.defineTask<import("expo-notifications").NotificationTaskPayload>(TASK, async task => {
       // Never interrupt an active foreground follow (or transition) with a background wake sync.
       if (AppState.currentState !== "background") {
         return native.Notifications.BackgroundNotificationTaskResult.NoData;
@@ -1025,7 +1038,7 @@ if (native) {
         const beforeChats = useApp.getState().chats;
         const { flushWidgets, widgetWriteCount } = await import("./widgets");
         const beforeWidgets = widgetWriteCount();
-        await syncForPush(20_000);
+        await syncForPush(20_000, { prefetchChats: !widgetOnlyWake(task?.data) });
         const widgetsChanged = await flushWidgets(beforeWidgets).catch(() => {
           console.warn("Could not save the refreshed widget snapshot.");
           return false;

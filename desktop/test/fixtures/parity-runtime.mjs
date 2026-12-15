@@ -35,7 +35,7 @@ function isRunnableFile(file, { allowScript = false } = {}) {
  */
 export async function requireHarnessBinary(harness, env = process.env) {
   assert.ok(["copilot", "pi", "botkins"].includes(harness), "Unknown parity harness: " + harness);
-  // The Botkins harness runs in this process on the Pi libraries Botkins ships: nothing to find.
+  // This fixture uses Botkins legacy unless the caller supplies the default engine.
   if (harness === "botkins") return "in-process";
   if (harness === "copilot") {
     const prebuild = join(
@@ -107,9 +107,9 @@ function stream(response, sequence, decision) {
  * decide sees EVERY inference request: { model, messages, tools: [{ name, parameters, description }], body }.
  * `body` is the complete incoming Chat Completions payload; names and tool call IDs are unchanged.
  * Return { name, arguments: {...} } or { text }. ctx.requests spans all turns; result.requests only this turn.
- * options.next: ({ dataDir, bridge, env }) => the Botkins harness's Next engine, to run "botkins" on it.
+ * options.mainEngine: ({ dataDir, bridge, env }) => the default Botkins engine.
  */
-export async function withRuntime(harness, callback, { additionalHarnesses = [], next = null } = {}) {
+export async function withRuntime(harness, callback, { additionalHarnesses = [], mainEngine = null } = {}) {
   assert.ok(["copilot", "pi", "botkins"].includes(harness), "Unknown parity harness: " + harness);
   assert.ok(!inUse, "Use separate test processes for concurrent parity fixtures");
   const saved = { ...process.env };
@@ -181,8 +181,8 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [],
       github: () => ({ useLoggedInUser: false }),
       sdk: { CopilotClient, RuntimeConnection: { forSpawnedStdio: opts => RuntimeConnection.forSpawnedStdio({ ...opts, env }) } },
     }) : id === "botkins" ? new BotkinsHarnessProvider({ dataDir: join(dataDir, id), env,
-      // `next({ dataDir, bridge, env })` gives the Next engine: every session then runs on it.
-      ...(next && { engine: () => "next", next: next({ dataDir: join(dataDir, id), bridge, env }) }) }) : new PiProvider({
+      // The factory owns its local model server and install path.
+      ...(mainEngine && { engine: () => "botkins", mainEngine: mainEngine({ dataDir: join(dataDir, id), bridge, env }) }) }) : new PiProvider({
       dataDir: join(dataDir, id), bridge, env, binary: resolvedBinaries.get(id),
     }));
     providers = new Providers([owner, ...runners]);
@@ -199,7 +199,8 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [],
         if (failure) throw failure;
         const run = ws.state.runs.find(r => r.chatId === targetChat.id);
         assert.equal(run?.status, "Completed", run?.detail);
-        assert.equal(run.model?.harness ?? targetChat.sessionProvider, ws.state.settings.harness);
+        const selected = ws.state.settings.harness;
+        assert.equal(run.model?.harness ?? targetChat.sessionProvider, selected === "botkins" && !mainEngine ? "legacy" : selected);
         assert.ok(requests.length > start, "No inference request reached the loopback model");
         return { text: targetChat.messages.at(-1)?.text, run, requests: requests.slice(start) };
       } finally {

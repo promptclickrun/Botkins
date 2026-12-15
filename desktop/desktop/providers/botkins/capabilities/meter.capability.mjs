@@ -19,8 +19,8 @@ import { computeCacheWindowRow, meterCacheText, stateFromRow } from '../../../ca
 // not only with the session object: the pool lets an idle session go after fifteen minutes and
 // Botkins restarts, and the chat's next request would otherwise send every earlier result without
 // its line, so the model's cache of the conversation would be lost from the first tool round on.
-// A one-off session has no file and keeps none. The Next engine keeps its lines the same way, in
-// harness/next-context.mjs.
+// A one-off session has no file and keeps none. The Botkins harness keeps its lines the same way, in
+// harness/botkins-context.mjs.
 //
 // The turn's message carries `meter` = { on, chatApi, chatPriced, overrides? } from the workspace
 // (Workspace.meterFor): whether Settings › General › Model meter is on for this model, the chat's API

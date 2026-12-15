@@ -33,6 +33,7 @@
 // Nothing here throws into the caller. A failed send is logged and forgotten: a notification that
 // is late is worse than one that is missing.
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { ALL_CARD, askDetail, BOT_NAME_MAX, botCard, CARD_AAD, cardMarks, cardOver, CARD_STATUS_GAP_MS, clipText, defaultLook } from "./cards.mjs";
 import { b64u, hkdf, random, seal } from "./crypto.mjs";
 import { proactiveSees } from "./proactive-rules.mjs";
@@ -104,7 +105,8 @@ export function cleanTarget(target) {
   // "all": one Live Activity for all Botkins ("activity-all-v1"). "bots": one per Botkin
   // ("activity-bots-v1"). Without either, one per chat.
   const cards = target?.cards === "all" || target?.cards === "bots" ? target.cards : undefined;
-  return { token, env, ...(start && { start }), ...(cards && { cards }) };
+  const customWidget = target?.customWidget;
+  return { token, env, ...(start && { start }), ...(cards && { cards }), ...(typeof customWidget === "boolean" && { customWidget }) };
 }
 
 function cleanBotIds(value) {
@@ -423,17 +425,45 @@ export class Push {
     this.cardTimer = null;
   }
 
+  // A routine stamps every successful read, including identical rows. Compare rows
+  // only on refresh. Renew unchanged scheduled data on the second interval, when
+  // the native widget would otherwise go stale. Allow for scheduling jitter.
+  widgetChanges(widgets) {
+    const before = this.widgetStamps;
+    if (before?.size === 0 && !widgets.length) return;
+    const next = new Map();
+    let picker = before?.size !== widgets.length;
+    let content = false;
+    for (const widget of widgets) {
+      const { id, revision, updatedAt, stale, items, everyMinutes } = widget;
+      const old = before?.get(id);
+      if (old && old.revision === revision && old.updatedAt === updatedAt && old.stale === stale) {
+        next.set(id, old);
+        continue;
+      }
+      if (!old || old.revision !== revision) picker = true;
+      else if (old.stale !== stale || !isDeepStrictEqual(old.items, items) ||
+          (!stale && everyMinutes > 0 && updatedAt - old.freshAt >= everyMinutes * 90_000)) content = true;
+      next.set(id, { revision, stale, items, updatedAt, freshAt: old?.freshAt ?? updatedAt });
+    }
+    this.widgetStamps = next;
+    if (!before || (!picker && !content)) return;
+    // One wake covers every saved widget in the snapshot.
+    for (const stamp of next.values()) stamp.freshAt = stamp.updatedAt;
+    return picker ? "picker" : "content";
+  }
+
   look() {
     const targets = this.store.data.devices.filter((device) => this.store.push(device.id));
     const state = this.snapshot();
     // Never put the contents in a push. The normal authenticated sync rechecks access.
-    const widgets = JSON.stringify((state.homeWidgets ?? []).map(w => [w.id, w.revision, w.updatedAt, w.stale]));
-    if (this.widgetStamp !== undefined && widgets !== this.widgetStamp) {
+    const widgets = this.widgetChanges(state.homeWidgets ?? []);
+    if (widgets) {
       for (const device of targets) {
-        if (!device.memberId && device.kind !== "gadget" && device.kind !== "browser" && !this.frontOf(device.id)) this.wake(device.id);
+        if (widgets === "content" && this.store.push(device.id).customWidget === false) continue;
+        if (!device.memberId && device.kind !== "gadget" && device.kind !== "browser" && !this.frontOf(device.id)) this.wake(device.id, true);
       }
     }
-    this.widgetStamp = widgets;
     const runs = (state.runs ?? []).slice(0, 300);
     // Every run in view and whether it was still working: a run is told about once when it starts
     // and once when it ends, also when it did both between two looks (but see UNSEEN_FINISH_MS).
@@ -1134,10 +1164,10 @@ export class Push {
   }
 
   /** A push the phone doesn't show: it wakes the app for a moment, so it can answer a bot's question to the phone. */
-  wake(deviceId) {
+  wake(deviceId, widgetOnly = false) {
     const record = this.store.push(deviceId);
     if (!record) return false;
-    void this.send([{ token: record.token, env: record.env, type: "background", priority: 5, expiration: 60, payload: { aps: { "content-available": 1 }, w: 1 } }]);
+    void this.send([{ token: record.token, env: record.env, type: "background", priority: 5, expiration: 60, payload: { aps: { "content-available": 1 }, w: widgetOnly ? 2 : 1 } }]);
     return true;
   }
   /** One notification, sealed, outside the app's own events (a bot is waiting on the phone, or a test). */

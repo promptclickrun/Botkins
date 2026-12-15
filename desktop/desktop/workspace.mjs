@@ -201,6 +201,7 @@ import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
 import { BOTKINS, DEFAULT_HARNESS, Harness } from "./harness/index.mjs";
+import { migrateHarnessRow, normalizeHarnessEngine } from "./harness/engines.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
 import { isModelSwitch, modelSwitchMessage } from "./model-switch.mjs";
@@ -406,8 +407,8 @@ const SAVE_SOON_MS = 750;
 const LAUNCH_WARM_BOTS = 4;
 /** The harnesses Botkins hands a plugin's MCP servers and hooks to. The others get its skills only. */
 const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "botkins"]);
-/** The Pi-compatible harnesses, both Botkins harness engines included: their MCP sign-ins renew while a session runs (liveOAuth). */
-const PI_RUNTIMES = new Set(["pi", "botkins"]);
+/** Standalone Pi and both built-in harnesses renew MCP sign-ins while a session runs. */
+const LIVE_OAUTH_RUNNERS = new Set(["pi", "botkins"]);
 /** Hook events a child doesn't run itself. A Copilot `task` child runs neither (test/subagent-hooks-probe-live.mjs). */
 const PARENT_ONLY_HOOKS = new Set(["onSessionStart", "onSessionEnd", "onSubagentStart", "onSubagentStop"]);
 /**
@@ -703,10 +704,10 @@ export class Workspace {
     // A new workspace has no default model yet: it becomes the recommended model of the provider
     // the person connects first (firstDefaultModel). A workspace that already exists keeps its own.
     if (isNew) this.state.settings.modelUnset = true;
-    // Harness and engine defaults: new workspaces start on Botkins + Next. Deliberate harness or
-    // engine picks stay untouched. Defaulted existing workspaces move once to Botkins + Next when
-    // the Next engine is available on this platform, gated by settings.harnessDefaultsVersion.
-    // Retired "omp" workspaces, bots and chats move to DEFAULT_HARNESS (+ Next engine) on load;
+    // Harness and engine defaults: new workspaces start on Botkins. Deliberate harness or
+    // engine picks stay untouched. Defaulted existing workspaces move once to Botkins when
+    // the Botkins harness is available on this platform, gated by settings.harnessDefaultsVersion.
+    // Retired "omp" workspaces, bots and chats move to DEFAULT_HARNESS on load;
     // any existing data/omp directory on disk is left untouched and is safe to delete manually.
     const harnessLoaded = resolveLoadedHarnessSettings(savedSettings, { isNew });
     this.state.settings.harness = harnessLoaded.harness;
@@ -724,7 +725,9 @@ export class Workspace {
       delete this.state.settings.harnessMigrationNotice;
     }
     let migratedOmp = harnessLoaded.ompMigrated === true;
+    for (const task of this.state.tasks ?? []) migrateHarnessRow(task);
     for (const bot of this.state.bots) {
+      migrateHarnessRow(bot);
       if (bot?.harness === "omp") {
         bot.harness = DEFAULT_HARNESS;
         if (typeof bot.harnessPicked === "boolean") bot.harnessPicked = false;
@@ -736,6 +739,8 @@ export class Workspace {
       }
     }
     for (const chat of this.state.chats) {
+      migrateHarnessRow(chat);
+      for (const schedule of chat.schedules ?? []) migrateHarnessRow(schedule);
       if (chat?.harness === "omp") {
         chat.harness = DEFAULT_HARNESS;
         if (typeof chat.harnessPicked === "boolean") chat.harnessPicked = false;
@@ -758,15 +763,15 @@ export class Workspace {
     if (migrationState === "stamp") {
       this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
     } else if (migrationState === "migrate") {
-      if (this.nextCanDownload()) {
+      if (this.canDownloadBotkins()) {
         applyHarnessDefaultsMigration(this.state.settings);
         if (this.state.settings.ompMigrated) delete this.state.settings.harnessMigrationNotice;
-      } else if (this.providers.byId.get(BOTKINS)?.next) {
-        // Next is wired without downloads (or on an unbundled platform): check for a verified local copy asynchronously.
+      } else if (this.providers.byId.get(BOTKINS)?.mainEngine) {
+        // Botkins is wired without downloads (or on an unbundled platform): check for a verified local copy asynchronously.
         this.harnessMigrationPending = true;
       }
     }
-    this.configureNextWarming();
+    this.configureBotkinsWarming();
     // Staying on: a workspace from before the choice has the usual one, and a damaged one too.
     try {
       this.state.settings.background = backgroundField(this.state.settings.background);
@@ -1003,6 +1008,7 @@ export class Workspace {
     this.sidepane = new SidePane(this, options?.sidePane);
     this.templates = new Templates(this);
     for (const run of this.state.runs) {
+      migrateHarnessRow(run);
       if (run.status === "Working") {
         for (const step of run.steps ?? []) {
           delete step.stoppable;
@@ -1711,24 +1717,24 @@ export class Workspace {
     // Connected, but no models listed yet: asked again at the next look.
     return false;
   }
-  configureNextWarming() {
+  configureBotkinsWarming() {
     const { harnessEngine, cacheWarming } = this.state.settings;
-    this.providers.byId.get(BOTKINS)?.next?.setCacheWarming?.(harnessEngine === "next" && cacheWarming === true);
+    this.providers.byId.get(BOTKINS)?.mainEngine?.setCacheWarming?.(harnessEngine === DEFAULT_HARNESS_ENGINE && cacheWarming === true);
   }
   setPreferences(patch) {
     this.state.settings = changeSettings(this.state.settings, patch);
     if (patch?.chatDisplay?.realtimeReactions !== undefined) this.reactionTurns.resume("owner");
     if (patch?.deviceSimulators === false) void this.simulators?.close();
     if (patch && patch.harness === "omp") {
-      const needsNext = this.state.settings.harnessEnginePicked !== true && this.state.settings.harnessEngine !== DEFAULT_HARNESS_ENGINE;
-      if (needsNext) {
-        if (this.nextCanDownload()) {
+      const needsBotkins = this.state.settings.harnessEnginePicked !== true && this.state.settings.harnessEngine !== DEFAULT_HARNESS_ENGINE;
+      if (needsBotkins) {
+        if (this.canDownloadBotkins()) {
           this.state.settings.harnessEngine = DEFAULT_HARNESS_ENGINE;
           this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
           delete this.state.settings.harnessMigrationNotice;
         } else {
           delete this.state.settings.harnessDefaultsVersion;
-          if (this.providers.byId.get(BOTKINS)?.next) {
+          if (this.providers.byId.get(BOTKINS)?.mainEngine) {
             this.harnessMigrationPending = true;
             void this.migrateHarnessDefaults().catch(() => {});
           }
@@ -1737,7 +1743,7 @@ export class Workspace {
         this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
       }
     }
-    if (patch && (Object.hasOwn(patch, "cacheWarming") || Object.hasOwn(patch, "harnessEngine") || patch.harness === "omp")) this.configureNextWarming();
+    if (patch && (Object.hasOwn(patch, "cacheWarming") || Object.hasOwn(patch, "harnessEngine") || patch.harness === "omp")) this.configureBotkinsWarming();
     if (patch && Object.hasOwn(patch, "pricing")) this.prices.apply(this.state.settings.pricing?.overrides);
     if (patch && Object.hasOwn(patch, "proactive")) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
@@ -2959,7 +2965,7 @@ export class Workspace {
   taskHarnessSupportsSteer(active) {
     if (!active || active.stopped || active.ended) return false;
     const harness = active.route?.via ?? active.route?.runner ?? active.run?.model?.harness ?? null;
-    return !harness || harness === "botkins" || harness === "copilot" || harness === "codex";
+    return !harness || normalizeHarnessEngine(harness) !== undefined || harness === "copilot" || harness === "codex";
   }
 
   /** Whether an active turn supports live mid-turn steering for task updates right now. */
@@ -4715,11 +4721,11 @@ export class Workspace {
     }
 
     const modelSource = typeof model === "object" && model ? String(model.source ?? "") : "";
-    // The Botkins harness's Next engine names Botkins' tools its own way: the gateway can't mark them.
-    const claudeGateway = !(provider?.id === "botkins" && provider.engineFor?.() === "next");
+    // The Botkins harness names Botkins' tools its own way: the gateway can't mark them.
+    const claudeGateway = !(provider?.id === "botkins" && provider.engineFor?.() === DEFAULT_HARNESS_ENGINE);
     const isClaudeGateway =
       claudeGateway &&
-      (provider?.id === "copilot" || PI_RUNTIMES.has(provider?.id)) &&
+      (provider?.id === "copilot" || LIVE_OAUTH_RUNNERS.has(provider?.id)) &&
       (modelSource === "claude" || modelSource === "botkins-claude");
     const hasActiveGatewayDeferral =
       isClaudeGateway && !!claudeSessionKey && !!this.harness?.gateway?.claudeDeferral?.sessions?.has?.(claudeSessionKey);
@@ -4994,7 +5000,7 @@ export class Workspace {
     const access = this.accessForTurn(chat, task);
     const accounts = !check || this.proactive.canConsultSources(bot.id, check);
     const full = accounts && PLUGIN_RUNTIMES.has(provider.id);
-    const plugins = access.plugins ? await this.plugins.session(bot, chat, { skillsOnly: !full, liveOAuth: PI_RUNTIMES.has(provider.id) }) : {};
+    const plugins = access.plugins ? await this.plugins.session(bot, chat, { skillsOnly: !full, liveOAuth: LIVE_OAUTH_RUNNERS.has(provider.id) }) : {};
     const extraServers = access.mcp && full ? this.pluginServers(bot, plugins, Object.entries(plugins.mcpServers ?? {})) : [];
     const localTools = this.#sessionToolCandidates(bot, chat, run, task, { accounts, track: false });
     const options = { extraServers, localTools };
@@ -5360,16 +5366,15 @@ export class Workspace {
     // Botkins harness run the hooks in Botkins' approval step: providers/pi/index.mjs,
     // providers/botkins/gate.mjs). The others get its skills only.
     const fullPlugins = PLUGIN_RUNTIMES.has(provider.id);
-    // Sign-ins renew mid-session on both Botkins harness engines: Standard's MCP client asks for a
-    // token per request, and Next's engine reaches the server through Botkins' relay, which adds a
-    // current token to each request (providers/botkins/next/index.mjs signInRoute).
-    const liveOAuth = PI_RUNTIMES.has(provider.id);
-    const latest = provider.id === BOTKINS && provider.engineFor?.() === "next";
-    if (task?.pluginProfile && (!allowPlugins || !latest || !task.pluginAuthorized?.())) {
-      throw new Error("This plugin profile isn't available to this worker on the Botkins Latest engine.");
+    // Both built-in harnesses renew sign-ins mid-session. Botkins legacy asks for a token per
+    // request. Botkins uses a local relay (providers/botkins/default/index.mjs signInRoute).
+    const liveOAuth = LIVE_OAUTH_RUNNERS.has(provider.id);
+    const supportsPluginPrompts = provider.id === BOTKINS && provider.engineFor?.() === DEFAULT_HARNESS_ENGINE;
+    if (task?.pluginProfile && (!allowPlugins || !supportsPluginPrompts || !task.pluginAuthorized?.())) {
+      throw new Error("This plugin profile requires the Botkins harness and an enabled plugin for this worker.");
     }
     const pluginSpec = allowPlugins
-      ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth, collectPrompts: latest && !chat.helper })
+      ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth, collectPrompts: supportsPluginPrompts && !chat.helper })
       : { directories: [], mcpServers: {}, hooks: undefined };
     // Reserve saved script names, not every disabled skill. This index belongs to this turn.
     if (pluginSpec.prompts?.commands.size) {
@@ -5675,10 +5680,10 @@ export class Workspace {
         skills: sessionSpec.skills?.directories,
       });
     }
-    // The engine setting can change while the turn is waiting on servers. Legacy does not
-    // implement the per-profile native tool limits, so never send a prepared profile to it.
-    if ((task?.pluginProfile || pluginSpec.prompts) && provider.engineFor?.() !== "next") {
-      throw new Error("The Botkins engine changed while opening this session. Try again.");
+    // The selection can change while waiting on servers. Botkins legacy cannot enforce
+    // per-profile native tool limits, so never forward a prepared profile to it.
+    if ((task?.pluginProfile || pluginSpec.prompts) && provider.engineFor?.() !== DEFAULT_HARNESS_ENGINE) {
+      throw new Error("The Botkins harness changed while opening this session. Try again.");
     }
     const session = await provider.openSession(sessionSpec);
     // For group members, openSession must not pre-populate `through` with chat.messages.length
@@ -6247,7 +6252,7 @@ export class Workspace {
       choice = this.router.resolve(choice);
       if (!choice) throw new Error("Botkins Router has no model to run on. Choose its models in Settings › Models, or pick another model for this chat.");
     }
-    // Check for a verified local Next binary before picking a harness when async migration is pending.
+    // Check for a verified local Botkins binary before picking a harness when async migration is pending.
     if (this.harnessMigrationPending && via === undefined) {
       await this.migrateHarnessDefaults().catch(() => {});
     }
@@ -6305,20 +6310,20 @@ export class Workspace {
       // The turn reports whatever is wrong.
     }
   }
-  /** Whether the Botkins Next engine is wired and downloadable on this platform/arch. */
-  nextCanDownload() {
-    return !!this.providers.byId.get(BOTKINS)?.nextCanDownload?.();
+  /** Whether the Botkins harness is wired and downloadable on this platform/arch. */
+  canDownloadBotkins() {
+    return !!this.providers.byId.get(BOTKINS)?.canDownloadBotkins?.();
   }
-  /** Whether the Botkins Next engine is wired and either verified locally or downloadable here. */
-  async isNextAvailable() {
+  /** Whether the Botkins harness is wired and either verified locally or downloadable here. */
+  async isBotkinsAvailable() {
     const botkins = this.providers.byId.get(BOTKINS);
     if (!botkins) return false;
-    if (typeof botkins.nextAvailable === "function") return !!(await botkins.nextAvailable());
+    if (typeof botkins.botkinsAvailable === "function") return !!(await botkins.botkinsAvailable());
     return false;
   }
   /**
    * Completes a pending one-time harness defaults migration asynchronously once a local verified
-   * Next engine binary is found. Leaves active turns untouched (takes effect on the next turn).
+   * Botkins harness binary is found. Leaves active turns untouched (takes effect on the next turn).
    */
   async migrateHarnessDefaults() {
     if (harnessDefaultsMigrationState(this.state.settings) !== "migrate") {
@@ -6327,12 +6332,12 @@ export class Workspace {
     }
     this.harnessMigrationCheck ??= (async () => {
       try {
-        const available = await this.isNextAvailable();
+        const available = await this.isBotkinsAvailable();
         if (!available) return false;
         // Re-check after awaiting: a deliberate user change may have landed while checking.
         if (harnessDefaultsMigrationState(this.state.settings) !== "migrate") return false;
         applyHarnessDefaultsMigration(this.state.settings);
-        this.configureNextWarming();
+        this.configureBotkinsWarming();
         if (this.state.settings.ompMigrated) delete this.state.settings.harnessMigrationNotice;
         this.save();
         return true;
@@ -6365,7 +6370,7 @@ export class Workspace {
   /**
    * After the runtime is up at launch, opens the chat written in last of each of the bots used
    * last (up to `limit` bots), where the harness keeps an opened session ready at little cost
-   * (`provider.warmsAhead`, the Botkins harness's Next engine): the bot's MCP servers connect in
+   * (`provider.warmsAhead`, the Botkins harness): the bot's MCP servers connect in
    * its folder and its conversation is found now, not while the person waits for a first reply.
    * A bot's chats share its folder, so one chat's servers are ready for all of them. Never throws.
    */
@@ -7297,7 +7302,7 @@ export class Workspace {
     const setting = this.state.settings.modelMeter ?? "auto";
     const selection = run.model ?? this.effectiveModel(chat);
     const known = setting === "off" ? null : this.providers.known(selection);
-    // Next still reports the chat's live window when the in-prompt meter is off.
+    // Botkins still reports the chat's live window when the in-prompt meter is off.
     if (setting === "off" || !meterOn(setting, known)) return { on: false, provider: selection?.provider, cache: chat.context?.cache };
     let chatApi = 0;
     let chatPriced = true;
@@ -7866,13 +7871,13 @@ export class Workspace {
     try {
       session = await withTimeout(this.openSession(view, bot, run, task), timeoutMs, "Compaction timed out.");
       task.clock?.mark("opened");
-      task.firstMember ??= { harness: task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
+      task.firstMember ??= { harness: session.harnessEngine ?? task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
       task.session = session;
       if (task.stopped || this.closing) return { compacted: false };
       const current = await session.currentModel();
       const chosen = task.route?.choice;
       if (task.route?.hosted && chosen) {
-        run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: task.route.via ?? "copilot" };
+        run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: session.harnessEngine ?? task.route.via ?? "copilot" };
       } else if (current) {
         const provider = chosen ? this.providers.for(chosen).id : member.sessionProvider;
         const harness = task.route?.runner ?? provider;
@@ -7994,13 +7999,13 @@ export class Workspace {
       session = await this.openSession(view, bot, run, task);
       task.clock?.mark("opened");
       // What explains the group's timing is its first member's (recordTiming).
-      task.firstMember ??= { harness: task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
+      task.firstMember ??= { harness: session.harnessEngine ?? task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
       task.session = session;
       if (task.stopped) return "";
       const current = await session.currentModel();
       const chosen = task.route?.choice;
       if (task.route?.hosted && chosen) {
-        run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: task.route.via ?? "copilot" };
+        run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: session.harnessEngine ?? task.route.via ?? "copilot" };
       } else if (current) {
         const provider = chosen ? this.providers.for(chosen).id : member.sessionProvider;
         const harness = task.route?.runner ?? provider;
@@ -8291,7 +8296,9 @@ export class Workspace {
       const chosen = task.route.choice;
       // Every run also names the harness it ran in (usage.mjs harnessOf): the hosting harness, or
       // the provider's own program. A route saved before routes named it falls back to the chat's.
-      if (task.route.hosted) run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: task.route.via ?? "copilot" };
+      // Report the engine that won at open time, including a Marketplace fallback. Keep
+      // the route and session keys on the shared provider ID for recovery and switching.
+      if (task.route.hosted) run.model = { model: chosen.model, provider: this.providers.for(chosen).id, ...(current?.reasoningEffort && { reasoningEffort: current.reasoningEffort }), harness: session.harnessEngine ?? task.route.via ?? "copilot" };
       else if (current) {
         const provider = check || task.summarizing || run.widgetId ? this.providers.for(chosen).id : chat.sessionProvider;
         const harness = task.route.runner ?? provider;

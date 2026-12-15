@@ -12,12 +12,14 @@ test("GIF originals bypass the still thumbnail thresholds but not large download
   assert.equal(inlineOriginal(8 * mb, false, false), true);
 });
 
-test("a GIF stops offscreen and allows explicit playback with Reduce Motion", async t => {
+test("GIF autoplay honors Animations, Reduce Motion and visibility but still allows a tap", async t => {
   let reduced = false;
+  let animations = true;
   const { GifControl, MediaInView, useGifMotion } = phoneModule("../src/features/chat/GifMedia", {
     "lucide-react-native": { Play: "Play", Pause: "Pause" },
     "expo-image": { Image: "Image" }, "react-native": { View: "View", Pressable: "Pressable" },
     "@/state/useAppActive": { useAppActive: (active: boolean) => active },
+    "@/state/prefs": { usePrefs: (select: Function) => select({ avatarAnimations: animations }) },
     "@/ui": { useOnShow: () => true },
     "@/ui/liquid-glass/useReducedMotion": { useReducedMotion: () => reduced },
   });
@@ -29,8 +31,14 @@ test("a GIF stops offscreen and allows explicit playback with Reduce Motion", as
   assert.equal(playing(), false);
   await act(async () => screen.root.update(row(true)));
   assert.equal(playing(), true);
+  animations = false;
+  await act(async () => screen.root.update(row(true)));
+  assert.equal(playing(), false, "the in-app switch stops autoplay even with Reduce Motion off");
+  await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Play GIF" }).props.onPress());
+  assert.equal(playing(), true);
   await act(async () => screen.root.update(row(false)));
   assert.equal(playing(), false);
+  animations = true;
   reduced = true;
   await act(async () => screen.root.update(row(true)));
   assert.equal(playing(), false);

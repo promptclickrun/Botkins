@@ -3,9 +3,9 @@
 // here, costs a few requests of it (about 60,000 input tokens a case), and is not part of
 // `npm test`. Every folder is the script's own; the Botkins app's own data is not touched.
 //   node test/cache-turns-live.mjs pi:copilot:gemini-4-neon [botkins:copilot:claude-haiku-5.5 ...]
-//   node test/cache-turns-live.mjs next:copilot:gemini-4-neon     the Botkins harness on its Next engine
+//   node test/cache-turns-live.mjs botkins:copilot:gemini-4-neon     the Botkins harness
 //   CACHE_GAP_MS=20000 …    the pause between the two turns (the default is 5 seconds)
-//   BOTKINS_NEXT_BIN=<dir>  keeps the installed Next engine between runs
+//   BOTKINS_ENGINE_BIN=<dir>  keeps the installed Botkins harness between runs
 // For each request it prints what the provider said it read from its cache, beside how much of the
 // request before it was repeated byte for byte at its start (what a cache could have read). The
 // first is the provider's doing; the second is Botkins'.
@@ -13,14 +13,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Harness } from "../desktop/harness/index.mjs";
+import { normalizeHarnessEngine } from "../desktop/harness/engines.mjs";
 import { Providers } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { ClaudeProvider } from "../desktop/providers/claude/index.mjs";
 import { CodexProvider } from "../desktop/providers/codex/index.mjs";
 import { PiProvider } from "../desktop/providers/pi/index.mjs";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
-import { NextEngine } from "../desktop/providers/botkins/next/index.mjs";
-import { EngineInstall } from "../desktop/providers/botkins/next/install.mjs";
+import { BotkinsEngine } from "../desktop/providers/botkins/default/index.mjs";
+import { EngineInstall } from "../desktop/providers/botkins/default/install.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 
 const CASES = process.argv.slice(2).filter((arg) => !arg.startsWith("-")).map((each) => {
@@ -28,17 +29,18 @@ const CASES = process.argv.slice(2).filter((arg) => !arg.startsWith("-")).map((e
   return { harnessId, provider, model: model.join(":") };
 });
 if (!CASES.length) {
-  console.error("Name a case: <pi|botkins|next>:<provider>:<model>, such as pi:copilot:gemini-4-neon");
+  console.error("Name a case: <pi|botkins|legacy>:<provider>:<model>, such as pi:copilot:gemini-4-neon");
   process.exit(2);
 }
 const GAP_MS = Number(process.env.CACHE_GAP_MS) || 5000;
 const dir = mkdtempSync(join(tmpdir(), "botkins-cache-live-"));
 const bridge = new ToolBridge();
-let engine = "standard";
+let engine = "botkins";
 const copilot = new CopilotProvider({ baseDirectory: join(dir, "copilot"), workingDirectory: dir });
 const pi = new PiProvider({ dataDir: join(dir, "pi"), bridge });
-const next = new NextEngine({ dataDir: join(dir, "botkins-harness"), bridge, ...(process.env.BOTKINS_NEXT_BIN && { install: new EngineInstall({ dir: process.env.BOTKINS_NEXT_BIN }) }) });
-const botkins = new BotkinsHarnessProvider({ dataDir: join(dir, "botkins-harness"), engine: () => engine, next });
+const bin = process.env.BOTKINS_ENGINE_BIN ?? process.env.BOTKINS_NEXT_BIN;
+const mainEngine = new BotkinsEngine({ dataDir: join(dir, "botkins-harness"), bridge, ...(bin && { install: new EngineInstall({ dir: bin }) }) });
+const botkins = new BotkinsHarnessProvider({ dataDir: join(dir, "botkins-harness"), engine: () => engine, mainEngine });
 const owners = [copilot];
 // A Claude or ChatGPT plan is this computer's own sign-in, used where it is (never copied).
 if (CASES.some((each) => each.provider === "claude")) owners.push(new ClaudeProvider({}));
@@ -89,8 +91,8 @@ try {
   const catalog = await providers.models();
   for (const { harnessId, provider, model } of CASES) {
     const label = harnessId + " × " + provider + " " + model;
-    engine = harnessId === "next" ? "next" : "standard";
-    choice = harnessId === "next" ? "botkins" : harnessId;
+    engine = normalizeHarnessEngine(harnessId) ?? "botkins";
+    choice = normalizeHarnessEngine(harnessId) ? "botkins" : harnessId;
     try {
       const entry = catalog.find((m) => m.provider === provider && m.id === model);
       if (!entry) throw new Error(model + " isn't in " + provider + "'s catalog here.");
@@ -156,7 +158,7 @@ try {
     }
   }
 } finally {
-  await Promise.allSettled([harness.stop(), pi.stop(), botkins.stop(), next.stop(), copilot.stop(), bridge.stop()]);
+  await Promise.allSettled([harness.stop(), pi.stop(), botkins.stop(), mainEngine.stop(), copilot.stop(), bridge.stop()]);
   rmSync(dir, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

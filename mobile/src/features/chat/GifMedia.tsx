@@ -3,6 +3,7 @@ import { Pause, Play } from "lucide-react-native";
 import { createContext, useContext, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useAppActive } from "@/state/useAppActive";
+import { usePrefs } from "@/state/prefs";
 import { useOnShow } from "@/ui";
 import { useReducedMotion } from "@/ui/liquid-glass/useReducedMotion";
 
@@ -18,9 +19,10 @@ export function useGifMotion(active = true, identity?: string) {
   const inView = useContext(MediaInView);
   const visible = useAppActive(active && shown && inView);
   const reduced = useReducedMotion();
+  const animations = usePrefs((prefs) => prefs.avatarAnimations);
   const [requested, request] = useState<boolean>();
-  useEffect(() => request(undefined), [identity, reduced]);
-  const play = visible && (requested ?? !reduced);
+  useEffect(() => request(undefined), [identity, reduced, animations]);
+  const play = visible && (requested ?? (animations && !reduced));
   return { visible, play, toggle: () => request(!play) };
 }
 

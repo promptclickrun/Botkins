@@ -6,12 +6,12 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { SessionPool } from '../desktop/providers/botkins/host/pool.mjs';
-import { BotkinsHarnessSession } from '../desktop/providers/botkins/host/runtime.mjs';
+import { SessionPool } from '../desktop/providers/botkins/legacy/pool.mjs';
+import { LegacySession } from '../desktop/providers/botkins/legacy/runtime.mjs';
 import { sessionEvent } from '../desktop/providers/botkins/events.mjs';
 import { PROTOCOL } from '../desktop/providers/botkins/ipc.mjs';
 class BotkinsHarnessProvider extends SessionPool {
-  createSession(spec) {return new BotkinsHarnessSession(this,spec);}
+  createSession(spec) {return new LegacySession(this,spec);}
 }
 
 /** Runs the real Pi session against a scripted model without a gateway or external servers. */
@@ -44,7 +44,7 @@ test("a warmed turn streams text, reports latency and requests long cache retent
   assert.equal(timed.filter(p => Number.isFinite(p.session)).length, 1);
 });
 
-test("Standard returns diagnostics only for the source-only send that requested them", async t => {
+test("Botkins legacy returns diagnostics only for the source-only send that requested them", async t => {
   const { session, faux } = await fixture(t);
   faux.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second"), fauxAssistantMessage("Third")]);
   assert.deepEqual(await session.send({ prompt: "Chat" }), { text: "First" });
@@ -52,7 +52,7 @@ test("Standard returns diagnostics only for the source-only send that requested 
   assert.deepEqual(await session.send({ prompt: "Chat again" }), { text: "Third" });
 });
 
-test("Standard runs independent function calls from one offline model response in parallel", async t => {
+test("Botkins legacy runs independent function calls from one offline model response in parallel", async t => {
   const { session, spec, faux } = await fixture(t, { toolsFor: undefined, gateFor: undefined });
   const calls = ["alpha", "beta"].map(query => fauxToolCall("source_search", { query }, { id: "lookup_" + query }));
   const running = new Set();
@@ -130,7 +130,7 @@ test("a model switch changes the requested model on the same AgentSession", asyn
   assert.equal(session.agentSession, agent);
 });
 
-for (const outcome of ["success", "failure", "stop"]) test(`Standard drains a steering burst at the tool boundary: ${outcome}`, async t => {
+for (const outcome of ["success", "failure", "stop"]) test(`Botkins legacy drains a steering burst at the tool boundary: ${outcome}`, async t => {
   const started = Promise.withResolvers(), release = Promise.withResolvers();
   let executions = 0, aborted = 0, deliver;
   const { session, faux } = await fixture(t, {
@@ -315,13 +315,13 @@ test("coding sessions ignore Pi system files but keep project guidance", async t
   assert.doesNotMatch(prompt, /unwanted-/);
 });
 
-test("the model is told it runs in the Botkins harness, not Pi", async t => {
+test("the bundled Pi runtime identifies itself as Botkins legacy, not standalone Pi", async t => {
   const { session, spec, faux } = await fixture(t);
   spec.instructions = "You are Testy.";
   let prompt;
   faux.setResponses([ctx => { prompt = ctx.systemPrompt ?? JSON.stringify(ctx.messages.filter(m => m.role === "system")); return fauxAssistantMessage("Done"); }]);
   await session.send({ prompt: "Who runs you?" });
-  assert.match(prompt, /Botkins harness/);
+  assert.match(prompt, /Botkins legacy harness \(Pi-based\)/);
   assert.doesNotMatch(prompt, /inside pi\b/i);
   assert.doesNotMatch(prompt, /PI_\*/);
   assert.match(prompt, /You are Testy\./);

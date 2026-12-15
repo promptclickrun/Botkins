@@ -6,6 +6,23 @@ import { codePreview, FOLD_LINES, type CodePreview } from "../src/ui/codePreview
 
 const marked = new Marked({ gfm: true, breaks: true });
 
+test("plain reply appends avoid re-lexing the growing line and fall back on Markdown or a rewrite", () => {
+  let input = 0;
+  const lex = (s: string) => { input += s.length; return marked.lexer(s) as Token[]; };
+  let cache: MarkdownStreamCache | undefined;
+  let text = "Ready ";
+  for (let i = 0; i < 100; i++) {
+    text += "word ";
+    const parsed = parseStreamingMarkdown(text, lex, cache);
+    cache = parsed.cache;
+    assert.deepEqual(parsed.tokens, marked.lexer(text));
+  }
+  assert.ok(input <= text.length * 2, "plain appends processed " + input + " lexer characters");
+  for (const next of [text + "**bold**", text + "\n---", text + "www.example.com", text + "[link](https://example.org)", "replaced", text.slice(0, 22)]) {
+    assert.deepEqual(parseStreamingMarkdown(next, lex, cache).tokens, marked.lexer(next));
+  }
+});
+
 test("streaming Markdown lexes only the uncertain tail and retains sealed token identity", () => {
   const sealed = Array.from({ length: 40 }, (_, index) => `Paragraph ${index}.`).join("\n\n");
   const firstText = sealed + "\n\nTail";

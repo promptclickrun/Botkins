@@ -16,12 +16,12 @@
 //   POST /key/<provider>/chat/completions | /responses     → OpenRouter, Azure Foundry or an
 //                                                           OpenAI endpoint, with the key the
 //                                                           person gave (providers/keyed)
-//   POST /next/<any route above>                           → the same route, for the Botkins
-//                                                           harness's Next engine: its own
+//   POST /botkins/<any route above>                           → the same route, for the Botkins
+//                                                           harness: its own
 //                                                           prompt text and tools are taken out
-//                                                           first (next-scrub.mjs), and its images
+//                                                           first (botkins-scrub.mjs), and its images
 //                                                           and stale tool output fitted as the
-//                                                           Standard engine's (next-context.mjs)
+//                                                           Botkins legacy harness's (botkins-context.mjs)
 //
 // No plan's sign-in, and no key, passes through a harness: it is added here (or stays in the
 // program that holds it), for the one request that needs it.
@@ -37,13 +37,13 @@ import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./co
 import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
-import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
-import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
-import { connectionRoute, isWarmingRequest, nextSessions as appNextSessions, SESSION_HEADER } from "./next-sessions.mjs";
-import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
-import { nextTimings as appNextTimings } from "./next-timing.mjs";
-import { tapCacheWrites, warmingUsage } from "./next-cache-writes.mjs";
-import { fitNextRequest, nextContexts as appNextContexts } from "./next-context.mjs";
+import { scrubBotkinsRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./botkins-scrub.mjs";
+import { bridgeRoute, renameAnswer, toModelNames } from "./botkins-names.mjs";
+import { connectionRoute, isWarmingRequest, botkinsSessions as appBotkinsSessions, SESSION_HEADER } from "./botkins-sessions.mjs";
+import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./botkins-results.mjs";
+import { botkinsTimings as appBotkinsTimings } from "./botkins-timing.mjs";
+import { tapCacheWrites, warmingUsage } from "./botkins-cache-writes.mjs";
+import { fitBotkinsRequest, botkinsContexts as appBotkinsContexts } from "./botkins-context.mjs";
 import { payloadTools, requestContextBreakdown, requestToolSchema } from "../tool-schema-size.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
@@ -79,11 +79,11 @@ function clampOutput(body, max) {
 }
 
 /**
- * The longer prompt cache (Settings › Keep prompt cache longer) on a Next request, as Pi asks for it
- * on the Standard engine: cache_control ttl "1h" on Anthropic Messages (a Claude plan, Copilot's
+ * The longer prompt cache (Settings › Keep prompt cache longer) on a Botkins request, as Pi asks for it
+ * on the Botkins legacy harness: cache_control ttl "1h" on Anthropic Messages (a Claude plan, Copilot's
  * Claude), prompt_cache_retention "24h" on Copilot's OpenAI APIs (copilot.mjs copilotBody takes it
  * out again where Copilot refuses it, for both engines). ChatGPT's plan and key providers keep the
- * default, as on Standard (harness/index.mjs PI_PLANS, keyCompat).
+ * default, as on Botkins legacy (harness/index.mjs GATEWAY_PLANS, keyCompat).
  */
 function applyLongCache(body, api, path) {
   if (api === "messages" && (path.startsWith("/claude") || path === "/copilot/v1/messages")) applyLongCacheTtl(body);
@@ -103,8 +103,8 @@ export class Gateway {
    * @param options.settleMs How long such a run must have waited before it takes a request (tests pass 0).
    * @param options.fetch, options.launch  For tests.
    */
-  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters, nextTimings = appNextTimings, nextContexts = appNextContexts, nextSessions = appNextSessions } = {}) {
-    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters, nextTimings, nextContexts, nextSessions });
+  constructor({ chatgpt = null, claude = null, keyed = () => null, copilot = () => null, opencode = () => null, speedTier = async () => undefined, version = "", fetch: fetcher = globalThis.fetch, launch, waiting = 2, settleMs, claudeDeferral = {}, log = () => {}, ledger = speedLedger, trustedPrompts = appTrustedPrompts, resultFilters = appResultFilters, botkinsTimings = appBotkinsTimings, botkinsContexts = appBotkinsContexts, botkinsSessions = appBotkinsSessions } = {}) {
+    Object.assign(this, { chatgpt, claude, keyed, copilot, opencode, speedTier, version, fetch: fetcher, launch, log, ledger, trustedPrompts, resultFilters, botkinsTimings, botkinsContexts, botkinsSessions });
     // Loopback relay stabilizing Claude Code's outbound POST /v1/messages request bodies for prompt caching.
     this.relay = claude ? new ClaudeRelay({ log }) : null;
     // Per-session cache-safe tool deferral registry for the Claude gateway path.
@@ -212,23 +212,25 @@ export class Gateway {
       response.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }).end(body);
     };
     let path = new URL(request.url, "http://127.0.0.1").pathname.replace(/\/+$/, "");
-    // The Next engine's requests: the same routes, cleaned of the engine's own text first. Its
-    // config names a connection (/next/c/<name>/...); the session comes in the engine's session
+    // The Botkins harness's requests: the same routes, cleaned of the engine's own text first. Its
+    // config names a connection (/botkins/c/<name>/...); the session comes in the engine's session
     // header, and the request goes on to that session's own address for the connection
-    // (harness/next-sessions.mjs). The older /next/b/<bridge>/... route still names the session itself.
-    const next = path.startsWith("/next/");
+    // (harness/botkins-sessions.mjs). The older /botkins/b/<bridge>/... route still names the session itself.
+    // Existing engine configs may still carry the old prefix. Apply the same checks to both.
+    const botkins = path.startsWith("/botkins/") || path.startsWith("/next/");
     let bridge = null;
-    let nextSession = null;
+    let botkinsSession = null;
     let connection = null;
-    if (next) {
-      connection = connectionRoute(path.slice("/next".length));
+    if (botkins) {
+      const route = path.slice(path.indexOf("/", 1));
+      connection = connectionRoute(route);
       if (connection) {
-        nextSession = this.nextSessions?.get(request.headers[SESSION_HEADER]) ?? null;
-        const own = nextSession?.routes?.get(connection.connection);
-        bridge = nextSession?.bridge ?? null;
+        botkinsSession = this.botkinsSessions?.get(request.headers[SESSION_HEADER]) ?? null;
+        const own = botkinsSession?.routes?.get(connection.connection);
+        bridge = botkinsSession?.bridge ?? null;
         path = own ? own + connection.rest : "/not-found";
       } else {
-        ({ bridge, path } = bridgeRoute(path.slice("/next".length)));
+        ({ bridge, path } = bridgeRoute(route));
         path ??= "/not-found";
       }
     }
@@ -253,75 +255,75 @@ export class Gateway {
       } catch {
         throw new PlanError(400, "invalid_request_error", "The request isn't JSON.");
       }
-      let nextTiming = null;
-      if (next) {
+      let botkinsTiming = null;
+      if (botkins) {
         const api = path.endsWith("/messages") ? "messages" : path.endsWith("/responses") ? "responses" : "chat";
         const warming = connection && isWarmingRequest(body, api);
         // The native scheduler is server-wide. A loop can outlive a disabled
         // setting or a released chat. Never send these requests to the plan.
-        if (warming && !nextSession?.canWarm?.()) throw new PlanError(403, "permission_error", "Cache warming is off for this session.");
+        if (warming && !botkinsSession?.canWarm?.()) throw new PlanError(403, "permission_error", "Cache warming is off for this session.");
         try {
           // A request on a connection route belongs to a session Botkins started, or to none.
-          if (connection && !nextSession) throw new UntrustedPrompt("a request from no Botkins session");
+          if (connection && !botkinsSession) throw new UntrustedPrompt("a request from no Botkins session");
           // A known session asking on a connection it wasn't given: there's nowhere to send it.
-          if (connection && !nextSession.routes?.has(connection.connection)) throw new PlanError(404, "not_found_error", "Not found");
-          scrubNextRequest(body, api, this.trustedPrompts, nextSession);
+          if (connection && !botkinsSession.routes?.has(connection.connection)) throw new PlanError(404, "not_found_error", "Not found");
+          scrubBotkinsRequest(body, api, this.trustedPrompts, botkinsSession);
           // The compatible Chat adapter omits the key, so the OpenCode relay would create
           // a fresh upstream session on every tool step. Use the verified engine id (also
-          // Next's normal Responses key) only on routes that support conversation affinity.
-          if (nextSession && (path === "/opencode/chat/completions" || path === "/copilot/responses" || path.startsWith("/chatgpt/"))) {
+          // Botkins' normal Responses key) only on routes that support conversation affinity.
+          if (botkinsSession && (path === "/opencode/chat/completions" || path === "/copilot/responses" || path.startsWith("/chatgpt/"))) {
             body.prompt_cache_key = request.headers[SESSION_HEADER];
           }
-          clampOutput(body, nextSession?.maxOutputTokens);
+          clampOutput(body, botkinsSession?.maxOutputTokens);
         } catch (error) {
           if (!(error instanceof UntrustedPrompt)) throw error;
           // Refused, never forwarded: the log names the reason only, never the text.
-          this.log("gateway: refused a Botkins harness (Latest) request: " + error.reason + ".");
+          this.log("gateway: refused a Botkins harness request: " + error.reason + ".");
           throw new PlanError(400, "invalid_request_error", error.message);
         }
         // The engine's own tool results and MCP results get the session's secret scrubbing and
-        // post-tool hooks before the model sees them (next-results.mjs), as the Standard Gate gives them.
+        // post-tool hooks before the model sees them (botkins-results.mjs), as the legacy Gate gives them.
         try {
           await filterResults(body, api, bridge && this.resultFilters.get(bridge));
         } catch (error) {
           if (!(error instanceof UncheckedResults)) throw error;
-          this.log("gateway: refused a Botkins harness (Latest) request: tool results with no session to check them.");
+          this.log("gateway: refused a Botkins harness request: tool results with no session to check them.");
           throw new PlanError(400, "invalid_request_error", error.message);
         }
         // Stale tool output cleared and only the newest images sent, per session and in batches so
-        // the cached prefix holds, as the Standard engine does (next-context.mjs).
-        const retention = bridge ? this.nextTimings?.getRetention?.(bridge) : undefined;
-        const fitted = fitNextRequest(body, api, bridge ? this.nextContexts?.state(bridge) ?? null : null, { cacheRetention: retention ?? "short", warming });
-        // Kept with the chat, so a restart of Botkins sends the same again (next-context.mjs).
-        if (bridge && !warming) this.nextContexts?.keep?.(bridge, fitted.changed);
+        // the cached prefix holds, as the Botkins legacy harness does (botkins-context.mjs).
+        const retention = bridge ? this.botkinsTimings?.getRetention?.(bridge) : undefined;
+        const fitted = fitBotkinsRequest(body, api, bridge ? this.botkinsContexts?.state(bridge) ?? null : null, { cacheRetention: retention ?? "short", warming });
+        // Kept with the chat, so a restart of Botkins sends the same again (botkins-context.mjs).
+        if (bridge && !warming) this.botkinsContexts?.keep?.(bridge, fitted.changed);
         // The model sees one stable name for Botkins' tools, so its prompt cache holds across chats;
         // the engine gets its own names back in the answer.
         if (bridge) {
-          body = toModelNames(body, bridge, nextSession?.codeMode);
-          const warm = warming && nextSession.onWarm ? warmingUsage(api) : null;
+          body = toModelNames(body, bridge, botkinsSession?.codeMode);
+          const warm = warming && botkinsSession.onWarm ? warmingUsage(api) : null;
           if (warm) {
             const at = Date.now();
             const engineId = request.headers[SESSION_HEADER];
             const model = body.model;
             response.once("finish", () => {
-              if (failed || response.statusCode !== 200 || this.nextSessions.get(engineId) !== nextSession || !nextSession.canWarm()) return;
+              if (failed || response.statusCode !== 200 || this.botkinsSessions.get(engineId) !== botkinsSession || !botkinsSession.canWarm()) return;
               const usage = warm.result();
               if (!usage) return;
               try {
-                nextSession.onWarm({ ...usage, at, model });
+                botkinsSession.onWarm({ ...usage, at, model });
               } catch (error) {
                 this.log("gateway: could not record cache warming: " + error.message);
               }
             });
           }
-          renameAnswer(response, bridge, nextSession?.codeMode, warm?.observe);
+          renameAnswer(response, bridge, botkinsSession?.codeMode, warm?.observe);
           if (retention === "long") {
             applyLongCache(body, api, path);
             longCache = true;
           }
-          const onTiming = !warming && this.nextTimings?.get(bridge);
+          const onTiming = !warming && this.botkinsTimings?.get(bridge);
           if (onTiming) {
-            nextTiming = onTiming;
+            botkinsTiming = onTiming;
             try { onTiming("request", Date.now()); } catch {}
             const toolSchema = requestToolSchema(payloadTools(body));
             if (toolSchema) try { onTiming("toolSchema", toolSchema); } catch {}
@@ -374,8 +376,8 @@ export class Gateway {
         }
         const tier = speed ? await this.speedTier(plan === "chatgpt" ? "codex" : "claude", body.model, speed).catch(() => undefined) : undefined;
         if (plan === "chatgpt" && !sessionKey && endpoint === "/responses") return await this.chatgptRequest(body, response, gone.signal, tier, speed);
-        // A Next session's longer cache reaches the request Claude Code sends (its own marks), through the relay.
-        const onBreakdown = nextTiming ? (breakdown) => { if (breakdown) try { nextTiming("contextBreakdown", breakdown); } catch {} } : null;
+        // A Botkins session's longer cache reaches the request Claude Code sends (its own marks), through the relay.
+        const onBreakdown = botkinsTiming ? (breakdown) => { if (breakdown) try { botkinsTiming("contextBreakdown", breakdown); } catch {} } : null;
         if (plan === "claude" && endpoint === "/v1/messages") return await this.claudeRequest(body, response, gone.signal, tier === "fast", sessionKey, { cacheTtl: longCache ? "1h" : null, onBreakdown });
       }
       throw new PlanError(404, "not_found_error", "Not found");
@@ -533,7 +535,7 @@ export class Gateway {
     });
   }
 
-  /** `cacheTtl` ("1h"): a Next session's longer cache, given to the cache marks of the request Claude Code sends. */
+  /** `cacheTtl` ("1h"): a Botkins session's longer cache, given to the cache marks of the request Claude Code sends. */
   async claudeRequest(body, response, signal, fastMode, sessionKey = null, { cacheTtl = null, onBreakdown = null } = {}) {
     if (!this.claude) throw new PlanError(503, "api_error", "Claude isn't set up on this computer.");
     const run = await this.claude();

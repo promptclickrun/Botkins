@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gateway } from "../desktop/harness/gateway.mjs";
-import { COPILOT_CONNECTIONS, HARNESSES, Harness, PI_PLANS, PLANS, piModel } from "../desktop/harness/index.mjs";
+import { COPILOT_CONNECTIONS, HARNESSES, Harness, GATEWAY_PLANS, PLANS, gatewayModel } from "../desktop/harness/index.mjs";
 import { COPILOT_ENDPOINTS, choiceSchema, copilotHeaders, filledSchema, flatParameters, initiator } from "../desktop/harness/copilot.mjs";
 import { CONTINUE, OpenCodeRelay, RELAY_AGENT, completion, relayNames, transcript, usageOf } from "../desktop/harness/opencode.mjs";
 import { CopilotRelay, LENT_FOR_MS, LENT_HEADERS, copilotApi, isModelRequest } from "../desktop/providers/copilot/relay.mjs";
@@ -107,10 +107,10 @@ test("Pi is given a gateway connection for Copilot's models by the API each spea
     assert.deepEqual({ ...byName.get(name), models: undefined, name: undefined }, { baseUrl: "http://127.0.0.1:1/copilot", api, apiKey: "s", ...(authHeader && { authHeader }), models: undefined, name: undefined }, name);
   // Only the gateway's secret: no sign-in of Copilot's reaches Pi.
   assert.doesNotMatch(JSON.stringify(out), /gho_secret/);
-  assert.deepEqual(byName.get("botkins-copilot-claude").models[0], piModel(CATALOG[3]));
+  assert.deepEqual(byName.get("botkins-copilot-claude").models[0], gatewayModel(CATALOG[3]));
   assert.deepEqual({ ...byName.get("botkins-opencode"), models: undefined }, { name: "OpenCode", baseUrl: "http://127.0.0.1:1/opencode", api: "openai-completions", apiKey: "s", authHeader: true, models: undefined });
   const [flash, pickle] = byName.get("botkins-opencode").models;
-  assert.deepEqual([flash.id, flash.reasoning, flash.input, flash.contextWindow, flash.maxTokens, flash.compat], ["google/gemini-3.5-flash-lite", true, ["text", "image"], 1000000, 64000, PI_PLANS.opencode.compat]);
+  assert.deepEqual([flash.id, flash.reasoning, flash.input, flash.contextWindow, flash.maxTokens, flash.compat], ["google/gemini-3.5-flash-lite", true, ["text", "image"], 1000000, 64000, GATEWAY_PLANS.opencode.compat]);
   assert.deepEqual([pickle.reasoning, pickle.input], [false, ["text"]]);
 });
 
@@ -900,30 +900,30 @@ test("the gateway's /opencode route streams chunks and [DONE], answers stream: f
 });
 
 test("a model that thinks only adaptively tells Pi so, and the rest keep their connection's compat", () => {
-  assert.deepEqual(piModel({ id: "claude-haiku-5.5", efforts: ["low"], adaptiveThinking: true }).compat, { forceAdaptiveThinking: true });
-  assert.deepEqual(piModel({ id: "x", adaptiveThinking: true }, { supportsStore: false }).compat, { supportsStore: false, forceAdaptiveThinking: true });
-  assert.equal(piModel({ id: "gemini" }).compat, undefined);
-  assert.deepEqual(piModel({ id: "gemini" }, { supportsStore: false }).compat, { supportsStore: false });
+  assert.deepEqual(gatewayModel({ id: "claude-haiku-5.5", efforts: ["low"], adaptiveThinking: true }).compat, { forceAdaptiveThinking: true });
+  assert.deepEqual(gatewayModel({ id: "x", adaptiveThinking: true }, { supportsStore: false }).compat, { supportsStore: false, forceAdaptiveThinking: true });
+  assert.equal(gatewayModel({ id: "gemini" }).compat, undefined);
+  assert.deepEqual(gatewayModel({ id: "gemini" }, { supportsStore: false }).compat, { supportsStore: false });
 });
 
-test("piModel maps extended thinking levels (none, xhigh, max) so Pi does not clamp them down to high", async () => {
+test("gatewayModel maps extended thinking levels (none, xhigh, max) so Pi does not clamp them down to high", async () => {
   const { clampThinkingLevel, getSupportedThinkingLevels } = await import("@earendil-works/pi-ai/compat");
-  const neon = piModel({ id: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"] });
+  const neon = gatewayModel({ id: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"] });
   assert.deepEqual(neon.thinkingLevelMap, { xhigh: "xhigh" });
   assert.equal(clampThinkingLevel(neon, "xhigh"), "xhigh");
   assert.equal(clampThinkingLevel(neon, "max"), "xhigh");
 
-  const opus = piModel({ id: "claude-opus-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], adaptiveThinking: true });
+  const opus = gatewayModel({ id: "claude-opus-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], adaptiveThinking: true });
   assert.deepEqual(opus.thinkingLevelMap, { xhigh: "xhigh", max: "max" });
   assert.equal(clampThinkingLevel(opus, "xhigh"), "xhigh");
   assert.equal(clampThinkingLevel(opus, "max"), "max");
 
-  const sol = piModel({ id: "gpt-6-sol", efforts: ["none", "low", "medium", "high", "xhigh", "max"] });
+  const sol = gatewayModel({ id: "gpt-6-sol", efforts: ["none", "low", "medium", "high", "xhigh", "max"] });
   assert.deepEqual(sol.thinkingLevelMap, { off: "none", xhigh: "xhigh", max: "max" });
   assert.ok(getSupportedThinkingLevels(sol).includes("xhigh"));
   assert.ok(getSupportedThinkingLevels(sol).includes("max"));
 
-  const standard = piModel({ id: "gemini-4-carbon", efforts: ["low", "medium", "high"] });
+  const standard = gatewayModel({ id: "gemini-4-carbon", efforts: ["low", "medium", "high"] });
   assert.equal(standard.thinkingLevelMap, undefined);
   assert.equal(clampThinkingLevel(standard, "xhigh"), "high");
 });

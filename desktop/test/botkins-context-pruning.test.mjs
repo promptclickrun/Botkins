@@ -24,16 +24,16 @@ import {
   BASH_DEFAULT_MAX_LINES,
   BASH_HARD_MAX_BYTES,
   capBashOutput,
-  capNextRead,
-  capNextShell,
+  capBotkinsRead,
+  capBotkinsShell,
   harnessRead,
   READ_DEFAULT_MAX_BYTES,
   READ_DEFAULT_MAX_LINES,
   READ_HARD_MAX_BYTES,
 } from "../desktop/providers/botkins/output-caps.mjs";
 import { harnessShell } from "../desktop/providers/botkins/shell.mjs";
-import { SessionPool } from "../desktop/providers/botkins/host/pool.mjs";
-import { BotkinsHarnessSession } from "../desktop/providers/botkins/host/runtime.mjs";
+import { SessionPool } from "../desktop/providers/botkins/legacy/pool.mjs";
+import { LegacySession } from "../desktop/providers/botkins/legacy/runtime.mjs";
 
 function makeProjected(entries) {
   return entries.map((e, i) => ({
@@ -257,7 +257,7 @@ test("harnessShell defaults to 500 lines / 20 KB, saves complete output to a rea
   if (fakeErr.details?.fullOutputPath) rmSync(join(fakeErr.details.fullOutputPath, ".."), { recursive: true, force: true });
 });
 
-test("BotkinsHarnessSession executes live micro-compaction context_edit sweeps and reclaims context on subsequent turns", async (t) => {
+test("LegacySession executes live micro-compaction context_edit sweeps and reclaims context on subsequent turns", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "botkins-micro-e2e-"));
   const files = [];
   for (let i = 0; i < 8; i++) {
@@ -267,7 +267,7 @@ test("BotkinsHarnessSession executes live micro-compaction context_edit sweeps a
   }
   const faux = createFauxCore({ provider: "offline", models: [{ id: "one", contextWindow: 1_000_000 }], tokensPerSecond: 100000 });
   class TestProvider extends SessionPool {
-    createSession(spec) { return new BotkinsHarnessSession(this, spec); }
+    createSession(spec) { return new LegacySession(this, spec); }
   }
   const provider = new TestProvider({
     dataDir: dir,
@@ -334,7 +334,7 @@ test("a session opened again for its chat takes up where it was: no second batch
   const dir = mkdtempSync(join(tmpdir(), "botkins-micro-resume-"));
   const faux = createFauxCore({ provider: "offline", models: [{ id: "one", contextWindow: 1_000_000 }], tokensPerSecond: 100000 });
   class TestProvider extends SessionPool {
-    createSession(spec) { return new BotkinsHarnessSession(this, spec); }
+    createSession(spec) { return new LegacySession(this, spec); }
   }
   const provider = new TestProvider({
     dataDir: dir,
@@ -394,28 +394,28 @@ test("a session opened again for its chat takes up where it was: no second batch
   for (const recent of afterPause.slice(-6)) assert.equal(recent.startsWith(CLEARED_MARKER), false);
 });
 
-test("capNextRead cuts the Next engine's read to Standard's caps and keeps its continuation", () => {
+test("capBotkinsRead uses the same limits as Botkins legacy and keeps the continuation", () => {
   const lines = Array.from({ length: 733 }, (_, i) => `${i + 1}: line ${i} ` + "y".repeat(60));
   const engine = "Read file /a/big.txt, lines 1-733\n" + lines.join("\n") + "\n[Output truncated. Continue reading with offset: 734]";
-  const cut = capNextRead(engine, {});
+  const cut = capBotkinsRead(engine, {});
   assert.ok(Buffer.byteLength(cut) <= READ_DEFAULT_MAX_BYTES + 300);
   const shown = cut.split("\n").filter((line) => /^\d+: /.test(line)).length;
   assert.match(cut, new RegExp(`^Read file /a/big.txt, lines 1-${shown}\n`));
   assert.match(cut, new RegExp(`Continue reading with offset: ${shown + 1}\\.`));
   // An explicit limit gets its lines, within the hard byte cap.
-  const asked = capNextRead(engine, { limit: 700 });
+  const asked = capBotkinsRead(engine, { limit: 700 });
   assert.ok(Buffer.byteLength(asked) <= READ_HARD_MAX_BYTES + 300 && asked.split("\n").length > shown);
   // A read within the caps, a folder or an error is left as it is.
   // A later slice keeps its own line numbers, and a path holding ", lines 1-2" is read as a path.
-  const later = capNextRead("Read file /a/x, lines 1-2.txt, lines 501-1233\n" + lines.map((line, i) => line.replace(/^\d+/, String(i + 501))).join("\n"), {});
+  const later = capBotkinsRead("Read file /a/x, lines 1-2.txt, lines 501-1233\n" + lines.map((line, i) => line.replace(/^\d+/, String(i + 501))).join("\n"), {});
   assert.match(later, /^Read file \/a\/x, lines 1-2\.txt, lines 501-\d+\n501: /);
   // An explicit limit cut by bytes gets no advice to raise the limit.
-  assert.doesNotMatch(capNextRead(engine.replace(/y{60}/g, "y".repeat(200)), { limit: 700 }), /larger limit/);
+  assert.doesNotMatch(capBotkinsRead(engine.replace(/y{60}/g, "y".repeat(200)), { limit: 700 }), /larger limit/);
   // A read within the caps, a folder, a PDF or an error is left as it is.
-  for (const text of ["Read file /a, lines 1-2\n1: a\n2: b", "Read directory /a, entries 1-2\nx\ny", "Read file /d, lines 1-2.pdf, pages 1-10\n" + "p".repeat(30000), "File not found: /a"]) assert.equal(capNextRead(text, {}), text);
+  for (const text of ["Read file /a, lines 1-2\n1: a\n2: b", "Read directory /a, entries 1-2\nx\ny", "Read file /d, lines 1-2.pdf, pages 1-10\n" + "p".repeat(30000), "File not found: /a"]) assert.equal(capBotkinsRead(text, {}), text);
 });
 
-test("capNextShell keeps the last 20 KB of the Next engine's shell output with its notes after it, and cuts once", () => {
+test("capBotkinsShell keeps the last 20 KB of the Botkins harness's shell output with its notes after it, and cuts once", () => {
   const saved = "; full output saved to /x/sh.out]";
   const many = Array.from({ length: 1422 }, (_, i) => `${i + 3579} ` + "x".repeat(30)).join("\n") + "\n";
   const shapes = [
@@ -426,13 +426,13 @@ test("capNextShell keeps the last 20 KB of the Next engine's shell output with i
     "z".repeat(30000),
   ];
   for (const text of shapes) {
-    const cut = capNextShell(text);
+    const cut = capBotkinsShell(text);
     assert.ok(Buffer.byteLength(cut) < BASH_DEFAULT_MAX_BYTES + 300, "cut to the cap");
-    assert.equal(capNextShell(cut), cut, "a cut result is left as it is on every later request");
+    assert.equal(capBotkinsShell(cut), cut, "a cut result is left as it is on every later request");
     if (text.includes(saved)) assert.ok(cut.includes(saved), "the engine's saved file is kept");
   }
-  assert.match(capNextShell(shapes[0]), /\n5000 x+\n\n\[showing lines \d+-5000 of 5000; full output saved to \/x\/sh\.out\]$/);
-  assert.match(capNextShell(shapes[2]), /\[showing the last \d+ lines; full output saved to \/x\/sh\.out\]\n\[output file \/x\/sh\.out stopped early: disk full\]\nCommand timed out after 60 seconds\.\nExit code: 124$/);
-  assert.match(capNextShell(shapes[3]), /^q+\n\n\[showing the last 20\.0KB of the last line \(50\.0KB\); full output saved/);
-  assert.equal(capNextShell("short\nExit code: 0"), "short\nExit code: 0");
+  assert.match(capBotkinsShell(shapes[0]), /\n5000 x+\n\n\[showing lines \d+-5000 of 5000; full output saved to \/x\/sh\.out\]$/);
+  assert.match(capBotkinsShell(shapes[2]), /\[showing the last \d+ lines; full output saved to \/x\/sh\.out\]\n\[output file \/x\/sh\.out stopped early: disk full\]\nCommand timed out after 60 seconds\.\nExit code: 124$/);
+  assert.match(capBotkinsShell(shapes[3]), /^q+\n\n\[showing the last 20\.0KB of the last line \(50\.0KB\); full output saved/);
+  assert.equal(capBotkinsShell("short\nExit code: 0"), "short\nExit code: 0");
 });

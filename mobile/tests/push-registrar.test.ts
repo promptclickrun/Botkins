@@ -2,7 +2,15 @@
 // behaves like expo-notifications: asking for the token fires every push token listener with it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRegistrar } from "../src/state/pushRegistrar";
+import { createRegistrar, widgetOnlyWake } from "../src/state/pushRegistrar";
+
+test("widget-only wakes skip chat prefetch without changing alerts or device wakes", () => {
+  const silent = { notification: null, aps: { "content-available": 1 } };
+  assert.equal(widgetOnlyWake({ ...silent, data: { w: 2 } }), true);
+  assert.equal(widgetOnlyWake({ ...silent, data: { w: 1 } }), false);
+  assert.equal(widgetOnlyWake({ ...silent, notification: { title: "Reply" }, data: { w: 2 } }), false);
+  assert.equal(widgetOnlyWake(undefined), false);
+});
 
 const TOKEN = "ab".repeat(32);
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

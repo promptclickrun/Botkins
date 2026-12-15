@@ -3,10 +3,10 @@ import { scrub, scrubberFor } from "../../link/credentials.mjs";
 import { displayValue } from "../../display.mjs";
 import { describeRequest } from "../copilot/permissions.mjs";
 import { permissionName } from "../permission-request.mjs";
-import { needsDirectMcpProxy } from "../pi/direct-mcp-oauth.mjs";
-import { errorText, EXTRA_USAGE } from "../pi/index.mjs";
-import { describeToolCall } from "../pi/permissions.mjs";
-export { capImages } from "../pi/extension-shared.mjs";
+import { needsDirectMcpProxy } from "../shared/direct-mcp-oauth.mjs";
+import { errorText, EXTRA_USAGE } from "../shared/runtime.mjs";
+import { describeToolCall } from "../shared/permissions.mjs";
+export { capImages } from "../shared/images.mjs";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 // These built-in resource tools can address servers outside the active turn without an MCP tool grant.

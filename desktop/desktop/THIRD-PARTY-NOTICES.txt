@@ -94,7 +94,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-The Botkins harness's Next engine (providers/botkins/next) runs OpenCode (github.com/anomalyco/opencode),
+The default Botkins harness (providers/botkins/default) runs OpenCode (github.com/anomalyco/opencode),
 downloaded at its pinned release into the data folder on first use. The optional Code Mode tool
 uses @opencode/codemode from the same project. OpenCode uses the MIT License:
 

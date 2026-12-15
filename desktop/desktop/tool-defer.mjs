@@ -419,8 +419,8 @@ export function resolveDeferralMode({ providerId = "", model = null, settings = 
   if (toolLoadingFor(settings, providerId) !== "deferred") return "all";
 
   const source = typeof model === "object" && model ? String(model.source ?? "") : "";
-  // `claudeGateway: false`: the runtime sends Botkins' tools under names of its own (the Botkins
-  // harness's Next engine), so the gateway can't mark them; the bridge finds them instead.
+  // `claudeGateway: false`: the Botkins harness sends tools under its own names,
+  // so the gateway can't mark them; the bridge finds them instead.
   const isClaudeGateway =
     claudeGateway &&
     ["copilot", "pi", "botkins"].includes(providerId) &&

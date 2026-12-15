@@ -10,7 +10,7 @@ import { Providers, defineTool } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { BRIDGE, CodexProvider, approvalSettings, threadConfig } from "../desktop/providers/codex/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
-import { piModel } from "../desktop/harness/index.mjs";
+import { gatewayModel } from "../desktop/harness/index.mjs";
 import { meterLimit } from "../desktop/modeldetails.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { pass, until as soon, watching } from "./quiet-turns.mjs";
@@ -795,7 +795,7 @@ test("the resolved Codex override reaches Pi and the meter, capped by each model
   ]);
   const { provider } = setup(t, (method) => method === "config/read" ? { config: { model_context_window: 872000 } } : listing()(method), { home });
   const list = await provider.models();
-  assert.deepEqual(list.map((model) => [piModel(model).contextWindow, meterLimit(model)]), [[872000, 828400], [272000, 258400], [872000, 828400]]);
+  assert.deepEqual(list.map((model) => [gatewayModel(model).contextWindow, meterLimit(model)]), [[872000, 828400], [272000, 258400], [872000, 828400]]);
 });
 
 test("if Codex cannot answer config/read, the model list keeps the catalog defaults", async (t) => {
@@ -807,7 +807,7 @@ test("if Codex cannot answer config/read, the model list keeps the catalog defau
   }, { home });
   const model = byId(await provider.models(), "gpt-a");
   assert.equal(sent("config/read").length, 1);
-  assert.equal(piModel(model).contextWindow, 500000);
+  assert.equal(gatewayModel(model).contextWindow, 500000);
   assert.equal(meterLimit(model), 475000);
 });
 

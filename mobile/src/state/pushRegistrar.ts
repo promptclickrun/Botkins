@@ -8,6 +8,11 @@
 // computer already has is not sent, and calls that come while one runs fold into one more run.
 // No React Native imports, so tests/push-registrar.test.ts runs it.
 
+/** Expo puts the iOS payload outside aps in data. Unknown and older wakes retain chat prefetch. */
+export function widgetOnlyWake(payload?: import("expo-notifications").NotificationTaskPayload): boolean {
+  return !!payload && "data" in payload && payload.notification === null && payload.data?.w === 2;
+}
+
 export type RegistrarDeps = {
   /** Checks the link, the person's choice and the permission. False: nothing to register now. */
   prepare(): Promise<boolean>;

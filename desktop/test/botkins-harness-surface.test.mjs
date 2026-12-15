@@ -50,7 +50,7 @@ const standIn = () => {
 const makeHarness = (providers, choice = () => BOTKINS, { picked = () => true, gate = standIn() } = {}) =>
   new Harness({ providers, choice, picked, dir: root, bridge: null, gateway: gate });
 
-test("harnessField accepts 'botkins' and DEFAULT_HARNESS stays 'pi'", () => {
+test("harnessField accepts 'botkins' and DEFAULT_HARNESS is 'botkins'", () => {
   assert.equal(BOTKINS, "botkins");
   assert.equal(DEFAULT_HARNESS, "botkins");
   assert.equal(HARNESSES[0], "botkins");

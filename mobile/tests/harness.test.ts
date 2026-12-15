@@ -5,10 +5,15 @@ import {
   DEFAULT_HARNESS_ENGINE,
   FEATURED_HARNESS,
   HARNESS_ENGINE_OPTIONS,
+  HARNESS_ENGINE_HELP,
   HARNESS_MIGRATION_NOTICE_TEXT,
   HARNESSES,
   harnessChoices,
+  harnessEngineForHost,
+  harnessEngineName,
+  harnessEngineOf,
   harnessName,
+  harnessSummary,
   hasHarnessMigrationNotice,
   OMP_MIGRATED_NOTICE,
   programAction,
@@ -48,15 +53,46 @@ test("harness choices exclude retired OMP, retain Pi, and hide OMP reported by o
   assert.equal(OMP_MIGRATED_NOTICE, "OMP is no longer offered. Your bots now run on Botkins.");
 });
 
-test("Latest stays the default and both engine labels preserve saved choices", () => {
-  assert.equal(DEFAULT_HARNESS_ENGINE, "next");
+test("the Botkins harness stays the default and the engines carry the computer's names", () => {
+  assert.equal(DEFAULT_HARNESS_ENGINE, "botkins");
   assert.deepEqual(HARNESS_ENGINE_OPTIONS, [
-    { value: "next", label: "Latest (Default)" },
-    { value: "standard", label: "Legacy" },
+    { value: "botkins", label: "Botkins" },
+    { value: "legacy", label: "Botkins legacy" },
   ]);
+  assert.deepEqual(Object.keys(HARNESS_ENGINE_HELP).sort(), ["botkins", "legacy"]);
   assert.equal(hasHarnessMigrationNotice({}), false);
   assert.equal(hasHarnessMigrationNotice({ harnessMigrationNotice: { version: 1 } }), true);
-  assert.match(HARNESS_MIGRATION_NOTICE_TEXT, /Latest/);
+  // Word for word what the computer saves (desktop/preferences.mjs HARNESS_MIGRATION_NOTICE).
+  assert.equal(HARNESS_MIGRATION_NOTICE_TEXT, "The Botkins harness is now the default. You can switch back in Settings > Harness.");
+  for (const text of [HARNESS_MIGRATION_NOTICE_TEXT, ...Object.values(HARNESS_ENGINE_HELP), ...HARNESSES.map((choice) => choice.subtitle)]) {
+    assert.doesNotMatch(text, /\bLatest\b|\bNext\b|Standard\s+engine/, text);
+  }
+});
+
+test("old engine names from an older computer read as the new engines and are answered in kind", () => {
+  // Reads: both names mean the same engine; anything else is no engine (the picker stays hidden).
+  assert.equal(harnessEngineOf("botkins"), "botkins");
+  assert.equal(harnessEngineOf("next"), "botkins");
+  assert.equal(harnessEngineOf("legacy"), "legacy");
+  assert.equal(harnessEngineOf("standard"), "legacy");
+  for (const other of [undefined, null, "", "pi", "omp", "toString", 1]) assert.equal(harnessEngineOf(other), undefined);
+  assert.equal(harnessEngineName("next"), "Botkins");
+  assert.equal(harnessEngineName("standard"), "Botkins legacy");
+  assert.equal(harnessEngineName("legacy"), "Botkins legacy");
+  // Writes: an older computer only accepts its own names, so it gets them; a newer one gets the new names.
+  assert.equal(harnessEngineForHost("botkins", "standard"), "next");
+  assert.equal(harnessEngineForHost("legacy", "next"), "standard");
+  assert.equal(harnessEngineForHost("legacy", "botkins"), "legacy");
+  assert.equal(harnessEngineForHost("botkins", "legacy"), "botkins");
+  assert.equal(harnessEngineForHost("legacy", undefined), "legacy");
+  // Settings › Runtime names the engine on the Botkins harness, and the harness otherwise. External Pi stays Pi.
+  assert.equal(harnessSummary({ harness: "botkins", harnessEngine: "next" }), "Botkins");
+  assert.equal(harnessSummary({ harness: "botkins", harnessEngine: "standard" }), "Botkins legacy");
+  assert.equal(harnessSummary({ harness: "botkins", harnessEngine: "legacy" }), "Botkins legacy");
+  assert.equal(harnessSummary({ harness: "botkins" }), "Botkins");
+  assert.equal(harnessSummary({ harness: "pi", harnessEngine: "legacy" }), "Pi");
+  assert.equal(harnessSummary({ harness: "copilot", harnessEngine: "botkins" }), "Copilot");
+  assert.equal(harnessSummary(undefined), undefined);
 });
 
 test("program harness install actions work for Pi", () => {
@@ -85,12 +121,19 @@ test("mock backend omits omp from harnesses and maps incoming omp preferences to
   await backend.call("setPreferences", [{ cacheWarming: false }]);
   assert.equal(backend.state.settings.cacheWarming, false);
   await assert.rejects(backend.call("setPreferences", [{ cacheWarming: "yes" }]));
-  assert.equal(backend.state.settings.harnessEngine, "next");
+  assert.equal(backend.state.settings.harnessEngine, "botkins");
   assert.notEqual(backend.state.settings.harnessEnginePicked, true);
   assert.equal(backend.state.settings.ompMigrated, true);
+  // An older phone still sends the old names; the demo takes them as the computer does.
   await backend.call("setPreferences", [{ harnessEngine: "standard" }]);
-  assert.equal(backend.state.settings.harnessEngine, "standard");
+  assert.equal(backend.state.settings.harnessEngine, "legacy");
   assert.equal(backend.state.settings.harnessEnginePicked, true);
+  await backend.call("setPreferences", [{ harnessEngine: "next" }]);
+  assert.equal(backend.state.settings.harnessEngine, "botkins");
+  await backend.call("setPreferences", [{ harnessEngine: "legacy" }]);
+  assert.equal(backend.state.settings.harnessEngine, "legacy");
+  await assert.rejects(backend.call("setPreferences", [{ harnessEngine: "toString" }]), /botkins or legacy/);
+  assert.equal(backend.state.settings.harnessEngine, "legacy");
   assert.equal(backend.state.settings.ompMigrated, undefined);
   await backend.call("setPreferences", [{ harness: "omp" }]);
   assert.equal(backend.state.settings.ompMigrated, true);
