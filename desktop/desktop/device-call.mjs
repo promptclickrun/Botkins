@@ -32,6 +32,7 @@ const FOR_A_PERSON = {
   "market.recipePreview": 2, "market.recipeInstall": 2, "market.recipeUninstall": 1,
   "market.recipeDraftPreview": 1, "market.recipeDraftInstall": 2, "market.recipeDraftExport": 1,
   "chat.confirmRecipeWorkflow": 3,
+  "chat.saveWidget": 3,
   // A chat's transcript is the caller's view of it: a member only of a chat they are in.
   exportChatText: 2,
   // Task moves, review decisions, and interjects stamp the calling person ("owner" or member id).
@@ -80,6 +81,9 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
+    if (name === "chat.saveWidget" && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can save a widget from a phone or computer.");
+    }
     if ((WALLET_PROFILE_METHODS.includes(name) || SHOP_WALLET_METHODS.includes(name)) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
       throw new Error("Only the owner can manage Wallet details from a phone or computer.");
     }

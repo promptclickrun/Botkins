@@ -34,11 +34,18 @@ function resultData(result) {
   }
 }
 
+export function successfulReadData(result) {
+  if (result == null || result.isError) return undefined;
+  const data = resultData(result);
+  if (data == null || data === "" || data.isError || data.error || data.successful === false || data.ok === false) return undefined;
+  return data;
+}
+
 // The check is also the run's recovery checkpoint. Never serialize results or reuse them after a restart.
 export function rememberRead(check, fact, meta, result) {
-  if (!check || !eligibleRead(meta) || result == null || result.isError) return false;
-  const data = resultData(result);
-  if (data == null || data === "" || data.isError || data.error || data.successful === false || data.ok === false) return false;
+  if (!check || !eligibleRead(meta)) return false;
+  const data = successfulReadData(result);
+  if (data === undefined) return false;
   const { operation, inputSchema, outputSchema, serverType, serverId, connector, annotations } = meta;
   reads.set(fact, { check, source: {
     connection: serverId || connector, transport: serverType, operation, ownerConfigured: meta.ownerConfigured,

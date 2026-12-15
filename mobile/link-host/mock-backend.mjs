@@ -4550,6 +4550,9 @@ export class MockBackend {
       this.emit?.();
       return { ok: true, state: "dispatched", chatId: newChatId, botId: bot.id, botName: bot.name, alreadyDispatched: false, card: next };
     },
+    "chat.saveWidget"() {
+      throw new Error("Pair with your computer to save a Home Screen widget.");
+    },
     "chat.confirmRecipeWorkflow"() {
       throw new Error("The demo computer cannot start workflows from cards.");
     },

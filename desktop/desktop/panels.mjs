@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CronExpressionParser } from "cron-parser";
 import { defineTool } from "./providers/provider.mjs";
 import { Routines } from "./routines.mjs";
+import { HomeWidgets } from "./home-widgets.mjs";
 import { assertProject } from "./access.mjs";
 import { frameFields } from "./frames.mjs";
 import { checkedState, cleanAsks, LIMITS } from "./spaces.mjs";
@@ -327,6 +328,7 @@ export class Panels {
     this.ws = workspace;
     // Bot routines share the scheduler with panel routines; see desktop/routines.mjs.
     this.routines = new Routines(workspace);
+    this.widgets = new HomeWidgets(workspace);
   }
   get all() {
     return this.ws.state.panels;
@@ -859,6 +861,7 @@ export class Panels {
           },
         ),
       );
+    tools.push(...this.widgets.tool(tool, chat, run, turn, task));
     return tools;
   }
 }

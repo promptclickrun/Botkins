@@ -1574,8 +1574,8 @@ export class McpApps {
             return this.invoke({ bot, chat, run, task, alive }, server, tool, args);
           },
         });
-        if (run?.proactive) {
-          // Host-only side channel for proactive verification: keeps structuredContent available in memory
+        if (run?.proactive || run?.widgetId) {
+          // Host-only checks for proactive and widget reads need structuredContent in memory
           // while `handler` and `resultText` stay unchanged for normal model display.
           Object.defineProperty(defined, "invokeWithResult", {
             enumerable: false,

@@ -217,7 +217,9 @@ test("only the widget kinds whose data changed are reloaded, and nothing is writ
   assert.deepEqual(changedKinds(widgetPrints(a), widgetPrints(lessUsage)), ["BotkinsBot", "BotkinsUsage"]);
   const quiet = withComputer(undefined, "mac", computerPart(input({ usage, live: live() })), ["mac"], NOW);
   assert.deepEqual(changedKinds(widgetPrints(a), widgetPrints(quiet)), ["BotkinsBot", "BotkinsCrew"]);
-  assert.deepEqual(changedKinds(undefined, widgetPrints(a)).length, 4, "a first write reloads every kind");
+  const custom = withComputer(a, "mac", computerPart(input({ usage, widgets: [{ id: "groceries", items: [{ label: "Oats" }] }] })), ["mac"], NOW);
+  assert.deepEqual(changedKinds(widgetPrints(a), widgetPrints(custom)), ["BotkinsCustom"]);
+  assert.deepEqual(changedKinds(widgetPrints(custom), widgetPrints(a)), ["BotkinsCustom"]);
   // Planning a write.
   assert.deepEqual(widgetWrite([], ["BotkinsCrew"], true), { write: false });
   assert.deepEqual(widgetWrite(["BotkinsBot", "BotkinsCrew"], ["BotkinsCrew"], true), { write: true, reload: ["BotkinsCrew"] });

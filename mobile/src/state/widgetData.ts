@@ -5,6 +5,7 @@
 import type { Bot, ChatSummary, ModelInfo, PanelBlock, PanelView, ProviderUsage, RunSummary, SpaceSummary } from "@/link/types";
 import { activityLabel, type AvatarState, botActivity, chatActivity } from "./sessionActivity";
 import type { QuietLive } from "./store";
+import type { HomeWidget } from "../../../desktop/src/shared/homeWidgets";
 
 /** A Botkin as a widget draws it. `state` is the avatar's state (sessionActivity.ts); `label` its words, else the role. */
 export type WidgetBot = {
@@ -47,6 +48,7 @@ export type WidgetPanel = {
 };
 export type WidgetComputer = {
   name: string;
+  widgets?: HomeWidget[];
   /** When this part was written, in Unix seconds. */
   at: number;
   bots: WidgetBot[];
@@ -87,6 +89,7 @@ type Input = {
   now: number;
   /** The panels a widget can show (`panelParts`). */
   panels?: WidgetPanel[];
+  widgets?: HomeWidget[];
 };
 
 // ── A panel as a widget shows it ────────────────────────────────────────────────────────────────
@@ -231,7 +234,7 @@ export function ownChats(chats: ChatSummary[], botIds: string[]): Map<string, Ch
 }
 
 /** One computer's part of the snapshot. */
-export function computerPart({ name, bots, chats, runs, live, defaultProvider, models, usage, look, now, panels }: Input): WidgetComputer {
+export function computerPart({ name, bots, chats, runs, live, defaultProvider, models, usage, look, now, panels, widgets }: Input): WidgetComputer {
   const latest = latestRuns(runs);
   const chatParts: Record<string, WidgetChat[]> = {};
   const shown = bots.filter((bot) => !bot.hidden);
@@ -291,6 +294,7 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
     ...(usage?.items && { usage: usage.items, ...(usage.fetchedAt && { usageAt: secs(usage.fetchedAt) }) }),
     models: names,
     ...(panels?.length && { panels }),
+    ...(widgets?.length && { widgets }),
   };
 }
 
@@ -323,7 +327,7 @@ export function withComputer(
 export const sameSnapshot = (a: WidgetSnapshot | undefined, b: WidgetSnapshot) => !!a && changedKinds(widgetPrints(a), widgetPrints(b)).length === 0;
 
 /** The widget kinds the app reloads when what they show changes (targets/widgets). */
-export const WIDGET_KINDS = ["BotkinsBot", "BotkinsCrew", "BotkinsUsage", "BotkinsPanel"] as const;
+export const WIDGET_KINDS = ["BotkinsBot", "BotkinsCrew", "BotkinsUsage", "BotkinsPanel", "BotkinsCustom"] as const;
 export type WidgetKind = (typeof WIDGET_KINDS)[number];
 /** What each widget kind reads from a snapshot, as one string per kind, without the times it was written. */
 export type WidgetPrints = Record<WidgetKind, string>;
@@ -338,6 +342,7 @@ export function widgetPrints(snapshot: WidgetSnapshot): WidgetPrints {
   let crew = head;
   let usage = head;
   let panel = head;
+  let custom = "";
   for (const id of Object.keys(snapshot.computers).sort()) {
     const c = snapshot.computers[id]!;
     const name = id + ":" + JSON.stringify(c.name);
@@ -348,8 +353,9 @@ export function widgetPrints(snapshot: WidgetSnapshot): WidgetPrints {
     crew += name + bots + ";";
     usage += name + used + ";";
     panel += name + JSON.stringify(c.panels ?? null) + ";";
+    if (c.widgets?.length) custom += name + JSON.stringify(c.widgets) + ";";
   }
-  return { BotkinsBot: bot, BotkinsCrew: crew, BotkinsUsage: usage, BotkinsPanel: panel };
+  return { BotkinsBot: bot, BotkinsCrew: crew, BotkinsUsage: usage, BotkinsPanel: panel, BotkinsCustom: custom };
 }
 
 /** The widget kinds whose data differs between two sets of prints (all of them when there was none before). */

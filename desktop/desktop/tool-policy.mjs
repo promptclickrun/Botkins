@@ -339,6 +339,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["today_db_query", "panels"],
   ["today_db_exec", "panels"],
   ["render_card", "panels"],
+  ["render_widget", "panels"],
   ["today_routine", "panels"],
   ["today_remove", "panels"],
   // sidepane

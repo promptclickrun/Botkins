@@ -1,0 +1,46 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <application>
+    <receiver
+      android:name="app.botkins.widgets.BotkinsWidgetProvider"
+      android:exported="false"
+      android:label="@string/bw_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+        <action android:name="android.intent.action.TIME_SET" />
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+        <action android:name="android.intent.action.LOCALE_CHANGED" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/botkins_widget_info" />
+    </receiver>
+    <service
+      android:name="app.botkins.widgets.WidgetRowsService"
+      android:permission="android.permission.BIND_REMOTEVIEWS"
+      android:exported="false" />
+    <activity
+      android:name="app.botkins.widgets.WidgetConfigureActivity"
+      android:label="@string/bw_choose"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:theme="@android:style/Theme.DeviceDefault">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
+    <activity
+      android:name="app.botkins.widgets.GroceryEntryActivity"
+      android:exported="false"
+      android:label="@string/bw_add_groceries"
+      android:excludeFromRecents="true"
+      android:taskAffinity="${applicationId}.widgetentry"
+      android:windowSoftInputMode="stateAlwaysVisible|adjustResize"
+      android:theme="@style/BotkinsGrocerySheet" />
+    <activity
+      android:name="app.botkins.widgets.WidgetOpenActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:theme="@android:style/Theme.NoDisplay" />
+  </application>
+</manifest>

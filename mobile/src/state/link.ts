@@ -2353,7 +2353,7 @@ const BG_PREFETCH_MIN_BUDGET_MS = 3_000;
 let lastBgPrefetchAt = 0;
 
 /** A silent push gets one protected-storage attempt, summary sync, optional bounded chat-delta prefetch, and cache flush within its execution budget. */
-export async function syncForPush(ms: number) {
+export async function syncForPush(ms: number, { prefetchChats = true } = {}) {
   const deadline = Date.now() + ms;
   const preparation = useApp.getState().booted ? retrySavedStorage() : boot();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2365,6 +2365,7 @@ export async function syncForPush(ms: number) {
   const remaining = deadline - Date.now();
   const ok = remaining > 0 && (await freshSync(remaining));
   if (!ok) return false;
+  if (!prefetchChats) return true;
   // Pull compact page deltas for up to 3 stale recent/unread chats while woken in background,
   // then persist the updated boot cache before the caller releases the background hold.
   if (AppState.currentState !== "active") {

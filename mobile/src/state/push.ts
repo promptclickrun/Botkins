@@ -1024,6 +1024,8 @@ if (native) {
       try {
         const beforeChats = useApp.getState().chats;
         await syncForPush(20_000);
+        const { flushWidgets } = await import("./widgets");
+        await flushWidgets().catch(() => console.warn("Could not save the refreshed widget snapshot."));
         // The same wake brings a chat's card up to date (a turn ended while the app was closed) and
         // tells the computer the card's address, so it can change the card itself from then on.
         await syncActivities().catch(() => {});

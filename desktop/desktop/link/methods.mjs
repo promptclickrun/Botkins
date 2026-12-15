@@ -333,6 +333,7 @@ export const REMOTE_METHODS = new Set([
   ...RECIPE_MARKET_METHODS,
   ...RECIPE_DRAFT_METHODS,
   "chat.confirmRecipeWorkflow",
+  "chat.saveWidget",
   ...MCP_CATALOG_METHODS,
   ...PI_PACKAGE_METHODS,
   ...COMPOSIO_METHODS,
@@ -644,6 +645,18 @@ function fileArgs(method, args) {
 // Plugins (docs/plugins.md). Ids are opaque: only their length and shape are checked here.
 export const PLUGIN_LIMITS = { id: 300, source: 300, query: 200, values: 32, value: 4000, bots: 200 };
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+export function widgetOptions(request) {
+  if (!plain(request) || !Number.isSafeInteger(request.revision) || request.revision < 0) throw new Error("Reopen the latest widget preview.");
+  const { title, size, style, showNotes, showJoin, everyMinutes, revision } = request;
+  if (request.remove === true && Object.keys(request).length === 2 && revision > 0) return { remove: true, revision };
+  if (Object.keys(request).length !== 7 || !clean(title) || !title.trim() || title.length > 60 || /[\r\n]/.test(title) ||
+      !["small", "medium", "large"].includes(size) || !["coast", "ink", "meadow", "lilac"].includes(style) ||
+      typeof showNotes !== "boolean" || typeof showJoin !== "boolean" || ![0, 30, 60, 180, 360, 1440].includes(everyMinutes)) {
+    throw new Error("Choose valid widget settings.");
+  }
+  return { title: title.trim(), size, style, showNotes, showJoin, everyMinutes, revision };
+}
 const pluginText = (value, limit) => typeof value === "string" && value.length > 0 && value.length <= limit && !value.includes("\0");
 const pluginId = (value) => {
   if (!pluginText(value, PLUGIN_LIMITS.id)) refuse("That plugin can't be found.");
@@ -1052,6 +1065,10 @@ export function remoteArgs(method, args, context = {}) {
       throw new Error("Choose a chat, action card, and valid action (dispatch or dismiss).");
     }
     return [chatId, typeof target === "string" ? target.trim() : target, action];
+  }
+  if (method === "chat.saveWidget") {
+    if (args.length !== 3 || !clean(args[0]) || !clean(args[1]) || args[1].length > 128) throw new Error("Choose a widget in this chat.");
+    return [args[0], args[1], widgetOptions(args[2])];
   }
   if (method === "chat.confirmRecipeWorkflow") {
     const [chatId, token, approved] = args;
