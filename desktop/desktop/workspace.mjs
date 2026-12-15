@@ -4400,6 +4400,8 @@ export class Workspace {
    * @returns {"always" | "deferred" | "off" | "denied"}
    */
   policyFor(bot, chat, run, task, toolName, opts = {}) {
+    const profileTools = task?.pluginProfile?.tools;
+    if (profileTools && !profileTools.has(toolName.toLowerCase())) return "denied";
     // Strictly enforce read-only reviewer workers at BOTH construction time (sessionTools) and invocation time
     // (including deferred `tool_call` in deferral-bridge), checking both `task.readOnlyWorker` and `chat.readOnlyWorker`
     // so tools that skip permission prompts (e.g. `todo_add`, `todo_update`) can never mutate workspace or project state.
@@ -4721,7 +4723,9 @@ export class Workspace {
     const hasActiveGatewayDeferral =
       isClaudeGateway && !!claudeSessionKey && !!this.harness?.gateway?.claudeDeferral?.sessions?.has?.(claudeSessionKey);
 
-    const mode = resolveDeferralMode({
+    // A profile's explicit list is already narrow. Send the intersection directly so there
+    // is no separate deferred catalog or tool_call wrapper with a different set of tools.
+    const mode = task?.pluginProfile?.tools ? "all" : resolveDeferralMode({
       providerId: provider?.id ?? "",
       model,
       settings: this.state.settings,
@@ -5061,6 +5065,7 @@ export class Workspace {
     // The bot's MCP servers start beside the harness and the plugins below, not after them.
     const access = this.accessForTurn(chat, task);
     const check = run?.recovery?.proactiveCheck;
+    const profileTools = task?.pluginProfile?.tools;
     // Tool loading depends on the harness that runs the turn (tool-defer.mjs toolLoadingFor). The MCP
     // servers start before the runner is known, on the default harness's answer; a turn whose runner
     // answers otherwise prepares them again below.
@@ -5077,6 +5082,8 @@ export class Workspace {
       return { scope: eff.scope, isComposio: isComp };
     };
     const mustRouteMcpServer = (server) => {
+      // A profile can name an individual allowed tool, never a whole direct server.
+      if (profileTools) return true;
       const { scope, isComposio } = serverScopeState(server);
       if (scope !== "inherit") return true;
       if (isComposio && (hasNarrowingComposioScope(this, chat, run) || Boolean(this.recipientGrants))) return true;
@@ -5346,7 +5353,8 @@ export class Workspace {
     };
     const allowMcp = access.mcp && !channelRestricted;
     const allowPlugins = access.plugins && !channelRestricted;
-    const allowSkills = access.skills && !channelRestricted;
+    const profileSkills = !profileTools || profileTools.has("skill_read");
+    const allowSkills = access.skills && !channelRestricted && profileSkills;
     // The harnesses that take a plugin's MCP servers and hooks from Botkins (Pi and the
     // Botkins harness run the hooks in Botkins' approval step: providers/pi/index.mjs,
     // providers/botkins/gate.mjs). The others get its skills only.
@@ -5355,9 +5363,17 @@ export class Workspace {
     // token per request, and Next's engine reaches the server through Botkins' relay, which adds a
     // current token to each request (providers/botkins/next/index.mjs signInRoute).
     const liveOAuth = PI_RUNTIMES.has(provider.id);
+    const latest = provider.id === BOTKINS && provider.engineFor?.() === "next";
+    if (task?.pluginProfile && (!allowPlugins || !latest || !task.pluginAuthorized?.())) {
+      throw new Error("This plugin profile isn't available to this worker on the Botkins Latest engine.");
+    }
     const pluginSpec = allowPlugins
-      ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth })
+      ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth, collectPrompts: latest && !chat.helper })
       : { directories: [], mcpServers: {}, hooks: undefined };
+    // Reserve saved script names, not every disabled skill. This index belongs to this turn.
+    if (pluginSpec.prompts?.commands.size) {
+      for (const name of Object.keys(this.integrations.skillState.scripts ?? {})) pluginSpec.prompts.commands.delete(name.toLowerCase());
+    }
     // A subagent_run child runs its plugins' hooks as a child (childHooks); the turn keeps its own
     // for the subagentStart and subagentStop that Botkins runs around each child (desktop/subagents.mjs).
     // A child has hooks only when its parent's turn has them: a turn with no plugin access gives its children none.
@@ -5367,7 +5383,9 @@ export class Workspace {
       : undefined;
     // Whether this turn's plugins may still run, asked by a hook that fires after the turn moved on.
     const pluginAuthorized = hooks ? () => this.plugins.authorizes(bot.id, pluginSpec.ids ?? []) : undefined;
-    if (task && !chat.helper) Object.assign(task, { pluginHooks: hooks ?? null, pluginAuthorized: pluginAuthorized ?? null });
+    if (task && !chat.helper) Object.assign(task, {
+      pluginHooks: hooks ?? null, pluginAuthorized: pluginAuthorized ?? null, pluginAgents: pluginSpec.prompts?.agents,
+    });
     // Servers with views, Composio, and under Deferred every allowed MCP server run through Botkins
     // (desktop/mcp-apps.mjs) so their tools are family-tagged and partitioned under the same
     // Always/On demand/Off policy as Botkins tools. Each server stays on the side it began the
@@ -5602,7 +5620,7 @@ export class Workspace {
       ...(hosted && { inference: hosted.inference }),
       approval: access.agent ? "ask" : this.effectiveApproval(chat),
       autonomous: !access.agent && this.effectiveApproval(chat) === "all",
-      ...(provider.id === "botkins" && this.state.settings.codeMode === true && { codeMode: true }),
+      ...(provider.id === "botkins" && !profileTools && this.state.settings.codeMode === true && { codeMode: true }),
       // How long a provider that can choose keeps the prompt cache (Settings › General › Keep prompt cache longer).
       cacheRetention: this.state.settings.longPromptCache === false ? "short" : "long",
       ...(provider.id === BOTKINS && !chat.temporary && !chat.helper && {
@@ -5618,6 +5636,7 @@ export class Workspace {
       // Personal live parts (tools, preferences, people, domains, synthesis, memory) in §5.3 cache-warm order.
       context: composePersonalContext(prompt.record.parts),
       tools,
+      ...(profileTools && { profileTools }),
       // Skills and MCP servers reflect this bot's switches in Settings.
       skills: allowSkills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
       mcpServers,
@@ -5630,7 +5649,8 @@ export class Workspace {
       scrubSecrets: () => this.activeSecrets(),
       // Only what Botkins itself wrote for the session from installed plugins (desktop/plugin-runtime.mjs).
       // A plugin's own folder is never handed on: the runtime would read its hooks and tools by itself.
-      plugins: [...(allowPlugins ? pluginSpec.directories : [])],
+      plugins: [...(allowPlugins && profileSkills ? pluginSpec.directories : [])],
+      ...(pluginSpec.prompts && { pluginCommands: pluginSpec.prompts.commands }),
       pluginHooks: hooks,
       ...(pluginAuthorized && { pluginAuthorized }),
       pluginRevision: this.plugins.generation,
@@ -5653,6 +5673,11 @@ export class Workspace {
         mcpServers: sessionSpec.mcpServers,
         skills: sessionSpec.skills?.directories,
       });
+    }
+    // The engine setting can change while the turn is waiting on servers. Legacy does not
+    // implement the per-profile native tool limits, so never send a prepared profile to it.
+    if ((task?.pluginProfile || pluginSpec.prompts) && provider.engineFor?.() !== "next") {
+      throw new Error("The Botkins engine changed while opening this session. Try again.");
     }
     const session = await provider.openSession(sessionSpec);
     // For group members, openSession must not pre-populate `through` with chat.messages.length
@@ -6628,9 +6653,12 @@ export class Workspace {
     const chat = chatId ? this.state.chats.find((c) => c.id === chatId) : null;
     if (!Array.isArray(data?.choices)) return data;
     const allowPair = this.canRunPairInChat(chat, person);
-    const baseChoices = allowPair ? data.choices : data.choices.filter((entry) => entry.command !== "pair");
     const team = this.teamOf();
-    if (![person, chat?.createdBy].every((id) => !id || id === "owner" || turnAccess({ memberId: id }, team).skills)) {
+    const access = [person, chat?.createdBy].map(id => turnAccess(id && id !== "owner" ? { memberId: id } : null, team));
+    const allowPlugins = access.every(a => a.plugins) && (!chat?.channel || (this.channels?.toolProfileForChat(chat) ?? "restricted") !== "restricted");
+    const baseChoices = allowPair && allowPlugins ? data.choices : data.choices.filter(entry =>
+      (allowPair || entry.command !== "pair") && (allowPlugins || entry.source !== "plugin"));
+    if (!access.every(a => a.skills)) {
       // The provider's cached menu may have been built for the owner.
       return { ...data, choices: baseChoices.filter((entry) => entry.kind !== "Skill") };
     }

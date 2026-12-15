@@ -146,9 +146,9 @@ function scrubTools(tools, dropped, session, api) {
   }
   const kept = tools.filter((tool) => {
     const name = toolName(tool);
-    const engine = ENGINE_ONLY_TOOLS.has(name) || ENGINE_TOOL.test(JSON.stringify(tool));
-    if (engine) dropped.push({ name: "tool", text: tool?.function?.name ?? tool?.name ?? "" });
-    return !engine;
+    const omit = session?.deniedNativeTools?.has(name) || ENGINE_ONLY_TOOLS.has(name) || ENGINE_TOOL.test(JSON.stringify(tool));
+    if (omit) dropped.push({ name: "tool", text: name ?? "" });
+    return !omit;
   });
   if (!session || !kept.length || !kept.every(tool => typeof toolName(tool) === "string")) return kept;
   // Tool schemas precede the entire conversation in a provider's cache. MCP
