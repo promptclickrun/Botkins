@@ -2153,8 +2153,6 @@
 
 /* 1. CardDeck */
 .a2ui-card-deck {
-  --a2ui-deck-slide-w: 88%;
-  --a2ui-deck-gap: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2201,167 +2199,8 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.a2ui-deck-arrows {
-  display: inline-flex;
-  gap: 4px;
-}
-.a2ui-deck-arrow {
-  appearance: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
-}
-.a2ui-deck-arrow:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-}
-.a2ui-deck-arrow:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-
-.a2ui-deck-rail {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 4px 2px 6px;
-  scrollbar-width: none;
-}
-.a2ui-deck-rail::-webkit-scrollbar {
-  display: none;
-}
-.a2ui-deck-pill {
-  position: relative;
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--muted);
-  font-family: inherit;
-  font-size: calc(12.5px * var(--text-scale));
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, transform 150ms ease, box-shadow 180ms ease;
-}
-.a2ui-deck-pill:hover {
-  color: var(--ink);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
-}
-.a2ui-deck-pill.is-active {
-  background: var(--a2ui-primary-bg, var(--accent));
-  border-color: transparent;
-  color: var(--on-accent);
-  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--a2ui-primary-bg, var(--accent)) 40%, transparent);
-}
-:root[data-mode="dark"] .a2ui-deck-pill.is-active {
-  background: var(--a2ui-primary-bg, var(--accent));
-  border-color: transparent;
-  color: var(--on-accent);
-}
-.a2ui-deck-pill.is-done:not(.is-active) {
-  border-color: color-mix(in srgb, #10b981 40%, var(--line));
-  color: var(--ink);
-}
-.a2ui-deck-pill-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-}
-.a2ui-deck-pill-label {
-  max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.a2ui-deck-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #a3e635;
-  box-shadow: 0 0 0 2px rgba(163, 230, 53, 0.25);
-}
-.a2ui-deck-check-badge {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  width: 17px;
-  height: 17px;
-  border-radius: 999px;
-  background: #10b981;
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid var(--surface);
-}
-
-.a2ui-deck-viewport {
-  overflow: hidden;
-  padding: 2px 0 4px;
-}
-.a2ui-deck-track {
-  display: flex;
-  gap: var(--a2ui-deck-gap);
-  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
-}
-.a2ui-deck-slide {
-  flex: 0 0 var(--a2ui-deck-slide-w);
-  min-width: 0;
-  border-radius: 23px;
-  border: 1px solid var(--a2ui-hairline);
-  background: var(--surface);
-  padding: 20px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  box-shadow:
-    0 1px 2px rgba(24, 24, 38, 0.03),
-    0 12px 32px -12px rgba(24, 24, 38, 0.08);
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease, border-color 180ms ease;
-}
-:root[data-mode="dark"] .a2ui-deck-slide {
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.26),
-    0 16px 36px -14px rgba(0, 0, 0, 0.44);
-}
-.a2ui-deck-slide:only-child {
-  flex: 1 1 100%;
-}
-.a2ui-deck-slide.is-peek {
-  opacity: 0.56;
-  transform: scale(0.96);
-  cursor: pointer;
-}
-.a2ui-deck-slide.is-peek:hover {
-  opacity: 0.78;
-}
-.a2ui-deck-slide.is-peek .a2ui-deck-slide-body,
-.a2ui-deck-slide.is-peek .a2ui-deck-slide-foot {
-  pointer-events: none;
-  user-select: none;
-}
-.a2ui-deck-slide-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
+.a2ui-deck-entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 16px 0; border-top: 1px solid var(--frost-rim); }
+.a2ui-deck-entry > small { color: var(--muted); }
 .a2ui-deck-slide-foot {
   display: flex;
   align-items: center;
@@ -2545,11 +2384,6 @@
 }
 :root[data-backdrop]:not([data-backdrop="clean"]):not([data-mode="dark"]) .a2ui-hero-artifact.hero-tone-blue {
   --hero-bg: linear-gradient(135deg, rgba(239, 246, 255, 0.74), rgba(224, 242, 254, 0.62));
-}
-:root[data-backdrop]:not([data-backdrop="clean"]) .a2ui-deck-slide {
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
 }
 
 .a2ui-hero-top {

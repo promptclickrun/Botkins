@@ -7,11 +7,11 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const load = createRequire(__filename);
 
-export function phoneModule(path: string, imports: Record<string, unknown>) {
+export function phoneModule(path: string, imports: Record<string, unknown>, platform: "ios" | "android" = "ios") {
   const file = load.resolve(path);
   const { code } = transformFileSync(file, {
     babelrc: false, configFile: false, presets: [load.resolve("babel-preset-expo")],
-    caller: { name: "metro", platform: "ios", engine: "hermes", supportsReactCompiler: true, isDev: false },
+    caller: { name: "metro", platform, engine: "hermes", supportsReactCompiler: true, isDev: false },
   })!;
   const fromFile = createRequire(file);
   const mod = new Module(file);

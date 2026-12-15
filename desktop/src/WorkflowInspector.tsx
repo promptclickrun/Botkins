@@ -5,6 +5,7 @@
 //   and Retry from failed step (using the node's current settings).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { FrostCard } from "./FrostSheet";
 import { externalActors, workflowTarget } from "./shared/externalActors";
 import { useExternalActors } from "./useExternalActors";
 import {
@@ -2844,6 +2845,7 @@ export function WorkflowInspector({
 
                   {/* Pending approval box */}
                   {selectedRun.status === "waiting_approval" && selectedRun.pendingApproval && (
+                    <FrostCard title={selectedRun.pendingApproval.label} key={`${selectedRun.id}:${selectedRun.pendingApproval.nodeId}`}>
                     <div className="wf-approval-card">
                       <div className="wf-approval-title">
                         <ShieldCheck size={15} /> {selectedRun.pendingApproval.label}
@@ -2860,7 +2862,7 @@ export function WorkflowInspector({
                         <button
                           type="button"
                           className="btn primary small"
-                          disabled={busyAction === "approve"}
+                          disabled={busyAction !== null}
                           onClick={async () => {
                             setBusyAction("approve");
                             try {
@@ -2876,7 +2878,7 @@ export function WorkflowInspector({
                         <button
                           type="button"
                           className="btn soft small"
-                          disabled={busyAction === "reject"}
+                          disabled={busyAction !== null}
                           onClick={async () => {
                             setBusyAction("reject");
                             try {
@@ -2892,6 +2894,7 @@ export function WorkflowInspector({
                       </div>
                       </>}
                     </div>
+                    </FrostCard>
                   )}
 
                   {selectedRunUncertain && (

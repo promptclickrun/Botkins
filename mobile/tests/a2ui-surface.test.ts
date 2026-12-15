@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { act, createElement as el } from "react";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
+import { decisionKit } from "./decision-kit";
 
 type Calls = {
   actions: unknown[][];
@@ -128,6 +129,7 @@ function loadSurface(
     },
     "@/ui": {
       Badge: "Badge",
+      ...decisionKit(),
       BotAvatar: "BotAvatar",
       Button: "Button",
       haptic: {
@@ -182,7 +184,7 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     "react-native": { ...native, ActivityIndicator: "Spinner" }, "expo-linear-gradient": { LinearGradient: "Gradient" },
     "./theme": theme, "./Tap": { Tap: "Tap" }, "./Text": text, "./Glass": { hasGlass: () => false }, "@/state/prefs": { usePrefs: () => false },
   });
-  const ui = { ...theme, ...text, Button, Tap: "Tap", Markdown: "Markdown" };
+  const ui = { ...theme, ...text, ...decisionKit(), Button, Tap: "Tap", Markdown: "Markdown" };
   const icons = new Proxy({}, { get: (_, prop) => String(prop) });
   const parts = phoneModule("../src/features/chat/request/parts", {
     "react-native": { ...native, ScrollView: "ScrollView" }, "@/ui": ui, "lucide-react-native": icons,
@@ -209,7 +211,7 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     { id: "no", component: "Text", text: "No, cancel" },
   ] });
   for (const rich of [true, false]) {
-    const renderOrder = (surfaceId: string) => el(A2uiSurface, { chatId: "test", surface: { ...surface, surfaceId }, rich });
+    const renderOrder = (surfaceId: string) => el(A2uiSurface, { chatId: "test", surface: { ...surface, surfaceId }, rich, inChat: true });
     const screen = await mount(renderOrder(surface.surfaceId));
     t.after(screen.unmount);
     const tree = screen.root.root;
@@ -219,6 +221,12 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
       assert.ok(!node.props.disabled);
       await act(async () => { for (let i = 0; i < count; i++) node.props.onPress(); });
     };
+    const openReview = async () => {
+      assert.equal(button("Yes, review in Wallet"), undefined);
+      await act(async () => tree.findByType("Tap" as never).props.onPress());
+      assert.equal(tree.findAllByType("Modal" as never).length, 1);
+    };
+    await openReview();
     for (const label of ["Yes, review in Wallet", "No, cancel", "Cancel request", "Keep request"]) {
       const node = button(label);
       assert.ok(node.props.style[0].minHeight >= 48);
@@ -232,6 +240,7 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     if (rich) {
       for (const action of ["Pay $5 USD", "Deny", "Dismiss and deny purchase", "Back"]) {
         await act(async () => screen.root.update(renderOrder(`payment_approval_${action}`)));
+        await openReview();
         await press("Yes, review in Wallet", 3);
         assert.deepEqual(sent, [{ openWallet: true }]);
         const sheet = tree.findByType("Modal" as never);
@@ -241,8 +250,14 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
             row.props.onLayout?.({ nativeEvent: { layout: { width: 300, height: row.props.pointerEvents ? 360 : 80 } } });
           }
         });
-        assert.equal(button("Continue review").props.style[1].alignSelf, "stretch");
-        await press("Continue review");
+        const body = sheet.findAllByType("ScrollView" as never).find(node => node.props.onContentSizeChange)!;
+        assert.equal(button("Pay $5 USD"), undefined);
+        await act(async () => {
+          body.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
+          body.props.onContentSizeChange(300, 900);
+        });
+        assert.equal(button("Pay $5 USD"), undefined);
+        await act(async () => body.props.onScroll({ nativeEvent: { contentOffset: { y: 720 } } }));
         const [disabled, eligible] = tree.findAllByProps({ accessibilityRole: "radio" });
         assert.equal(disabled.props.disabled, true);
         assert.equal(button("Pay $5 USD").props.disabled, true);
@@ -258,6 +273,7 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
           ? { review: "order-1", decision: "approve", card: "b" } : { review: "order-1", decision: "deny" }]);
       }
       await act(async () => screen.root.update(renderOrder(surface.surfaceId)));
+      await openReview();
     }
     await press("No, cancel");
     await press("Cancel request", 3);
@@ -1533,7 +1549,7 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
   assert.equal(cancelBtns.length, 1, "Arming confirmation on List row 0 must NOT arm row 1");
 });
 
-test("Mobile A2uiSurface Phase 3: CardDeck peeking carousel, HeroArtifact all 8 variants, blurred sheet OptionList, and narrow-screen Phase 2 parity", async (t) => {
+test("Mobile A2uiSurface: vertical CardDeck, HeroArtifact variants, Frost OptionList and narrow screens", async (t) => {
   const calls = makeCalls();
   const { A2uiSurface } = loadSurface(calls);
 
@@ -1720,9 +1736,9 @@ test("Mobile A2uiSurface Phase 3: CardDeck peeking carousel, HeroArtifact all 8 
   const allTexts = () => tree.findAllByType("T" as never).map((n) => n.props.children);
   const allButtons = () => tree.findAllByType("Button" as never);
 
-  // Peeking carousel uses snapToInterval + decelerationRate="fast" and renders PipelineStepper.subtitle + HeroArtifact variants
+  // All steps share the body scroll, even on narrow phones.
   const snapScrollers = tree.findAllByType("ScrollView" as never).filter((s) => typeof s.props.snapToInterval === "number" && s.props.decelerationRate === "fast");
-  assert.equal(snapScrollers.length, 1, "CardDeck must render a horizontal peeking ScrollView with fast snap physics");
+  assert.equal(snapScrollers.length, 0);
   assert.ok(allTexts().includes("Release 0.17.35"), "Mobile PipelineStepper must render subtitle");
   assert.ok(allTexts().includes("Design sync conflict"), "HeroArtifact calendar title should render");
   assert.ok(allTexts().includes("95%"), "HeroArtifact metric-hero value should render");

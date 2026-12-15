@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { AppLogo } from "./MarketApps";
+import { FrostCard } from "./FrostSheet";
 import { errorText } from "./SettingsRows";
 import type { ConnectCard as Card, ConnectStatus } from "./types";
 
@@ -49,7 +50,7 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
     }
   };
 
-  return (
+  const content = (
     <section className="chat-card app-card connect-card" aria-label={"Connect " + card.name}>
       <AppLogo app={{ name: card.name, logo: card.logo ?? null }} size={38} />
       <span className="app-card-text">
@@ -67,4 +68,5 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
       )}
     </section>
   );
+  return words.button ? <FrostCard title={`Connect ${card.name}`}>{content}</FrostCard> : content;
 }

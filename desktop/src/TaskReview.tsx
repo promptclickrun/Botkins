@@ -18,6 +18,7 @@ export function Review({ task, fail }: { task: BotTask; fail: (error: unknown) =
     setBusy(true);
     try {
       if (task.sharedReview) await window.botkins.moveTask(task.id, note === undefined ? "done" : "later", note === undefined ? undefined : { note: note.trim() });
+      else if (!window.botkins.reviewTask) await window.botkins.moveTask(task.id, note === undefined ? "done" : "ready", note === undefined ? undefined : { note: note.trim() });
       else if (note === undefined) await window.botkins.reviewTask(task.id, "approved");
       else await window.botkins.reviewTask(task.id, "changes_requested", note.trim());
     } catch (e) {

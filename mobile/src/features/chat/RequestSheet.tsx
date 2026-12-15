@@ -31,7 +31,7 @@ export default function RequestSheet() {
       <LinkBanner />
       {!!chat?.title && <T variant="headline">{chat.title}</T>}
       {!online || !synced ? <EmptyState title="Waiting for your computer" /> : request && allowed ? (
-        <RequestPanel key={request.id} request={request} bot={bot} maxHeight={Math.max(200, height * 0.64)} />
+        <RequestPanel key={request.id} request={request} bot={bot} maxHeight={Math.max(200, height - 88)} close={() => router.back()} />
       ) : <EmptyState title="This request is no longer available" />}
     </Sheet>
   );

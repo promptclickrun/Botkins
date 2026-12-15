@@ -31,7 +31,7 @@ test("only the visible request measures keyboard movement, and minimizing preser
   }
   assert.equal(parentRenders, 1);
   await act(async () => root.update(draw(true)));
-  assert.equal(overlay().onLayout, undefined);
+  assert.equal(root.root.findByProps({ accessibilityViewIsModal: false }).props.onLayout, undefined);
   await act(async () => root.update(draw(false)));
   await resize(501.8);
   assert.equal(input().maxHeight, 445);

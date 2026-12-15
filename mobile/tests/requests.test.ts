@@ -23,38 +23,22 @@ import {
   isSecretField,
   looksDangerous,
   looksSecret,
-  measuredRowHeight,
+  reviewAtEnd,
   rememberNote,
-  requestPages,
-  reviewBlocks,
   splitChoice,
   wordsFor,
 } from "../src/features/chat/request/logic";
 
-test("request pages use the full room before reserving navigation, keeping large rows whole", () => {
-  assert.deepEqual(requestPages([50, 0, 90], 150, 10, 44), [0]);
-  assert.deepEqual(requestPages([50, 0, 90, 300, 40, 40], 150, 10, 44), [0, 2, 3, 4]);
-  assert.deepEqual(requestPages([50, -1, 90], 100, 10, 44), [0]);
+test("approval requires measured content and the final line even after resize or expansion", () => {
+  assert.equal(reviewAtEnd(0, 240, 0), false);
+  assert.equal(reviewAtEnd(240, 0, 0), false);
+  assert.equal(reviewAtEnd(200, 240, 0), true);
+  assert.equal(reviewAtEnd(800, 240, 550), false);
+  assert.equal(reviewAtEnd(800, 240, 559.75), true);
+  assert.equal(reviewAtEnd(800, 140, 560), false);
+  assert.equal(reviewAtEnd(950, 240, 560), false);
 });
 
-test("keyboard and rotation keep off-page questions and choices reachable", () => {
-  const rows = [60, 180, 48];
-  for (const active of [2, 0]) {
-    const resized = rows.map((height, i) => measuredRowHeight(height, i === active ? height : 0, i !== active));
-    assert.deepEqual(requestPages(resized, 160, 10, 44), [0, 1, 2]);
-    assert.deepEqual(requestPages(resized, 320, 10, 44), [0]);
-  }
-  assert.equal(measuredRowHeight(180, 92.5, true), 93);
-  assert.equal(measuredRowHeight(180, 0, false), 0);
-});
-
-test("review preserves every line and a surrogate pair across the size boundary", () => {
-  const script = "a".repeat(219) + "🌊" + "line\r\n".repeat(13);
-  const blocks = reviewBlocks(script);
-  assert.equal(blocks.join(""), script);
-  assert.ok(blocks[0].endsWith("🌊"));
-  assert.equal(blocks.length, 4);
-});
 import {
   cleanValue,
   detectSecurePreset,
@@ -378,7 +362,7 @@ test("payment-card and id-card presets detect fields and build per-field credent
 
 // --- The rich question and approval cards (src/features/chat/request/askCard.ts) ------------------
 
-test("a plain question is one step; a card of several questions steps through them", () => {
+test("a plain question sends one value and a form sends one answer map", () => {
   const plain = questionSteps(request({ choices: ["A", "B"], freeform: false }));
   assert.deepEqual(plain, [{ id: "", prompt: "Which one?", options: [{ label: "A" }, { label: "B" }], allowCustom: false }]);
   const questions = [

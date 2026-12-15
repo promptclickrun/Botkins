@@ -19,6 +19,8 @@ test("desktop decision sheets", async (t) => {
       import RequestPanel from './RequestPanel';
       import A2uiQuestionCard from './A2uiQuestionCard';
       import A2uiSurface from './A2uiSurface';
+      import {TaskMessageCard} from './TaskMessageCard';
+      import './chat.css';
       import {WalletPanel} from './WalletPanel';
       import {useState} from 'react';
       function Quiz() {
@@ -30,8 +32,9 @@ test("desktop decision sheets", async (t) => {
       const root = createRoot(document.querySelector('main'));
       window.quiz = () => root.render(<Quiz />);
       window.wallet = view => root.render(<WalletPanel view={view} decide={card => window.choice = card} />);
-      window.pay = surface => root.render(<A2uiSurface surface={surface} chatId="demo" />);
-      window.show = req => root.render(<RequestPanel key={req.id} req={req} count={1} bot="Alfie" />);
+      window.pay = surface => root.render(<A2uiSurface inChat surface={surface} chatId="demo" />);
+      window.notice = () => root.render(<TaskMessageCard card={{ label:"Sent back", warning:true, title:"Photo album", sender:"Scout", body:"Add the cover photo.", sections:[{title:"Previous result",text:"Album with 12 photos"}] }} recipient="Alfie" onToggle={() => {}} />);
+      window.show = req => root.render(<RequestPanel autoOpen key={req.id} req={req} count={1} bot="Alfie" />);
     ` },
     bundle: true, jsx: "automatic", write: false, outdir: "out", loader: { ".ttf": "empty", ".woff2": "empty" },
     plugins: [{ name: "isolate-request", setup(b) {
@@ -45,7 +48,30 @@ test("desktop decision sheets", async (t) => {
     if (file.path.endsWith(".js")) await page.addScriptTag({ content: file.text });
   }
   const button = name => page.getByRole("button", { name, exact: true });
-  await t.test("a short question fits with its custom answer; A2UI shortcuts cross page boundaries", async () => {
+  await t.test("closing a nested picker returns to its parent review", async () => {
+    await page.evaluate(() => window.pay({ surfaceId: "picker", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, components: [
+      { id: "root", component: "OptionList", title: "Delivery", triggerLabel: "Choose time", presentation: "sheet", options: [{ id: "a", title: "Morning" }, { id: "b", title: "Evening" }] },
+    ] }));
+    await page.locator(".frost-trigger").click();
+    await button("Choose time").click();
+    await page.getByRole("radio", { name: /Evening/ }).waitFor();
+    await page.keyboard.press("Escape");
+    await button("Choose time").waitFor();
+    assert.equal(await page.locator("dialog:modal").count(), 1);
+    await page.keyboard.press("Escape");
+    await page.locator("dialog:modal").waitFor({ state: "detached" });
+  });
+  await t.test("task feedback stays inline with the previous result available on demand", async () => {
+    await page.evaluate(() => window.notice());
+    await page.getByText("Add the cover photo.").waitFor();
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    const card = page.locator(".task-message-card");
+    assert.match(await card.evaluate(el => getComputedStyle(el).backgroundColor), /[ /]0\.52\)/);
+    await card.locator("summary").click();
+    await card.getByText("Album with 12 photos").waitFor();
+    if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/task-return.png` });
+  });
+  await t.test("a short question fits with its custom answer; A2UI shortcuts reach all options", async () => {
     await page.evaluate(() => window.show({
       id: "ask", kind: "question", title: "How should we send the photos?", summary: "The album is too big for one email.", freeform: true,
       options: [{ label: "Share a private link", recommended: true, description: "Original quality" }, { label: "Resize the photos", description: "Fits in one email" }, { label: "Split into two emails" }],
@@ -67,8 +93,10 @@ test("desktop decision sheets", async (t) => {
       properties: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`Field ${i}`, { type: "string" }])), required: ["Field 0"],
     } }));
     await page.getByLabel("Field 1", { exact: true }).fill("draft");
-    await button("Next page").click();
-    assert.equal(await page.getByLabel("Field 1", { exact: true }).isVisible(), false);
+    await page.keyboard.press("Escape");
+    await page.locator(".frost-trigger").click();
+    await page.getByLabel("Field 11", { exact: true }).focus();
+    assert.ok(await page.locator(".request-scroll").evaluate(el => el.scrollTop > 0));
     await button("Send answer").click();
     await page.getByLabel("Field 0").fill("required");
     await button("Send answer").click();
@@ -78,25 +106,20 @@ test("desktop decision sheets", async (t) => {
     const detail = Array.from({ length: 81 }, (_, i) => `line ${i}`).join("\n");
     await page.evaluate(detail => window.show({ id: "review", kind: "permission", title: "Review script", review: true, detail }), detail);
     await button("Allow once").waitFor();
-    let shown = "";
-    for (let i = 0; i < 81; i++) {
-      shown += (await page.locator("pre span:visible").allTextContents()).join("");
-      if (!await button("Next page").isVisible()) break;
-      assert.equal(await button("Allow once").isDisabled(), true);
-      await button("Next page").click();
-    }
-    assert.equal(shown, detail);
+    assert.equal(await page.locator("pre").textContent(), detail);
+    assert.equal(await button("Allow once").isDisabled(), true);
+    await page.locator(".request-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
     await button("Allow once").click();
     assert.deepEqual(await page.evaluate(() => window.answer), { action: "approve", reviewed: true });
   });
-  await t.test("paged orders keep both Link review and cancellation confirmations", async () => {
+  await t.test("the checkout sheet keeps both Link review and cancellation confirmations", async () => {
     const [creation, update] = buildPaymentApprovalA2uiMessages({
       surfaceId: "payment_approval_demo", merchant: "Field Press", amount: 4820, currency: "usd", intent: "purchase",
       canReview: true, canCancel: true, order: { lineItems: Array.from({ length: 12 }, (_, i) => ({ name: `Print ${i}`, quantity: 1, unitAmount: 400 })) },
     });
     await page.evaluate(surface => window.pay(surface), { ...creation.createSurface, ...update.updateComponents, dataModel: {} });
-    await button("Review in Link").waitFor();
-    await button("Next page").click();
+    await page.locator(".frost-trigger").click();
+    await page.getByRole("dialog").getByText(/Print 11/).first().scrollIntoViewIfNeeded();
     await button("Review in Link").click();
     await page.getByRole("alertdialog", { name: /Place this order for \$48.20/ }).waitFor();
     await button("Back").click();
@@ -106,7 +129,6 @@ test("desktop decision sheets", async (t) => {
   await t.test("an oversized single line still requires reaching its end", async () => {
     await page.setViewportSize({ width: 380, height: 540 });
     await page.evaluate(() => window.show({ id: "long", kind: "permission", title: "Review", review: true, detail: "x".repeat(2000) }));
-    await button("Next page").click();
     await page.getByText("Scroll to review the rest").waitFor();
     assert.equal(await button("Allow once").isDisabled(), true);
     await page.locator(".request-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
@@ -127,13 +149,11 @@ test("desktop decision sheets", async (t) => {
     assert.equal(await page.locator(".wallet-review img").count(), 0);
     assert.ok(await pay.isDisabled());
     const card = page.getByRole("radio", { name: /4242/ });
-    if (!await card.isVisible()) await button("Next page").click();
     await card.check();
-    assert.equal(await page.locator(".wallet-review .decision-pages").evaluate(el => el.scrollHeight > el.clientHeight), false);
+    await page.locator(".wallet-review .decision-pages").evaluate(el => { el.scrollTop = el.scrollHeight; });
     assert.equal(await button("Deny").evaluate(el => el.scrollWidth > el.clientWidth || el.clientHeight > 50), false);
     if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/sheetA-wallet.png` });
     assert.equal(await page.evaluate(() => window.choice), undefined);
-    if (await button("Next page").isVisible()) await button("Next page").click();
     await pay.click();
     assert.equal(await page.evaluate(() => window.choice), "first");
   });

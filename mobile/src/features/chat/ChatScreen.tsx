@@ -12,6 +12,8 @@ import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "luc
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { BlurTargetView } from "expo-blur";
+import { shownText } from "@/ui/shownText";
 import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCanvas";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -809,7 +811,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const visibleChatHeight = Math.max(240, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 120);
-  const [foldedRequest, setFoldedRequest] = useState<string>();
+  const [openRequest, setOpenRequest] = useState<string>();
+  const requestSource = useRef<ComponentRef<typeof View>>(null);
   const ledgerMaxHeight = Math.max(88, Math.min(280, Math.round(visibleChatHeight * 0.42)));
   const chat = useChat(chatId);
   const context = useApp((state) => chatContext(state, chat));
@@ -1365,10 +1368,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? todoHeight + space.sm : 0;
   const request = canChat ? requests[0] : undefined;
-  const folded = request && foldedRequest === request.id;
+  const folded = request && openRequest !== request.id;
   const foldRequest = () => {
     Keyboard.dismiss();
-    setFoldedRequest(request?.id);
+    setOpenRequest(undefined);
   };
   const slotCounts = { requests: folded ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
@@ -1411,6 +1414,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
+        <BlurTargetView ref={requestSource} style={{ flex: 1 }}>
         {!view && !pending.length ? (
           <View style={{ flex: 1, justifyContent: "center" }}>
             <Loading />
@@ -1468,7 +1472,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 parts={{
                   request: folded ? (
                     <View style={{ paddingHorizontal: space.md }}>
-                      <Chip label={requests.length > 1 ? `${requests.length} requests` : request.kind === "permission" ? "Review approval" : "Review request"} onPress={() => setFoldedRequest(undefined)} />
+                      <Tap accessibilityRole="button" onPress={() => setOpenRequest(request.id)} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, paddingHorizontal: space.md, backgroundColor: colors.raised, borderRadius: radius.lg }}>
+                        <T variant="subhead" weight="600" numberOfLines={2} style={{ flex: 1 }}>{request.kind === "secure" ? "Secure input" : shownText(request.title)}</T>
+                        <T variant="subhead" color="accentText" weight="600">{requests.length > 1 ? `Review (${requests.length})` : "Review"}</T>
+                      </Tap>
                     </View>
                   ) : undefined,
                   side: side ? (
@@ -1530,9 +1537,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             </View>
           </View>
         </View>
+        </BlurTargetView>
         {request && (
           <RequestOverlay key={request.id} request={request} bot={bots.get(request.botId) ?? bot} count={requests.length}
-            folded={!!folded} onFold={foldRequest} onReveal={() => setFoldedRequest(undefined)}
+            source={requestSource} folded={!!folded} onFold={foldRequest} onReveal={() => setOpenRequest(request.id)}
             fallbackHeight={visibleChatHeight} topInset={insets.top} />
         )}
       </View>

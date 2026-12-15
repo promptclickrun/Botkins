@@ -1,4 +1,4 @@
-// A floating sheet in chat and an embedded panel in Work. Keep drafts mounted when folded.
+// The chat overlay keeps ordinary drafts mounted while minimized.
 // The words and the behaviour are the desktop app's
 // (desktop/src/RequestPanel.tsx): a choice is picked, then sent with "Send answer".
 //
@@ -7,14 +7,13 @@
 // destructive turns red and asks for a press-and-hold on Allow. A secure input (request/SecureInput)
 // sends its values to the computer only. The plain logic is in request/logic.ts and
 // request/secure.ts, tested by tests/requests.test.ts.
-import { Check, ChevronDown, ChevronUp, CircleHelp, Folder, Hand, Info, ListChecks, Lock, ShieldAlert, Undo2, X } from "lucide-react-native";
+import { Check, CircleHelp, Folder, Hand, Info, ListChecks, Lock, ShieldAlert, Undo2, X } from "lucide-react-native";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, findNodeHandle, Keyboard, StyleSheet, Switch, type TextInputInstance, View } from "react-native";
-import Animated, { FadeInDown } from "react-native-reanimated";
+import { AccessibilityInfo, Alert, findNodeHandle, StyleSheet, Switch, type TextInputInstance, View } from "react-native";
 import type { AgentRequest, Bot, FormField, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Badge, BotAvatar, BreathDot, Button, Field, haptic, lift, radius, space, switchColors, T, Tap, useTheme } from "@/ui";
+import { Badge, BotAvatar, Button, DecisionModal, Field, FrostLayer, haptic, ReviewSheet, radius, space, switchColors, T, Tap, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
 import {
   choicesOf,
@@ -31,12 +30,11 @@ import {
   looksDangerous,
   looksSecret,
   rememberNote,
-  reviewBlocks,
   splitChoice,
   wordsFor,
 } from "./request/logic";
 import { approvalBadges, approvalHeading, approvalRows, type AskQuestion, expiryCaption, hasContext, questionCaption, questionSteps, rememberAsCheck, rememberCheckLabel, sendLabel, stepAnswer, stepLabel, togglePick } from "./request/askCard";
-import { AnswerField, ChoiceGroup, ChoiceRow, Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, LinkLine, Pair, type Picked, SecretInput, useReveal } from "./request/parts";
+import { AnswerField, ChoiceGroup, ChoiceRow, Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, LinkLine, Pair, type Picked, RequestRow, SecretInput, useReveal } from "./request/parts";
 import { useRequestFocus } from "./request/focus";
 import { isKnownKind, secureFieldsOf, UNKNOWN_LINE } from "./request/secure";
 import { SecureInput } from "./request/SecureInput";
@@ -48,13 +46,16 @@ const ICON_EXTRA = 27;
 
 function useRespond(request: AgentRequest) {
   const [busy, setBusy] = useState<string | null>(null);
+  const sending = useRef(false);
   const respond = async (answer: RequestAnswer, which: string): Promise<boolean> => {
-    if (busy) return false;
+    if (busy || sending.current) return false;
+    sending.current = true;
     setBusy(which);
     // A request that holds a script is shown whole in this panel (detailMode): it says so, and nothing else (a notification, a Live Activity) does.
     const shownWhole = request.review && ["approve", "today", "remember"].includes(answer.action);
     const done = await attempt(api.respond(request.id, shownWhole ? { ...answer, reviewed: true } : answer).then(() => true));
     if (done) haptic.success();
+    sending.current = !!done;
     setBusy(null);
     return !!done;
   };
@@ -121,11 +122,11 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
   const rows = approvalRows(request);
   const expiry = expiryCaption(request.expiresAt);
   const main = check && remember ? "Always allow" : check ? "Approve" : words.main;
-  const missing = request.review && !request.detail;
+  const missing = request.review && !request.detail?.trim();
   return (
     <Frame
       room={room}
-      review
+      review={!missing}
       deny={() => void respond({ action: "deny" }, "deny")}
       actions={
         missing ? <Button title="Deny" variant="secondary" disabled={!!busy} onPress={() => void respond({ action: "deny" }, "deny")} /> : <View style={{ gap: space.xs }}>
@@ -212,7 +213,7 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
       )}
       {!!request.preview && !request.credentialGrant && !request.otpGrant && <Code danger={danger}>{shownText(request.preview, { lines: true })}</Code>}
       {rows.length > 0 && (
-        <View style={{ backgroundColor: colors.sunken, borderRadius: radius.lg, paddingHorizontal: space.lg }}>
+        <View>
           {rows.map(([name, value], i) => {
             const Icon = name === "Directory" ? Folder : name === "Undo" ? Undo2 : name === "What changes" ? ListChecks : Info;
             return (
@@ -229,11 +230,11 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
       )}
       {missing && <T color="danger">The full request is missing. You can’t approve it.</T>}
       {!!request.detail && (detailMode(request) === "open"
-        ? reviewBlocks(shownText(request.detail, { lines: true })).map((block, i) => <Code key={`detail-${i}`} danger={danger}>{block}</Code>)
+        ? <Code danger={danger}>{shownText(request.detail, { lines: true })}</Code>
         : <Detail request={request} />)}
       {!!request.url && <LinkLine url={request.url} />}
       {check ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 54, backgroundColor: colors.sunken, borderRadius: radius.lg, padding: space.md }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 54, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>
           <T variant="subhead" style={{ flex: 1 }}>
             {rememberCheckLabel(request.remember!)}
           </T>
@@ -304,38 +305,38 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
   const { busy, respond } = useRespond(request);
   const steps = questionSteps(request);
   const many = steps.length > 1;
-  const [index, setIndex] = useState(0);
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   // What is typed per question, or a secret while it is being typed (cleared when it is sent).
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [skipped, setSkipped] = useState<Record<string, boolean>>({});
   const [credential, setCredential] = useState<Picked>();
-  const field = useRef<TextInputInstance>(null);
+  const fields = useRef(new Map<string, TextInputInstance>());
   const secret = !many && looksSecret(request.title, request.label);
-  const step = steps[index];
-  const last = index === steps.length - 1;
-  const valueOf = (s: AskQuestion, skip = skipped) => (skip[s.id] ? null : stepAnswer(s, picked[s.id] ?? [], typed[s.id] ?? ""));
-  const current = credential && !many ? credential.ref : valueOf(step);
+  const valueOf = (s: AskQuestion) => (skipped[s.id] ? null : stepAnswer(s, picked[s.id] ?? [], typed[s.id] ?? ""));
+  const current = credential && !many ? credential.ref : valueOf(steps[0]);
+  const ready = many ? steps.every(s => !!valueOf(s) || (s.skippable && skipped[s.id])) : !!current;
 
-  const choose = (label: string) => {
+  const choose = (step: AskQuestion, label: string) => {
     setPicked({ ...picked, [step.id]: togglePick(step, picked[step.id] ?? [], label) });
     setSkipped({ ...skipped, [step.id]: false });
     // One answer at a time: picking a choice empties what was typed.
     if (typed[step.id]) {
-      field.current?.clear();
+      fields.current.get(step.id)?.clear();
       setTyped({ ...typed, [step.id]: "" });
     }
     setCredential(undefined);
   };
-  const onType = (text: string) => {
+  const onType = (step: AskQuestion, text: string) => {
+    setSkipped({ ...skipped, [step.id]: false });
     setTyped({ ...typed, [step.id]: text });
     if (text.trim()) setPicked({ ...picked, [step.id]: [] });
   };
-  const send = async (skip = skipped) => {
+  const send = async () => {
+    if (!ready || busy) return;
     if (many) {
       const answers: Record<string, string> = {};
       for (const s of steps) {
-        const value = valueOf(s, skip);
+        const value = valueOf(s);
         if (value) answers[s.id] = value;
       }
       if (await respond({ action: "answer", answers }, "send")) onSent();
@@ -349,39 +350,26 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
       if (await respond({ action: "answer", value: current }, "send")) onPrivate();
     } else if (await respond({ action: "answer", value: current }, "send")) onSent();
   };
-  const next = () => {
-    field.current?.clear();
-    if (last) void send();
-    else setIndex(index + 1);
-  };
-  const skip = () => {
-    const now = { ...skipped, [step.id]: true };
-    setSkipped(now);
-    if (last) void send(now);
-    else setIndex(index + 1);
-  };
-  const mainLabel = many && !last ? "Next" : sendLabel(bot);
-  const quietLabel = index > 0 ? "Back" : "Dismiss";
+  const mainLabel = sendLabel(bot);
+  const quietLabel = "Dismiss";
   const caption = questionCaption(request);
 
   return (
     <Frame
-      key={step.id}
       room={room}
       actions={
         <View style={{ gap: space.xs }}>
           <Pair
             quiet={{
               label: quietLabel,
-              render: (style) => <Button title={quietLabel} variant="secondary" style={style} loading={busy === "cancel"} disabled={!!busy} onPress={() => (index > 0 ? setIndex(index - 1) : void respond({ action: "cancel" }, "cancel"))} />,
+              render: (style) => <Button title={quietLabel} variant="secondary" style={style} loading={busy === "cancel"} disabled={!!busy} onPress={() => void respond({ action: "cancel" }, "cancel")} />,
             }}
             main={{
               label: mainLabel,
               extra: secret ? ICON_EXTRA : 0,
-              render: (style) => <Button title={mainLabel} wrapLabel icon={secret ? Lock : undefined} accessibilityLabel={secret ? "Send answer privately" : undefined} style={style} loading={busy === "send"} disabled={!current || !!busy} onPress={next} />,
+              render: (style) => <Button title={mainLabel} wrapLabel icon={secret ? Lock : undefined} accessibilityLabel={secret ? "Send answer privately" : undefined} style={style} loading={busy === "send"} disabled={!ready || !!busy} onPress={() => void send()} />,
             }}
           />
-          {many && step.skippable && <Button title="Skip" variant="ghost" size="sm" wide disabled={!!busy} onPress={skip} />}
         </View>
       }
     >
@@ -391,13 +379,11 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
             {caption}
           </T>
         )}
-        <WaitingBadge />
+        <T variant="caption" weight="600" color="accentText">Waiting on you</T>
       </View>
-      {many && (
-        <T variant="footnote" weight="600" color="muted">
-          {stepLabel(index, steps.length)}
-        </T>
-      )}
+      {steps.map((step, index) => (
+      <View key={step.id} style={{ gap: space.sm }}>
+        {many && <T variant="footnote" weight="600" color="accentText">{stepLabel(index, steps.length)}</T>}
       {many && index === 0 && (
         <T variant="subhead" color="muted" selectable>
           {request.title}
@@ -413,27 +399,27 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
       )}
       {index === 0 && !!request.summary && <T selectable>{request.summary}</T>}
       {many && !!step.description && <T variant="subhead" color="muted">{step.description}</T>}
-      {!!request.detached && (
+      {index === 0 && !!request.detached && (
         <T variant="footnote" color="muted">
           {DETACHED_LINE}
         </T>
       )}
       {index === 0 && !!request.detail && <Detail request={request} />}
       {index === 0 && hasContext(request) && <Context request={request} />}
-      {!!request.url && <LinkLine url={request.url} />}
+      {index === 0 && !!request.url && <LinkLine url={request.url} />}
       {step.options.length > 0 && (
-        <ChoiceGroup multiple={step.multiSelect} limit={room < 380 ? 2 : 4}>
+        <ChoiceGroup multiple={step.multiSelect}>
           {step.options.map((option, i) => {
             // A plain choice ("Staging — safe to break") still reads as a label and a description.
             const parts = option.description ? { label: option.label, description: option.description } : splitChoice(option.label);
-            const on = (picked[step.id] ?? []).includes(option.label);
+            const on = !skipped[step.id] && (picked[step.id] ?? []).includes(option.label);
             const badges = (option.recommended || option.badge) && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
                 {option.recommended && <Badge label="Recommended" tone="accent" />}
                 {!!option.badge && <Badge label={option.badge} />}
               </View>
             );
-            return <ChoiceRow key={step.id + i + ":" + option.label} parts={parts} selected={on} multiple={!!step.multiSelect} badges={badges || undefined} disabled={!!busy} onPress={() => choose(option.label)} />;
+            return <ChoiceRow key={step.id + i + ":" + option.label} parts={parts} selected={on} multiple={!!step.multiSelect} badges={badges || undefined} disabled={!!busy} onPress={() => choose(step, option.label)} />;
           })}
         </ChoiceGroup>
       )}
@@ -442,7 +428,7 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
           <SecretInput
             label="Your answer"
             value={typed[step.id] ?? ""}
-            onChangeText={onType}
+            onChangeText={text => onType(step, text)}
             picked={credential}
             onPick={(next) => {
               setCredential(next);
@@ -452,27 +438,19 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
             disabled={!!busy}
           />
         ) : (
-          <AnswerField key={step.id} text={typed[step.id] ?? ""} onChangeText={onType} inputRef={field} label={step.options.length ? "Or type your own answer" : "Your answer"} disabled={!!busy} />
+          <AnswerField key={step.id} text={typed[step.id] ?? ""} onChangeText={text => onType(step, text)}
+            inputRef={input => { if (input) fields.current.set(step.id, input); else fields.current.delete(step.id); }}
+            label={step.options.length ? "Or type your own answer" : "Your answer"} disabled={!!busy} />
         ))}
       {many && step.skippable && !!request.defaultIfSkipped && (
         <T variant="footnote" color="muted">
           {"If you skip it: " + request.defaultIfSkipped}
         </T>
       )}
+      {many && step.skippable && <Button title={skipped[step.id] ? "Undo skip" : "Skip"} variant="ghost" disabled={!!busy}
+        onPress={() => setSkipped({ ...skipped, [step.id]: !skipped[step.id] })} />}
+      </View>))}
     </Frame>
-  );
-}
-
-/** "Waiting on you", in amber, with a dot that breathes in steps while it can be seen (BreathDot). */
-function WaitingBadge() {
-  const { colors } = useTheme();
-  return (
-    <View accessibilityLabel="Waiting on you" style={{ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 22, paddingHorizontal: 8, borderRadius: 7, backgroundColor: colors.warningSoft }}>
-      <BreathDot color={colors.warning} />
-      <T variant="caption" weight="600" color="warning">
-        Waiting on you
-      </T>
-    </View>
   );
 }
 
@@ -577,7 +555,7 @@ function Form({ request, room, onPrivate }: { request: AgentRequest; room: numbe
                   {field.description}
                 </T>
               )}
-              <ChoiceGroup label={label} limit={room < 380 ? 2 : 4}>
+              <ChoiceGroup label={label}>
                 {choices.map((choice) => (
                   <ChoiceRow key={choice.value} parts={{ label: choice.label }} selected={values[key] === choice.value} disabled={!!busy} onPress={() => set(key, choice.value)} />
                 ))}
@@ -611,19 +589,21 @@ function Unknown({ request, room }: { request: AgentRequest; room: number }) {
  * The card for a bot's request. `count` is how many requests wait in the chat ("1 of 3" beside the
  * heading). `maxHeight` is the most room the card may take; past it, its body scrolls.
  */
-export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal }: { request: AgentRequest; bot?: Bot; maxHeight: number; count?: number; onFold?: () => void; onReveal?: () => void }) {
+export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal, folded, source, close, skip }: {
+  request: AgentRequest; bot?: Bot; maxHeight: number; count?: number;
+  onFold?: () => void; folded?: boolean; source?: React.RefObject<ComponentRef<typeof View> | null>;
+  onReveal?: () => void; close?: () => void; skip?: () => void;
+}) {
   const theme = useTheme();
   const { colors } = theme;
   const unified = useApp((s) => s.unified);
   const hostName = unified ? request.hostName || bot?.hostName : undefined;
-  const [open, setOpen] = useState(true);
   const [headerHeight, setHeaderHeight] = useState(0);
   const head = useRef<ComponentRef<typeof View>>(null);
   const asked = useRequestFocus((state) => (state.id === request.id ? state.seq : 0));
   useEffect(() => {
     if (!asked) return;
     onReveal?.();
-    setOpen(true);
     haptic.select();
     const node = head.current && findNodeHandle(head.current);
     if (node) AccessibilityInfo.setAccessibilityFocus(node);
@@ -637,7 +617,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal 
   const secureFields = secure ? secureFieldsOf(request) : [];
   const title = kind === "permission" ? approvalHeading(request, bot?.name, danger) : heading(kind, bot?.name, danger);
   const of = countLabel(count);
-  const tone = danger ? "danger" : secure ? "info" : "ink";
+  const tone = danger ? "danger" : "accentText";
   // The card's room under its heading.
   const room = Math.max(80, maxHeight - (headerHeight || Math.max(64, theme.control.row)) - 2);
 
@@ -656,12 +636,6 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal 
       </View>
     );
 
-  const toggle = () => {
-    if (onFold) return onFold();
-    if (open) Keyboard.dismiss();
-    setOpen(!open);
-  };
-  const Fold = onFold ? X : open ? ChevronDown : ChevronUp;
   const mark = danger ? (
     <ShieldAlert size={18} color={colors.danger} strokeWidth={2.4} />
   ) : secure ? (
@@ -669,30 +643,33 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal 
   ) : !isKnownKind(kind) ? (
     <CircleHelp size={18} color={colors.warning} strokeWidth={2.4} />
   ) : bot ? (
-    <BotAvatar bot={bot} size={34} state="waiting" />
+    <BotAvatar bot={bot} still size={34} state="waiting" />
   ) : (
-    <Hand size={16} color={colors.warning} strokeWidth={2.4} />
+    <Hand size={16} color={colors.accentText} strokeWidth={2.4} />
   );
 
-  return (
-    <Animated.View entering={FadeInDown.duration(220)} style={[{ backgroundColor: colors.raised, borderRadius: radius.xl, maxHeight }, lift(theme, 2)]}>
-      <View style={{ flexShrink: 1, borderRadius: radius.xl, overflow: "hidden", borderWidth: danger || secure ? 1 : StyleSheet.hairlineWidth, borderColor: danger ? colors.danger : secure ? colors.info : colors.line }}>
+  const privateDraft = secure || (kind === "question" && looksSecret(request.title, request.label)) ||
+    (kind === "form" && Object.entries(request.schema?.properties ?? {}).some(([key, field]) => isSecretField(key, field)));
+  if (folded && privateDraft) return null;
+  const body = (
+      <View style={{ flexShrink: 1, maxHeight, borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden" }}>
+        {!!onFold && <FrostLayer hidden={folded} source={source} />}
         <View ref={head} collapsable={false} onLayout={event => setHeaderHeight(Math.ceil(event.nativeEvent.layout.height))}>
-        {!!onFold && <View style={{ width: 46, height: 5, borderRadius: radius.pill, alignSelf: "center", backgroundColor: colors.lineStrong, marginTop: space.sm, marginBottom: space.xs }} />}
-        <Tap
-          onPress={toggle}
+        {!!onFold && <View style={{ width: 46, height: 4, borderRadius: radius.pill, alignSelf: "center", backgroundColor: colors.lineStrong, marginTop: space.sm }} />}
+        {onFold && <Tap
+          onPress={onFold}
           feel="select"
           sink={1}
           hitSlop={0}
           accessibilityRole="button"
           accessibilityLabel={headerLabel(request, { bot: bot?.name, danger, count })}
-          accessibilityHint={foldHint(open)}
-          accessibilityState={{ expanded: open }}
+          accessibilityHint={foldHint(true)}
+          accessibilityState={{ expanded: true }}
           style={{ minHeight: Math.max(52, theme.control.row), flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.lg, paddingRight: space.sm, paddingVertical: space.xs, backgroundColor: danger ? colors.dangerSoft : secure ? colors.infoSoft : undefined }}
         >
           {mark}
           <View style={{ flex: 1 }}>
-            <T variant="subhead" weight="600" color={tone} numberOfLines={open ? undefined : 1}>{title}</T>
+            <T variant="subhead" weight="600" color={tone} numberOfLines={2}>{title}</T>
             {!!hostName && <T variant="footnote" color="muted">{hostName}</T>}
           </View>
           {!!of && (
@@ -701,25 +678,29 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal 
             </T>
           )}
           <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}>
-            <Fold size={18} color={colors.muted} strokeWidth={2.4} />
+            <X size={18} color={colors.muted} strokeWidth={2.4} />
           </View>
-        </Tap>
+        </Tap>}
         </View>
-        {/* Folded, the body is hidden but kept, so nothing typed or chosen is lost. */}
-        <View style={{ flexShrink: 1, display: open ? "flex" : "none" }}>
+        <View style={{ flexShrink: 1 }}>
           {kind === "permission" ? (
-            <Permission request={request} danger={danger} room={room} />
+            <Permission key={JSON.stringify([request.id, request.review, request.detail, request.preview])} request={request} danger={danger} room={room} />
           ) : kind === "question" ? (
             <Question request={request} room={room} bot={bot?.name} onPrivate={() => setSent("Sent privately")} onSent={() => setSent("Sent")} />
           ) : kind === "form" ? (
             <Form key={request.id} request={request} room={room} onPrivate={() => setSent("Sent privately")} />
           ) : secure && secureFields.length > 0 ? (
-            <SecureInput request={request} fields={secureFields} bot={bot} room={room} onSent={() => setSent("Sent securely")} />
+            !folded && <SecureInput request={request} fields={secureFields} bot={bot} room={room} onSent={() => setSent("Sent securely")} />
           ) : (
             <Unknown request={request} room={room} />
           )}
         </View>
       </View>
-    </Animated.View>
   );
+  if (onFold) return body;
+  const headingText = [title, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
+  if (close) return <DecisionModal framed title={headingText} close={close}
+    actions={skip && <Button title="Skip for now" variant="ghost" onPress={skip} />}>{body}</DecisionModal>;
+  if (privateDraft) return <ReviewSheet title={headingText} framed>{body}</ReviewSheet>;
+  return <RequestRow.Provider value={headingText}>{body}</RequestRow.Provider>;
 }

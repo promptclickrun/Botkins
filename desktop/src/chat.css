@@ -824,11 +824,13 @@
   justify-content: space-between;
   gap: 4px 12px;
 }
-.task-message-warning { color: var(--warning, var(--ink)); }
+.task-message-meta strong { color: var(--accent-text); font-weight: 600; }
+.task-message-meta span { color: var(--muted); }
+.task-message-stage { padding-block: 6px 10px; border-bottom: 1px solid var(--frost-rim); }
 .task-message-card h3 {
-  font-size: calc(17px * var(--text-scale));
-  line-height: 1.3;
-  margin: 0 0 5px;
+  font: 600 calc(20px * var(--text-scale))/1.2 var(--font-display);
+  letter-spacing: -.03em;
+  margin: 0 0 10px;
 }
 .task-message-card > details { border-top: 1px solid var(--line); }
 .task-message-card > details:first-of-type { margin-top: 12px; }

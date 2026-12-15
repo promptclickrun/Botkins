@@ -315,11 +315,8 @@ export function TaskRow({
   const chip = task.pipelineId ? stageChip(task, findPipeline(workflows, task.pipelineId)) : null;
   const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator, ...(chip && { stage: chip.label }) });
   const action =
-    !editable ? undefined : task.status === "review" && task.gate ? (
-      // A pipeline gate: approving passes it ("task-pipelines-v1"); the detail page has send back.
-      <Button title={task.gate.reason === "bring_in" ? "Bring in" : "Approve"} variant="ghost" size="sm" onPress={() => void attempt(api.taskStageGate(task.id, "approve"), "Approved")} accessibilityLabel={"Approve " + task.title} />
-    ) : task.status === "review" ? (
-      <Button title="Approve" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} accessibilityLabel={"Approve " + task.title} />
+    !editable ? undefined : task.status === "review" ? (
+      <Button title="Review" variant="ghost" onPress={() => openTask(task.id)} accessibilityLabel={"Review " + task.title} />
     ) : task.status === "done" ? (
       <Button title="Reopen" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "ready"), "Reopened")} accessibilityLabel={"Reopen " + task.title} />
     ) : (task.status === "later" || task.status === "ready") && task.botId ? (

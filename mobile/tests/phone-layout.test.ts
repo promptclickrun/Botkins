@@ -1,9 +1,8 @@
 // The plain logic behind the phone's simplified layout (built 2026-11-25 from the owner's mockups):
-// Home's inline approvals, the Chats screen's chips and one list, Work's overview and Tasks page,
+// The Chats screen's chips and one list, Work's overview and Tasks page,
 // the project page's folder chip, and Settings' search.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerInline } from "../src/features/home/arrange";
 import { arrangeChatsFlat, chatChips, chatDropPlan, chatsForFilter, runningChatIds, withChipAt, withChipMoved } from "../src/features/chat/sections";
 import { activeGroups, dayWord, projectProgress, taskCounts, tasksIn, upNext } from "../src/features/work/overview";
 import { folderLabel } from "../src/features/projects/logic";
@@ -12,15 +11,6 @@ import type { BotTask, ChatSummary, Section } from "../src/link/types";
 
 const chat = (id: string, time: number, extra: Partial<ChatSummary> = {}) => ({ id, time, title: id, botId: "b", ...extra }) as ChatSummary;
 const sections: Section[] = [{ id: "work", name: "Work" }, { id: "home", name: "Home" }] as Section[];
-
-test("Home answers only an ordinary approval in its own row", () => {
-  assert.equal(answerInline({ kind: "permission" }, false), true);
-  assert.equal(answerInline({ kind: "permission" }, true), false, "a command that looks risky opens the chat");
-  assert.equal(answerInline({ kind: "permission", review: true }, false), false, "a script is read whole first");
-  assert.equal(answerInline({ kind: "permission", dispatch: true }, false), false);
-  assert.equal(answerInline({ kind: "permission", nodeJob: true }, false), false);
-  for (const kind of ["question", "form", "secure"]) assert.equal(answerInline({ kind }, false), false, kind);
-});
 
 test("the Chats list is one list, newest first, with pinned chats left for the row above it", () => {
   const chats = [chat("a", 1), chat("b", 3, { sectionId: "work" }), chat("c", 2, { pinned: true })];

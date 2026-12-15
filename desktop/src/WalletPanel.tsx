@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CreditCard, LockKeyhole } from "lucide-react";
-import { Sheet } from "./SettingsRows";
+import { FrostSheet } from "./FrostSheet";
 import { DecisionPages } from "./DecisionPages";
 import { RichText } from "./RichText";
 import { initialWalletCard, type WalletSheet } from "./shared/paymentReview";
@@ -13,15 +13,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
   const [fees, showFees] = useState(false);
   const deny = () => decide(null);
   return (
-    <Sheet title="Review purchase" close={deny} submit={() => {}} footer={
-      <>
-        <strong className="wallet-total">Total <span>{view.total}</span></strong>
-        <button type="button" className="set-button" onClick={deny}>Deny</button>
-        <button type="button" className="set-button primary" disabled={!selected || !last} onClick={() => decide(selected)}>
-          <LockKeyhole size={15} aria-hidden /> {view.scheduled ? "Approve for later" : "Pay"} {view.total}
-        </button>
-      </>
-    }>
+    <FrostSheet title="Review purchase" close={deny}>
       <div className="wallet-review decision-sheet">
         <div className="wallet-merchant">
           <small>{view.agent} requests one purchase</small>
@@ -49,7 +41,14 @@ export function WalletPanel({ view, decide }: WalletSheet) {
         {view.costs.length > 0 && <button type="button" aria-expanded={fees} onClick={() => showFees(!fees)}>{fees ? "Hide" : "Show"} taxes and fees</button>}
         {fees && view.costs.map((row, index) => <div className="decision-item" key={index}><span>{row.label}</span><b>{row.amount}</b></div>)}
         </DecisionPages>
+        <strong className="wallet-total">Total <span>{view.total}</span></strong>
+        <footer className="decision-actions">
+          <button type="button" className="set-button" onClick={deny}>Deny</button>
+          <button type="button" className="set-button primary" disabled={!selected || !last} onClick={() => decide(selected)}>
+            <LockKeyhole size={15} aria-hidden /> {view.scheduled ? "Approve for later" : "Pay"} {view.total}
+          </button>
+        </footer>
       </div>
-    </Sheet>
+    </FrostSheet>
   );
 }

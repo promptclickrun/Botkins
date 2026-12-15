@@ -4,16 +4,16 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { ShieldAlert, ShieldCheck } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Alert, View } from "react-native";
+import { Alert, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { looksDangerous, reviewBlocks, wordsFor } from "@/features/chat/request/logic";
+import { looksDangerous, wordsFor } from "@/features/chat/request/logic";
 import { Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, Pair } from "@/features/chat/request/parts";
 import { switchToHost, whenSynced } from "@/features/open/opening";
 import type { AgentRequest, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { isNodeJobRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
-import { Button, Loading, radius, space, T, useTheme } from "@/ui";
+import { Button, DecisionModal, Loading, radius, space, T, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
 
 function findNodeRequest(
@@ -22,14 +22,8 @@ function findNodeRequest(
   chatId?: string,
 ): AgentRequest | undefined {
   if (!requests?.length) return undefined;
-  if (requestId) {
-    const byId = requests.find((item) => item.id === requestId);
-    if (byId) return byId;
-  }
-  if (chatId) {
-    const byChat = requests.find((item) => item.chatId === chatId);
-    if (byChat) return byChat;
-  }
+  if (requestId) return requests.find(item => item.id === requestId && isNodeJobRequest(item));
+  if (chatId) return requests.find(item => item.chatId === chatId && isNodeJobRequest(item));
   return requests.find((item) => isNodeJobRequest(item));
 }
 
@@ -41,7 +35,7 @@ export default function NodeApprovalSheet() {
   }>();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const [height, setHeight] = useState(0);
+  const { height } = useWindowDimensions();
   const [ready, setReady] = useState(!host);
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -69,7 +63,7 @@ export default function NodeApprovalSheet() {
   };
 
   const respond = async (answer: RequestAnswer, which: string) => {
-    if (!request || busy) return;
+    if (!request || !synced || busy) return;
     setBusy(which);
     const shownWhole = request.review && ["approve", "today", "remember"].includes(answer.action);
     const ok = await attempt(
@@ -82,7 +76,7 @@ export default function NodeApprovalSheet() {
     }
   };
 
-  if (!ready || (!synced && !request)) {
+  if (!ready || !synced) {
     return <Loading />;
   }
 
@@ -114,7 +108,7 @@ export default function NodeApprovalSheet() {
     `Target: ${request.targetHostName || hostName}`,
   ].filter(Boolean);
 
-  const missing = request.review && !request.detail;
+  const missing = request.review && !request.detail?.trim();
   const header = (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <View
@@ -215,11 +209,8 @@ export default function NodeApprovalSheet() {
       </View>
   );
   return (
-    <View style={{ flex: 1, paddingHorizontal: space.sm, justifyContent: "flex-end", paddingBottom: Math.max(insets.bottom, space.lg) }}>
-      <View onLayout={event => setHeight(event.nativeEvent.layout.height)} style={{ flex: 1, justifyContent: "flex-end" }}>
-        <View style={{ flexShrink: 1, borderRadius: radius.xl, backgroundColor: colors.raised, overflow: "hidden" }}>
-          <View style={{ width: 46, height: 5, borderRadius: radius.pill, backgroundColor: colors.lineStrong, alignSelf: "center", marginVertical: space.sm }} />
-          <Frame key={request.id} review deny={() => void respond({ action: "deny" }, "deny")} room={Math.max(100, height - 2 * space.sm - 5)} actions={actions}>
+    <DecisionModal title="Node host approval" framed close={close}>
+          <Frame key={request.id + request.detail} review={!missing} deny={() => void respond({ action: "deny" }, "deny")} room={Math.max(100, height - insets.top - insets.bottom - 72)} actions={actions}>
             {header}
             <T variant="title2" selectable>{shownText(request.title)}</T>
             {!!request.label && <T variant="subhead" color="muted" selectable>{shownText(request.label, { lines: true })}</T>}
@@ -227,10 +218,8 @@ export default function NodeApprovalSheet() {
             {missing && <T color="danger">The full request is missing. You can’t approve it.</T>}
             {!!request.detail && (request.preview && !request.review ? (
               <Disclosure title="Full request"><Code>{shownText(request.detail, { lines: true })}</Code></Disclosure>
-            ) : reviewBlocks(shownText(request.detail, { lines: true })).map((block, i) => <Code key={i} danger={danger}>{block}</Code>))}
+            ) : <Code danger={danger}>{shownText(request.detail, { lines: true })}</Code>)}
           </Frame>
-        </View>
-      </View>
-    </View>
+    </DecisionModal>
   );
 }

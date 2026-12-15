@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { act, createElement as el } from "react";
 import type { WorkflowActionCard as ActionCardData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
+import { decisionKit } from "./decision-kit";
 
 type Calls = {
   cardActions: unknown[][];
@@ -40,6 +41,7 @@ function loadCard(calls: Calls, you: { kind: "owner" } | { kind: "member"; membe
       openLink: (url: string) => calls.openedLinks.push(url),
     },
     "@/ui": {
+      ...decisionKit(),
       Badge: "Badge",
       Blocks: "Blocks",
       Button: "Button",
@@ -103,6 +105,8 @@ test("WorkflowActionCard renders needs-you badge, Dispatch/Dismiss buttons, and 
   t.after(screen.unmount);
 
   const tree = screen.root.root;
+  assert.equal(tree.findAllByType("Button" as never).length, 0);
+  await act(async () => tree.findByType("Tap" as never).props.onPress());
   const badges = tree.findAllByType("Badge" as never);
   assert.equal(badges.length, 1);
   assert.equal(badges[0].props.label, "Needs your direction");
@@ -133,7 +137,7 @@ test("WorkflowActionCard renders needs-you badge, Dispatch/Dismiss buttons, and 
 
   // Pressing link opens external URL
   const taps = tree.findAllByType("Tap" as never);
-  taps[0].props.onPress();
+  taps.find(tap => tap.props.accessibilityLabel === makeCard().link!.label)!.props.onPress();
   assert.deepEqual(calls.openedLinks, ["https://github.com/promptclickrun/Botkins/issues/336#issuecomment-1"]);
 });
 

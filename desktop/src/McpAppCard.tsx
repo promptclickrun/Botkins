@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppWindow, TriangleAlert } from "lucide-react";
 import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
 import { APPEARANCE_EVENT } from "./appearance";
+import { FrostSheet } from "./FrostSheet";
 import type { McpAppCard as Card, McpAppView, McpToolResult } from "./types";
 
 const api = window.botkins;
@@ -143,6 +144,7 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
         )
       )}
       {ask && (
+        <FrostSheet title={name} close={() => ask.answer(false)}>
         <div className="mcp-app-ask" role="alertdialog" aria-label={ask.text}>
           <span>{ask.text}</span>
           <button className="secondary" onClick={() => ask.answer(false)}>
@@ -152,6 +154,7 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
             {ask.yes}
           </button>
         </div>
+        </FrostSheet>
       )}
     </section>
   );

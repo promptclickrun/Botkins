@@ -1,6 +1,7 @@
 // Slide-over Task Drawer for Desktop: full editable Actor roles (assignee, orchestrator, reviewers + rule),
 // description, working notes, linked thread transcript preview/jump, PR summary, review actions, and history.
 import { useEffect, useMemo, useState } from "react";
+import { FrostCard } from "./FrostSheet";
 import {
   Bot as BotIcon,
   Check,
@@ -254,7 +255,7 @@ export function TaskDrawer({
   useEffect(() => {
     if (!editing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !document.querySelector("dialog:modal")) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -461,7 +462,10 @@ export function TaskDrawer({
             <TaskPipelinePanel task={current} pipeline={findPipeline(state.workflows, current.pipelineId)!} state={state} people={people} openChat={openChat} fail={fail} onApproved={onClose} />
           )}
           {current?.status === "review" && revState && !current.gate && (
+            <FrostCard title={current.title} key={current.runId || current.id} autoOpen={initialAskChanges}>
             <div className="task-review-summary">
+              <h2>{current.title}</h2>
+              {current.result && <p className="inbox-output">{current.result}</p>}
               <div className="task-review-summary-head">
                 <strong>
                   Review ({revState.rule === "any" ? "any reviewer" : "all reviewers"} · {revState.approved.length}/{revState.reviewers.length} approved)
@@ -531,6 +535,7 @@ export function TaskDrawer({
                 </div>
               )}
             </div>
+            </FrostCard>
           )}
 
           {/* Live updates / Add an update box */}

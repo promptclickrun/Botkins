@@ -3,15 +3,15 @@
 // mono, a fold for the full request, the press-and-hold Allow, and two buttons that sit side by
 // side only when neither label would be cut.
 import * as WebBrowser from "expo-web-browser";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Globe, Lock, X } from "lucide-react-native";
-import { Children, createContext, isValidElement, type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance, type ViewStyle } from "react-native";
+import { Check, ChevronDown, ChevronRight, Globe, Lock, X } from "lucide-react-native";
+import { Children, createContext, type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, { useAnimatedProps, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
 import type { CredentialRef } from "@/link/types";
-import { Button, FullTextScale, haptic, radius, space, T, Tap, useTheme } from "@/ui";
-import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf, measuredRowHeight, requestPages } from "./logic";
+import { Button, FullTextScale, haptic, radius, ReviewSheet, space, T, Tap, useTheme } from "@/ui";
+import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf, reviewAtEnd } from "./logic";
 
 export type Picked = { ref: CredentialRef; name: string };
 
@@ -31,25 +31,18 @@ export function useReveal() {
   return { ref, onFocus: () => revealer.focus(ref.current), onBlur: () => revealer.blur(ref.current) };
 }
 
-function PageNav({ page, count, go, more = false, subject = "page" }: { page: number; count: number; go: (page: number) => void; more?: boolean; subject?: string }) {
-  const { colors } = useTheme();
-  const full = useContext(FullTextScale);
-  const style = { width: 48, height: full ? 48 : 44, alignItems: "center", justifyContent: "center" } as const;
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-      <Tap accessibilityRole="button" accessibilityLabel={`Previous ${subject}`} disabled={!page} onPress={() => go(page - 1)} style={style}>
-        <ChevronLeft color={page ? colors.ink : colors.faint} size={21} />
-      </Tap>
-      <T variant="footnote" color="muted" style={full ? { flexShrink: 1 } : undefined} accessibilityLiveRegion="polite">{`${subject === "choices" ? "Choices" : "Page"} ${page + 1} of ${count}`}</T>
-      <Tap accessibilityRole="button" accessibilityLabel={`Next ${subject}`} disabled={more || page + 1 >= count} onPress={() => go(page + 1)} style={style}>
-        <ChevronRight color={!more && page + 1 < count ? colors.ink : colors.faint} size={21} />
-      </Tap>
-    </View>
-  );
+// Put the modal below ordinary draft state but above native fields and measurements.
+export const RequestRow = createContext<string | undefined>(undefined);
+type FrameProps = { children: ReactNode; actions?: ReactNode; room: number; review?: boolean; deny?: () => void };
+
+export function Frame(props: FrameProps) {
+  const title = useContext(RequestRow);
+  const body = <ScrollFrame {...props} />;
+  return title ? <ReviewSheet framed title={title}>{body}</ReviewSheet> : body;
 }
 
-/** Keep native inputs mounted across pages. The anchor follows the focused row on keyboard resize. */
-export function Frame({ children, actions, room, review = false, deny }: { children: ReactNode; actions?: ReactNode; room: number; review?: boolean; deny?: () => void }) {
+/** One scroll position for the entire draft. Never mount consent actions before review. */
+function ScrollFrame({ children, actions, room, review = false, deny }: FrameProps) {
   const { colors } = useTheme();
   const scroll = useRef<ScrollViewInstance>(null);
   const content = useRef<ViewInstance>(null);
@@ -59,37 +52,10 @@ export function Frame({ children, actions, room, review = false, deny }: { child
   const contentHeight = useRef(0);
   const flashed = useRef(false);
   const [overflow, setOverflow] = useState(false);
-  const [more, setMore] = useState(false);
-  const [actionsHeight, setActionsHeight] = useState(0);
-  const [heights, setHeights] = useState<Record<string, number>>({});
-  const [anchor, setAnchor] = useState(0);
-  const rows = Children.toArray(children);
-  const keys = rows.map((row, i) => String(isValidElement(row) ? row.key ?? i : i));
-  const available = room - actionsHeight - space.lg - 2 * space.md - space.xs;
-  const pages = requestPages(keys.map(key => heights[key] ?? -1), available, space.md, 44);
-  const page = pages.filter(start => start <= anchor).length - 1;
-  const last = page === pages.length - 1;
-  const navigate = (next: number) => {
-    if (pages[next] === undefined) return;
-    if (focused.current) Keyboard.dismiss();
-    focused.current = null;
-    setAnchor(pages[next]);
-    offset.current = 0;
-    scroll.current?.scrollTo({ y: 0, animated: false });
-  };
-  // The room at which the buttons last went into the scroll. Moving them remounts them, and a Pair
-  // remounts side by side until it measures, which is shorter: without this latch a card on the
-  // edge moved its buttons in and out on every layout, flickering too fast to press.
-  const [tightAt, setTightAt] = useState<number>();
-  const over = actionsHeight > room * 0.45;
-  const tight = over || tightAt === room;
-  const full = useContext(FullTextScale);
-  const { fontScale } = useWindowDimensions();
-  const stackReview = full && fontScale > 1.35;
-  useEffect(() => {
-    if (over) setTightAt(room);
-  }, [over, room]);
-
+  const [atEnd, setAtEnd] = useState(false);
+  // Unlock once per content height. The taller action bar can shrink the viewport
+  // after unlocking; measuring it must not switch the footer back and forth.
+  const reviewedHeight = useRef(0);
   const reveal = () => {
     const target = focused.current;
     const inner = content.current;
@@ -115,7 +81,11 @@ export function Frame({ children, actions, room, review = false, deny }: { child
   const measure = () => {
     const over = contentHeight.current > viewport.current + 1;
     setOverflow(over);
-    if (review) setMore(contentHeight.current > viewport.current + offset.current + 1);
+    if (review) {
+      const height = contentHeight.current;
+      if (reviewAtEnd(height, viewport.current, offset.current)) reviewedHeight.current = height;
+      setAtEnd(height > 0 && height === reviewedHeight.current);
+    }
     // Not while the card is folded (no height): the flash would be missed.
     if (over && viewport.current > 0 && !flashed.current) {
       // Says once that there is more below.
@@ -124,27 +94,12 @@ export function Frame({ children, actions, room, review = false, deny }: { child
     }
   };
 
-  const measuring = review && (!actionsHeight || keys.some(key => heights[key] === undefined));
-  const buttons = actions ? <View pointerEvents={measuring ? "none" : "auto"} accessibilityElementsHidden={measuring} importantForAccessibility={measuring ? "no-hide-descendants" : "auto"} style={{ opacity: measuring ? 0 : 1 }} onLayout={(event) => setActionsHeight(Math.ceil(event.nativeEvent.layout.height))}>{actions}</View> : null;
-  const readMore = review && more && !tight;
-  const advance = () => {
-    if (readMore) scroll.current?.scrollTo({ y: offset.current + Math.max(1, viewport.current - 30), animated: false });
-    else navigate(page + 1);
-  };
-  const footer = <>
-    {pages.length > 1 && <PageNav page={page} count={pages.length} go={navigate} more={readMore} />}
-    {review && !measuring && (!last || readMore) ? (
-      <View style={{ flexDirection: stackReview ? "column" : "row", gap: space.sm, alignItems: "flex-end", minHeight: readMore ? actionsHeight : undefined }}>
-        {deny && <Button title="Deny" wide={stackReview} variant="secondary" style={{ borderRadius: radius.pill }} onPress={deny} />}
-        <Button title="Continue review" wide={stackReview} wrapLabel style={{ flex: stackReview ? undefined : 1, borderRadius: radius.pill }} onPress={advance} />
-      </View>
-    ) : buttons}
-  </>;
+  const locked = review && !atEnd;
   return (
     <RevealContext.Provider value={revealer}>
       <ScrollView
         ref={scroll}
-        style={{ flexShrink: 1 }}
+        style={{ flexShrink: 1, flexGrow: 0 }}
         keyboardShouldPersistTaps="handled"
         alwaysBounceVertical={false}
         scrollEventThrottle={32}
@@ -163,49 +118,29 @@ export function Frame({ children, actions, room, review = false, deny }: { child
           reveal();
         }}
       >
-        <View ref={content} style={{ paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: tight ? space.lg : space.md, gap: space.md }}>
-          {rows.map((row, i) => {
-            const key = keys[i];
-            const hidden = heights[key] === 0 || i < pages[page] || i >= (pages[page + 1] ?? rows.length);
-            return (
-              <View key={key} pointerEvents={hidden ? "none" : "auto"} accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
-                style={hidden ? { position: "absolute", left: space.lg, right: space.lg, top: 0, opacity: 0 } : undefined}>
-                <View onLayout={event => {
-                  const measured = event.nativeEvent.layout.height;
-                  setHeights(old => {
-                    const height = measuredRowHeight(old[key], measured, hidden);
-                    return old[key] === height ? old : { ...old, [key]: height };
-                  });
-                }}>
-                  <RevealContext.Provider value={{ ...revealer, focus: view => { setAnchor(i); revealer.focus(view); } }}>{row}</RevealContext.Provider>
-                </View>
-              </View>
-            );
-          })}
-          {tight && footer}
+        <View ref={content} style={{ paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: space.md, gap: space.md }}>
+          {children}
         </View>
       </ScrollView>
-      {!tight && !!buttons && <View style={{ paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: overflow ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.line }}>{footer}</View>}
+      {!!actions && <ScrollView style={{ maxHeight: Math.max(72, room * 0.45), flexGrow: 0, flexShrink: 0,
+        borderTopWidth: overflow ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.lineStrong }}
+        keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, paddingVertical: space.md }}>
+        {locked ? <View style={{ gap: space.sm }}>
+          <T variant="footnote" color="ink2" center accessibilityLiveRegion="polite">Scroll to the end to review everything.</T>
+          {deny && <Button title="Deny" variant="secondary" wide onPress={deny} />}
+        </View> : actions}
+      </ScrollView>}
     </RevealContext.Provider>
   );
 }
 
 // --- Choices --------------------------------------------------------------------------------
 
-export function ChoiceGroup({ children, multiple, label, limit = 4 }: { children: ReactNode; multiple?: boolean; label?: string; limit?: number }) {
+export function ChoiceGroup({ children, multiple, label }: { children: ReactNode; multiple?: boolean; label?: string }) {
   const { colors } = useTheme();
-  const [index, setIndex] = useState(0);
-  const items = Children.toArray(children);
-  const count = Math.ceil(items.length / limit);
-  const page = Math.max(0, Math.min(index, count - 1));
   return (
-    <View style={{ borderRadius: radius.lg, backgroundColor: colors.sunken, overflow: "hidden" }}>
-      <View accessibilityRole={multiple ? undefined : "radiogroup"} accessibilityLabel={label}>
-        {items.slice(page * limit, (page + 1) * limit).map((item, i) => (
-          <View key={i} style={{ marginHorizontal: space.md, borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.lineStrong }}>{item}</View>
-        ))}
-      </View>
-      {count > 1 && <PageNav page={page} count={count} go={setIndex} subject="choices" />}
+    <View accessibilityRole={multiple ? undefined : "radiogroup"} accessibilityLabel={label}>
+      {Children.map(children, item => <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>{item}</View>)}
     </View>
   );
 }
@@ -373,7 +308,7 @@ export function Code({ children, danger }: { children: string; danger?: boolean 
   const { colors, type } = useTheme();
   return (
     <View style={{ backgroundColor: danger ? colors.dangerSoft : colors.sunken, borderRadius: radius.md, borderWidth: danger ? 1 : 0, borderColor: colors.danger, paddingHorizontal: space.md, paddingVertical: space.sm + 2 }}>
-      <Text selectable maxFontSizeMultiplier={1.3} style={[type.mono, { color: colors.ink }]}>
+      <Text selectable maxFontSizeMultiplier={0} style={[type.mono, { color: colors.ink }]}>
         {children}
       </Text>
     </View>

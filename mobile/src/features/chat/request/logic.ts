@@ -30,44 +30,9 @@ export function hostOf(url: string): string | null {
 
 export type ChoiceParts = { label: string; description?: string };
 
-/** Keep line endings and Unicode intact so the review contains the complete original text. */
-export function reviewBlocks(text: string) {
-  const blocks: string[] = [];
-  let block = "";
-  let lines = 0;
-  for (const char of text) {
-    block += char;
-    if (char === "\n") lines++;
-    if (lines >= 6 || block.length >= 220) {
-      blocks.push(block);
-      block = "";
-      lines = 0;
-    }
-  }
-  if (block) blocks.push(block);
-  return blocks;
-}
-
-/** A collapsed off-page layout is not a measurement of the row's content. */
-export function measuredRowHeight(previous: number | undefined, height: number, hidden: boolean) {
-  return hidden && height === 0 && previous !== undefined ? previous : Math.ceil(height);
-}
-
-/** Keep rows intact. Only a single row taller than the viewport needs a scroll fallback. */
-export function requestPages(heights: number[], available: number, gap: number, navigation: number) {
-  const total = heights.reduce((sum, height) => height ? sum + height + gap : sum, -gap);
-  const starts = [0];
-  if (total <= available || heights.some(height => height < 0)) return starts;
-  let used = 0;
-  heights.forEach((height, index) => {
-    if (!height) return;
-    if (used && used + height > available - navigation) {
-      starts.push(index);
-      used = 0;
-    }
-    used += height + gap;
-  });
-  return starts;
+/** Wait for both native measurements. Allow subpixel rounding at the bottom. */
+export function reviewAtEnd(content: number, viewport: number, offset: number) {
+  return content > 0 && viewport > 0 && offset >= 0 && offset + viewport >= content - 1;
 }
 
 /** Past this a dash or a line break does not start a description: the first part is a sentence. */
