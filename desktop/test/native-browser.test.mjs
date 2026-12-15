@@ -973,6 +973,29 @@ describe("NativeBrowserEngine live Chromium pipe smoke test", () => {
 });
 
 describe("NativeBrowserEngine lifecycle and CDP cleanup", () => {
+  it("keeps a closing tab tracked until Chromium destroys that target", async () => {
+    const engine = new NativeBrowserEngine({ persist: false });
+    const tab = { id: 1, targetId: "closing", cleanup: [] };
+    engine.tabsById.set(tab.id, tab);
+    engine.tabIdByTarget.set(tab.targetId, tab.id);
+    engine._resolveTab = async () => tab;
+    const output = new PassThrough();
+    const cdp = new CdpPipeClient(new PassThrough(), output);
+    engine.cdp = cdp;
+    cdp.send = async () => ({ success: true });
+    const destroyed = targetId => output.write(JSON.stringify({ method: "Target.targetDestroyed", params: { targetId } }) + "\0");
+    let closed = false;
+    const result = engine._closeTab({ tabId: tab.id }).then(value => { closed = true; return value; });
+    await new Promise(resolve => setImmediate(resolve));
+    destroyed("other");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closed, false);
+    assert.equal(engine.tabsById.get(tab.id), tab);
+    destroyed(tab.targetId);
+    assert.deepEqual(await result, { closed: true, tabId: tab.id });
+    cdp.close();
+  });
+
   it("waits for an in-flight close() before ensureStarted() launches a new Chromium process", async () => {
     const events = [];
     let releaseFirstExit;
