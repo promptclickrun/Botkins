@@ -16,7 +16,7 @@ For an explicit request in the owner's chat, start now. Read `hill_settings` wit
 
 ## Pick the mode
 
-- **Quick capture**: the person just stated a rule or corrected you. Finish their request first. Read `hill_score`, `memory_read`, and `profile_read` for `AGENTS.md`, `USER.md`, `TOOLS.md` and `PROACTIVE_PREFERENCES.md` before writing anything. If the rule is already captured in any of them, skip it instead of duplicating it. If the single right target file already has an open change being watched, leave it for the next review instead of writing into a different file. Otherwise make that one change in the right file, read it back, and `hill_log` it. Never more than one capture per correction.
+- **Quick capture**: the person just stated a rule or corrected you. Finish their request first. Check `hill_score` and `memory_read`. Use `profile_read` as needed to check for duplicates. If memory or a profile file already covers the rule, skip it. If the single right target file already has an open change being watched, leave it for the next review instead of writing into a different file. Otherwise make that one change in the right file, read it back, and `hill_log` it. Never more than one capture per correction.
 - **Full retro**: the person asked, or a review was started for you. Run the loop below.
 
 ## Full retro
@@ -25,10 +25,10 @@ For an explicit request in the owner's chat, start now. Read `hill_settings` wit
    - `keep`: `hill_verdict` kept.
    - `revert`: undo it with its `undo` field (put back the old text, take out the line, `memory_forget`), read the target back, then `hill_verdict` reverted with a short note. A learned skill (`skill:<name>`) is put back by Botkins itself when you record the revert.
    - `wait`: leave it. Never stack a second change on a target that is still being watched, and never route a lesson into a different file to work around a watched target.
-2. **Gather.** `hill_pending` lists unreviewed signals grouped by pattern, with counts, chats and samples. Read at most three chats with `hill_digest`. Also read what you have: `memory_read`, `profile_read` AGENTS.md, USER.md, TOOLS.md and PROACTIVE_PREFERENCES.md, and `skill_list` (then `skill_read` the ones that touch the lesson).
+2. **Gather.** `hill_pending` lists unreviewed signals grouped by pattern, with counts, chats and samples. Read at most three chats with `hill_digest`. Check `memory_read` and `skill_list`, then use `skill_read` for skills that touch the lesson. Use `profile_read` if you need a file's current text.
 3. **Find lessons.** A lesson is a pattern, not an incident. Keep it when at least one holds: the person stated it as a rule; the same correction or failure came back (3 times in 2 chats is the bar); one mistake was costly (wrong recipient, lost work). Drop one-offs, moods and anything about a single task.
-4. **Route each lesson** (below). Check `memory`, your profile files and your learned skills first. If the lesson is already stored in any file, do not copy it into another file: update the existing entry in place if it needs sharpening, or skip it if it already covers the case.
-5. **Change it.** Short and concrete, written as an instruction you could follow cold: "Give times in Central" beats "the person cares about time zones".
+4. **Route each lesson** (below). If the lesson is already stored in any file, do not copy it into another file: update the existing entry in place if it needs sharpening, or skip it if it already covers the case.
+5. **Change it.** Short and concrete, written as an instruction you could follow cold: "Give times in Central" beats "the person cares about time zones". For a profile file, pass `file` and the full `text` to `profile_write`, including every line you want to keep.
 6. **Verify.** Read the target back. Check it doesn't contradict or duplicate another line across `memory` and your profile files.
 7. **Log.** `hill_log` with target, change, why (quote the person), watch and undo.
    - `watch` is a case-insensitive regex for the signals this change should stop (`gmail.*401`, `central|time ?zone`). It makes the score specific. Skip it only when there is no clear signal.

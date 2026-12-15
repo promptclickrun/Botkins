@@ -2185,7 +2185,7 @@ export class Workspace {
     // A new bot starts with the sections of its proactive preferences, for the person to fill in (desktop/proactive-preferences.mjs).
     if (starterFiles) {
       try {
-        writeProfile(this, id, { file: PREFERENCES_FILE, previous: "", text: DEFAULT_PREFERENCES });
+        writeProfile(this, id, { file: PREFERENCES_FILE, text: DEFAULT_PREFERENCES, expectedText: "" });
       } catch (error) {
         console.error("Proactive preferences:", error.message);
       }

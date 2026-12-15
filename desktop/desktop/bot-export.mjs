@@ -453,7 +453,7 @@ export async function importAgent(ws, text, { name, scripts = false } = {}) {
         report.skipped.push("model " + (agent.model?.model ?? "") + ": " + error.message);
       }
     }
-    for (const [file, content] of Object.entries(agent.profile ?? {})) writeProfile(ws, id, { file, previous: "", text: content });
+    for (const [file, content] of Object.entries(agent.profile ?? {})) writeProfile(ws, id, { file, text: content, expectedText: "" });
     for (const [scope, map] of [["family", agent.tools?.families], ["tool", agent.tools?.tools]]) {
       for (const [target, setting] of Object.entries(map ?? {})) {
         try {
