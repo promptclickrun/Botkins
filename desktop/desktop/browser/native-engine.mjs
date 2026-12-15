@@ -768,8 +768,30 @@ export class NativeBrowserEngine {
 
   async _closeTab(args, signal) {
     const tab = await this._resolveTab(args?.tabId, signal);
-    await this.cdp.send("Target.closeTarget", { targetId: tab.targetId }, { signal });
-    this._dropTab(tab.id);
+    const cdp = this.cdp;
+    await cdp.send("Target.closeTarget", { targetId: tab.targetId }, { signal });
+    // Acknowledgment can precede destruction. Discovery drops the exact tab on
+    // targetDestroyed, sometimes before the command reply reaches us.
+    if (this.tabsById.get(tab.id) === tab) {
+      const timeout = AbortSignal.timeout(5000);
+      const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      await new Promise((resolve, reject) => {
+        const finish = (error) => {
+          stop.removeEventListener("abort", aborted);
+          offEvent();
+          offClose();
+          if (error) reject(error);
+          else resolve();
+        };
+        const aborted = () => finish(timeout.aborted ? new Error("Chromium did not finish closing the tab.") : stop.reason);
+        const offEvent = cdp.onEvent((method, params) => {
+          if (method === "Target.targetDestroyed" && params?.targetId === tab.targetId) finish();
+        });
+        const offClose = cdp.onClose(finish);
+        stop.addEventListener("abort", aborted, { once: true });
+        if (stop.aborted) aborted();
+      });
+    }
     return { closed: true, tabId: tab.id };
   }
 
