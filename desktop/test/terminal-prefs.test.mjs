@@ -210,6 +210,19 @@ test("preferences: a looser approval level is shown first and needs a yes", { sk
   assert.deepEqual(await tried(), ["preferences.set approval (it failed)"]);
 });
 
+test("the CLI asks before enabling either computer-use switch", { skip }, async (t) => {
+  const { botkins, client } = await service(t);
+  for (const key of ["computerUse", "realtimeComputerUse"]) {
+    const ask = await botkins(["preferences", "set", key, "on"]);
+    assert.equal(ask.exit, 2, ask.err);
+    assert.match(ask.err, /This needs a yes\. Run it again with --yes\./);
+    assert.equal((await client.call("preferences.get", key))[key], false);
+  }
+  assert.equal((await botkins(["preferences", "set", "computerUse", "on", "--yes"])).exit, 0);
+  assert.equal((await client.call("preferences.get", "computerUse")).computerUse, true);
+  assert.equal((await botkins(["preferences", "set", "computerUse", "off"])).exit, 0);
+});
+
 test("preferences: access for all bots and teamwork give bots more room when they are switched on, so they are shown first and need a yes", { skip }, async (t) => {
   const { botkins, client, changes, tried } = await service(t);
   const value = async (key) => (await client.call("preferences.get", key))[key];
