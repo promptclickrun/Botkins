@@ -20,17 +20,19 @@ test("desktop decision sheets", async (t) => {
       import A2uiQuestionCard from './A2uiQuestionCard';
       import A2uiSurface from './A2uiSurface';
       import {TaskMessageCard} from './TaskMessageCard';
+      import {TaskReviewCard} from './TaskReview';
       import './chat.css';
       import {WalletPanel} from './WalletPanel';
       import {useState} from 'react';
       function Quiz() {
         const [answers, change] = useState({});
-        const options = Array.from({length:9}, (_,i) => ({id:String(i), label:'Album '+i}));
+        const options = Array.from({length:10}, (_,i) => ({id:String(i), label:'Album '+i}));
         return <A2uiQuestionCard id="quiz" questions={[{id:'q',prompt:'Which album?',options}]} activeIndex={0}
           answers={answers} onAnswersChange={change} onSubmit={value => window.answer=value} />;
       }
       const root = createRoot(document.querySelector('main'));
       window.quiz = () => root.render(<Quiz />);
+      window.review = () => root.render(<TaskReviewCard task={{ id:'photos', title:'Prints', status:'review', reviewRule:'all', reviewers:[{kind:'person',id:'owner'},{kind:'bot',id:'scout'}] }} fail={e => {throw e}} />);
       window.wallet = view => root.render(<WalletPanel view={view} decide={card => window.choice = card} />);
       window.pay = surface => root.render(<A2uiSurface inChat surface={surface} chatId="demo" />);
       window.notice = () => root.render(<TaskMessageCard card={{ label:"Sent back", warning:true, title:"Photo album", sender:"Scout", body:"Add the cover photo.", sections:[{title:"Previous result",text:"Album with 12 photos"}] }} recipient="Alfie" onToggle={() => {}} />);
@@ -48,6 +50,25 @@ test("desktop decision sheets", async (t) => {
     if (file.path.endsWith(".js")) await page.addScriptTag({ content: file.text });
   }
   const button = name => page.getByRole("button", { name, exact: true });
+  await t.test("task feedback survives minimizing; approval closes even while another reviewer is pending", async () => {
+    await page.evaluate(() => {
+      window.botkins.reviewTask = async (...args) => { window.reviewed = args; };
+      window.review();
+    });
+    const trigger = page.locator(".frost-trigger");
+    await trigger.click();
+    await button("Request changes").click();
+    await page.getByRole("textbox").fill("Include the cover");
+    await page.keyboard.press("Escape");
+    await trigger.click();
+    assert.equal(await page.getByRole("textbox").inputValue(), "Include the cover");
+    await button("Cancel").click();
+    await button("Approve").click();
+    await page.locator("dialog:modal").waitFor({ state: "hidden" });
+    assert.deepEqual(await page.evaluate(() => window.reviewed), ["photos", "approved"]);
+    await trigger.click();
+    assert.ok(await button("Request changes").isEnabled());
+  });
   await t.test("closing a nested picker returns to its parent review", async () => {
     await page.evaluate(() => window.pay({ surfaceId: "picker", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, components: [
       { id: "root", component: "OptionList", title: "Delivery", triggerLabel: "Choose time", presentation: "sheet", options: [{ id: "a", title: "Morning" }, { id: "b", title: "Evening" }] },
@@ -83,7 +104,10 @@ test("desktop decision sheets", async (t) => {
     await page.evaluate(() => window.quiz());
     await page.getByRole("radio").first().focus();
     await page.keyboard.press("9");
+    assert.equal(await page.locator(".a2ui-qc-key").filter({ hasText: /^10$/ }).count(), 0);
     assert.equal(await page.getByRole("radio", { checked: true }).inputValue(), "8");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.getByRole("radio", { checked: true }).inputValue(), "9");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     assert.deepEqual(await page.evaluate(() => window.answer), { q: { optionId: "0" } });
@@ -125,6 +149,28 @@ test("desktop decision sheets", async (t) => {
     await button("Back").click();
     await button("Cancel").click();
     await page.getByRole("alertdialog", { name: "Cancel this payment request?" }).waitFor();
+  });
+  await t.test("a delayed Wallet review remains actionable after minimizing checkout", async () => {
+    const [creation, update] = buildPaymentApprovalA2uiMessages({ surfaceId: "payment_approval_delay", merchant: "Field Press", amount: 4820, currency: "usd", localCard: true, status: "created", canCancel: true });
+    await page.evaluate(surface => {
+      window.botkins.remoteHosts = async () => ({});
+      window.botkins["chat.a2uiAction"] = async (_, {context}) => {
+        if (!context.openWallet) { window.payment = context; return; }
+        await new Promise(resolve => { window.ready = resolve; });
+        return {route:"payment", walletReview:{review:"demo", merchant:"Field Press", agent:"Alfie", total:"$48.20", cards:[{key:"sample",brand:"visa",last4:"4242"}], items:[], costs:[]}};
+      };
+      window.pay(surface);
+    }, { ...creation.createSurface, ...update.updateComponents, dataModel: {} });
+    await page.locator(".frost-trigger").click();
+    await button("Yes, review in Wallet").click();
+    await page.waitForFunction(() => !!window.ready);
+    await page.keyboard.press("Escape");
+    await page.locator("dialog:modal").waitFor({state:"hidden"});
+    await page.evaluate(() => window.ready());
+    await button("Deny").click();
+    await page.waitForFunction(() => window.payment?.decision === "deny");
+    await page.locator(".frost-trigger").click();
+    assert.ok(await button("Yes, review in Wallet").isEnabled());
   });
   await t.test("an oversized single line still requires reaching its end", async () => {
     await page.setViewportSize({ width: 380, height: 540 });

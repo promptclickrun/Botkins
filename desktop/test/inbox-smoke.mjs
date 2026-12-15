@@ -27,7 +27,7 @@ const { output } = await build({
     window.draw = state => {
       window.current = state;
       window.count = inboxCount(state);
-      root.render(<Inbox state={state} openTask={t => window.events.push(t.id)} openChat={(id, at) => window.events.push(at == null ? id : [id, at])}
+      root.render(<Inbox state={state} sheetOpen={state.sheetOpen} openTask={t => window.events.push(t.id)} openChat={(id, at) => window.events.push(at == null ? id : [id, at])}
         openMain={b => window.events.push(b.id)} newChat={() => window.events.push("chat")} newGroup={() => window.events.push("group")}
         newTodo={() => window.events.push("todo")}
         openProject={id => window.events.push(id)} fail={e => { throw e }} back={() => {}} openActivity={() => {}} />);
@@ -312,7 +312,10 @@ try {
   await expect(page.getByRole("radio", { name: /Morning/ })).toBeVisible();
   await input.fill("Unsent draft");
   assert.equal(await input.evaluate(el => !!el.closest("dialog:modal")), true);
+  await draw({ ...withCards(card, other), sheetOpen: true });
+  await expect(page.locator("dialog:modal")).toHaveCount(0);
   await draw(withCards(card, other));
+  await expect(input).toBeVisible();
   await expect(input).toHaveValue("Unsent draft");
   await button("Close review").click();
   await button("Clear all 2").click();

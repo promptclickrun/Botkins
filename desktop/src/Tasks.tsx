@@ -27,8 +27,7 @@ import { Folded, WorkBar, type WorkNav } from "./WorkBar";
 import { currentTaskInbox } from "./shared/inboxDecisions";
 import { useInboxDay } from "./useInboxDay";
 import { ActorChip, TaskDrawer, type TaskDraft } from "./TaskDrawer";
-import { FrostCard } from "./FrostSheet";
-import { Review } from "./TaskReview";
+import { TaskReviewCard } from "./TaskReview";
 import {
   actorDisplayName,
   actorKey,
@@ -227,11 +226,7 @@ export default function TasksPage({
 
   function reviewCard(task: BotTask) {
     if (task.gate) return <button type="button" className="btn soft" onClick={() => openTask(task)}>Review stage</button>;
-    return <FrostCard title={task.title} key={task.runId || task.id}>
-      <h2 className="inbox-subject">{task.title}</h2>
-      {task.result && <p className="inbox-output">{task.result}</p>}
-      <Review task={task} fail={fail} />
-    </FrostCard>;
+    return <TaskReviewCard task={task} fail={fail} key={task.runId || task.id} />;
   }
 
   function openNew(draft: TaskDraft) {
