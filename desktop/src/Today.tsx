@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { cardTagTone } from "./shared/cardTone";
 import {
   ArrowRight,
   CalendarClock,
@@ -114,7 +115,7 @@ export function Block({ block, title, store }: { block: PanelBlock; title?: stri
       return (
         <div className="block-badges">
           {block.items.map((b, i) => (
-            <span key={i} className={"badge tone-" + b.tone}>
+            <span key={i} className={"badge tone-" + cardTagTone(b.tone)}>
               {b.label}
             </span>
           ))}

@@ -69,6 +69,7 @@ import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "../../../../desktop/src/shared/paymentReview";
 import { WalletPanel } from "./WalletPanel";
+import { cardTagTone } from "../../../../desktop/src/shared/cardTone";
 import { Badge, BotAvatar, Button, DecisionModal, FullTextScale, InlineCard, ReviewSheet, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
@@ -271,7 +272,7 @@ type Props = {
 
 function metricTonePalette(
   tone: unknown,
-  colors: { sunken: string; line: string; ink: string; muted: string; accent: string; danger: string },
+  colors: ReturnType<typeof useTheme>["colors"],
   dark: boolean,
 ) {
   if (tone === "warning") {
@@ -290,9 +291,7 @@ function metricTonePalette(
       : { bg: "rgba(239, 68, 68, 0.07)", border: "rgba(220, 38, 38, 0.18)", figure: colors.danger, label: colors.danger };
   }
   if (tone === "accent") {
-    return dark
-      ? { bg: "rgba(129, 140, 248, 0.13)", border: "rgba(129, 140, 248, 0.22)", figure: colors.accent, label: colors.muted }
-      : { bg: "rgba(79, 93, 140, 0.06)", border: "rgba(79, 93, 140, 0.16)", figure: colors.accent, label: colors.muted };
+    return { bg: colors.accentSoft, border: colors.accent, figure: colors.accentText, label: colors.accentText };
   }
   return {
     bg: dark ? "rgba(255, 255, 255, 0.04)" : "rgba(24, 24, 38, 0.03)",
@@ -1530,7 +1529,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
       case "Badge":
       case "StatusBadge": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        return <Badge label={label} tone={badgeTone(comp.tone)} wrap={walletCard} />;
+        return <Badge label={label} tone={badgeTone(comp.component === "Badge" ? cardTagTone(comp.tone) : comp.tone)} wrap={walletCard} />;
       }
       case "Metric": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
@@ -2134,7 +2133,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
                 </T>
               </View>
               {!!risk && <Badge label={`${risk} risk`} tone={risk === "high" ? "danger" : risk === "medium" ? "warning" : "success"} />}
-              <Badge label={status} tone={status === "approved" ? "success" : status === "rejected" ? "danger" : "warning"} />
+              <Badge label={status} tone={status === "approved" ? "success" : status === "rejected" ? "danger" : "accent"} />
             </View>
             {!!summary && (
               <T variant="footnote" color="muted">
@@ -2409,7 +2408,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
                         </View>
                       ) : (
                         <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "45%", alignItems: "flex-end" }}>
-                          <Badge label={pill} tone={badgeTone(item.pillTone)} />
+                          <Badge label={pill} tone={badgeTone(cardTagTone(item.pillTone))} />
                         </View>
                       ))}
                   </View>
@@ -2543,7 +2542,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
                   <T variant="footnote" weight="600" style={{ flexShrink: 1 }}>
                     {title}
                   </T>
-                  {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
+                  {!!badge && <Badge label={badge} tone={badgeTone(cardTagTone(comp.badgeTone))} />}
                 </View>
                 {!!subtitle && (
                   <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
@@ -2950,7 +2949,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
                             </T>
                             {!!badge && (
                               <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "40%" }}>
-                                <Badge label={badge} tone={badgeTone(item.badgeTone)} />
+                                <Badge label={badge} tone={badgeTone(cardTagTone(item.badgeTone))} />
                               </View>
                             )}
                             {!!meta && (
@@ -3713,7 +3712,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
                     }}
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                      {tag ? <Badge label={tag} tone={badgeTone(card.tagTone)} /> : <View />}
+                      {tag ? <Badge label={tag} tone={badgeTone(cardTagTone(card.tagTone))} /> : <View />}
                       <View
                         style={{
                           width: 20,
@@ -4246,7 +4245,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
                   )}
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
-                  {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
+                  {!!badge && <Badge label={badge} tone={badgeTone(variant === "alert" ? (comp.badgeTone ?? "warning") : cardTagTone(comp.badgeTone))} />}
                   {!!meta && (
                     <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400", flexShrink: 1, minWidth: 0 }, editorialItalic]}>
                       {meta}
@@ -4842,12 +4841,12 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
                           paddingHorizontal: 9,
                           paddingVertical: 4,
                           borderRadius: 999,
-                          backgroundColor: isSelected ? accentPrimaryBg : colors.sunken,
+                          backgroundColor: isSelected ? accentPrimaryBg : accentSoftBg,
                           flexShrink: 1,
                           minWidth: 0,
                         }}
                       >
-                        <T variant="caption" weight="600" numberOfLines={1} style={{ color: isSelected ? accentPrimaryFg : colors.muted }}>
+                        <T variant="caption" weight="600" numberOfLines={1} style={{ color: isSelected ? accentPrimaryFg : colors.accentText }}>
                           {optBadge}
                         </T>
                       </View>

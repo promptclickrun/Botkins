@@ -5,7 +5,7 @@
   --a2ui-hairline: color-mix(in srgb, rgba(24, 24, 38, 0.08) 72%, var(--line) 28%);
   --a2ui-row-line: color-mix(in srgb, var(--line) 76%, transparent);
   --a2ui-row-hover: color-mix(in srgb, var(--ink) 3.5%, transparent);
-  --a2ui-accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --a2ui-accent-soft: var(--accent-soft);
   --a2ui-accent-ring: color-mix(in srgb, var(--accent) 26%, transparent);
   --a2ui-primary-bg: var(--accent);
   width: 100%;
@@ -26,13 +26,6 @@
   transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 
-:root[data-theme="ink"] .a2ui-surface,
-:root:not([data-theme]) .a2ui-surface {
-  --a2ui-primary-bg: #3d4566;
-  --a2ui-accent-soft: rgba(79, 88, 138, 0.10);
-  --a2ui-accent-ring: rgba(79, 88, 138, 0.28);
-}
-
 .a2ui-surface.a2ui-surface-preview {
   margin: 0;
   max-width: none;
@@ -51,13 +44,6 @@
 :root[data-mode="dark"] .a2ui-surface {
   --a2ui-hairline: color-mix(in srgb, rgba(255, 255, 255, 0.09) 72%, var(--line) 28%);
   --a2ui-row-hover: color-mix(in srgb, var(--ink) 5%, transparent);
-}
-
-:root[data-theme="ink"][data-mode="dark"] .a2ui-surface,
-:root:not([data-theme])[data-mode="dark"] .a2ui-surface {
-  --a2ui-primary-bg: #c8d0f0;
-  --a2ui-accent-soft: rgba(165, 180, 252, 0.14);
-  --a2ui-accent-ring: rgba(165, 180, 252, 0.30);
 }
 
 :root[data-mode="dark"] .a2ui-surface:not(.is-frameless) {
@@ -760,7 +746,7 @@
   border-color: transparent;
 }
 .a2ui-badge.tone-accent {
-  background: var(--a2ui-accent-soft, var(--accent-soft, color-mix(in srgb, var(--accent) 11%, transparent)));
+  background: var(--accent-soft);
   color: var(--accent-text, var(--accent));
   border-color: transparent;
 }
@@ -2946,8 +2932,8 @@
   font-size: calc(11.5px * var(--text-scale));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-  color: var(--muted);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   transition: background-color 140ms ease, color 140ms ease;
 }
 .a2ui-option-chip.is-selected {

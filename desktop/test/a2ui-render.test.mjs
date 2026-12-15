@@ -642,7 +642,9 @@ test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zer
       dataModel: { done: false, filter: ["all"] },
       components: [
         { id: "root", component: "Card", child: "col" },
-        { id: "col", component: "Column", children: ["metrics", "chk", "picker", "ap"] },
+        { id: "col", component: "Column", children: ["tag", "warning", "metrics", "chk", "picker", "ap"] },
+        { id: "tag", component: "Badge", label: "Needs review", tone: "warning" },
+        { id: "warning", component: "StatusBadge", label: "Limit approaching", tone: "warning" },
         { id: "metrics", component: "Row", children: ["m1", "m2"] },
         { id: "m1", component: "Metric", label: "Ready", value: "4", tone: "positive" },
         { id: "m2", component: "Metric", label: "Needs you", value: "2", tone: "warning" },
@@ -663,6 +665,7 @@ test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zer
           component: "ApprovalCard",
           title: "Deploy prod",
           status: "pending",
+          risk: "medium",
           approveAction: { event: { name: "approve_deploy" } },
           rejectAction: { event: { name: "reject_deploy" } },
         },
@@ -682,6 +685,9 @@ test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zer
     assert.doesNotMatch(html, /class="a2ui-card"/, "Root Card must unwrap to avoid double-bordered nesting");
     assert.match(html, /class="a2ui-row a2ui-metrics-row"/, "All-Metric Row gets equal-width grid class");
     assert.match(html, /class="a2ui-metric tone-warning"/, "Warning metric carries semantic tone class");
+    assert.match(html, /class="a2ui-badge tone-accent"[^>]*>Needs review/);
+    assert.match(html, /class="a2ui-badge a2ui-status-badge tone-warning"/);
+    assert.match(html, /class="a2ui-badge tone-warning">medium risk/);
     assert.match(html, /class="a2ui-checkbox-mark"/, "CheckBox renders custom animated SVG checkmark");
 
     // Interactive check: CheckBox and ChoicePicker call onPatchData (zero LLM turns) and ApprovalCard updates optimistically

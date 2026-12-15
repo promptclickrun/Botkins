@@ -309,7 +309,7 @@ test("chat shows the complete review before opening, with one sheet title and on
       { id: "root", component: "Card", child: "body" },
       { id: "body", component: "Column", children: ["header", "state", "copy", "note", "actions"] },
       { id: "header", component: "Text", variant: "h3", text: title },
-      { id: "state", component: "Badge", label: "Needs review" },
+      { id: "state", component: "Badge", label: "Needs review", tone: "warning" },
       { id: "copy", component: "Text", text: { "@path": "/detail" } },
       { id: "note", component: "TextField", label: "Note", value: { "@path": "/note" } },
       { id: "actions", component: "Row", children: ["change", "approve"] },
@@ -323,6 +323,7 @@ test("chat shows the complete review before opening, with one sheet title and on
   const labels = tree.findAllByType("T" as never).map(node => node.props.children);
   for (const label of [title, detail, "Request changes, Approve"]) assert.ok(labels.includes(label), label);
   assert.equal(tree.findByType("Badge" as never).props.label, "Needs review");
+  assert.equal(tree.findByType("Badge" as never).props.tone, "accent");
   assert.equal(tree.findAllByType("TextInput" as never).length, 0);
   assert.equal(tree.findAllByType("Button" as never).length, 0);
   await act(async () => tree.findByProps({ accessibilityLabel: `Review: ${title}` }).props.onPress());
@@ -331,6 +332,8 @@ test("chat shows the complete review before opening, with one sheet title and on
   assert.equal(body.findAllByType("T" as never).filter(node => node.props.children === title).length, 1);
   assert.equal(body.findByType("Button" as never).props.title, "Request changes");
   assert.equal(footer.findByType("Button" as never).props.title, "Approve");
+  assert.equal(body.findByType("Badge" as never).props.tone, "accent");
+  assert.equal(footer.findByType("Button" as never).props.variant, "accent");
   await act(async () => body.findByType("TextInput" as never).props.onChangeText("Check wording"));
   await act(async () => body.find(node => node.props.accessibilityState?.expanded === false).props.onPress());
   assert.ok(body.findAllByType("T" as never).some(node => node.props.children === detail));

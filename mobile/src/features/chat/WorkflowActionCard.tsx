@@ -170,7 +170,7 @@ export function WorkflowActionCard({ chatId, card, rich, onOpenChat }: Props) {
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
           <Badge
             label={card.needsYou ? "Needs your direction" : "No input needed"}
-            tone={card.needsYou ? "warning" : "success"}
+            tone={card.needsYou ? "accent" : "success"}
             icon={card.needsYou ? AlertCircle : CheckCircle2}
           />
           {dispatched && <Badge label={`Dispatched to ${botLabel}`} tone="accent" />}

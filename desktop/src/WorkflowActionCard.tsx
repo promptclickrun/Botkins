@@ -39,7 +39,7 @@ export default function WorkflowActionCard({
     (card.dispatch?.botName ? `Dispatch to ${card.dispatch.botName}` : "Dispatch");
 
   const badge = (
-    <span className={"wf-action-badge " + (card.needsYou ? "warning" : "calm")}>
+    <span className={"wf-action-badge " + (card.needsYou ? "accent" : "calm")}>
       {card.needsYou ? <AlertCircle size={13} aria-hidden="true" /> : <CheckCircle2 size={13} aria-hidden="true" />}
       {card.needsYou ? "Needs your direction" : "No input needed"}
     </span>

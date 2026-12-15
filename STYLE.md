@@ -93,7 +93,7 @@ A card appears below the reply in the same message. Let it stand alone or introd
 ### Card structure
 
 1. Set `"version": "1.0"`. Declare `"catalogId": "https://botkins.app/a2ui/catalog/v1.json"` on `createSurface` and set `"sendDataModel": true` for interactive bindings. Use `root` as the root component ID. Only add `@catalogId` to a component when mixing catalogs.
-2. Start with `Card > Column`. Use a short `Text` heading with `variant: "h3"`, a caption such as `source · who · state` and a `Row` of badges. Use `label` and `tone` on each `Badge`. Keep body `Text` plain, short and free of Markdown.
+2. Start with `Card > Column`. Use a short `Text` heading with `variant: "h3"`, a caption such as `source · who · state` and a `Row` of badges. Use `Badge` for metadata and routine review tags. These follow the selected accent, including older neutral and warning tags. Use `StatusBadge` for an actual warning. Keep body `Text` plain, short and free of Markdown.
 3. Choose the smallest component that carries the information. Check it at phone width and beside an expanded Studio. Use one prominent action and give secondary actions less weight.
 4. Update the same `surfaceId` when progress changes or the person acts. Use `updateDataModel` for values and `updateComponents` for structure. In Studio, use `side_pane_update` with the original panel ID for revisions to a page or table.
 
@@ -115,9 +115,9 @@ A card appears below the reply in the same message. Let it stand alone or introd
 | Tone | Appearance | Meaning |
 | --- | --- | --- |
 | `positive` | Green | Done, merged, passed, healthy |
-| `warning` | Amber | Needs attention, nearing a limit, partial |
+| `warning` | Theme warning color | Risk, conflict or approaching a limit |
 | `negative` | Red | Blocked, failed, urgent, destructive |
-| `accent` | Selected theme accent | Active, in progress, informational highlight |
+| `accent` | Selected theme accent | Needs review, in progress, informational highlight |
 | `neutral` | Muted | Metadata, version or count |
 
 ## 6. Public copy
