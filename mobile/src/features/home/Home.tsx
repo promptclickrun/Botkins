@@ -12,10 +12,8 @@ import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedVa
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { openBotChat } from "@/features/chat/open";
-import { A2uiSurface } from "@/features/chat/A2uiSurface";
-import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { NeedsYou } from "./NeedsYou";
 import { useWorkViewers } from "@/features/home/useWorkAccess";
-import { shownText } from "@/ui/shownText";
 import { isUnreadChat } from "@/features/chat/unread";
 import { openPlace } from "@/features/all/open";
 import { usePlaces } from "@/features/all/usePlaces";
@@ -31,7 +29,6 @@ import type { AgentRequest, Bot, ChatSummary } from "@/link/types";
 import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useReady } from "@/state/hooks";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { api } from "@/state/link";
-import { isNodeJobRequest, routeForPendingRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
 import { useProfileHosts } from "@/state/profile";
 import { BackdropLayer, badgeColors, BotAvatar, Button, Dot, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Mascot, Row, space, T, Tap, useFrozenWhenHidden, useShape, useTheme } from "@/ui";
@@ -76,22 +73,6 @@ function TopBot({ bot, size, width }: { bot: Bot; size: number; width?: `${numbe
       </BotMenu>
     </View>
   );
-}
-
-export function NeedsYou({ request, bot }: { request: AgentRequest; bot?: Bot }) {
-  const unified = useApp((s) => s.unified);
-  const host = unified ? request.hostName || bot?.hostName : undefined;
-  const isNode = isNodeJobRequest(request);
-  const subtitle = isNode
-    ? (request.sourceBotName && request.sourceHostName
-        ? `${request.sourceBotName} on ${request.sourceHostName}`
-        : request.sourceBotName || "Node host") + " needs approval"
-    : (bot?.name ?? "A bot") + (host ? " · " + host : "") + " needs you";
-  const title = request.kind === "secure" ? "Secure input" : shownText(request.title);
-  return <View style={{ gap: space.sm, padding: space.md }}>
-    <A2uiSurface rich chatId={request.chatId} surface={statusSurface({ id: `pending-${request.id}`, title, caption: subtitle, bot })} />
-    <Button title="Respond" wide style={{ minHeight: 48 }} accessibilityLabel={`Respond: ${title}`} onPress={() => router.push(routeForPendingRequest(request))} />
-  </View>;
 }
 
 function Placeholder() {

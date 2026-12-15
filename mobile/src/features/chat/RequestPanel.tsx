@@ -115,7 +115,7 @@ function GroupCard({ request, group, room }: { request: AgentRequest; group: Gro
   };
   return <Frame room={room} actions={<View style={{ gap: space.sm }}>
     <T accessibilityLiveRegion="polite">{progress.label}</T>
-    <Button title="Send" wide variant="accent" loading={!!busy} disabled={!!busy || !progress.complete} onPress={() => void respond(progress.submission(submissionId), "send")} />
+    <Button title="Send" wide variant="accent" style={{ minHeight: 48 }} loading={!!busy} disabled={!!busy || !progress.complete} onPress={() => void respond(progress.submission(submissionId), "send")} />
   </View>}>
     <A2uiSurface rich chatId={request.chatId} surface={groupSurface(group)}
       decision={{ mode: "group", group, draft, busy: !!busy, edit, sync, request }} />
@@ -676,7 +676,8 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const danger = kind === "permission" && !request.dispatch && looksDangerous(request);
   const secure = kind === "secure";
   const secureFields = secure ? secureFieldsOf(request) : [];
-  const title = kind === "permission" ? approvalHeading(request, bot?.name, danger) : heading(kind, bot?.name, danger);
+  const title = request.group ? `${bot?.name || "Your bot"} asks for ${request.group.items.length} responses`
+    : kind === "permission" ? approvalHeading(request, bot?.name, danger) : heading(kind, bot?.name, danger);
   const of = countLabel(count);
   const tone = danger ? "danger" : "accentText";
   // The card's room under its heading.

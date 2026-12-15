@@ -153,6 +153,11 @@
 .work-needs-row .btn {
   flex: none;
 }
+:is(.work-needs-row, .need-row, .tasks-inbox-card.reason-request) > .frost-launcher {
+  min-width: 0;
+  flex: 1 1 240px;
+  overflow-wrap: anywhere;
+}
 
 /* An empty tab: one quiet line with a tile, on the canvas. */
 .work-empty {

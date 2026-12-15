@@ -35,7 +35,6 @@ import {
   Label,
   lift,
   Loading,
-  Markdown,
   Page,
   radius,
   Row,
@@ -45,6 +44,8 @@ import {
   tint,
   useTheme,
 } from "@/ui";
+import { A2uiSurface } from "../chat/A2uiSurface";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 
 export const GOAL_CATEGORY_ORDER = [
   { id: "health", label: "Health" },
@@ -540,7 +541,7 @@ export default function GoalWorkspaceScreen() {
             <Badge label={categoryLabel(goal.category)} tone="neutral" />
             {finished && <Badge label="Done" tone="success" />}
           </View>
-          {!!goal.body?.trim() && <Markdown text={goal.body} size="small" />}
+          {!!goal.body?.trim() && <A2uiSurface chatId="" rich panel="markdown" surface={panelText(goal.body, "body")} />}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
             {canUse &&
               (finished ? (
@@ -603,7 +604,7 @@ export default function GoalWorkspaceScreen() {
               </T>
               {!activeBrief.read && <Badge label="New" tone="accent" />}
             </View>
-            <Markdown text={activeBrief.content || activeBrief.preview} size="small" />
+            <A2uiSurface chatId="" rich panel="markdown" surface={panelText(activeBrief.content || activeBrief.preview, "body")} />
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
               {canUse && (
                 <Button
@@ -830,7 +831,7 @@ export default function GoalWorkspaceScreen() {
               ) : (
                 <>
                   {detail?.goalMd?.trim() ? (
-                    <Markdown text={detail.goalMd} size="small" />
+                    <A2uiSurface chatId="" rich panel="markdown" surface={panelText(detail.goalMd, "body")} />
                   ) : (
                     <T variant="footnote" color="muted">
                       GOAL.md is empty.
@@ -857,7 +858,7 @@ export default function GoalWorkspaceScreen() {
                   <T variant="subhead" weight="600">
                     {note.path}
                   </T>
-                  {!!note.content && <Markdown text={note.content} size="small" />}
+                  {!!note.content && <A2uiSurface chatId="" rich panel="markdown" surface={panelText(note.content, "body")} />}
                 </View>
               ))}
               {!noteFiles.length && (

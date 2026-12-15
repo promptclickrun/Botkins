@@ -98,6 +98,7 @@ const pool = new Map<string, PooledHost>();
 const allClients = (): LinkClient[] => (pool.size > 0 ? [...pool.values()].map((entry) => entry.client) : client ? [client] : []);
 const stopFollowing = () => {
   const retiring = allClients();
+  if (useApp.getState().pendingBaselines?.length) useApp.setState({ pendingBaselines: undefined });
   pool.clear();
   checkpoints.clear();
   client = null;
@@ -249,6 +250,20 @@ useChatPrefs.subscribe((prefs, before) => {
 /** Who waits for the next sync to come back (`freshSync`). */
 const syncWaiters = new Set<() => void>();
 
+function awaitBaseline(id: string) {
+  const pending = useApp.getState().pendingBaselines ?? [];
+  if (!pending.includes(id)) useApp.setState({ pendingBaselines: [...pending, id] });
+}
+
+function finishSync(id: string) {
+  const pending = useApp.getState().pendingBaselines;
+  const baseline = pending && pending.includes(id) && AppState.currentState === "active";
+  // Expose buffered requests before the returning chat starts listening for new arrivals.
+  if (baseline || syncWaiters.size) partsBatcher.flush();
+  if (baseline) useApp.setState({ pendingBaselines: pending.filter(key => key !== id) });
+  for (const done of [...syncWaiters]) done();
+}
+
 // Background relay socket lifecycle: wait a short grace window after entering background before
 // resting the link and closing the relay WebSocket cleanly, unless active background work (uploads,
 // voice/call, Watch voice, or a push wake) holds the socket open.
@@ -266,6 +281,11 @@ const background = createBackgroundController({
     fetcher.rest({ force: true });
   },
   onWake: () => {
+    if (AppState.currentState === "active") {
+      const primary = useApp.getState().pairing?.serverId;
+      if (pool.size) for (const id of pool.keys()) awaitBaseline(id);
+      else if (primary && client) awaitBaseline(primary);
+    }
     void retrySavedStorage();
     // Give the returning screen time to reclaim its cached page, and prime the last foreground chat
     // immediately so the single wake sync pulls its delta instead of waiting for React to remount.
@@ -353,6 +373,7 @@ function follow(pairing: Pairing) {
     },
     onState: (link) => {
       if (client !== active) return;
+      if (link === "online") awaitBaseline(pairing.serverId);
       if (demo && link === "revoked") return expireDemo(demo);
       if (link === "revoked") {
         // This phone was removed: nothing the computer showed it stays readable on it.
@@ -368,9 +389,7 @@ function follow(pairing: Pairing) {
     onRoute: (route) => { if (client === active) useApp.setState({ route }); },
     onSync: () => {
       if (client !== active) return;
-      // Whoever waits for this sync (a wake task) reads the store next: give it the buffered text too.
-      if (syncWaiters.size) partsBatcher.flush();
-      for (const done of [...syncWaiters]) done();
+      finishSync(pairing.serverId);
     },
     check: (entry) => { if (!demo || pairing.hosts.includes(entry)) fetcher.check(undefined, entry); },
     onHosts: (hosts) => {
@@ -508,6 +527,7 @@ function followUnified() {
       },
       onState: (link) => {
         if (pool.get(pairing.serverId) !== entry || entry.link === link) return;
+        if (link === "online") awaitBaseline(pairing.serverId);
         entry.link = link;
         if (link === "online") nearbyPace.get(entry.client)?.reset();
         if (link === "revoked") {
@@ -529,8 +549,7 @@ function followUnified() {
       },
       onSync: () => {
         if (pool.get(pairing.serverId) !== entry) return;
-        if (syncWaiters.size) partsBatcher.flush();
-        for (const done of [...syncWaiters]) done();
+        finishSync(pairing.serverId);
       },
       check: (host) => fetcher.check(undefined, host),
       onHosts: (hosts) => {

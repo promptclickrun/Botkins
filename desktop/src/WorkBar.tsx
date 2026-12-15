@@ -6,6 +6,8 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Activity, BarChart3, ChevronDown, ChevronLeft, Plus } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import RequestPanel from "./RequestPanel";
+import { canReview, TaskReviewCard } from "./TaskReview";
 import { useWorkDecisions } from "./useInboxDay";
 import type { BotTask, State } from "./types";
 import "./work.css";
@@ -154,21 +156,18 @@ export function Folded({ rows, limit = 6 }: { rows: ReactNode[]; limit?: number 
 
 /**
  * "Needs you": the requests bots are waiting on and the tasks that wait for review or are stuck,
- * above every Work tab, as on the phone. A request opens its chat; a task opens on Tasks.
+ * above Work tabs. Stage gates need the pipeline controls on Tasks.
  */
 export function WorkNeeds({
   state,
   openChat,
   openTask,
-  requestChanges,
   fail,
 }: {
   state: State;
   openChat: (chatId: string) => void;
   /** Opens a task: its dialog on Tasks, or the Tasks tab from elsewhere. */
   openTask: (task: BotTask) => void;
-  /** Opens the request-changes note prompt for a Review task. */
-  requestChanges?: (task: BotTask) => void;
   fail: (e: unknown) => void;
 }) {
   const { tasks, requests } = useWorkDecisions(state);
@@ -177,20 +176,12 @@ export function WorkNeeds({
   const rows = [
     ...requests.map((r) => {
       const b = bot(r.botId);
-      const chat = state.chats.find((c) => c.id === r.chatId);
+      const chat = !r.nodeJob && state.chats.find((c) => c.id === r.chatId);
       return (
-        <div className="group-row work-needs-row" key={"r" + r.id}>
+        <div className="group-row work-needs-row" key={JSON.stringify(["request", r.hostId, r.id, r.time])}>
           {b && <BotAvatar bot={b} size={36} />}
-          <span className="row-main">
-            <span className="row-title">{r.title}</span>
-            <span className="row-sub">
-              {(r.sourceBotName ?? b?.name ?? "A bot") + " needs you"}
-              {chat ? " · " + chat.title : ""}
-            </span>
-          </span>
-          <button type="button" className="btn soft small" aria-label={"Open " + r.title} onClick={() => openChat(r.chatId)}>
-            Open
-          </button>
+          <RequestPanel req={r} count={1} bot={r.sourceBotName || b?.name || r.botName || r.hostName || "Your bot"} botInfo={b} />
+          {chat && <button type="button" className="btn soft small" onClick={() => openChat(chat.id)}>Open chat</button>}
         </div>
       );
     }),
@@ -199,7 +190,9 @@ export function WorkNeeds({
       return (
         <div className="group-row work-needs-row" key={"t" + t.id}>
           {b ? <BotAvatar bot={b} size={36} /> : <span className="work-avatar-blank" aria-hidden="true" />}
-          <button type="button" className="row-main work-needs-open" onClick={() => openTask(t)}>
+          {canReview(state, t) ? (
+            <TaskReviewCard key={JSON.stringify([t.hostId, t.id, t.runId ?? t.updatedAt])} task={t} fail={fail} />
+          ) : <button type="button" className="row-main work-needs-open" onClick={() => openTask(t)}>
             <span className="row-title">{t.title}</span>
             <span className={"row-sub" + (t.status === "blocked" ? " work-problem" : "")}>
               {(b?.name ?? (t.assignee?.kind === "person" ? "You" : "Anyone")) + " · "}
@@ -209,31 +202,10 @@ export function WorkNeeds({
                   ? "Task ready for review"
                   : "Assigned to you"}
             </span>
+          </button>}
+          <button type="button" className="btn soft small" aria-label={"Open " + t.title} onClick={() => openTask(t)}>
+            Open
           </button>
-          {t.status === "review" ? (
-            <div className="work-needs-actions">
-              <button
-                type="button"
-                className="btn soft small"
-                aria-label={"Request changes for " + t.title}
-                onClick={() => (requestChanges ? requestChanges(t) : openTask(t))}
-              >
-                Request changes
-              </button>
-              <button
-                type="button"
-                className="btn primary small"
-                aria-label={"Approve " + t.title}
-                onClick={() => void (window.botkins.reviewTask ? window.botkins.reviewTask(t.id, "approved") : window.botkins.moveTask(t.id, "done")).catch(fail)}
-              >
-                Approve
-              </button>
-            </div>
-          ) : (
-            <button type="button" className="btn soft small" aria-label={"Open " + t.title} onClick={() => openTask(t)}>
-              Open
-            </button>
-          )}
         </div>
       );
     }),

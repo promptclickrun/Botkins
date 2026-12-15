@@ -862,7 +862,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const group = !!chat?.botIds && chat.botIds.length > 1;
   const picker = usePickerHost(chat?.hostId);
   const canChat = sheet?.chat ?? picker.access.chat;
-  const online = useApp(state => state.synced && (state.unified && chat?.hostId
+  const online = useApp(state => state.synced && !state.pendingBaselines?.includes(chat?.hostId ?? state.pairing?.serverId ?? "") && (state.unified && chat?.hostId
     ? state.unifiedHosts.some(host => host.id === chat.hostId && host.included && host.state === "online")
     : state.link === "online"));
   const shown = useOnShow();
@@ -1456,7 +1456,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
-        <BlurTargetView ref={requestSource} style={{ flex: 1 }}>
+        <BlurTargetView ref={requestSource} style={{ flex: 1 }} accessibilityElementsHidden={!!openRequest} importantForAccessibility={openRequest ? "no-hide-descendants" : "auto"}>
         {!view && !pending.length ? (
           <View style={{ flex: 1, justifyContent: "center" }}>
             <Loading />

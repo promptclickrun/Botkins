@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import { ArtifactRow } from "@/features/artifacts/ArtifactBits";
 import { openChat } from "@/features/chat/navigate";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import type { Artifact, BotTask, Project } from "@/link/types";
 import { useBots, useCan, useChats, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -75,11 +77,13 @@ function Checklist({ project }: { project: Project }) {
 
 function SharedReview({ task, online }: { task: BotTask; online: boolean }) {
   const [note, setNote] = useState("");
-  return <ReviewSheet title={task.title} preview={<T variant="subhead">{task.result || task.body}</T>} choices={["Return to Later", "Approve"]} actions={<>
+  const text = task.result || task.body;
+  const result = text && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(text, "body")} />;
+  return <ReviewSheet title={task.title} preview={result} choices={["Return to Later", "Approve"]} actions={<>
     <Button variant="secondary" title="Return to Later" disabled={!online || !note.trim()} onPress={() => void attempt(api.moveTask(task.id, "later", { note: note.trim() }))} />
     <Button title="Approve" disabled={!online} onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} />
   </>}>
-    <T selectable>{task.result || task.body || task.title}</T>
+    {result}
     <Field label="What needs to change?" value={note} onChangeText={setNote} area />
   </ReviewSheet>;
 }

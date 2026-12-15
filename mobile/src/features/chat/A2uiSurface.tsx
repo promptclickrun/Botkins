@@ -5312,6 +5312,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
               accessibilityState={{ expanded: isOpen }}
               accessibilityLabel={displayLabel}
               style={{
+                minHeight: 48,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -6773,7 +6774,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
   }
   return (
     <View
-      accessibilityLabel={`Interactive UI ${surface.surfaceId}`}
+      accessibilityLabel={decision || surface.surfaceId.startsWith("receipt-") ? undefined : `Interactive UI ${surface.surfaceId}`}
       testID={isFramelessRoot ? `a2ui-surface-frameless-${surface.surfaceId}` : `a2ui-surface-${surface.surfaceId}`}
       style={
         isFramelessRoot

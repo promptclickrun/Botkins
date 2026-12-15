@@ -84,6 +84,7 @@ import "./chatlist.css";
 import Skeleton from "./Skeleton";
 import type { Bot, Chat, ChatSection, Section, State } from "./types";
 import type { InboxRow } from "./inboxQueue";
+import RequestPanel from "./RequestPanel";
 import { memberTeam, teamCan } from "./teamAccess";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
 import { skipReason, skippedLine, splitBulkSelection, toggleSelected, type SkipReason } from "./chatSelection";
@@ -1484,7 +1485,10 @@ function greeting() {
   return hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 }
 
-type Need = { key: string; bot?: Bot; title: string; sub: string; action: string; go?: () => void };
+type Need = { key: string; bot?: Bot } & (
+  | { request: NonNullable<InboxRow["request"]>; openChat?: () => void }
+  | { title: string; sub: string; action: "Open" | "Review" | "Respond"; go: () => void }
+);
 
 function needsYou(state: State, decisions: InboxRow[], actions: PageActions, openInbox: () => void, openTask: (id: string, projectId?: string) => void): Need[] {
   const chats = new Map(state.chats.map((c) => [c.id, c]));
@@ -1494,14 +1498,13 @@ function needsYou(state: State, decisions: InboxRow[], actions: PageActions, ope
     if (request) {
       const thread = !request.nodeJob && chats.get(request.chatId);
       const bot = botOf(request.botId);
-      const sub = thread ? (bot?.name ?? "A bot") + " needs you · " + thread.title : "Inbox";
-      out.push({ key, bot, title: request.title, sub, action: "Open", go: thread ? () => actions.open(thread.id) : openInbox });
+      out.push({ key, bot, request, openChat: thread ? () => actions.open(thread.id) : undefined });
     } else if (task) {
       const bot = botOf(task.botId);
       out.push({ key, bot, title: task.title, sub: (bot?.name ?? "Unassigned") + " · " + summary,
         action: task.status === "review" ? "Review" : "Open", go: () => openTask(task.id, task.projectId) });
     } else if (workflow || chat) {
-      out.push({ key, bot: botOf(chat?.botId), title: workflow?.workflowName ?? chat?.title ?? "Inbox", sub: summary ?? "Inbox", action: "Review", go: openInbox });
+      out.push({ key, bot: botOf(chat?.botId), title: workflow?.workflowName ?? chat?.title ?? "Inbox", sub: summary ?? "Inbox", action: "Respond", go: openInbox });
     }
   }
   return out;
@@ -1595,16 +1598,20 @@ export function HomePage({
             {needs.map((n) => (
               <div className="group-row need-row" key={n.key}>
                 {n.bot ? <BotAvatar bot={n.bot} state={botActivity(state, n.bot.id)} size={36} /> : <span className="icon-tile"><CircleAlert size={16} /></span>}
-                <span className="row-main">
-                  <span className="row-title">{n.title}</span>
-                  <span className="row-sub">{n.sub}</span>
-                </span>
-                <span className="status-dot waiting" aria-hidden="true" />
-                {n.go && (
-                  <button className="btn soft small" aria-label={n.action + " " + n.title} onClick={n.go}>
+                {"request" in n ? <>
+                  <RequestPanel req={n.request} count={1} botInfo={n.bot}
+                    bot={n.request.sourceBotName || n.bot?.name || n.request.botName || n.request.hostName || "Your bot"} />
+                  {n.openChat && <button className="btn soft small" onClick={n.openChat}>Open chat</button>}
+                </> : <>
+                  <span className="row-main">
+                    <span className="row-title">{n.title}</span>
+                    <span className="row-sub">{n.sub}</span>
+                  </span>
+                  <span className="status-dot waiting" aria-hidden="true" />
+                  <button className={n.action === "Respond" ? "btn primary small" : "btn soft small"} aria-label={n.action + " " + n.title} onClick={n.go}>
                     {n.action}
                   </button>
-                )}
+                </>}
               </div>
             ))}
           </div>

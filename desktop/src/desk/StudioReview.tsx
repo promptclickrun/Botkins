@@ -1,26 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Check, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check } from "lucide-react";
+import A2uiSurface from "../A2uiSurface";
+import { FrostSheet } from "../FrostSheet";
+import { statusSurface } from "../shared/statusSurface";
 import { canReview, Review } from "../TaskReview";
 import { inboxRows } from "../inboxQueue";
 import { useInboxDay } from "../useInboxDay";
 import { safeStreamingText } from "../transcriptViewport";
 import type { BotTask, State } from "../types";
 
-function Sheet({ task, close }: { task: BotTask; close: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
+function Sheet({ task, chatId, close }: { task: BotTask; chatId: string; close: () => void }) {
   const [error, fail] = useState("");
-  useEffect(() => { ref.current?.showModal(); }, []);
-  return createPortal(<dialog className="studio-review" aria-label="Review task" ref={ref}
-    onCancel={close} onClose={close}>
-    <div className="inbox-title">
-      <h2>{task.title}</h2>
-      <button className="icon-btn" type="button" aria-label="Close review" onClick={close}><X size={18} /></button>
-    </div>
-    {task.result && <p className="inbox-output">{safeStreamingText(task.result, true)}</p>}
+  return <FrostSheet title={task.title} close={close}>
+    <A2uiSurface chatId={chatId} readOnly surface={statusSurface({ id: `review-${task.id}`, title: task.title,
+      summary: task.result && safeStreamingText(task.result, true), badge: { label: "Needs review", tone: "warning" } })} />
     {error && <p role="alert">{error}</p>}
-    <Review task={task} fail={reason => fail(reason instanceof Error ? reason.message : String(reason))} />
-  </dialog>, document.body);
+    <Review task={task} fail={reason => fail(reason instanceof Error ? reason.message : String(reason))} onDone={close} />
+  </FrostSheet>;
 }
 
 // Only expose the same personal decisions and actions as the Inbox. Never
@@ -39,6 +35,6 @@ export function StudioReview({ state, chatId }: { state: State; chatId: string }
     <button type="button" className="studio-review-button" onClick={() => setSelected(id)}>
       <Check size={17} />Review task
     </button>
-    {selected === id && <Sheet key={id} task={task} close={() => setSelected(undefined)} />}
+    {selected === id && <Sheet key={id} task={task} chatId={chatId} close={() => setSelected(undefined)} />}
   </>;
 }

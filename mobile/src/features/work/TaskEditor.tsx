@@ -19,6 +19,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { A2uiSurface } from "@/features/chat/A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { documentPickerModule } from "@/features/chat/native";
@@ -1155,9 +1156,10 @@ function StatusActions({
     if (task.status !== "archived") return <Button title="Mark epic done" wide onPress={() => move("done", "Epic completed")} />;
     return null;
   }
-  if (task.status === "review")
+  if (task.status === "review") {
+    const result = task.result && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(task.result, "body")} />;
     return (
-      <ReviewSheet title={task.title} preview={!!task.result && <Markdown text={task.result} size="small" />}
+      <ReviewSheet title={task.title} preview={result}
         choices={["Approve", "Request changes"]} actions={askingNote ? <>
         <Button title="Send back" disabled={reviewing || !note.trim()} onPress={() => void submitReview("changes_requested", "Sent back", note.trim())} />
         <Button title="Move to Later" variant="secondary" disabled={reviewing} onPress={() => move("later", "Moved to Later", note.trim() ? { note: note.trim() } : undefined)} />
@@ -1166,10 +1168,11 @@ function StatusActions({
         <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} />
         <Button title="Request changes" variant="secondary" disabled={reviewing} wrapLabel onPress={() => setAskingNote(true)} />
       </>}>
-        {!!task.result && <Markdown text={task.result} />}
+        {result}
         {askingNote && <Field label="Changes requested" placeholder="Tell the assignee what to change" value={note} onChangeText={setNote} area />}
       </ReviewSheet>
     );
+  }
   if (task.status === "done") return <Button title="Reopen" variant="secondary" wide onPress={() => move("ready", "Reopened")} />;
   if (task.status === "blocked") {
     if (canEnableBypass) {

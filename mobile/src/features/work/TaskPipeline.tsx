@@ -7,6 +7,7 @@ import { ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { A2uiSurface } from "@/features/chat/A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import type { Bot, BotTask } from "@/link/types";
 import { useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -36,6 +37,8 @@ export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly, onAp
   const [busy, setBusy] = useState(false);
   const strip = stageProgress(task, pipeline);
   const words = gateActions(task);
+  const text = task.result || task.body;
+  const result = text && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(text, "body")} />;
   const gateContext = task.gate && words && <A2uiSurface rich chatId="" surface={statusSurface({
     id: `gate-${task.id}-${task.stageId}`, title: task.title,
     caption: task.gate.waitingOn.length ? `Waiting on ${task.gate.waitingOn.map((a) => actorDisplayName(a, bots, people)).join(", ")}.` : undefined,
@@ -96,8 +99,7 @@ export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly, onAp
         </ScrollView>
         {task.gate && words && (
           <View style={{ gap: space.sm }}>
-            {gateContext}
-            {!readOnly && <ReviewSheet title={task.title} preview={<T variant="subhead">{task.result || task.body}</T>}
+            {readOnly ? gateContext : <ReviewSheet title={task.title} bodyHasTitle preview={result}
               choices={words.sendBack ? [words.approve, words.sendBack] : [words.approve]} actions={sending ? <>
               <Button title={words.sendBack ?? "Send back"} disabled={busy || !note.trim()} loading={busy} onPress={() => void decide("send_back")} />
               <Button title="Cancel" variant="secondary" disabled={busy} onPress={() => setSending(false)} />
@@ -106,7 +108,7 @@ export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly, onAp
               {words.sendBack && <Button title={words.sendBack} variant="secondary" disabled={busy} onPress={() => setSending(true)} />}
             </>}>
               {gateContext}
-              {!!task.result && <T selectable>{task.result}</T>}
+              {result}
               {sending && <Field label="Note" placeholder="What should change? Its bot continues in the same chat or worktree." value={note} onChangeText={setNote} area />}
             </ReviewSheet>}
           </View>

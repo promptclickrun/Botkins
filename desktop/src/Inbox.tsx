@@ -14,6 +14,7 @@ import { statusSurface } from "./shared/statusSurface";
 import { FrostSheet } from "./FrostSheet";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
+import { isSecretField, looksSecret } from "./CredentialPicker";
 import { reviewGroup, reviewGroups, reviewStep } from "./shared/inboxDecisions";
 import { useInboxDay } from "./useInboxDay";
 import { gateActions } from "./shared/taskPipelines";
@@ -58,7 +59,11 @@ function nameOf({ request, bot, task, workflow }: InboxRow) {
 function titleOf({ request, task, run, chat, workflow, action, summary }: InboxRow) {
   if (action && summary) return summary;
   if (workflow) return workflow.pendingApproval?.label || workflow.workflowName;
-  if (request) return request.kind === "permission" ? decisionText(request.title) : request.title;
+  if (request) {
+    if (request.kind === "secure" || (request.kind === "question" && looksSecret(request.title, request.label)) ||
+      (request.kind === "form" && Object.entries(request.schema?.properties ?? {}).some(([name, field]) => isSecretField(name, field)))) return "Secure input";
+    return request.kind === "permission" ? decisionText(request.title) : request.title;
+  }
   return run?.title || task?.title || chat?.title || "Activity";
 }
 
@@ -385,14 +390,14 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
         <div className="inbox-primary">
           {!!needs.length && <section className="inbox-queue" aria-label="Needs you" ref={decisions}>
             {step ? <FrostSheet key={step.item.key} title={titleOf(step.item)} open={!sheetOpen} close={done}>
-              <div className="inbox-title"><h2>Review</h2>
+              <div className="inbox-title"><h2>{reviewGroup(step.item) === "Tasks" ? "Tasks" : "Respond"}</h2>
                 {step.total > 1 && <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>}
               </div>
               <div className="inbox-entry" ref={reviewEntry} data-expanded="true">{result(step.item)}</div>
             </FrostSheet> : <>
               <div className="inbox-title"><h2>Needs you{navigation && <span className="brief-total">{needs.length}</span>}</h2>
                 <span className="inbox-keys"><kbd>J</kbd><kbd>K</kbd> Move</span>
-                <button type="button" className="inbox-link" onClick={() => start(needs)}>Review {needs.length}</button>
+                <button type="button" className="btn primary small" aria-haspopup="dialog" onClick={() => start(needs)}>Respond</button>
               </div>
               {navigation && needs.slice(0, 4).map(item => {
                 const panel = item.chat?.pane?.panels.find(p => p.id === item.chat?.pane?.active && p.kind !== "screen" && p.kind !== "device");
@@ -402,7 +407,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
                   <button type="button" className="inbox-item inbox-category" onClick={() => start([item])}>
                     <Face row={item} size={52} />
                     <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small>{line}</small></span>
-                    <span className="brief-act">{item.request?.kind === "question" ? "Choose" : "Review"}<ChevronRight size={15} /></span>
+                    <span className="brief-act">{!item.request && item.task?.status === "review" ? "Review task" : "Respond"}<ChevronRight size={15} /></span>
                   </button>
                   {panel && item.chat && openStudio && <button type="button" className="brief-panel"
                     title={panel.title} onClick={() => openStudio(item.chat!.id, panel.id)}>Studio <ArrowUpRight size={14} /></button>}
