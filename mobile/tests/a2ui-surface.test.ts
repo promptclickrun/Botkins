@@ -1,12 +1,17 @@
 // Mobile A2uiSurface renderer tests (React Compiler enabled via render-phone harness).
 // Covers Basic Catalog rendering, data-model binding + user edits, action dispatch with sendDataModel,
-// rich-cards-off plain-text + action-buttons fallback, unsafe URL blocking, and dispatched/dismissed states.
+// unsupported controls, unsafe URL blocking, and dispatched/dismissed states.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createElement as el, type Context } from "react";
+import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
+import { decisionKit } from "./decision-kit";
+import { handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
+import { setDataAtPointer } from "../link-host/a2ui.mjs";
+import { panelSurface, panelText } from "../../desktop/src/shared/legacyCard";
 
 type Calls = {
   actions: unknown[][];
@@ -47,6 +52,7 @@ function loadSurface(
     { id: "s_team", name: "Launch Ops", mine: false, can: "view" },
     { id: "s_secret", name: "Private Vault", mine: false, can: null },
   ],
+  wallet?: { ui: Record<string, unknown>; panel: unknown; send: (context: unknown) => Promise<unknown> },
 ) {
   const iconStubs = new Proxy(
     {},
@@ -55,6 +61,8 @@ function loadSurface(
     },
   );
   return phoneModule("../src/features/chat/A2uiSurface", {
+    "./RequestPanel": { DecisionFields: "DecisionFields" },
+    "./WalletPanel": wallet?.panel ?? { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": {
       BlurView: "BlurView",
@@ -107,6 +115,7 @@ function loadSurface(
       usePart: (key: string) => (key === "spaces" ? mockSpaces : undefined),
     },
     "@/state/link": {
+      walletActions: () => wallet?.send,
       chatA2uiAction: (...args: unknown[]) => {
         calls.actions.push(args);
         return Promise.resolve({ ok: true, idempotent: false, actionId: "a1", route: "bot", surface: {} });
@@ -124,7 +133,10 @@ function loadSurface(
       openLink: (url: string) => calls.openedLinks.push(url),
     },
     "@/ui": {
+      FullTextScale: phoneModule("../src/ui/Text", { "react-native": {}, "./theme": {} }).FullTextScale,
+      Markdown: "Markdown",
       Badge: "Badge",
+      ...decisionKit(),
       BotAvatar: "BotAvatar",
       Button: "Button",
       haptic: {
@@ -149,22 +161,363 @@ function loadSurface(
           danger: "#ef4444",
         },
       }),
+      ...wallet?.ui,
     },
     "./navigate": {
       openChat: (id: string) => calls.openedChats.push(id),
       openSpace: (spaceId: string, panelKey?: string) => calls.openedSpaces.push({ spaceId, panelKey }),
     },
   }) as {
+    pendingDecision: (surface: A2uiSurfaceData) => boolean;
+    LiveCardIds: Context<ReadonlySet<string> | null>;
+    pendingPurchase: (surface: A2uiSurfaceData) => boolean;
     A2uiSurface: (props: {
+      panel?: "markdown" | "label";
+      decision?: GroupBinding & { request: { id: string } };
+      liveReview?: { open: boolean; close: () => void };
+      workingRow?: boolean;
       chatId: string;
       surface: A2uiSurfaceData;
       rich: boolean;
+      inChat?: boolean;
       spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
       onOpenChat?: (chatId: string) => void;
       onOpenSpace?: (spaceId: string, panelKey?: string) => void;
     }) => ReturnType<typeof el>;
   };
 }
+
+test("a mixed group routes the ordered catalog cards to staged controls without A2UI actions", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const group: Group = { groupId: "g", revision: 2, items: [
+    { id: "permission", kind: "permission", title: "Send file?" },
+    { id: "question", kind: "question", title: "Which file?", choices: ["One", "Two"] },
+  ] };
+  const surface = groupSurface(group);
+  const changes: unknown[] = [];
+  const decision = { mode: "group" as const, request: { id: "g" }, group, busy: false,
+    draft: { '["question",""]': { picked: ["One"] } }, edit: () => assert.fail(), sync: (change: unknown) => changes.push(change) };
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, decision }));
+  t.after(screen.unmount);
+  const cards = () => screen.root.root.findAllByType("DecisionFields" as never);
+  assert.deepEqual(cards().map(node => node.props.item.id), ["permission", "question"]);
+  const question = cards()[1].props.fields[0];
+  assert.deepEqual(question.picked, ["One"]);
+  question.choose("Two");
+  assert.deepEqual(changes, [{ action: "draftGroup", groupId: "g", revision: 2, requestId: "question", stepId: "", indices: [1], skipped: false }]);
+  const mismatched = { ...surface, components: surface.components.map(c => c.id === "permission" ? { ...c, component: "QuestionCard" } : c) };
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "test", surface: mismatched, rich: true, decision })));
+  assert.deepEqual(cards().map(node => node.props.item.id), ["question"]);
+  assert.deepEqual(calls.actions, []);
+});
+
+test("board titles retain heading semantics and only the panel binding interprets Markdown", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const screen = await mount(el(A2uiSurface, { chatId: "", rich: true, panel: "label", surface: panelText("New notes", "h3") }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  assert.equal(tree.findByType("T" as never).props.accessibilityRole, "header");
+  const surface = panelSurface({ type: "markdown", text: "**Details**" });
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "", rich: true, panel: "markdown", surface })));
+  assert.equal(tree.findByType("Markdown" as never).props.text, "**Details**");
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "demo", rich: true, surface })));
+  assert.equal(tree.findAllByType("Markdown" as never).length, 0);
+  assert.equal(calls.actions.length, 0);
+});
+
+test("a live event form owns one sheet outside recycled rows and preserves edits on reopening", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, LiveCardIds, pendingDecision } = loadSurface(calls, { ui: decisionKit() });
+  const surface = makeSurface();
+  assert.equal(pendingDecision(surface), true);
+  assert.equal(pendingDecision({ ...surface, acted: { "deploy-ui:deploy_btn:deploy:0": { state: "accepted" } } }), false);
+  const props = { chatId: "test", surface, rich: true, inChat: true };
+  const draw = (open: boolean, row: boolean) => el("Root", {},
+    el(LiveCardIds.Provider, { value: new Set([surface.surfaceId]) }, row && el(A2uiSurface, { ...props, workingRow: true })),
+    el(A2uiSurface, { ...props, liveReview: { open, close() {} } }));
+  const screen = await mount(draw(true, false));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const input = () => tree.findByType("TextInput" as never);
+  await act(async () => input().props.onChangeText("Edited locally"));
+  await act(async () => screen.root.update(draw(false, true)));
+  assert.equal(tree.findAllByType("Modal" as never).length, 0);
+  assert.equal(tree.findAllByType("TextInput" as never).length, 0);
+  await act(async () => screen.root.update(draw(true, true)));
+  assert.equal(tree.findAllByType("Modal" as never).length, 1);
+  assert.equal(input().props.value, "Edited locally");
+  assert.equal(calls.actions.length, 0);
+});
+
+test("an FYI stays inline through receipt, fallback and layout changes without consuming the live slot", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, pendingDecision } = loadSurface(calls);
+  const link = { id: "open", component: "Button", variant: "borderless", child: "label", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org/report" } } } };
+  const ack = { id: "ack", component: "Button", labelTemplate: "Got it", action: { event: { name: "dismiss" } } };
+  const notice = makeSurface({ surfaceId: "report", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "Card", child: "body" },
+    { id: "body", component: "Column", children: ["title", "status", "info", "footer"] },
+    { id: "title", component: "Text", variant: "h3", text: "Card outcomes and native follow-up" },
+    { id: "status", component: "StatusBadge", label: "Retest in progress" },
+    { id: "info", component: "Text", text: "Retesting on mobile" },
+    { id: "footer", component: "Row", children: ["ack", "open"] },
+    ack, link, { id: "label", component: "Text", text: "Open mobile follow-up" },
+  ] });
+  const render = (surface: A2uiSurfaceData) => el(A2uiSurface, { surface, chatId: "test", inChat: true, rich: true });
+  const screen = await mount(render(notice));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const titles = () => tree.findAllByType("Button" as never).map(node => node.props.title);
+  const inline = (surface: A2uiSurfaceData) => {
+    assert.equal(pendingDecision(surface), false);
+    assert.equal(tree.findAllByType("Modal" as never).length, 0);
+    assert.equal(tree.findAll(node => /^Respond\b/.test(node.props.accessibilityLabel)).length, 0);
+  };
+  inline(notice);
+  assert.deepEqual(titles(), ["Got it", "Open mobile follow-up"]);
+  await act(async () => tree.findByProps({ title: "Open mobile follow-up" }).props.onPress());
+  assert.deepEqual(calls.openedLinks, ["https://example.org/report"]);
+  assert.deepEqual(calls.actions, []);
+  for (const surface of [
+    { ...notice, catalogId: "https://example.org/newer.json" },
+    { ...notice, components: [{ id: "root", component: "Column", children: ["open", "status"] }, ...notice.components.slice(2)] },
+    { ...notice, components: [{ ...link, id: "root", labelTemplate: "Open mobile follow-up" }] },
+    { ...notice, components: [{ ...ack, id: "root" }], acted: { "report:root:dismiss:0": { route: "builtin" } } },
+  ]) {
+    await act(async () => screen.root.update(render(surface)));
+    inline(surface);
+  }
+  const q = { id: "q", prompt: "Upload finished", options: [{ id: "yes", label: "OK" }] };
+  const quiz = { ...notice, components: [{ id: "root", component: "QuestionCard", questions: [q] }] };
+  await act(async () => screen.root.update(render(quiz)));
+  inline(quiz);
+  assert.deepEqual(titles(), []);
+  assert.ok(tree.findAllByType("T" as never).some(node => node.props.children === q.prompt));
+  const question = { ...quiz, components: [{ ...quiz.components[0], questions: [{ ...q, allowCustom: true }] }] };
+  assert.ok(pendingDecision(question));
+  await act(async () => screen.root.update(render(question)));
+  assert.equal(tree.findAllByType("Tap" as never).filter(n => /^Respond:/.test(n.props.accessibilityLabel)).length, 1);
+  assert.deepEqual(calls.actions, []);
+});
+
+test("live approval keeps its modal during delivery, supports retry and releases the live slot once", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface = makeSurface({ surfaceId: "publish", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "ApprovalCard", title: "Publish?", approveAction: { event: { name: "publish" } } },
+  ] });
+  let closed = 0, sends = 0;
+  const first = Promise.withResolvers<void>();
+  const live = () => el(A2uiSurface, { chatId: "c", inChat: true, rich: true, surface,
+    liveReview: { open: true, close: () => closed++ }, onAction: async () => { if (++sends === 1) await first.promise; } });
+  const screen = await mount(live());
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const choose = () => act(async () => { tree.findByProps({ title: "Approve" }).props.onPress(); });
+  await choose();
+  assert.equal(tree.findAllByType("Modal" as never).length, 1);
+  assert.equal(closed, 0);
+  await act(async () => first.reject(new Error("Retry this decision")));
+  assert.ok(tree.findByType("Modal" as never));
+  assert.equal(closed, 0);
+  await choose();
+  await act(async () => screen.root.update(live()));
+  assert.equal(closed, 1);
+  assert.equal(sends, 2);
+  assert.equal(screen.root.toJSON(), null);
+});
+
+test("live Keep resolves only its own row without a bot turn and a failed save can be retried", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, pendingDecision } = loadSurface(calls);
+  const row = { component: "ActionRow", title: "Plan", actions: [
+    { id: "change", label: "Change", action: { event: { name: "change_plan" } } },
+    { id: "keep", label: "Keep", nextStatus: "dismissed" },
+  ] };
+  const surface = makeSurface({ surfaceId: "plans", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "Column", children: ["one", "two"] },
+    { ...row, id: "one", status: { "@path": "/one" } }, { ...row, id: "two" },
+  ], dataModel: { one: "pending" } });
+  const save = Promise.withResolvers<void>();
+  const saved: { path: string; value: unknown }[] = [];
+  let closed = 0, attempts = 0;
+  const screen = await mount(el(A2uiSurface, { chatId: "c", inChat: true, rich: true, surface,
+    liveReview: { open: true, close: () => closed++ }, onPatchData: async (_chat, patch) => {
+      if (++attempts === 1) await save.promise;
+      saved.push(patch);
+    } }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const keeps = () => tree.findAllByType("Button" as never).filter(n => n.props.title === "Keep");
+  const choose = () => act(async () => { keeps()[0].props.onPress(); });
+  await choose();
+  await act(async () => save.reject(new Error("Save failed")));
+  assert.equal(keeps().length, 2);
+  await choose();
+  assert.equal(keeps().length, 1);
+  assert.equal(closed, 0);
+  await choose();
+  assert.equal(closed, 1);
+  assert.equal(calls.actions.length, 0);
+  assert.equal(saved.length, 2);
+  let data = surface.dataModel;
+  for (const patch of saved) data = setDataAtPointer(data, patch.path, patch.value);
+  assert.equal(pendingDecision({ ...surface, dataModel: data }), false);
+});
+
+test("a live checkout opens on order detail without triggering the payment or acting on dismissal", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, pendingPurchase } = loadSurface(calls);
+  const surface = makeSurface({ surfaceId: "payment_approval_test", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "Card", child: "body" },
+    { id: "body", component: "Column", children: ["title", "item_0", "amount_metric", "payment_review"] },
+    { id: "title", component: "Text", text: "Test store" },
+    { id: "item_0", component: "Text", text: "2 test items" },
+    { id: "amount_metric", component: "Metric", label: "Total", value: "$5 USD" },
+    { id: "payment_review", component: "Button", labelTemplate: "Review in Link", action: { event: { name: "payment_review" } } },
+  ] });
+  assert.ok(pendingPurchase(surface));
+  assert.ok(!pendingPurchase({ ...surface, state: "dismissed" }));
+  assert.ok(!pendingPurchase({ ...surface, surfaceId: "ordinary" }));
+  assert.ok(!pendingPurchase({ ...surface, components: surface.components.slice(0, -1) }));
+  let closed = 0;
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, inChat: true, liveReview: { open: true, close: () => closed++ } }));
+  t.after(screen.unmount);
+  const modal = screen.root.root.findByType("Modal" as never);
+  const labels = modal.findAllByType("T" as never).map(node => node.props.children);
+  for (const text of ["Test store", "2 test items", "$5 USD"]) assert.ok(labels.includes(text), text);
+  await act(async () => { modal.props.onRequestClose(); });
+  assert.equal(closed, 1);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.openedLinks, []);
+});
+
+test("Wallet chat and sheet use full-size controls and send only one explicit decision", async t => {
+  const calls = makeCalls();
+  const native = { Modal: "Modal", Text: "Text", View: "View", StyleSheet: { create: Object, hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 800, fontScale: 3 }) };
+  const theme = {
+    radius: { sm: 8, md: 12, lg: 14 }, space: { xs: 4, sm: 8, md: 12, lg: 16 },
+    useTheme: () => ({ colors: {}, type: new Proxy({}, { get: () => ({}) }), control: { button: { sm: 32, md: 40 } } }),
+  };
+  const text = phoneModule("../src/ui/Text", { "react-native": native, "./theme": theme });
+  const { Button } = phoneModule("../src/ui/Button", {
+    "react-native": { ...native, ActivityIndicator: "Spinner" }, "expo-linear-gradient": { LinearGradient: "Gradient" },
+    "./theme": theme, "./Tap": { Tap: "Tap" }, "./Text": text, "./Glass": { hasGlass: () => false }, "@/state/prefs": { usePrefs: () => false },
+  });
+  const ui = { ...theme, ...text, ...decisionKit(), Button, Tap: "Tap", Markdown: "Markdown" };
+  const icons = new Proxy({}, { get: (_, prop) => String(prop) });
+  const parts = phoneModule("../src/features/chat/request/parts", {
+    "react-native": { ...native, ScrollView: "ScrollView" }, "@/ui": ui, "lucide-react-native": icons,
+    "react-native-reanimated": { createAnimatedComponent: (component: string) => component },
+    "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
+  });
+  const panel = phoneModule("../src/features/chat/WalletPanel", {
+    "react-native": native, "@/ui": ui, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) },
+    "lucide-react-native": icons, "./request/parts": parts,
+  });
+  const view = { review: "order-1", total: "$5 USD", items: [], costs: [], disclosures: ["**Final sale**"], cards: [
+    { key: "a", brand: "visa", last4: "0001", unavailable: "Missing code" }, { key: "b", brand: "visa", last4: "0002" },
+  ] };
+  const sent: unknown[] = [];
+  const { A2uiSurface } = loadSurface(calls, undefined, { ui, panel, send: async context => {
+    sent.push(context);
+    return { route: "payment", walletReview: view };
+  } });
+  const surface = makeSurface({ surfaceId: "payment_approval_test", components: [
+    { id: "root", component: "Column", children: ["payment_wallet", "payment_cancel"] },
+    { id: "payment_wallet", component: "Button", child: "yes", variant: "primary", action: { event: { name: "payment_wallet" } } },
+    { id: "yes", component: "Text", text: "Yes, review in Wallet" },
+    { id: "payment_cancel", component: "Button", child: "no", action: { event: { name: "payment_cancel" } }, confirm: { prompt: "Cancel this payment request?", confirmLabel: "Cancel request", tone: "negative" } },
+    { id: "no", component: "Text", text: "No, cancel" },
+  ] });
+  const link = makeSurface({ surfaceId: "payment_approval_link", components: [
+    { id: "root", component: "Column", children: ["payment_review", "payment_cancel"] },
+    { id: "payment_review", component: "Button", child: "label", variant: "primary", action: { event: { name: "payment_review" } } },
+    { id: "label", component: "Text", text: "Review in Link" },
+    ...surface.components.slice(3),
+  ] });
+  const checkout = await mount(el(A2uiSurface, { chatId: "test", surface: link, rich: true, inChat: true, liveReview: { open: true, close() {} } }));
+  t.after(checkout.unmount);
+  for (const label of ["Review in Link", "No, cancel"]) {
+    const target = checkout.root.root.findAllByType("Tap" as never).find(node => node.props.accessibilityLabel === label);
+    assert.ok(target && target.props.style[0].minHeight >= 48);
+    assert.equal(target.findByType("Text" as never).props.numberOfLines, undefined);
+  }
+  assert.equal(sent.length, 0);
+  for (const rich of [true, false]) {
+    const renderOrder = (surfaceId: string) => el(A2uiSurface, { chatId: "test", surface: { ...surface, surfaceId }, rich, inChat: true });
+    const screen = await mount(renderOrder(surface.surfaceId));
+    t.after(screen.unmount);
+    const tree = screen.root.root;
+    const button = (label: string) => tree.findAllByType("Tap" as never).find(node => node.props.accessibilityLabel === label)!;
+    const press = async (label: string, count = 1) => {
+      const node = button(label);
+      assert.ok(!node.props.disabled);
+      await act(async () => { for (let i = 0; i < count; i++) node.props.onPress(); });
+    };
+    const openReview = async () => {
+      assert.equal(button("Yes, review in Wallet"), undefined);
+      await act(async () => tree.findByType("Tap" as never).props.onPress());
+      assert.equal(tree.findAllByType("Modal" as never).length, 1);
+    };
+    await openReview();
+    for (const label of ["Yes, review in Wallet", "No, cancel", "Cancel request", "Keep request"]) {
+      const node = button(label);
+      assert.ok(node.props.style[0].minHeight >= 48);
+      assert.equal(node.props.hitSlop, 0);
+      const title = node.findByType("Text" as never);
+      assert.equal(title.props.maxFontSizeMultiplier, 0);
+      assert.equal(title.props.numberOfLines, undefined);
+      if (label === "No, cancel" || label === "Keep request") await press(label);
+    }
+    assert.equal(calls.actions.length, 0);
+    if (rich) {
+      for (const action of ["Pay $5 USD", "Deny", "Dismiss and deny purchase", "Back"]) {
+        await act(async () => screen.root.update(renderOrder(`payment_approval_${action}`)));
+        await openReview();
+        await press("Yes, review in Wallet", 3);
+        assert.deepEqual(sent, [{ openWallet: true }]);
+        const sheet = tree.findByType("Modal" as never);
+        assert.equal(sheet.findByType("Markdown" as never).props.text, "**Final sale**");
+        await act(async () => {
+          for (const row of sheet.findAllByType("View" as never)) {
+            row.props.onLayout?.({ nativeEvent: { layout: { width: 300, height: row.props.pointerEvents ? 360 : 80 } } });
+          }
+        });
+        const body = sheet.findAllByType("ScrollView" as never).find(node => node.props.onContentSizeChange)!;
+        assert.equal(button("Pay $5 USD"), undefined);
+        await act(async () => {
+          body.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
+          body.props.onContentSizeChange(300, 900);
+        });
+        assert.equal(button("Pay $5 USD"), undefined);
+        await act(async () => body.props.onScroll({ nativeEvent: { contentOffset: { y: 720 } } }));
+        const [disabled, eligible] = tree.findAllByProps({ accessibilityRole: "radio" });
+        assert.equal(disabled.props.disabled, true);
+        assert.equal(button("Pay $5 USD").props.disabled, true);
+        if (action === "Pay $5 USD") {
+          await act(async () => eligible.props.onPress());
+          assert.equal(eligible.props.accessibilityState.checked, true);
+        }
+        if (action === "Back") await act(async () => tree.findByType("Modal" as never).props.onRequestClose());
+        else await press(action, 3);
+        assert.equal(button("Yes, review in Wallet").props.disabled, true);
+        assert.equal(button("No, cancel").props.disabled, true);
+        assert.deepEqual(sent.splice(0), [{ openWallet: true }, action === "Pay $5 USD"
+          ? { review: "order-1", decision: "approve", card: "b" } : { review: "order-1", decision: "deny" }]);
+      }
+      await act(async () => screen.root.update(renderOrder(surface.surfaceId)));
+      await openReview();
+    }
+    await press("No, cancel");
+    await press("Cancel request", 3);
+    assert.equal(button("Yes, review in Wallet").props.disabled, true);
+    assert.equal(calls.actions.length, 1);
+    assert.partialDeepStrictEqual(calls.actions.shift()?.[1], { name: "payment_cancel", surfaceId: surface.surfaceId });
+  }
+});
 
 test("a follow-up can delete and replace a mounted chat surface", async (t) => {
   const { A2uiSurface } = loadSurface(makeCalls());
@@ -177,6 +530,73 @@ test("a follow-up can delete and replace a mounted chat surface", async (t) => {
   assert.equal(screen.root.toJSON(), null);
   await act(async () => { screen.root.update(render(false)); });
   assert.ok(screen.root.toJSON());
+});
+
+test("chat shows the complete review before opening, with one sheet title and only the primary action pinned", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const title = "FAQ update";
+  const detail = "The published answer is out of date. ".repeat(10).trim();
+  const surface = makeSurface({
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    dataModel: { detail, note: "" },
+    components: [
+      { id: "root", component: "Card", child: "body" },
+      { id: "body", component: "Column", children: ["header", "state", "copy", "note", "actions"] },
+      { id: "header", component: "Text", variant: "h3", text: title },
+      { id: "state", component: "Badge", label: "Needs review", tone: "warning" },
+      { id: "copy", component: "Text", text: { "@path": "/detail" } },
+      { id: "note", component: "TextField", label: "Note", value: { "@path": "/note" } },
+      { id: "actions", component: "Row", children: ["change", "approve"] },
+      { id: "change", component: "Button", labelTemplate: "Request changes", action: { event: { name: "change" } } },
+      { id: "approve", component: "Button", variant: "primary", labelTemplate: "Approve", action: { event: { name: "approve" } } },
+    ],
+  });
+  const screen = await mount(el(A2uiSurface, { surface, chatId: "test", rich: true, inChat: true }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const labels = tree.findAllByType("T" as never).map(node => node.props.children);
+  for (const label of [title, detail, "Request changes, Approve"]) assert.ok(labels.includes(label), label);
+  assert.equal(tree.findByType("Badge" as never).props.label, "Needs review");
+  assert.equal(tree.findByType("Badge" as never).props.tone, "accent");
+  assert.equal(tree.findAllByType("TextInput" as never).length, 0);
+  assert.equal(tree.findAllByType("Button" as never).length, 0);
+  await act(async () => tree.findByProps({ accessibilityLabel: `Respond: ${title}` }).props.onPress());
+  const modal = tree.findByType("Modal" as never);
+  const [body, footer] = modal.findAllByType("ScrollView" as never);
+  assert.equal(body.findAllByType("T" as never).filter(node => node.props.children === title).length, 1);
+  assert.equal(body.findByType("Button" as never).props.title, "Request changes");
+  assert.equal(footer.findByType("Button" as never).props.title, "Approve");
+  assert.equal(body.findByType("Badge" as never).props.tone, "accent");
+  assert.equal(footer.findByType("Button" as never).props.variant, "accent");
+  await act(async () => body.findByType("TextInput" as never).props.onChangeText("Check wording"));
+  await act(async () => body.find(node => node.props.accessibilityState?.expanded === false).props.onPress());
+  assert.ok(body.findAllByType("T" as never).some(node => node.props.children === detail));
+  assert.equal(body.findByType("TextInput" as never).props.value, "Check wording");
+  assert.deepEqual(calls.actions, []);
+});
+
+test("literal initial values stay editable and separate in the mobile form", async t => {
+  const calls=makeCalls();
+  const {A2uiSurface}=loadSurface(calls);
+  const surface=makeSurface({dataModel:{},components:[
+    {id:'root',component:'Column',children:['a','b','c','d']},
+    {id:'a',component:'TextField',label:'Note',value:'Initial'},
+    {id:'b',component:'CheckBox',label:'Include',value:true},
+    {id:'c',component:'Slider',label:'Count',min:0,max:10,value:4},
+    {id:'d',component:'DateTimeInput',label:'Day',value:'2026-12-06',enableDate:true},
+  ]});
+  const screen=await mount(el(A2uiSurface,{surface,chatId:'test',rich:true}));t.after(screen.unmount);
+  const field=(name:string)=>screen.root.root.findByProps({accessibilityLabel:name}).props;
+  await act(async()=>field('Note').onChangeText('Changed'));
+  await act(async()=>field('Include').onPress());
+  await act(async()=>field('Increase Count').onPress());
+  await act(async()=>field('Day').onChangeText('2026-12-10'));
+  assert.equal(field('Note').value,'Changed');
+  assert.equal(field('Include').accessibilityState.checked,false);
+  assert.equal(field('Day').value,'2026-12-10');
+  assert.ok(screen.root.root.findAllByType('T' as never).some(item=>item.props.children==='5'));
+  assert.deepEqual(calls.actions,[]);
 });
 
 function makeSurface(overrides: Partial<A2uiSurfaceData> = {}): A2uiSurfaceData {
@@ -283,7 +703,7 @@ test("Mobile A2uiSurface renders Basic Catalog inputs, updates bound dataModel, 
   assert.deepEqual(calls.openedLinks, ["https://botkins.app/faq"]);
 });
 
-test("Mobile A2uiSurface rich-cards-off mode renders text summary plus interactive action buttons", async (t) => {
+test("a stale rich-cards-off preference cannot strip native controls or action routing", async (t) => {
   const calls = makeCalls();
   const { A2uiSurface } = loadSurface(calls);
 
@@ -291,10 +711,8 @@ test("Mobile A2uiSurface rich-cards-off mode renders text summary plus interacti
   t.after(screen.unmount);
 
   const tree = screen.root.root;
-  // No TextInput / Switch in plain fallback
-  assert.equal(tree.findAllByType("TextInput" as never).length, 0);
-  assert.equal(tree.findAllByType("Switch" as never).length, 0);
-  // Action buttons remain clickable
+  assert.ok(tree.findAllByType("TextInput" as never).length);
+  assert.ok(tree.findAllByType("Tap" as never).some(node => node.props.accessibilityRole === "checkbox"));
   const buttons = tree.findAllByType("Button" as never);
   assert.equal(buttons.length, 2);
   assert.equal(buttons[0].props.title, "Deploy now");
@@ -302,6 +720,52 @@ test("Mobile A2uiSurface rich-cards-off mode renders text summary plus interacti
     await buttons[0].props.onPress();
   });
   assert.equal(calls.actions.length, 1);
+});
+
+test("history presses respect receipts and incompatible built-ins without blocking new events", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  for (const state of ["dispatched", "dismissed"] as const) {
+    for (const fallback of [false, true]) await t.test(`${state} ${fallback ? "fallback" : "basic"}`, async t => {
+      const opposite = state === "dispatched" ? "dismiss" : "dispatch";
+      const surface = makeSurface({ state, dispatchedChatId: state === "dispatched" ? "target" : undefined,
+        components: [
+          { id: "root", component: "Column", children: [...(fallback ? ["unknown"] : []), "next", "opposite"] },
+          ...(fallback ? [{ id: "unknown", component: "HoloDeck" }] : []),
+          { id: "next", component: "Button", child: "label", action: { event: { name: "continue" } } },
+          { id: "label", component: "Text", text: "Continue" },
+          { id: "opposite", component: "Button", child: "other", action: { event: { name: opposite } } },
+          { id: "other", component: "Text", text: "Other" },
+        ],
+      });
+      const draw = (surface: A2uiSurfaceData) => el(A2uiSurface, { chatId: "c", inChat: true, rich: true, surface });
+      const screen = await mount(draw(surface));
+      t.after(screen.unmount);
+      const tree = screen.root.root;
+      if (state === "dismissed") await act(async () => tree.findByProps({ accessibilityLabel: "Show surface" }).props.onPress());
+      const button = (label: string) => tree.findByProps({ accessibilityLabel: label }).props;
+      const start = calls.actions.length;
+      await act(async () => button("Continue").onPress());
+      assert.equal(calls.actions.length, start + 1);
+      const payload = calls.actions[start][1] as { name: string; actionId: string };
+      assert.equal(payload.name, "continue");
+      let submitted = 0;
+      const chat = { id: "c", messages: [{ a2uiSurfaces: [surface] }] };
+      const ws = { chat: () => chat, state: { runs: [] }, save() {}, submit() { submitted++; } };
+      const outcome = handleChatA2uiAction(ws, "c", payload);
+      assert.equal(outcome.route, "bot");
+      assert.equal(handleChatA2uiAction(ws, "c", payload).idempotent, true);
+      assert.equal(submitted, 1);
+      assert.throws(() => handleChatA2uiAction(ws, "c", { ...payload, sourceComponentId: "opposite", name: opposite, actionId: "other" }), /already been/);
+      await act(async () => screen.root.update(draw(outcome.surface)));
+      // The fallback omits answered actions; the basic catalog retains a disabled button.
+      if (fallback) assert.equal(tree.findAllByProps({ accessibilityLabel: "Continue" }).length, 0);
+      else assert.equal(button("Continue").disabled, true);
+      const other = button("Other");
+      await act(async () => other.onPress());
+      assert.deepEqual({ disabled: other.disabled, extra: calls.actions.length - start - 1 }, { disabled: true, extra: 0 });
+    });
+  }
 });
 
 test("Mobile A2uiSurface renders dispatched Open chat jump button and dismissed collapsed state", async (t) => {
@@ -422,6 +886,23 @@ test("Mobile A2uiSurface renders Botkins Catalog (Chart, Table, ApprovalCard, Me
   t.after(sUnk.unmount);
   const contBtn = sUnk.root.root.findAllByType("Button" as never).find((b) => b.props.title === "Continue");
   assert.ok(contBtn, "Fallback action button must render for unknown catalog");
+
+  const history = (state: "dismissed" | "dispatched") => el(A2uiSurface, {
+    chatId: "chat-1", rich: true, inChat: true, surface: { ...unknownSurface, state, dispatchedChatId: "destination" },
+  });
+  await act(async () => sUnk.root.update(history("dispatched")));
+  const jump = sUnk.root.root.findAllByType("Button" as never).find(b => b.props.title === "Open chat");
+  assert.ok(jump, "Dispatched fallback must retain its destination");
+  await act(async () => jump.props.onPress());
+  assert.deepEqual(calls.openedChats, ["destination"]);
+  await act(async () => sUnk.root.update(history("dismissed")));
+  assert.ok(sUnk.root.root.findAllByType("Badge" as never).some(b => b.props.label === "Dismissed"));
+  assert.equal(sUnk.root.root.findAllByType("Button" as never).length, 0);
+  const show = sUnk.root.root.findAllByType("Tap" as never).find(b => b.props.accessibilityLabel === "Show surface");
+  assert.ok(show);
+  await act(async () => show.props.onPress());
+  assert.ok(sUnk.root.root.findAllByType("Button" as never).some(b => b.props.title === "Continue"));
+  assert.equal(calls.actions.length, 1, "Viewing history must not send another action");
 });
 
 test("Mobile A2uiSurface dispatches callAgentFunction and responds to pendingRendererCalls", async (t) => {
@@ -1287,7 +1768,7 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
   assert.deepEqual(lockCalls.patches.at(-1)?.[1], { surfaceId: "mob-lock-confirm", path: "/selectedPlan", value: "pro_plan" });
   assert.ok(tree1.findAllByType("Button" as never).some((b) => b.props.title === "Select pro_plan"));
 
-  // 2) Fallback (rich: false) enforces two-step confirmation for ActionRow unlock
+  // 2) An unknown component still has to use the safe action fallback.
   const fbCalls = makeCalls();
   const { A2uiSurface: FbSurface } = loadSurface(fbCalls);
   const fbData: A2uiSurfaceData = {
@@ -1295,7 +1776,8 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
     version: "1.0",
     catalogId: "https://botkins.app/a2ui/catalog/v1.json",
     components: [
-      { id: "root", component: "Column", children: ["arow"] },
+      { id: "root", component: "Column", children: ["arow", "future"] },
+      { id: "future", component: "FutureWidget" },
       {
         id: "arow",
         component: "ActionRow",
@@ -1432,7 +1914,7 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
   assert.equal(cancelBtns.length, 1, "Arming confirmation on List row 0 must NOT arm row 1");
 });
 
-test("Mobile A2uiSurface Phase 3: CardDeck peeking carousel, HeroArtifact all 8 variants, blurred sheet OptionList, and narrow-screen Phase 2 parity", async (t) => {
+test("Mobile A2uiSurface: vertical CardDeck, HeroArtifact variants, Frost OptionList and narrow screens", async (t) => {
   const calls = makeCalls();
   const { A2uiSurface } = loadSurface(calls);
 
@@ -1619,9 +2101,9 @@ test("Mobile A2uiSurface Phase 3: CardDeck peeking carousel, HeroArtifact all 8 
   const allTexts = () => tree.findAllByType("T" as never).map((n) => n.props.children);
   const allButtons = () => tree.findAllByType("Button" as never);
 
-  // Peeking carousel uses snapToInterval + decelerationRate="fast" and renders PipelineStepper.subtitle + HeroArtifact variants
+  // All steps share the body scroll, even on narrow phones.
   const snapScrollers = tree.findAllByType("ScrollView" as never).filter((s) => typeof s.props.snapToInterval === "number" && s.props.decelerationRate === "fast");
-  assert.equal(snapScrollers.length, 1, "CardDeck must render a horizontal peeking ScrollView with fast snap physics");
+  assert.equal(snapScrollers.length, 0);
   assert.ok(allTexts().includes("Release 0.17.35"), "Mobile PipelineStepper must render subtitle");
   assert.ok(allTexts().includes("Design sync conflict"), "HeroArtifact calendar title should render");
   assert.ok(allTexts().includes("95%"), "HeroArtifact metric-hero value should render");
@@ -2073,5 +2555,3 @@ test("Mobile A2uiSurface preview mode isolates all host fallbacks while keeping 
   });
   assert.equal(tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox")!.findAllByType("Polyline" as never).length, 0);
 });
-
-

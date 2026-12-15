@@ -108,11 +108,21 @@ async function chatSettings(t, projects = []) {
   return { screen, open, chat, changes };
 }
 
+test("Chat settings explain deferred reactions and undo the switch", async t => {
+  const { screen, changes } = await chatSettings(t);
+  const row = () => screen.root.root.findByProps({ title: "Real-time emoji reactions" }).props;
+  assert.match(row().subtitle, /with your next message/);
+  await act(async () => { row().onToggle(false); await settle(); });
+  assert.equal(row().toggled, false);
+  await act(async () => { changes.undoChange(changes.useChanges.getState().items[0]); await settle(); });
+  assert.equal(row().toggled, true);
+});
+
 test("Chat settings save one computer-qualified default on this phone and let No project clear it", async t => {
   const projects = ["A", "B"].map(host => ({ id: "p", name: "Work", ref: scopeId(host, "p"), hostName: host }));
   const { screen, open, changes } = await chatSettings(t, projects);
   const menus = () => screen.root.root.findAllByType("Menu").map(m => m.props);
-  const menu = () => menus()[menus().findIndex(m => m.title === "Pinned bots in Inbox") - 1];
+  const menu = () => menus()[menus().findIndex(m => m.title === "Chats in Inbox") - 1];
   assert.equal(menu().title, "Default project");
   const choose = index => act(async () => { menu().onPressAction({ nativeEvent: { event: menu().actions[index].id } }); await settle(); });
   assert.deepEqual(menu().actions.map(a => a.title), ["No project", "Work · A", "Work · B"]);
@@ -127,15 +137,15 @@ test("Chat settings save one computer-qualified default on this phone and let No
   assert.equal(menu().actions[2].state, "on");
 });
 
-test("Chat settings let a member choose the Inbox pin view on this phone and undo it", async t => {
+test("Chat settings let a member choose the Inbox chat view on this phone and undo it", async t => {
   const { screen, chat, changes } = await chatSettings(t);
-  const menu = () => screen.root.root.findAllByType("Menu").find(m => m.props.title === "Pinned bots in Inbox")!;
+  const menu = () => screen.root.root.findAllByType("Menu").find(m => m.props.title === "Chats in Inbox")!;
   assert.deepEqual(menu().props.actions.map(a => [a.title, a.state]), [["Half chat", "on"], ["Full chat", "off"]]);
   await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "full" } }); await settle(); });
   assert.equal(menu().props.actions[1].state, "on");
   assert.equal(chat.useChatPrefs.getState().botTap, "main");
   const [change] = changes.useChanges.getState().items;
-  assert.equal(change.title, "Pinned bots in Inbox");
+  assert.equal(change.title, "Chats in Inbox");
   await act(async () => { changes.undoChange(change); await settle(); });
   assert.equal(menu().props.actions[0].state, "on");
 });

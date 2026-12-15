@@ -134,7 +134,7 @@ export default function BotProactive() {
         <>
           <Group>
             <ChoiceMenu title="Check for changes" subtitle="A check with nothing new uses no model" value={String(p.every)} options={everyOptions} onChange={(v) => set({ every: Number(v) })} />
-            {rules.lookAround && <ChoiceMenu title="Look around" subtitle="Uses the model. Personal context adds news to your private Feed." value={String(p.sweepHours)} options={sweepOptions} onChange={(v) => set({ sweepHours: Number(v) })} />}
+            {rules.lookAround && <ChoiceMenu title="Look around" subtitle={WIZARD.lookAroundNote} value={String(p.sweepHours)} options={sweepOptions} onChange={(v) => set({ sweepHours: Number(v) })} />}
             <ChoiceMenu title="Most alerts a day" subtitle="For each person" value={String(p.maxPerDay)} options={capOptions} onChange={(v) => set({ maxPerDay: Number(v) })} />
             <ChoiceMenu
               title="Alerts go to"
@@ -180,23 +180,13 @@ export default function BotProactive() {
         </View>
       )}
       {!!p.nextReviewAt && <Row title="Planned follow-up" value={new Date(p.nextReviewAt).toLocaleString()} />}
-      {rules.all && !!p.coverageGaps?.length && (
-        <View>
-          <Label>Verification coverage</Label>
-          <Group>
-            {p.coverageGaps.map((gap) => (
-              <Row key={gap.domain} title={gap.message} />
-            ))}
-          </Group>
-        </View>
-      )}
       {!!p.learning?.rated && (
         <View>
           <Label>What helped</Label>
           <Group>
-            <Row title="Rated suggestions" value={String(p.learning.rated)} />
+            <Row title="Rated suggestions" value={String(p.learning.rated)} subtitle="Ratings guide future suggestions. To silence a topic, add it to Never tell me about." />
             {!!p.learning.preferred.length && <Row title="Preferred approaches" subtitle={p.learning.preferred.join(", ")} />}
-            {!!p.learning.retired.length && <Row title="Set aside" subtitle={p.learning.retired.join(", ")} />}
+            {!!p.learning.retired.length && <Row title="Less helpful" subtitle={p.learning.retired.join(", ")} />}
           </Group>
         </View>
       )}

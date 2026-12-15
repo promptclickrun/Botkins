@@ -2,6 +2,7 @@
 // `Notifier` connects it to workspace events and a Notification class supplied by main.mjs.
 import { resolveRoutineTargets } from "./link/notify-targets.mjs";
 import { allowsBot, isCreatorReviewedWorkerRun } from "./link/push.mjs";
+import { isSilent } from "./link/silent-reply.mjs";
 import { defaultSettings } from "./preferences.mjs";
 import { mentionTitle } from "./human-mentions.mjs";
 
@@ -61,16 +62,17 @@ export function decide(event, { settings, focused, now = new Date(), timeZone, m
     };
   }
   if (event.type === "request") {
-    const ownersToAnswer = event.request.kind === "permission" || event.request.kind === "secure";
+    const ownersToAnswer = event.request.ownerOnly || event.request.kind === "permission" || event.request.kind === "secure";
     // A question in a chat the owner is not one of the people of is for those people. A request
     // only the owner can answer still alerts the owner: nobody else can unblock the bot.
     if (!mine && !ownersToAnswer) return null;
     const memberApproval = event.request.askedBy && ownersToAnswer;
     if (!prefs.requests || (focused && !memberApproval)) return null;
     return {
-      title: botName + (event.request.kind === "permission" ? " needs your approval" : " has a question"),
-      body: firstLine(event.request.title) || "Open Botkins to respond.",
+      title: botName + (event.request.group ? " needs your response" : event.request.kind === "permission" ? " needs your approval" : " has a question"),
+      body: event.request.kind === "secure" ? "Open Botkins for secure input." : firstLine(event.request.title) || "Open Botkins to respond.",
       chatId: event.request.chatId,
+      ...(event.request.id && { requestId: event.request.id }),
     };
   }
   if (event.type === "reminder") {
@@ -113,7 +115,7 @@ export function decide(event, { settings, focused, now = new Date(), timeZone, m
   const { chat, run } = event;
   if (!run || run.notify === false || run.status === "Stopped" || run.status === "Working" || chat?.temporary) return null;
   if (state && isCreatorReviewedWorkerRun(run, chat, state)) return null;
-  const reply = chat?.messages?.findLast((m) => m.runId === run.id && m.role !== "user" && !m.interim);
+  const reply = chat?.messages?.findLast((m) => m.runId === run.id && m.role !== "user" && !m.interim && !isSilent(m.text));
   const botId = reply?.botId ?? event.bot?.id ?? chat?.botId ?? null;
   if (botId && !allowsBot(prefs, botId)) return null;
   const failed = run.status !== "Completed";
@@ -162,7 +164,7 @@ export class Notifier {
    * @param workspace a Workspace
    * @param options.Notification Electron's Notification class
    * @param options.focused () => boolean, whether the window is focused
-   * @param options.open (chatId) => void, shows the window on that chat
+   * @param options.open (chatId, requestId?) => void, shows the window on that chat
    * @param options.openSettings (tab) => void, opens one Settings section
    * @param options.act ({ botId, runId }, "take" | "later") => { chatId? }, what a proactive alert's button does
    */
@@ -241,7 +243,7 @@ export class Notifier {
       console.error("Notification:", error.message);
     }
   }
-  show({ title, body, chatId, settings, alert }) {
+  show({ title, body, chatId, requestId, settings, alert }) {
     if (!this.Notification?.isSupported?.()) return false;
     // Where the system shows buttons on a notification (macOS), an alert with an offer has them. Elsewhere a click opens the alert.
     const actions = alert?.offer && this.act ? ALERT_ACTIONS : [];
@@ -261,7 +263,7 @@ export class Notifier {
     });
     n.on("click", () => {
       drop();
-      if (chatId) this.open(chatId);
+      if (chatId) this.open(chatId, requestId);
       else if (settings) this.openSettings?.(settings);
     });
     n.on("close", drop);

@@ -348,6 +348,7 @@ export default function WorkerThread() {
       }
     >
       <LegendList<Entry>
+        scrollsToTop={false}
         style={{ flex: 1 }}
         data={entries}
         extraData={parentName + "\u0000" + row.label}

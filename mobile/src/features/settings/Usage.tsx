@@ -904,8 +904,10 @@ function UsageSummary({ host }: { host?: string | null }) {
   const plan = limits.items?.find((item) => limitLine(item));
   const plansLine = limits.supported === false ? "Update the app on your computer" : limits.error ? "Couldn't refresh limits" : plan ? `${plan.name || plan.provider} · ${limitLine(plan)}` : undefined;
   return (
-    <Page title="Usage" onRefresh={online ? pull : undefined} refreshing={pulling}>
+    <Page viewKey={period} onRefresh={online ? pull : undefined} refreshing={pulling} pinned={
       <Segmented options={periods.map((p) => ({ value: String(p.days) as Range, label: p.label }))} value={period} onChange={pick} />
+    }>
+      <Stack.Screen options={{ headerTitle: "Usage" }} />
       {!summary ? (
         !online ? (
           <EmptyState icon={ChartColumn} title="Can't reach your computer" text="Usage is read from your computer." />
@@ -1150,8 +1152,7 @@ function ReportPage() {
   );
 
   return (
-    <Page title="Usage report" onRefresh={online ? pull : undefined} refreshing={pulling}>
-      <Stack.Screen options={{ title: "Usage report" }} />
+    <Page viewKey={tab} onRefresh={online ? pull : undefined} refreshing={pulling} pinned={
       <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}>
         <View style={{ flex: 1 }}>
           <TabMenu tab={tab} onChange={setTab} />
@@ -1175,6 +1176,8 @@ function ReportPage() {
           }
         />
       </View>
+    }>
+      <Stack.Screen options={{ title: "Usage report", headerTitle: "Usage report" }} />
       {prompt.node}
       {multiHost && (
         <HostFilterMenu

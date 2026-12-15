@@ -44,7 +44,7 @@ function findChromiumBinary() {
   return null;
 }
 
-test("payment iframe allow-list matches the spec's 5 payment hosts and rejects spoofed or insecure URLs", () => {
+test("payment iframe allow-list accepts processor hosts and rejects spoofed or insecure URLs", () => {
   const allowedHosts = [
     "js.stripe.com",
     "JS.STRIPE.COM",
@@ -53,6 +53,7 @@ test("payment iframe allow-list matches the spec's 5 payment hosts and rejects s
     "checkoutshopper-live-us.adyen.com",
     "assets.braintreegateway.com",
     "checkout.shopifycs.com",
+    "checkout.pci.shopifyinc.com",
     "web.squarecdn.com",
     "sandbox.web.squarecdn.com",
     "pci-connect.squarecdn.com",
@@ -70,6 +71,8 @@ test("payment iframe allow-list matches the spec's 5 payment hosts and rejects s
     // HTTP downgrade on allow-listed host
     "http://js.stripe.com/v3/card.html",
     "http://checkout.shopifycs.com/card.html",
+    "https://checkout.pci.shopifyinc.com.example.org/card.html",
+    "https://checkout.pci.shopifyinc.com:8443/card.html",
     // Non-443 port on allow-listed host
     "https://js.stripe.com:8443/v3/card.html",
     // Credentials in URL
@@ -1617,4 +1620,3 @@ test("Round-2 #1, #2, #3, #4, #6, #7 regressions: durable lock, hydration/close,
     "background.mjs must wipe ask secrets on the duplicate-ask skip path",
   );
 });
-

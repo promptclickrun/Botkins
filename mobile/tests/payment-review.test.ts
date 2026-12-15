@@ -1,6 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isLinkReview, linkReviewDestination } from "../../desktop/src/shared/paymentReview";
+import { isLinkReview, linkReviewDestination, reviewWallet } from "../../desktop/src/shared/paymentReview";
+
+test("Wallet opens only from a host payment response and a dismissal denies once", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const view = { review: "one", cards: [{ key: "choice", brand: "Visa", last4: "1111" }], agent: "Test", merchant: "Books", origin: "https://books.example", items: [], costs: [], delivery: "Pickup", total: "$5 USD" };
+  await assert.rejects(reviewWallet(async () => ({ route: "bot", walletReview: view }), () => assert.fail()), /Wallet/);
+  await reviewWallet(async context => {
+    calls.push(context);
+    return { route: "payment", walletReview: view };
+  }, sheet => {
+    if (!sheet) return;
+    assert.deepEqual(calls, [{ openWallet: true }]);
+    sheet.decide(null);
+    sheet.decide("choice");
+  });
+  assert.deepEqual(calls[1], { review: "one", decision: "deny" });
+  assert.equal(calls.length, 2);
+});
 
 test("only the host review action returns an HTTPS Link destination to the tapping device", () => {
   assert.equal(isLinkReview("payment_approval_abc", "payment_review", "payment_review"), true);

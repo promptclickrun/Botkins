@@ -61,7 +61,7 @@ function cleanTitle(html) {
 function storyFrom(item, feed, now) {
   const publishedAt = [item.pubdate, item.published, item["dc:date"], item.updated]
     .filter((date) => date && !/^\d+$/.test(date)).map(Date.parse).find(Number.isFinite);
-  if (!(publishedAt <= now && publishedAt >= now - 72 * 3600_000)) return;
+  if (!(publishedAt <= now)) return;
   const url = publicUrl(item.link || item.alternate, feed.domains);
   if (!url || (url.pathname === "/" && !url.search)) return;
   url.hash = "";

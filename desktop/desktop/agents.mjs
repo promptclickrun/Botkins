@@ -239,6 +239,8 @@ export class Agents {
     const chatIds = new Set(chats.map((c) => c.id));
     // The views of MCP Apps in those chats are kept by their turns: removed before the turns are (desktop/mcp-apps.mjs).
     this.ws.mcpApps?.removeChats([...chatIds]);
+    this.ws.inbox?.removeChats([...chatIds]);
+    this.ws.panels?.widgets?.removeChats(chatIds);
     this.ws.deleteBotToolPolicies?.(id);
     this.state.bots = this.state.bots.filter((b) => b !== bot);
     this.state.chats = this.state.chats.filter((c) => !chatIds.has(c.id));
@@ -267,6 +269,7 @@ export class Agents {
     this.state.bots[0].hidden = false;
     this.ws.clearCatalogs();
     this.ws.save();
+    this.ws.inbox?.recheckAccess();
     if (bot.bundle?.skills) this.ws.integrations.removeBotSkills(bot);
     if (bot.catalogSkills) this.ws.integrations.removeBotCatalogSkills(bot);
     await this.deleteSessions(chats, memberSessions);
@@ -310,6 +313,7 @@ export class Agents {
     if (isRoutineChat(chat) && next.unread) next.unread = false;
     Object.assign(chat, next);
     this.ws.save();
+    if (next.archived === false) this.ws.inbox?.recover();
   }
   markChatsRead(ids) {
     if (!Array.isArray(ids)) throw new Error("Expected a list of chat ids");
@@ -343,6 +347,8 @@ export class Agents {
     this.assertIdle([chat], "chat");
     // Not while a job's setup, bring-in or removal is under way (desktop/jobs.mjs).
     if (chat.job) this.ws.jobs?.idle(chat);
+    this.ws.inbox?.removeChats([id]);
+    this.ws.panels?.widgets?.removeChats(new Set([id]));
     for (const item of chat.childWork ?? []) this.ws.childWork.stop(chat.id, item.id);
     this.state.chats = this.state.chats.filter((c) => c !== chat);
     // A job's worktree goes with it; its branch stays (desktop/jobs.mjs).

@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { _electron, expect } from "@playwright/test";
+import { seedApp } from "./starter.mjs";
+import { home } from "./welcome-helper.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "botkins-chat-media-"));
+seedApp(dir);
+const env = { ...process.env, BOTKINS_DATA_DIR: dir };
+delete env.ELECTRON_RUN_AS_NODE;
+const gif = Buffer.from("R0lGODlhDAAMAPAAAAAA/wAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAADAAMAAACCoSPqcvtD6OclBUAIfkEABQAAAAsAAAAAAwADACA/6UAAAAAAgqEj6nL7Q+jnJQVADs=", "base64");
+const path = join(dir, "local.gif");
+writeFileSync(path, gif);
+let app;
+try {
+  app = await _electron.launch({ args: ["."], env });
+  const page = await home(app);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
+  await app.evaluate(({ ipcMain }, path) => {
+    ipcMain.removeHandler("chooseFiles");
+    ipcMain.handle("chooseFiles", () => [{ path, name: "local.gif" }]);
+    ipcMain.removeHandler("send");
+    ipcMain.handle("send", (_event, chatId, text, options) => new Promise((resolve, reject) => {
+      globalThis.heldSend = { chatId, text, options, resolve, reject };
+    }));
+  }, path);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const choose = async name => {
+    await button("Attach files").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  const input = page.getByRole("combobox", { name: "Message" });
+  await expect(input).toHaveAttribute("placeholder", /Message Pip/);
+  await input.fill("Here");
+  await expect(input).toHaveValue("Here");
+  await choose("Draw a sketch");
+  await expect(button("Add")).toBeDisabled();
+  const canvas = page.locator(".sketch-dialog canvas");
+  const rect = await canvas.boundingBox();
+  await page.mouse.move(rect.x + 60, rect.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 140, rect.y + 140, { steps: 12 });
+  await page.mouse.up();
+  await button("Undo").click();
+  await expect(button("Add")).toBeDisabled();
+  await button("Redo").click();
+  await button("Add").click();
+  const sketch = page.locator(".composer-tile").first();
+  await expect(sketch.locator("img")).toBeVisible();
+  await expect(input).toHaveValue("Here");
+  const png = readFileSync(await sketch.getAttribute("title"));
+  assert.equal(png.subarray(1, 4).toString(), "PNG");
+  assert.ok(png.readUInt32BE(16) > 80 && png.readUInt32BE(16) < 1440, "crops to ink");
+  await choose("Choose files");
+  await expect(input).toHaveValue("Here");
+  await expect(page.locator(".composer-tile")).toHaveCount(2);
+  assert.equal(await app.evaluate(() => !!globalThis.heldSend), false);
+  await button("Send message").click();
+  await expect(page.locator("article.user")).toContainText("Here");
+  const sent = await app.evaluate(() => ({ text: globalThis.heldSend.text, options: globalThis.heldSend.options }));
+  assert.equal(sent.text, "Here");
+  assert.equal(sent.options.attachments.length, 2);
+  assert.ok(!JSON.stringify(sent).includes("data:image/"));
+  const local = page.locator("article.user .chat-carousel-slide .gif-player");
+  await expect(local.locator("canvas")).toHaveCount(1);
+  await page.getByRole("tab", { name: "Item 2 of 2: local.gif" }).click();
+  await expect(local.locator("img")).toBeVisible();
+  await local.getByRole("button", { name: "Pause GIF" }).click();
+  await expect(local.locator("canvas")).toBeVisible();
+  await local.getByRole("button", { name: "Play GIF" }).click();
+  await expect(local.locator("img")).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(local.locator("canvas")).toHaveCount(1);
+  await app.evaluate(() => globalThis.heldSend.reject(new Error("Offline")));
+  await expect(input).toHaveValue("Here");
+  await expect(page.locator(".composer-tile")).toHaveCount(2);
+  assert.deepEqual(errors, []);
+  console.log("Cropped sketch, local GIF playback and failed-send recovery passed.");
+} finally {
+  if (app) await app.close();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}

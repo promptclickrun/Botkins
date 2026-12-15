@@ -1,5 +1,6 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router, useLocalSearchParams } from "expo-router";
+import { useDraftExit } from "@/ui/useDraftExit";
 import { Bell, Check, CornerDownRight, MessageCircle, Minus, Monitor, Play, Send, Smartphone, Trash2, TriangleAlert, User } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Alert, View } from "react-native";
@@ -151,6 +152,8 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const canUse = useCan("routines", "use");
   const canDelete = useCan("routines", "delete");
   const [draft, setDraft] = useState<Draft>(() => draftOf(routine, botId ?? (shownBots.length === 1 ? shownBots[0].id : null), capabilities));
+  const [initialDraft] = useState(() => JSON.stringify(draft));
+  const exit = useDraftExit(initialDraft !== JSON.stringify(draft));
   const [saving, setSaving] = useState(false);
   // A saved routine shows its runs on a second tab ("routine-runs-v1"); an older computer has none.
   const hasRuns = !!routine && !!capabilities?.includes(ROUTINE_RUNS_CAP);
@@ -244,7 +247,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
     };
     const ok = routine ? await attempt(api.updateRoutine(routine.id, fields).then(() => true), "Saved") : await attempt(api.createRoutine({ botId: draft.botId, ...fields }), "Routine created");
     setSaving(false);
-    if (ok) router.back();
+    if (ok) exit.finish();
   };
 
   const remove = () => {
@@ -255,7 +258,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         text: "Delete",
         style: "destructive",
         onPress: () => {
-          router.back();
+          exit.finish();
           void attempt(api.deleteRoutine(routine.id), "Routine deleted");
         },
       },
@@ -263,8 +266,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   };
   const openChat = () => {
     if (!routine) return;
-    router.back();
-    openChatRoute(routine.id);
+    exit.leave(() => openChatRoute(routine.id));
   };
 
   return (

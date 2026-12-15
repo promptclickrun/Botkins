@@ -1433,8 +1433,14 @@ export class Router {
     for (const chat of this.ws.state.chats) {
       if (isRouterChoice(chat.model)) { const f = real(chat.model, chat); if (f) chat.model = f; else delete chat.model; }
       if (chat.planModel === ROUTER_MODEL) delete chat.planModel;
-      delete chat.router;
-      for (const member of Object.values(chat.members ?? {})) delete member?.router;
+      for (const holder of [chat, ...Object.values(chat.members ?? {})]) {
+        if (isRouterChoice(holder?.botModel)) {
+          const fallback = real(holder.botModel, holder);
+          if (fallback) holder.botModel = fallback;
+          else delete holder.botModel;
+        }
+        delete holder?.router;
+      }
     }
   }
   /**
@@ -1825,7 +1831,7 @@ export class Router {
         : null;
     }
     // Routine default (for routine chats) or a bot that explicitly chose Botkins Router itself.
-    const scoped = (routine ? this.ws.state.settings.routineModel : undefined) ?? (isRouterChoice(bot?.model) ? bot.model : undefined);
+    const scoped = (routine ? this.ws.state.settings.routineModel : undefined) ?? chat.botModel ?? bot?.model;
     if (isRouterChoice(scoped)) {
       return { level: levelOf(scoped), job: inherited?.job ?? run.id, depth: inherited?.depth ?? 0, source: "choice" };
     }

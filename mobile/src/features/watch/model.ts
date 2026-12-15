@@ -6,6 +6,7 @@ import { chatForTap } from "@/features/chat/habits";
 import { activityLabel, chatActivity } from "@/state/sessionActivity";
 import type { AppState, ChatView } from "@/state/store";
 import type { WireStatus } from "@/features/voice/phase";
+import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 
 export const WATCH_PROTOCOL = 1;
 export const WATCH_SNAPSHOT_BYTES = 32 * 1024;
@@ -32,6 +33,7 @@ export type WatchBot = {
 export type WatchMessage = { id: string; who: "you" | "bot"; text: string; at?: number; final: boolean };
 export type WatchChat = {
   id: string;
+  requestId?: string;
   botId: string;
   title: string;
   updatedAt: number;
@@ -112,7 +114,7 @@ function messageWho(message: Pick<Message, "role" | "from">): WatchMessage["who"
 
 function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMessage[] {
   const messages = (view?.messages ?? [])
-    .filter((message) => message.role !== "command" && !message.answer)
+    .filter((message) => message.role !== "command" && !message.answer && !isSilentMessage(message) && message.text?.trim())
     .slice(-WATCH_MESSAGE_LIMIT)
     .map((message, index) => ({
       id: messageId(message, view ? view.from + index : index),
@@ -121,7 +123,7 @@ function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMe
       ...(message.time !== undefined && { at: message.time }),
       final: !message.voicePartial && !message.interim,
     }));
-  if (messages.length || !chat.last || chat.last.role === "command") return messages;
+  if (messages.length || !chat.last || chat.last.role === "command" || isSilentMessage(chat.last) || !chat.last.text?.trim()) return messages;
   return [{
     id: `${chat.id}:last:${chat.last.time ?? chat.time}`,
     who: messageWho(chat.last),
@@ -129,6 +131,10 @@ function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMe
     at: chat.last.time,
     final: true,
   }];
+}
+
+export function watchRequestId(live: AppState["parts"]["live"], chatId: string) {
+  return live?.requests?.find(r => r.chatId === chatId && !r.nodeJob && r.id && r.id.length <= 200 && (!r.expiresAt || r.expiresAt > Date.now()))?.id;
 }
 
 /** One bounded Watch view, with no pairing fields or unrelated host data. */
@@ -143,6 +149,7 @@ export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId
   const view = summary ? state.chats[summary.id] : undefined;
   const chat: WatchChat | null = chatBot && summary ? {
     id: summary.id,
+    requestId: watchRequestId(state.parts.live, summary.id),
     botId: summary.botId,
     title: clip(summary.title, 300) || chatBot.name,
     updatedAt: summary.time,
@@ -220,7 +227,7 @@ export type WatchCommand =
   | { command: "release" }
   | { command: "endVoice" }
   | { command: "refresh" }
-  | { command: "openOnPhone"; chatId?: string };
+  | { command: "openOnPhone"; chatId?: string; requestId?: string };
 
 /** Only known controls with bounded IDs enter application code. */
 export function parseWatchCommand(value: unknown): WatchCommand | null {
@@ -230,6 +237,10 @@ export function parseWatchCommand(value: unknown): WatchCommand | null {
   if (command === "mute") return typeof input.value === "boolean" ? { command, value: input.value } : null;
   if (command === "openOnPhone") {
     const chatId = typeof input.chatId === "string" && input.chatId.length <= 200 ? input.chatId : undefined;
+    if (input.requestId !== undefined) {
+      if (!chatId || typeof input.requestId !== "string" || !input.requestId || input.requestId.length > 200) return null;
+      return { command, chatId, requestId: input.requestId };
+    }
     return { command, ...(chatId && { chatId }) };
   }
   if (command === "startVoice") {

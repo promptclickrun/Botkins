@@ -23,7 +23,7 @@
 .daybreak .daybreak-actions { position: absolute; right: 20px; top: 20px; display: flex; gap: 8px; align-items: center; z-index: 1; }
 .daybreak .daybreak-date { color: var(--ink); font-size: 0.96rem; font-weight: 550; padding-right: 132px; }
 .daybreak h1 { margin: 8px 0 15px; font-size: clamp(26px, 4.2cqi, 42px); line-height: 1.12; letter-spacing: -0.045em; max-width: 54%; text-wrap: balance; overflow-wrap: anywhere; }
-.daybreak-weather {
+.daybreak-conditions, .daybreak-weather {
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -38,9 +38,18 @@
   border-radius: 22px;
   cursor: pointer;
 }
+.daybreak-conditions { padding: 0; gap: 0; cursor: default; }
+.daybreak-conditions .daybreak-weather { background: none; border: none; min-width: 0; color: inherit; font: inherit; }
+.daybreak-refresh {
+  display: grid; place-items: center; flex: 0 0 40px; min-height: 40px; padding: 0;
+  background: none; color: inherit; border: 0; border-radius: 50%; cursor: pointer;
+}
+.daybreak-refresh:disabled { opacity: .55; cursor: default; }
+.daybreak-refresh[aria-busy=true] { cursor: progress; }
+.daybreak-refresh:hover, .daybreak-conditions .daybreak-weather:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
 .daybreak-weather svg { flex-shrink: 0; }
 .daybreak-weather:hover { background: var(--canvas); }
-.daybreak-weather:has(+ .daybreak-warning), .daybreak-warning { max-width: 80%; text-wrap: balance; }
+.daybreak-conditions:has(+ .daybreak-warning), .daybreak-warning { max-width: 80%; text-wrap: balance; }
 .daybreak-warning { display: flex; margin-top: 6px; min-height: 44px; color: #251805; background: #ffcf72; text-align: left; }
 .daybreak-warning:hover { background: #ffdc95; }
 .weather-warning { overflow-wrap: anywhere; white-space: pre-line; user-select: text; line-height: 1.45; }

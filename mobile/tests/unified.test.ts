@@ -842,6 +842,33 @@ test("routeMobileCall routes simulators.* by chatId without stripping args[0].ho
   );
 });
 
+test("Wallet reads and saves follow Settings, not scoped address data or a fallback computer", () => {
+  const ctx = { primaryId: "phone-host", settingsHostId: "selected", poolIds: ["phone-host", "selected", "other"] };
+  const profile = { contact: { name: scopeId("other", "example") }, addresses: [{ id: "addr" }] };
+  for (const method of ["walletProfile", "walletSaveProfile"]) {
+    const args = method === "walletProfile" ? [] : [profile];
+    assert.deepEqual(routeMobileCall(method, args, ctx), { kind: "single", hostId: "selected", args });
+    assert.deepEqual(routeMobileCall(method, args, { ...ctx, settingsHostId: null }), { kind: "single", hostId: ctx.primaryId, args });
+    assert.equal(routeMobileCall(method, args, { ...ctx, poolIds: [ctx.primaryId] }).kind, "unavailable");
+    assert.deepEqual(rescopeMobileResult(method, profile, "selected", ctx.primaryId), profile);
+  }
+  const args = [{ ...profile, hostId: "other" }];
+  assert.deepEqual(routeMobileCall("walletSaveProfile", args, ctx), { kind: "single", hostId: "selected", args });
+});
+
+test("Shop wallet calls follow Settings, never a scoped permission id or a fallback computer", () => {
+  const ctx = { primaryId: "phone-host", settingsHostId: "selected", poolIds: ["phone-host", "selected", "other"] };
+  const input = { action: "revoke", id: scopeId("other", "perm-1"), shop: scopeId("other", "example.com") };
+  const status = { connected: true, permissions: [{ id: "perm-1" }], orders: [{ id: "o1" }] };
+  for (const method of ["shopWalletStatus", "shopWalletAction"]) {
+    const args = method === "shopWalletStatus" ? [] : [input];
+    assert.deepEqual(routeMobileCall(method, args, ctx), { kind: "single", hostId: "selected", args });
+    assert.deepEqual(routeMobileCall(method, args, { ...ctx, settingsHostId: null }), { kind: "single", hostId: ctx.primaryId, args });
+    assert.equal(routeMobileCall(method, args, { ...ctx, poolIds: [ctx.primaryId] }).kind, "unavailable");
+    assert.deepEqual(rescopeMobileResult(method, status, "selected", ctx.primaryId), status);
+  }
+});
+
 test("routeMobileCall routes usage, usageTurns, usagePrices, and exportUsage* to settingsHostId", () => {
   const ctx = {
     primaryId: "host-mac",

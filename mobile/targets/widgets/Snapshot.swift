@@ -8,6 +8,23 @@ struct Snapshot: Decodable {
   let at: Double
   let inUse: String?
   let computers: [String: Computer]
+  let mission: Mission?
+
+  struct Mission: Decodable {
+    let at: Double
+    let state: String
+    let waiting, working: Int
+    let partial: Bool
+    let computer: String
+    let focus, outcome: Signal?
+
+    struct Signal: Decodable {
+      struct Target: Decodable { let kind, id: String; let at: Int? }
+      let host, computer, context, label: String
+      let bot: String?
+      let target: Target
+    }
+  }
 
   struct Computer: Decodable {
     let name: String
@@ -19,6 +36,46 @@ struct Snapshot: Decodable {
     let models: [String: String]
     /// The panels of the person's spaces ("spaces-v1"), pinned spaces first.
     let panels: [Panel]?
+    let widgets: [HomeWidget]?
+  }
+
+  /// Unlike the enclosing snapshot, all HomeWidget dates are Unix milliseconds.
+  struct HomeWidget: Decodable {
+    let id: String
+    let chatId: String
+    let title: String?
+    let style: String?
+    let kind: String?
+    let source: String?
+    let updatedAt: Double?
+    let everyMinutes: Int?
+    let stale: Bool?
+    let showNotes: Bool?
+    let showJoin: Bool?
+    let items: [Item]?
+    /// Custom artwork (WidgetArt.swift). Art this build can't read is dropped, never the widget.
+    let artwork: Artwork?
+    var art: Art? { artwork?.art }
+
+    private enum CodingKeys: String, CodingKey {
+      case id, chatId, title, style, kind, source, updatedAt, everyMinutes, stale, showNotes, showJoin, items
+      case artwork = "art"
+    }
+
+    struct Artwork: Decodable {
+      let art: Art?
+      init(from decoder: Decoder) throws { art = try? Art(from: decoder) }
+    }
+
+    struct Item: Decodable {
+      let label: String
+      let detail: String?
+      let value: Double?
+      let at: Double?
+      let until: Double?
+      let url: String?
+      let aisle: String?
+    }
   }
 
   /// A panel of a space, as its widget draws it: its title, the one thing it says, its space and its bot's Botkin.
@@ -52,6 +109,7 @@ struct Snapshot: Decodable {
     let pinned: Bool?
     let chat: BusyChat?
     let ask: String?
+    let requestId: String?
 
     struct BusyChat: Decodable, Hashable {
       let id: String
@@ -60,8 +118,8 @@ struct Snapshot: Decodable {
     }
 
     /// At work: anything but resting or waiting for the person.
-    var working: Bool { !["idle", "waiting", "sleeping", "happy", "completed", "error", "pending"].contains(state) }
-    var needsYou: Bool { state == "waiting" }
+    var working: Bool { !["idle", "waiting", "needs-input", "sleeping", "happy", "completed", "error", "pending"].contains(state) }
+    var needsYou: Bool { state == "waiting" || state == "needs-input" }
   }
 
   struct Chat: Decodable, Hashable {
@@ -181,8 +239,13 @@ enum Links {
 
   static func bot(_ id: String, host: String?, opens: String? = nil) -> URL { url("/bot/" + id, ["host": host, "opens": opens]) }
   static func chat(_ id: String, host: String?) -> URL { url("/chat/" + id, ["host": host]) }
+  static func request(_ id: String, host: String) -> URL { url("/mission", ["host": host, "kind": "request", "id": id]) }
   static func answer(request: String, chat: String, host: String?) -> URL { url("/answer", ["request": request, "chat": chat, "host": host]) }
   static func usage(host: String?) -> URL { url("/usage", ["host": host]) }
+  static func mission(_ signal: Snapshot.Mission.Signal?) -> URL {
+    guard let signal else { return URL(string: "botkins://")! }
+    return url("/mission", ["host": signal.host, "kind": signal.target.kind, "id": signal.target.id, "at": signal.target.at.map(String.init)])
+  }
   static func panel(_ id: String, space: String, host: String?) -> URL { url("/panel", ["id": id, "space": space, "host": host]) }
 }
 

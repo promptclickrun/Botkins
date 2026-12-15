@@ -1,7 +1,7 @@
 // The rail over the message box (src/shared/contextRail.ts), shared with the phone: one glass
 // capsule with a segment for each thing attached to the chat now. Which segments show, in what
 // order, the words each carries and what a screen reader hears. The phone runs these same cases
-// (mobile/tests/context-rail.test.ts imports this file).
+// (mobile/tests/desktop-shared.test.ts imports this file).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, pullsRailSegment, railFit, railProgress, railSegments } from "../src/shared/contextRail.ts";

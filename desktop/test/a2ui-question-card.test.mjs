@@ -307,12 +307,13 @@ test("Marketplace recipe botkins/question-card validates, expands, gates catalog
 
   assert.match(html, /a2ui-question-card/);
   assert.match(html, /Which channel should receive this update first\?/);
-  assert.match(html, /1\/2/);
-  assert.match(html, /role="tablist"/);
-  assert.match(html, /role="radiogroup"/);
+  assert.match(html, /How should I report back once the run finishes\?/);
+  assert.equal(html.match(/role="radiogroup"/g)?.length, 2);
+  assert.equal(html.match(/class="decision-pages/g)?.length, 1);
+  assert.equal(new Set([...html.matchAll(/type="radio" name="([^"]+)"/g)].map((match) => match[1])).size, 2);
   assert.match(html, /Canary testers/);
-  assert.match(html, /Continue/);
-  assert.doesNotMatch(html, /data-slot="back"/, "Back button should not render on step 1");
+  assert.match(html, /data-slot="submit"[^>]*><span[^>]*>Send</);
+  assert.doesNotMatch(html, /role="tablist"|data-slot="back"|Continue/);
 
   // Submitted state renders clean summary + preview Start over button.
   const submittedSurface = {
@@ -339,6 +340,75 @@ test("Marketplace recipe botkins/question-card validates, expands, gates catalog
   assert.match(submittedHtml, /Start over/);
 });
 
+test("continuous question forms focus missing answers, preserve drafts and omit skipped answers", async (t) => {
+  const executablePath = findChromiumExecutable();
+  if (!executablePath) return t.skip("Chromium not installed");
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 570 } });
+  page.setDefaultTimeout(3000);
+  const { outputFiles } = await build({
+    stdin: { resolveDir: join(repoRoot, "desktop/src"), loader: "tsx", contents: `
+      import { createRoot } from 'react-dom/client';
+      import { useState } from 'react';
+      import { QuestionCard } from './AskCards';
+      import A2uiQuestionCard from './A2uiQuestionCard';
+      import './style.css'; import './tokens.css';
+      const options = [{id:'a', label:'A'}, {id:'b', label:'B'}];
+      const questions = [
+        { id:'one', prompt:'First?', options, skippable:false },
+        { id:'two', prompt:'Second?', options, skippable:true },
+        { id:'three', prompt:'Third?', options, skippable:false, allowCustom:true },
+      ];
+      const root = createRoot(document.querySelector('main'));
+      function Quiz() {
+        const [answers, change] = useState({ two:{optionId:'a'}, three:{customText:'draft'} });
+        return <A2uiQuestionCard id="example" activeIndex={2} questions={questions} answers={answers}
+          onAnswersChange={change} onSubmit={answer => window.answer = answer} />;
+      }
+      root.render(<Quiz />);
+      window.nativeAsk = () => root.render(<QuestionCard req={{id:'ask', title:'Plans', questions}} botName="Alfie" count={1} />);
+    ` },
+    bundle: true, jsx: "automatic", write: false, outdir: "out", loader: { ".ttf": "empty", ".woff2": "empty" },
+    plugins: [{ name: "isolate-questions", setup(b) {
+      b.onLoad({ filter: /\/(Avatar|RemoteHosts)\.tsx$/ }, () => ({ contents: "export const BotAvatar = () => null, HostChip = () => null;" }));
+    } }],
+  });
+  await page.setContent("<main></main>");
+  await page.evaluate(() => { window.botkins = { respond: (_, answer) => { window.answer = answer; } }; });
+  for (const file of outputFiles) {
+    if (file.path.endsWith(".css")) await page.addStyleTag({ content: file.text });
+    if (file.path.endsWith(".js")) await page.addScriptTag({ content: file.text });
+  }
+  for (const native of [false, true]) {
+    if (native) {
+      await page.evaluate(() => { window.answer = null; window.nativeAsk(); });
+      await page.locator("textarea").fill("draft");
+      await page.getByRole("radio").nth(2).click();
+    }
+    const send = page.getByRole("button", { name: /^Send/ });
+    const footer = await send.boundingBox();
+    const scrolled = await page.locator(".decision-pages").evaluate(el => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    assert.ok(scrolled > 0);
+    assert.deepEqual(await send.boundingBox(), footer);
+    await send.click();
+    assert.ok(await page.getByRole("radio").first().evaluate(el => el === document.activeElement));
+    assert.ok(!await page.evaluate(() => window.answer));
+    await page.keyboard.press(native ? "ArrowDown" : "2");
+    assert.equal(await page.getByRole("radio", { checked: true }).count(), 2);
+    await page.getByRole("button", { name: "Skip" }).click();
+    assert.equal(await page.getByRole("textbox").inputValue(), "draft");
+    await page.getByRole("textbox").press("Control+Enter");
+    assert.deepEqual(await page.evaluate(() => window.answer), native
+      ? { action: "answer", answers: { one: "B", three: "draft" } }
+      : { one: { optionId: "b" }, three: { customText: "draft" } });
+  }
+});
+
 test("QuestionCard keeps the label and selected check readable under desktop button hover styles", async (t) => {
   const executablePath = findChromiumExecutable();
   if (!executablePath) return t.skip("Chromium not installed");
@@ -355,7 +425,7 @@ test("QuestionCard keeps the label and selected check readable under desktop but
         questions: [{ id: "design", prompt: "Which design?", options: [{ id: "a", label: "A" }] }],
       }],
     };
-    return renderToStaticMarkup(React.createElement(A2uiSurface, { surface, chatId: "review" }));
+    return renderToStaticMarkup(React.createElement(A2uiSurface, { surface, chatId: "review", preview: true }));
   };
   const css = ["style.css", "tokens.css", "a2uiSurface.css", "a2uiQuestionCard.css"]
     .map((file) => readFileSync(join(repoRoot, "desktop/src", file), "utf8")).join("\n");

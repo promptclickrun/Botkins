@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
-import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember } from "./parts.mjs";
+import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember, withoutWidgetCards } from "./parts.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { memberCanAccessTask, memberCanInterjectTask } from "./task-roles.mjs";
@@ -126,6 +126,21 @@ const POLICY = {
   botMemoryImportStatus: "owner",
   botMemoryImportConfirm: "owner",
   botMemoryImportCancel: "owner",
+  // External agents ("external-agents-v1"): strictly owner-device-only.
+  externalAgentsOverview: "owner",
+  externalAgentDetail: "owner",
+  externalAgentCreateInvitation: "owner",
+  externalAgentRevokeInvitation: "owner",
+  externalAgentSetRole: "owner",
+  externalAgentSetOverrides: "owner",
+  externalAgentSetSetup: "owner",
+  externalAgentRevoke: "owner",
+  externalAgentSaveRole: "owner",
+  externalAgentDeleteRole: "owner",
+  externalAgentIssueCredential: "owner",
+  externalAgentRotateCredential: "owner",
+  externalAgentRevokeCredential: "owner",
+  externalAgentAudit: "owner",
   // Owner relationships graph ("people-graph-v1"): strictly owner-only; peopleErase is OWNER_DEVICE_ONLY.
   peopleList: "owner",
   peopleRead: "owner",
@@ -172,6 +187,7 @@ const POLICY = {
   "chat.cardAction": "owner",
   "chat.a2uiAction": ["agents", "chat"],
   "chat.confirmRecipeWorkflow": "owner",
+  "chat.saveWidget": "owner",
   "chat.a2uiFunction": ["agents", "chat"],
   "chat.a2uiPatchData": ["agents", "chat"],
   forkChat: ["agents", "chat"],
@@ -489,6 +505,10 @@ const POLICY = {
   "mcpApps.readResource": ["mcp", "use"],
   "link.follow": ["agents", "view"],
   "link.unfollow": ["agents", "view"],
+  "link.peer.config": ["agents", "view"],
+  "link.peer.offer": ["agents", "view"],
+  "link.peer.candidate": ["agents", "view"],
+  "link.peer.close": ["agents", "view"],
   "link.profile.bind": ["settings", "view"],
   "link.profile.unbind": ["settings", "view"],
   "link.sync": ["agents", "view"],
@@ -669,6 +689,10 @@ const POLICY = {
   channelTest: "owner",
   channelLogs: "owner",
   channelNotifyDestinations: "owner",
+  walletProfile: "owner",
+  walletSaveProfile: "owner",
+  shopWalletStatus: "owner",
+  shopWalletAction: "owner",
   // Link Agent Wallet & payments ("payments-v1"): strictly owner-only.
   linkWalletStatus: "owner",
   linkWalletConnectStart: "owner",
@@ -1629,6 +1653,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
 export const OWNER_DEVICE_ONLY = new Set([
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "chat.confirmRecipeWorkflow",
+  "chat.saveWidget",
   "link.screen.tab",
   "inboxTodos",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
@@ -1644,6 +1669,7 @@ export const OWNER_DEVICE_ONLY = new Set([
   "link.credentials.protonPassInstall", "link.credentials.protonPassSignInStart", "link.credentials.protonPassSignInRead",
   "link.credentials.protonPassSignInInput", "link.credentials.protonPassSignInCancel", "link.credentials.protonPassDisconnect",
   "credentials", "removeCredential", "workflowCredentialChoices",
+  "walletProfile", "walletSaveProfile", "shopWalletStatus", "shopWalletAction",
   // A provider's key for image generation: set from the owner's phone or computer.
   "images.setKey",
   "nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeSetWholeComputer", "nodeSetExecMode",
@@ -1666,6 +1692,21 @@ export const OWNER_DEVICE_ONLY = new Set([
   // Opt-in phone geofence transitions (personal-continuity-spec.md §6.2 / §9): owner's phone only, never a gadget.
   "link.device.geofence",
   "peopleErase",
+  // External agents ("external-agents-v1"): creating invitations, credentials and standing access grants is strictly owner-device-only.
+  "externalAgentsOverview",
+  "externalAgentDetail",
+  "externalAgentCreateInvitation",
+  "externalAgentRevokeInvitation",
+  "externalAgentSetRole",
+  "externalAgentSetOverrides",
+  "externalAgentSetSetup",
+  "externalAgentRevoke",
+  "externalAgentSaveRole",
+  "externalAgentDeleteRole",
+  "externalAgentIssueCredential",
+  "externalAgentRotateCredential",
+  "externalAgentRevokeCredential",
+  "externalAgentAudit",
 ]);
 
 /** Whether a saved credential's reference ({ "$credential": id }) is anywhere in what was sent. */
@@ -1683,7 +1724,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (lookups.gadget) {
     // The readers stringify the chat id. Check exactly the chat they would open.
     const chatId = ["link.messages", "link.step", "link.push.activity"].includes(method) ? String(args[0]) : chatIdOf(method, args, lookups);
-    if ((method === "respond" && (lookup("request", args[0], lookups)?.dispatch || lookup("request", args[0], lookups)?.review)) || lookup("chat", chatId, lookups)?.hostDispatch)
+    if ((method === "respond" && (lookup("request", args[0], lookups)?.group || lookup("request", args[0], lookups)?.dispatch || lookup("request", args[0], lookups)?.review)) || lookup("chat", chatId, lookups)?.hostDispatch)
       return "Open the Teamwork request on the owner's computer or paired phone.";
     // What an owner's own phone or computer may do for the computer itself, a gadget may not.
     if (OWNER_DEVICE_ONLY.has(method)) return "Do that from your phone or computer.";
@@ -1872,7 +1913,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   const request = method === "respond" ? lookup("request", args[0], lookups) : null;
   // An approval can hold what a member is not sent (a plugin's whole description: each command and written value), so only the
   // owner answers one. The app's own test holds this line and the cut in filterParts (desktop/test/plugin-card-member.test.mjs).
-  if (request && (request.kind === "permission" || request.kind === "secure")) return "The owner needs to approve that request.";
+  if (request && (request.ownerOnly || request.kind === "permission" || request.kind === "secure")) return "The owner needs to approve that request.";
   if (method === "setBotFlags" && Object.keys(sharedBotFlags(args[1])).length && !hasAction(role.perms, "agents", "manage")) return "Your team role can't do that.";
   // With spaces ("spaces-v1": the app's snapshot has them), a call also needs the space of what it names.
   if (lookups.space) {
@@ -2200,7 +2241,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     ...(filteredTyping && Object.keys(filteredTyping).length > 0 && { typing: filteredTyping }),
     ...(filteredCompactions && Object.keys(filteredCompactions).length > 0 && { compactions: filteredCompactions }),
     // No approval and no secure input reaches a member's device: see `authorize` ("The owner needs to approve that request.").
-    requests: (live.requests ?? []).filter((request) => ownChats.has(request.chatId) && request.kind !== "permission" && request.kind !== "secure"),
+    requests: (live.requests ?? []).filter((request) => ownChats.has(request.chatId) && !request.ownerOnly && request.kind !== "permission" && request.kind !== "secure"),
     active: (live.active ?? []).filter((id) => ownChats.has(id)),
   };
   out.runs = (parts.runs ?? []).filter((run) => ownChats.has(run.chatId));
@@ -2211,6 +2252,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     const run = /^run:(.+)$/.exec(name);
     const id = chat?.[1] ?? run?.[1] ?? /^context:(.+)$/.exec(name)?.[1];
     if (id) out[name] = ownChats.has(id) ? parts[name] : null;
+    if (run && out[name]) out[name] = withoutWidgetCards(out[name]);
     if (chat) {
       const chatObj = (parts.chats ?? []).find((c) => c.id === chat[1]);
       if (!ownChats.has(chat[1]) || isGeofenceRoutineChat(chatObj)) {
@@ -2220,6 +2262,7 @@ export function filterParts(parts, principal, team, extra = {}) {
         out[name] = {
           ...out[name],
           messages: out[name].messages.map(sanitizeMessageForMember),
+          ...(Array.isArray(out[name].runs) && { runs: out[name].runs.map(withoutWidgetCards) }),
         };
       }
     }

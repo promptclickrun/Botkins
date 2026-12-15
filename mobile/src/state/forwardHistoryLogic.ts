@@ -62,6 +62,7 @@ const NON_FORWARDABLE_ROUTES = new Set([
   "open/chat/[id]",
   "open/answer",
   "open/usage",
+  "open/mission",
   "open/panel",
 ]);
 

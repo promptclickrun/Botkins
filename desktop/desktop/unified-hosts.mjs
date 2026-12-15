@@ -9,6 +9,10 @@
 // and route actions directly to that host without switching computers.
 
 import { OWNER_CALLS, ownerRoute } from "./owner-calls.mjs";
+import { SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
+
+// Private Wallet forms and shop grants follow the Settings computer only. Their values never pick a computer.
+const SETTINGS_WALLET_CALLS = new Set([...WALLET_PROFILE_METHODS, ...SHOP_WALLET_METHODS]);
 
 export const LOCAL_HOST_ID = "local";
 export const SCOPED_PREFIX = "rh~";
@@ -1309,6 +1313,20 @@ const HOST_SCOPED_CALLS = new Set([
   "setRoutineToolScope",
   "spaceToolScopes",
   "setSpaceToolScope",
+  "externalAgentsOverview",
+  "externalAgentDetail",
+  "externalAgentCreateInvitation",
+  "externalAgentRevokeInvitation",
+  "externalAgentSetRole",
+  "externalAgentSetOverrides",
+  "externalAgentSetSetup",
+  "externalAgentRevoke",
+  "externalAgentSaveRole",
+  "externalAgentDeleteRole",
+  "externalAgentIssueCredential",
+  "externalAgentRotateCredential",
+  "externalAgentRevokeCredential",
+  "externalAgentAudit",
 ]);
 
 // Host-level settings route before scanning arguments. Names and form values are never routes.
@@ -1316,6 +1334,10 @@ const SETTINGS_ONLY = new Set([
   "saveSkill", "addSkillFolder", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
   "saveMcpServer", "importMcpServers", "importMcpServerFile", "mcpCatalog.add",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
+  "externalAgentsOverview", "externalAgentDetail", "externalAgentCreateInvitation", "externalAgentRevokeInvitation",
+  "externalAgentSetRole", "externalAgentSetOverrides", "externalAgentSetSetup", "externalAgentRevoke",
+  "externalAgentSaveRole", "externalAgentDeleteRole", "externalAgentIssueCredential", "externalAgentRotateCredential",
+  "externalAgentRevokeCredential", "externalAgentAudit",
   ...OWNER_CALLS.filter((name) => {
     const { capability } = ownerRoute(name);
     // Grants and audit can name scoped entities, unlike host-level vault forms.
@@ -1338,6 +1360,7 @@ const SETTINGS_ONLY = new Set([
  *   - `{ kind: "fanout", calls: [{ hostId, name, args }] }` (for multi-host batches like `markChatsRead` / `reorderBots`)
  */
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "chat.saveWidget",
   "chat.confirmRecipeWorkflow",
   "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
   "workflowRespondApproval", "reviewTask", "taskStageGate", "moveTask",
@@ -1388,14 +1411,14 @@ export function hostListRoute(name, args = []) {
 export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID, availableHostIds = null } = {}) {
   // Only remoteWindow's guarded, bound route may carry personal titles.
   if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
-  // A model list asked for one computer goes there, never to the Settings computer.
-  const listed = hostListRoute(name, args);
-  if (listed) {
-    if (listed.hostId === LOCAL_HOST_ID) return { kind: "local", args: listed.args };
-    if (Array.isArray(availableHostIds) && !availableHostIds.includes(listed.hostId)) {
-      return { kind: "unavailable", hostId: listed.hostId, error: "That computer is not connected." };
+  // Wallet form values never select a computer. Model lists can explicitly name theirs.
+  const target = SETTINGS_WALLET_CALLS.has(name) ? { hostId: settingsHost, args } : hostListRoute(name, args);
+  if (target) {
+    if (target.hostId === LOCAL_HOST_ID) return { kind: "local", args: target.args };
+    if (Array.isArray(availableHostIds) && !availableHostIds.includes(target.hostId)) {
+      return { kind: "unavailable", hostId: target.hostId, error: "That computer is not connected." };
     }
-    return { kind: "remote", hostId: listed.hostId, name, args: listed.args };
+    return { kind: "remote", hostId: target.hostId, name, args: target.args };
   }
 
   // Only the panel or decision target determines the computer. Don't inspect or rewrite

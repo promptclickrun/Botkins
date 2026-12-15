@@ -843,6 +843,7 @@ export function WorkflowsView({
         )}
 
         <WorkflowInspector
+          host={state.remote?.using}
           workflow={draft}
           node={selectedNode}
           analysis={selectedNode ? analysis[selectedNode.id] : undefined}
@@ -881,8 +882,10 @@ export function WorkflowsView({
             try {
               const r = await api.workflowRespondApproval(runId, nodeId, decision, note);
               setSelectedRunId(r.id);
+              return true;
             } catch (err) {
               fail(err);
+              return false;
             }
           }}
           onCancelRun={async (runId) => {

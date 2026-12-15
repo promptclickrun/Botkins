@@ -623,7 +623,7 @@ dialog p {
   z-index: 5;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 17px;
   box-shadow: var(--shadow);
   max-height: min(300px, 37vh);
   overflow: auto;
@@ -641,10 +641,15 @@ dialog p {
   color: var(--muted);
   padding: 6px 8px;
 }
-.slash-menu button {
-  display: flex;
+.slash-menu button,
+.slash-menu .argument-help {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  overflow-wrap: anywhere;
   text-align: left;
-  border-radius: var(--radius-sm);
+  border-radius: 11px;
   width: 100%;
   padding: 7px 8px;
   justify-content: space-between;
@@ -657,11 +662,14 @@ dialog p {
 }
 .slash-menu strong,
 .slash-menu small {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  display: block;
+  white-space: normal;
+  font-weight: 500;
 }
 .slash-menu small {
+  color: var(--muted);
+  margin-top: 2px;
+  font-weight: 400;
   font-size: calc(12px * var(--text-scale));
 }
 .slash-menu em {
@@ -1167,13 +1175,10 @@ article.user a {
   font-size: calc(13px * var(--text-scale));
   overflow-wrap: anywhere;
 }
-.side-answer > div:first-child,
-.request-heading {
+.side-answer > div:first-child {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.side-answer > div:first-child {
   justify-content: space-between;
 }
 .side-answer small {
@@ -1182,26 +1187,12 @@ article.user a {
 .request-panel {
   display: flex;
   flex-direction: column;
-  max-height: min(43vh, 390px);
-  overflow: hidden;
   margin-bottom: 10px;
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-}
-.request-heading {
-  flex: none;
-  padding: 12px 16px 4px;
-  font-size: calc(13px * var(--text-scale));
-}
-.request-heading > svg {
-  color: var(--warning);
-}
-.request-heading small {
-  margin-left: auto;
+  max-width: 600px;
 }
 .request-member {
   flex: none;
-  margin: 0 16px 3px 41px;
+  margin: 0 0 4px 38px;
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
 }
@@ -1209,14 +1200,9 @@ article.user a {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
 }
 .request-scroll {
   min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding: 6px 16px 8px;
   overflow-wrap: anywhere;
 }
 .request-title {
@@ -1261,26 +1247,12 @@ article.user a {
   border-color: var(--line-strong);
 }
 @media (max-height: 630px) {
-  .request-panel {
-    max-height: 40vh;
-  }
   .side-answer {
     max-height: 15vh;
-  }
-  .request-controls {
-    padding: 4px 8px;
   }
 }
 
 .request-label {
-  color: var(--muted);
-  font-size: calc(12px * var(--text-scale));
-}
-.request-raw {
-  margin: 7px 0;
-}
-.request-raw summary {
-  cursor: pointer;
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));
 }

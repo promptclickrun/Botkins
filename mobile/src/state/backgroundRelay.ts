@@ -12,7 +12,7 @@
  * lets an already-queued `link.unfollow` or `link.push.presence` finish cleanly. */
 export const BACKGROUND_GRACE_MS = 3_000;
 
-export type BackgroundReason = "upload" | "voice" | "watch" | "push" | "geofence";
+export type BackgroundReason = "upload" | "voice" | "watch" | "push" | "geofence" | "widgets";
 
 export type BackgroundPolicyOptions = {
   /** Delay before closing after entering background. Default BACKGROUND_GRACE_MS. */
@@ -112,7 +112,7 @@ export function createBackgroundController(options: BackgroundPolicyOptions): Ba
       return activeHolds.size > 0;
     },
     holds() {
-      const counts: Record<BackgroundReason, number> = { upload: 0, voice: 0, watch: 0, push: 0, geofence: 0 };
+      const counts: Record<BackgroundReason, number> = { upload: 0, voice: 0, watch: 0, push: 0, geofence: 0, widgets: 0 };
       for (const reason of activeHolds.values()) counts[reason]++;
       return counts;
     },

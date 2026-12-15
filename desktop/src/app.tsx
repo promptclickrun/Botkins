@@ -10,7 +10,7 @@ import { resolveSwitchHold, SWITCH_HOLD_MS } from "./transcriptViewport";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
 import { syncedSwitches, syncedWork } from "./shared/workStory";
 import { detectClientTimeZone } from "./shared/timezones";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { Activity, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Inbox as InboxIcon,
@@ -26,13 +26,17 @@ import {
   X,
   ShieldCheck,
 } from "lucide-react";
+import { useAssignment, AssignmentControls } from "./desk/Assignment";
+import { ViewSwitch, Wordmark, type Destination } from "./desk/Navigation";
+import { WorkspaceCanvas } from "./desk/WorkspaceCanvas";
+import { frontItem, studioThreads } from "./desk/workspaceModel";
 import CommandPalette from "./CommandPalette";
 import Inbox from "./InboxPage";
 import { inboxNeeds } from "./inboxQueue";
 import { useInboxDay } from "./useInboxDay";
 import { readStartScreen } from "./startScreen";
 import InboxSheet from "./InboxSheet";
-import { inboxBots, inboxMain, inboxSession } from "./inboxView";
+import { inboxBots, inboxMain, inboxSession, inboxThreadSession } from "./inboxView";
 import type { PaletteItem, PaletteSource } from "./shared/commandPalette";
 import { MOD, menuPlaces, placeLabel, placeOrder, type Arranged, type Place } from "./places";
 import { PlaceIcon } from "./PlaceIcon";
@@ -100,7 +104,7 @@ import DictationCapture from "./DictationCapture";
 import { memberTeam, teamCan } from "./teamAccess";
 import { chatMentionPeople } from "./peopleView";
 import { leftEmpty, newChatToReuse } from "./emptyChat";
-import { defaultThreadProject } from "./threadProject";
+import { defaultThreadProject, eligibleProject, threadProjects } from "./threadProject";
 import { allUnreadChats, botUnreadChats, keptUnread } from "./unread";
 import { chatsPageUnreadChats } from "./chatSections";
 import "glisse/styles.css";
@@ -110,6 +114,7 @@ import "./ui/liquid-glass/liquid-glass.css";
 import "./ui.css";
 import "./sidebar.css";
 import "./redo.css";
+import "./desk/desktop.css";
 
 // The remembered colors go on before anything is drawn.
 startAppearance();
@@ -132,9 +137,10 @@ function readSavedSideWidth(): number | null {
 // Work is three pages with tabs between them (Routines, Projects, Tasks); Activity and Usage open from its top.
 // With Spaces ("spaces-v1"), a space's page and All spaces take the Today page's place (src/SpacePage.tsx).
 // All is the side menu's last place: every place as a tile (src/AllPage.tsx).
-type Page = "Home" | "Inbox" | "Bots" | "Today" | "Chats" | "Wiki" | "Market" | WorkTab | "Activity" | "Usage" | "Space" | "AllSpaces" | "All";
+type Page = "Canvas" | "Home" | "Inbox" | "Bots" | "Today" | "Chats" | "Wiki" | "Market" | WorkTab | "Activity" | "Usage" | "Space" | "AllSpaces" | "All";
 const WORK_PAGES: Page[] = [...WORK_TABS, "Activity", "Usage"];
 type Modal = "" | "bot" | "chat" | "group" | "account" | "settings" | "model";
+type ChatPlace = "Chats" | "Home" | "Inbox";
 const personalChat = (chat: Chat) =>
   !chat.hostDispatch && !chat.archived && (!chat.main || !!(chat.count ?? chat.messages.length)) && !chat.botIds && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
 // Worked out once per list of chats (the window keeps the list as the same array until a chat changes).
@@ -280,6 +286,10 @@ function App() {
   }, [marketHostKey]);
   const [startScreen] = useState(readStartScreen);
   const [page, setPage] = useState<Page>(() => startScreen === "inbox" ? "Inbox" : "Home");
+  const [studioRequest, setStudioRequest] = useState<{ chatId: string; session: string; panelId?: string }>();
+  const lastStudio = useRef<{ chatId: string; session: string } | undefined>(undefined);
+  const assignment = useAssignment(state, page === "Inbox" || page === "Canvas");
+  const briefKey = JSON.stringify(["briefing", assignment.session]);
   const [savedSideWidth, setSavedSideWidth] = useState<number | null>(readSavedSideWidth);
   const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
   const [resizingSide, setResizingSide] = useState(false);
@@ -291,13 +301,16 @@ function App() {
   const [routeChatId, setChatId] = useState("");
   const inbox = useMemo(() => page === "Inbox" && state ? inboxBots(state) : undefined,
     [page, state?.bots, state?.chats, state?.team, state?.remote]);
-  const [sheetSession, setSheetSession] = useState("");
+  const [sheetOrigin, setSheetOrigin] = useState<{ session: string; pin: boolean; full: boolean }>();
   const cancelInboxOpen = useRef<(() => void) | null>(null);
   const sheetChat = inbox && routeChatId ? state?.chats.find(c => c.id === routeChatId) : undefined;
-  const sheet = !!(sheetChat && inbox && state && sheetSession === inboxSession(state) &&
-    inbox.all.some(b => b.id === sheetChat.botId && inboxMain(state, b)?.id === routeChatId));
+  const inboxChat = !!(sheetChat && inbox && state && sheetOrigin && (sheetOrigin.pin
+    ? sheetOrigin.session === inboxSession(state) && inbox.all.some(b => b.id === sheetChat.botId && inboxMain(state, b)?.id === routeChatId)
+    : sheetOrigin.session === inboxThreadSession(state, sheetChat)));
   // Never render, mark read or send through a stale sheet after a role, host or viewer change.
-  const chatId = page === "Inbox" && !sheet ? "" : routeChatId;
+  const chatId = page === "Inbox" && !inboxChat ? "" : routeChatId;
+  const sheet = inboxChat && !sheetOrigin?.full;
+  const fullInbox = inboxChat && !sheet;
   useEffect(() => { if (routeChatId && !chatId) setChatId(""); }, [routeChatId, chatId]);
   // Thinking that grows shows only in its own chat (src/hotState.ts, subscribeLive): beside Threads
   // or on Main the window draws again for it only when it is the open chat's. Other pages may show
@@ -311,17 +324,23 @@ function App() {
   const pendingSpaceRef = useRef<{ space: string; panel?: string } | null>(null);
   /** The bot whose page is open, or "". */
   const [profileId, setProfileId] = useState("");
+  // A profile can cover Inbox without changing page. A late creation must not open
+  // over that profile, a different thread, or even a later visit to Inbox.
+  const inboxVisit = useMemo(() => page === "Inbox" && !profileId && !routeChatId ? {} : null,
+    [page, profileId, routeChatId]);
+  const currentInboxVisit = useRef(inboxVisit);
+  currentInboxVisit.current = inboxVisit;
   // Defer the main pane's route values so clicking a sidebar item updates the sidebar's selected
   // highlight in the press frame, and heavy page content follows in a low-priority commit.
   // When switching between chats, hold the previous thread rendered for up to 150 ms while the
   // target thread commits or hydrates so the viewport never flashes empty/stale for one frame.
   const pendingPage = useDeferredValue(page);
   // Expanding a sheet changes only the frame, not the chat, composer or transcript subtree.
-  const expandingMain = pendingPage === "Inbox" && page === "Home" && !!chatId;
-  const deferredPage = expandingMain ? page : pendingPage;
+  const expandingChat = pendingPage === "Inbox" && (page === "Home" || page === "Chats") && !!chatId;
+  const deferredPage = expandingChat ? page : pendingPage;
   const pendingChatId = useDeferredValue(chatId);
   // A loading frame between two Studio threads would unmount the project canvas and its drawer.
-  const deferredChatId = page === "Projects" || page === "Inbox" || expandingMain ? chatId : pendingChatId;
+  const deferredChatId = page === "Projects" || page === "Inbox" || expandingChat ? chatId : pendingChatId;
   const deferredSpaceId = useDeferredValue(spaceId);
   const deferredProfileId = useDeferredValue(profileId);
   const lastReadyChat = useRef<Chat | undefined>(undefined);
@@ -362,14 +381,21 @@ function App() {
   const pending = useSyncExternalStore(box.subscribe, () => box.rows(chatId));
   const pendingVisit = useRef<{ host: string; id: string } | null>(null);
   const [messageTarget, setMessageTarget] = useState<{ chatId: string; index: number } | null>(null);
+  const [requestTarget, setRequestTarget] = useState<{ host: string; chatId: string; id: string }>();
   const [modal, setModal] = useState<Modal>("");
   // The command palette (⌘K / Ctrl+K): src/CommandPalette.tsx.
   const [palette, setPalette] = useState(false);
+  // Inbox search, sidebar search and the keyboard shortcut share this palette.
+  const inboxSearch = !!inboxVisit && !modal;
   useEffect(() => () => cancelInboxOpen.current?.(), [modal, palette]);
   // A project the New chat dialog opens with (a project's Chats); cleared when the dialog closes.
   const [chatProject, setChatProject] = useState<string>();
+  const [creatingForStudio, setCreatingForStudio] = useState(false);
   useEffect(() => {
-    if (modal !== "chat") setChatProject(undefined);
+    if (modal !== "chat") {
+      setChatProject(undefined);
+      setCreatingForStudio(false);
+    }
   }, [modal]);
   /** An agent template from Marketplace › Agents that Create a bot opens filled in from. */
   const [botStart, setBotStart] = useState<MarketAgentTemplate>();
@@ -582,7 +608,7 @@ function App() {
   // view shows chats of several computers; a chat's turn runs on its own). The Home composer is the
   // first bot's.
   const chatHost = listHost(state, chat?.hostId);
-  const homeHost = listHost(state, state?.bots[0]?.hostId);
+  const homeHost = listHost(state, (assignment.bot ?? state?.bots[0])?.hostId);
   const chatModels = useModelCatalog(chatHost).models;
   const chatProviderDefault = useProviders(chatHost).providers?.find((p) => p.default)?.id;
   const homeModels = useModelCatalog(homeHost).models;
@@ -618,7 +644,7 @@ function App() {
     const now = leaving.current;
     if (!before.id || before.id === chatId || before.host !== host || now.sending || !now.state) return;
     const reopened = reopenedChats.current.delete(before.id);
-    if (leftEmpty(now.state.chats.find((c) => c.id === before.id), now.state, drafts.all()[before.id], reopened))
+    if (!drafts.attachments(before.id).length && leftEmpty(now.state.chats.find((c) => c.id === before.id), now.state, drafts.all()[before.id], reopened))
       void api.setChatFlags(before.id, { archived: true }).catch(() => {});
   }, [chatId, host]);
   // A reply that lands in the open chat marks it unread on the backend. It counts as read once the
@@ -648,14 +674,18 @@ function App() {
     if (look) applyAppearance(look);
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
-  const chatVisible = sheet || page === "Chats" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
+  const chatVisible = inboxChat || page === "Chats" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
   const onScreen = chatVisible && chatId && !modal ? chatId : null;
+  const visibleThread = useRef(onScreen);
+  visibleThread.current = onScreen;
   useEffect(() => {
     void api.viewing(onScreen).catch(() => {});
   }, [onScreen]);
   function nav(p: Page) {
     leave(() => {
       cancelInboxOpen.current?.();
+      setStudioRequest(undefined);
+      if (p !== "Tasks") setTaskTarget(t => t.create ? { n: 0 } : t);
       setPage(p);
       setChatId("");
       setProfileId("");
@@ -664,10 +694,6 @@ function App() {
       setError("");
     });
   }
-  /**
-   * Opens a chat. `place` is where it shows: "Chats" is Threads, beside the list of threads; "Home"
-   * is Main, beside the person's bots (a bot was picked, and this is its chat).
-   */
   /** Opens a worker as its own thread, beside Threads with its parent chat selected. */
   function openWorker(row: ChildWorkRow) {
     leave(() => {
@@ -677,17 +703,34 @@ function App() {
       setModal("");
     });
   }
-  function open(id: string, messageIndex?: number, place: "Chats" | "Home" | "Projects" = "Chats") {
+  function open(id: string, messageIndex?: number, place: ChatPlace | "Projects" = "Chats", requestId?: string) {
     leave(() => {
+      if (place === "Inbox") {
+        if (!inboxVisit || inboxVisit !== currentInboxVisit.current) return;
+        const current = updates.workspace();
+        if (!state || !current || inboxSession(state) !== inboxSession(current)) return;
+        const thread = current.chats.find(c => c.id === id);
+        const session = thread && inboxThreadSession(current, thread);
+        const previous = state.chats.find(c => c.id === id);
+        if (!session || (previous && inboxThreadSession(state, previous) !== session)) return;
+        setSheetOrigin({ session, pin: false, full: state.settings.inboxPinView === "full" });
+      }
       setWorker(undefined);
-      nav(place);
+      if (place === "Inbox") {
+        cancelInboxOpen.current?.();
+        setError("");
+      } else nav(place);
       pendingVisit.current = { host, id };
       setChatId(id);
       setMessageTarget(Number.isInteger(messageIndex) ? { chatId: id, index: messageIndex! } : null);
+      setRequestTarget(requestId ? { host, chatId: id, id: requestId } : undefined);
       setModal("");
       if (state?.chats.find((c) => c.id === id)?.unread && teamCan(state, "agents"))
         void api.setChatFlags(id, { unread: false }).catch(fail);
     });
+  }
+  function openInboxThread(id: string, at?: number) {
+    open(id, at, "Inbox");
   }
   function markChatsRead(ids: string[]) {
     if (!state || !teamCan(state, "agents") || ids.length === 0) return;
@@ -704,7 +747,19 @@ function App() {
   // Notification clicks open their chat.
   const openRef = useRef(open);
   openRef.current = open;
-  useEffect(() => api.onOpenChat((id) => openRef.current(id)), []);
+  useEffect(() => api.onOpenChat((id, requestId) => openRef.current(id, undefined, "Chats", requestId)), []);
+  useEffect(() => {
+    if (!requestTarget) return;
+    const { id, chatId: requested, host: origin } = requestTarget;
+    if (origin === host && requested === onScreen && (deferredChatId !== requested || deferredPage !== page)) return;
+    setRequestTarget(undefined);
+    if (origin !== host || requested !== onScreen || document.querySelector("dialog[open]")) return;
+    const live = state?.requests.find(item => item.chatId === requested && item.id === id);
+    if (!live || (live.expiresAt && live.expiresAt <= Date.now())) return;
+    const computer = state?.remote?.using ?? state?.remote?.unifiedHosts?.find(h => h.id === live.hostId);
+    if (!computer || computer.state === "online")
+      document.querySelector<HTMLButtonElement>(`.chat-main [data-response-id="request:${CSS.escape(id)}"]`)?.click();
+  }, [requestTarget, host, onScreen, deferredChatId, deferredPage, page, state?.requests, state?.remote]);
   useEffect(() => api.onOpenSettings((tab) => settingsRef.current(tab)), []);
   // An HTML app's answer waits in its chat's message box; the person reviews and sends it.
   useEffect(() => {
@@ -712,7 +767,9 @@ function App() {
     const place = ({ chatId, text }: { chatId?: string; text: string }) => {
       if (!chatId) return;
       setDrafts((prev) => ({ ...prev, [chatId]: prev[chatId]?.trim() ? prev[chatId] + "\n\n" + text : text }));
-      openRef.current(chatId);
+      // Keep a responding Studio frame alive in the same conversation, including
+      // the project dock and Inbox sheet. The person still decides whether to send.
+      if (visibleThread.current !== chatId) openRef.current(chatId);
     };
     void api.takePrefill().then((p) => p && place(p)).catch(() => {});
     return api.onPrefill(place);
@@ -790,7 +847,7 @@ function App() {
     else nav("Today");
   }
   /** Opens a chat the computer just made, once the window knows it. */
-  async function openNew(id: string, place: "Chats" | "Home" = "Chats") {
+  async function openNew(id: string, place: ChatPlace = "Chats") {
     receiveSnapshot(await api.snapshot());
     open(id, undefined, place);
   }
@@ -888,21 +945,21 @@ function App() {
     window.addEventListener("botkins-open-bot", show);
     return () => window.removeEventListener("botkins-open-bot", show);
   }, []);
-  async function newChat(id: string, place: "Chats" | "Home" = "Chats", projectId?: string) {
+  async function newChat(id: string, place: ChatPlace = "Chats", projectId?: string) {
     const key = projectId ? await api.startProjectChat([id], projectId) : await api.createChat(id);
     await openNew(key, place);
     return key;
   }
-  function newThread(id: string, place: "Chats" | "Home" = "Chats") {
+  function newThread(id: string, place: ChatPlace = "Chats") {
     return newChat(id, place, state && defaultThreadProject(state, id)?.id);
   }
   // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
   const keepsMain = !state?.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
   // A bot's Main chat shows on Main: it is what picking the bot there opens.
-  async function mainChat(id: string) {
-    if (!keepsMain) return newChat(id, "Home");
+  async function mainChat(id: string, place: ChatPlace = "Home") {
+    if (!keepsMain) return newChat(id, place);
     const key = await api.mainChat(id);
-    await openNew(key, "Home");
+    await openNew(key, place);
     return key;
   }
   function showInboxMain(b: Bot) {
@@ -912,8 +969,7 @@ function App() {
     const session = inboxSession(state);
     const full = state.settings.inboxPinView === "full";
     function show(id: string) {
-      if (full) setPage("Home");
-      else setSheetSession(session);
+      setSheetOrigin({ session, pin: true, full });
       setWorker(undefined);
       setMessageTarget(null);
       setChatId(id);
@@ -962,13 +1018,13 @@ function App() {
       if (cancelInboxOpen.current === cancel) void request().catch(finish);
     });
   }
-  function botChat(b: Bot) {
+  function botChat(b: Bot, place: ChatPlace = "Home") {
     leave(() => {
       cancelInboxOpen.current?.();
       // Settings › Chat › When you select a bot: "Main chat", when this computer keeps one.
       if (keepsMain && (state?.settings.botTap ?? "main") === "main" && state && teamCan(state, "chats", "create")) {
         markBotRead(b.id);
-        void mainChat(b.id).catch(fail);
+        void mainChat(b.id, place).catch(fail);
         return;
       }
       const chats = state?.chats.filter((c) => c.botId === b.id && personalChat(c)) ?? [];
@@ -982,9 +1038,9 @@ function App() {
         const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId, project);
         if (blank) {
           if (blank.archived) reopenedChats.current.add(blank.id);
-          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id, undefined, "Home")).catch(fail);
+          void api.setChatFlags(blank.id, { archived: false }).then(() => open(blank.id, undefined, place)).catch(fail);
         }
-        else void newChat(b.id, "Home", project?.id).catch(fail);
+        else void newChat(b.id, place, project?.id).catch(fail);
         return;
       }
       let visited: string | null = null;
@@ -998,17 +1054,44 @@ function App() {
         ?? recent[0];
       if (c) {
         markBotRead(b.id, c.id);
-        open(c.id, undefined, "Home");
+        open(c.id, undefined, place);
       } else {
         markBotRead(b.id);
-        if (state && teamCan(state, "chats", "create")) void newThread(b.id, "Home").catch(fail);
+        if (state && teamCan(state, "chats", "create")) void newThread(b.id, place).catch(fail);
         else nav("Chats");
       }
     });
   }
+  // The same send path as a thread, including attachments, mentions, model
+  // controls, interrupted sends and error recovery. Resolve the destination first.
+  async function startRequest(key: string) {
+    if (key === "home") return mainChat(state!.bots[0].id);
+    const { bot, project, session } = assignment;
+    const latest = updates.workspace();
+    if (!latest || !bot || inboxSession(latest) !== session || !inboxBots(latest).createWith.some(b => b.id === bot.id)) {
+      throw new Error("Choose a bot on the current computer.");
+    }
+    const currentBot = latest.bots.find(b => b.id === bot.id);
+    if (project && (!currentBot || !threadProjects(latest).some(p => p.id === project.id && eligibleProject(latest, currentBot, p)))) {
+      throw new Error("Choose an available project for this bot.");
+    }
+    const id = project ? await api.startProjectChat([bot.id], project.id)
+      : await api.createChat(bot.id);
+    const next = await api.snapshot();
+    if (session !== inboxSession(next) || !next.chats.some(c => c.id === id && c.botId === bot.id && (!project || c.projectId === project.id))) {
+      throw new Error("The thread is unavailable. Your message hasn't been sent.");
+    }
+    receiveSnapshot(next);
+    open(id);
+    return id;
+  }
   async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) {
+    const fresh = key === "home" || key === briefKey;
     const fileCount = options?.attachments?.length ?? 0;
     const rawPrompt = withRail(drafts.get(key).trim(), draftRefs[key]);
+    if (fileCount && /^\/(?:config|settings|theme|login|agents?|resume|new|clear|btw|ask|copy|compact)(?:\s|$)/i.test(rawPrompt)) {
+      throw new Error("Send attachments separately from this command.");
+    }
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);
@@ -1050,7 +1133,7 @@ function App() {
         clear();
         return;
       }
-      const id = key === "home" ? await mainChat(state!.bots[0].id) : key;
+      const id = fresh ? await startRequest(key) : key;
       if ((command === "model" || command === "models") && !args) {
         setModal("model");
         clear();
@@ -1088,7 +1171,7 @@ function App() {
         clear();
         onDispatch?.();
         const busyNow = id in (state?.streams ?? {});
-        const agent = key !== "home" && chat?.projectChat ? messageAgent(chat) : undefined;
+        const agent = !fresh && chat?.projectChat ? messageAgent(chat) : undefined;
         const useSend = Boolean(args.trim() || agent);
         void triggerCompaction(
           id,
@@ -1100,10 +1183,10 @@ function App() {
       const clientMessageId = crypto.randomUUID();
       const message = { role: "user" as const, clientMessageId, text: prompt, time: Date.now(),
         quote: options?.quote, attachments: options?.attachments, mentions: draftMentions[key], promptTags: options?.promptTags,
-        ...(key !== "home" && chat?.projectChat && { agent: messageAgent(chat) }) };
+        ...(!fresh && chat?.projectChat && { agent: messageAgent(chat) }) };
       const remote = state?.remote?.using;
       const legacy = remote && !remote.capabilities.includes("client-message-id-v1") ? {
-        from: key === "home" ? 0 : chat?.count ?? chat?.messages.length ?? 0,
+        from: fresh ? 0 : chat?.count ?? chat?.messages.length ?? 0,
         queued: new Set((state?.queued?.[id] ?? []).map(q => q.id)),
       } : undefined;
       const savedDraft = drafts.all()[key];
@@ -1112,7 +1195,7 @@ function App() {
       clear();
       onDispatch?.();
       try {
-        const agent = key !== "home" && chat?.projectChat ? messageAgent(chat) : undefined;
+        const agent = !fresh && chat?.projectChat ? messageAgent(chat) : undefined;
         const isOwnerDest = state?.remote?.using?.member !== true && !(chat as { createdBy?: string } | undefined)?.createdBy;
         const tz = isOwnerDest ? detectClientTimeZone() : undefined;
         await box.send(id, message, () => api.send(id, prompt, legacy ? { ...options, ...(agent && { agent }), ...(tz && { tz }) } : { ...options, clientMessageId, ...(agent && { agent }), ...(tz && { tz }) }), legacy);
@@ -1127,7 +1210,7 @@ function App() {
         throw error;
       }
       // A model picked in a project chat is for that one message: the next goes to the agent's default (the phone does the same).
-      if (chat?.projectChat && key !== "home" && agentPicks[chat.id]?.model) setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], model: undefined } }));
+      if (chat?.projectChat && !fresh && agentPicks[chat.id]?.model) setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], model: undefined } }));
       // Dispatch can succeed before the host has published the new row.
       void api.snapshot().then(receiveSnapshot).catch(fail);
       return true;
@@ -1139,16 +1222,20 @@ function App() {
     }
   }
   async function pickModel(key: string) {
-    if (key === "home") {
-      const id = await mainChat(state!.bots[0].id);
-      setDrafts((prev) => ({ ...prev, [id]: prev.home || "", home: "" }));
-      setDraftMentions((prev) => ({ ...prev, [id]: prev.home ?? [], home: [] }));
-      setDraftRefs((prev) => ({ ...prev, [id]: prev.home ?? [], home: [] }));
+    if (key === "home" || key === briefKey) {
+      const id = await startRequest(key);
+      if (drafts.attachments(key).length) {
+        drafts.setAttachments(id, drafts.attachments(key));
+        drafts.setAttachments(key, []);
+      }
+      setDrafts((prev) => ({ ...prev, [id]: prev[key] || "", [key]: "" }));
+      setDraftMentions((prev) => ({ ...prev, [id]: prev[key] ?? [], [key]: [] }));
+      setDraftRefs((prev) => ({ ...prev, [id]: prev[key] ?? [], [key]: [] }));
     }
     setModal("model");
   }
-  function prefill(text: string) {
-    setDrafts((p) => ({ ...p, [chatId]: text }));
+  function prefill(text: string, append = false) {
+    setDrafts((p) => ({ ...p, [chatId]: append && p[chatId]?.trim() ? p[chatId] + "\n\n" + text : text }));
     requestAnimationFrame(() =>
       document
         .querySelector<HTMLTextAreaElement>(
@@ -1179,29 +1266,31 @@ function App() {
     return base && { ...base, ...(setting.thinking && { reasoningEffort: setting.thinking }) };
   }
   function composer(key: string, placeholder: string) {
-    if (key !== "home" && chat?.hostDispatch) {
+    const briefing = key === briefKey;
+    const fresh = briefing || key === "home";
+    if (!fresh && chat?.hostDispatch) {
       return state?.streams[key] !== undefined
         ? <button className="secondary" onClick={() => void api.stop(key).catch(fail)}>Stop request</button>
         : null;
     }
-    const target = key === "home" ? state!.bots[0] : bot!;
-    const composerModels = key === "home" ? homeModels : chatModels;
-    const composerDefault = key === "home" ? homeProviderDefault : chatProviderDefault;
-    const chatPeople = key !== "home" && chat ? chatMentionPeople(state!, chat) : [];
+    const target = briefing ? assignment.bot! : fresh ? state!.bots[0] : bot!;
+    const composerModels = fresh ? homeModels : chatModels;
+    const composerDefault = fresh ? homeProviderDefault : chatProviderDefault;
+    const chatPeople = !fresh && chat ? chatMentionPeople(state!, chat) : [];
     const canTyping =
-      key !== "home" &&
+      !fresh &&
       chatPeople.length > 0 &&
       (!state?.remote?.using || state.remote.using.capabilities.includes("chat-typing-v1"));
-    const projectChat = key !== "home" && chat?.projectChat ? chat : undefined;
+    const projectChat = !fresh && chat?.projectChat ? chat : undefined;
     const agent = projectChat ? agentOf(projectChat) : undefined;
     // The coordinator answers on its own model and thinking when the person picks none (desktop/coordinator.mjs).
-    const picker = pickerHost(state, key === "home" ? target.hostId : chat?.hostId);
+    const picker = pickerHost(state, fresh ? target.hostId : chat?.hostId);
     const hostDefaults = picker.settings;
-    const canPick = picker.online && (key === "home" || key === chat?.id) && (projectChat ? picker.access.chat : picker.access.manage &&
-      (key === "home" || !picker.access.member || (!!picker.access.memberId && picker.access.memberId === chat?.createdBy)));
+    const canPick = picker.online && (fresh || key === chat?.id) && (projectChat ? picker.access.chat : picker.access.manage &&
+      (fresh || !picker.access.member || (!!picker.access.memberId && picker.access.memberId === chat?.createdBy)));
     const choice = projectChat ? agentPicks[projectChat.id]?.model ?? coordinatorDefault(projectChat, agent) ?? agent?.model ?? hostDefaults?.model
-      : (key !== "home" ? chat?.model : undefined) ?? (key !== "home" && isRoutineChat(chat) ? hostDefaults?.routineModel : undefined) ?? target.model ?? hostDefaults?.model;
-    const isGroupChat = !projectChat && key !== "home" && (chat?.botIds?.length ?? 0) > 1;
+      : (!fresh ? chat?.model : undefined) ?? (!fresh && isRoutineChat(chat) ? hostDefaults?.routineModel : undefined) ?? target.model ?? hostDefaults?.model;
+    const isGroupChat = !projectChat && !fresh && (chat?.botIds?.length ?? 0) > 1;
     const chatMembers = isGroupChat
       ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
       : undefined;
@@ -1213,8 +1302,8 @@ function App() {
         draftKey={key}
         selection={state!.remote?.selection}
         botId={(agent ?? target).id}
-        chatId={key === "home" ? undefined : key}
-        listPulls={key !== "home" && !!chat?.projectId && !memberHost && (!state?.remote?.using || state.remote.using.capabilities.includes("prs-v1"))}
+        chatId={fresh ? undefined : key}
+        listPulls={!fresh && !!chat?.projectId && !memberHost && (!state?.remote?.using || state.remote.using.capabilities.includes("prs-v1"))}
         sourceKey={JSON.stringify([state!.mcpServers, state!.skills, target.skillsOff, target.mcpOff, state!.plugins?.map((p) => [p.id, p.enabled, p.bots])])}
         placeholder={placeholder}
         model={choice ? modelLabel(choice, composerModels, composerDefault) : "Default"}
@@ -1223,8 +1312,11 @@ function App() {
         busy={state?.streams[key] !== undefined}
         busyDelivery={!teamCan(state!, "chats", "control") && state!.settings.busyDelivery === "interrupt" ? "queue" : state!.settings.busyDelivery ?? "steer"}
         sending={sending}
-        above={key !== "home"}
-        change={(value) => setDrafts((prev) => ({ ...prev, [key]: value }))}
+        above={!fresh || page === "Canvas"}
+        change={(value) => {
+          if (briefing && value) assignment.remember();
+          setDrafts((prev) => ({ ...prev, [key]: value }));
+        }}
         mentions={draftMentions[key]}
         setMentions={(list) => setDraftMentions((prev) => ({ ...prev, [key]: list }))}
         refs={draftRefs[key]}
@@ -1236,9 +1328,9 @@ function App() {
         botName={isGroupChat ? "The group" : (agent ?? target).name}
         botLook={(agent ?? target).look}
         botVoice={(agent ?? target).voice}
-        asking={key !== "home" && state!.requests.some((request) => request.chatId === key && !request.detached)}
+        asking={!fresh && state!.requests.some((request) => request.chatId === key && !request.detached)}
         noVoice={!!projectChat}
-        agent={projectChat ? (
+        agent={briefing ? <AssignmentControls value={assignment} fixedProject={page === "Canvas"} /> : projectChat ? (
           <AgentPicker
             bots={projectAgents(state!.projects?.find((p) => p.id === projectChat.projectId))}
             value={agent}
@@ -1246,7 +1338,7 @@ function App() {
             pick={(botId) => setAgentPicks((prev) => ({ ...prev, [projectChat.id]: { ...prev[projectChat.id], botId, model: undefined } }))}
           />
         ) : undefined}
-        startChat={key === "home" ? () => mainChat(target.id) : undefined}
+        startChat={fresh ? () => startRequest(key) : undefined}
         members={chatMembers}
         teammates={chatTeammates?.length ? chatTeammates : undefined}
         people={chatPeople.length ? chatPeople : undefined}
@@ -1437,11 +1529,12 @@ function App() {
       }
     : null;
   const pickFromPalette = (item: PaletteItem) => {
-    if (item.kind === "thread" || item.kind === "routine") open(item.target);
-    else if (item.kind === "message") open(item.target, item.messageIndex);
-    else if (item.kind === "bot") {
+    if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
+      const from = inboxSearch && item.kind === "message" ? state.chats.find(c => c.id === item.target)?.loaded?.from ?? 0 : 0;
+      open(item.target, item.messageIndex == null ? undefined : from + item.messageIndex, inboxSearch ? "Inbox" : "Chats");
+    } else if (item.kind === "bot") {
       const b = state.bots.find((x) => x.id === item.target);
-      if (b) botChat(b);
+      if (b) botChat(b, inboxSearch ? "Inbox" : "Home");
     } else if (item.kind === "project") projects({ projectId: item.target });
     else if (item.kind === "place") goPlace(item.target as Place | "All" | "Inbox");
     else if (item.kind === "setting") settings(item.target);
@@ -1449,7 +1542,7 @@ function App() {
   // "@bot prompt" in the palette: a new thread with that bot, the prompt sent at once.
   const paletteThread = (botId: string, prompt: string) =>
     void (async () => {
-      const id = await newThread(botId);
+      const id = await newThread(botId, inboxSearch ? "Inbox" : "Chats");
       const tz = state?.remote?.using?.member !== true ? detectClientTimeZone() : undefined;
       await api.send(id, prompt, tz ? { tz } : undefined);
     })().catch(fail);
@@ -1468,8 +1561,9 @@ function App() {
     setArranged(said);
     void api.setPreferences({ sidebar: next } as Parameters<typeof api.setPreferences>[0]).catch(fail);
   };
+  const inCanvas = deferredPage === "Canvas" && !deferredProfileBot && !hostDown && canInbox;
   const compacted = !collapsed && autoCompactSide(paneBeside, viewportWidth, sideKept);
-  const sideShown = !collapsed && !compacted;
+  const sideShown = !collapsed && !compacted && !inCanvas;
   // Which of Work's pages is open, as its side list names them.
   const workAt: WorkPlace | "" =
     page === "Routines" ? (routineSection === "workflows" ? "Workflows" : "Routines") : page === "Projects" || page === "Tasks" || page === "Activity" || page === "Usage" ? page : "";
@@ -1591,14 +1685,59 @@ function App() {
     onDragging: setResizingSide,
   };
   const shellStyle: CSSProperties | undefined = sideShown ? ({ "--side-col-width": sideWidth + "px" } as CSSProperties) : undefined;
+  function showStudio(id?: string, panelId?: string) {
+    if (!state) return;
+    const session = inboxSession(state);
+    const available = studioThreads(state, inCanvas ? assignment.project?.id : undefined);
+    const previous = lastStudio.current;
+    const target = id ? available.find(c => c.id === id) :
+      available.find(c => previous?.session === session && c.id === previous.chatId) ?? available[0];
+    if (!target) {
+      if (canStart && assignment.bot) {
+        setCreatingForStudio(true);
+        setChatProject(assignment.project?.id);
+        setModal("chat");
+      } else if (!state.bots.length && canCreateBot) actions.addBot();
+      else nav(placeAllowed("Chats") ? "Chats" : "All");
+      return;
+    }
+    open(target.id);
+    setStudioRequest({ chatId: target.id, session, panelId: panelId ?? frontItem(target)?.id });
+  }
+  const changeView = (view: Destination) => {
+    if (view === "Briefing") nav("Inbox");
+    if (view === "Canvas") {
+      if (chat?.projectId) assignment.setProject(chat.projectId);
+      nav("Canvas");
+    }
+    if (view === "Studio") showStudio();
+  };
+  const switcher = (current: Destination) => <ViewSwitch current={current} go={changeView}
+    enabled={!modal && !palette && !sheet && !deferredProfileBot} />;
+  const requestBox = inboxChat ? null : assignment.unavailable ?
+    <div className="brief-unavailable">
+      <span role="status">The selected bot or project is unavailable. Your draft is saved.</span>
+      <button type="button" className="btn soft" onClick={() => assignment.setProject("")}>Reset selection</button>
+    </div> : assignment.bot ? composer(briefKey, inCanvas ?
+    "Ask " + assignment.bot.name + (assignment.project ? " about " + assignment.project.name : "") + "…" : "What should we work on?") : null;
+  const studioProps = {
+    workspaceNavigation: canInbox ? switcher("Studio") : undefined,
+    studioRequest: studioRequest?.session === inboxSession(state) ? studioRequest : undefined,
+    studioOpened: (id: string) => {
+      lastStudio.current = { chatId: id, session: inboxSession(state) };
+      setStudioRequest(undefined);
+    },
+    onPaneBeside: setPaneBeside,
+  };
   return (
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
     <ModelPickerState.Provider value={state}>
     <ThinkingAppearance.Provider value={state.settings.appearance}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
-    <div className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
+    <div data-page={inCanvas ? "Canvas" : deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
       <aside aria-label="Side menu" inert={sheet}>
         <div className="team-head">
+          {sideShown && <Wordmark />}
           {sideShown ? <FoldSide fold={foldSide} what="side column" /> : (
             <button type="button" className="icon-btn" aria-label="Show side column" title={"Show side column (" + MOD + "B)"} onClick={foldSide}><PanelLeftOpen size={18} /></button>
           )}
@@ -1688,15 +1827,28 @@ function App() {
             </button>
           </div>
         )}
+        {inCanvas && !mainPending && <WorkspaceCanvas key={inboxSession(state)} state={state} assignment={assignment}
+          navigation={switcher("Canvas")} composer={requestBox} search={() => setPalette(true)}
+          activity={placeAllowed("Activity") ? work.activity : undefined}
+          openChat={id => open(id)} openStudio={showStudio} openTask={openTask}
+          newTask={placeAllowed("Tasks") && !memberHost ? () => {
+            nav("Tasks");
+            setTaskTarget(t => ({ create: true, projectId: assignment.project?.id, n: t.n + 1 }));
+          } : undefined}
+          openProject={id => projects({ projectId: id })} />}
         {!hostDown && !mainPending && showingInbox && canInbox && (
+          <Activity mode={fullInbox ? "hidden" : "visible"}>
           <Inbox
             state={state}
-            openChat={(id, at) => open(id, at)}
+            navigation={switcher("Briefing")}
+            composer={requestBox}
+            openStudio={showStudio}
+            openChat={openInboxThread}
             openTask={(task) => openTask(task.id, task.projectId)}
             openProject={(id) => projects({ projectId: id })}
             openActivity={work.activity}
             openMain={showInboxMain}
-            sheetOpen={sheet}
+            sheetOpen={inboxChat}
             search={() => setPalette(true)}
             allBots={canViewAgents && state.bots.length ? () => nav("Bots") : undefined}
             newBot={canCreateBot ? actions.addBot : undefined}
@@ -1704,6 +1856,7 @@ function App() {
             newGroup={inbox?.createWith.some((a, i, bots) => bots.some((b, j) => j > i && a.hostId === b.hostId)) ? () => setModal("group") : undefined}
             fail={fail}
           />
+          </Activity>
         )}
         {sheet && <div className="inbox-scrim" onClick={() => setChatId("")} />}
         {hostDown ? (
@@ -1712,7 +1865,7 @@ function App() {
           <div className="content">
             <LoadingGrid label="Loading" />
           </div>
-        ) : showingInbox && canInbox && !sheet ? null : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
+        ) : inCanvas || showingInbox && canInbox && !inboxChat ? null : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
           <div className="chat-with-list">
             <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
           </div>
@@ -1731,9 +1884,9 @@ function App() {
             openTasks={(taskId, filter) => openTask(taskId, workspaceProject.id, filter)}
           >
           <ChatView
+            {...studioProps}
             workspace={host}
             paneAsDrawer
-            listShown={sideShown}
             updates={updates}
             completions={completionByHost.get(host)!}
             onScreen={onScreen === deferredChat.id}
@@ -1772,13 +1925,12 @@ function App() {
           </ProjectWorkspace>
         ) : deferredChat && deferredBot ? (
           <div className={sheet ? "chat-with-list inbox-chat" : "chat-with-list"} role={sheet ? "dialog" : undefined}
-            aria-modal={sheet || undefined} aria-label={sheet ? "Main chat" : undefined}>
-          {sheet && <InboxSheet close={() => setChatId("")} expand={() => setPage("Home")} />}
+            aria-modal={sheet || undefined} aria-label={sheet ? (deferredChat.main ? "Main chat" : deferredChat.title || "Chat") : undefined}>
+          {sheet && <InboxSheet main={!!deferredChat.main} close={() => setChatId("")} expand={() => setSheetOrigin(origin => origin && { ...origin, full: true })} />}
           <ChatView
+            {...studioProps}
             workspace={host}
             paneAsDrawer={sheet}
-            listShown={!collapsed && !compacted}
-            onPaneBeside={setPaneBeside}
             row={
               deferredPage === "Home" && collapsed && canViewAgents && (deferredChat.botIds?.length ?? 0) <= 1 ? (
                 <BotRow state={state} bot={deferredBot} face={botActivity(state, deferredBot.id)} actions={actions} canAdd={teamCan(state, "agents", "create")} />
@@ -1791,7 +1943,9 @@ function App() {
             chat={deferredChat}
             pending={pending}
             bot={deferredBot}
-            back={() => sheet ? setChatId("") : nav("Chats")}
+            backToInbox={fullInbox}
+            threads={actions.showChats}
+            back={() => inboxChat ? setChatId("") : nav("Chats")}
             botSettings={() => settings("Bot")}
             prefill={prefill}
             pickModel={() => setModal("model")}
@@ -1885,7 +2039,7 @@ function App() {
                 }
               />
             )}
-            {deferredPage === "Inbox" && !canInbox && <AllPage state={state} waiting={waiting} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
+            {(deferredPage === "Inbox" || deferredPage === "Canvas") && !canInbox && <AllPage state={state} waiting={waiting} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
             {deferredPage === "Bots" && (
               <div className="page home-page" role="region" aria-label="All bots">
                 <div className="inbox-directory-head">
@@ -2073,13 +2227,14 @@ function App() {
         {(modal === "chat" || modal === "group") && canStart && (
           <NewChat
             key={inboxSession(state)}
-            state={inbox ? { ...state, bots: inbox.createWith } : state}
+            state={inbox && inboxVisit ? { ...state, bots: inbox.createWith } : state}
             groupOnly={modal === "group"}
             project={chatProject}
             fail={fail}
-            open={async (id) => {
-              receiveSnapshot(await api.snapshot());
-              open(id);
+            open={async id => {
+              if (!creatingForStudio) return openNew(id, inboxVisit ? "Inbox" : "Chats");
+              await openNew(id);
+              setStudioRequest({ chatId: id, session: inboxSession(state) });
             }}
           />
         )}
@@ -2098,7 +2253,7 @@ function App() {
               receiveSnapshot(await api.snapshot());
               setModal("");
               if (after?.setUp && proactiveTeam) botPage(id, true);
-              else await mainChat(id);
+              else await mainChat(id, inboxVisit ? "Inbox" : "Home");
             }}
           />
         )}

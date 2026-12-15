@@ -58,7 +58,7 @@ try {
       (b) => b.getBoundingClientRect(),
     );
     return {
-      scrolls: scroller.scrollHeight > scroller.clientHeight,
+      scrollable: !!el.closest("dialog:modal") && scroller.scrollHeight > scroller.clientHeight,
       contained:
         rect.left >= 0 &&
         rect.right <= innerWidth &&
@@ -73,13 +73,14 @@ try {
         ),
     };
   });
-  assert.ok(geometry.scrolls && geometry.contained, JSON.stringify(geometry));
+  assert.ok(geometry.scrollable && geometry.contained, JSON.stringify(geometry));
   if (process.env.BOTKINS_QA_DIR) {
     mkdirSync(process.env.BOTKINS_QA_DIR, { recursive: true });
     await page.screenshot({
       path: join(process.env.BOTKINS_QA_DIR, "approval.png"),
     });
   }
+  await page.keyboard.press("Escape");
   await send("/btw Is the pending note synthetic? Respond with Yes or No.");
   await expect(page.getByRole("region", { name: "Side answer" })).toContainText(
     /yes[.!]?$/i,
@@ -87,7 +88,15 @@ try {
   );
   assert.equal((await snap()).requests.length, 1);
   await button("Dismiss side answer").click();
-  await r.getByRole("button", { name: "Allow for this chat" }).click();
+  await page.locator(".composewrap .frost-trigger").click();
+  await r.locator(".request-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
+  const remember = r.getByRole("checkbox", { name: /allow/i });
+  if (await remember.isVisible()) {
+    await remember.check();
+    await r.getByRole("button", { name: "Always allow" }).click();
+  } else {
+    await r.getByRole("button", { name: "Allow for this chat" }).click();
+  }
   await expect
     .poll(
       async () =>
@@ -149,7 +158,7 @@ try {
     "A native side question worked during an approval. Global approve-all permitted the tool after grants were cleared. Returning to Ask and denying prevented the next invocation.",
   );
   console.log(
-    "At 760 × 560 a long actual SDK approval scrolled inside the chat with all buttons on screen. Remembering the MCP tool covered the next invocation. Live execution was visible before its result.",
+    "At 760 × 560 a long SDK approval scrolled inside the sheet with all buttons on screen. Remembering the MCP tool covered the next invocation. Live execution was visible before its result.",
   );
 } finally {
   await app.close();

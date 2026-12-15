@@ -1,0 +1,317 @@
+import { build } from "vite";
+import { chromium, expect } from "@playwright/test";
+import { defaultSettings } from "../desktop/preferences.mjs";
+import { Interactions } from "../desktop/interactions.mjs";
+import { EventEmitter, once } from "node:events";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+const out = process.env.OUT || "../chatview";
+mkdirSync(out, { recursive: true });
+const { output } = await build({ configLoader: "runner", logLevel: "error", build: { write: false } });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
+const rows = [];
+try {
+  for (const kind of ["short", "long", "group", "deny", "cancel", "review", "full", "blocked"]) {
+    const p = await browser.newPage({ viewport: { width: 1230, height: 820 }, reducedMotion: "reduce" });
+    p.setDefaultTimeout(3500);
+    const r = { kind, errors: [], wakes: 0, calls: [] };
+    rows.push(r);
+    p.on("pageerror", (e) => r.errors.push(e.message));
+    await p.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== "http://localhost") return route.abort();
+      const f = output.find((x) => "/" + x.fileName === url.pathname);
+      if (!f) return route.fulfill({ status: 204 });
+      return route.fulfill({
+        contentType: f.code
+          ? "application/javascript"
+          : f.fileName.endsWith(".css")
+            ? "text/css"
+            : f.fileName.endsWith(".ttf")
+              ? "font/ttf"
+              : "text/html",
+        body: f.code ?? Buffer.from(f.source),
+      });
+    });
+    const chat = {
+      id: "own-main",
+      botId: "one",
+      main: true,
+      title: "Main chat",
+      time: 1,
+      messages: [{ role: "assistant", text: "In Main", time: 1 }],
+    };
+    const events = new EventEmitter(),
+      host = new Interactions({
+        events,
+        notify() {},
+        save() {},
+        state: { chats: [chat], settings: {} },
+        projects: { folderFor: () => "/fixture" },
+      });
+    const snap = () => ({ requests: host.snapshot(), chats: [chat] });
+    let fail = ["short", "long", "group", "full", "blocked"].includes(kind);
+    await p.exposeFunction("respondFixture", async (id, a) => {
+      r.calls.push(a.action);
+      if (fail && a.action !== "draftGroup") {
+        fail = false;
+        return { error: "Fixture offline" };
+      }
+      host.respond(id, a);
+      return snap();
+    });
+    await p.addInitScript(
+      ({ settings, chat }) => {
+        const s = (window.fixture = {
+          settings: { ...settings, onboarded: true },
+          bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }],
+          chats: [chat],
+          requests: [],
+          sections: [],
+          runs: [],
+          streams: {},
+          intents: {},
+          panels: [],
+          projects: [],
+          tasks: [],
+          skills: [],
+          remote: { using: null, hosts: [], selection: 1 },
+        });
+        const subs = new Set();
+        window.update = (data) => {
+          Object.assign(s, data);
+          for (const f of subs) f(structuredClone(s));
+        };
+        window.botkins = new Proxy(
+          {
+            snapshot: async () => structuredClone(s),
+            subscribe(cb) {
+              subs.add(cb);
+              return () => subs.delete(cb);
+            },
+            inboxTodos: async () => ({ bots: [], items: [], assignment: "ready", reminders: true }),
+            providers: async () => [
+              { id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" },
+            ],
+            models: async () => [],
+            installedFaces: async () => [],
+            importableAgents: async () => [],
+            mainChat: async () => chat.id,
+            respond: async (id, a) => {
+              const result = await window.respondFixture(id, a);
+              if (result.error) throw Error(result.error);
+              window.update(result);
+            },
+          },
+          {
+            get: (o, k) =>
+              o[k] ?? (k.startsWith("on") || k.startsWith("subscribe") ? () => () => {} : async () => undefined),
+          },
+        );
+      },
+      { settings: defaultSettings, chat },
+    );
+    const btn = (name) => p.getByRole("button", { name, exact: true });
+    const shot = (s) => p.screenshot({ path: `${out}/${kind}-${s}.png` });
+    const measure = (loc) =>
+      loc.evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        return {
+          y: b.y,
+          h: b.height,
+          inView: b.top >= 0 && b.bottom <= innerHeight && b.left >= 0 && b.right <= innerWidth,
+          hit: el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)),
+        };
+      });
+    try {
+      await p.goto("http://localhost/index.html");
+      await btn("Scout, Main chat").click();
+      if (kind === "full") await btn("Expand Main chat").click();
+      const input = p.getByRole("combobox", { name: "Message", exact: true });
+      await input.fill("Local draft");
+      await p.locator(".chat-main").first().waitFor();
+      const asked = once(events, "request"),
+        task = { run: { id: "test" } },
+        question = { question: "Keep this layout?", choices: ["Yes", "No"], allowFreeform: false };
+      const approval = {
+        kind: "write",
+        title: "Review sample",
+        ...(kind === "review" ? { review: true, detail: "Fixture description. ".repeat(140) } : {}),
+      };
+      const long = {
+        question: "Design and opening",
+        topic: "Demo direction",
+        summary: "Choose a design and an opening for this example.",
+        questions: ["design", "opening"].map((id, i) => ({
+          id,
+          prompt: i ? "Which opening?" : "Which design?",
+          options: (i ? ["Home", "Dashboard", "Tasks", "Timeline"] : ["Ink", "Glass", "Paper", "Canvas"]).map(
+            (label) => ({ label, description: `Example ${label} with supporting details for this demonstration.` }),
+          ),
+        })),
+      };
+      const pending =
+        kind === "group"
+          ? host.stage(chat, task, [
+              { kind: "question", request: question },
+              { kind: "permission", request: approval },
+            ])
+          : kind === "review"
+            ? host.request(chat, task, { ...approval, kind: "permission" })
+            : kind === "deny"
+              ? host.permission(chat, task, approval)
+              : host.question(chat, task, kind === "long" ? long : question);
+      pending.then(
+        (a) => {
+          r.wakes++;
+          r.answer = a;
+        },
+        (e) => (r.rejection = e.message),
+      );
+      const [view] = await asked;
+      r.view = view.kind;
+      r.review = !!view.review;
+      if (kind === "blocked")
+        await p.evaluate(() => {
+          const d = document.createElement("dialog");
+          d.id = "other";
+          document.body.append(d);
+          d.showModal();
+        });
+      await p.evaluate((data) => window.update(data), snap());
+      const dialog = p.locator("dialog.frost-sheet[open]");
+      if (kind === "blocked") {
+        await p.locator(".chat-main .frost-trigger").first().waitFor();
+        assert.equal(await dialog.count(), 0);
+        r.deferred = true;
+        await p.evaluate(() => document.querySelector("#other").close());
+      }
+      await dialog.waitFor();
+      r.auto = await dialog.count();
+      await shot("open");
+      if (kind === "review") {
+        const allow = btn("Allow once");
+        await expect(allow).toBeDisabled();
+        r.gated = true;
+        await dialog.locator(".decision-pages").press("End");
+        await expect(allow).toBeEnabled();
+        r.reviewed = await measure(allow);
+        assert.ok(r.reviewed.hit && r.reviewed.inView);
+        await shot("reviewed");
+      }
+      if (kind === "review" || kind === "deny") {
+        r.controls = await dialog.locator("button").allTextContents();
+        await dialog
+          .getByRole("button", { name: /^Deny|^Decline|^Cancel/ })
+          .first()
+          .click();
+      } else if (kind === "cancel") await btn("Dismiss").click();
+      else {
+        const choices = dialog.locator(".ask-option");
+        await choices.first().click();
+        await p.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await expect(input).toBeFocused({ timeout: 1200 });
+        r.focus = true;
+        await p.locator(".chat-main .frost-trigger").first().click();
+        await dialog.waitFor();
+        r.retained = await choices.first().getAttribute(kind === "group" ? "aria-pressed" : "aria-checked");
+        if (kind === "group") {
+          await choices.nth(1).click();
+          await choices.nth(3).click();
+        } else {
+          await choices.first().press("ArrowDown");
+          if (kind === "long") await choices.nth(5).click();
+        }
+        const send = dialog.getByRole("button", { name: /^Send/ });
+        r.send = await measure(send);
+        await shot("ready");
+        await send.click();
+        await p.getByText("Fixture offline", { exact: true }).waitFor();
+        r.failedWakes = r.wakes;
+        await shot("retry");
+        await send.click();
+      }
+      await dialog.waitFor({ state: "hidden" });
+      await expect(input).toHaveValue("Local draft");
+      const note = p.locator(".chat-main .answer-receipt");
+      await expect(note).toHaveCount(1, { timeout: 2000 });
+      await expect(note).toBeVisible();
+      if (kind === "group") await note.locator("button").first().click();
+      r.receipt = await note.innerText();
+      r.receiptHit = await measure(note);
+      r.hostReceipts = chat.messages.filter((m) => m.receipt).length;
+      r.pending = host.snapshot().length;
+      await shot("receipt");
+      assert.equal(r.wakes, kind === "cancel" ? 0 : 1);
+      assert.equal(r.hostReceipts, 1);
+      assert.equal(r.pending, 0);
+      assert.ok(r.receipt.trim());
+      if (r.send) {
+        assert.ok(r.send.hit && r.send.inView && r.retained === "true");
+        assert.equal(r.failedWakes, 0);
+      }
+      if (kind === "long") assert.deepEqual({ ...r.answer.answers }, { design: "Glass", opening: "Dashboard" });
+      if (kind === "short") {
+        const update = (id, body) => ({
+          role: "user",
+          taskUpdate: true,
+          taskCardId: id,
+          taskTitle: "Same title",
+          from: { via: "task", name: "Reviewer", botId: "other" },
+          text: body,
+          time: Date.now(),
+        });
+        const cards = p.locator(".chat-main .task-message-card");
+        for (const message of [
+          update("a", "Old sample"),
+          update("b", "Separate task"),
+          { role: "assistant", text: "Intervening reply", time: Date.now() },
+          update("a", "New sample"),
+        ]) {
+          chat.messages.push(message);
+          await p.evaluate((data) => window.update(data), snap());
+          await expect(p.getByText(message.text, { exact: true }).last()).toBeVisible();
+        }
+        await expect(cards).toHaveCount(2);
+        await expect(cards.last()).toContainText("New sample");
+        await expect(cards.first()).toContainText("Separate task");
+        await expect(p.getByText("Old sample", { exact: true })).toHaveCount(0);
+        r.order = await p.locator(".chat-main").innerText();
+        assert.ok(r.order.indexOf("New sample") > r.order.indexOf("Intervening reply"));
+        await shot("promoted");
+        const report = { surfaceId: "status", version: "1.0", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, components: [
+          { id: "root", component: "Card", child: "summary" },
+          { id: "summary", component: "Column", children: ["title", "state", "links"] },
+          { id: "title", component: "Text", variant: "h3", text: "Card outcomes and native follow-up" },
+          { id: "state", component: "Badge", label: "Native follow-up in progress" },
+          { id: "links", component: "Row", children: ["ack", "open"] },
+          { id: "ack", component: "Button", labelTemplate: "Got it", action: { event: { name: "dismiss" } } },
+          { id: "open", component: "Button", variant: "borderless", labelTemplate: "Open mobile follow-up", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org/" } } } },
+        ] };
+        chat.messages.push({ role: "assistant", text: "New report", time: Date.now(), a2uiSurfaces: [report] });
+        await p.evaluate(data => window.update(data), snap());
+        const link = p.getByRole("button", { name: "Open mobile follow-up" });
+        await expect(link).toBeVisible();
+        await expect(p.getByRole("button", { name: "Got it", exact: true })).toBeVisible();
+        await expect(p.locator('[data-response-id="surface:status"], dialog[open]')).toHaveCount(0);
+        await link.scrollIntoViewIfNeeded();
+        r.noticeLink = await measure(link);
+        assert.ok(r.noticeLink.hit);
+        await shot("notice");
+      }
+      if (kind === "group") assert.deepEqual(r.answer, [{ answer: "No", wasFreeform: false }, { allow: false }]);
+      if (kind === "review") assert.ok(r.review, "not a protected request");
+    } catch (e) {
+      r.failure = e.message.slice(0, 375);
+      console.log(kind, r.failure, r.errors.slice(0, 2));
+      await shot("error");
+    } finally {
+      await p.close();
+      writeFileSync(`${out}/results.json`, JSON.stringify(rows, null, 2));
+    }
+  }
+} finally {
+  await browser.close();
+}
+assert.ok(rows.every((r) => !r.failure && !r.errors.length));

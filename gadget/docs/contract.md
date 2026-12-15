@@ -65,7 +65,7 @@ type GadgetPart = {
   chat: { id: string; title: string } | null;     // null until the first words are sent
   phase: "idle" | "working" | "writing" | "request";
   doing?: string;                                 // while working: what the bot is doing, in a few words
-  request?: { id: string; kind: "permission" | "question" | "form" | "secure"; title: string; preview?: string; choices?: string[]; remember?: true; freeform?: true };
+  request?: { id: string; kind: "permission" | "question" | "form" | "secure" | "open"; title: string; preview?: string; choices?: string[]; remember?: true; freeform?: true };
   queued?: number;                                // messages waiting for the turn to end
   reply?: { id: string; text: string; parts: number };  // the newest reply, once the turn is over
   voice: { hear: boolean; speak: boolean; live?: "codex" | "openai" | "gemini" | "elevenlabs" };
@@ -78,6 +78,7 @@ type GadgetPart = {
 ```
 
 - `phase`: `request` when the bot waits on the person (it comes first), `writing` when the reply has text, `working` before that, `idle` otherwise.
+- `request.kind: "open"` means a full client must answer. Show the title and direct the person to their phone or computer. A group has no compact choices or preview. Never send a single approval for it.
 - `reply.text` is plain words: no Markdown marks, a code block is "Code block.", an address is "a link to example.com". It is cut to 2,000 characters with `…`. The whole reply is still read aloud.
 - `reply` is absent while a turn runs (the text comes in `text:<chatId>`), and when the person spoke last.
 - `request` is cut for a small screen: a title of 120 characters, a preview of 200, six choices of 80 each. Answer it with the app's call `respond(request.id, answer)`: `{ action: "approve" }`, `{ action: "remember" }` (always allow in this chat, when `remember` is set), `{ action: "deny" }`, `{ action: "answer", value }` for a question, `{ action: "cancel" }`. A `form` or `secure` request can't be filled in on a gadget: show its title and say to answer on the phone or computer.

@@ -13,6 +13,8 @@ import "./chatside.css";
  * own; the chat header keeps only a context ring and the ⋯ menu, so these live here as well.
  */
 export type ChatDetails = {
+  /** Explicit request from Chat options, even if another pane tab is selected. */
+  onRequested?: () => void;
   /** The model and thinking level, and the way to change them. */
   model?: { label: string; badge: ReactNode; change: () => void };
   context?: { current: number; limit: number; percent: number };
@@ -20,6 +22,7 @@ export type ChatDetails = {
   compacting?: boolean;
   compact?: () => void;
   reset?: () => void;
+  clearCanvas?: () => void;
   todos: Todo[];
   people?: { summary: string; invite?: () => void };
   botSettings?: () => void;
@@ -189,6 +192,7 @@ export default function ChatSide({
                 )}
                 {(d.compact || d.reset) && (
                   <div className="chat-side-context-actions">
+                    {d.clearCanvas && <button type="button" className="btn small" title="Hide earlier messages and keep context" onClick={d.clearCanvas}>Clear chat</button>}
                     {d.compact && (
                       <button type="button" className="btn small" disabled={d.busy || d.compacting} title="Summarize earlier turns to free up context" onClick={d.compact}>
                         {d.compacting ? "Compacting…" : "Compact"}

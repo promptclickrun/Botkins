@@ -12,7 +12,8 @@ export class ChildWork {
     const agentOrigin = agentOriginOf(parent) ?? agentOriginOf(run);
     const identity = { author: parent.author, also: parent.also, ...(agentOrigin && { agentOrigin }) };
     const item = { id, kind, label, runId: run.id, forkId: run.forkId, botId: chat.botId, scheduleId: run.scheduleId, taskId: run.taskId, panelId: run.panelId, ...identity };
-    (chat.childWork ??= []).push(item);
+    // Scoped Inbox asks finish inside their parent. They must never start an independent wake.
+    if (!run.inbox) (chat.childWork ??= []).push(item);
     const task = { childId: id, run, ...identity, pluginHooks: parent.pluginHooks, pluginAuthorized: parent.pluginAuthorized, reads: new Set(), stopped: false, ended: false, helpers: new Set() };
     this.live.set(id, { chat, task });
     this.ws.save();

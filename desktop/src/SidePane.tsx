@@ -4,7 +4,10 @@
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, WrapText, X } from "lucide-react";
+import { AppWindow, ChevronDown, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, Maximize2, Monitor, MonitorUp, Pin, Pencil, RotateCw, Smartphone, Table2, TriangleAlert, Users, WrapText, X } from "lucide-react";
+import { useMenu } from "./Pages";
+import A2uiSurface from "./A2uiSurface";
+import { panelSurface } from "./shared/legacyCard";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
 import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
@@ -109,17 +112,17 @@ export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => 
     handled.set(chat.id, Math.max(last ?? 0, seq));
     if (!ask) return;
     const fresh = last === undefined ? state.runs.some((r) => r.id === ask.runId && r.status === "Working") : seq > last;
-    if (fresh) latest.current(!!ask.close);
+    // A show and a removal can arrive in the same snapshot. Ignore a stale target.
+    if (fresh && (ask.close || !ask.panelId || chat.pane?.panels.some(p => p.id === ask.panelId))) latest.current(!!ask.close);
   }, [chat.id, seq, visible]);
 }
 
 /**
  * True while the window is too narrow for the pane beside the chat: it opens as a drawer instead.
- * With the side column showing (`beside`) the chat has that much less room, so the drawer starts sooner.
+ * Folding the sidebar as Studio opens must not change the breakpoint.
  */
-export function useNarrow(beside = false) {
-  // The usual window (1190 wide) keeps all three beside each other.
-  const query = beside ? "(max-width: 1139px)" : "(max-width: 1079px)";
+export function useNarrow() {
+  const query = "(max-width: 1079px)";
   const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
   useEffect(() => {
     const list = matchMedia(query);
@@ -153,7 +156,7 @@ export type InspectWorker = { workerId: string; seq: number };
 const tabId = (chatId: string, id: string) => "pane-tab-" + chatId + "-" + id;
 const bodyId = (chatId: string, id: string) => "pane-body-" + chatId + "-" + id;
 
-export default function SidePane({
+export default function Studio({
   state,
   chat,
   bot,
@@ -161,6 +164,9 @@ export default function SidePane({
   group,
   drawer,
   close,
+  empty,
+  remove,
+  suggest,
   openComputer,
   openRoutines,
   openBot,
@@ -187,6 +193,10 @@ export default function SidePane({
   drawer: boolean;
   /** The person closes the pane. */
   close: () => void;
+  /** The last displayed item disappeared. Keep the person's veto separate. */
+  empty: () => void;
+  remove: (panel: PanePanel) => void;
+  suggest?: (panel: PanePanel) => void;
   openComputer: () => void;
   openRoutines?: (target: { id?: string; botId?: string }) => void;
   openBot?: () => void;
@@ -215,7 +225,15 @@ export default function SidePane({
   // The tab the person just chose shows at once, until the app's answer says the same.
   const [picked, setPicked] = useState<string | null>();
   const askSeq = chat.pane?.ask?.seq ?? 0;
-  useEffect(() => setPicked(undefined), [active, askSeq]);
+  // Leave a local inspector alone when a background tab goes away. A new
+  // show request, or a real tab selection, still brings that item forward.
+  const previousActive = useRef(active);
+  useLayoutEffect(() => {
+    const removed = previousActive.current && !panels.some(p => p.id === previousActive.current);
+    previousActive.current = active;
+    if (!removed || picked == null || picked === active || !tabs.some(t => t.id === picked && !t.panel)) setPicked(undefined);
+  }, [active]);
+  useLayoutEffect(() => setPicked(undefined), [askSeq]);
   useMarkPaneShown(chat.id);
   useEffect(() => { if (pull) setPicked("pull"); }, [pull]);
   // Which turn each of Activity and Crew shows, and what was clicked to open it.
@@ -285,7 +303,7 @@ export default function SidePane({
     ...(pull ? [{ id: "pull", title: "Pull request", icon: Info }] : []),
     ...panels.map((panel) => ({ id: panel.id, title: panel.title, icon: KIND_ICONS[panel.kind], panel })),
   ];
-  const selectedTab = tabs.find((t) => t.id === wanted) ?? (group ? tabs.filter((t) => t.panel && t.panel.kind !== "screen").at(-1) : undefined);
+  const selectedTab = tabs.find((t) => t.id === wanted) ?? (group ? tabs.filter((t) => t.panel && t.panel.kind !== "screen" && t.panel.kind !== "device").at(-1) : undefined);
   const front = selectedTab?.id ?? (group ? ARTIFACTS : DETAILS);
   const shownPanel = selectedTab?.panel;
   const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
@@ -300,7 +318,20 @@ export default function SidePane({
     setPicked(panelId);
     if (active !== panelId) paneAction(chat.id, "select", panelId);
   };
-  const remove = (panel: PanePanel) => paneAction(chat.id, "remove", panel.id);
+  const lastFront = useRef<{ id?: string; seq: number }>({ seq: askSeq });
+  useLayoutEffect(() => {
+    const before = lastFront.current;
+    lastFront.current = { id: shownPanel?.id, seq: askSeq };
+    if (before.id && !panels.length && (before.seq === askSeq || chat.pane?.ask?.panelId)) empty();
+  }, [shownPanel?.id, panels.length, askSeq, chat.pane?.ask?.panelId, empty]);
+  const [compactId, setCompactId] = useState<string>();
+  const compact = !!shownPanel && compactId === shownPanel.id;
+  const chooser = useMenu();
+  useEffect(() => {
+    if (!details?.onRequested) return;
+    select(DETAILS);
+    details.onRequested();
+  }, [details?.onRequested]);
   const pin = (panel: PanePanel) => paneAction(chat.id, panel.pinned ? "unpin" : "pin", panel.id);
 
   // The tab in front stays in view in a strip that scrolls.
@@ -384,7 +415,9 @@ export default function SidePane({
   return (
     <aside
       className={"side-pane" + (shownPanel || inspecting || front === COMPUTER ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
-      aria-label="Side pane"
+      aria-label="Studio"
+      data-compact={compact}
+      data-view={shownPanel?.kind ?? front}
       onKeyDown={(e) => {
         // ⇧⌘F on a panel in front opens it full screen; the opened panel takes the key from there.
         if (shownPanel && front === shownPanel.id && !full && isPanelFullscreenShortcut(e.nativeEvent)) {
@@ -400,10 +433,17 @@ export default function SidePane({
       }}
     >
       <div className="pane-head">
+        <button type="button" className="studio-chooser" aria-haspopup="menu" aria-label="All Studio views"
+          title="All Studio views" onClick={e => chooser.show(e, "Studio views", tabs.map(t => ({
+            label: t.title, icon: t.icon, checked: t.id === front, run: () => select(t.id),
+          })))}>
+          Studio <ChevronDown size={14} />
+        </button>
+        {chooser.node}
         <div
           className="pane-tabs"
           role="tablist"
-          aria-label="Side pane tabs"
+          aria-label="Studio tabs"
           ref={strip}
           onKeyDown={onKeys}
           // A mouse wheel scrolls a crowded strip sideways.
@@ -444,7 +484,7 @@ export default function SidePane({
             );
           })}
         </div>
-        <button type="button" className="chathead-icon pane-close" aria-label="Close side pane" title="Close side pane" onClick={close}>
+        <button type="button" className="chathead-icon pane-close" aria-label="Close Studio" title="Close Studio" onClick={close}>
           <X size={16} aria-hidden="true" />
         </button>
       </div>
@@ -454,6 +494,17 @@ export default function SidePane({
           <span className="pane-opener">
             Opened by <strong>{opener?.name ?? "a removed bot"}</strong>
           </span>
+          {(shownPanel.kind === "rich_ui" || shownPanel.kind === "web" || shownPanel.kind === "table") &&
+            <div className="studio-previews" role="group" aria-label="Preview size">
+              <button type="button" aria-label="Desktop preview" title="Desktop preview" aria-pressed={!compact} onClick={() => setCompactId(undefined)}><Monitor size={16} /></button>
+              <button type="button" aria-label="Phone preview" title="Phone preview" aria-pressed={compact} onClick={() => setCompactId(shownPanel.id)}><Smartphone size={16} /></button>
+            </div>}
+          {suggest && (shownPanel.kind === "rich_ui" || shownPanel.kind === "table") && (
+            <button type="button" className="studio-suggest" aria-label="Suggest edits" title="Suggest edits to this item"
+              onClick={() => suggest(shownPanel)}>
+              <Pencil size={15} /><span>Suggest edits</span>
+            </button>
+          )}
           <button
             type="button"
             className={"pane-tool" + (shownPanel.pinned ? " on" : "")}
@@ -1070,27 +1121,7 @@ function TablePanel({ panel }: { panel: PanePanel }) {
   const rows = panel.rows ?? [];
   return (
     <div className="pane-table" tabIndex={0} aria-label={panel.title}>
-      <table>
-        <thead>
-          <tr>
-            {columns.map((c, i) => (
-              <th key={i} scope="col">
-                {c}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr key={i}>
-              {row.map((cell, j) => (
-                <td key={j}>{cell}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {!rows.length && <p className="pane-empty">No rows yet.</p>}
+      <A2uiSurface chatId="" readOnly panel="table" surface={panelSurface({ type: "table", columns, rows })} />
     </div>
   );
 }

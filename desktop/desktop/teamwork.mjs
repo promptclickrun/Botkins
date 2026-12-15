@@ -17,6 +17,9 @@ import { validateSelection } from "./preferences.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
+import { externalTeammates, inboxOrigin } from "./external-inbox/tools.mjs";
+import { mentioned } from "./external-inbox/service.mjs";
+import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
 import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters } from "./computer-sequence.mjs";
@@ -78,6 +81,7 @@ export class Teamwork {
     const grants = turnGrants(this.ws, chat, task);
     return this.ws.state.bots
       .filter((b) => grants.bot(b.id) && b.id !== bot.id && b.teamwork !== false && !b.hidden && (!project || canUseProject(this.ws.state, b, project)))
+      .filter(b => !task?.run?.inbox || this.ws.inbox.canDelegate(task.run, task, b.id))
       .slice(0, MAX_TEAM);
   }
   /** What a bot is told about its team. "" when it has none here. */
@@ -108,7 +112,8 @@ export class Teamwork {
     if (!catalog && run?.panelId) return [];
     const team = catalog ? [] : this.roster(bot, chat, task);
     const remote = !requestOrigin(task, run) && (catalog || remoteTeamworkAllowed(this.ws, bot, chat, run, task));
-    if (!catalog && !team.length && !remote) return [];
+    const outside = catalog ? [] : externalTeammates(this.ws, bot, chat, run, task);
+    if (!catalog && !team.length && !remote && !outside.length) return [];
     const localNames = team.map((b) => b.name).join(", ");
     const define = (name, def) => defineTool(name, { family: "teamwork", ...def });
     return [
@@ -434,7 +439,8 @@ export class Teamwork {
       ...this.work.tools(bot, chat, run, task, catalog),
       define("ask_teammate", {
         description:
-          "Ask a teammate and wait up to four minutes. If they need longer, their reply comes back to this chat. " + (localNames ? "Local teammates: " + localNames + ". " : "") +
+          (run?.inbox ? "Ask a local teammate by @name. " : "Ask a teammate and wait up to four minutes. If they need longer, their reply comes back to this chat. ") + (localNames ? "Local teammates: " + localNames + ". " : "") +
+          (outside.length ? "External teammates (use @name, reply arrives later): " + outside.map(p => "@" + p.profile.name).join(", ") + ". " : "") +
           (remote ? "For a bot on another computer, use the host ID and bot ID from list_host_teammates. " : "") +
           "They see only your message, so include the goal, the facts they need and what to send back. To ask several teammates at once, call this tool once for each in the same step.",
         parameters: {
@@ -461,6 +467,59 @@ export class Teamwork {
       }),
     ].map((t) => (t.family ? t : { ...t, family: "teamwork" }));
   }
+  sendExternal(chat, run, target, entry, text) {
+    const idempotencyKey = createHash("sha256").update(JSON.stringify([run.id, target.id, text])).digest("hex");
+    const receipt = this.ws.inbox.service.host.send({ principalId: target.id, botId: entry.fromBotId, origin: inboxOrigin(chat, run) },
+      { version: 1, type: "request", text, idempotencyKey });
+    entry.id = receipt.requestId;
+    entry.inboxRequest = true;
+    entry.remote = { hostId: "inbox:" + target.id, hostName: "External Inbox", botName: target.profile.name };
+    (run.teamwork ??= []).push(entry);
+    return receipt;
+  }
+  localAddress(text) {
+    return /^@(everyone|all)\b/i.test(text) || this.ws.state.bots.some(b => mentioned(text, b.name));
+  }
+  privateChat(chat) {
+    return !chat.taskId && !chat.workflowId && isOwnerOnlyChat(this.ws, chat);
+  }
+  externalAddress(chat, text, options) {
+    if (/^@external:/i.test(text)) return true;
+    if (!text.startsWith("@") || options.author?.memberId || options.recipeEvent || options.proactiveCheck ||
+        options.reaction || options.scheduleId != null || options.workflowRunId || options.taskId || options.panelId ||
+        !this.privateChat(chat) || this.localAddress(text) || !this.ws.inbox.enabled) return false;
+    return this.ws.inbox.principals.listPrincipals().some(p => mentioned(text, p.profile.name));
+  }
+  externalNames(chat, bots) {
+    if (!this.enabled || !this.ws.inbox.enabled || !this.privateChat(chat)) return [];
+    const names = this.ws.inbox.principals.listPrincipals().filter(p => !this.localAddress("@" + p.profile.name) &&
+      bots.some(b => b.teamwork !== false && this.ws.inbox.service.host.canRequest(p.id, b.id, chat.id))).map(p => p.profile.name);
+    return names.filter(name => names.filter(other => mentioned("@" + name, other)).length === 1);
+  }
+  mention(chat, bots, prompt) {
+    const candidates = (Array.isArray(bots) ? bots : [bots]).filter(b => b && b.teamwork !== false);
+    const text = this.ws.scrubOutput(prompt.replace(/^@external:/i, "@"));
+    const principals = this.ws.inbox.enabled && this.enabled
+      ? this.ws.inbox.principals.listPrincipals().filter(p => mentioned(text, p.profile.name)) : [];
+    const pairs = [];
+    for (const bot of candidates) {
+      for (const target of principals) {
+        if (this.ws.inbox.service.host.canRequest(target.id, bot.id, chat.id)) pairs.push({ bot, target });
+      }
+    }
+    let route = pairs.length === 1 ? pairs[0] : undefined;
+    // A group can reach the same agent through multiple bots. Use its primary bot only for the short form.
+    if (pairs.length > 1 && !/^@external:/i.test(prompt) && pairs.every(pair => pair.target.id === pairs[0].target.id)) {
+      route = pairs.find(pair => pair.bot.id === chat.botId);
+    }
+    if (!route) throw new Error("Choose one external teammate who can answer in this chat.");
+    const { bot, target } = route;
+    const time = Date.now();
+    const run = { id: randomUUID(), chatId: chat.id, ...(chat.main && { forkId: chat.activeFork }), time, finished: time,
+      title: text.slice(0, 100), status: "Completed", detail: "", notify: false };
+    this.sendExternal(chat, run, target, { botId: target.id, fromBotId: bot.id, message: text, status: "waiting", started: time }, text);
+    return run;
+  }
   async ask(chat, bot, run, task, rawArgs, invocation) {
     const { host, teammate, message, expecting, constraints, session: rawSession, model: rawModel, reasoning_effort: rawEffort, pattern: rawPattern } = rawArgs;
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
@@ -468,7 +527,7 @@ export class Teamwork {
     const team = this.roster(bot, chat, task);
     const hostId = normalizeHostId(host);
     const wanted = String(teammate ?? "").trim().replace(/^@/, "").toLowerCase();
-    let remote, helper, pin;
+    let remote, helper, pin, external;
     if (hostId !== undefined) {
       requireRemoteTurn(this.ws, bot, chat, run, task);
       const roster = await peerRoster(this.ws.teamworkPeers, hostId);
@@ -479,12 +538,23 @@ export class Teamwork {
       remote = { hostId, hostName: roster.host.name, botName: helper.name };
     } else {
       helper = team.find((b) => b.name.toLowerCase() === wanted) ?? team.find((b) => b.id === wanted);
+      if (!helper && String(teammate).trim().startsWith("@")) {
+        const matches = externalTeammates(this.ws, bot, chat, run, task).filter(p => p.profile.name.toLowerCase() === wanted);
+        if (matches.length === 1 && !this.ws.state.bots.some(b => b.name.toLowerCase() === wanted)) {
+          if (rawModel || rawSession || rawEffort || rawPattern) throw new Error("External teammates choose their own model and session.");
+          external = matches[0];
+          helper = { id: external.id, name: external.profile.name };
+          remote = { hostId: "inbox:" + external.id, hostName: "External Inbox", botName: helper.name };
+        }
+      }
     }
     if (!helper)
       throw new Error("No teammate is named “" + String(teammate ?? "").slice(0, 60) + "”. Your teammates: " + (team.map((b) => b.name).join(", ") || "none") + ".");
     if (typeof message !== "string" || !message.trim()) throw new Error("Write the message for " + helper.name + ".");
+    const provenance = run.inbox && this.ws.inbox.delegate(run, task, helper.id);
+    if (provenance && !String(teammate).trim().startsWith("@")) throw new Error(`Address the teammate as @${helper.name}.`);
     if (message.length > MESSAGE_MAX) throw new Error("Keep the message under " + MESSAGE_MAX.toLocaleString("en-US") + " characters.");
-    const sessionKind = rawSession ?? "chat";
+    const sessionKind = provenance ? "fresh" : rawSession ?? "chat";
     if (!ASK_SESSIONS.includes(sessionKind)) throw new Error("Choose a session: " + ASK_SESSIONS.join(", ") + ".");
     if (remote && sessionKind !== "chat") throw new Error("A teammate on another computer answers in its chat session only.");
     if (rawPattern !== undefined && !ROUTER_PATTERNS.includes(rawPattern)) throw new Error("pattern is single, cascade or critique.");
@@ -500,7 +570,7 @@ export class Teamwork {
     const safeExpecting = rawExpecting ? this.ws.scrubOutput(rawExpecting) : undefined;
     const safeConstraints = rawConstraints ? this.ws.scrubOutput(rawConstraints) : undefined;
     const earlier = asks.find((a) => a.botId === helper.id && a.remote?.hostId === remote?.hostId && a.message === safeBody && (a.session ?? "chat") === sessionKind && (a.constraints ?? "") === (safeConstraints ?? "") && (a.expecting ?? "") === (safeExpecting ?? ""));
-    const pending = () => JSON.stringify({ teammate: helper.name, message: `Teammate ${helper.name} is still working. Their reply will come back to this chat.` });
+    const pending = () => JSON.stringify({ teammate: helper.name, status: "pending", message: `Teammate ${helper.name} is still working. Their reply will come back to this chat.` });
     if (earlier) {
       if (earlier.error) throw new Error(helper.name + " couldn't answer: " + earlier.error);
       return earlier.status === "answered" ? JSON.stringify({ teammate: helper.name, reply: earlier.reply }) : pending();
@@ -552,6 +622,14 @@ export class Teamwork {
       (rawExpecting ? "\n\nWhat they need back: " + rawExpecting : "") +
       (rawConstraints ? "\n\nConstraints: " + rawConstraints : "");
     if (remote && content.length > MESSAGE_MAX) throw new Error("Keep the whole remote request within 16,000 characters.");
+    if (external) {
+      const text = "@" + helper.name + " " + this.ws.scrubOutput(content);
+      const receipt = this.sendExternal(chat, run, external, entry, text);
+      bindRailStep(run, entry, { toolName: "ask_teammate", toolCallId: invocation?.toolCallId, args: rawArgs });
+      this.ws.save();
+      this.ws.notify();
+      return JSON.stringify({ ...receipt, status: "pending", note: "The reply will resume this chat. Do not poll." });
+    }
     bindRailStep(run, entry, { toolName: "ask_teammate", toolCallId: invocation?.toolCallId, args: rawArgs });
     asks.push(entry);
     this.ws.notify();
@@ -560,6 +638,7 @@ export class Teamwork {
     const prompt = (whose ? whose + "\n" : "") + "Message from " + bot.name + " (" + bot.role + "):\n" + content;
     const parent = task;
     task = this.ws.childWork.begin(chat, run, parent, entry.id, "Teammate", helper.name);
+    if (provenance) task.inboxProvenance = provenance;
     const chosen = remote ? undefined : selection ?? helper.model ?? this.ws.state.settings.model;
     const model = chosen?.provider === "botkins-router" ? this.ws.router?.resolve(chosen) : chosen;
     const agent = {
@@ -601,8 +680,8 @@ export class Teamwork {
       this.ws.childWork.finish(chat, entry.id, entry.reply ?? entry.error);
     }
     };
-    try { return await bounded(work(), this.ws.childWork.waitMs, pending); }
-    finally { if (this.ws.active.get(chat.id) === parent && !parent.ended) this.ws.childWork.received(chat, entry.id); }
+    try { return await (provenance ? work() : bounded(work(), this.ws.childWork.waitMs, pending)); }
+    finally { if (!provenance && this.ws.active.get(chat.id) === parent && !parent.ended) this.ws.childWork.received(chat, entry.id); }
   }
   async listNodeFiles(chat, bot, run, task, rawArgs, invocation) {
     const { host, project, path: relPath = "" } = rawArgs;
@@ -907,7 +986,9 @@ export class Teamwork {
           if (recordChildReasoning(entry, event, { scrubText: (text) => this.ws.scrubOutput(text) })) this.ws.notify();
         } else recordActivity(entry, event, this.ws.notify, { scrubText: (text) => this.ws.scrubOutput(text) });
       });
+      if (run.inbox) this.ws.inbox.validate(run, task);
       const { text } = await session.send({ prompt });
+      if (run.inbox) this.ws.inbox.validate(run, task);
       if (over()) throw stopped();
       if (!text) throw new Error("no reply came back");
       return recordExchange(text);
@@ -921,6 +1002,7 @@ export class Teamwork {
         }
         if (typeof recovered === "string" && recovered.trim()) {
           if (over()) throw stopped();
+          if (run.inbox) this.ws.inbox.validate(run, task);
           return recordExchange(recovered.trim());
         }
       }

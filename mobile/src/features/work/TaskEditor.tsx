@@ -1,4 +1,5 @@
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
+import { useDraftExit } from "@/ui/useDraftExit";
 import {
   Archive,
   Check,
@@ -16,6 +17,9 @@ import {
   X,
 } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { documentPickerModule } from "@/features/chat/native";
@@ -32,6 +36,10 @@ import type {
 } from "@/link/types";
 import { useBots, useCapability, useMember, usePart, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { externalActors, type ExternalChoice } from "../../../../desktop/src/shared/externalActors";
+import type { ExternalPrincipalSummary } from "../../../../desktop/src/shared/externalAgents";
+import { useExternalActors } from "./useExternalActors";
+import { StopExternalTask } from "./StopExternalTask";
 import { showToast, useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import {
@@ -42,6 +50,7 @@ import {
   EmptyState,
   Field,
   Group,
+  ReviewSheet,
   IconTile,
   Label,
   Loading,
@@ -70,7 +79,7 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./taskViews";
-import { canOfferEnableBypassAndRetry, findPipeline, pipelineIdOf } from "./pipelines";
+import { canOfferEnableBypassAndRetry, draftReviewers, findPipeline, pipelineIdOf } from "./pipelines";
 import { PipelineChips, TaskPipelinePanel } from "./TaskPipeline";
 
 const KINDS: { value: TaskKind; label: string }[] = [
@@ -115,8 +124,33 @@ export default function TaskEditor() {
   );
 }
 
+export type UnavailableExternalActor = {
+  id: string;
+  name: string;
+  label: string;
+  revoked: boolean;
+};
+
+/** Describes an existing external actor that is not among the currently eligible choices. */
+export function unavailableExternalActor(
+  id: string,
+  directory: readonly ExternalPrincipalSummary[],
+): UnavailableExternalActor {
+  const entry = directory.find((p) => p.id === id);
+  const revoked = entry?.status === "revoked";
+  const name = entry?.profile.name?.trim() || (id ? `External agent ${id.slice(-8)}` : "External agent");
+  return {
+    id,
+    name,
+    label: `${name} (${revoked ? "revoked" : "unavailable"})`,
+    revoked,
+  };
+}
+
 /** Horizontal Actor chip picker (bots + people + optional none). */
 function ActorChips({
+  external = [],
+  externalDirectory = [],
   bots,
   people,
   value,
@@ -127,10 +161,16 @@ function ActorChips({
   bots: Bot[];
   people: readonly PersonOption[];
   value: TaskActor | null;
+  external?: ExternalChoice[];
+  externalDirectory?: readonly ExternalPrincipalSummary[];
   onChange: (actor: TaskActor | null) => void;
   none?: string;
   disabled?: boolean;
 }) {
+  const unavailable =
+    value?.kind === "external" && !external.some((agent) => agent.id === value.id)
+      ? unavailableExternalActor(value.id, externalDirectory)
+      : null;
   return (
     <ScrollView
       horizontal
@@ -141,6 +181,24 @@ function ActorChips({
       pointerEvents={disabled ? "none" : "auto"}
     >
       {!!none && <Chip label={none} selected={value === null} onPress={() => onChange(null)} />}
+      {unavailable && (
+        <Chip
+          key={"external:unavailable:" + unavailable.id}
+          label={unavailable.label}
+          icon={CircleAlert}
+          selected
+          accessibilityLabel={unavailable.label}
+          onPress={() => {}}
+        />
+      )}
+      {external.map((agent) => (
+        <Chip
+          key={"external:" + agent.id}
+          label={`${agent.name} (external)`}
+          selected={value?.kind === "external" && value.id === agent.id}
+          onPress={() => onChange({ kind: "external", id: agent.id })}
+        />
+      ))}
       {bots.map((bot) => (
         <Chip
           key={"bot:" + bot.id}
@@ -163,8 +221,10 @@ function ActorChips({
   );
 }
 
-/** Multi-select reviewer chip picker (bots + people). */
+/** Multi-select reviewer chip picker (bots + people + external agents with confirmed removal for unavailable ones). */
 function ReviewerChips({
+  external,
+  externalDirectory = [],
   bots,
   people,
   values,
@@ -174,13 +234,57 @@ function ReviewerChips({
   bots: Bot[];
   people: readonly PersonOption[];
   values: TaskActor[];
+  external: ExternalChoice[];
+  externalDirectory?: readonly ExternalPrincipalSummary[];
   onChange: (next: TaskActor[]) => void;
   disabled?: boolean;
 }) {
+  const unavailable = values
+    .filter((r) => r.kind === "external" && !external.some((agent) => agent.id === r.id))
+    .map((actor) => ({ actor, info: unavailableExternalActor(actor.id, externalDirectory) }));
+
   const toggle = (actor: TaskActor) => {
     const exists = values.some((r) => sameActor(r, actor));
     onChange(exists ? values.filter((r) => !sameActor(r, actor)) : [...values, actor]);
   };
+
+  const askRemoveUnavailable = (actor: TaskActor, info: UnavailableExternalActor) => {
+    Alert.alert(
+      `Remove ${info.name}?`,
+      info.revoked
+        ? `${info.name} is revoked and can no longer review this task. It will be removed from reviewers when you save.`
+        : `${info.name} is unavailable for this task. It will be removed from reviewers when you save.`,
+      [
+        { text: "Keep reviewer", style: "cancel" },
+        {
+          text: "Remove reviewer",
+          style: "destructive",
+          onPress: () => onChange(values.filter((r) => !sameActor(r, actor))),
+        },
+      ],
+    );
+  };
+
+  const handleAutoAccept = () => {
+    if (unavailable.length === 0) {
+      onChange([]);
+      return;
+    }
+    const names = unavailable.map((item) => item.info.name).join(", ");
+    Alert.alert(
+      unavailable.length === 1 ? `Remove ${names}?` : "Remove unavailable reviewers?",
+      `Switching to auto-accept removes ${names} and clears the reviewer list when you save.`,
+      [
+        { text: "Keep reviewers", style: "cancel" },
+        {
+          text: "Remove reviewers",
+          style: "destructive",
+          onPress: () => onChange([]),
+        },
+      ],
+    );
+  };
+
   return (
     <ScrollView
       horizontal
@@ -190,7 +294,28 @@ function ReviewerChips({
       contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}
       pointerEvents={disabled ? "none" : "auto"}
     >
-      <Chip label="Auto-accept" selected={values.length === 0} onPress={() => onChange([])} />
+      <Chip label="Auto-accept" selected={values.length === 0} onPress={handleAutoAccept} />
+      {unavailable.map(({ actor, info }) => (
+        <Chip
+          key={"external:unavailable:" + info.id}
+          label={info.label}
+          icon={CircleAlert}
+          selected
+          accessibilityLabel={`Remove reviewer ${info.label}`}
+          onPress={() => askRemoveUnavailable(actor, info)}
+        />
+      ))}
+      {external.map((agent) => {
+        const actor: TaskActor = { kind: "external", id: agent.id };
+        return (
+          <Chip
+            key={"external:" + agent.id}
+            label={`${agent.name} (external)`}
+            selected={values.some((r) => sameActor(r, actor))}
+            onPress={() => toggle(actor)}
+          />
+        );
+      })}
       {people.map((person) => {
         const actor: TaskActor = { kind: "person", id: person.id };
         const selected = values.some((r) => sameActor(r, actor));
@@ -291,17 +416,30 @@ function Editor({
   const [orchestrator, setOrchestrator] = useState<TaskActor | null>(
     task ? effectiveOrchestrator(task) : parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null,
   );
-  const [reviewers, setReviewers] = useState<TaskActor[]>(() => {
-    if (task) return effectiveReviewers(task, currentParentEpic);
-    if (initialKind === "epic") return [];
-    const inherited = parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null;
-    return inherited ? [inherited] : [{ kind: "person", id: "owner" }];
-  });
+  const [chosenReviewers, setReviewers] = useState<TaskActor[] | null>(() => task ? effectiveReviewers(task, currentParentEpic) : null);
   const [reviewRule, setReviewRule] = useState<TaskReviewRule>(task ? effectiveReviewRule(task) : "all");
   const [targetDate, setTargetDate] = useState(task?.targetDate ?? "");
   const [projectId, setProjectId] = useState<string | null>(
     task ? (task.projectId ?? null) : (initialProjectId ?? parentEpicInit?.projectId ?? null),
   );
+  const externalDirectory = useExternalActors();
+  const external = useMemo(
+    () => externalActors(externalDirectory, bots, "tasks", task?.id, projectId),
+    [externalDirectory, bots, task?.id, projectId],
+  );
+  const assigneeUnavailable =
+    assignee?.kind === "external" && !external.some((agent) => agent.id === assignee.id)
+      ? unavailableExternalActor(assignee.id, externalDirectory)
+      : null;
+  const displayActor = (actor: TaskActor | null | undefined) => {
+    if (actor?.kind === "external") {
+      const entry = externalDirectory.find((p) => p.id === actor.id);
+      if (entry?.profile.name?.trim()) {
+        return entry.status === "revoked" ? `${entry.profile.name.trim()} (revoked)` : entry.profile.name.trim();
+      }
+    }
+    return actorDisplayName(actor, bots, people);
+  };
   const [parentId, setParentId] = useState<string | null>(
     task ? (task.parentId ?? null) : initialKind === "epic" ? null : initialParentId,
   );
@@ -309,6 +447,14 @@ function Editor({
   const [start, setStart] = useState<"later" | "ready">("ready");
   // A new task's own pipeline (null: its Epic's or project's, if any), or an Epic's pipeline for its tasks ("task-pipelines-v1").
   const [pipelineId, setPipelineId] = useState<string | null>(task?.pipelineId ?? null);
+  const selectedProject = useMemo(() => (projectId ? allProjects.find((p) => p.id === projectId) : undefined), [projectId, allProjects]);
+  const reviewers = chosenReviewers ?? (kind === "epic" ? [] : draftReviewers(
+    pipelineId || pipelineIdOf({ id: "new", status: "later", projectId: projectId ?? undefined, parentId: parentId ?? undefined }, { tasks: allTasks, projects }),
+    orchestrator, selectedProject?.coordinator?.botId, parentEpicInit && effectiveOrchestrator(parentEpicInit),
+  ));
+  const unavailableReviewers = reviewers
+    .filter((r) => r.kind === "external" && !external.some((agent) => agent.id === r.id))
+    .map((r) => unavailableExternalActor(r.id, externalDirectory));
   const [shipBypass, setShipBypass] = useState<"inherit" | "bypass" | "require">(
     task?.shipBypassRules === true ? "bypass" : task?.shipBypassRules === false ? "require" : "inherit",
   );
@@ -316,10 +462,6 @@ function Editor({
   const workflows = useWorkflows();
   const taskPipeline = task?.pipelineId && task.stageId ? findPipeline(workflows, task.pipelineId) : null;
   const [saving, setSaving] = useState(false);
-  const navigation = useNavigation();
-  const closeAfterApproval = () => {
-    if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
-  };
   const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
   const [updateText, setUpdateText] = useState("");
   const [updateKind, setUpdateKind] = useState<"update" | "correction">("update");
@@ -337,6 +479,13 @@ function Editor({
     })),
   );
   const removedKeys = useRef(new Set<string>());
+  const draft = JSON.stringify([kind, title, body, assignee, orchestrator, reviewers, reviewRule, targetDate,
+    projectId, parentId, priority, start, pipelineId, shipBypass, attachments.map(file => file.key)]);
+  const [initialDraft, setInitialDraft] = useState(draft);
+  const exit = useDraftExit(draft !== initialDraft || !!updateText);
+  const closeAfterApproval = () => {
+    if (draft === initialDraft && !updateText) exit.finish();
+  };
   const fileCounter = useRef(0);
 
   useEffect(() => {
@@ -368,7 +517,6 @@ function Editor({
     [allTasks, task],
   );
   const revState = useMemo(() => (task ? reviewProgress(task, currentParentEpic) : null), [task, currentParentEpic]);
-  const selectedProject = useMemo(() => (projectId ? allProjects.find((p) => p.id === projectId) : undefined), [projectId, allProjects]);
   const taskProject = useMemo(() => (task?.projectId ? allProjects.find((p) => p.id === task.projectId) : undefined), [task?.projectId, allProjects]);
   const showShipMergeRules = useMemo(() => {
     if (isEpic) return false;
@@ -448,7 +596,7 @@ function Editor({
   const save = async () => {
     if (!ready) return;
     setSaving(true);
-    const hasBotRev = reviewers.some((r) => r.kind === "bot");
+    const hasBotRev = reviewers.some((r) => r.kind !== "person");
     const hasPersonRev = reviewers.some((r) => r.kind === "person");
     const derivedReview: TaskReviewMode = !reviewers.length ? "auto" : hasBotRev && !hasPersonRev ? "bot" : "person";
     const readyAttachments = attachments
@@ -480,11 +628,14 @@ function Editor({
       task ? "Saved" : isEpic ? "Epic added" : "Task added",
     );
     setSaving(false);
-    if (saved) router.back();
+    if (saved) {
+      setInitialDraft(draft);
+      if (!updateText) exit.finish();
+    }
   };
 
   const reviewing = task?.status === "review" && !isEpic;
-  const statusActions = task && !task.gate && (
+  const statusActions = task && !readOnly && !task.gate && (
     <StatusActions
       task={task}
       canReviewApi={canTaskRoles}
@@ -534,7 +685,7 @@ function Editor({
               return (
                 <Badge
                   key={actorKey(r)}
-                  label={`${actorDisplayName(r, bots, people)} · ${dec ? (dec.decision === "approved" ? "Approved" : "Changes") : "Pending"}`}
+                  label={`${displayActor(r)} · ${dec ? (dec.decision === "approved" ? "Approved" : "Changes") : "Pending"}`}
                   tone={dec?.decision === "approved" ? "success" : dec?.decision === "changes_requested" ? "danger" : "neutral"}
                 />
               );
@@ -558,10 +709,8 @@ function Editor({
       {reviewing && statusActions}
 
       {!!task?.result && (
-        <View style={{ padding: space.lg, gap: space.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
-          <T variant="label" color="muted" style={{ textTransform: "uppercase" }}>
-            Result
-          </T>
+        <View style={{ gap: space.sm }}>
+          <A2uiSurface rich chatId="" surface={statusSurface({ id: `result-${task.id}`, title: "Result", caption: task.title })} />
           <Markdown text={task.result} size="small" />
         </View>
       )}
@@ -645,19 +794,60 @@ function Editor({
       {!isEpic && (
         <View>
           <Label>Assignee</Label>
-          <ActorChips bots={shownBots} people={people} value={assignee} onChange={setAssignee} none="Unassigned" disabled={structureLocked} />
+          <ActorChips
+            external={external}
+            externalDirectory={externalDirectory}
+            bots={shownBots}
+            people={people}
+            value={assignee}
+            onChange={setAssignee}
+            none="Unassigned"
+            disabled={structureLocked}
+          />
+          {assigneeUnavailable && (
+            <T variant="footnote" color="danger" style={{ paddingHorizontal: space.xs, marginTop: space.xs }}>
+              {structureLocked
+                ? `${assigneeUnavailable.name} is ${assigneeUnavailable.revoked ? "revoked" : "unavailable"} for this task.`
+                : assigneeUnavailable.revoked
+                  ? `${assigneeUnavailable.name} is revoked and can no longer work on this task. Choose another assignee or unassign.`
+                  : `${assigneeUnavailable.name} is unavailable for this task. Choose another assignee or unassign.`}
+            </T>
+          )}
         </View>
       )}
 
       <View>
         <Label>Orchestrator</Label>
-        <ActorChips bots={shownBots} people={people} value={orchestrator} onChange={setOrchestrator} none="None" disabled={locked} />
+        <ActorChips
+          externalDirectory={externalDirectory}
+          bots={shownBots}
+          people={people}
+          value={orchestrator}
+          onChange={setOrchestrator}
+          none="None"
+          disabled={locked}
+        />
       </View>
 
       {!isEpic && (
         <View style={{ gap: space.sm }}>
           <Label>Reviewers</Label>
-          <ReviewerChips bots={shownBots} people={people} values={reviewers} onChange={setReviewers} disabled={locked} />
+          <ReviewerChips
+            external={external}
+            externalDirectory={externalDirectory}
+            bots={shownBots}
+            people={people}
+            values={reviewers}
+            onChange={setReviewers}
+            disabled={locked}
+          />
+          {unavailableReviewers.length > 0 && (
+            <T variant="footnote" color="danger" style={{ paddingHorizontal: space.xs }}>
+              {locked
+                ? `${unavailableReviewers.map((u) => u.label).join(", ")} can no longer review this task.`
+                : "Tap a revoked or unavailable external reviewer to remove it."}
+            </T>
+          )}
           {reviewers.length > 1 && (
             <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
               <Segmented options={REVIEW_RULES} value={reviewRule} onChange={setReviewRule} />
@@ -871,7 +1061,7 @@ function Editor({
                   key={child.id}
                   leading={<IconTile icon={CheckSquare} color={colors.accent} size={32} />}
                   title={child.title}
-                  subtitle={`${actorDisplayName(effectiveAssignee(child), bots, people)} · ${STATUS_LABEL[child.status]}`}
+                  subtitle={`${displayActor(effectiveAssignee(child))} · ${STATUS_LABEL[child.status]}`}
                   chevron
                   onPress={() => router.push({ pathname: "/task/[id]", params: { id: child.id } })}
                 />
@@ -888,15 +1078,20 @@ function Editor({
       {!!task?.history?.length && (
         <View style={{ gap: space.xs }}>
           <Label>History</Label>
-          <Group>
-            {task.history.slice(-8).reverse().map((h, idx) => (
-              <Row key={h.at + "-" + idx} title={(h.byName ?? h.by) + " · " + h.from + " → " + h.to} subtitle={h.note} />
-            ))}
-          </Group>
+          <View style={{ gap: space.sm }}>
+            {task.history.slice().reverse().map((h, idx) => {
+              const outcome = h.from === "review" && h.to === "done" ? "Approved"
+                : h.from === "review" && (h.to === "ready" || h.to === "later") ? "Sent back"
+                : h.to === "review" ? "Ready for review" : STATUS_LABEL[h.to] ?? h.to;
+              return <A2uiSurface rich key={h.at + "-" + idx} chatId="" surface={statusSurface({ id: `history-${task.id}-${h.at}-${idx}`, title: outcome,
+                caption: [h.byName ?? h.by, ago(h.at), `${h.from} → ${h.to}`].join(" · "), summary: h.note })} />;
+            })}
+          </View>
         </View>
       )}
 
-      {task && <TaskRows task={task} readOnly={readOnly} />}
+      {task?.status === "working" && !!task.chatId && <StopExternalTask chatId={task.chatId} />}
+      {task && <TaskRows task={task} readOnly={readOnly} exit={exit} />}
     </Sheet>
   );
 }
@@ -950,7 +1145,10 @@ function StatusActions({
     // Older hosts return void on a successful move, and attempt returns undefined on failure.
     const ok = await attempt(request.then(() => true), done);
     setReviewing(false);
-    if (ok && decision === "approved") onApproved();
+    if (!ok) return;
+    setAskingNote(false);
+    setNote("");
+    if (decision === "approved") onApproved();
   };
 
   if (task.kind === "epic") {
@@ -958,39 +1156,23 @@ function StatusActions({
     if (task.status !== "archived") return <Button title="Mark epic done" wide onPress={() => move("done", "Epic completed")} />;
     return null;
   }
-  if (task.status === "review")
+  if (task.status === "review") {
+    const result = task.result && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(task.result, "body")} />;
     return (
-      <View style={{ gap: space.sm }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
-          <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} style={{ flexGrow: 1 }} />
-          <Button title="Request changes" variant="secondary" wrapLabel onPress={() => setAskingNote((v) => !v)} style={{ flexGrow: 1 }} />
-        </View>
-        {askingNote && (
-          <View style={{ gap: space.sm }}>
-            <Field
-              label="Changes requested"
-              placeholder="Tell the assignee what to change"
-              value={note}
-              onChangeText={setNote}
-              area
-            />
-            <View style={{ flexDirection: "row", gap: space.sm }}>
-              <Button title="Move to Later" variant="secondary" onPress={() => move("later", "Moved to Later", note.trim() ? { note: note.trim() } : undefined)} style={{ flex: 1 }} />
-              <Button
-                title="Send back"
-                disabled={reviewing || !note.trim()}
-                onPress={() => {
-                  void submitReview("changes_requested", "Sent back", note.trim());
-                  setAskingNote(false);
-                  setNote("");
-                }}
-                style={{ flex: 1 }}
-              />
-            </View>
-          </View>
-        )}
-      </View>
+      <ReviewSheet title={task.title} preview={result}
+        choices={["Approve", "Request changes"]} actions={askingNote ? <>
+        <Button title="Send back" disabled={reviewing || !note.trim()} onPress={() => void submitReview("changes_requested", "Sent back", note.trim())} />
+        <Button title="Move to Later" variant="secondary" disabled={reviewing} onPress={() => move("later", "Moved to Later", note.trim() ? { note: note.trim() } : undefined)} />
+        <Button title="Cancel" variant="ghost" disabled={reviewing} onPress={() => setAskingNote(false)} />
+      </> : <>
+        <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} />
+        <Button title="Request changes" variant="secondary" disabled={reviewing} wrapLabel onPress={() => setAskingNote(true)} />
+      </>}>
+        {result}
+        {askingNote && <Field label="Changes requested" placeholder="Tell the assignee what to change" value={note} onChangeText={setNote} area />}
+      </ReviewSheet>
     );
+  }
   if (task.status === "done") return <Button title="Reopen" variant="secondary" wide onPress={() => move("ready", "Reopened")} />;
   if (task.status === "blocked") {
     if (canEnableBypass) {
@@ -1011,7 +1193,7 @@ function StatusActions({
   return null;
 }
 
-function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
+function TaskRows({ task, readOnly, exit }: { task: BotTask; readOnly: boolean; exit: ReturnType<typeof useDraftExit> }) {
   const { colors } = useTheme();
   const remove = () =>
     Alert.alert("Delete this task?", task.title, [
@@ -1020,7 +1202,7 @@ function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
         text: "Delete",
         style: "destructive",
         onPress: () => {
-          router.back();
+          exit.finish();
           void attempt(api.deleteTask(task.id), "Task deleted");
         },
       },
@@ -1031,7 +1213,7 @@ function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
       {
         text: "Archive",
         onPress: () => {
-          router.back();
+          exit.finish();
           void attempt(api.moveTask(task.id, "archived"), "Archived");
         },
       },
@@ -1040,8 +1222,7 @@ function TaskRows({ task, readOnly }: { task: BotTask; readOnly: boolean }) {
   const orchChatId = task.orchestrationChatId;
   const reviewChatId = task.reviewChatId && task.reviewChatId !== orchChatId ? task.reviewChatId : undefined;
   const openTargetChat = (targetId: string) => {
-    router.back();
-    openChatRoute(targetId);
+    exit.leave(() => openChatRoute(targetId));
   };
   return (
     <Group>

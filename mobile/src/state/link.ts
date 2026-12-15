@@ -1,6 +1,7 @@
 // The active link, or one link per included computer in Unified view.
 import * as Crypto from "expo-crypto";
 import { recipeWorkflowPrompt } from "../../../desktop/src/shared/recipeDrafts";
+import { reactionWrite } from "../../../desktop/src/shared/reactionWrites";
 import * as Device from "expo-device";
 import { fetch as expoFetch } from "expo/fetch";
 import { forget, keep, readKept } from "@/state/keep";
@@ -13,7 +14,7 @@ import type { PairTarget } from "@/link/pairing";
 import type { ProfileHost } from "@/link/profile";
 import { relayFetch } from "@/link/relay";
 import { streamFetch } from "@/link/stream";
-import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
+import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
 import { loadChatPrefs, textMode, useChatPrefs } from "./chatPrefs";
 import { liveProjectParts, projectForBot } from "./threadProjects";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
@@ -39,6 +40,7 @@ import {
   scopePartsForHost,
   unscopeId,
   usageFilterForHost,
+  WALLET_PROFILE_METHODS,
 } from "./unified";
 import { createFollowing, RETURN_GRACE_MS } from "./following";
 import { createPartsBatcher } from "./partsBatch";
@@ -47,10 +49,11 @@ import { findNearby } from "./nearby";
 import { type BackgroundReason, createBackgroundController } from "./backgroundRelay";
 import { refreshInboxDay } from "./useInboxDay";
 import { forgetBootCache, readBootCache, writeBootCache } from "./bootCache";
-import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type CachedChat, type ChatSummaryMark, homeChatIdOf, hydrationOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
+import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type CachedChat, type ChatSummaryMark, homeChatIdOf, hostMatchesPairing, type HostResumeInput, hydrationOf, RESUME_KEYS, resumeStateOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
 import { createChatCache } from "./chatCache";
 import { cacheScopeOf, KEEP_RECENT } from "./chatCacheLogic";
 import { nativeChatSql } from "./chatCacheNative";
+import { nativePeerOptions } from "./peerNative";
 import { clearListScrolling, isListScrolling, whenScrollIdle } from "./scrollGate";
 
 // One pairing, as versions before several computers saved it. It is read once and moved to the list.
@@ -69,6 +72,18 @@ setRandomSource((length) => Crypto.getRandomBytes(length));
 setCipher(nativeCipher);
 
 let client: LinkClient | null = null;
+type HostCheckpoint = { epoch: string; versions: Record<string, number>; chatSummaryDeltas: boolean };
+/** Latest live host epoch and version map per serverId, updated in lockstep with `onParts`. */
+const checkpoints = new Map<string, HostCheckpoint>();
+const HOST_TAGGED_RESUME_KEYS = ["bots", "chats", "spaces", "projects"] as const;
+function retagUnifiedHostName(parts: Partial<Parts>, keep: ReadonlySet<string>, scoped: Record<string, unknown>, hostName: string) {
+  for (const key of HOST_TAGGED_RESUME_KEYS) {
+    if (!keep.has(key) || key in scoped) continue;
+    const rows = parts[key];
+    if (!Array.isArray(rows)) continue;
+    (parts as Record<string, unknown>)[key] = rows.map((row) => ({ ...row, hostName }));
+  }
+}
 type PooledHost = {
   pairing: Pairing;
   client: LinkClient;
@@ -76,13 +91,17 @@ type PooledHost = {
   synced: boolean;
   /** `parts` are this computer's boot cache: it hasn't synced live since launch (unified.ts isUsableHost). */
   cached: boolean;
+  /** The `hostName` baked into `parts` when the boot cache was written, so a rename refreshes kept rows. */
+  cachedHostName?: string;
   parts: Partial<Parts>;
 };
 const pool = new Map<string, PooledHost>();
 const allClients = (): LinkClient[] => (pool.size > 0 ? [...pool.values()].map((entry) => entry.client) : client ? [client] : []);
 const stopFollowing = () => {
   const retiring = allClients();
+  if (useApp.getState().pendingBaselines?.length) useApp.setState({ pendingBaselines: undefined });
   pool.clear();
+  checkpoints.clear();
   client = null;
   for (const c of retiring) c.stop();
 };
@@ -165,6 +184,9 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
 function guardHostCall(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
   if (INSTALL_METHODS.has(method) && args.some(arg => arg && typeof arg === "object" && "bots" in arg) && !caps?.includes("install-bots-v1"))
     return { args, reject: new LinkError("remote", "Update the app on your computer to choose bots.") };
+  if (WALLET_PROFILE_METHODS.has(method) && (!Array.isArray(caps) || !caps.includes("wallet-profile-v1"))) {
+    return { args, reject: new LinkError("remote", "Update the app on that computer to manage Wallet details.") };
+  }
   if (activeDemo && (method.startsWith("link.device.") || method.startsWith("link.push."))) {
     return { args, reject: new LinkError("closed", "Phone access isn't available in the demo.") };
   }
@@ -195,7 +217,7 @@ export function callHost<T = unknown>(serverId: string, method: string, ...args:
       return Promise.reject(new LinkError("remote", "Update the app on that computer to use My to-dos."));
     }
   }
-  const caps = pooled?.parts.meta?.capabilities ?? (useApp.getState().pairing?.serverId === serverId ? useApp.getState().parts.meta?.capabilities : undefined);
+  const caps = pooled ? pooled.parts.meta?.capabilities : (useApp.getState().pairing?.serverId === serverId ? useApp.getState().parts.meta?.capabilities : undefined);
   const checked = guardHostCall(method, args, caps);
   if (checked.reject) return Promise.reject(checked.reject);
   if (pooled) return pooled.client.call<T>(method, ...checked.args);
@@ -231,6 +253,20 @@ useChatPrefs.subscribe((prefs, before) => {
 /** Who waits for the next sync to come back (`freshSync`). */
 const syncWaiters = new Set<() => void>();
 
+function awaitBaseline(id: string) {
+  const pending = useApp.getState().pendingBaselines ?? [];
+  if (!pending.includes(id)) useApp.setState({ pendingBaselines: [...pending, id] });
+}
+
+function finishSync(id: string) {
+  const pending = useApp.getState().pendingBaselines;
+  const baseline = pending && pending.includes(id) && AppState.currentState === "active";
+  // Expose buffered requests before the returning chat starts listening for new arrivals.
+  if (baseline || syncWaiters.size) partsBatcher.flush();
+  if (baseline) useApp.setState({ pendingBaselines: pending.filter(key => key !== id) });
+  for (const done of [...syncWaiters]) done();
+}
+
 // Background relay socket lifecycle: wait a short grace window after entering background before
 // resting the link and closing the relay WebSocket cleanly, unless active background work (uploads,
 // voice/call, Watch voice, or a push wake) holds the socket open.
@@ -248,6 +284,11 @@ const background = createBackgroundController({
     fetcher.rest({ force: true });
   },
   onWake: () => {
+    if (AppState.currentState === "active") {
+      const primary = useApp.getState().pairing?.serverId;
+      if (pool.size) for (const id of pool.keys()) awaitBaseline(id);
+      else if (primary && client) awaitBaseline(primary);
+    }
     void retrySavedStorage();
     // Give the returning screen time to reclaim its cached page, and prime the last foreground chat
     // immediately so the single wake sync pulls its delta instead of waiting for React to remount.
@@ -287,10 +328,17 @@ function follow(pairing: Pairing) {
   partsBatcher.clear();
   // A chat kept from the computer followed until now is not one of this computer's.
   watched.release();
-  seed = null;
   const demo = activeDemo;
+  const cachedSlice = !demo && !activeProfilePairing
+    ? seed?.hosts.find((host) => host.serverId === pairing.serverId)
+    : undefined;
+  seed = null;
+  const resume = cachedSlice
+    ? resumeStateOf(cachedSlice, pairing, { unified: false, primaryId: null, chatSummaryDeltas: true })
+    : null;
   const active = new LinkClient(pairing, {
     fetch: demo ? demoTransport(fetcher, pairing.hosts) : fetcher,
+    get peer() { return !demo && AppState.currentState === "active" && nativePeerOptions(); },
     streamAppends: true,
     separateThinking: true,
     lightSteps: true,
@@ -299,28 +347,52 @@ function follow(pairing: Pairing) {
     chatSummaryDeltas: true,
     chatPageDeltas: true,
     hasChatPage: holdsComputersPage,
+    resume,
     textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && followedReplies().length > 0,
       route, useApp.getState().parts.meta?.capabilities),
-    onParts: (incoming) => {
+    onParts: (incoming, info) => {
       if (client !== active) return;
       if (!demo && incoming.meta) adoptName(pairing.serverId, incoming);
-      partsBatcher.push(incoming);
+      const prevCheckpoint = checkpoints.get(pairing.serverId);
+      const epochChanged = !!info && !!prevCheckpoint && prevCheckpoint.epoch !== info.epoch;
+      if (info) checkpoints.set(pairing.serverId, { epoch: info.epoch, versions: info.versions, chatSummaryDeltas: info.chatSummaryDeltas });
+      const keep =
+        info?.resumed && !useApp.getState().synced
+          ? new Set(info.resumedKeys.filter((key) => Object.hasOwn(info.versions, key)))
+          : undefined;
+      try {
+        if (keep) {
+          partsBatcher.flush();
+          applyParts(incoming, { live: true, keep });
+        } else {
+          partsBatcher.push(incoming);
+        }
+      } catch (error) {
+        if (prevCheckpoint) checkpoints.set(pairing.serverId, prevCheckpoint);
+        else checkpoints.delete(pairing.serverId);
+        throw error;
+      }
+      if (epochChanged) saveTimer ??= setTimeout(saveBootCacheWhenIdle, SAVE_DELAY_MS);
     },
     onState: (link) => {
       if (client !== active) return;
+      if (link === "online") awaitBaseline(pairing.serverId);
       if (demo && link === "revoked") return expireDemo(demo);
+      if (link === "revoked") {
+        // This phone was removed: nothing the computer showed it stays readable on it.
+        checkpoints.delete(pairing.serverId);
+        forgetCached(pairing.serverId);
+        useApp.setState({ link, unified: false, unifiedHosts: [], ...EMPTY });
+        return;
+      }
       useApp.setState({ link, unified: false, unifiedHosts: [] });
       if (link === "online") nearbyPace.get(active)?.reset();
-      // This phone was removed: nothing the computer showed it stays readable on it.
-      if (link === "revoked") void chatCache.forgetServer(pairing.serverId);
     },
     onUnreachable: demo ? undefined : () => void lookNearby(pairing.serverId, active),
     onRoute: (route) => { if (client === active) useApp.setState({ route }); },
     onSync: () => {
       if (client !== active) return;
-      // Whoever waits for this sync (a wake task) reads the store next: give it the buffered text too.
-      if (syncWaiters.size) partsBatcher.flush();
-      for (const done of [...syncWaiters]) done();
+      finishSync(pairing.serverId);
     },
     check: (entry) => { if (!demo || pairing.hosts.includes(entry)) fetcher.check(undefined, entry); },
     onHosts: (hosts) => {
@@ -358,19 +430,31 @@ function followUnified() {
     return;
   }
   const resting = startResting();
+  let secondary = 0;
   for (const pairing of targets) {
     // A computer's boot cache stands in for it until it syncs live (unified.ts isUsableHost).
     const cachedSlice = seed?.hosts.find((host) => host.serverId === pairing.serverId);
+    const resume = cachedSlice
+      ? resumeStateOf(cachedSlice, pairing, { unified: true, primaryId, chatSummaryDeltas: true })
+      : null;
+    const cachedHostName =
+      (cachedSlice?.parts.bots?.[0] as { hostName?: string } | undefined)?.hostName ??
+      (cachedSlice?.parts.chats?.[0] as { hostName?: string } | undefined)?.hostName ??
+      cachedSlice?.parts.meta?.name ??
+      pairing.name;
     const entry: PooledHost = {
       pairing,
       client: null as unknown as LinkClient,
       link: "connecting",
       synced: false,
       cached: !!cachedSlice,
+      cachedHostName: cachedSlice ? cachedHostName : undefined,
       parts: cachedSlice ? { ...cachedSlice.parts } : {},
     };
     entry.client = new LinkClient(pairing, {
       fetch: fetcher,
+      hedgeOffsetMs: pairing.serverId === primaryId ? 0 : Math.min(250, ++secondary * 40),
+      get peer() { return AppState.currentState === "active" && nativePeerOptions(); },
       streamAppends: true,
       separateThinking: true,
       lightSteps: true,
@@ -379,6 +463,7 @@ function followUnified() {
       chatSummaryDeltas: true,
       chatPageDeltas: true,
       hasChatPage: (chatId) => holdsComputersPage(idForHost(pairing.serverId, chatId, primaryId)),
+      resume,
       textStreaming: (route) =>
         textMode(
           useChatPrefs.getState().textStreaming &&
@@ -387,7 +472,7 @@ function followUnified() {
           route,
           entry.parts.meta?.capabilities,
         ),
-      onParts: (incoming) => {
+      onParts: (incoming, info) => {
         if (pool.get(pairing.serverId) !== entry || entry.link === "revoked") return;
         if (incoming.meta) adoptName(pairing.serverId, incoming);
         const name = (incoming.meta as { name?: string } | undefined)?.name || entry.parts.meta?.name || entry.pairing.name || "Computer";
@@ -402,34 +487,57 @@ function followUnified() {
             listed = true;
           }
         }
-        // Words, a watched chat or a watched run of one computer: push just those, as one computer
-        // would, so the text pacing holds. The merged lists change only with this host's lists.
-        if (!listed && entry.synced && Object.keys(extra).length) {
-          partsBatcher.push(extra);
-          return;
-        }
-        // Only chat pages or cleared reasoning: not this computer's first sync, so its cache still stands in.
-        if (!listed && entry.cached) {
+        const prevCheckpoint = checkpoints.get(pairing.serverId);
+        const epochChanged = !!info && !!prevCheckpoint && prevCheckpoint.epoch !== info.epoch;
+        if (info) checkpoints.set(pairing.serverId, { epoch: info.epoch, versions: info.versions, chatSummaryDeltas: info.chatSummaryDeltas });
+        try {
+          // Words, a watched chat or a watched run of one computer: push just those, as one computer
+          // would, so the text pacing holds. The merged lists change only with this host's lists.
+          if (!listed && entry.synced && Object.keys(extra).length) {
+            partsBatcher.push(extra);
+            if (epochChanged) saveTimer ??= setTimeout(saveBootCacheWhenIdle, SAVE_DELAY_MS);
+            return;
+          }
+          // Only chat pages or cleared reasoning: not this computer's first sync, so its cache still stands in.
+          if (!listed && entry.cached) {
+            pushMergedUnifiedParts(extra);
+            return;
+          }
+          if (entry.cached) {
+            // The first live sync replaces the boot cache: keep only parts the host sent or verified
+            // unchanged via a matching cold-resume checkpoint; anything else goes.
+            entry.cached = false;
+            const keep = info?.resumed
+              ? new Set(info.resumedKeys.filter((key) => Object.hasOwn(info.versions, key)))
+              : null;
+            for (const key of Object.keys(entry.parts)) {
+              if (key in scoped || keep?.has(key)) continue;
+              delete (entry.parts as Record<string, unknown>)[key];
+            }
+            if (keep?.size && entry.cachedHostName && entry.cachedHostName !== name) {
+              retagUnifiedHostName(entry.parts, keep, scoped, name);
+            }
+          }
+          entry.synced = true;
+          refreshUnifiedStatus();
           pushMergedUnifiedParts(extra);
-          return;
+          if (epochChanged) saveTimer ??= setTimeout(saveBootCacheWhenIdle, SAVE_DELAY_MS);
+        } catch (error) {
+          if (prevCheckpoint) checkpoints.set(pairing.serverId, prevCheckpoint);
+          else checkpoints.delete(pairing.serverId);
+          throw error;
         }
-        if (entry.cached) {
-          // The first live sync carries every part: nothing of the cache is left to stand in.
-          entry.cached = false;
-          for (const key of Object.keys(entry.parts)) if (!(key in scoped)) delete (entry.parts as Record<string, unknown>)[key];
-        }
-        entry.synced = true;
-        refreshUnifiedStatus();
-        pushMergedUnifiedParts(extra);
       },
       onState: (link) => {
         if (pool.get(pairing.serverId) !== entry || entry.link === link) return;
+        if (link === "online") awaitBaseline(pairing.serverId);
         entry.link = link;
         if (link === "online") nearbyPace.get(entry.client)?.reset();
         if (link === "revoked") {
           entry.synced = false;
           entry.cached = false;
           entry.parts = {};
+          checkpoints.delete(pairing.serverId);
           forgetCached(pairing.serverId);
         }
         refreshUnifiedStatus();
@@ -444,8 +552,7 @@ function followUnified() {
       },
       onSync: () => {
         if (pool.get(pairing.serverId) !== entry) return;
-        if (syncWaiters.size) partsBatcher.flush();
-        for (const done of [...syncWaiters]) done();
+        finishSync(pairing.serverId);
       },
       check: (host) => fetcher.check(undefined, host),
       onHosts: (hosts) => {
@@ -514,10 +621,10 @@ let seed: BootCache | null = null;
 /** The last cache read or written for the topology in use: a computer that hasn't synced keeps its slice. */
 let lastCache: BootCache | null = null;
 
-/** Which cache the computers in use read and write, or null (none in use, or a profile pairing). */
+/** Which cache the computers in use read and write, or null (none in use, demo, or a profile pairing). */
 function currentTopology(): { key: string; primaryId: string | null } | null {
   const primary = currentOf(kept);
-  if (!primary || activeProfilePairing) return null;
+  if (!primary || activeProfilePairing || activeDemo) return null;
   if (shouldUseUnified()) return { key: topologyKey({ unified: true, serverIds: includedPairings().map((p) => p.serverId) }), primaryId: primary.serverId };
   return { key: topologyKey({ unified: false, serverId: primary.serverId }), primaryId: null };
 }
@@ -540,8 +647,13 @@ function hydrateFromCache(): Partial<ReturnType<typeof useApp.getState>> {
     excluded: usePrefs.getState().excludedUnifiedHosts,
   });
   if (!patch) return {};
-  seed = lastCache = cache;
-  if (cache.activeChat) prime(cache.activeChat.chatId, patch.chats[cache.activeChat.chatId]);
+  const matchedHosts = cache.hosts.filter((host) => {
+    const pairing = kept.list.find((item) => item.serverId === host.serverId);
+    return !!pairing && hostMatchesPairing(host, pairing);
+  });
+  const usable = matchedHosts.length === cache.hosts.length ? cache : { ...cache, hosts: matchedHosts };
+  seed = lastCache = usable;
+  if (cache.activeChat && patch.chats[cache.activeChat.chatId]) prime(cache.activeChat.chatId, patch.chats[cache.activeChat.chatId]);
   return { ...patch, fromDevice: Object.fromEntries(Object.keys(patch.chats).map((id) => [id, cache.savedAt])) };
 }
 
@@ -610,18 +722,38 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 function sameRefs(a: unknown[] | null, b: unknown[]): boolean {
   return !!a && a.length === b.length && a.every((item, at) => item === b[at]);
 }
+function hostResumeInput(pairing: Pairing, cp: HostCheckpoint | undefined): HostResumeInput | null {
+  if (!cp || !pairing.deviceId) return null;
+  return {
+    epoch: cp.epoch,
+    deviceId: pairing.deviceId,
+    member: pairing.member === true,
+    chatSummaryDeltas: cp.chatSummaryDeltas,
+    versions: cp.versions,
+  };
+}
 /** Writes the cache now, when the store holds live state worth keeping. */
 function saveBootCacheNow() {
   clearTimeout(saveTimer);
   saveTimer = undefined;
+  // Do not checkpoint a newer acknowledged version against an older, still batched part.
+  partsBatcher.flush();
   const state = useApp.getState();
   const topology = currentTopology();
   if (!state.synced || !topology) return;
   const live =
     pool.size > 0
-      ? [...pool.values()].filter((entry) => entry.synced).map((entry) => ({ serverId: entry.pairing.serverId, parts: entry.parts }))
+      ? [...pool.values()].filter((entry) => entry.synced).map((entry) => ({
+          serverId: entry.pairing.serverId,
+          parts: entry.parts,
+          resume: hostResumeInput(entry.pairing, checkpoints.get(entry.pairing.serverId)),
+        }))
       : state.pairing && client
-        ? [{ serverId: state.pairing.serverId, parts: state.parts }]
+        ? [{
+            serverId: state.pairing.serverId,
+            parts: state.parts,
+            resume: hostResumeInput(state.pairing, checkpoints.get(state.pairing.serverId)),
+          }]
         : [];
   if (!live.length) return;
   const chatId = homeChatIdOf(state.parts, usePrefs.getState().homeBot);
@@ -652,8 +784,9 @@ function saveBootCacheNow() {
   const now = Date.now();
   const from: unknown[] = [topology.key, topology.primaryId, Math.floor(now / DAY_MS), activeChat?.chatId, activeChat?.view];
   for (const host of live) {
-    from.push(host.serverId);
+    from.push(host.serverId, host.resume?.epoch, host.resume?.deviceId, host.resume?.chatSummaryDeltas);
     for (const key of CACHED_KEYS) from.push((host.parts as Record<string, unknown>)[key]);
+    for (const key of RESUME_KEYS) from.push(host.resume?.versions[key]);
   }
   for (const chat of recentChats) from.push(chat.chatId, chat.view);
   if (sameRefs(savedFrom, from)) return;
@@ -693,8 +826,8 @@ function startBootCacheSaves() {
     if (primed?.kind === "boot" && state.chats !== prev.chats && state.chats[primed.chatId] !== primed.cached) unprime();
     // The chat cache let go of chats it holds on the device: not a deletion, and not a new page.
     if (releasingChats) return;
-    if (!state.synced || (state.parts === prev.parts && state.chats === prev.chats)) return;
-    if (state.parts.chats !== prev.parts.chats) pruneDeviceSoon();
+    if (!state.synced || (prev.synced && state.parts === prev.parts && state.chats === prev.chats)) return;
+    if (state.parts.chats !== prev.parts.chats || (!prev.synced && state.synced)) pruneDeviceSoon();
     let evicted = false;
     if (state.chats !== prev.chats) {
       // Made only when a page changed, and then once: with a thousand chats this list is long.
@@ -724,6 +857,7 @@ function startBootCacheSaves() {
 /** Deletes a computer's caches once any write in flight has finished. */
 function forgetCached(serverId: string) {
   savedFrom = null;
+  checkpoints.delete(serverId);
   // The next save carries forward unsynced computers. Removal must also retire that in-memory slice.
   if (lastCache) {
     const { primaryId, hosts, activeChat, recentChats } = lastCache;
@@ -995,7 +1129,7 @@ async function startApp() {
           nearbyPace.get(c)?.reset();
           c.wake("network");
         }
-      }, 1500);
+      }, 150);
     });
   } catch {
     // A build without the network module still follows the app coming to the front.
@@ -1195,7 +1329,8 @@ export function checkTeamJoin(attempt: JoinAttempt) {
 export async function joinWithPairing(pairing: Pairing) {
   if (activeDemo || startingDemo) throw new LinkError("closed", "End the demo before pairing a computer.");
   if (!hasRoom(kept, pairing.serverId)) throw new LinkError("closed", TOO_MANY);
-  removePresenceKey(kept.list.find((item) => item.serverId === pairing.serverId)?.presenceTag);
+  const previous = kept.list.find((item) => item.serverId === pairing.serverId);
+  removePresenceKey(previous?.presenceTag);
   const next = withPairing(kept, pairing);
   savingLocal = true;
   try {
@@ -1204,6 +1339,9 @@ export async function joinWithPairing(pairing: Pairing) {
     await saveIndex();
   } finally {
     savingLocal = false;
+  }
+  if (previous && (previous.deviceId !== pairing.deviceId || Boolean(previous.member) !== Boolean(pairing.member))) {
+    forgetCached(pairing.serverId);
   }
   startOver();
   void import("@/state/profile").then((profile) => profile.onLocalPairing(pairing)).catch(() => {});
@@ -1267,6 +1405,7 @@ export function activateProfilePairing(pairing: Pairing) {
   if (activeProfilePairing?.serverId === pairing.serverId && activeProfilePairing.secretKey === pairing.secretKey) return;
   stopFollowing();
   activeProfilePairing = pairing;
+  seed = null;
   unprime();
   // A profile pairing keeps nothing on the device, as the boot cache keeps nothing of it.
   chatCache.setScope(null);
@@ -1948,7 +2087,12 @@ export function screenInputSender(computer?: string) {
 /** Also update an older loaded page, outside the live chat subscription. */
 export async function reactToMessage(chatId: string, index: number, time: number | null, emoji: string) {
   const host = client;
-  const reactions = await api.reactToMessage(chatId, index, time, emoji);
+  const write = reactionWrite(chatId, index, time, Crypto.randomUUID);
+  const reactions = await api.reactToMessage(chatId, index, time, emoji, write.id).catch(error => {
+    write.finish();
+    throw error;
+  });
+  if (!write.finish()) return;
   useApp.setState(state => {
     const view = state.chats[chatId];
     if (client !== host || !view) return {};
@@ -1980,7 +2124,31 @@ export async function chatCardAction(chatId: string, target: number | string, ac
   return result;
 }
 
-/** Sends an A2UI v1.0 surface user action to the host and updates the surface in loaded chat pages. */
+// ChatScreen reads the working run until its card is promoted into the transcript.
+// Both can be present when a receipt arrives. Never revive a retired or newer card.
+function applyCardResult(chatId: string, surface: A2uiSurface) {
+  const matches = (s: A2uiSurface) => s.surfaceId === surface.surfaceId && !s.deleted &&
+    s.createdAt === surface.createdAt && (surface.updatedAt ?? 0) >= (s.updatedAt ?? 0);
+  const replace = (items: A2uiSurface[]) => items.map(s => matches(s) ? surface : s);
+  useApp.setState(state => {
+    const run = state.running[chatId];
+    const view = state.chats[chatId];
+    const index = view?.messages.findLastIndex(message => message.a2uiSurfaces?.some(matches)) ?? -1;
+    let running = state.running;
+    let chats = state.chats;
+    if (run?.a2uiSurfaces?.some(matches)) {
+      running = { ...running, [chatId]: { ...run, a2uiSurfaces: replace(run.a2uiSurfaces) } };
+    }
+    if (view && index >= 0) {
+      const messages = view.messages.slice();
+      messages[index] = { ...messages[index], a2uiSurfaces: replace(messages[index].a2uiSurfaces!) };
+      chats = { ...chats, [chatId]: { ...view, messages } };
+    }
+    return running === state.running && chats === state.chats ? state : { running, chats };
+  });
+}
+
+/** Sends an A2UI v1.0 surface user action to the host and updates the visible card. */
 export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
   confirm?: (prompt: string) => Promise<boolean>) {
   const host = client;
@@ -1993,20 +2161,16 @@ export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
     return started ? result : null;
   }
   if (client !== host && result?.route === "payment") throw new Error("The connected computer changed. Reopen the Link review.");
-  useApp.setState(state => {
-    const view = state.chats[chatId];
-    if (client !== host || !view || !result?.surface) return {};
-    const offset = view.messages.findIndex(m => m.a2uiSurfaces?.some(s => s.surfaceId === result.surface.surfaceId));
-    if (offset < 0 || offset >= view.messages.length) return {};
-    const messages = view.messages.slice();
-    const prevList = messages[offset].a2uiSurfaces ?? [];
-    messages[offset] = {
-      ...messages[offset],
-      a2uiSurfaces: prevList.map(s => (s.surfaceId === result.surface.surfaceId ? result.surface : s)),
-    };
-    return { chats: { ...state.chats, [chatId]: { ...view, messages } } };
-  });
+  if (client === host && result?.surface) applyCardResult(chatId, result.surface);
   return result;
+}
+
+export function walletActions(chatId: string, payload: A2uiActionPayload) {
+  const host = client;
+  return async (context: Record<string, unknown>) => {
+    if (!host || host !== client || !useApp.getState().synced) throw new Error("Reconnect and review this order again.");
+    return chatA2uiAction(chatId, { ...payload, context });
+  };
 }
 
 /** Sends a bidirectional A2UI v1.0 function call or rendererFunctionResponse over Link. */
@@ -2018,19 +2182,7 @@ export async function chatA2uiFunction(chatId: string, payload: A2uiFunctionRpcP
 export async function chatA2uiPatchData(chatId: string, payload: A2uiPatchDataPayload) {
   const host = client;
   const result = await api["chat.a2uiPatchData"](chatId, payload);
-  useApp.setState(state => {
-    const view = state.chats[chatId];
-    if (client !== host || !view || !result?.surface) return {};
-    const offset = view.messages.findIndex(m => m.a2uiSurfaces?.some(s => s.surfaceId === result.surface.surfaceId));
-    if (offset < 0 || offset >= view.messages.length) return {};
-    const messages = view.messages.slice();
-    const prevList = messages[offset].a2uiSurfaces ?? [];
-    messages[offset] = {
-      ...messages[offset],
-      a2uiSurfaces: prevList.map(s => (s.surfaceId === result.surface.surfaceId ? result.surface : s)),
-    };
-    return { chats: { ...state.chats, [chatId]: { ...view, messages } } };
-  });
+  if (client === host && result?.surface) applyCardResult(chatId, result.surface);
   return result;
 }
 
@@ -2229,7 +2381,7 @@ const BG_PREFETCH_MIN_BUDGET_MS = 3_000;
 let lastBgPrefetchAt = 0;
 
 /** A silent push gets one protected-storage attempt, summary sync, optional bounded chat-delta prefetch, and cache flush within its execution budget. */
-export async function syncForPush(ms: number) {
+export async function syncForPush(ms: number, { prefetchChats = true } = {}) {
   const deadline = Date.now() + ms;
   const preparation = useApp.getState().booted ? retrySavedStorage() : boot();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2241,6 +2393,7 @@ export async function syncForPush(ms: number) {
   const remaining = deadline - Date.now();
   const ok = remaining > 0 && (await freshSync(remaining));
   if (!ok) return false;
+  if (!prefetchChats) return true;
   // Pull compact page deltas for up to 3 stale recent/unread chats while woken in background,
   // then persist the updated boot cache before the caller releases the background hold.
   if (AppState.currentState !== "active") {

@@ -12,6 +12,7 @@ test("one run changing draws one Activity row and hidden working rows stop pulsi
   const useVisibility = create(() => ({ shown: true, active: true }));
   let draws = 0;
   const { ActivityList } = phoneModule("../src/features/work/Activity", {
+    "expo-router": { Stack: { Screen: "Screen" } },
     "react-native": { View: "View" }, "./bits": { RunIcon: "RunIcon" },
     "@/features/chat/navigate": {},
     "@/features/chat/ActivityWidgets": { ShimmerLabel: "Pulse", IconStack: "Icons" },
@@ -202,11 +203,12 @@ test("the phone pins current work separately from newest-first history until the
   const state = create(() => ({ running: { c: run }, chats: {}, parts: {} }));
   const native = { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 0.5 } };
   const router = { router: { push: (to: unknown) => pushed.push(to) }, useLocalSearchParams: () => ({ chatId: "c", runId: "r", stepId: "old" }) };
-  const common = { "expo-router": router, "lucide-react-native": { ChevronDown: "Down", ChevronRight: "Right" }, "react-native": native, "./bits": { StepMark: "Mark" } };
+  const common = { "expo-router": router, "lucide-react-native": { ChevronDown: "Down", ChevronRight: "Right" }, "react-native": native, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 34 }) }, "./bits": { StepMark: "Mark" } };
   const workers = create(() => []);
+  const testSpace = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
   const { default: RunActivity } = phoneModule("../src/features/chat/RunActivity", {
     "./workers": { useChatWorkers: () => workers(), activeWorkersOf: (rows) => rows.filter(row => row.status === "running"), openWorker: row => pushed.push(row) },
-    ...common, "@/ui": { ...ui, Sheet: "Sheet", Badge: "Badge", Label: "Label", Row: "Row", Markdown: "Markdown" },
+    ...common, "@/ui": { ...ui, space: testSpace, Sheet: "Sheet", Badge: "Badge", Label: "Label", Row: "Row", Markdown: "Markdown" },
     "@/state/hooks": { useBots: () => [{ id: "a", name: "Alfie" }], useChat: () => ({ botId: "a" }), useChatActivity: () => "talking", useWatchedChat: () => undefined, useModels: () => [] },
     "@/state/store": { useApp: state }, "@/state/chatPrefs": { useChatPrefs: () => true }, "@/state/link": {}, "@/state/models": {},
     "./useElapsedClock": { useElapsedClock: () => 12_000 }, "./useWatchedReasoning": { useWatchedReasoning() {} },
@@ -218,7 +220,12 @@ test("the phone pins current work separately from newest-first history until the
   t.after(screen.unmount);
   const scrollers = () => screen.root.root.findAllByType("ScrollView");
   const [pin, log] = scrollers();
-  assert.equal(screen.root.root.findByType("Sheet").props.scroll, false);
+  const sheet = screen.root.root.findByType("Sheet");
+  assert.equal(sheet.props.scroll, false);
+  assert.equal(sheet.props.contentStyle.paddingHorizontal, 0, "sheet leaves scrollers full width so the scroll bar stays in the margin");
+  assert.equal(pin.props.contentContainerStyle.paddingHorizontal, testSpace.xl);
+  assert.equal(log.props.contentContainerStyle.paddingHorizontal, testSpace.xl);
+  assert.equal(log.props.contentContainerStyle.paddingBottom, 34 + testSpace.xxl);
   assert.equal(pin.parent, log.parent);
   assert.ok(pin.props.style.maxHeight);
   assert.equal(pin.findByType("Label").props.children, "Working now");

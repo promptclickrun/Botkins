@@ -1,4 +1,4 @@
-import { router } from "expo-router";
+import { router, Stack } from "expo-router";
 import {
   AudioLines, Bell, BookOpen, Boxes, BrainCircuit, Bug, ChartColumn, Clock3, Cpu, FlaskConical, GitBranch, HardDrive,
   Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorSmartphone, MoonStar, Palette, PanelBottom, Puzzle,
@@ -142,8 +142,8 @@ export default function Settings() {
     if (first) router.push(first.href);
   };
   return (
-    <Page title="Settings" keyboard actions={<IconButton icon={Clock3} variant="soft" label="Recent changes" onPress={() => router.push("/settings/history")} />}>
-      <SearchField value={query} onChange={setQuery} submit={submit} />
+    <Page keyboard viewKey={query} pinned={<SearchField value={query} onChange={setQuery} submit={submit} />}>
+      <Stack.Screen options={{ headerTitle: "Settings", headerRight: () => <IconButton icon={Clock3} size={44} label="Recent changes" onPress={() => router.push("/settings/history")} /> }} />
       <HostSelector />
       {!searching && access.owner && <MigrationNotice />}
       {found.map(section => <View key={section.label}>

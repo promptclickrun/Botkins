@@ -58,7 +58,8 @@ export const DECISION_CALLS = ["decisionModels", "testProjectRouting"];
 import { PIPELINE_CALLS, TASK_PIPELINES_CAPABILITY } from "./pipelines.mjs";
 import { TASK_FACTORY_CAPABILITY } from "./link/task-factory.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
-import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, EXTERNAL_AGENT_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SHOP_WALLET_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WALLET_PROFILE_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { walletProfile, walletSaveProfile } from "./wallet-profile.mjs";
 import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
 import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artifact-files.mjs";
 import { REMOTE_HOSTS } from "./remotehosts.mjs";
@@ -144,6 +145,7 @@ import { CodexVoice } from "./codexvoice.mjs";
 // Settings › Credentials: the link's saved credentials and password managers, for the app's window.
 import { SavedCredentials, trialToolDirs } from "./savedcredentials.mjs";
 import { forgetChatPeople, teamHandlers } from "./team-ipc.mjs";
+import { externalAgentHandlers } from "./external-agents-ipc.mjs";
 import { chatSectionHandlers, withOwnerChatSections } from "./chat-sections-ipc.mjs";
 import { phoneSignIns } from "./phone-signin.mjs";
 import { LocalSpeech } from "./speech/local-speech.mjs";
@@ -224,6 +226,12 @@ export const WORKSPACE_PRUNE = "workspace-prune-v1";
 export const TOOL_POLICY = "tool-policy-v1";
 /** Link Agent Wallet connect, spend requests, and payment audit (`payments-v1`). */
 export const PAYMENTS = "payments-v1";
+export const WALLET_PROFILE_CAPABILITY = "wallet-profile-v1";
+// The profile is not a tool credential. The terminal can list and remove those by ID.
+const WALLET_PROFILE_ENTRY = "wallet-profile";
+const walletManaged = id => id === WALLET_PROFILE_ENTRY || id === 'shop-wallet-session' || String(id).startsWith('shop-receipt-');
+/** Native shop checkout permissions and orders (`shop-wallet-v1`, desktop/src/shared/shopWallet.ts). */
+export const SHOP_WALLET_CAPABILITY = "shop-wallet-v1";
 /** Live iOS Simulator & Android Emulator host/node viewer and control (`simulators-v1`). */
 export const SIMULATORS_CAPABILITY = "simulators-v1";
 /** The node host and the tool vault's reset from an owner's own phone or computer (link/methods.mjs OWNER_REMOTE_METHODS). */
@@ -246,8 +254,10 @@ export const PROVIDER_CLI_UPDATE = "provider-cli-update-v1";
 export const PEOPLE_GRAPH_CAPABILITY = "people-graph-v1";
 export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", MODELS_REFRESH, PROVIDER_CLI_UPDATE, "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_LIGHT_CONTEXT, ROUTINE_RUNS, SUBAGENT_MODELS, MODEL_FAILOVER, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PERMISSIONS_CAPABILITY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, FEED_BRIEF, GOAL_WORKSPACES, PANEL_SQLITE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, PROACTIVE_TRACES_CAPABILITY, BACKGROUND_SYNC_CAPABILITY, SELF_IMPROVEMENT, UPKEEP_CAPABILITY, CONTINUITY_CAPABILITY, MEMORY_IMPORT_CAPABILITY, TIMEZONES_CAPABILITY, PEOPLE_GRAPH_CAPABILITY, BOT_PROFILE_FILES, BOT_VOICE_CONTEXT, BOARD_MENTIONS, PROVIDER_USAGE, CHATGPT_BANKED_RESETS, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, PROJECT_COORDINATOR, DECISION_ROUTING, MODEL_ROUTER, TASK_ROLES_CAPABILITY, TASK_INTERJECT_CAPABILITY, TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY, "project-folders-v1", WORKSPACE_FILES, "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, AGENT_SENDER_CAPABILITY, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, IMAGE_GEN_CAPABILITY, USAGE_EXPORT, USAGE_COST, USAGE_RANGE];
 export const INBOX_TODOS = "inbox-todos-v1";
+export const HOME_WIDGETS = "home-widgets-v1";
+export const EXTERNAL_AGENTS_CAPABILITY = "external-agents-v1";
 const SIMULATOR_TOUCH = "simulator-touch-v1";
-CAPABILITIES.push(INBOX_TODOS, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, "install-bots-v1");
+CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, "install-bots-v1");
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
@@ -255,9 +265,13 @@ CAPABILITIES.push(INBOX_TODOS, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
   carriedCapabilities(methods).filter(name =>
     (name !== "install-bots-v1" || ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"].every(call => methods.has(call))) &&
+    (name !== WALLET_PROFILE_CAPABILITY || WALLET_PROFILE_METHODS.every(call => methods.has(call))) &&
+    (name !== SHOP_WALLET_CAPABILITY || SHOP_WALLET_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
+    (name !== HOME_WIDGETS || methods.has("chat.saveWidget")) &&
+    (name !== EXTERNAL_AGENTS_CAPABILITY || EXTERNAL_AGENT_METHODS.every(call => methods.has(call))) &&
     (name !== SIMULATOR_TOUCH || SIMULATOR_METHODS.every(call => methods.has(call))));
 const carriedCapabilities = methods =>
   CAPABILITIES.filter((name) => (name !== "agent-template-bundles-v1" || (methods.has("addBot") && methods.has("agents.template"))) && (name !== "message-reactions-v1" || methods.has("reactToMessage")) && (!["voice-history-v1", "voice-turns-v1"].includes(name) || methods.has("recordVoiceLine")) && (name !== "project-folders-v1" || (methods.has("editProjectFolder") && methods.has("setChatFolder") && methods.has("chatProjectFolder"))) && (name !== "project-clone-v1" || methods.has("cloneProjectRepository")) && (name !== WORKSPACE_FILES || WORKSPACE_FILE_METHODS.every((call) => methods.has(call))) && (name !== PROJECT_JOBS || JOB_CALLS.every((call) => methods.has(call))) && (name !== "project-mode-v1" || methods.has("updateProject")) && (name !== PROJECT_ARTIFACTS || PROJECT_ARTIFACT_CALLS.every((call) => methods.has(call))) && (name !== PROJECT_CHAT || methods.has("projectChat")) && (name !== PROJECT_COORDINATOR || COORDINATOR_CALLS.every((call) => methods.has(call))) && (name !== DECISION_ROUTING || DECISION_CALLS.every((call) => methods.has(call))) && (name !== MODEL_ROUTER || ROUTER_CALLS.every((call) => methods.has(call))) && (name !== TASK_ROLES_CAPABILITY || (methods.has("reviewTask") && methods.has("taskNotes"))) && (name !== TASK_INTERJECT_CAPABILITY || methods.has("interjectTask")) && (name !== TASK_PIPELINES_CAPABILITY || PIPELINE_CALLS.every((call) => methods.has(call))) && (name !== SPACES || SPACE_CALLS.every((call) => methods.has(call))) && (name !== MARKET_REFRESH || methods.has("plugins.refresh")) && (name !== "pi-packages-v1" || PI_PACKAGE_METHODS.every((call) => methods.has(call))) && (name !== "pi-packages-remove-v1" || methods.has("piPackages.remove")) && (name !== "skill-upload-v1" || methods.has("skills.upload")) && (name !== "skills-catalog-v1" || ["search", "preview", "install"].every(key => methods.has("skillsCatalog." + key))) && (name !== "skills-featured-v1" || methods.has("skillsCatalog.featured")) && (name !== MARKETPLACE_V2 || MARKET_V2_METHODS.every((call) => methods.has(call))) && (name !== RECIPE_MARKET_CAPABILITY || RECIPE_MARKET_METHODS.every((call) => methods.has(call))) && (name !== SCRIPT_COMMANDS_CAPABILITY || ["skills.saveScript", "skills.readScript"].every((call) => methods.has(call))) && (name !== MCP_CATALOG_CAPABILITY || MCP_CATALOG_METHODS.every((call) => methods.has(call))) && (name !== MCP_APPS || MCP_APP_METHODS.every((call) => methods.has(call))) && (name !== CLAUDE_ARTIFACTS_CAPABILITY || CLAUDE_ARTIFACT_METHODS.every((call) => methods.has(call))) && (name !== IMAGE_GEN_CAPABILITY || IMAGE_METHODS.every((call) => methods.has(call))) && (name !== CHAT_TITLE_REGENERATION || methods.has("regenerateChatTitle")) && (name !== CHAT_EXPORT || methods.has("exportChatText")) && (name !== AGENT_SENDER_CAPABILITY || methods.has("send")) && (name !== USAGE_EXPORT || methods.has("exportUsageFile")) && (name !== USAGE_COST || ["usageTurns", "chatUsage", "usagePrices"].every((call) => methods.has(call))) && (name !== MARK_CHATS_READ || methods.has("markChatsRead")) && (name !== STOP_HELPER || methods.has("stopHelper")) && (name !== CHILD_WORK || (methods.has("stopHelper") && methods.has("childWorkDetail"))) && (name !== ROUTINE_RUNS || (methods.has("routineRuns") && methods.has("routineRunDetail"))) && (name !== WORKFLOWS || WORKFLOW_METHODS.every((call) => methods.has(call))) && (name !== CHANNELS || CHANNEL_METHODS.every((call) => methods.has(call))) && (name !== WORKSPACE_PRUNE || (methods.has("workspaceStats") && methods.has("workspacePrune"))) && (name !== TOOL_POLICY || (methods.has("botTools") && methods.has("setBotToolPolicy"))) && (name !== PAYMENTS || PAYMENT_METHODS.every((call) => methods.has(call))) && (name !== SIMULATORS_CAPABILITY || SIMULATOR_METHODS.every((call) => methods.has(call))) && (name !== NODE_REMOTE || OWNER_REMOTE_METHODS.every((call) => methods.has(call))) && (name !== BACKGROUND_SYNC_CAPABILITY || methods.has("setBackgroundSync")) && (name !== PROACTIVE_TRACES_CAPABILITY || (methods.has("proactiveTraces") && methods.has("proactiveTrace"))) && (name !== BOT_VOICE_CONTEXT || (methods.has("botVoiceContext") && methods.has("rebuildBotVoiceContext"))) && (name !== FEED_BRIEF || (methods.has("feedBrief") && methods.has("setFeedBrief"))) && (name !== GOAL_WORKSPACES || GOAL_METHODS.every((call) => methods.has(call))) && (name !== UPKEEP_CAPABILITY || UPKEEP_METHODS.every((call) => methods.has(call))) && (name !== CONTINUITY_CAPABILITY || CONTINUITY_MEMORY_METHODS.every((call) => methods.has(call))) && (name !== PERMISSIONS_CAPABILITY || PERMISSIONS_METHODS.every((call) => methods.has(call))) && (name !== PANEL_SQLITE || PANEL_SQLITE_CALLS.every((call) => methods.has(call))) && (name !== TIMEZONES_CAPABILITY || (methods.has("setPreferences") && methods.has("send"))) && (name !== MEMORY_IMPORT_CAPABILITY || MEMORY_IMPORT_METHODS.every((call) => methods.has(call))) && (name !== PEOPLE_GRAPH_CAPABILITY || PEOPLE_GRAPH_METHODS.every((call) => methods.has(call))) && (name !== CHATGPT_BANKED_RESETS || methods.has("consumeProviderResetCredit")) && (name !== MODELS_REFRESH || methods.has("models")) && (name !== PROVIDER_CLI_UPDATE || methods.has("updateProviderCli")));
@@ -275,7 +289,7 @@ export const PANEL_SQLITE_CALLS = ["dbQuery", "dbExec", "versions", "rollback", 
  *   stays quiet on the local network, unless an environment variable asks for one of those.
  * @param options.pushed   Called when the app's own view of things is out of date (the desktop
  *   app tells its window). Calls may come in bursts: the listener coalesces them.
- * @param options.link     For a host that sets the link up itself: { port?, extraHosts?, announce?, relayOwn? }.
+ * @param options.link     For a host that sets the link up itself: { port?, extraHosts?, announce?, relayOwn?, deferStart? }.
  *   `relayOwn`: the relay in the link's settings is this server's own and phones' only way in (desktop/link/grant.mjs).
  * @param options.copilot  { github? }: () → { token } | undefined, for a host that keeps the
  *   GitHub sign-in of the Copilot runtime itself (the terminal host, for a pasted token).
@@ -325,6 +339,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   const changeListeners = new Set();
   // Goes up when a phone pairs, goes away or connects, so Settings › Phone asks phoneLink() again.
   let phoneRevision = 0;
+  let external;
   // Frames of html blocks: when each last sent an answer, and whether a link question is open.
   const frameAnswers = new Map();
   const frameQuiet = new Map();
@@ -608,7 +623,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   const notifier = new Notifier(workspace, {
     Notification: host.notifications,
     focused: () => host.window.focused(),
-    open: (chatId) => host.window.openChat(chatId),
+    open: (chatId, requestId) => host.window.openChat(chatId, requestId),
     openSettings: (tab) => host.window.openSettings(tab),
     // A proactive alert's buttons on the computer's own notification: the computer's notifications are the owner's.
     act: ({ botId, runId }, action) => {
@@ -731,6 +746,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // The view of an MCP App in a chat: what it shows, and the calls it makes to its own server (desktop/mcp-apps.mjs).
     ...mcpAppHandlers(workspace),
     ...teamHandlers(() => link),
+    ...externalAgentHandlers({ workspace, getExternal: () => external, notify }),
     // The window's own person's picture ("people-avatars-v1"): the owner's, on this computer. A paired device
     // makes the same call, and the link answers it itself for whoever that device belongs to (link/server.mjs).
     setMyAvatar: (image) => {
@@ -996,9 +1012,15 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     signInMcpServer: (id) => typeof id === "string" && id.startsWith("plugin-") ? workspace.plugins.signIn(id) : workspace.integrations.signIn(id),
     cancelMcpSignIn: (id) => typeof id === "string" && id.startsWith("plugin-") ? workspace.plugins.cancelSignIn(id) : workspace.integrations.cancelSignIn(id),
     signOutMcpServer: (id) => typeof id === "string" && id.startsWith("plugin-") ? workspace.plugins.signOut(id) : workspace.integrations.signOut(id),
-    credentials: () => workspace.integrations.credentials(),
+    credentials: () => {
+      const vault = workspace.integrations.credentials();
+      return { ...vault, entries: vault.entries.filter(entry => !walletManaged(entry.id)) };
+    },
     resetVault: () => workspace.integrations.resetVault(),
-    removeCredential: (id) => workspace.integrations.removeCredential(id),
+    removeCredential: async (id) => {
+      if (walletManaged(id)) throw new Error("Manage Wallet details in Wallet settings.");
+      return workspace.integrations.removeCredential(id);
+    },
     // Settings › Credentials, the saved credentials and password managers (desktop/savedcredentials.mjs).
     // Only this window calls these: none is in REMOTE_METHODS. None returns a value.
     savedCredentials: () => savedCredentials.list(),
@@ -1031,6 +1053,11 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     recipientAudit: (options) => recipientGrants.audit(options && typeof options === "object" ? options : {}),
     otpHandles: () => workspace.secureInputs.listOtpHandles(),
     revokeOtpHandle: (id) => workspace.secureInputs.revokeOtpHandle(id),
+    walletProfile: () => walletProfile(workspace),
+    walletSaveProfile: (profile) => walletSaveProfile(workspace, profile),
+    // Native shop checkout (desktop/src/shared/shopWallet.ts). Its tokens stay on this computer.
+    shopWalletStatus: async () => workspace.shopWallet.status(),
+    shopWalletAction: async (input) => workspace.shopWallet.action(input),
     // Link Agent Wallet (desktop/link-wallet.mjs): OAuth device-flow connect/status/disconnect and payment audit.
     // Tokens stay sealed in vault.mjs and never cross IPC or Link.
     linkWalletStatus: (opts) => workspace.linkWallet.status({ refresh: opts?.refresh === true }),
@@ -1611,7 +1638,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       });
       turn?.catch((err) => console.error("Workspace turn:", err.message));
     },
-    stop: (id) => workspace.stop(id),
+    stop: (id, externalTaskRequestId) => workspace.stop(id, { externalTaskRequestId }),
     stopHelper: (id, helperId) => workspace.stopHelper(id, helperId),
     // One subagent or teammate worker in full, for its Open view ("child-work-v1"). Stop is stopHelper.
     childWorkDetail: (chatId, id) => workspace.childWorkDetail(chatId, id),
@@ -1641,7 +1668,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     unqueue: (id, itemId) => workspace.unqueue(id, itemId),
     sendNow: (id, itemId, options) => workspace.sendNow(id, itemId, options),
-    reactToMessage: (id, index, time, emoji, person = "owner") => workspace.reactToMessage(id, index, time, emoji, person === "owner" ? person : "member:" + person),
+    reactToMessage: (id, index, time, emoji, writeId, person = "owner") => workspace.reactToMessage(id, index, time, emoji, person === "owner" ? person : "member:" + person, writeId),
     "chat.cardAction": (chatId, target, action, payloadOrPerson = "owner", maybePerson = "owner") => {
       if (action === "a2ui") {
         const person = typeof maybePerson === "string" ? maybePerson : "owner";
@@ -1660,6 +1687,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     "chat.confirmRecipeWorkflow": (chatId, token, approved, person = "owner") =>
       confirmRecipeWorkflow(workspace, findChatSurface, chatId, token, approved, person),
+    "chat.saveWidget": (chatId, cardId, options, person = "owner") => workspace.panels.widgets.save(chatId, cardId, options, person),
     "chat.a2uiAction": (chatId, payload, person = "owner") => {
       const { turn, ...answer } = workspace.chatA2uiAction(chatId, payload, person === "owner" ? person : "member:" + person);
       turn?.catch((error) => console.error("Workspace turn:", error.message));
@@ -2201,6 +2229,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     ...(linkPort !== undefined && { port: linkPort }),
     ...(linkOptions.extraHosts?.length && { extraHosts: linkOptions.extraHosts }),
     ...(linkOptions.relayOwn && { relay: { own: true } }),
+    // A trial must not connect to the public relay by default. Keep explicit self-host trials.
+    ...(trial && !linkOptions.relayOwn && { relay: false }),
     // (Only the relay is refused: the same fetch carries the voice providers' requests.)
     ...(trial && env("PUSH") !== "1" && { fetch: (url, init) => (hostOf(url) === hostOf(DEFAULT_RELAY_URL) ? Promise.reject(new Error("A trial run sends no notifications.")) : fetch(url, init)) }),
     backend: linkBackend,
@@ -2216,6 +2246,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     }),
     log: (message) => console.log(message),
   });
+  workspace.reactionTurns.memberPreference = id => link.store.data.team?.views?.[id]?.chatDisplay?.realtimeReactions;
+  link.on("reactionPreference", id => workspace.reactionTurns.resume("member:" + id));
   // A phone that starts watching this screen is always announced, whatever the notification settings.
   // The link's key was opened with the earlier keychain entry: saved now, it is under Botkins' own,
   // and the next start needs no help. (A link that is locked saves nothing.)
@@ -2368,7 +2400,15 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   if (workspaceSocket) {
     const { serveWorkspace } = await import("./headless/workspace.mjs");
     closeWorkspaceSocket = await serveWorkspace(workspaceSocket, linkBackend);
-  } else listening = link.start().then(announce, (error) => console.error("Phone link:", error.message));
+  } else if (!linkOptions.deferStart) listening = link.start().then(announce, (error) => console.error("Phone link:", error.message));
+  const externalPort = process.env.BOTKINS_EXTERNAL_PORT;
+  if (externalPort && !trial) {
+    try {
+      if (!/^[1-9]\d{0,4}$/.test(externalPort) || Number(externalPort) > 65535) throw new Error("Invalid BOTKINS_EXTERNAL_PORT.");
+      const { listenExternal } = await import("./external-agents/transport.mjs");
+      external = await listenExternal(workspace, Number(externalPort));
+    } catch (error) { console.error("External Inbox unavailable:", error.message); }
+  }
   /** What the app's own view shows of this computer: the workspace, the team, the owner's chat sections, and a number that goes up when a phone changes. */
   // `spaces` is the owner's own list, as the link makes one for every person. A link from before
   // spaces makes none, and the window then has no `spaces`, which is how it knows.
@@ -2530,6 +2570,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       // A routine's script stops with Botkins; its run is ended when Botkins opens again.
       routines.stopScripts();
       closeWorkspaceSocket?.();
+      const externalClosed = external?.close();
       workspace.interactions.cancel(undefined, { detached: true, keep: true });
       workspace.connects.close();
       // MCP programs are stopped and their lists drained (at most 5 s) before Botkins exits.
@@ -2540,7 +2581,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       for (const timer of checking) clearTimeout(timer);
       voiceDesk.close();
       workspace.flushSave();
-      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed, mcpClosed]).then((results) => {
+      return Promise.allSettled([nativeBrowser.close(), signIns.close(), providers.stop(), workspace.harness.stop(), bridge.stop(), link.stop(), codexVoice?.close(), telemetryClosed, mcpClosed, externalClosed]).then((results) => {
         // Turns that ended while everything stopped wrote with `save`; anything still waiting goes now.
         workspace.close();
         return results;

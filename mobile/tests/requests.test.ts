@@ -23,10 +23,22 @@ import {
   isSecretField,
   looksDangerous,
   looksSecret,
+  reviewAtEnd,
   rememberNote,
   splitChoice,
   wordsFor,
 } from "../src/features/chat/request/logic";
+
+test("approval requires measured content and the final line even after resize or expansion", () => {
+  assert.equal(reviewAtEnd(0, 240, 0), false);
+  assert.equal(reviewAtEnd(240, 0, 0), false);
+  assert.equal(reviewAtEnd(200, 240, 0), true);
+  assert.equal(reviewAtEnd(800, 240, 550), false);
+  assert.equal(reviewAtEnd(800, 240, 559.75), true);
+  assert.equal(reviewAtEnd(800, 140, 560), false);
+  assert.equal(reviewAtEnd(950, 240, 560), false);
+});
+
 import {
   cleanValue,
   detectSecurePreset,
@@ -350,7 +362,7 @@ test("payment-card and id-card presets detect fields and build per-field credent
 
 // --- The rich question and approval cards (src/features/chat/request/askCard.ts) ------------------
 
-test("a plain question is one step; a card of several questions steps through them", () => {
+test("a plain question sends one value and a form sends one answer map", () => {
   const plain = questionSteps(request({ choices: ["A", "B"], freeform: false }));
   assert.deepEqual(plain, [{ id: "", prompt: "Which one?", options: [{ label: "A" }, { label: "B" }], allowCustom: false }]);
   const questions = [

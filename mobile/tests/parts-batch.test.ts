@@ -150,7 +150,7 @@ test("waiting run summaries go with whatever comes next, in order", () => {
   assert.deepEqual(commits[3], { runs: ["last"] });
 });
 
-test("a burst from a faster computer paints at most four times a second and completion clears the pending text", (t) => {
+test("a burst from a faster computer paints at most ten times a second and completion clears the pending text", (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
   const commits: Record<string, unknown>[] = [];
   const batch = createPartsBatcher((parts) => commits.push(parts));
@@ -158,12 +158,12 @@ test("a burst from a faster computer paints at most four times a second and comp
     batch.push({ "text:c": { stream: "x".repeat(n) } });
     t.mock.timers.tick(20);
   }
-  assert.equal(commits.length, 4, "fifty incoming bodies share four paints");
+  assert.equal(commits.length, 10, "fifty incoming bodies share ten paints at the 100 ms direct floor");
   batch.push({ "text:c": { stream: "last" } });
   batch.push({ "chat:c": { messages: ["finished"] }, "text:c": null });
   t.mock.timers.tick(1000);
   assert.deepEqual(commits.at(-1), { "chat:c": { messages: ["finished"] }, "text:c": null });
-  assert.equal(commits.length, 5);
+  assert.equal(commits.length, 11);
 });
 
 test("a summary timer never holds the start, end or removal of a run", () => {

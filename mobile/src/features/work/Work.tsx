@@ -3,7 +3,7 @@
 // first few shown; and the routines that run next. Each part has "See all": Projects (`/projects`),
 // Tasks (`/work/tasks`, TasksPage.tsx) and Routines (`/work/routines`). Members can open tasks they
 // have a role on, but don't get project or task creation, or the owner's task shortcuts.
-import { type Href, router, useLocalSearchParams } from "expo-router";
+import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
 import { type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -315,11 +315,8 @@ export function TaskRow({
   const chip = task.pipelineId ? stageChip(task, findPipeline(workflows, task.pipelineId)) : null;
   const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator, ...(chip && { stage: chip.label }) });
   const action =
-    !editable ? undefined : task.status === "review" && task.gate ? (
-      // A pipeline gate: approving passes it ("task-pipelines-v1"); the detail page has send back.
-      <Button title={task.gate.reason === "bring_in" ? "Bring in" : "Approve"} variant="ghost" size="sm" onPress={() => void attempt(api.taskStageGate(task.id, "approve"), "Approved")} accessibilityLabel={"Approve " + task.title} />
-    ) : task.status === "review" ? (
-      <Button title="Approve" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} accessibilityLabel={"Approve " + task.title} />
+    !editable ? undefined : task.status === "review" ? (
+      <Button title="Review" variant="ghost" onPress={() => openTask(task.id)} accessibilityLabel={"Review " + task.title} />
     ) : task.status === "done" ? (
       <Button title="Reopen" variant="ghost" size="sm" onPress={() => void attempt(api.moveTask(task.id, "ready"), "Reopened")} accessibilityLabel={"Reopen " + task.title} />
     ) : (task.status === "later" || task.status === "ready") && task.botId ? (
@@ -569,7 +566,7 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
 }
 
 /** Open a decision by request ID, not just chat ID. Node jobs retain their own approval flow. */
-export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor): Need[] {
+export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor, openThread = openChat): Need[] {
   const day = useInboxDay();
   const requests = useFrozenWhenHidden(useApp((state) => state.parts.live?.requests));
   const chats = useFrozenWhenHidden(useChats());
@@ -582,7 +579,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
         const { action, chat, summary } = item;
         return { key, item, chatId: chat.id, bot: bots.get(chat.botId), title: summary,
           caption: [chat.title, chat.hostName].filter(Boolean).join(" · "),
-          onPress: () => openChat(chat.id, action.at === undefined ? undefined : { at: String(action.at) }) };
+          onPress: () => openThread(chat.id, action.at === undefined ? undefined : { at: String(action.at) }) };
       }
       if ("request" in item) {
         const { request } = item;
@@ -594,10 +591,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
         const caption = [request.sourceBotName ?? bot?.name, request.sourceHostName ?? request.hostName, detail].filter(Boolean).join(" · ");
         return {
           key, item, chatId: request.chatId, bot, title: request.title, caption,
-          onPress: () => {
-            if (typeof target !== "object" || target.pathname !== "/chat/[id]") return router.push(target);
-            router.push({ pathname: "/chat/request", params: { id: request.id, chatId: target.params.id } });
-          },
+          onPress: () => router.push(target),
         };
       }
       if ("run" in item) {
@@ -609,7 +603,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       const caption = [bot?.name, task.hostName, task.status === "blocked" ? "Blocked" : item.summary].filter(Boolean).join(" · ");
       return { key, item, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
     });
-  }, [requests, workflowRuns, tasks, chats, bots, access, day]);
+  }, [requests, workflowRuns, tasks, chats, bots, access, day, openThread]);
 }
 
 /** The plus at the top: New project, New task, New routine, as the person may. */
@@ -769,7 +763,7 @@ export function RoutinesPage() {
     showToast(next === "workflows" ? "Opens on Workflows by default" : "Opens on Routines by default");
   };
   return (
-    <Page title={
+    <Page viewKey={focus} pinned={
       <HoldMenu
         title="Open by default"
         actions={[
@@ -788,7 +782,8 @@ export function RoutinesPage() {
           accessibilityHint="Hold to choose which view opens by default"
         />
       </HoldMenu>
-    } actions={
+    }>
+      <Stack.Screen options={{ headerTitle: "Automations", headerRight: () => (
       <MenuView title="New automation" actions={[
         { id: "routine", title: "New routine", image: "clock.arrow.circlepath", attributes: { disabled: !canSchedule } },
         { id: "workflow", title: "New workflow", image: "point.3.connected.trianglepath.dotted", attributes: { disabled: !canCreate } },
@@ -798,7 +793,7 @@ export function RoutinesPage() {
       }}>
         <View accessible accessibilityRole="button" accessibilityLabel="New automation"><Glass style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}><Plus size={22} color={colors.ink} /></Glass></View>
       </MenuView>
-    }>
+      ) }} />
       {!synced ? <Loading /> : focus === "routines" ? <Routines routines={routines} chats={chats} bots={bots} /> : workflows.length ? (
         <Group>{workflows.map(workflow => <WorkflowRow key={workflow.id} workflow={workflow} latestRun={runs.find(run => run.workflowId === workflow.id)} />)}</Group>
       ) : <EmptyState art={<Mascot size={104} state="planning" />} title="No workflows yet" action={canCreate ? "New workflow" : undefined} onAction={canCreate ? () => openWorkflow("new") : undefined} />}

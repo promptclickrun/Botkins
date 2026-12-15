@@ -1,4 +1,5 @@
 import { routedLabel } from "./shared/projectCoordinator";
+import { reactionWrite } from "./shared/reactionWrites";
 import { dropRecipe } from "./recipeStudio";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
@@ -6,7 +7,7 @@ import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/mode
 import { callDividers, dividerSlot } from "./shared/agentCalls";
 import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
-import { taskChatCard } from "./shared/taskChatCard";
+import { supersededTaskCards, taskChatCard } from "./shared/taskChatCard";
 import { TaskMessageCard } from "./TaskMessageCard";
 import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
@@ -14,7 +15,8 @@ import { detectClientTimeZone } from "./shared/timezones";
 import { activeThoughtParagraph } from "./shared/workStory";
 import { cacheNeedsTick, cacheTone, formatCacheStatus } from "./shared/cacheWindow";
 import WorkflowActionCard from "./WorkflowActionCard";
-import A2uiSurface from "./A2uiSurface";
+import A2uiSurface, { pendingDecision } from "./A2uiSurface";
+import { groupReceipt } from "./shared/interactionGroup";
 import { CompactionPill } from "./CompactionPill";
 import { dismissCompaction, triggerCompaction, useCompactionPill } from "./compactionStore";
 import {
@@ -22,6 +24,7 @@ import {
   memo,
   startTransition,
   useCallback,
+  useId,
   useSyncExternalStore,
   useEffect,
   useLayoutEffect,
@@ -36,7 +39,11 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowLeft,
-  BrainCircuit,
+  Eraser,
+  Info,
+  MessagesSquare,
+  Minimize2,
+  Search,
   Clock,
   Copy,
   Ellipsis,
@@ -54,9 +61,9 @@ import {
   Volume2,
   Square,
 } from "lucide-react";
-import { Button, Glass, Menu as GlisseMenu, type MenuEntry } from "glisse";
+import { Button, Glass, type MenuItem as ChatMenuItem } from "glisse";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
-import { chatArchiveOption, runChatArchive, runChatRestore } from "./chatOptions";
+import { chatArchiveOption, confirmChatAction, runChatArchive, runChatRestore } from "./chatOptions";
 import { type CompletionScroll, finalReplyIndex } from "./completionScroll";
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
@@ -95,6 +102,8 @@ import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
+import { useLiveResponses } from "./FrostSheet";
+import { StopExternalTask } from "./StopExternalTask";
 import { LinkPreviewCard, useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
 import { type IslandUpdate } from "./island";
@@ -117,7 +126,9 @@ import ContextDetails from "./ContextDetails";
 import { chatLine, runningApi, type CostRun } from "./shared/costMeter";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
 import type { ChatDetails } from "./ChatSide";
-import SidePane, { paneAction, useNarrow, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
+import { StudioReview } from "./desk/StudioReview";
+import { StudioDivider } from "./desk/StudioDivider";
+import Studio, { paneAction, useNarrow, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
 import { showsWorkers, WorkerLedger } from "./ChildWork";
 import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import ComputerScreen from "./ComputerScreen";
@@ -135,7 +146,8 @@ import { closed, sessionTodos, TRANSFER_TODOS } from "../desktop/link/session-to
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
-import { regenerateTitleItem, useMenu } from "./Pages";
+import { regenerateTitleItem, useAsk, useMenu } from "./Pages";
+import { canvasPage, clearedLabel } from "./shared/chatCanvas";
 import {
   afterPaint,
   captureRowAnchor,
@@ -143,7 +155,6 @@ import {
   createScrollChaser,
   holdRowAnchor,
   isAtScrollEnd,
-  isPrimaryPointerPress,
   opensDisclosure,
   slideTranscriptWindow,
   activePin,
@@ -238,15 +249,12 @@ function ReactionList({ message, state }: { message: Message; state: State }) {
   })}</div>;
 }
 
-/**
- * The chat's ⋯ menu: Regenerate title, what moved out of the header (model and thinking,
- * Invite, Bot settings), transcript export, and Archive/Restore (never Delete).
- */
+/** The chat's ⋯ menu. Details owns the model picker and the gates for context actions. */
 export function ChatOptions({
   state,
   chat,
   fail,
-  pickModel,
+  find, threads, details, controls,
   invite,
   botSettings,
   exportMarkdown,
@@ -257,7 +265,10 @@ export function ChatOptions({
   state: State;
   chat: Chat;
   fail: (error: unknown) => void;
-  pickModel?: () => void;
+  find?: () => void;
+  threads?: () => void;
+  details?: () => void;
+  controls?: ChatDetails;
   invite?: () => void;
   botSettings?: () => void;
   exportMarkdown?: () => void;
@@ -269,10 +280,15 @@ export function ChatOptions({
   onRestore?: () => void;
 }) {
   const item = regenerateTitleItem(state, chat, fail);
-  const items: MenuEntry[] = [];
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [extras, setExtras] = useState(false);
+  const more: ChatMenuItem[] = [];
   if (item && item !== "separator") {
     const Icon = item.icon;
-    items.push({
+    more.push({
       label: item.label,
       icon: Icon ? <Icon size={14} aria-hidden="true" /> : undefined,
       onSelect: item.run,
@@ -280,8 +296,7 @@ export function ChatOptions({
       destructive: item.danger,
     });
   }
-  const more: MenuEntry[] = [
-    ...(pickModel ? [{ label: "Model and thinking…", icon: <BrainCircuit size={14} aria-hidden="true" />, onSelect: pickModel }] : []),
+  more.push(
     ...(invite ? [{ label: teamCan(state, "chats", "invite") && chatPeopleView(state, chat)?.mayInvite ? "Invite…" : "People in this chat", icon: <UserPlus size={14} aria-hidden="true" />, onSelect: invite }] : []),
     ...(botSettings ? [{ label: "Bot settings", icon: <SlidersHorizontal size={14} aria-hidden="true" />, onSelect: botSettings }] : []),
     // The transcript in three formats where the chat's computer lays them out ("chat-export-v1"); else the window's own Markdown.
@@ -294,36 +309,78 @@ export function ChatOptions({
       : exportMarkdown
         ? [{ label: "Export as Markdown…", icon: <FileDown size={14} aria-hidden="true" />, onSelect: exportMarkdown }]
         : []),
-  ];
+  );
   const archiveOption = chatArchiveOption(state, chat);
-  const archiveEntry: MenuEntry | undefined =
-    archiveOption && (archiveOption.kind === "restore" ? onRestore : onArchive)
-      ? {
-          label: archiveOption.label,
-          icon: archiveOption.kind === "restore" ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />,
-          onSelect: archiveOption.kind === "restore" ? onRestore! : onArchive!,
-        }
-      : undefined;
-  if (items.length && more.length) items.push("separator");
-  items.push(...more);
-  if (archiveEntry) {
-    if (items.length) items.push("separator");
-    items.push(archiveEntry);
+  const clear = chat.main && controls?.clearCanvas;
+  const reset = chat.main && controls?.reset;
+  const hasChat = find || threads || clear || archiveOption;
+  const hasContext = details || controls?.compact || more.length;
+  if (!hasChat && !hasContext && !reset) return null;
+  const rows = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+  function position() {
+    const card = menu.current!, rect = trigger.current!.getBoundingClientRect();
+    card.style.right = Math.max(8, innerWidth - rect.right) + 'px';
+    card.style.setProperty('--options-top', Math.min(rect.bottom + 6, Math.max(8, innerHeight - 460)) + 'px');
+    card.style.top = 'var(--options-top)';
   }
-  if (!items.length) return null;
-  // Open pointer menus immediately on pointerdown while preserving click/keyboard activation.
+  function row(label: string, icon: ReactNode, action?: () => void, hint?: string, disabled?: boolean, danger?: boolean) {
+    return <button type="button" key={label} role="menuitem" tabIndex={-1} disabled={disabled} aria-label={label} aria-description={hint}
+      className={danger ? "danger" : undefined} onClick={() => {
+        menu.current?.hidePopover();
+        trigger.current?.focus();
+        action?.();
+      }}>
+      {icon}<span>{label}{hint && <small>{hint}</small>}</span>
+    </button>;
+  }
   return (
-    <span
-      className="press-down-menu-wrap"
-      onPointerDownCapture={(e) => {
-        if (!isPrimaryPointerPress(e)) return;
-        const trigger = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button.lg-button[aria-haspopup='menu']");
-        if (!trigger) return;
-        e.preventDefault();
-        trigger.click();
-      }}
-    >
-      <GlisseMenu className="chathead-menu" aria-label="Chat options" align="end" icon={<Ellipsis size={17} />} items={items} />
+    <span className="chathead-menu">
+      <Button ref={trigger} aria-label="Chat options" aria-haspopup="menu" aria-expanded={expanded} icon={<Ellipsis size={17} />}
+        popoverTarget={menuId} onClick={position}
+        onKeyDown={e => {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+          e.preventDefault();
+          position();
+          menu.current?.showPopover();
+          rows().at(e.key === 'ArrowUp' ? -1 : 0)?.focus();
+        }} />
+      <Glass id={menuId} ref={menu} popover="auto" className="chat-options" role="menu" aria-label="Chat options"
+        onToggle={e => {
+          const shown = e.currentTarget.matches(':popover-open');
+          setExpanded(shown);
+          if (shown && !e.currentTarget.contains(document.activeElement)) rows()[0]?.focus();
+          if (!shown) setExtras(false);
+        }}
+        onKeyDown={e => {
+          if (e.key === 'Escape' || e.key === 'Tab') {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); }
+            menu.current?.hidePopover();
+            trigger.current?.focus();
+            return;
+          }
+          const list = rows(), i = list.indexOf(e.target as HTMLButtonElement);
+          const next = e.key === 'Home' ? 0 : e.key === 'End' ? -1 : e.key === 'ArrowDown' ? (i + 1) % list.length : e.key === 'ArrowUp' ? i - 1 : undefined;
+          if (next !== undefined) { e.preventDefault(); list.at(next)?.focus(); }
+        }}>
+        {hasChat && <div role="group" aria-label="Chat">
+          <b aria-hidden="true">Chat</b>
+          {find && row('Find in chat', <Search />, find)}
+          {threads && row('Threads', <MessagesSquare />, threads)}
+          {clear && row('Clear chat', <Eraser />, clear, 'Hide messages. Keep context.')}
+          {archiveOption?.kind === 'archive' && onArchive && row('Archive', <Archive />, onArchive, 'Move this chat out of your list.')}
+          {archiveOption?.kind === 'restore' && onRestore && row('Restore', <ArchiveRestore />, onRestore)}
+        </div>}
+        {hasChat && !!hasContext && <hr role="separator" />}
+        {!!hasContext && <div role="group" aria-label="Context and details">
+          <b aria-hidden="true">Context and details</b>
+          {details && row('Details and model', <Info />, details)}
+          {controls?.compact && row('Compact context', <Minimize2 />, controls.compact, undefined, controls.busy || controls.compacting)}
+          {more.length > 0 && <button type="button" role="menuitem" aria-label="More" tabIndex={-1} aria-expanded={extras} onClick={() => setExtras(!extras)}><Ellipsis />More</button>}
+          {extras && more.map(m => row(String(m.label), m.icon, m.onSelect, undefined, m.disabled, m.destructive))}
+        </div>}
+        {reset && <hr role="separator" />}
+        {reset && row('Reset context', <RotateCcw />, reset, 'Start fresh. Keep messages visible.', controls.busy, true)}
+      </Glass>
     </span>
   );
 }
@@ -379,11 +436,18 @@ function ChatViewBody({
   openRoutines,
   openBot,
   newThread,
-  listShown,
+  threads,
   row,
   paneAsDrawer,
+  backToInbox,
   onPaneBeside,
+  workspaceNavigation,
+  studioRequest,
+  studioOpened,
 }: {
+  workspaceNavigation?: ReactNode;
+  studioRequest?: { chatId: string; panelId?: string };
+  studioOpened?: (id: string) => void;
   updates: WindowState;
   /** Key of the window's stream store, not the computer used to resolve a file. */
   workspace: string;
@@ -395,7 +459,7 @@ function ChatViewBody({
   bot: Bot;
   back: () => void;
   botSettings: () => void;
-  prefill: (text: string) => void;
+  prefill: (text: string, append?: boolean) => void;
   pickModel: () => void;
   side?: SideAnswer;
   dismissSide: () => void;
@@ -418,14 +482,14 @@ function ChatViewBody({
   openBot?: () => void;
   /** Starts a new thread with this chat's bot: the card's Thread button. */
   newThread?: () => void;
-  /** Whether the full sidebar is taking up space beside this chat. */
-  listShown?: boolean;
+  threads?: () => void;
   /** Told whether the side pane is open beside the chat (not as a drawer), so the window can fold the side column for it. */
   onPaneBeside?: (beside: boolean) => void;
   /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
   row?: ReactNode;
-  /** The side pane opens over the chat, only when asked for (a project's workspace, src/ProjectWorkspace.tsx). */
+  /** An embedded thread in the project workspace or Inbox has its own header and visibility. */
   paneAsDrawer?: boolean;
+  backToInbox?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   // Two-state follow FSM: content growth never releases follow; only explicit user scroll/wheel/touch/key intent does.
@@ -630,8 +694,10 @@ function ChatViewBody({
   const doing = activityLabel(activity);
   // A chat starts with the whole canvas. A fresh panel request can still open its views.
   const [paneChat, setPaneChat] = useState<string>();
-  // Studio's chat dock always uses a drawer, even on a wide display.
-  const narrow = useNarrow(!!listShown) || !!paneAsDrawer;
+  const [focusStudio, setFocusStudio] = useState(false);
+  // A wide Studio takes the available stage even inside a project or Inbox.
+  // Keep the threshold independent of the folding sidebar to prevent flicker.
+  const narrow = useNarrow();
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
   const [gallery, setGallery] = useState<(MediaGalleryOpen & { chatId: string })>();
@@ -657,12 +723,13 @@ function ChatViewBody({
   }, [paneBeside, onPaneBeside]);
   useEffect(() => () => onPaneBeside?.(false), [onPaneBeside]);
   // Switching threads restores the full canvas. Resizing the same thread keeps its current view.
-  useEffect(() => setPaneChat(undefined), [chat.id]);
+  useEffect(() => { setPaneChat(undefined); setFocusStudio(false); }, [chat.id]);
   const showPane = (open: boolean) => setPaneChat(open ? chat.id : undefined);
   // The person opens or closes the pane: the app hears of it, so a bot doesn't open it again this turn.
   const toggleSide = () => {
-    showPane(!paneShown);
-    paneAction(chat.id, paneShown ? "closed" : "opened");
+    if (paneShown) return closePane();
+    showPane(true);
+    paneAction(chat.id, "opened");
     if (narrow && !paneShown) requestAnimationFrame(() => document.querySelector<HTMLElement>(".side-pane.drawer :is([role=tab][aria-selected=true], .pane-close)")?.focus());
   };
   // One object for as long as the chat and computer are the same: the messages' Markdown is not read again for a new one.
@@ -735,23 +802,79 @@ function ChatViewBody({
       setGallery({ ...open, chatId: chat.id });
     },
   }), [chat.id, bot.id, hostId, remoteHost, artifactRevision]);
-  const closePane = () => {
-    showPane(false);
-    paneAction(chat.id, "closed");
-    detailsButton.current?.focus();
+  const clearInspectors = () => {
+    setInspect(undefined);
+    setInspectWorker(undefined);
+    setPull(undefined);
+    setPreview(undefined);
   };
-  // A bot asked for the pane to open on a panel, or to close.
-  usePaneAsk(state, chat, (close) => showPane(!close), !paneAsDrawer || onScreen);
+  const hideStudio = () => {
+    showPane(false);
+    setFocusStudio(false);
+    clearInspectors();
+    if (document.activeElement?.closest(".side-pane")) detailsButton.current?.focus({ preventScroll: true });
+  };
+  const closePane = () => {
+    hideStudio();
+    paneAction(chat.id, "closed");
+    detailsButton.current?.focus({ preventScroll: true });
+  };
+  // A new bot request takes precedence over the previously opened local inspector.
+  // Automatic dismissal must not count as a user veto for the rest of the turn.
+  usePaneAsk(state, chat, close => {
+    if (close) hideStudio();
+    else { clearInspectors(); showPane(true); }
+  }, !paneAsDrawer || onScreen);
+  useEffect(() => {
+    if (studioRequest?.chatId !== chat.id) return;
+    clearInspectors();
+    const id = studioRequest.panelId;
+    // A launch from a workspace must not restore a live screen or device
+    // simply because that happened to be the last active tab.
+    if (id && panels.some(p => p.id === id && p.kind !== "screen" && p.kind !== "device")) paneAction(chat.id, "select", id);
+    else if (chat.pane?.active) paneAction(chat.id, "select", null);
+    paneAction(chat.id, "opened");
+    showPane(true);
+  }, [studioRequest, chat.id]);
+  useEffect(() => {
+    if (paneShown) studioOpened?.(chat.id);
+  }, [paneShown, chat.id, studioOpened]);
+  useEffect(() => {
+    if (!paneShown || !onScreen) return;
+    return window.botkins.onPrefill(({ chatId }) => {
+      if (chatId !== chat.id) return;
+      // The draft needs to be visible after a frame supplies a response.
+      if (narrow) hideStudio();
+      else setFocusStudio(false);
+      requestAnimationFrame(() => main.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus());
+    });
+  }, [paneShown, onScreen, chat.id, narrow]);
   const unseen = !paneShown && panels.some((p) => p.unseen);
   const userCount = useMemo(() => chat.messages.reduce((count, m) => count + (m.role === "user" ? 1 : 0), 0), [chat.messages]);
   const sentCount = userCount + queued.length + pending.length;
   // Media and cards the chat's replies already show, so a folded update does not show them twice.
   const seenStandalone = useMemo(() => collectReplyMediaAndSurfaces(chat.messages), [chat.messages]);
   const loadedFrom = chat.loaded?.from ?? 0;
+  const marker = chat.main ? chat.canvasClear : undefined;
+  const [searching, setSearching] = useState(false);
+  const openFind = useRef<(() => void) | null>(null);
+  const [detailsRequest, requestDetails] = useState<string>();
+  // A jump can stay selected after landing. A later clear supersedes that jump.
+  const [jump, setJump] = useState({ target: messageTarget, at: marker?.at });
+  if (jump.target !== messageTarget) setJump({ target: messageTarget, at: marker?.at });
+  const inspecting = marker && (searching || (jump.at === marker.at && messageTarget?.chatId === chat.id && messageTarget.index < marker.before));
+  const before = inspecting ? 0 : marker?.before;
   const timelineBusy = latest?.status === "Working";
+  const oldTaskCards = useMemo(() => supersededTaskCards(chat.messages), [chat.messages]);
   const displayEntries = useMemo(
-    () => chatDisplayEntries(chat.messages, runs, timelineBusy ? latest : undefined),
-    [chat.messages, runs, timelineBusy, latest],
+    () => {
+      const page = canvasPage(chat.messages, loadedFrom, before);
+      const entries = chatDisplayEntries(page.messages, runs, timelineBusy ? latest : undefined);
+      // Row actions and timeline events use indices into the full loaded page.
+      if (page.skip) for (const entry of entries) if (entry.kind === "message") entry.index += page.skip;
+      return oldTaskCards.size ? entries.filter(entry => entry.kind !== "message" || !oldTaskCards.has(entry.index)) : entries;
+    },
+    [chat.messages, runs, timelineBusy, latest, loadedFrom, before, oldTaskCards],
   );
   // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
   const isStagedFirstFrame = stagedChatId !== chat.id || stagedFirstFrame;
@@ -1028,7 +1151,7 @@ function ChatViewBody({
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   }, [chat.id]);
   // A new chat, or a message the person sent, jumps to the latest.
-  useLayoutEffect(toBottom, [completions, chat.id, toBottom]);
+  useLayoutEffect(toBottom, [completions, chat.id, marker?.at, toBottom]);
   useLayoutEffect(() => {
     if (!pending.length && readingBeginning.current && !busy) return;
     // Sending pins the view to the end: what was opened just before no longer holds it still.
@@ -1269,15 +1392,18 @@ function ChatViewBody({
   const selfDestructOn = !state.remote?.using || state.remote.using.capabilities.includes("routine-self-destruct-v1");
   const me = state.team && "me" in state.team ? "member:" + state.team.me.memberId : "owner";
   const reactNow = async (index: number, time: number | null, emoji: string) => {
+    const write = reactionWrite(chat.id, index, time, () => crypto.randomUUID());
     try {
-      const reactions = await window.botkins.reactToMessage(chat.id, index, time, emoji);
+      const reactions = await window.botkins.reactToMessage(chat.id, index, time, emoji, write.id);
+      if (!write.finish()) return;
       setEarlier(page => {
-        if (!page || !page.messages[index - page.from]) return page;
+        if (!page || !page.messages[index - page.from] || (page.messages[index - page.from].time ?? null) !== time) return page;
         const messages = page.messages.slice();
         messages[index - page.from] = { ...messages[index - page.from], reactions };
         return { ...page, messages };
       });
     } catch (error) {
+      write.finish();
       setNotice(error instanceof Error ? error.message : String(error));
     }
   };
@@ -1389,7 +1515,42 @@ function ChatViewBody({
     if (busy || compacting) return;
     void triggerCompaction(chat.id, () => window.botkins.compact(chat.id), { busy, priorHost: state.compactions?.[chat.id] });
   };
-  const resetContext = () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message));
+  const chatDialog = useAsk();
+  const target = JSON.stringify([workspace, state.remote?.selection, chatHost, chat.id, chat.activeFork]);
+  const responseHost = state.remote?.using ?? state.remote?.unifiedHosts?.find(host => host.id === chat.hostId);
+  useLiveResponses(main, target, canSend && !focusStudio && (!responseHost || responseHost.state === "online"), [
+    ...requests.filter(r => !r.restored && !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
+    ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
+      ? (run.connects ?? []).filter(c => c.status === "needed").map(c => `connect:${c.id}`) : []),
+    ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
+      ? (run.a2uiSurfaces ?? []).filter(pendingDecision).map(s => `surface:${s.surfaceId}`) : []),
+  ]);
+  const currentTarget = useRef(target);
+  currentTarget.current = target;
+  const confirm = (action: Parameters<typeof confirmChatAction>[0], run: () => void) =>
+    void confirmChatAction(action, !!chat.main, prompt => chatDialog.ask({ ...prompt, className: "chat-confirm" }), () => {
+      if (currentTarget.current === target) run();
+    });
+  const suggestEdits = async (panel: (typeof panels)[number]) => {
+    const note = await chatDialog.ask({
+      title: "Suggest edits", body: "Review your message in chat before sending it.",
+      field: { label: "What would you change in “" + panel.title + "”?", value: "", max: 4000 },
+      confirm: "Add to draft",
+    });
+    if (!note || currentTarget.current !== target) return;
+    prefill("For “" + panel.title + "”, " + note, true);
+    if (narrow) hideStudio();
+    else setFocusStudio(false);
+  };
+  const removeStudioItem = async (panel: (typeof panels)[number]) => {
+    const yes = await chatDialog.ask({ title: "Close “" + panel.title + "”?",
+      body: "This removes the tab from this thread on all your devices.", confirm: "Close tab", danger: true });
+    if (!yes || currentTarget.current !== target) return;
+    try { await window.botkins.sidePane(chat.id, "remove", panel.id); }
+    catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+  };
+  const resetContext = () => confirm("Reset context", () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message)));
+  const canvasAction = (action: "clear" | "show") => void window.botkins.changeMainFork(chat.id, action, undefined, chat.activeFork).catch((e) => setNotice(e.message));
   const archiving = useRef(false);
   const archiveNow = () => {
     if (archiving.current) return;
@@ -1418,12 +1579,15 @@ function ChatViewBody({
   };
   // What Details in the side pane offers for this chat (ChatSide.tsx).
   const chatDetails: ChatDetails = {
+    onRequested: detailsRequest === chat.id ? () => requestDetails(undefined) : undefined,
     model: !group && canManageAgents ? { label: modelLabel(model, models, defaultProvider), badge: <ModelBadge choice={model} models={models} hostId={chatHost} />, change: pickModel } : undefined,
     context: context && context.limit > 0 ? { current: context.current, limit: context.limit, percent } : undefined,
     busy,
     compacting,
     compact: manageChat && ((context && context.limit > 0) || ownMain) ? compactNow : undefined,
     reset: ownMain ? resetContext : undefined,
+    clearCanvas: ownMain && chat.messages.length && (!state.remote?.using || chat.canvasClear !== undefined)
+      ? () => confirm("Clear chat", () => canvasAction("clear")) : undefined,
     todos,
     people: peopleView
       ? {
@@ -1565,7 +1729,7 @@ function ChatViewBody({
         className="answer-receipt"
         role="note"
       >
-        {answerReceiptLabel(m)}
+        {m.answer?.grouped ? <A2uiSurface chatId={chat.id} surface={groupReceipt(m.answer.requestId, m.text)} /> : answerReceiptLabel(m)}
       </div>
     ) : (
     <article
@@ -1596,7 +1760,7 @@ function ChatViewBody({
         />
       ) : m.role === "command" && m.plain ? (
         <pre className="command-output">{m.text}</pre>
-      ) : m.textFromCards && m.a2uiSurfaces?.length ? null : m.role === "assistant" ? (
+      ) : m.textFromCards && (m.a2uiSurfaces?.length || (m.runId && runs.get(m.runId)?.cards?.length)) ? null : m.role === "assistant" ? (
         (m.voiceCaption ?? m.text).trim()
           ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
           : null
@@ -1606,9 +1770,11 @@ function ChatViewBody({
       {!!m.a2uiSurfaces?.length &&
         m.a2uiSurfaces.map((surface) => (
           <A2uiSurface
+            inChat
             key={surface.surfaceId}
             chatId={chat.id}
             surface={surface}
+            author={speakerOf(m.botId)}
             bots={state.bots}
             spaces={state.spaces}
             openChat={openChat}
@@ -1628,7 +1794,8 @@ function ChatViewBody({
 
   const renderTimeline = (run: NonNullable<typeof latest>, entryIndex?: number) => {
     const live = run.status === "Working";
-    const related = ownedByRun.get(run.id) ?? NONE;
+    const owned = ownedByRun.get(run.id) ?? NONE;
+    const related = oldTaskCards.size ? owned.filter(({ index }) => !oldTaskCards.has(index)) : owned;
     const reply = related.filter(({ message }) => message.role === "assistant" && !message.interim && !isSilentMessage(message));
     const allSteps = run.steps ?? [];
     // The bot is on its work now: the turn runs and nothing waits for the person. Its live line
@@ -1967,7 +2134,7 @@ function ChatViewBody({
               className="answer-receipt"
               role="note"
             >
-              {answerReceiptLabel(m)}
+              {m.answer?.grouped ? <A2uiSurface chatId={chat.id} surface={groupReceipt(m.answer.requestId, m.text)} /> : answerReceiptLabel(m)}
             </div>
           ) : (
           <article
@@ -1992,9 +2159,11 @@ function ChatViewBody({
                 {!!m.a2uiSurfaces?.length &&
                   m.a2uiSurfaces.map((surface) => (
                     <A2uiSurface
+                      inChat
                       key={surface.surfaceId}
                       chatId={chat.id}
                       surface={surface}
+                      author={speakerOf(m.botId)}
                       bots={state.bots}
                       spaces={state.spaces}
                       openChat={openChat}
@@ -2032,7 +2201,7 @@ function ChatViewBody({
                 />
               ) : m.role === "command" && m.plain ? (
                 <pre className="command-output">{m.text}</pre>
-              ) : m.textFromCards && m.a2uiSurfaces?.length ? null : m.role === "assistant" ? (
+              ) : m.textFromCards && (m.a2uiSurfaces?.length || (m.runId && runs.get(m.runId)?.cards?.length)) ? null : m.role === "assistant" ? (
                 (m.voiceCaption ?? m.text).trim()
                   ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
                   : null
@@ -2042,9 +2211,11 @@ function ChatViewBody({
               {!!m.a2uiSurfaces?.length &&
                 m.a2uiSurfaces.map((surface) => (
                   <A2uiSurface
+                    inChat
                     key={surface.surfaceId}
                     chatId={chat.id}
                     surface={surface}
+                    author={speakerOf(m.botId)}
                     bots={state.bots}
                     spaces={state.spaces}
                     openChat={openChat}
@@ -2072,7 +2243,15 @@ function ChatViewBody({
   };
 
   return (
-    <div className={"conversation" + (paneShown ? " with-side" : "") + (paneShown && narrow ? " with-drawer" : "")}>
+    <div data-focus-studio={paneBeside && focusStudio} className={"conversation" + (paneShown ? " with-side" : "") + (paneShown && narrow ? " with-drawer" : "")}>
+      {paneBeside && workspaceNavigation && <header className="desk-bar studio-titlebar">
+        <div className="desk-start"><span>{project?.name ?? bot.name}</span><i>/</i><strong>{panels.find(p => p.id === chat.pane?.active)?.title || chat.title || "Thread"}</strong></div>
+        {workspaceNavigation}
+        <div className="desk-end">
+          <StudioReview key={target} state={state} chatId={chat.id} />
+          <button type="button" className="studio-focus" aria-pressed={focusStudio} onClick={() => setFocusStudio(!focusStudio)}>
+          <PanelRight size={17} />{focusStudio ? "Show chat" : "Focus"}</button></div>
+      </header>}
       <div className="chat-main" ref={main}
         onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
         onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); dropRecipe(e.dataTransfer); } }}
@@ -2101,11 +2280,10 @@ function ChatViewBody({
         )}
       {/* The header keeps what a person reaches for in every chat: the chat list (or back), who
           this is with one line of status, the project, a context ring, the side pane and the ⋯
-          menu. The model is in the message box and in Details; threads, Compact and Reset context
-          are in the ring's popover and in Details; Invite and Bot settings are in ⋯ and Details. */}
+          menu. Details keeps its own model and context controls. */}
       <div className={"chathead" + (row ? " with-row" : "")}>
-        {!chat.main && !paneAsDrawer && (
-          <button className="chathead-back" aria-label="Back to threads" title="Back to threads" onClick={back}>
+        {(backToInbox || (!chat.main && !paneAsDrawer)) && (
+          <button className="chathead-back" aria-label={backToInbox ? "Back to Inbox" : "Back to threads"} title={backToInbox ? "Back to Inbox" : "Back to threads"} onClick={back}>
             <ArrowLeft size={18} />
           </button>
         )}
@@ -2191,14 +2369,14 @@ function ChatViewBody({
           <button
             ref={detailsButton}
             className={"chathead-icon chathead-details" + (panels.length ? " has-panels" : "")}
-            aria-label="Chat views"
-            title={paneShown ? "Hide chat views" : "Show chat views"}
+            aria-label={paneShown ? "Hide Studio" : "Open Studio"}
+            title={paneShown ? "Hide Studio" : "Open Studio and chat views"}
             aria-expanded={paneShown}
             aria-description={unseen ? "Something new" : undefined}
             onClick={toggleSide}
             onKeyDown={(e) => { if (paneShown && e.key === "Escape") closePane(); }}
           >
-            <PanelRight size={18} />
+            <PanelRight size={18} />{!paneShown && <span>Studio</span>}
             {unseen && <i className="pane-dot" aria-hidden="true" />}
           </button>
           <ChatOptions
@@ -2206,12 +2384,18 @@ function ChatViewBody({
             state={state}
             chat={chat}
             fail={(error) => setNotice(error instanceof Error ? error.message : String(error))}
-            pickModel={!group && canManageAgents ? pickModel : undefined}
+            find={chat.messages.length ? () => openFind.current?.() : undefined}
+            threads={threads}
+            details={group ? undefined : () => {
+              requestDetails(chat.id);
+              if (!paneShown) toggleSide();
+            }}
+            controls={chatDetails}
             invite={!chat.main && peopleView ? () => setShowPeople(true) : undefined}
             botSettings={canManageAgents ? botSettings : undefined}
             exportMarkdown={teamCan(state, "chats", "export") && chat.messages.length ? exportMarkdown : undefined}
             saved={() => setNotice("Exported")}
-            onArchive={archiveNow}
+            onArchive={() => confirm("Archive", archiveNow)}
             onRestore={restoreNow}
           />
         </div>
@@ -2229,6 +2413,9 @@ function ChatViewBody({
       />
       <div className="messages-wrap">
         <ChatFind
+          openFind={openFind}
+          key={marker?.at}
+          onSearching={setSearching}
           root={scroller}
           chatId={chat.id}
           onScreen={onScreen}
@@ -2318,13 +2505,21 @@ function ChatViewBody({
               <GitFork size={13} /> Forked from an earlier chat
             </p>
           )}
+          {marker && !inspecting && !transcriptWindow.hasOlder && loadedFrom <= marker.before && (
+            <div style={{ textAlign: "center" }}>
+              <ChatDivider text={clearedLabel(marker.at)} />
+              <button type="button" className="btn small quiet" onClick={() => canvasAction("show")}>Show earlier messages</button>
+            </div>
+          )}
           {historic && (() => {
+            const prior = supersededTaskCards([...historic.messages, ...chat.messages]);
             const liveSurfaceIds = collectReplyMediaAndSurfaces(chat.messages).surfaceIds;
             const seenHistoric = collectReplyMediaAndSurfaces(historic.messages);
             const externalRuns = new Set<string>();
             for (const id of liveSurfaceIds) seenHistoric.surfaceIds.add(id);
             return historic.messages.map((rawHistoric, i) => {
-              if (historic.from + i >= loadedFrom || isSilentMessage(rawHistoric)) return null;
+              if (prior.has(i)) return null;
+              if (historic.from + i < (before ?? 0) || historic.from + i >= loadedFrom || isSilentMessage(rawHistoric)) return null;
               if (rawHistoric.from?.kind === "agent" && rawHistoric.runId) externalRuns.add(rawHistoric.runId);
               let rawMessage = rawHistoric;
               if (liveSurfaceIds.size && rawMessage.a2uiSurfaces?.some((s) => s?.surfaceId && liveSurfaceIds.has(s.surfaceId))) {
@@ -2370,7 +2565,7 @@ function ChatViewBody({
                   className="answer-receipt"
                   role="note"
                 >
-                  {answerReceiptLabel(message)}
+                  {message.answer?.grouped ? <A2uiSurface chatId={chat.id} surface={groupReceipt(message.answer.requestId, message.text)} /> : answerReceiptLabel(message)}
                 </div>
               ) : (
                 <article key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} className={card ? "task-message" : messageClass(message, historic.messages, i)} onContextMenu={e => messageMenu(e, message, historic.from + i)}>
@@ -2388,7 +2583,7 @@ function ChatViewBody({
                       readOnly={!!(state.team && "me" in state.team)}
                       openChat={openChat}
                     />
-                  ) : message.textFromCards && message.a2uiSurfaces?.length ? null : message.role === "assistant" ? (
+                  ) : message.textFromCards && (message.a2uiSurfaces?.length || (message.runId && runs.get(message.runId)?.cards?.length)) ? null : message.role === "assistant" ? (
                     message.text.trim()
                       ? renderAssistantBody(speakerOf(message.botId), <RichText text={message.text} files={files} mentions={mentions} />)
                       : null
@@ -2398,9 +2593,11 @@ function ChatViewBody({
                   {!!message.a2uiSurfaces?.length &&
                     message.a2uiSurfaces.map((surface) => (
                       <A2uiSurface
+                        inChat
                         key={surface.surfaceId}
                         chatId={chat.id}
                         surface={surface}
+                        author={speakerOf(message.botId)}
                         bots={state.bots}
                         spaces={state.spaces}
                         openChat={openChat}
@@ -2481,10 +2678,7 @@ function ChatViewBody({
               paneAction(chat.id, "select", panel.id);
               paneAction(chat.id, "opened");
               showPane(true);
-            }} onContextMenu={event => screenMenu.show(event, "Screen", [{ label: "Close screen", icon: X, run: () => {
-              if (chat.pane?.active === panel.id && paneShown) closePane();
-              paneAction(chat.id, "remove", panel.id);
-            } }])}>
+            }} onContextMenu={event => screenMenu.show(event, "Screen", [{ label: "Close screen", icon: X, run: () => void removeStudioItem(panel) }])}>
               <Monitor size={20} /> {panel.title}
             </button>
           ))}
@@ -2601,22 +2795,19 @@ function ChatViewBody({
         )}
         {chat.waitingForOwner && <div className="chat-typing-bar" role="status">Waiting for the owner to approve</div>}
         {!canSend && <div className="chat-typing-bar" role="status">Read-only chat</div>}
-        {canSend && requests[0] && (
+        {canSend && chat.externalTaskRequestId && (
+          <StopExternalTask key={chat.id} chat={chat} state={state} fail={e => setNotice(e instanceof Error ? e.message : String(e))} />
+        )}
+        {canSend && requests.map(request => (
           <RequestPanel
-            key={requests[0].id}
-            req={requests[0]}
+            key={request.id}
+            req={request}
             count={requests.length}
-            bot={state.bots.find((b) => b.id === requests[0].botId)?.name ?? bot.name}
-            botInfo={state.bots.find((b) => b.id === requests[0].botId) ?? bot}
+            bot={state.bots.find((b) => b.id === request.botId)?.name ?? bot.name}
+            botInfo={state.bots.find((b) => b.id === request.botId) ?? bot}
           />
-        )}
-        {/* One slot over the box (shared/composerStack.ts): while a request waits, the side answer folds to a line. */}
-        {side && requests[0] && (
-          <div className="stack-foot">
-            <span className="stack-line">Side answer</span>
-          </div>
-        )}
-        {side && !requests[0] && (
+        ))}
+        {side && (
           <section className="side-answer" aria-label="Side answer">
             <div>
               <strong>Side question</strong>
@@ -2668,9 +2859,11 @@ function ChatViewBody({
       </div>
       {menu && <MessageDrawer key={`${menu.index}-${menu.cardCapture?.title ?? ""}`} target={drawerFor(menu.message, menu.index, menu.cardCapture)} close={() => setMenu(undefined)} />}
       </div>
+      {chatDialog.node}
+      {paneShown && <StudioDivider key={narrow ? "drawer" : "split"} split="studio" drawer={narrow} />}
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (
-        <SidePane key={chat.id} inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
+        <Studio key={chat.id} empty={hideStudio} remove={removeStudioItem} suggest={composer && !chat.hostDispatch ? suggestEdits : undefined} inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id} pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined} state={state} chat={chat} bot={bot} face={face} group={group} drawer={narrow} close={closePane} openComputer={openComputer} openRoutines={openRoutines} openBot={openBot} openChat={openChat} details={chatDetails} files={files} newThread={newThread} canTalk={!!composer && !group} watching={!!watching} />
       )}
       {computer && !computer.member && computer.state === "online" && onScreen && watching?.hostId === computer.id && watching.chatId === chat.id &&
         <ComputerScreen key={computer.id + "/" + chat.id} host={computer} close={closeComputer} />}

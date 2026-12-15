@@ -13,6 +13,8 @@ import { stopActiveMobileMedia } from "./activeMedia";
 import { download, openArtifact, openArtifactList, openMediaGallery, reviewRecipeAttachment, stopDownload, useArtifactList, useDownloads, useInlinePicture, useThumbnail } from "./data";
 import { clampVideoRatio, isVisualMedia, type PreviewKind, previewKind, rowLine, sizeWords } from "./logic";
 import { NativeVideo } from "./NativeVideo";
+import { GifControl, useGifMotion } from "../chat/GifMedia";
+import { isGif } from "../../../../desktop/src/shared/chatGif";
 
 export const KIND_ICON: Record<PreviewKind, LucideIcon> = {
   image: ImageIcon,
@@ -325,7 +327,8 @@ function CarouselSlide({
   const { colors } = useTheme();
   const kind = previewKind(artifact);
   const isVideo = kind === "video";
-  const picture = useInlinePicture(artifact);
+  const { visible, play, toggle } = useGifMotion(active && isGif(artifact), artifact.id);
+  const picture = useInlinePicture(artifact, visible);
 
   if (isVideo) {
     return (
@@ -341,7 +344,7 @@ function CarouselSlide({
     );
   }
 
-  return (
+  const image = (
     <Tap
       onPress={onPress}
       feel="select"
@@ -352,6 +355,7 @@ function CarouselSlide({
       <View style={{ width, height, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
         {picture.uri ? (
           <Image
+            key={String(play)} autoplay={!isGif(artifact) || play}
             source={{ uri: picture.uri }}
             style={{ width, height }}
             contentFit="contain"
@@ -369,6 +373,9 @@ function CarouselSlide({
       </View>
     </Tap>
   );
+  return isGif(artifact) && picture.original && visible
+    ? <View style={{ width, height }}>{image}<GifControl play={play} toggle={toggle} /></View>
+    : image;
 }
 
 /** Inline swipeable carousel for 2+ photos and/or videos in a chat message. */
@@ -537,10 +544,11 @@ export function InlineMedia({
 }) {
   const { colors } = useTheme();
   const kind = previewKind(artifact);
-  const picture = useInlinePicture(artifact);
+  const { visible, play, toggle } = useGifMotion(isGif(artifact), artifact.id);
+  const picture = useInlinePicture(artifact, visible);
   const [room, setRoom] = useState(0);
   const [ratio, setRatio] = useState(4 / 3);
-  const [broken, setBroken] = useState(false);
+  const [brokenId, setBrokenId] = useState<string>();
 
   const [videoRatio, setVideoRatio] = useState(16 / 10);
 
@@ -561,7 +569,7 @@ export function InlineMedia({
     );
   }
 
-  if (kind !== "image" || broken || (picture.settled && !picture.uri)) {
+  if (kind !== "image" || brokenId === artifact.id || (picture.settled && !picture.uri)) {
     return (
       <View style={{ alignItems: align }}>
         <Attachment artifact={artifact} />
@@ -573,8 +581,7 @@ export function InlineMedia({
   const wide = Math.min(room || maxWidth, maxWidth);
   const height = Math.min(wide / ratio, INLINE.height);
   const width = Math.min(wide, height * ratio);
-  return (
-    <View style={{ width: "100%", alignItems: align }} onLayout={(event) => setRoom(event.nativeEvent.layout.width)}>
+  const image = (
       <Tap
         onPress={() => openVisual(artifact, gallery)}
         feel="select"
@@ -586,19 +593,26 @@ export function InlineMedia({
         <View style={{ width, height, borderRadius: radius.md, overflow: "hidden", backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}>
           {picture.uri ? (
             <Image
+              key={String(play)} autoplay={!isGif(artifact) || play}
               source={{ uri: picture.uri }}
               style={{ width, height }}
               contentFit="contain"
               transition={120}
               accessibilityIgnoresInvertColors
               onLoad={(event) => event.source.width > 0 && event.source.height > 0 && setRatio(Math.min(4, Math.max(0.3, event.source.width / event.source.height)))}
-              onError={() => setBroken(true)}
+              onError={() => setBrokenId(artifact.id)}
             />
           ) : (
             <ImageIcon size={22} color={colors.muted} strokeWidth={2} />
           )}
         </View>
       </Tap>
+  );
+  return (
+    <View style={{ width: "100%", alignItems: align }} onLayout={(event) => setRoom(event.nativeEvent.layout.width)}>
+      {isGif(artifact) && picture.original && visible
+        ? <View style={{ width, height }}>{image}<GifControl play={play} toggle={toggle} /></View>
+        : image}
     </View>
   );
 }

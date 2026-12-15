@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   GitPullRequest,
   Inbox as InboxIcon,
   Kanban,
@@ -25,8 +24,10 @@ import { BotAvatar } from "./Avatar";
 import type { BotTask, Project, State, TaskActor, TaskPriority, TaskStatus } from "./types";
 import { Folded, WorkBar, type WorkNav } from "./WorkBar";
 import { currentTaskInbox } from "./shared/inboxDecisions";
-import { useInboxDay } from "./useInboxDay";
+import { useInboxDay, useWorkDecisions } from "./useInboxDay";
+import RequestPanel from "./RequestPanel";
 import { ActorChip, TaskDrawer, type TaskDraft } from "./TaskDrawer";
+import { TaskReviewCard } from "./TaskReview";
 import {
   actorDisplayName,
   actorKey,
@@ -61,7 +62,7 @@ const lanes: { status: TaskStatus; label: string; hint: string }[] = [
 const PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
 const MOVABLE_STATUSES: TaskStatus[] = ["later", "ready", "review", "blocked", "done"];
 
-export type TasksTarget = { taskId?: string; projectId?: string; view?: TasksViewMode; filter?: TaskFilter; n: number };
+export type TasksTarget = { create?: boolean; taskId?: string; projectId?: string; view?: TasksViewMode; filter?: TaskFilter; n: number };
 
 function encodeActor(actor: TaskActor | null | undefined): string {
   return actor ? `${actor.kind}:${actor.id}` : "";
@@ -167,16 +168,17 @@ export default function TasksPage({
   );
 
   const day = useInboxDay();
+  const { requests } = useWorkDecisions(state);
   const inboxItems = useMemo(
     () =>
       currentTaskInbox(
         workerTasks.filter(matchesProject),
         currentPersonId,
-        state.requests ?? [],
+        requests,
         epicMap,
         day,
       ),
-    [workerTasks, projectFilter, currentPersonId, state.requests, epicMap, day],
+    [workerTasks, projectFilter, currentPersonId, requests, epicMap, day],
   );
 
   const epicRollups = useMemo(
@@ -197,6 +199,7 @@ export default function TasksPage({
       setEpicFilter(epic ?? "");
       setConditions(rest);
     }
+    if (target.create) openNew({ status: "ready", kind: "task", projectId: target.projectId });
     if (target.taskId) {
       const found = (state.tasks ?? []).find((t) => t.id === target.taskId);
       if (found) openTask(found);
@@ -220,6 +223,11 @@ export default function TasksPage({
   function openTask(t: BotTask, askChanges = false) {
     setAskChangesOnOpen(askChanges);
     setEditing(t);
+  }
+
+  function reviewCard(task: BotTask) {
+    if (task.gate) return <button type="button" className="btn soft" onClick={() => openTask(task)}>Review stage</button>;
+    return <TaskReviewCard task={task} fail={fail} key={task.runId || task.id} />;
   }
 
   function openNew(draft: TaskDraft) {
@@ -440,17 +448,7 @@ export default function TasksPage({
           </div>
         ) : t.status === "review" ? (
           <div className="task-tile-actions">
-            <button type="button" className="btn soft small" aria-label={"Request changes for " + t.title} onClick={() => openTask(t, true)}>
-              Request changes
-            </button>
-            <button
-              type="button"
-              className="btn soft small"
-              aria-label={"Approve " + t.title}
-              onClick={() => void act(() => (t.gate && api.taskStageGate ? api.taskStageGate(t.id, "approve") : api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
-            >
-              {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
-            </button>
+            {reviewCard(t)}
           </div>
         ) : t.status === "blocked" && isOwner && canOfferEnableBypassAndRetry(t, project) ? (
           <div className="task-tile-actions">
@@ -1303,19 +1301,15 @@ export default function TasksPage({
             <div className="tasks-inbox-list">
               {inboxItems.map((item) => {
                 if (item.reason === "request") {
-                  const b = state.bots.find((x) => x.id === item.requestBotId);
+                  const req = requests.find((r) => r.id === item.requestId && r.chatId === item.requestChatId && r.botId === item.requestBotId);
+                  if (!req) return null;
+                  const b = state.bots.find((x) => x.id === req.botId);
                   return (
-                    <article key={item.id} className="tasks-inbox-card reason-request">
-                      <div className="tasks-inbox-card-main">
-                        <span className="tasks-inbox-badge reason-request">Approval / Question</span>
-                        <strong>{item.requestTitle}</strong>
-                        <small>{b ? `${b.name} is waiting on you` : item.summary}</small>
-                      </div>
-                      <div className="tasks-inbox-actions">
-                        <button type="button" className="btn primary small" onClick={() => item.requestChatId && openChat(item.requestChatId)}>
-                          <ExternalLink size={13} aria-hidden="true" /> Open chat
-                        </button>
-                      </div>
+                    <article key={JSON.stringify([item.id, req.hostId, req.time])} className="tasks-inbox-card reason-request">
+                      <RequestPanel req={req} count={1} bot={req.sourceBotName || b?.name || req.botName || req.hostName || "Your bot"} botInfo={b} />
+                      {!req.nodeJob && req.chatId && <button type="button" className="btn soft small" onClick={() => openChat(req.chatId)}>
+                        <MessageCircle size={13} aria-hidden="true" /> Open chat
+                      </button>}
                     </article>
                   );
                 }
@@ -1337,28 +1331,7 @@ export default function TasksPage({
                       <small>{item.summary} · {actorDisplayName(assignee, state.bots, people)}</small>
                     </button>
                     <div className="tasks-inbox-actions">
-                      {item.reason === "review" && (
-                        <>
-                          <button type="button" className="btn soft small" onClick={() => openTask(t, true)}>
-                            <RotateCcw size={13} aria-hidden="true" /> {t.gate ? "Send back" : "Request changes"}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn primary small"
-                            onClick={() =>
-                              void act(() =>
-                                t.gate && api.taskStageGate
-                                  ? api.taskStageGate(t.id, "approve")
-                                  : api.reviewTask
-                                    ? api.reviewTask(t.id, "approved")
-                                    : api.moveTask(t.id, "done"),
-                              )
-                            }
-                          >
-                            <Check size={13} aria-hidden="true" /> {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
-                          </button>
-                        </>
-                      )}
+                      {item.reason === "review" && reviewCard(t)}
                       {item.reason === "blocked" && (
                         <>
                           {t.chatId && (

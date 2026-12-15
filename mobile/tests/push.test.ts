@@ -10,6 +10,8 @@ import { after, test } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
 import { alarmId } from "../link-host/phone-alarms.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
+import { DEFAULT_RELAY_URL } from "../link-host/relay.mjs";
+import { FakeRelay } from "./fake-relay";
 import { type FetchLike, LinkClient, checkJoin, pair, pushKeyOf, startJoin, type Pairing } from "../src/link/client";
 import { agree, fromUtf8, hkdf, open, unb64u, utf8 } from "../src/link/crypto";
 import { CARD_AAD, defaultLook } from "../link-host/cards.mjs";
@@ -30,13 +32,13 @@ const ACTIVITY = "ef".repeat(32);
 type Sent = { token: string; env: string; type: string; priority: number; expiration: number; collapse?: string; payload: any };
 
 /** Plays the relay's push route: checks the signature like the Worker does, and answers 200 for every item unless told otherwise. */
-function fakeRelay() {
+function fakeRelay(base = "https://relay.test") {
   const sent: Sent[] = [];
   const bodies: any[] = [];
   const answers = new Map<string, { status: number; reason?: string }>();
   let status = 200;
   const relay = (async (url: string, init: any) => {
-    assert.equal(url, "https://relay.test/v1/push");
+    assert.equal(url, base + "/v1/push");
     const body = JSON.parse(init.body);
     bodies.push(body);
     const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: body.key }, format: "jwk" });
@@ -50,6 +52,29 @@ function fakeRelay() {
   }) as unknown as typeof fetch;
   return { relay, sent, bodies, answers, fail: (code: number) => (status = code) };
 }
+
+test("a changed saved widget wakes a sleeping owner once, without sending widget data", async () => {
+  const { link, call, paired, done } = await setup();
+  try {
+    await call("link.push.register", { token: TOKEN, env: "production" });
+    const push = link.push;
+    const snapshot = push.snapshot;
+    const wakes: string[] = [];
+    push.frontOf = () => null;
+    push.wake = (id: string) => wakes.push(id);
+    push.look();
+    let widgets = [{ id: "agenda", revision: 1, updatedAt: 123, title: "Private meeting" }];
+    push.snapshot = () => ({ ...snapshot(), homeWidgets: widgets });
+    push.look();
+    push.look();
+    assert.deepEqual(wakes, [paired.deviceId]);
+    widgets = [];
+    push.look();
+    assert.deepEqual(wakes, [paired.deviceId, paired.deviceId]);
+  } finally {
+    await done();
+  }
+});
 
 test("registering the same address again writes nothing and wakes no phone", async () => {
   const { link, call, until, done, paired, parts } = await setup();
@@ -111,6 +136,55 @@ function unseal(paired: Pairing, b: string) {
   const bytes = new Uint8Array(Buffer.from(b, "base64"));
   return JSON.parse(fromUtf8(open(key, bytes.subarray(0, 12), bytes.subarray(12), "botkins-push-v1")));
 }
+
+test("an upgraded phone keeps its push routes, but queued notifications lose previews at opt-out", async (t) => {
+  const { dir, call, done, paired, link: original, until } = await setup();
+  const id = paired.deviceId;
+  try {
+    await call("link.push.register", { token: TOKEN, env: "production", start: START }, { routines: false, previews: true });
+    await call("link.push.activity", "chat-blog", ACTIVITY);
+    original.setRelay({ enabled: false });
+    original.store.relayKey();
+  } finally {
+    await done();
+  }
+  const fake = new FakeRelay();
+  const { sent, bodies, relay } = fakeRelay(DEFAULT_RELAY_URL);
+  const host = new LinkHost({ dir, backend: new MockBackend(), port: 0, relay: { WebSocket: fake.WebSocket }, fetch: relay });
+  t.after(() => host.stop());
+  await host.start();
+  assert.equal(host.relayEntry(), null);
+  assert.equal(host.relayLink, null);
+  assert.deepEqual(host.store.data.devices, original.store.data.devices);
+  const record = host.store.push(id);
+  assert.deepEqual(record, original.store.push(id));
+  assert.equal(record.activities["chat-blog"], ACTIVITY);
+  const request = { k: "request", c: "chat-blog", r: "request-id", t: "Private name", m: "Private message", q: { title: "Private question" } };
+  const alert = () => host.push.alert(id, record, request);
+  await host.push.send([alert()], true);
+  const generic = { t: "Botkins", m: "A bot needs you", k: request.k, c: request.c, r: request.r };
+  assert.deepEqual(unseal(paired, sent[0].payload.b), generic);
+  assert.equal(bodies[0].key, original.store.data.relay.key.publicKey);
+  host.setRelay({ enabled: true });
+  await until(() => host.status().relay.connected, "reconnect with the saved key");
+  const row = { id: request.c, bot: "b1", phase: "working", steps: 2, startedAt: 100 };
+  const card = host.push.activity(record, ACTIVITY, "update", { phase: row.phase, steps: 2, startedAt: 100, label: "Private step", sealed: "Private detail", chats: [{ ...row, name: "Private name", provider: "Private model" }] });
+  const start = host.push.activity(record, START, "start", { phase: row.phase, steps: 2, startedAt: 100, label: "Private step" }, { alert: { title: "Private name", body: "Private work" } });
+  start.payload.aps.attributes = { chatId: row.id, botId: row.bot, botName: "Private name", head: "Private look" };
+  const task = host.push.alert(id, record, { k: "task", ti: "task-id", t: "Private task", m: "Private step" });
+  const sending = host.push.send([...Array(8).fill(alert()), alert(), task, card, start], true);
+  host.setRelay({ enabled: false });
+  await sending;
+  assert.deepEqual(unseal(paired, sent[1].payload.b), request);
+  assert.deepEqual(unseal(paired, sent[9].payload.b), generic);
+  assert.deepEqual(unseal(paired, sent[10].payload.b), { k: "task", ti: "task-id", t: "Botkins", m: "A task needs you" });
+  assert.doesNotMatch(JSON.stringify(sent.slice(11)), /Private/);
+  assert.deepEqual(sent[11].payload.aps["content-state"].chats, [row]);
+  assert.equal(sent[11].payload.aps["content-state"].sealed, undefined);
+  assert.equal(sent[12].payload.aps.attributes.chatId, row.id);
+  assert.equal(sent[12].payload.aps.attributes.botName, "Botkins");
+  assert.deepEqual(host.store.push(id), original.store.push(id));
+});
 
 test("the computer says it can notify and run phone tools, and a phone's choices show without its token", async () => {
   const { parts, call, until, done, paired, link } = await setup();

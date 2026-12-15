@@ -3,7 +3,7 @@
 // Metric, Progress, Chart, Table, TaskCard, ApprovalCard), real inline AudioPlayer (via expo-audio)
 // and Video (via react-native-webview HTML5 <video controls playsinline>, zero new native deps,
 // single active player coordinator, https/Botkins-served URLs only, no autoplay with sound),
-// bidirectional function calls, and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off.
+// bidirectional function calls, and catalog summaries with guarded actions for unknown components.
 import {
   AlertCircle,
   AlertTriangle,
@@ -58,20 +58,23 @@ import {
   Volume2,
   X,
 } from "lucide-react-native";
-import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Image, Modal as RNModal, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Alert, Image, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
-import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
+import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData, AgentRequest } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
-import { chatA2uiAction, chatA2uiFunction, chatA2uiPatchData } from "@/state/link";
+import { chatA2uiAction, chatA2uiFunction, chatA2uiPatchData, walletActions } from "@/state/link";
 import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
-import { isLinkReview, linkReviewDestination } from "../../../../desktop/src/shared/paymentReview";
-import { Badge, BotAvatar, Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
+import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "../../../../desktop/src/shared/paymentReview";
+import { WalletPanel } from "./WalletPanel";
+import { cardTagTone } from "../../../../desktop/src/shared/cardTone";
+import { Badge, BotAvatar, Button, DecisionModal, FullTextScale, InlineCard, Markdown, ReviewSheet, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
+import { bindGroupCard, type GroupBinding } from "../../../../desktop/src/shared/interactionGroup";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import {
   A2UI_BASIC_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_ID,
@@ -83,6 +86,7 @@ import {
   getDataAtPointer,
   hasUnsupportedA2uiComponent,
   interpolateA2uiTemplate,
+  isA2uiAcknowledgement,
   isCardDeckStepResolved,
   isDestructiveA2uiAction,
   isSafeA2uiMediaUrl,
@@ -90,6 +94,7 @@ import {
   lookupCatalogFunction,
   normalizeA2uiTable,
   parseSpaceDeepLink,
+  pendingA2uiDecisions,
   resolveAccessibleSpace,
   resolveActionConfirmConfig,
   stackA2uiTable,
@@ -193,6 +198,8 @@ function lookupIcon(name: string): typeof Info | null {
 
 type RenderCtx = {
   scopePath: string;
+  decisionAction?: boolean;
+  decisionPreview?: boolean;
   itemIndex?: number;
   modalOpener?: () => void;
   suppressTriggerAction?: boolean;
@@ -252,10 +259,20 @@ type AccessibleSpace = {
   can?: string | null;
 };
 
+// Load the native request controls only for a live panel, after its surface module has initialized.
+function requestControls(): typeof import("./RequestPanel") {
+  return require("./RequestPanel");
+}
+type DirectDecision = { mode: "direct"; danger: boolean; room: number; bot?: string; onPrivate: () => void; onSent: () => void };
 type Props = {
+  panel?: "markdown" | "label";
+  decision?: { request: AgentRequest } & (GroupBinding | DirectDecision);
+  liveReview?: { open: boolean; close: () => void };
+  workingRow?: boolean;
   chatId: string;
   surface: A2uiSurfaceData;
   rich: boolean;
+  inChat?: boolean;
   preview?: boolean;
   previewResetKey?: number | string;
   spaces?: AccessibleSpace[];
@@ -268,7 +285,7 @@ type Props = {
 
 function metricTonePalette(
   tone: unknown,
-  colors: { sunken: string; line: string; ink: string; muted: string; accent: string; danger: string },
+  colors: ReturnType<typeof useTheme>["colors"],
   dark: boolean,
 ) {
   if (tone === "warning") {
@@ -287,9 +304,7 @@ function metricTonePalette(
       : { bg: "rgba(239, 68, 68, 0.07)", border: "rgba(220, 38, 38, 0.18)", figure: colors.danger, label: colors.danger };
   }
   if (tone === "accent") {
-    return dark
-      ? { bg: "rgba(129, 140, 248, 0.13)", border: "rgba(129, 140, 248, 0.22)", figure: colors.accent, label: colors.muted }
-      : { bg: "rgba(79, 93, 140, 0.06)", border: "rgba(79, 93, 140, 0.16)", figure: colors.accent, label: colors.muted };
+    return { bg: colors.accentSoft, border: colors.accent, figure: colors.accentText, label: colors.accentText };
   }
   return {
     bg: dark ? "rgba(255, 255, 255, 0.04)" : "rgba(24, 24, 38, 0.03)",
@@ -641,23 +656,48 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
   );
 }
 
-export function A2uiSurface(props: Props) {
-  // A follow-up can delete a card while its message stays mounted. Retire its effects with it.
-  return props.surface.deleted ? null : <LiveA2uiSurface {...props} />;
+function DecisionText({ children }: { children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const { colors } = useTheme();
+  return <View>
+    <Tap accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)}
+      style={{ flexDirection: "row", alignItems: "center", minHeight: 44, gap: space.sm }}>
+      <T variant="subhead" weight="600" color="accentText">{expanded ? "Hide details" : "Show full text"}</T>
+      <ChevronDown size={16} color={colors.accentText} style={{ transform: [{ rotate: expanded ? "180deg" : "0deg" }] }} />
+    </Tap>
+    {expanded && <View style={{ gap: space.md }}>{children}</View>}
+  </View>;
 }
 
-function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props) {
-  const theme = useTheme() as ReturnType<typeof useTheme> & { mono?: boolean };
-  const { colors, dark } = theme;
-  const isMono = Boolean(theme?.mono);
-  const hairline = dark ? "rgba(255, 255, 255, 0.09)" : "rgba(24, 24, 38, 0.08)";
-  const accentPrimaryBg = isMono ? (dark ? "#818CF8" : "#4F5D8C") : colors.accent;
-  const accentPrimaryFg = isMono ? (dark ? "#0F1222" : "#FFFFFF") : colors.onAccent;
-  const accentSoftBg = isMono
-    ? (dark ? "rgba(129, 140, 248, 0.16)" : "rgba(79, 93, 140, 0.10)")
-    : (dark ? "rgba(96, 165, 250, 0.14)" : "rgba(37, 99, 235, 0.08)");
-  const accentRing = isMono ? (dark ? "rgba(129, 140, 248, 0.38)" : "rgba(79, 93, 140, 0.28)") : colors.accent;
-  const editorialItalic = { fontFamily: "Lora", fontStyle: "italic" as const };
+export function A2uiSurface(props: Props) {
+  const managed = useContext(LiveCardIds);
+  // A follow-up can delete a card while its message stays mounted. Retire its effects with it.
+  if (props.surface.deleted || (props.workingRow && managed?.has(props.surface.surfaceId))) return null;
+  const checkout = props.surface.surfaceId.startsWith("payment_approval_");
+  const walletCard = checkout && props.surface.components.some(c => c.id === "payment_wallet");
+  const card = <LiveA2uiSurface key={props.surface.surfaceId} {...props} walletCard={walletCard} />;
+  return checkout ? <FullTextScale.Provider value>{card}</FullTextScale.Provider> : card;
+}
+
+export const LiveCardIds = createContext<ReadonlySet<string> | null>(null);
+
+export function pendingDecision(surface: A2uiSurfaceData) {
+  return pendingA2uiDecisions(surface).length > 0;
+}
+
+export function pendingPurchase(surface: A2uiSurfaceData) {
+  return surface.surfaceId.startsWith("payment_approval_") && pendingDecision(surface);
+}
+
+function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+  const autoClose = liveReview?.open ? liveReview.close : undefined;
+  const { colors, dark, type } = useTheme();
+  const hairline = colors.lineStrong;
+  const accentPrimaryBg = colors.accent;
+  const accentPrimaryFg = colors.onAccent;
+  const accentSoftBg = colors.accentSoft;
+  const accentRing = colors.accent;
+  const editorialItalic = { fontStyle: "italic" as const };
   const eyebrowStyle = { fontSize: 12, lineHeight: 16, fontWeight: "500" as const, letterSpacing: 0.1 };
   const cardShadow = {
     shadowColor: "#000",
@@ -682,16 +722,28 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
   const [localDeckStatus, setLocalDeckStatus] = useState<Record<string, string>>({});
   const [localCollapsibleOpen, setLocalCollapsibleOpen] = useState<Record<string, boolean>>({});
   const [deckReviewMode, setDeckReviewMode] = useState<Record<string, boolean>>({});
-  const [deckWidths, setDeckWidths] = useState<Record<string, number>>({});
-  const deckScrollRefs = useRef<Map<string, { scrollTo?: (opts: { x: number; animated?: boolean }) => void } | null>>(new Map());
   const prevDeckStatusesRef = useRef<Record<string, string[]>>({});
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
+  const [skips, setSkips] = useState<Record<string, boolean>>({});
+  const sendingAnswers = useRef(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<WalletSheet | null>(null);
+  const walletPanel = wallet && walletCard && <WalletPanel {...wallet} />;
+  const walletBusy = useRef(false);
+  const [walletDone, setWalletDone] = useState(false);
+  const confirmButtons = surface.surfaceId.startsWith("payment_approval_") ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
   const [pendingConfirm, setPendingConfirm] = useState<
     Record<string, { prompt: string; confirmLabel: string; tone: "warning" | "negative"; optionId?: string }>
   >({});
+  const folded = liveReview?.open === false;
+  useEffect(() => {
+    if (!folded) return;
+    setPendingConfirm(previous => Object.keys(previous).length ? {} : previous);
+    setOpenModalId(null);
+    setOpenOptionSheetId(null);
+  }, [folded]);
   const [activeSchedule, setActiveSchedule] = useState<Record<string, string>>({});
   const [localSelections, setLocalSelections] = useState<Record<string, string>>({});
   const [localCheckDone, setLocalCheckDone] = useState<Record<string, boolean>>({});
@@ -764,6 +816,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
     setLocalTriageStatus({});
     setLocalControlValues({});
     if (preview) {
+      setSkips({});
       prevDeckStatusesRef.current = {};
       setTabSelection({});
       setOpenModalId(null);
@@ -991,15 +1044,6 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         if (nextPending >= 0 && nextPending !== clampedIdx) {
           if (activeIndexPtr) void persistPointerPatch(activeIndexPtr, nextPending);
           else setLocalDeckIndex((prev) => ({ ...prev, [compKey]: nextPending }));
-          const measuredWidth = deckWidths[compKey] || Math.max(260, Math.min(screen.width - 40, 420));
-          const slideGap = 10;
-          const peekWidth = steps.length > 1 ? Math.max(18, Math.round(measuredWidth * 0.08)) : 0;
-          const slideWidth = steps.length > 1 ? Math.max(220, measuredWidth - peekWidth - slideGap) : measuredWidth;
-          const snapInterval = slideWidth + slideGap;
-          const scroller = deckScrollRefs.current.get(compKey);
-          if (scroller && typeof scroller.scrollTo === "function") {
-            scroller.scrollTo({ x: nextPending * snapInterval, animated: true });
-          }
         } else if (nextPending < 0 && statuses.every((st) => isCardDeckStepResolved(st))) {
           setDeckReviewMode((prev) => {
             if (!(compKey in prev)) return prev;
@@ -1104,6 +1148,14 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
     (onOpenSpace ?? openSpace)(resolved.id, panel);
   };
 
+  // The chat host rejects opposite built-ins, not unrelated events on a historical card.
+  const conflictsWithHistory = (action: unknown) => {
+    if (preview || onAction || !surface.state || surface.state === "open") return false;
+    const name = (action as { event?: { name?: string } } | undefined)?.event?.name;
+    return typeof name === "string" && ((surface.state === "dispatched" && name.trim().toLowerCase() === "dismiss") ||
+      (surface.state === "dismissed" && name.trim().toLowerCase() === "dispatch"));
+  };
+
   const triggerAction = async (
     comp: A2uiComponent,
     actionObj: any,
@@ -1194,7 +1246,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         setBusyId(null);
       }
     }
-    if (!actionObj.event || busyId) return false;
+    if (!actionObj.event || busyId || walletBusy.current || walletDone || conflictsWithHistory(actionObj)) return false;
 
     const checkErrors = evaluateChecks(comp, activeModel, ctx);
     if (checkErrors.length) {
@@ -1217,13 +1269,21 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       ...(surface.sendDataModel ? { dataModel: activeModel } : {}),
     };
 
+    // Two presses can arrive before React commits the disabled state.
+    walletBusy.current = walletCard;
     setBusyId(comp.id);
     markOptimisticButton(comp.id, "sending");
     setError("");
     haptic?.tap?.();
     try {
       if (onAction) await onAction(chatId, payload);
-      else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
+      else if (walletCard && resolved.name === "payment_wallet" && comp.id === resolved.name) {
+        await reviewWallet(walletActions(chatId, payload), setWallet);
+        // A burst can hit the underlying review button before the host replaces this card.
+        setWalletDone(true);
+        markOptimisticButton(comp.id, null);
+        return true;
+      } else if (isLinkReview(surface.surfaceId, comp.id, resolved.name)) {
         const result = await chatA2uiAction(chatId, { ...payload, context: { openOnDevice: true } });
         const url = linkReviewDestination(result);
         if (url) openLink(url);
@@ -1240,6 +1300,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           markOptimisticButton(comp.id, null);
           return false;
         }
+        if (walletCard && resolved.name === "payment_cancel") setWalletDone(true);
       }
       markOptimisticButton(comp.id, "sent");
       haptic?.success?.();
@@ -1249,18 +1310,50 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       setError(e instanceof Error ? e.message : String(e));
       return false;
     } finally {
+      walletBusy.current = false;
       setBusyId(null);
     }
   };
 
-  // Rich-cards-off mode OR unknown catalog/component fallback: plain text summary + interactive action buttons.
+  const chatCard = inChat && !preview && surface.state !== "dismissed" && surface.state !== "dispatched";
+  const needsResponse = chatCard && !walletDone && pendingA2uiDecisions(surface, dataModel).some(({ id, scopePath }) => {
+    const key = scopedId(id, scopePath);
+    const row = localActionRowStatus[key];
+    return !optimisticApprovals[key] && (!row || row === "pending");
+  });
+  // The live sheet lives outside the chat tree. Release its queue slot even when
+  // an in-place answer finishes before the next host snapshot arrives.
+  const released = useRef(false);
+  useEffect(() => {
+    if (!autoClose || needsResponse) released.current = false;
+    else if (!wallet && !busyId && !released.current) {
+      released.current = true;
+      autoClose();
+    }
+  }, [autoClose, needsResponse, wallet, busyId]);
+  // Replace the review with the protected Wallet flow. Keeping both modals alive
+  // hides Wallet on iOS and can leave the checkout promise waiting forever.
+  if (walletPanel) return walletPanel;
+  if (liveReview && (!liveReview.open || !needsResponse)) return null;
+  const review = (title: string, body: ReactNode, actions?: ReactNode, previewContent?: ReactNode, choices?: string[], bodyHasTitle = true) => autoClose ? (
+    <DecisionModal title={bodyHasTitle ? "" : title} actions={actions} close={autoClose}>
+      {body}
+      {!!error && <T variant="footnote" color="danger">{error}</T>}
+    </DecisionModal>
+  ) : (
+    <ReviewSheet title={title} actions={actions} preview={previewContent} choices={choices} bodyHasTitle={bodyHasTitle}>
+      {body}
+      {!!error && <T variant="footnote" color="danger">{error}</T>}
+    </ReviewSheet>
+  );
+  // Older hosts can send a catalog the phone cannot draw. Keep its confirmations and routing.
   const unsupported = hasUnsupportedA2uiComponent(surface);
-  if (!rich || unsupported) {
+  const renderFallback = () => {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
-    return (
+    const plain = (
       <View
-        accessible
-        accessibilityLabel={`Interactive UI ${surface.surfaceId}`}
+        accessible={false}
+        accessibilityLabel={walletCard ? undefined : `Interactive UI ${surface.surfaceId}`}
         style={{
           backgroundColor: colors.sunken,
           borderRadius: radius.lg,
@@ -1270,17 +1363,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           gap: space.sm,
         }}
       >
-        {summary.lines.length > 0 ? (
-          summary.lines.map((line, idx) => (
-            <T key={idx} variant="footnote" color="muted">
-              {line}
-            </T>
-          ))
-        ) : (
-          <T variant="footnote" color="muted">
-            {`Interactive UI (${surface.surfaceId})`}
-          </T>
-        )}
+        <A2uiSurface rich chatId={chatId} surface={statusSurface({ id: `summary-${surface.surfaceId}`,
+          title: summary.lines[0] || "Interactive card", summary: summary.lines.slice(1).join("\n"), caption: "Some controls need a newer app." })} />
         {summary.actions.length > 0 && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
             {summary.actions.map((act, idx) => {
@@ -1304,7 +1388,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                 : null;
               const fbKey = `fallback:${scopedId(act.componentId, act.scopePath)}:${idx}`;
               const activeConfirm = pendingConfirm[fbKey];
-              if (activeConfirm && confirmCfg) {
+              const blocked = conflictsWithHistory(act.action);
+              if (!blocked && activeConfirm && confirmCfg) {
                 const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
                 return (
                   <View
@@ -1326,14 +1411,14 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     <T variant="caption" weight="600" style={{ flex: 1, minWidth: 110 }}>
                       {activeConfirm.prompt}
                     </T>
-                    <View style={{ flexDirection: "row", gap: 6 }}>
+                    <View style={confirmButtons}>
                       <Button
                         title={activeConfirm.confirmLabel}
                         variant="primary"
                         size="sm"
                         style={{ borderRadius: 999 }}
                         loading={busyId === act.componentId}
-                        disabled={busyId !== null}
+                        disabled={busyId !== null || walletDone}
                         accessibilityLabel={activeConfirm.confirmLabel}
                         onPress={() => {
                           setPendingConfirm((prev) => {
@@ -1345,11 +1430,11 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                         }}
                       />
                       <Button
-                        title="Cancel"
+                        title={walletCard ? "Keep request" : "Cancel"}
                         variant="secondary"
                         size="sm"
                         style={{ borderRadius: 999 }}
-                        accessibilityLabel="Cancel confirmation"
+                        accessibilityLabel={walletCard ? "Keep request" : "Cancel confirmation"}
                         onPress={() =>
                           setPendingConfirm((prev) => {
                             const copy = { ...prev };
@@ -1369,9 +1454,10 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   variant={act.variant === "primary" ? "primary" : "secondary"}
                   size="sm"
                   loading={busyId === act.componentId}
-                  disabled={!isClientNav && busyId !== null}
+                  disabled={blocked || (!isClientNav && (busyId !== null || walletDone))}
                   accessibilityLabel={act.label}
                   onPress={() => {
+                    if (blocked) return;
                     if (confirmCfg) {
                       setPendingConfirm((prev) => ({
                         ...prev,
@@ -1397,7 +1483,11 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         )}
       </View>
     );
-  }
+    return needsResponse && summary.actions.length ? review(summary.lines[0] || "Review request", plain, undefined,
+      summary.lines.slice(1).map((line, index) => <T key={index} variant="subhead">{line}</T>), summary.actions.map(action => action.label)) : plain;
+  };
+  // Historical cards still need the dismissal disclosure or the dispatched chat link.
+  if (unsupported && surface.state !== "dismissed" && surface.state !== "dispatched") return renderFallback();
 
   const renderChildren = (children: unknown, ctx: RenderCtx, depth: number, itemStyle?: any): ReactNode => {
     const childCtx = ctx.isRoot ? { ...ctx, isRoot: false } : ctx;
@@ -1495,7 +1585,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       case "Badge":
       case "StatusBadge": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        return <Badge label={label} tone={badgeTone(comp.tone)} />;
+        return <Badge label={label} tone={badgeTone(comp.component === "Badge" ? cardTagTone(comp.tone) : comp.tone)} wrap={walletCard} />;
       }
       case "Metric": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
@@ -2024,10 +2114,21 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         );
       }
       case "ApprovalCard": {
+        if (decision) {
+          const { Permission, DecisionFields } = requestControls();
+          const { request } = decision;
+          if (decision.mode === "group") {
+            const card = bindGroupCard(decision, comp.id, "permission");
+            return card && <DecisionFields request={request} {...card} />;
+          }
+          return comp.id === "root" && request.kind === "permission" &&
+            <Permission key={JSON.stringify([request.id, request.review, request.detail, request.preview])} request={request} danger={decision.danger} room={decision.room} />;
+        }
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
         const rawStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
-        const optimisticStatus = optimisticApprovals[comp.id];
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const optimisticStatus = optimisticApprovals[compKey];
         const status = rawStatus === "pending" && optimisticStatus ? optimisticStatus : rawStatus;
         const risk = typeof comp.risk === "string" ? comp.risk : "";
         const approveLabel = comp.approveLabel !== undefined ? resolveDynamicString(comp.approveLabel, dataModel, ctx) : "Approve";
@@ -2040,29 +2141,56 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
               : { bg: colors.sunken, border: status === "pending" ? colors.accent : colors.line, figure: colors.ink, label: colors.muted };
         const runApproval = (decision: "approved" | "rejected", actionObj: unknown) => {
           const decisionId = `${comp.id}:${decision === "approved" ? "approve" : "reject"}`;
-          setOptimisticApprovals((prev) => ({ ...prev, [comp.id]: decision }));
+          // Keep the live modal mounted until the host accepts the choice. A
+          // failure must return to this request, not to an obscured chat.
+          if (!liveReview) setOptimisticApprovals((prev) => ({ ...prev, [compKey]: decision }));
           void triggerAction({ ...comp, id: decisionId }, actionObj, ctx).then((ok) => {
+            if (ok && liveReview) setOptimisticApprovals((prev) => ({ ...prev, [compKey]: decision }));
             if (!ok) {
               setOptimisticApprovals((prev) => {
-                if (prev[comp.id] !== decision) return prev;
+                if (prev[compKey] !== decision) return prev;
                 const copy = { ...prev };
-                delete copy[comp.id];
+                delete copy[compKey];
                 return copy;
               });
             }
           });
         };
-        return (
+        const actions = status === "pending" && (!!comp.approveAction || !!comp.rejectAction) && (
+          <View style={{ flexDirection: "row-reverse", flexWrap: "wrap", gap: space.sm, marginTop: 4 }}>
+            {!!comp.approveAction && (
+              <Button
+                title={approveLabel}
+                variant="primary"
+                style={{ borderRadius: radius.pill, flexGrow: 1, minHeight: 48 }}
+                loading={busyId === `${comp.id}:approve`}
+                disabled={busyId !== null}
+                onPress={() => runApproval("approved", comp.approveAction)}
+                accessibilityLabel={approveLabel}
+              />
+            )}
+            {!!comp.rejectAction && (
+              <Button
+                title={rejectLabel}
+                variant="secondary"
+                style={{ borderRadius: radius.pill, flexGrow: 1, minHeight: 48 }}
+                loading={busyId === `${comp.id}:reject`}
+                disabled={busyId !== null}
+                onPress={() => runApproval("rejected", comp.rejectAction)}
+                accessibilityLabel={rejectLabel}
+              />
+            )}
+          </View>
+        );
+        const body = (
           <View
             accessibilityLabel={a11yLabel || title}
             style={[
               {
-                padding: 14,
-                borderRadius: 14,
-                borderWidth: 1,
+                paddingVertical: space.md,
+                borderTopWidth: StyleSheet.hairlineWidth,
                 borderColor: approvalPalette.border,
-                backgroundColor: approvalPalette.bg,
-                gap: space.xs,
+                gap: space.md,
               },
               flexStyle,
             ]}
@@ -2075,7 +2203,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                 </T>
               </View>
               {!!risk && <Badge label={`${risk} risk`} tone={risk === "high" ? "danger" : risk === "medium" ? "warning" : "success"} />}
-              <Badge label={status} tone={status === "approved" ? "success" : status === "rejected" ? "danger" : "warning"} />
+              <Badge label={status} tone={status === "approved" ? "success" : status === "rejected" ? "danger" : "accent"} />
             </View>
             {!!summary && (
               <T variant="footnote" color="muted">
@@ -2083,36 +2211,16 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
               </T>
             )}
             {typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
-            {status === "pending" && (!!comp.approveAction || !!comp.rejectAction) && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginTop: 4 }}>
-                {!!comp.approveAction && (
-                  <Button
-                    title={approveLabel}
-                    variant="primary"
-                    size="sm"
-                    style={{ borderRadius: 999 }}
-                    loading={busyId === `${comp.id}:approve`}
-                    disabled={busyId !== null}
-                    onPress={() => runApproval("approved", comp.approveAction)}
-                    accessibilityLabel={approveLabel}
-                  />
-                )}
-                {!!comp.rejectAction && (
-                  <Button
-                    title={rejectLabel}
-                    variant="secondary"
-                    size="sm"
-                    style={{ borderRadius: 999 }}
-                    loading={busyId === `${comp.id}:reject`}
-                    disabled={busyId !== null}
-                    onPress={() => runApproval("rejected", comp.rejectAction)}
-                    accessibilityLabel={rejectLabel}
-                  />
-                )}
-              </View>
-            )}
           </View>
         );
+        const approvalPreview = <>
+          {ctx.decisionPreview && <T variant="headline">{title}</T>}
+          {!!risk && <Badge label={`${risk} risk`} tone={risk === "high" ? "danger" : risk === "medium" ? "warning" : "success"} />}
+          {!!summary && <T variant="subhead">{summary}</T>}
+        </>;
+        if (ctx.decisionPreview) return approvalPreview;
+        return needsResponse && comp.id === effectiveRootId && actions ? review(title, body, actions, approvalPreview,
+          [comp.approveAction ? approveLabel : "", comp.rejectAction ? rejectLabel : ""].filter(Boolean)) : <>{body}{actions}</>;
       }
       case "ScheduleStrip": {
         const compKey = scopedId(comp.id, ctx.scopePath);
@@ -2370,7 +2478,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                         </View>
                       ) : (
                         <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "45%", alignItems: "flex-end" }}>
-                          <Badge label={pill} tone={badgeTone(item.pillTone)} />
+                          <Badge label={pill} tone={badgeTone(cardTagTone(item.pillTone))} />
                         </View>
                       ))}
                   </View>
@@ -2442,9 +2550,34 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
             delete copy[compKey];
             return copy;
           });
+          if ((act.action as { functionCall?: unknown } | undefined)?.functionCall && !act.nextStatus && !act.resolveStatus) {
+            void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx);
+            return;
+          }
+          const deckOutcome = nextStatus === "dismissed" ? "dismissed" : "confirmed";
+          if (inChat && !preview && (!act.action || isNoopA2uiAction(act.action))) {
+            // Keep/Skip must clear the host's row without sending a chat event.
+            // Do not remove the final live control before the save succeeds.
+            const { path } = a2uiAnswerField(comp, "status", dataModel, ctx);
+            setBusyId(compKey);
+            setError("");
+            void (onPatchData ?? chatA2uiPatchData)(chatId, { surfaceId: surface.surfaceId, path, value: nextStatus }).then(() => {
+              updatePointer(path, nextStatus);
+              ctx.onDeckStepComplete?.(deckOutcome);
+            }).catch(err => setError(err instanceof Error ? err.message : String(err))).finally(() => setBusyId(null));
+            return;
+          }
+          if (liveReview && act.action) {
+            void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then(ok => {
+              if (!ok) return;
+              if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
+              else setLocalActionRowStatus(prev => ({ ...prev, [compKey]: nextStatus }));
+              ctx.onDeckStepComplete?.(deckOutcome);
+            });
+            return;
+          }
           if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
           else setLocalActionRowStatus((prev) => ({ ...prev, [compKey]: nextStatus }));
-          const deckOutcome = nextStatus === "dismissed" ? "dismissed" : "confirmed";
           if (act.action && !isNoopA2uiAction(act.action)) {
             void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then((ok) => {
               if (!ok) {
@@ -2504,7 +2637,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   <T variant="footnote" weight="600" style={{ flexShrink: 1 }}>
                     {title}
                   </T>
-                  {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
+                  {!!badge && <Badge label={badge} tone={badgeTone(cardTagTone(comp.badgeTone))} />}
                 </View>
                 {!!subtitle && (
                   <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
@@ -2911,7 +3044,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                             </T>
                             {!!badge && (
                               <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "40%" }}>
-                                <Badge label={badge} tone={badgeTone(item.badgeTone)} />
+                                <Badge label={badge} tone={badgeTone(cardTagTone(item.badgeTone))} />
                               </View>
                             )}
                             {!!meta && (
@@ -3674,7 +3807,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     }}
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                      {tag ? <Badge label={tag} tone={badgeTone(card.tagTone)} /> : <View />}
+                      {tag ? <Badge label={tag} tone={badgeTone(cardTagTone(card.tagTone))} /> : <View />}
                       <View
                         style={{
                           width: 20,
@@ -3839,25 +3972,13 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         const allStepsResolved = resolvedCount === steps.length;
         const allDone = allStepsResolved && !deckReviewMode[compKey];
 
-        const measuredWidth = deckWidths[compKey] || Math.max(260, Math.min(screen.width - 40, 420));
-        const slideGap = 10;
-        const peekWidth = steps.length > 1 ? Math.max(18, Math.round(measuredWidth * 0.08)) : 0;
-        const slideWidth = steps.length > 1 ? Math.max(220, measuredWidth - peekWidth - slideGap) : measuredWidth;
-        const snapInterval = slideWidth + slideGap;
-
-        const goToStep = (nextIdx: number, shouldScroll = true) => {
+        const goToStep = (nextIdx: number) => {
           const bounded = Math.max(0, Math.min(steps.length - 1, nextIdx));
           setDeckReviewMode((prev) => (allStepsResolved ? { ...prev, [compKey]: true } : prev));
           if (activeIndexPtr) {
             void persistPointerPatch(activeIndexPtr, bounded);
           } else {
             setLocalDeckIndex((prev) => ({ ...prev, [compKey]: bounded }));
-          }
-          if (shouldScroll) {
-            const scroller = deckScrollRefs.current.get(compKey);
-            if (scroller && typeof scroller.scrollTo === "function") {
-              scroller.scrollTo({ x: bounded * snapInterval, animated: true });
-            }
           }
           try {
             haptic?.select?.();
@@ -3900,10 +4021,6 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           } else if (autoAdvance && nextIdx >= 0 && nextIdx !== clampedIdx) {
             if (activeIndexPtr) patches.push({ path: activeIndexPtr, value: nextIdx });
             else setLocalDeckIndex((prev) => ({ ...prev, [compKey]: nextIdx }));
-            const scroller = deckScrollRefs.current.get(compKey);
-            if (scroller && typeof scroller.scrollTo === "function") {
-              scroller.scrollTo({ x: nextIdx * snapInterval, animated: true });
-            }
           }
 
           if (patches.length) void persistPointerPatches(patches);
@@ -3916,12 +4033,6 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           <View
             accessibilityLabel={a11yLabel || title || "Focus deck"}
             style={[{ gap: 10 }, flexStyle]}
-            onLayout={(e) => {
-              const w = Math.floor(e.nativeEvent.layout.width);
-              if (w > 120 && Math.abs((deckWidths[compKey] || 0) - w) >= 2) {
-                setDeckWidths((prev) => ({ ...prev, [compKey]: w }));
-              }
-            }}
           >
             {(!!title || !!subtitle) && (
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
@@ -3938,87 +4049,10 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   )}
                 </View>
                 <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400" }, editorialItalic]}>
-                  {allDone ? `${steps.length}/${steps.length} done` : `${clampedIdx + 1} / ${steps.length}`}
+                  {`${resolvedCount}/${steps.length} done`}
                 </T>
               </View>
             )}
-
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
-              style={{ maxWidth: "100%" }}
-              contentContainerStyle={{ gap: 6, paddingTop: 4, paddingBottom: 2 }}
-            >
-              {steps.map((step, idx) => {
-                const stepId = String(step.id ?? idx);
-                const label = resolveDynamicString(step.label, dataModel, ctx);
-                const iconName = step.icon !== undefined ? resolveDynamicString(step.icon, dataModel, ctx) : "";
-                const IconComp = lookupIcon(iconName);
-                const isDone = resolvedFlags[idx];
-                const isActive = !allDone && idx === clampedIdx;
-                const pillBg = isActive
-                  ? accentPrimaryBg
-                  : isDone
-                    ? (dark ? "rgba(16, 185, 129, 0.14)" : "rgba(16, 185, 129, 0.10)")
-                    : colors.surface;
-                const pillBorder = isActive
-                  ? "transparent"
-                  : isDone
-                    ? "transparent"
-                    : hairline;
-                const pillInk = isActive
-                  ? accentPrimaryFg
-                  : isDone
-                    ? (dark ? "#6EE7B7" : "#047857")
-                    : colors.muted;
-                return (
-                  <Tap
-                    key={stepId}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: isActive }}
-                    accessibilityLabel={`${label}${isDone ? ", completed" : ""}`}
-                    onPress={() => goToStep(idx, true)}
-                    style={{
-                      position: "relative",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 5,
-                      paddingHorizontal: 12,
-                      paddingVertical: 6,
-                      borderRadius: 999,
-                      borderWidth: StyleSheet.hairlineWidth,
-                      borderColor: pillBorder,
-                      backgroundColor: pillBg,
-                    }}
-                  >
-                    {IconComp && <IconComp size={12} color={pillInk} />}
-                    <T variant="caption" weight={isActive ? "600" : "500"} style={{ color: pillInk }}>
-                      {label}
-                    </T>
-                    {isDone && (
-                      <View
-                        style={{
-                          position: "absolute",
-                          top: -4,
-                          right: -3,
-                          width: 15,
-                          height: 15,
-                          borderRadius: 999,
-                          backgroundColor: "#10B981",
-                          borderWidth: 1.5,
-                          borderColor: colors.surface,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Check size={9} color="#FFFFFF" />
-                      </View>
-                    )}
-                  </Tap>
-                );
-              })}
-            </ScrollView>
 
             {allDone ? (
               <View
@@ -4059,7 +4093,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                         key={stepId}
                         accessibilityRole="button"
                         accessibilityLabel={`Review ${label}`}
-                        onPress={() => goToStep(idx, true)}
+                        onPress={() => goToStep(idx)}
                         style={{
                           flexDirection: "row",
                           alignItems: "center",
@@ -4182,40 +4216,18 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     variant="secondary"
                     size="sm"
                     style={{ borderRadius: 999 }}
-                    onPress={() => goToStep(0, true)}
+                    onPress={() => goToStep(0)}
                     accessibilityLabel="Review steps"
                   />
                 </View>
               </View>
             ) : (
-              <ScrollView
-                ref={(el) => {
-                  deckScrollRefs.current.set(compKey, el);
-                }}
-                horizontal
-                nestedScrollEnabled
-                showsHorizontalScrollIndicator={false}
-                snapToInterval={snapInterval}
-                snapToAlignment="start"
-                decelerationRate="fast"
-                disableIntervalMomentum
-                contentOffset={{ x: clampedIdx * snapInterval, y: 0 }}
-                onMomentumScrollEnd={(ev) => {
-                  const offsetX = ev.nativeEvent.contentOffset.x;
-                  const snapped = Math.max(0, Math.min(steps.length - 1, Math.round(offsetX / snapInterval)));
-                  if (snapped !== clampedIdx) {
-                    goToStep(snapped, false);
-                  }
-                }}
-                style={{ maxWidth: "100%" }}
-                contentContainerStyle={{ gap: slideGap, paddingRight: peekWidth }}
-              >
+              <View style={{ gap: space.md }}>
                 {steps.map((step, idx) => {
                   const stepId = String(step.id ?? idx);
                   const stepLabel = resolveDynamicString(step.label, dataModel, ctx);
                   const stepSub = step.subtitle !== undefined ? resolveDynamicString(step.subtitle, dataModel, ctx) : "";
                   const childId = typeof step.child === "string" ? step.child : "";
-                  const isActive = idx === clampedIdx;
                   const isDone = resolvedFlags[idx];
                   const canSkip =
                     step.skippable !== undefined ? resolveDynamicBoolean(step.skippable, dataModel, ctx) : allowSkip;
@@ -4226,41 +4238,18 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   };
 
                   return (
-                    <View
-                      key={stepId}
-                      style={[
-                        {
-                          width: slideWidth,
-                          padding: 18,
-                          borderRadius: 22,
-                          borderWidth: 1,
-                          borderColor: hairline,
-                          backgroundColor: colors.surface,
-                          gap: 12,
-                          opacity: isActive ? 1 : 0.65,
-                          transform: [{ scale: isActive ? 1 : 0.96 }],
-                        },
-                        cardShadow,
-                      ]}
-                    >
-                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                        <Tap
-                          accessibilityRole="button"
-                          accessibilityLabel={`Step ${idx + 1}: ${stepLabel}`}
-                          onPress={() => {
-                            if (!isActive) goToStep(idx, true);
-                          }}
-                          style={{ flex: 1, minWidth: 0, gap: 2 }}
-                        >
-                          <T variant="caption" color="muted" numberOfLines={1} style={eyebrowStyle}>
+                    <View key={stepId} style={{ paddingTop: space.md, gap: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <T variant="caption" color="muted" style={eyebrowStyle}>
                             {stepLabel}
                           </T>
                           {!!stepSub && (
-                            <T variant="caption" color="muted" numberOfLines={1} style={[editorialItalic, { fontWeight: "400" }]}>
+                            <T variant="caption" color="muted" style={[editorialItalic, { fontWeight: "400" }]}>
                               {stepSub}
                             </T>
                           )}
-                        </Tap>
+                        </View>
                         {isDone && (
                           <Badge
                             label={statuses[idx] === "skipped" ? "Skipped" : "Done"}
@@ -4271,78 +4260,12 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                       <View style={{ gap: 10, minWidth: 0 }}>
                         {childId ? renderNode(unwrapCardId(childId), { ...stepCtx, isRoot: false }, depth + 1) : null}
                       </View>
-                      {(canSkip || isDone || steps.length > 1) && (
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 8,
-                            paddingTop: 6,
-                            borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: colors.line,
-                          }}
-                        >
-                          {canSkip && !isDone ? (
-                            <Tap
-                              accessibilityRole="button"
-                              accessibilityLabel={`${skipLabel} ${stepLabel}`}
-                              onPress={() => resolveStep(idx, "skipped")}
-                              style={{ paddingVertical: 4, paddingHorizontal: 6 }}
-                            >
-                              <T variant="caption" weight="600" color="muted">
-                                {skipLabel}
-                              </T>
-                            </Tap>
-                          ) : (
-                            <View />
-                          )}
-                          <View style={{ flexDirection: "row", gap: 6 }}>
-                            {idx > 0 && (
-                              <Tap
-                                accessibilityRole="button"
-                                accessibilityLabel="Previous step"
-                                onPress={() => goToStep(idx - 1, true)}
-                                style={{
-                                  width: 28,
-                                  height: 28,
-                                  borderRadius: 999,
-                                  borderWidth: StyleSheet.hairlineWidth,
-                                  borderColor: colors.line,
-                                  backgroundColor: colors.sunken,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                }}
-                              >
-                                <ArrowLeft size={13} color={colors.ink} />
-                              </Tap>
-                            )}
-                            {idx < steps.length - 1 && (
-                              <Tap
-                                accessibilityRole="button"
-                                accessibilityLabel="Next step"
-                                onPress={() => goToStep(idx + 1, true)}
-                                style={{
-                                  width: 28,
-                                  height: 28,
-                                  borderRadius: 999,
-                                  borderWidth: StyleSheet.hairlineWidth,
-                                  borderColor: colors.line,
-                                  backgroundColor: colors.sunken,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                }}
-                              >
-                                <ArrowRight size={13} color={colors.ink} />
-                              </Tap>
-                            )}
-                          </View>
-                        </View>
-                      )}
+                      {canSkip && !isDone && <Button title={skipLabel} variant="secondary" accessibilityLabel={`${skipLabel} ${stepLabel}`}
+                        onPress={() => resolveStep(idx, "skipped")} />}
                     </View>
                   );
                 })}
-              </ScrollView>
+              </View>
             )}
           </View>
         );
@@ -4417,7 +4340,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   )}
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
-                  {!!badge && <Badge label={badge} tone={badgeTone(comp.badgeTone)} />}
+                  {!!badge && <Badge label={badge} tone={badgeTone(variant === "alert" ? (comp.badgeTone ?? "warning") : cardTagTone(comp.badgeTone))} />}
                   {!!meta && (
                     <T variant="caption" color="muted" style={[{ fontVariant: ["tabular-nums"], fontWeight: "400", flexShrink: 1, minWidth: 0 }, editorialItalic]}>
                       {meta}
@@ -5013,12 +4936,12 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                           paddingHorizontal: 9,
                           paddingVertical: 4,
                           borderRadius: 999,
-                          backgroundColor: isSelected ? accentPrimaryBg : colors.sunken,
+                          backgroundColor: isSelected ? accentPrimaryBg : accentSoftBg,
                           flexShrink: 1,
                           minWidth: 0,
                         }}
                       >
-                        <T variant="caption" weight="600" numberOfLines={1} style={{ color: isSelected ? accentPrimaryFg : colors.muted }}>
+                        <T variant="caption" weight="600" numberOfLines={1} style={{ color: isSelected ? accentPrimaryFg : colors.accentText }}>
                           {optBadge}
                         </T>
                       </View>
@@ -5284,183 +5207,101 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
               />
             )}
 
-            <RNModal
-              visible={isOpen}
-              transparent
-              animationType="slide"
-              onRequestClose={closeSheet}
-            >
-              <View
-                style={{
-                  flex: 1,
-                  justifyContent: "flex-end",
-                  backgroundColor: "rgba(0, 0, 0, 0.42)",
-                }}
-              >
-                <Tap
-                  accessibilityLabel="Dismiss sheet"
-                  onPress={closeSheet}
-                  style={{ flex: 1 }}
-                >
-                  <View style={{ flex: 1 }} />
-                </Tap>
-                <View
-                  style={{
-                    borderTopLeftRadius: 26,
-                    borderTopRightRadius: 26,
-                    overflow: "hidden",
-                    borderWidth: 1,
-                    borderColor: dark ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.8)",
-                    maxHeight: "78%",
-                  }}
-                >
-                  <BlurView
-                    intensity={dark ? 55 : 70}
-                    tint={dark ? "dark" : "light"}
+            {isOpen && <DecisionModal title={title || triggerLabel} close={closeSheet} closeLabel="Close picker"
+              actions={activeSheetConfirm && stagedOpt ? (
+                  <View
                     style={{
-                      backgroundColor: dark ? "rgba(24, 24, 27, 0.86)" : "rgba(255, 255, 255, 0.88)",
-                      paddingHorizontal: 18,
-                      paddingTop: 10,
-                      paddingBottom: 24,
-                      gap: 12,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 8,
+                      padding: 10,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      borderColor: metricTonePalette(activeSheetConfirm.tone, colors, dark).border,
+                      backgroundColor: metricTonePalette(activeSheetConfirm.tone, colors, dark).bg,
                     }}
                   >
-                    <View
-                      style={{
-                        width: 38,
-                        height: 4,
-                        borderRadius: 999,
-                        backgroundColor: dark ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.16)",
-                        alignSelf: "center",
-                      }}
-                    />
-                    <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
-                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        {!!title && (
-                          <T variant="headline" weight="700">
-                            {title}
-                          </T>
-                        )}
-                        {!!subtitle && (
-                          <T variant="caption" color="muted">
-                            {subtitle}
-                          </T>
-                        )}
-                      </View>
-                      <Tap
-                        accessibilityRole="button"
-                        accessibilityLabel="Close picker"
-                        onPress={closeSheet}
-                        style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: 999,
-                          backgroundColor: colors.sunken,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <X size={15} color={colors.ink} />
-                      </Tap>
-                    </View>
-                    <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 320 }}>
-                      {renderOptionRows(stagedVal, (opt, idx) => {
-                        const ov = getOptVal(opt, idx);
-                        setPendingConfirm((prev) => {
-                          if (!(compKey in prev)) return prev;
-                          const copy = { ...prev };
-                          delete copy[compKey];
-                          return copy;
-                        });
-                        setStagedSheetValue((prev) => ({ ...prev, [compKey]: ov }));
-                        try {
-                          haptic?.select?.();
-                        } catch {}
-                      })}
-                    </ScrollView>
-                    {activeSheetConfirm && stagedOpt ? (
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          flexWrap: "wrap",
-                          gap: 8,
-                          padding: 10,
-                          borderRadius: 14,
-                          borderWidth: 1,
-                          borderColor: metricTonePalette(activeSheetConfirm.tone, colors, dark).border,
-                          backgroundColor: metricTonePalette(activeSheetConfirm.tone, colors, dark).bg,
-                        }}
-                      >
-                        <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
-                          {activeSheetConfirm.prompt}
-                        </T>
-                        <View style={{ flexDirection: "row", gap: 6 }}>
-                          <Button
-                            title={activeSheetConfirm.confirmLabel}
-                            variant="primary"
-                            size="sm"
-                            style={{ borderRadius: 999 }}
-                            disabled={busyId !== null || Boolean(stagedOpt.disabled)}
-                            accessibilityLabel={activeSheetConfirm.confirmLabel}
-                            onPress={async () => {
-                              setPendingConfirm((prev) => {
-                                const copy = { ...prev };
-                                delete copy[compKey];
-                                return copy;
-                              });
-                              const ok = await commitSelection(stagedOpt, stagedIdx, true);
-                              if (ok) closeSheet();
-                            }}
-                          />
-                          <Button
-                            title="Cancel"
-                            variant="secondary"
-                            size="sm"
-                            style={{ borderRadius: 999 }}
-                            accessibilityLabel="Cancel confirmation"
-                            onPress={() =>
-                              setPendingConfirm((prev) => {
-                                const copy = { ...prev };
-                                delete copy[compKey];
-                                return copy;
-                              })
-                            }
-                          />
-                        </View>
-                      </View>
-                    ) : (
+                    <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
+                      {activeSheetConfirm.prompt}
+                    </T>
+                    <View style={{ flexDirection: "row", gap: 6 }}>
                       <Button
-                        title={confirmLabel}
+                        title={activeSheetConfirm.confirmLabel}
                         variant="primary"
-                        size="md"
+                        size="sm"
                         style={{ borderRadius: 999 }}
-                        disabled={busyId !== null || !stagedOpt || Boolean(stagedOpt.disabled)}
+                        disabled={busyId !== null || Boolean(stagedOpt.disabled)}
+                        accessibilityLabel={activeSheetConfirm.confirmLabel}
                         onPress={async () => {
-                          if (!stagedOpt || stagedOpt.disabled) return;
-                          if (stagedConfirmCfg) {
-                            setPendingConfirm((prev) => ({
-                              ...prev,
-                              [compKey]: {
-                                prompt: stagedConfirmCfg.prompt,
-                                confirmLabel: stagedConfirmCfg.confirmLabel,
-                                tone: stagedConfirmCfg.tone === "negative" ? "negative" : "warning",
-                                optionId: String(stagedOpt.id ?? stagedIdx),
-                              },
-                            }));
-                            return;
-                          }
+                          setPendingConfirm((prev) => {
+                            const copy = { ...prev };
+                            delete copy[compKey];
+                            return copy;
+                          });
                           const ok = await commitSelection(stagedOpt, stagedIdx, true);
                           if (ok) closeSheet();
                         }}
-                        accessibilityLabel={confirmLabel}
                       />
-                    )}
-                  </BlurView>
-                </View>
-              </View>
-            </RNModal>
+                      <Button
+                        title="Cancel"
+                        variant="secondary"
+                        size="sm"
+                        style={{ borderRadius: 999 }}
+                        accessibilityLabel="Cancel confirmation"
+                        onPress={() =>
+                          setPendingConfirm((prev) => {
+                            const copy = { ...prev };
+                            delete copy[compKey];
+                            return copy;
+                          })
+                        }
+                      />
+                    </View>
+                  </View>
+                ) : (
+                  <Button
+                    title={confirmLabel}
+                    variant="primary"
+                    size="md"
+                    style={{ borderRadius: 999 }}
+                    disabled={busyId !== null || !stagedOpt || Boolean(stagedOpt.disabled)}
+                    onPress={async () => {
+                      if (!stagedOpt || stagedOpt.disabled) return;
+                      if (stagedConfirmCfg) {
+                        setPendingConfirm((prev) => ({
+                          ...prev,
+                          [compKey]: {
+                            prompt: stagedConfirmCfg.prompt,
+                            confirmLabel: stagedConfirmCfg.confirmLabel,
+                            tone: stagedConfirmCfg.tone === "negative" ? "negative" : "warning",
+                            optionId: String(stagedOpt.id ?? stagedIdx),
+                          },
+                        }));
+                        return;
+                      }
+                      const ok = await commitSelection(stagedOpt, stagedIdx, true);
+                      if (ok) closeSheet();
+                    }}
+                    accessibilityLabel={confirmLabel}
+                  />
+              )}>
+              {!!subtitle && <T variant="subhead" color="muted">{subtitle}</T>}
+              {renderOptionRows(stagedVal, (opt, idx) => {
+                const ov = getOptVal(opt, idx);
+                setPendingConfirm((prev) => {
+                  if (!(compKey in prev)) return prev;
+                  const copy = { ...prev };
+                  delete copy[compKey];
+                  return copy;
+                });
+                setStagedSheetValue((prev) => ({ ...prev, [compKey]: ov }));
+                try {
+                  haptic?.select?.();
+                } catch {}
+              })}
+            </DecisionModal>}
           </View>
         );
       }
@@ -5512,6 +5353,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
               accessibilityState={{ expanded: isOpen }}
               accessibilityLabel={displayLabel}
               style={{
+                minHeight: 48,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -5723,6 +5565,14 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         );
       }
       case "QuestionCard": {
+        if (decision) {
+          const { Question, DecisionFields } = requestControls();
+          if (decision.mode === "group") {
+            const card = bindGroupCard(decision, comp.id, "question");
+            return card && <DecisionFields request={decision.request} {...card} />;
+          }
+          return comp.id === "root" && decision.request.kind === "question" && <Question {...decision} />;
+        }
         const rawQuestionsVal = resolveDynamicValue(comp.questions, dataModel, ctx);
         const rawQuestions = Array.isArray(rawQuestionsVal) ? rawQuestionsVal : [];
         const questions: Array<{
@@ -5775,9 +5625,13 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         }
         if (questions.length === 0) return null;
 
-        const { stepPath, answersPath, statusPath, activeIndex: step, answers, status: resolvedStatus, hasAnswers } =
+        const { stepPath, answersPath, statusPath, answers, status: resolvedStatus, hasAnswers } =
           resolveQuestionCardState(surface, comp, dataModel, ctx);
-        const activeIndex = Math.max(0, Math.min(questions.length - 1, step));
+        if (chatCard && !ctx.onDeckStepComplete && resolvedStatus === "pending" && isA2uiAcknowledgement(surface, comp, dataModel, ctx)) {
+          return <InlineCard>{questions.map(q => <View key={q.id} style={{ gap: space.xs }}>
+            <T variant="headline">{q.prompt}</T>{!!q.description && <T variant="subhead">{q.description}</T>}
+          </View>)}</InlineCard>;
+        }
 
         const isAnswered = (ans: { optionId?: string; customText?: string } | undefined) =>
           Boolean(
@@ -5787,22 +5641,13 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
 
         const allowSkip = comp.allowSkip !== undefined ? resolveDynamicBoolean(comp.allowSkip, dataModel, ctx) : true;
         const allowDismiss = comp.allowDismiss !== undefined ? resolveDynamicBoolean(comp.allowDismiss, dataModel, ctx) : false;
-        const backLabel = (comp.backLabel !== undefined ? resolveDynamicString(comp.backLabel, dataModel, ctx) : "Back") || "Back";
         const skipLabel = (comp.skipLabel !== undefined ? resolveDynamicString(comp.skipLabel, dataModel, ctx) : "Skip") || "Skip";
-        const continueLabel =
-          (comp.continueLabel !== undefined ? resolveDynamicString(comp.continueLabel, dataModel, ctx) : "Continue") || "Continue";
         const submitLabel = (comp.submitLabel !== undefined ? resolveDynamicString(comp.submitLabel, dataModel, ctx) : "Send") || "Send";
         const submittedTitle =
           (comp.submittedTitle !== undefined ? resolveDynamicString(comp.submittedTitle, dataModel, ctx) : "Answers sent") ||
           "Answers sent";
         const submittedSubtitle =
           comp.submittedSubtitle !== undefined ? resolveDynamicString(comp.submittedSubtitle, dataModel, ctx) : "";
-
-        const setStep = (nextIdx: number) => {
-          const bounded = Math.max(0, Math.min(questions.length - 1, nextIdx));
-          if (preview) updatePointer(stepPath, bounded);
-          else void persistPointerPatch(stepPath, bounded);
-        };
 
         const setAnswers = (nextAnswers: typeof answers) => {
           if (preview) updatePointer(answersPath, nextAnswers);
@@ -5845,7 +5690,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
 
         const resetPreview = () => {
           setAnswers({});
-          setStep(0);
+          setSkips({});
+          updatePointer(stepPath, 0);
           updatePointer(statusPath, "pending");
           setPreviewNotice("");
         };
@@ -5878,8 +5724,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
             <View style={{ gap: 10 }}>
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <CheckCircle2 size={15} color="#10b981" />
-                  <T variant="footnote" weight="600" style={{ color: "#10b981" }}>
+                  <CheckCircle2 size={15} color={colors.success} />
+                  <T variant="footnote" weight="600" color="success">
                     {submittedTitle}
                   </T>
                 </View>
@@ -5924,24 +5770,42 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           );
         }
 
-        const current = questions[activeIndex];
-        const currentAns = answers[current.id];
-        const currentAnswered = isAnswered(currentAns);
-        const isFirst = activeIndex === 0;
-        const isLast = activeIndex === questions.length - 1;
-        const canSkip = allowSkip && current.skippable;
-        const skippedIndices: number[] = [];
-        for (let i = 0; i < questions.length - 1; i += 1) {
-          if (!isAnswered(answers[questions[i].id])) skippedIndices.push(i);
-        }
-        const disabled = busyId === comp.id;
-        const submitDisabled = disabled || !currentAnswered;
-
-        return (
-          <View style={{ gap: 11 }}>
+        const skipKey = (id: string) => JSON.stringify([surface.surfaceId, comp.id, ctx.scopePath, id]);
+        const skipped = questions.filter(q => allowSkip && q.skippable && skips[skipKey(q.id)]);
+        const disabled = busyId !== null;
+        const submitDisabled = disabled || !questions.every(q => {
+          const answer = answers[q.id];
+          return skipped.includes(q) || (isAnswered(answer) && (answer.optionId
+            ? q.options.some(o => o.id === answer.optionId) : q.allowCustom));
+        });
+        const actions = (
+          <View style={{ gap: space.sm }}>
+            {!!skipped.length && <T variant="footnote" color="muted">{`${skipped.length} skipped`}</T>}
+            <Tap disabled={submitDisabled} preserveOpacity accessibilityRole="button"
+              onPress={async () => {
+                if (submitDisabled || sendingAnswers.current) return;
+                sendingAnswers.current = true;
+                const final = { ...answers };
+                for (const q of skipped) delete final[q.id];
+                try { await submitAnswers(final); } finally { sendingAnswers.current = false; }
+              }}
+              style={{ paddingHorizontal: space.lg, paddingVertical: space.sm, minHeight: 48, alignItems: "center", justifyContent: "center",
+                borderRadius: radius.pill, backgroundColor: submitDisabled ? colors.sunken : colors.accent }}>
+              <T variant="footnote" weight="600" color={submitDisabled ? "muted" : "onAccent"}>
+                {busyId === comp.id ? "Sending…" : submitLabel}
+              </T>
+            </Tap>
+          </View>
+        );
+        const body = questions.map((current, index) => {
+          const key = skipKey(current.id);
+          const currentAns = answers[current.id];
+          const mark = (value: boolean) => setSkips(prev => ({ ...prev, [key]: value }));
+          return <View key={current.id} style={{ gap: space.sm }}>
+            {questions.length > 1 && <T variant="footnote" color="accentText">{`${index + 1}/${questions.length}`}</T>}
             <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <T variant="subhead" weight="600">
+                <T variant="title2" weight="700">
                   {current.prompt}
                 </T>
                 {current.description ? (
@@ -5950,7 +5814,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   </T>
                 ) : null}
               </View>
-              {allowDismiss && (
+              {index === 0 && allowDismiss && (
                 <Tap
                   disabled={disabled}
                   onPress={async () => {
@@ -5965,14 +5829,14 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Dismiss"
-                  style={{ width: 26, height: 26, borderRadius: 7, alignItems: "center", justifyContent: "center" }}
+                  style={{ width: 44, height: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.sunken }}
                 >
                   <X size={14} color={colors.muted} />
                 </Tap>
               )}
             </View>
 
-            <View style={{ gap: 7 }} accessibilityRole="radiogroup">
+            <View accessibilityRole="radiogroup" accessibilityLabel={current.prompt}>
               {current.options.map((opt, idx) => {
                 const selected = currentAns?.optionId === opt.id;
                 return (
@@ -5981,68 +5845,46 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     disabled={disabled}
                     onPress={() => {
                       haptic.select();
+                      mark(false);
                       setAnswers({ ...answers, [current.id]: { optionId: opt.id } });
                     }}
                     accessibilityRole="radio"
                     accessibilityState={{ selected, checked: selected, disabled }}
                     style={{
-                      flexDirection: "row",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      paddingHorizontal: 11,
-                      paddingVertical: 10,
-                      borderRadius: radius.sm,
-                      borderWidth: 1,
-                      borderColor: selected ? colors.accent : colors.line,
-                      backgroundColor: selected ? colors.accentSoft : colors.sunken,
+                      flexDirection: "row-reverse",
+                      alignItems: "center",
+                      gap: space.md,
+                      paddingVertical: space.md,
+                      minHeight: 54,
+                      borderTopWidth: idx ? StyleSheet.hairlineWidth : 0,
+                      borderColor: colors.lineStrong,
                     }}
                   >
                     <View
                       style={{
-                        minWidth: 19,
-                        minHeight: 19,
-                        marginTop: 1,
+                        minWidth: 22,
+                        minHeight: 22,
                         borderRadius: 999,
                         borderWidth: 1,
-                        borderColor: selected ? colors.accent : colors.line,
-                        backgroundColor: selected ? colors.accent : colors.surface,
+                        borderColor: selected ? colors.accent : colors.muted,
+                        backgroundColor: selected ? colors.accent : "transparent",
                         alignItems: "center",
                         justifyContent: "center",
                       }}
                     >
-                      {selected ? (
-                        <Check size={11} color={colors.onAccent} strokeWidth={2.75} />
-                      ) : (
-                        <T variant="caption" color="muted" weight="600" style={{ fontSize: 10.5, lineHeight: 14, fontVariant: ["tabular-nums"] }}>
-                          {idx + 1}
-                        </T>
-                      )}
+                      {selected && <Check size={14} color={colors.onAccent} strokeWidth={2.75} />}
                     </View>
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                        <T variant="footnote" weight="500" style={{ flex: 1, minWidth: 0 }}>
+                      <View style={{ gap: 2 }}>
+                        <T variant="callout" weight="600">
                           {opt.label}
                         </T>
                         {opt.badge ? (
-                          <View
-                            style={{
-                              paddingHorizontal: 6,
-                              paddingVertical: 1,
-                              borderRadius: 999,
-                              backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.06)",
-                              flexShrink: 1,
-                              minWidth: 0,
-                              maxWidth: "45%",
-                            }}
-                          >
-                            <T variant="caption" color="muted" numberOfLines={1} style={{ fontSize: 10.5 }}>
-                              {opt.badge}
-                            </T>
-                          </View>
+                          <T variant="footnote" color="accentText" weight="600">{opt.badge}</T>
                         ) : null}
                       </View>
                       {opt.description ? (
-                        <T variant="caption" color="muted">
+                        <T variant="subhead" color="muted">
                           {opt.description}
                         </T>
                       ) : null}
@@ -6051,6 +5893,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                 );
               })}
 
+            </View>
+            <View>
               {current.allowCustom && (
                 <View
                   style={{
@@ -6059,9 +5903,9 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     gap: 10,
                     paddingHorizontal: 11,
                     paddingVertical: 8,
-                    borderRadius: radius.sm,
+                    borderRadius: radius.lg,
+                    minHeight: 50,
                     borderWidth: 1,
-                    borderStyle: currentAns?.customText && !currentAns?.optionId ? "solid" : "dashed",
                     borderColor: currentAns?.customText && !currentAns?.optionId ? colors.accent : colors.line,
                     backgroundColor: currentAns?.customText && !currentAns?.optionId ? colors.accentSoft : colors.sunken,
                   }}
@@ -6092,144 +5936,39 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     placeholder={current.customPlaceholder || "Something else…"}
                     placeholderTextColor={colors.muted}
                     onChangeText={(text) => {
+                      mark(false);
                       const next = { ...answers };
                       if (text.length > 0) next[current.id] = { customText: text };
                       else if (next[current.id]?.customText !== undefined && !next[current.id]?.optionId) delete next[current.id];
                       setAnswers(next);
                     }}
-                    style={{ flex: 1, color: colors.ink, fontSize: 13.5, paddingVertical: 2 }}
+                    accessibilityLabel={current.prompt}
+                    style={[type?.callout, { flex: 1, color: colors.ink, paddingVertical: 2 }]}
                   />
                 </View>
               )}
             </View>
 
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 8,
-                paddingTop: 9,
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: colors.line,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                {questions.length > 1 && (
-                  <>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }} accessibilityRole="tablist">
-                      {questions.map((q, idx) => {
-                        const isCur = idx === activeIndex;
-                        const answered = isAnswered(answers[q.id]);
-                        return (
-                          <Tap
-                            key={q.id}
-                            disabled={disabled}
-                            onPress={() => {
-                              haptic.select();
-                              setStep(idx);
-                            }}
-                            accessibilityRole="tab"
-                            accessibilityState={{ selected: isCur }}
-                            accessibilityLabel={`Question ${idx + 1} of ${questions.length}${answered ? ", answered" : ""}`}
-                            style={{
-                              width: isCur ? 18 : 7,
-                              height: 7,
-                              borderRadius: 999,
-                              backgroundColor: isCur ? colors.accent : answered ? colors.accent : colors.line,
-                              opacity: isCur ? 1 : answered ? 0.55 : 0.85,
-                            }}
-                          />
-                        );
-                      })}
-                    </View>
-                    <T variant="caption" color="muted" weight="500" style={{ fontVariant: ["tabular-nums"] }}>
-                      {activeIndex + 1}/{questions.length}
-                    </T>
-                  </>
-                )}
-                {isLast && skippedIndices.length > 0 && (
-                  <Tap
-                    disabled={disabled}
-                    onPress={() => {
-                      haptic.tap();
-                      setStep(skippedIndices[0]);
-                    }}
-                    accessibilityRole="button"
-                    style={{
-                      paddingHorizontal: 7,
-                      paddingVertical: 2,
-                      borderRadius: 999,
-                      backgroundColor: dark ? "rgba(245,158,11,0.18)" : "rgba(217,119,6,0.12)",
-                    }}
-                  >
-                    <T variant="caption" weight="500" style={{ color: colors.warning, fontSize: 11 }}>
-                      {skippedIndices.length} skipped
-                    </T>
-                  </Tap>
-                )}
-              </View>
-
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: "auto" }}>
-                {!isFirst && (
-                  <Tap
-                    disabled={disabled}
-                    onPress={() => {
-                      haptic.tap();
-                      setStep(activeIndex - 1);
-                    }}
-                    accessibilityRole="button"
-                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
-                  >
-                    <T variant="footnote" color="muted" weight="500">
-                      {backLabel}
-                    </T>
-                  </Tap>
-                )}
-                {canSkip && (
-                  <Tap
-                    disabled={disabled}
-                    onPress={() => {
-                      haptic.tap();
-                      const next = { ...answers };
-                      delete next[current.id];
-                      setAnswers(next);
-                      if (!isLast) setStep(activeIndex + 1);
-                      else submitAnswers(next);
-                    }}
-                    accessibilityRole="button"
-                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
-                  >
-                    <T variant="footnote" color="muted" weight="500">
-                      {skipLabel}
-                    </T>
-                  </Tap>
-                )}
-                <Tap
-                  disabled={submitDisabled}
-                  preserveOpacity
-                  onPress={() => {
-                    haptic.tap();
-                    if (!isLast) setStep(activeIndex + 1);
-                    else submitAnswers(answers);
-                  }}
-                  accessibilityRole="button"
-                  style={{
-                    paddingHorizontal: 13,
-                    paddingVertical: 7,
-                    borderRadius: 8,
-                    backgroundColor: submitDisabled ? colors.sunken : colors.accent,
-                  }}
-                >
-                  <T variant="footnote" weight="600" color={submitDisabled ? "muted" : "onAccent"}>
-                    {busyId === comp.id ? "Sending…" : isLast ? submitLabel : continueLabel}
-                  </T>
-                </Tap>
-              </View>
-            </View>
-          </View>
-        );
+            {allowSkip && current.skippable && <Tap accessibilityRole="button" disabled={disabled}
+              style={{ minHeight: 44, justifyContent: "center" }} onPress={() => {
+                if (!skips[key]) {
+                  const next = { ...answers };
+                  delete next[current.id];
+                  setAnswers(next);
+                }
+                mark(!skips[key]);
+              }}>
+              <T variant="subhead" weight="600" color="accentText">{skips[key] ? "Undo skip" : skipLabel}</T>
+            </Tap>}
+          </View>;
+        });
+        const prompts = questions.map((question, index) => <View key={question.id} style={{ gap: space.xs }}>
+          {(ctx.decisionPreview || index > 0) && <T variant="subhead" weight="600">{question.prompt}</T>}
+          {!!question.description && <T variant="subhead">{question.description}</T>}
+          <T variant="footnote" color="muted">{question.options.map(option => option.label).join("  ·  ")}</T>
+        </View>);
+        if (ctx.decisionPreview) return <View style={{ gap: space.md }}>{prompts}</View>;
+        return needsResponse && comp.id === effectiveRootId ? review(questions[0].prompt, body, actions, prompts) : <>{body}{actions}</>;
       }
       default:
         return null;
@@ -6255,6 +5994,12 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       case "Text": {
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
+        if (panel === "markdown" && depth === 0) return <Markdown text={text} size="small" />;
+        if (panel === "label" && depth === 0) return <T variant="headline" accessibilityRole="header">{text}</T>;
+        if (chatCard && ["caption", "meta", "body"].includes(variant)) {
+          const detail = variant !== "body";
+          return <T variant={detail ? "footnote" : "subhead"} color={detail ? "muted" : "ink"} accessibilityLabel={a11yLabel} style={flexStyle}>{text}</T>;
+        }
         if (variant === "eyebrow") {
           return (
             <T
@@ -6483,7 +6228,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         const hasModalOpener = typeof ctx.modalOpener === "function";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         const answered = !hasModalOpener && Boolean(a2uiActionReceipt(surface, comp.id, comp.action, ctx));
-        const disabled = answered || (!hasModalOpener && !isClientNav && busyId !== null) || checkErrs.length > 0;
+        const blocked = !hasModalOpener && conflictsWithHistory(comp.action);
+        const disabled = answered || blocked || (!hasModalOpener && !isClientNav && (busyId !== null || walletDone)) || checkErrs.length > 0;
         const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
         const optState = optimisticButtons[comp.id];
         const confirmCfg =
@@ -6502,7 +6248,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
               )
             : null;
         const activeConfirm = pendingConfirm[compKey];
-        if (!answered && activeConfirm) {
+        if (!answered && !blocked && activeConfirm) {
           const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
           return (
             <View
@@ -6525,7 +6271,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
               <T variant="caption" weight="600" style={{ flex: 1, minWidth: 120 }}>
                 {activeConfirm.prompt}
               </T>
-              <View style={{ flexDirection: "row", gap: 6 }}>
+              <View style={confirmButtons}>
                 <Button
                   title={activeConfirm.confirmLabel}
                   variant="primary"
@@ -6545,11 +6291,11 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   }}
                 />
                 <Button
-                  title="Cancel"
+                  title={walletCard ? "Keep request" : "Cancel"}
                   variant="secondary"
                   size="sm"
                   style={{ borderRadius: 999 }}
-                  accessibilityLabel="Cancel confirmation"
+                  accessibilityLabel={walletCard ? "Keep request" : "Cancel confirmation"}
                   onPress={() =>
                     setPendingConfirm((prev) => {
                       const copy = { ...prev };
@@ -6566,13 +6312,18 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
           <Button
             title={copiedId === comp.id ? "Copied" : !answered && optState === "sent" ? "Sent" : baseTitle}
             icon={answered || optState === "sent" ? Check : undefined}
-            variant={variant}
-            size="sm"
-            style={{ borderRadius: 999 }}
+            variant={ctx.decisionAction ? (variant === "primary" ? "accent" : "ghost") : variant}
+            wide={ctx.decisionAction}
+            wrapLabel={ctx.decisionAction}
+            size={ctx.decisionAction && variant === "primary" ? "md" : "sm"}
+            style={ctx.decisionAction ? (variant === "primary" ? { minHeight: 48, borderRadius: radius.pill } : {
+              minHeight: 44, borderRadius: 0, paddingHorizontal: 0, justifyContent: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong,
+            }) : { borderRadius: 999 }}
             loading={busyId === comp.id || optState === "sending"}
             disabled={disabled}
             accessibilityLabel={a11yLabel || baseTitle}
             onPress={() => {
+              if (answered || blocked) return;
               if (ctx.modalOpener && ctx.suppressTriggerAction) {
                 ctx.modalOpener();
                 return;
@@ -6596,10 +6347,11 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       }
       case "TextField": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        const value = resolveDynamicString(comp.value, dataModel, ctx);
+        const field = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const value = resolveDynamicString(field.value, dataModel, ctx);
         const placeholder = comp.placeholder !== undefined ? resolveDynamicString(comp.placeholder, dataModel, ctx) : "";
         const variant = typeof comp.variant === "string" ? comp.variant : "shortText";
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const pointer = variant === "obscured" ? boundPathOf(comp.value, ctx.scopePath) : field.path;
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <View style={[{ gap: 4 }, flexStyle]}>
@@ -6623,7 +6375,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                 color: colors.ink,
                 paddingHorizontal: space.sm,
                 paddingVertical: space.xs,
-                minHeight: variant === "longText" ? 72 : 38,
+                minHeight: variant === "longText" ? 72 : chatCard ? 44 : 38,
               }}
             />
             {checkErrs.length > 0 && (
@@ -6636,8 +6388,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       }
       case "CheckBox": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        const checked = resolveDynamicBoolean(comp.value, dataModel, ctx);
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const checked = resolveDynamicBoolean(value, dataModel, ctx);
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <View style={[{ gap: 4 }, flexStyle]}>
@@ -6774,9 +6526,9 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
         const label = comp.label !== undefined ? resolveDynamicString(comp.label, dataModel, ctx) : "";
         const min = typeof comp.min === "number" ? comp.min : 0;
         const max = typeof comp.max === "number" ? comp.max : 100;
-        const val = resolveDynamicNumber(comp.value, dataModel, ctx);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const val = resolveDynamicNumber(value, dataModel, ctx);
         const step = typeof comp.steps === "number" && comp.steps > 0 ? (max - min) / comp.steps : Math.max(1, Math.round((max - min) / 10));
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
         const clamp = (n: number) => Math.max(min, Math.min(max, Math.round(n * 100) / 100));
         const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
@@ -6819,8 +6571,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
       }
       case "DateTimeInput": {
         const label = comp.label !== undefined ? resolveDynamicString(comp.label, dataModel, ctx) : "";
-        const val = resolveDynamicString(comp.value, dataModel, ctx);
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const val = resolveDynamicString(value, dataModel, ctx);
         const placeholder = comp.enableTime && !comp.enableDate ? "HH:MM" : comp.enableTime ? "YYYY-MM-DDTHH:MM" : "YYYY-MM-DD";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
@@ -6907,58 +6659,9 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
               </Tap>
             )}
             {isOpen && (
-              <RNModal visible transparent animationType="fade" onRequestClose={() => setOpenModalId(null)}>
-                <View
-                  style={{
-                    flex: 1,
-                    backgroundColor: dark ? "rgba(0, 0, 0, 0.56)" : "rgba(15, 23, 42, 0.28)",
-                    justifyContent: "flex-end",
-                    padding: space.md,
-                  }}
-                >
-                  <BlurView
-                    intensity={dark ? 45 : 32}
-                    tint={dark ? "dark" : "light"}
-                    style={StyleSheet.absoluteFill}
-                  />
-                  <View
-                    style={{
-                      backgroundColor: colors.surface,
-                      borderRadius: 22,
-                      borderWidth: 1,
-                      borderColor: colors.line,
-                      padding: 20,
-                      gap: space.md,
-                      maxHeight: "82%",
-                    }}
-                  >
-                    <View style={{ alignItems: "flex-end" }}>
-                      <Tap
-                        onPress={() => setOpenModalId(null)}
-                        accessibilityRole="button"
-                        accessibilityLabel="Close dialog"
-                        style={{
-                          width: 32,
-                          height: 32,
-                          borderRadius: 999,
-                          borderWidth: StyleSheet.hairlineWidth,
-                          borderColor: colors.line,
-                          backgroundColor: colors.sunken,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <X size={16} color={colors.muted} />
-                      </Tap>
-                    </View>
-                    <ScrollView showsVerticalScrollIndicator={false}>
-                      <View style={{ gap: 12 }}>
-                        {renderNode(contentId, contentCtx, depth + 1)}
-                      </View>
-                    </ScrollView>
-                  </View>
-                </View>
-              </RNModal>
+              <DecisionModal title={a11yLabel || "Details"} closeLabel="Close dialog" close={() => setOpenModalId(null)}>
+                {renderNode(contentId, contentCtx, depth + 1)}
+              </DecisionModal>
             )}
           </View>
         );
@@ -6983,10 +6686,28 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
 
   const effectiveRootId = unwrapCardId("root");
   const effectiveRootComp = byId.get(effectiveRootId);
-  const isFramelessRoot = Boolean(effectiveRootComp && SELF_CONTAINED_ROOT_COMPONENTS.has(effectiveRootComp.component));
+  const isFramelessRoot = unsupported || Boolean(effectiveRootComp && SELF_CONTAINED_ROOT_COMPONENTS.has(effectiveRootComp.component));
 
   const renderRootContent = () => {
+    if (unsupported) return renderFallback();
     const startDepth = effectiveRootId === "root" ? 0 : 1;
+    if (surface.surfaceId.startsWith("payment_approval_") && effectiveRootComp?.component === "Column" && Array.isArray(effectiveRootComp.children)) {
+      const ids = effectiveRootComp.children.map(String);
+      const details = ids.filter(id => id.startsWith("item_") || id.startsWith("cost_"));
+      const actions = ["payment_cancel", "payment_wallet", "payment_review", "payment_show_browser"];
+      const ctx = { scopePath: "" };
+      const body = <View style={{ gap: space.md }}>
+        {renderChildren(ids.filter(id => ["title", "site", "status"].includes(id)), ctx, startDepth)}
+        {!!details.length && <View>
+          {details.map(id => <View key={id} style={{ paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong }}>{renderNode(id, ctx, startDepth + 1)}</View>)}
+        </View>}
+        {renderChildren(ids.filter(id => !["title", "site", "status"].includes(id) && !details.includes(id) && !actions.includes(id)), ctx, startDepth)}
+      </View>;
+      const controls = actions.filter(id => ids.includes(id));
+      const buttons = renderChildren(controls, ctx, startDepth);
+      return needsResponse && controls.length ? review(labelOfChild("title", ctx) || "Checkout", body, buttons,
+        renderChildren(ids.filter(id => ["site", "status", "amount_metric"].includes(id) || details.includes(id)), ctx, startDepth)) : <>{body}{buttons}</>;
+    }
     return renderNode(effectiveRootId, { scopePath: "", isRoot: true }, startDepth);
   };
 
@@ -7020,9 +6741,72 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
     );
   }
 
+  const content = renderRootContent();
+  // Direct requests already own a scrolling Frame. A content-sized surface
+  // between it and RequestPanel prevents the body from shrinking above Send.
+  if (decision?.mode === "direct") return content;
+  if (panel && effectiveRootComp?.component === "Text") return content;
+  if (chatCard && effectiveRootComp) {
+    const rootKind = effectiveRootComp.component;
+    if (rootKind === "QuestionCard" || rootKind === "ApprovalCard") return content;
+    if (rootKind === "Modal" || (rootKind === "OptionList" && effectiveRootComp.presentation === "sheet")) return content;
+    if (surface.surfaceId.startsWith("payment_approval_") && rootKind === "Column") {
+      return <>{content}{!!error && <T color="danger">{error}</T>}</>;
+    }
+    const ctx = { scopePath: "" };
+    if (needsResponse) {
+      const summary = summarizeA2uiSurface({ ...surface, dataModel });
+      const title = summary.lines[0] || "Review request";
+      const choices = summary.actions.map(action => action.label);
+      // Only mount display nodes in the feed. Fields, app views and consent controls belong to the sheet.
+      if (rootKind === "Column" && Array.isArray(effectiveRootComp.children)) {
+        const children = effectiveRootComp.children;
+        const depth = effectiveRootId === "root" ? 0 : 1;
+        const first = byId.get(children[0]);
+        const hasHeading = first?.component === "Text" && ["h1", "h2", "h3", "eyebrow"].includes(String(first.variant)) && !!labelOfChild(first.id, ctx).trim();
+        const ids = hasHeading ? children.slice(1) : children;
+        const display = ids.filter(id => {
+          const node = byId.get(id);
+          if (!node) return false;
+          if (node.component === "Row" && Array.isArray(node.children)) return node.children.every(child => ["Badge", "StatusBadge", "Text"].includes(byId.get(child)?.component ?? ""));
+          return ["Text", "Badge", "StatusBadge", "Metric", "QuestionCard", "ApprovalCard"].includes(node.component);
+        });
+        const footer = byId.get(children[children.length - 1]);
+        const buttons = footer?.component === "Button" ? [footer.id] : footer?.component === "Row" && Array.isArray(footer.children)
+          && footer.children.every(id => byId.get(id)?.component === "Button") ? footer.children : [];
+        const links = summary.actions.filter(action => buttons.includes(action.componentId) && action.action?.functionCall?.["@call"] === "openUrl" && !action.confirm);
+        const inline = <>{renderChildren(display, { ...ctx, decisionPreview: true }, depth)}
+          {links.map(link => <View key={link.componentId}>{renderNode(link.componentId, ctx, depth + 1)}</View>)}
+        </>;
+        const primary = buttons.filter(id => byId.get(id)?.variant === "primary");
+        const pinned = primary.length === 1 ? primary[0] : buttons.length === 1 ? buttons[0] : undefined;
+        const actionCtx = { ...ctx, decisionAction: true };
+        const bodyIds = buttons.length ? ids.slice(0, -1) : ids;
+        // Fold only the uninterrupted prose already visible in chat, never a field or a consent step.
+        const start = hasHeading && buttons.length ? bodyIds.findIndex(id => {
+          const node = byId.get(id);
+          return node?.component === "Text" && (!node.variant || node.variant === "body") && labelOfChild(id, ctx).length > 300;
+        }) : -1;
+        const end = start < 0 ? -1 : bodyIds.findIndex((id, index) => index > start && byId.get(id)?.component !== "Text");
+        const body = <>
+          {start < 0 ? renderChildren(bodyIds, ctx, depth) : <>
+            {renderChildren(bodyIds.slice(0, start), ctx, depth)}
+            <DecisionText>{renderChildren(bodyIds.slice(start, end < 0 ? undefined : end), ctx, depth)}</DecisionText>
+            {end >= 0 && renderChildren(bodyIds.slice(end), ctx, depth)}
+          </>}
+          {!!buttons.length && <View>{renderChildren(buttons.filter(id => id !== pinned), actionCtx, depth)}</View>}
+        </>;
+        return review(hasHeading ? labelOfChild(children[0], ctx) : "Review request", body,
+          pinned ? renderNode(pinned, actionCtx, depth + 1) : undefined, inline,
+          summary.actions.filter(action => byId.get(action.componentId)?.component === "Button" && !links.includes(action)).map(action => action.label), false);
+      }
+      return review(title, content, undefined, summary.lines.slice(1).map((line, index) => <T key={index} variant="subhead">{line}</T>), choices);
+    }
+    return <InlineCard>{content}{!!error && <T color="danger">{error}</T>}</InlineCard>;
+  }
   return (
     <View
-      accessibilityLabel={`Interactive UI ${surface.surfaceId}`}
+      accessibilityLabel={decision || surface.surfaceId.startsWith("receipt-") ? undefined : `Interactive UI ${surface.surfaceId}`}
       testID={isFramelessRoot ? `a2ui-surface-frameless-${surface.surfaceId}` : `a2ui-surface-${surface.surfaceId}`}
       style={
         isFramelessRoot
@@ -7038,7 +6822,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
             }
       }
     >
-      {renderRootContent()}
+      {content}
       {!preview && surface.state === "dispatched" && (
         <View
           style={{

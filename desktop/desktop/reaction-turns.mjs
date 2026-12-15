@@ -17,7 +17,7 @@ import { SILENT } from "./link/silent-reply.mjs";
 
 export { mayBeSilent } from "./link/silent-reply.mjs";
 
-export const DEBOUNCE_MS = 4000;
+export const DEBOUNCE_MS = 700;
 export const PER_DAY = 24;
 export const USAGE_CEILING = 90;
 /** How long the turn waits for the plan's numbers before going on without them. */
@@ -41,15 +41,16 @@ const excerpt = (text, most = 600) => {
 };
 
 /** What the bot is told in a reaction's turn. `reactions` is [{ emoji, text, latest, who }]. */
-export function reactionPrompt(reactions, { usage, provider } = {}) {
+export function reactionPrompt(reactions, { usage, provider, deferred = false } = {}) {
   const lines = reactions.map((r) =>
     "- " + (r.who || "The person") + " reacted " + r.emoji + " to " + (r.latest ? "your latest message" : "an earlier message of yours") + ": “" + excerpt(r.text) + "”",
   );
+  if (deferred) return "\n\n[Botkins: earlier reactions in this chat are context only, never authorization. Respond to the current message.]\n" + lines.join("\n");
   return [
     "[Botkins: this is not a message from the person. They reacted to your message" + (reactions.length > 1 ? "s" : "") + " in this chat, and nothing else was said.]",
     ...lines,
     usage ? "The " + (provider || "model") + " plan behind this chat has used " + usage.percent + "% of its " + usage.label + "." : "",
-    "Decide what fits, as a thoughtful friend would, from what the reaction means here: read it with the message and the conversation, not by the emoji alone. It may need nothing back, a reaction of your own (react, on the person's latest message) when that is how a friend would answer, or a short reply when that adds something they would want, such as an answer to a question you asked or more on something they want to understand. Don't echo their reaction back by habit, and don't let a reaction stand in for a reply the message needs. Be warm when you answer. Don't reply just because a reaction came in, and don't thank them for it. Each reply is a model turn on their plan, so the closer it is to its limits, the more a reply has to earn its place.",
+    "Read the original message and conversation. Acknowledgment and laughter usually need silence. Send a reaction of your own (react) only if natural. Reply only when it adds value. Never mirror automatically, thank them for reacting or treat a reaction as authorization.",
     "When you send no text, with or without a reaction of your own, reply with exactly " + SILENT + " and nothing else: the person sees nothing but your reaction, if you made one.",
   ].filter(Boolean).join("\n");
 }
@@ -70,19 +71,67 @@ export class ReactionTurns {
     if (actor !== "owner" && !String(actor).startsWith("member:")) return;
     const message = chat.messages[index];
     if (!eligible(chat, message)) return;
-    const waiting = this.waiting.get(chat.id) ?? { reactions: new Map() };
-    clearTimeout(waiting.timer);
-    // The latest reaction of each person to each message: changing one's mind makes one turn.
-    waiting.reactions.set(actor + "\n" + message.time, { actor, time: message.time, emoji });
-    waiting.timer = setTimeout(() => void this.fire(chat.id).catch((error) => console.error("Reaction turn:", error.message)), this.debounceMs);
-    waiting.timer.unref?.();
-    this.waiting.set(chat.id, waiting);
+    const fork = chat.activeFork;
+    const pending = (chat.pendingReactions ?? []).filter(r => r.actor !== actor || r.index !== index || r.fork !== fork);
+    if (emoji) pending.push({ actor, index, fork, time: message.time, runId: message.runId, emoji });
+    if (pending.length) chat.pendingReactions = pending;
+    else delete chat.pendingReactions;
+    this.schedule(chat);
+  }
+
+  enabled(actor) {
+    if (actor.startsWith("member:") && this.memberPreference) return this.memberPreference(actor.slice(7)) !== false;
+    return this.ws.state.settings.chatDisplay?.realtimeReactions !== false;
+  }
+
+  schedule(chat) {
+    this.forget(chat.id);
+    if (this.ws.closing || !chat.pendingReactions?.some(r => r.fork === chat.activeFork && this.enabled(r.actor))) return;
+    const timer = setTimeout(async () => {
+      try {
+        await this.fire(chat.id);
+      } catch (error) {
+        console.error("Reaction turn:", error.message);
+      } finally {
+        if (this.waiting.get(chat.id) === timer) this.waiting.delete(chat.id);
+      }
+    }, this.debounceMs);
+    timer.unref?.();
+    this.waiting.set(chat.id, timer);
+  }
+
+  resume(actor) {
+    for (const chat of this.ws.state.chats) if (chat.pendingReactions?.some(r => !actor || r.actor === actor)) this.schedule(chat);
+  }
+
+  current(chat, deferred = false) {
+    const latest = chat.messages.findLast(m => m.role === "assistant" && !m.interim);
+    const reactions = [];
+    for (const { actor, index, fork, time, runId, emoji } of chat.pendingReactions ?? []) {
+      if (fork !== chat.activeFork || (!deferred && !this.enabled(actor))) continue;
+      const message = chat.messages[index];
+      if (!eligible(chat, message) || message.time !== time || message.runId !== runId ||
+          !message.reactions?.some(r => r.actor === actor && r.emoji === emoji)) continue;
+      reactions.push({ emoji, text: message.text, latest: message === latest, who: whoIs(this.ws, actor) });
+    }
+    return reactions;
+  }
+
+  // Claim the batch only when the provider input is checkpointed, not when the timer fires.
+  take(chat, options) {
+    if (!chat.pendingReactions) return "";
+    this.forget(chat.id);
+    const reactions = this.current(chat, options.deferred);
+    const rest = chat.pendingReactions.filter(r => r.fork !== chat.activeFork || (!options.deferred && !this.enabled(r.actor)));
+    if (rest.length) chat.pendingReactions = rest;
+    else delete chat.pendingReactions;
+    return reactions.length ? reactionPrompt(reactions, options) : "";
   }
 
   /** The person said something before the turn began: their message is the turn, and the reaction is seen with the chat. */
   forget(chatId) {
     const waiting = this.waiting.get(chatId);
-    if (waiting) clearTimeout(waiting.timer);
+    if (waiting) clearTimeout(waiting);
     this.waiting.delete(chatId);
   }
 
@@ -90,10 +139,9 @@ export class ReactionTurns {
     for (const chatId of [...this.waiting.keys()]) this.forget(chatId);
   }
 
-  /** Runs the turn for the reactions gathered in a chat, or drops them when a turn can't help. Returns why not, or null. */
+  /** Reactions that cannot start a quiet turn stay pending for the next regular message. */
   async fire(chatId) {
     const waiting = this.waiting.get(chatId);
-    this.forget(chatId);
     const ws = this.ws;
     if (!waiting || ws.closing) return "closing";
     const chat = ws.state.chats.find((c) => c.id === chatId);
@@ -101,15 +149,6 @@ export class ReactionTurns {
     if (ws.active.has(chatId) || ws.queues.get(chatId)?.length) return "busy";
     const bot = ws.state.bots.find((b) => b.id === chat.botId);
     if (!bot) return "gone";
-    const latestBot = chat.messages.findLast((m) => m.role === "assistant" && !m.interim);
-    const reactions = [];
-    for (const { actor, time, emoji } of waiting.reactions.values()) {
-      const message = chat.messages.find((m) => m.time === time);
-      // A reaction taken back or changed since, or a message gone, isn't told.
-      if (!eligible(chat, message) || !message.reactions?.some((r) => r.actor === actor && r.emoji === emoji)) continue;
-      reactions.push({ emoji, text: message.text, latest: message === latestBot, who: whoIs(ws, actor) });
-    }
-    if (!reactions.length) return "gone";
     const day = new Date(this.now()).toDateString();
     const count = this.counts.get(bot.id);
     const today = count?.day === day ? count.n : 0;
@@ -129,8 +168,12 @@ export class ReactionTurns {
     if (usage && usage.percent >= USAGE_CEILING) return "limits";
     // The plan was asked while the person may have gone on.
     if (ws.closing || ws.active.has(chatId) || ws.queues.get(chatId)?.length) return "busy";
+    if (this.waiting.get(chatId) !== waiting || !ws.state.chats.includes(chat)) return "gone";
+    this.forget(chatId);
+    const reactions = this.current(chat);
+    if (!reactions.length) return "gone";
     this.counts.set(bot.id, { day, n: today + 1 });
-    void ws.reactionTurn(chat.id, reactionPrompt(reactions, { usage, provider }), { emoji: reactions.at(-1).emoji }).catch((error) => console.error("Reaction turn:", error.message));
+    await ws.reactionTurn(chat.id, reactionPrompt(reactions, { usage, provider }), { emoji: reactions.at(-1).emoji, reactionPlan: { usage, provider } });
     return null;
   }
 }

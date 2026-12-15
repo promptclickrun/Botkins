@@ -82,6 +82,18 @@ try {
   await expect(chip).toBeVisible();
   await expect(page.getByRole("button", { name: "Attach files" })).toBeVisible();
   await shot("project-chat");
+  const divider = studio.getByRole("separator", { name: "Resize project chat" });
+  const dockWidth = () => studio.locator(".studio-chat-dock").evaluate(el => el.offsetWidth);
+  const initial = await dockWidth();
+  await divider.press("Shift+ArrowLeft");
+  await expect.poll(dockWidth).toBe(initial + 48);
+  await divider.press("Home");
+  await expect.poll(dockWidth).toBe(initial);
+  await page.getByRole("button", { name: "Open Studio" }).click();
+  await expect(studio.getByRole("separator", { name: "Resize Studio" })).toBeVisible();
+  await expect(divider).toBeHidden();
+  await page.getByRole("button", { name: "Close Studio" }).click();
+  await expect(divider).toBeVisible();
 
   // 2. The agent chip lists the bots that may use the project; a pick sticks to the next message.
   await chip.click();

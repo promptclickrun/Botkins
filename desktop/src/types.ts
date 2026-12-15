@@ -1,3 +1,26 @@
+import type { WalletProfile } from "./shared/walletProfile";
+import type { WidgetDraft, WidgetReceipt, WidgetSave } from "./shared/homeWidgets";
+import type { ShopWalletAction, ShopWalletStatus } from "./shared/shopWallet";
+import type {
+  ExternalAgentDetail,
+  ExternalAgentsOverview,
+  ExternalAuditEvent,
+  ExternalCreatedInvitation,
+  ExternalIssuedCredential,
+  ExternalPolicyPartial,
+  ExternalRole,
+  ExternalSetupPrefs,
+} from "./shared/externalAgents";
+export type {
+  ExternalAgentDetail,
+  ExternalAgentsOverview,
+  ExternalAuditEvent,
+  ExternalCreatedInvitation,
+  ExternalIssuedCredential,
+  ExternalPolicyPartial,
+  ExternalRole,
+  ExternalSetupPrefs,
+} from "./shared/externalAgents";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { TaskMessageFields } from "./shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
@@ -399,7 +422,7 @@ export type Message = TaskMessageFields & {
   interim?: boolean;
   steeredRunId?: string;
   receipt?: boolean;
-  answer?: { runId: string; requestId: string; kind: string; title: string };
+  answer?: { runId: string; requestId: string; kind: string; title: string; grouped?: true };
   /** A proactive alert the bot sent on its own: the run that made it, and its actions ("proactive-team-v1"). */
   proactiveRunId?: string;
   alert?: ProactiveAlert;
@@ -536,6 +559,7 @@ export type ChatA2uiActionResult = {
   route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow";
   request?: import("./shared/recipeDrafts").RecipeWorkflowRequest;
   reviewUrl?: string;
+  walletReview?: import("./shared/paymentReview").WalletReview;
   state?: "dispatched" | "dismissed";
   chatId?: string;
   botId?: string;
@@ -588,8 +612,10 @@ export type Chat = {
   thread?: { by: "person" | "coordinator" };
   waitingForOwner?: boolean;
   hostDispatch?: true;
+  externalTaskRequestId?: string;
   main?: boolean;
   activeFork?: string;
+  canvasClear?: { before: number; at: number } | null;
   forks?: { id: string; name: string }[];
   fastMode?: FastMode;
   /** Latest message count advertised by a paired computer, even before its chat page arrives. */
@@ -2536,10 +2562,11 @@ declare global {
       clipboardFiles(): Promise<Attachment[]>;
       /** Resolves a dropped or pasted File to its path. Synchronous, in the preload. */
       pathForFile(file: File): string;
-      reactToMessage(chatId: string, index: number, time: number | null, emoji: string): Promise<NonNullable<Message["reactions"]>>;
+      reactToMessage(chatId: string, index: number, time: number | null, emoji: string, writeId?: string): Promise<NonNullable<Message["reactions"]>>;
       "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): Promise<ChatCardActionResult>;
-      "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): Promise<ChatA2uiActionResult>;
+      "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload, walletTarget?: { hostId: string | null; unified: boolean }): Promise<ChatA2uiActionResult>;
       "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): Promise<{ started: boolean }>;
+      "chat.saveWidget"(chatId: string, cardId: string, options: WidgetSave): Promise<WidgetReceipt>;
       "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): Promise<ChatA2uiFunctionResult>;
       "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): Promise<ChatA2uiPatchDataResult>;
       showEmojiPanel(): Promise<void>;
@@ -2660,6 +2687,25 @@ declare global {
       spaceToolScopes(spaceId?: string): Promise<{ spaces: SpaceScopeSummary[] } | SpaceScopeSummary>;
       /** Sets or clears one Space's connector scope (inherit, off, read, write). */
       setSpaceToolScope(spaceId: string, target: string, level: ConnectorScopeLevel): Promise<SpaceScopeSummary>;
+      /** External agents directory, templates, invitations, listener status and resource catalog ("external-agents-v1"). */
+      externalAgentsOverview(): Promise<ExternalAgentsOverview>;
+      externalAgentDetail(principalId: string): Promise<ExternalAgentDetail>;
+      externalAgentCreateInvitation(input?: { roleId?: string; overrides?: ExternalPolicyPartial; note?: string; ttlMs?: number; setup?: ExternalSetupPrefs }): Promise<ExternalCreatedInvitation>;
+      externalAgentRevokeInvitation(invitationId: string): Promise<ExternalAgentsOverview>;
+      externalAgentSetRole(principalId: string, roleId: string): Promise<ExternalAgentDetail>;
+      externalAgentSetOverrides(principalId: string, overrides: ExternalPolicyPartial): Promise<ExternalAgentDetail>;
+      externalAgentSetSetup(principalId: string, setup: ExternalSetupPrefs): Promise<ExternalAgentDetail>;
+      externalAgentRevoke(principalId: string): Promise<ExternalAgentsOverview>;
+      externalAgentSaveRole(input: { id?: string; name: string; policy: ExternalPolicyPartial }): Promise<{ role: ExternalRole; roles: ExternalRole[] }>;
+      externalAgentDeleteRole(roleId: string): Promise<{ roles: ExternalRole[] }>;
+      externalAgentIssueCredential(principalId: string): Promise<ExternalIssuedCredential>;
+      externalAgentRotateCredential(credentialId: string): Promise<ExternalIssuedCredential>;
+      externalAgentRevokeCredential(credentialId: string): Promise<ExternalAgentDetail>;
+      externalAgentAudit(options?: { principalId?: string; before?: number; limit?: number }): Promise<ExternalAuditEvent[]>;
+      walletProfile(): Promise<WalletProfile>;
+      walletSaveProfile(profile: WalletProfile): Promise<WalletProfile>;
+      shopWalletStatus(): Promise<ShopWalletStatus>;
+      shopWalletAction(input: ShopWalletAction): Promise<ShopWalletStatus>;
       /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
       linkWalletStatus(options?: { refresh?: boolean }): Promise<LinkWalletStatus>;
       /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
@@ -2720,7 +2766,7 @@ declare global {
       proactiveAct(botId: string, runId: string, action: "take" | "later"): Promise<{ chatId?: string; until?: number }>;
       /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
       setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): Promise<void>;
-      /** Sets or resets per-connection proactive verification record types (owner only). */
+      /** Sets or resets per-connection source guidance (owner only). */
       setSourceRecordTypes(kind: "mcp" | "mac" | "composio", target: string, recordTypes: SourceRecordType[] | null): Promise<void>;
       /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
       proactiveTraces(botId: string, query?: ProactiveTraceQuery): Promise<ProactiveTrace[]>;
@@ -2945,7 +2991,7 @@ declare global {
       workspaceStats(): Promise<WorkspaceStats>;
       workspacePrune(options?: WorkspacePruneOptions, guard?: { host: string }): Promise<WorkspacePruneResult>;
       mainChat(botId: string): Promise<string>;
-      changeMainFork(id: string, action: "reset" | "switch", value?: number | string, expected?: string): Promise<string>;
+      changeMainFork(id: string, action: "reset" | "switch" | "clear" | "show", value?: number | string, expected?: string): Promise<string>;
       setProactiveChatMode(mode: "main" | "new"): Promise<void>;
       createChat(id: string): Promise<string>;
       /** A chat with 2 to 6 bots. Returns its id. */
@@ -2956,7 +3002,7 @@ declare global {
         text: string,
         options?: { clientMessageId?: string; promptTags?: string[]; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent; tz?: string; location?: MessageLocation },
       ): Promise<void>;
-      stop(id: string): Promise<void>;
+      stop(id: string, externalTaskRequestId?: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
       stopHelper(chatId: string, id: string): Promise<void>;
       /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
@@ -3265,7 +3311,7 @@ declare global {
       "images.test"(): Promise<ImageTestResult>;
       "images.retry"(chatId: string, runId: string, id: string): Promise<{ ok: true }>;
       /** A notification click asks to open a chat. */
-      onOpenChat(fn: (chatId: string) => void): () => void;
+      onOpenChat(fn: (chatId: string, requestId?: string) => void): () => void;
       onOpenSettings(fn: (tab: string) => void): () => void;
       onTeamJoin(fn: (url: string) => void): () => void;
       onOpenSpace(fn: (target: { space: string; panel?: string }) => void): () => void;
@@ -3330,7 +3376,6 @@ export type HoldDictateEvent = {
 };
 
 export type SourceRecordType = import("./shared/sourceTrust").SourceRecordType;
-export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
 
 /** An MCP server as the page sees it: `env` and `headers` list names only, never values. */
 export type McpServer = {
@@ -3339,7 +3384,7 @@ export type McpServer = {
   type: "stdio" | "http" | "sse";
   enabled: boolean;
   backgroundSync?: BackgroundSyncSetting;
-  /** Owner's primary record types (omitted = upkeep model decides, empty = lead only). */
+  /** Source hints (omitted = automatic, empty = use caution). */
   recordTypes?: SourceRecordType[];
   command?: string;
   args?: string[];
@@ -3600,7 +3645,7 @@ export type McpServerInput = {
   /** Explicit bot scope when creating a new server ("install-bots-v1"). Omit when editing an existing server. */
   bots?: InstallBotsScope;
   backgroundSync?: BackgroundSyncSetting;
-  /** Owner override of proactive verification record types, or null to reset to auto. */
+  /** Source hints, or null to reset to auto. */
   recordTypes?: SourceRecordType[] | null;
   command?: string;
   args?: string[];
@@ -3785,6 +3830,7 @@ export type InstalledPlugin = PluginListing & {
 };
 export type PluginConfigValue = string | CredentialRef | null;
 export type Mentionables = {
+  externalNames?: string[];
   projects: { id: string; name: string; hint: string; current?: boolean }[];
   /** Epics and tasks from the Task Board. */
   tasks?: { id: string; title: string; kind: TaskKind; status: TaskStatus | "archived"; priority: TaskPriority; projectId?: string; hint: string }[];
@@ -4534,7 +4580,6 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   day?: string;
   log?: ProactiveLog[];
   nextReviewAt?: number;
-  coverageGaps?: ProactiveCoverageGap[];
   learning?: { rated: number; preferred: string[]; retired: string[];
     evaluation?: { trained: number; tested: number; baseline: number; previous: number; challenger: number; promoted: boolean };
   };
@@ -4642,6 +4687,7 @@ export type Step = {
 };
 export type Card = {
   id: string;
+  widget?: WidgetDraft;
   title: string;
   blocks: PanelBlock[];
   replies: string[];
@@ -4664,7 +4710,7 @@ export type FormField = {
 /** A cross-host or credential permission is scoped to the bot, credential and destination shown on the card. */
 export type DispatchAction = "approve" | "today" | "remember" | "deny" | "deny_always";
 export type RequestAnswer = {
-  action: DispatchAction | "cancel" | "answer" | "accept";
+  action: DispatchAction | "cancel" | "answer" | "accept" | "submitGroup" | "draftGroup";
   /** A saved credential's reference instead of text: the computer puts the value in. */
   value?: string | CredentialRef;
   content?: Record<string, unknown>;
@@ -4674,6 +4720,9 @@ export type RequestAnswer = {
   reviewed?: true;
 };
 export type AgentRequest = {
+  restored?: true;
+  group?: import("./shared/interactionGroup").Group;
+  ownerOnly?: boolean;
   dispatch?: true;
   /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */
   credentialGrant?: true;
@@ -5102,7 +5151,7 @@ export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
-export type TaskActorKind = "bot" | "person";
+export type TaskActorKind = "bot" | "person" | "external";
 export type TaskActor = { kind: TaskActorKind; id: string };
 export type TaskReviewRule = "all" | "any";
 export type TaskReviewDecision = {

@@ -17,7 +17,34 @@ function wait(ms: number, signal: AbortSignal) {
   });
 }
 
-export async function runScreenFeed({ signal, once, gapMs, read, draw, report, onActivity }: {
+/** Adaptive breathing gap (ms) after a frame under transport pressure or high RTT. */
+export function screenFeedDelayMs({
+  hasImage,
+  gapMs,
+  rttMs,
+  elapsedMs,
+  pressure = 0,
+}: {
+  hasImage: boolean;
+  gapMs: number;
+  rttMs: number;
+  elapsedMs: number;
+  pressure?: number;
+}): number {
+  const load = Number.isFinite(pressure) ? Math.max(0, Math.min(1, pressure)) : 0;
+  if (hasImage) {
+    const baseWait = Math.max(0, gapMs - elapsedMs);
+    if (load < 0.25 && rttMs < 350) return baseWait;
+    const fromPressure = load >= 0.25 ? Math.round(((load - 0.25) / 0.75) * 600) : 0;
+    const fromRtt = rttMs >= 350 ? Math.min(800, Math.round((rttMs - 250) * 0.6)) : 0;
+    return Math.max(baseWait, Math.min(1200, Math.max(fromPressure, fromRtt)));
+  }
+  const base = gapMs ? Math.max(1500, gapMs) : 250;
+  const stretched = load >= 0.25 ? Math.min(3000, Math.round(base * (1 + load))) : base;
+  return Math.max(0, stretched - elapsedMs);
+}
+
+export async function runScreenFeed({ signal, once, gapMs, read, draw, report, onActivity, pressure }: {
   signal: AbortSignal;
   once: boolean;
   gapMs: number;
@@ -25,6 +52,7 @@ export async function runScreenFeed({ signal, once, gapMs, read, draw, report, o
   draw: (frame: ScreenFrame) => Promise<boolean>;
   report: (state: FeedState, error?: string) => void;
   onActivity?: (activity: ScreenFrame["activity"] | null) => void;
+  pressure?: () => number;
 }) {
   let after: number | undefined;
   let failures = 0;
@@ -32,6 +60,7 @@ export async function runScreenFeed({ signal, once, gapMs, read, draw, report, o
     const start = Date.now();
     try {
       const frame = await read(after);
+      const rttMs = Math.max(0, Date.now() - start);
       if (signal.aborted) return;
       if (onActivity) onActivity(frame.activity ?? null);
       if (frame.jpeg) {
@@ -44,9 +73,14 @@ export async function runScreenFeed({ signal, once, gapMs, read, draw, report, o
       after = frame.seq;
       failures = 0;
       if (once) return;
-      // An unchanged paced feed checks at most as often as the old host long poll.
-      const interval = frame.jpeg ? gapMs : gapMs ? Math.max(1500, gapMs) : 250;
-      await wait(interval - (Date.now() - start), signal);
+      const delay = screenFeedDelayMs({
+        hasImage: Boolean(frame.jpeg),
+        gapMs,
+        rttMs,
+        elapsedMs: Math.max(0, Date.now() - start),
+        pressure: pressure?.() ?? 0,
+      });
+      await wait(delay, signal);
     } catch (error) {
       if (signal.aborted) return;
       after = undefined; // A failed decode must request the bytes again.

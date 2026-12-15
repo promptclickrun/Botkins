@@ -88,6 +88,7 @@ test("a covered worker makes no reads, slow reads coalesce changes, and the fina
   await act(async () => t.mock.timers.tick(4000));
   assert.equal(calls.length, 3);
   assert.equal(screen.root.root.findByType("List").props.data[0].key, "gone");
+  assert.equal(screen.root.root.findByType("List").props.scrollsToTop, false, "worker history ignores native header taps too");
 });
 
 test("project menus share a read and only finishing work in the same folder invalidates the counts", async (t) => {

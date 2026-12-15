@@ -1,13 +1,16 @@
-// One real turn of the Botkins harness's Next engine against the real engine program, with a
+// Real turns of the Botkins harness's Next engine against the real engine program, with a
 // stand-in model server (no account needed). Run by hand: node test/botkins-next-live.mjs
 // It installs the pinned engine into a temporary data folder (or uses BOTKINS_NEXT_BINARY), plants
-// agents, plugins, providers and a sign-in in a fake home and in the working folder, runs one turn,
+// agents, plugins, providers and a sign-in in a fake home and in the working folder, runs scripted turns,
 // and prints what reached the model. Exits non-zero when a check fails.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Workspace } from "./starter.mjs";
 import { NextEngine } from "../desktop/providers/botkins/next/index.mjs";
 import { EngineInstall } from "../desktop/providers/botkins/next/install.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
@@ -33,7 +36,7 @@ writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Person From Their Home
 // The stand-in model: an OpenAI-compatible endpoint behind Botkins' real gateway (as a keyed
 // connection), recording each request exactly as the model would receive it.
 const requests = [];
-// The third session's scripted calls, one per model request that has tools (null: answer in text).
+// Scripted calls, one per model request that has tools.
 let script = null;
 const model = createServer((request, response) => {
   let body = "";
@@ -85,6 +88,81 @@ const bridge = new ToolBridge();
 const engine = new NextEngine({ dataDir, bridge, install, baseEnv: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"), LANG: "C.UTF-8", ANTHROPIC_API_KEY: "synthetic-live-ant", GH_TOKEN: "synthetic-live-gh", AWS_SECRET_ACCESS_KEY: "synthetic-live-aws" } });
 const started = Date.now();
 const approvals = [];
+const liveModel = { model: "live-1", source: "botkins-live" };
+const inference = { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] };
+
+async function groupedTurn() {
+  const ws = new Workspace(join(root, "workspace"), async () => assert.fail("Unexpected Copilot session"), () => {});
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  chat.approval = "ask";
+  const run = { id: "live-group", chatId: chat.id, status: "Working" };
+  const task = { stopped: false, run };
+  ws.state.runs.unshift(run);
+  ws.active.set(chat.id, task);
+  const log = join(root, "calls.log");
+  writeFileSync(log, "");
+  const echoes = () => readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(e => e.method === "tools/call").map(e => e.args.text).sort();
+  const names = ["clock", "second", "third"];
+  const server = fileURLToPath(new URL("./fixtures/mcp-app-server.mjs", import.meta.url));
+  ws.integrations.open = () => ({ BOTKINS_TEST_LOG: log });
+  for (const name of names) ws.state.mcpServers.push({ id: name + "-id", name, type: "stdio", command: process.execPath, args: [server], env: { BOTKINS_TEST_LOG: "ref" }, enabled: true });
+  let session;
+  try {
+    await ws.mcpApps.prepare(bot);
+    await Promise.all(ws.mcpApps.looking.values());
+    const connectors = ws.mcpApps.tools(bot, chat, run, task, await ws.mcpApps.prepare(bot));
+    const prepared = ws.prepareTurnTools(bot, chat, run, task, {
+      provider: { id: "botkins", engineFor: () => "next" }, model: liveModel, mcpTools: ws.wrapToolsForUsage(bot, connectors),
+    });
+    session = await engine.openSession({
+      sessionId: run.id, established: false, hasReplies: false, temporary: false, folder: work, coding: false,
+      model: liveModel, inference, approval: chat.approval, instructions: "You are Pip.", context: "",
+      tools: prepared.exposed, mcpServers: {}, history: () => [],
+      handlers: { permission: async () => assert.fail("Unexpected native approval"), question: async () => assert.fail("Unexpected native question") },
+    });
+    requests.length = 0;
+    script = [["botkins_tool_call", { calls: [
+      ...names.map(name => ({ name: name + "__echo", args: { text: name } })),
+      { name: "ask_person", args: { question: "Which?", options: [{ label: "One" }, { label: "Two" }], allowCustom: false } },
+      { name: "ask_person", args: { question: "Caption?", options: [{ label: "Default" }], allowCustom: true } },
+    ] }]];
+    const pending = once(ws.events, "request", { signal: AbortSignal.timeout(15000) });
+    const turn = session.send({ prompt: "Echo three names and ask for a choice and caption." }, 30000);
+    await Promise.race([pending, turn.then(() => assert.fail("Turn ended before review"))]);
+    const views = ws.interactions.snapshot();
+    assert.equal(views.length, 1);
+    const { groupId, items, revision } = views[0].group;
+    assert.deepEqual(items.map(i => i.kind), ["permission", "permission", "permission", "question", "question"]);
+    const edit = { action: "draftGroup", groupId, revision, requestId: items[1].id, stepId: "", indices: [0], skipped: false };
+    ws.interactions.respond(groupId, edit);
+    ws.interactions.respond(groupId, { ...edit, revision: revision + 1, indices: [1] });
+    const receipts = () => chat.messages.filter(m => m.receipt);
+    assert.deepEqual([echoes(), receipts().length, requests.length], [[], 0, 1]);
+    assert.ok(requests[0].body.tools.some(t => t.function.name === "botkins_tool_call"));
+    const submit = { action: "submitGroup", groupId, revision: revision + 2, submissionId: "next-group", responses: [
+      { requestId: items[0].id, action: "approve" }, { requestId: items[1].id, action: "deny" }, { requestId: items[2].id, action: "approve" },
+      { requestId: items[3].id, action: "answer", value: "Two" }, { requestId: items[4].id, action: "answer", value: "Custom caption" },
+    ] };
+    const receipt = ws.interactions.respond(groupId, submit);
+    assert.equal(ws.interactions.respond(groupId, submit), receipt);
+    assert.equal((await turn).text, "Hello from the Next engine.");
+    assert.deepEqual([echoes(), receipts().length, requests.length], [["clock", "third"], 1, 2]);
+    const replies = requests[1].body.messages.filter(m => m.role === "tool");
+    assert.deepEqual(replies.map(m => m.tool_call_id), ["call_s0"]);
+    const { results } = JSON.parse(replies[0].content);
+    assert.deepEqual(results.map(r => r.ok ? r.result : false), ["clock", false, "third", "Two", "Custom caption"]);
+    assert.match(results[1].error, /didn't allow/);
+    console.log(JSON.stringify({ groupedTurn: { decisions: receipt.decisions, echoes: echoes(), receipts: receipts().length, modelRequests: requests.length, results } }));
+  } finally {
+    script = null;
+    ws.active.delete(chat.id);
+    ws.close();
+    await ws.mcpClosed;
+    await session?.close();
+  }
+}
+
 let failed = false;
 try {
   const found = await install.locate();
@@ -95,8 +173,7 @@ try {
     temporary: false,
     folder: work,
     coding: true,
-    model: { model: "live-1", source: "botkins-live" },
-    inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
+    model: liveModel, inference,
     approval: "ask",
     instructions: "You are Pip. BOTKINS-INSTRUCTIONS-MARKER",
     context: "\nMemory: BOTKINS-MEMORY-MARKER",
@@ -164,8 +241,7 @@ try {
   const queries = [];
   const sources = await engine.openSession({
     sessionId: "live-sources", codeMode: true, established: false, hasReplies: false, temporary: false, folder: work, coding: false, sourcesOnly: true,
-    model: { model: "live-1", source: "botkins-live" },
-    inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
+    model: liveModel, inference,
     approval: "all", instructions: "You are Pip.", context: "",
     tools: [defineTool("source_search", {
       description: "Search the sources.",
@@ -260,8 +336,7 @@ try {
   requests.length = 0;
   const guarded = await engine.openSession({
     sessionId: "live-guarded", codeMode: true, established: false, hasReplies: false, temporary: false, folder: work, coding: true,
-    model: { model: "live-1", source: "botkins-live" },
-    inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
+    model: liveModel, inference,
     approval: "all", instructions: "You are Pip.", context: "",
     tools: [defineTool("note_add", { description: "Leave a working note.", parameters: { type: "object", properties: { text: { type: "string" } } }, handler: async (args) => (noted.push(args), "noted") })],
     mcpServers: { vault: { type: "http", url: "http://127.0.0.1:" + mcp.address().port + "/mcp" } },
@@ -291,6 +366,7 @@ try {
   assert.ok(hookSaw.includes("execute") && !received.includes("botkins_execute"));
   assert.match(results.at(-1), /noted via Code Mode/);
   assert.deepEqual(noted, [{ text: "checked" }, { text: "from code" }], "the bridge tool, named back from botkins_ through a split stream, ran");
+  await groupedTurn();
 } catch (error) {
   failed = true;
   console.error("FAILED:", error.message);

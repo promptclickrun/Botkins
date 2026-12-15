@@ -1,0 +1,13 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'app.botkins.sketch'
+version = '1.0.0'
+
+android {
+  namespace 'app.botkins.sketch'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}

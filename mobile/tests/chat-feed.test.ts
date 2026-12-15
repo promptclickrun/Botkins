@@ -43,7 +43,6 @@ const { Markdown } = phoneModule("../src/ui/Markdown", {
   "expo-clipboard": {}, "lucide-react-native": {}, "react-native": native,
   "@/state/chatPrefs": prefs, "./haptics": {}, "./Tap": {}, "./theme": { useTheme: () => ({ colors: { ink: "ink" }, type: { callout: {}, footnote: {}, small: {} } }) },
   "./LinkHold": { LinkHold: createContext(null), MessageLink: createContext(openLink), openLink },
-  "./inlineTags": { InlineTagsContext: createContext(null), withTags: (text: string, _tags: unknown, _color: unknown, key: string, render: (text: string, key: string) => unknown) => render(text, key) },
 });
 const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
   "@/state/store": storeModule, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) }, "@/state/chatPrefs": prefs,
@@ -132,6 +131,23 @@ test("a chat of 2,000 messages mounts a bounded number of rows, each through the
   assert.equal(props.contentInsetAdjustmentBehavior, "never");
   assert.equal(props.contentContainerStyle.paddingTop, 16 + 60, "the first row rests clear of the bar");
   assert.equal(props.contentContainerStyle.paddingBottom, 14 + 80 - 20, "the last row rests clear of the message box");
+});
+
+test("the transcript opts out of iOS header taps at latest and in history, including targeted opens", async (t) => {
+  for (const target of [false, true]) {
+    const { list, screen, Screen, asked } = await open(100, { target });
+    t.after(screen.unmount);
+    await act(async () => list.now.props.onReady());
+    // A guard on an individual button cannot cover the gaps in the native navigation bar.
+    assert.equal(list.now.props.scrollsToTop, false, "UIKit must not select this transcript for scroll-to-top");
+    await act(async () => list.scrollTo(8700));
+    const calls = list.calls.length;
+    await act(async () => screen.root.update(el(Screen, { position: "history" })));
+    assert.equal(list.now.props.scrollsToTop, false);
+    assert.equal(list.now.scroll, 8700);
+    assert.equal(list.calls.length, calls, "no compensating scroll after a header update");
+    assert.equal(asked.earlier, 0);
+  }
 });
 
 test("the list is hidden until it has landed at its end, and never stays hidden", async (t) => {

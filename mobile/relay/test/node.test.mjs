@@ -1,6 +1,6 @@
 // What only the self-hosted relay (../node/server.mjs) does: the pairing page, forwarding pushes to the
 // Botkins relay, and keeping invite cards across a restart. The protocol itself is covered by
-// relay.test.mjs with RELAY_TARGET=node.
+// relay*.test.mjs with RELAY_TARGET=node.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";

@@ -116,7 +116,8 @@ function usePaneSegment(chat: RailChat | undefined): RailSegment | null {
   const words = paneRailSegment(chat?.chat.pane?.panels, !!chat?.paneShown);
   if (!chat || !words) return null;
   const newest = chat.chat.pane?.panels.at(-1);
-  return { ...words, Icon: PANE_ICONS[words.icon] ?? AppWindow, onPress: () => chat.openPane(newest?.id) };
+  return { ...words, spoken: words.spoken.replace("Side pane", "Studio"),
+    hint: chat.paneShown ? "Studio is open" : "Open in Studio", Icon: PANE_ICONS[words.icon] ?? AppWindow, onPress: () => chat.openPane(newest?.id) };
 }
 
 /* ------------------------------------------------------------------ drawing */

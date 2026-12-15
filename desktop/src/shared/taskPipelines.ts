@@ -9,7 +9,7 @@ export type ExitGateKind = "auto" | "person_approval" | "reviewers_all" | "revie
 export type EntryActionKind = "none" | "run" | "review" | "ship";
 export type StageActor = "assignee" | "orchestrator" | "verifier";
 export type StageOutcome = "passed" | "sent_back" | "failed" | "moved" | "skipped";
-export type PipelineActor = { kind: "bot" | "person"; id: string };
+export type PipelineActor = { kind: "bot" | "person" | "external"; id: string };
 export type StageEntryAction = { kind: EntryActionKind; actor?: StageActor; where?: "chat" | "worktree"; prompt?: string; botId?: string; mode?: "bring_in" | "pr" };
 export type StageExitGate = { kind: ExitGateKind; sendBackTo?: string };
 export type PipelineStage = { id: string; name: string; mappedStatus: StageStatus; entryAction: StageEntryAction; exitGate: StageExitGate };
@@ -100,6 +100,13 @@ export function pipelineIdOf(task: PipelineTask | null | undefined, { tasks = []
   }
   const project = task.projectId ? projects.find((p) => p.id === task.projectId) : null;
   return project?.defaultPipelineId ?? null;
+}
+export function draftReviewers(pipeline: string | null, orchestrator: PipelineActor | null, coordinator?: string, inherited?: PipelineActor | null): PipelineActor[] {
+  if (pipeline === SOFTWARE_AUTONOMOUS_PIPELINE_ID) {
+    if (orchestrator) return [orchestrator];
+    if (coordinator) return [{ kind: "bot", id: coordinator }];
+  }
+  return [inherited ?? { kind: "person", id: "owner" }];
 }
 /** The pipeline the Board shows lanes for: an Epic's when one is picked, else the project's. Null keeps the six lanes. */
 export function boardPipelineId({ epic, project }: { epic?: { pipelineId?: string } | null; project?: { defaultPipelineId?: string | null } | null }): string | null {

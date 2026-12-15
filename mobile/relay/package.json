@@ -8,8 +8,8 @@
     "deploy": "wrangler deploy",
     "types": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit",
-    "test": "node --test test/*.test.mjs",
-    "test:node": "RELAY_TARGET=node node --test test/relay.test.mjs test/node.test.mjs",
+    "test": "node --test --test-concurrency=2 test/*.test.mjs",
+    "test:node": "RELAY_TARGET=node node --test --test-concurrency=2 test/relay*.test.mjs test/node.test.mjs",
     "start:node": "node node/server.mjs"
   },
   "devDependencies": {

@@ -6,7 +6,7 @@
 // - action routing: (a) owning bot turn, (b) built-in dispatch/dismiss + owner ACL, (c) workflow resume/trigger
 // - idempotency per (surfaceId, actionId)
 // - desktop/link/a2ui.mjs <-> mobile/link-host/a2ui.mjs byte-for-byte parity
-// - Desktop React SSR render test (Basic Catalog components, rich-cards-off fallback, unsafe URL blocking)
+// - Desktop React SSR render test (Basic Catalog components, historical preferences, unsafe URL blocking)
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
@@ -1030,6 +1030,21 @@ test("handleChatA2uiPatchData persists dataModel mutations without triggering an
   assert.equal(submitted.length, 0);
 });
 
+test("a bot update refreshes card-only compact text and leaves only the sibling behind on promotion", () => {
+  const { ws } = makeFakeWorkspace();
+  const chat = ws.chat("chat-main");
+  const initial = { id: "first", chatId: chat.id, a2uiSurfaces: ["Pending", "Sibling"].map(surfaceId => ({
+    surfaceId, version:"1.0", catalogId:A2UI_BASIC_CATALOG_ID,
+    components:[{id:"root",component:"Text",text:{"@path":"/title"}}],dataModel:{title:surfaceId},
+  })) };
+  attachRunA2uiSurfaces(chat, initial);
+  const next = {id:"second",chatId:chat.id};
+  applyBotA2uiMessages(ws,ws.state.bots[0],chat,next,[{version:"1.0",updateDataModel:{surfaceId:"Pending",path:"/title",value:"Completed"}}]);
+  assert.equal(chat.messages.at(-1).text,"Completed\n\nSibling");
+  attachRunA2uiSurfaces(chat,next);
+  assert.deepEqual(chat.messages.slice(-2).map(m=>m.text),["Sibling","Completed"]);
+});
+
 test("updating an existing A2UI surface promotes it onto the new non-interim reply and never traps it in an interim", () => {
   const { ws } = makeFakeWorkspace();
   const chat = ws.chat("chat-main");
@@ -1209,7 +1224,7 @@ test("workflow chat output promotes updated A2UI surfaces onto the new workflow 
 
 // ── Desktop React renderer SSR test ────────────────────────────────────────
 
-test("Desktop A2uiSurface renders Basic Catalog components, rich-cards-off fallback, and blocks unsafe URLs", async () => {
+test("Desktop A2uiSurface keeps Basic Catalog components with stale display preferences and blocks unsafe URLs", async () => {
   const outFile = join(new URL(".", import.meta.url).pathname, `.a2ui-desktop-bundle-${process.pid}.mjs`);
   const srcDir = new URL("../src/", import.meta.url).pathname;
   await build({
@@ -1228,6 +1243,7 @@ test("Desktop A2uiSurface renders Basic Catalog components, rich-cards-off fallb
       {
         name: "css-and-avatar-stub",
         setup(b) {
+          b.onLoad({ filter: /[/\\]RemoteHosts\.tsx$/ }, () => ({ contents: "export const HostChip = () => null;" }));
           b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
           b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar-stub", namespace: "stub" }));
           b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
@@ -1292,9 +1308,9 @@ export function BotAvatar({ bot, state, size, animated }) {
   assert.match(richHtml, /Inside tab/);
   assert.match(richHtml, /Submit Release/);
 
-  // Rich-cards-off fallback renders plain text + interactive action button
   const plainHtml = renderToStaticMarkup(React.createElement(mod.A2uiSurface, { chatId: "chat-1", surface, rich: false }));
-  assert.match(plainHtml, /a2ui-fallback/);
+  assert.doesNotMatch(plainHtml, /a2ui-fallback/);
+  assert.match(plainHtml, /Inside tab/);
   assert.match(plainHtml, /Ship 0\.18/);
   assert.match(plainHtml, /Submit Release/);
 
@@ -1394,7 +1410,7 @@ export function BotAvatar({ bot, state, size, animated }) {
   };
   const kvHtml = renderToStaticMarkup(React.createElement(mod.A2uiSurface, { chatId: "chat-1", surface: kvTableSurface, rich: true }));
   assert.match(kvHtml, /class="a2ui-table compact-first"/);
-  assert.match(kvHtml, /<th>Area<\/th><th>Detail<\/th>/);
+  assert.match(kvHtml, /<th scope="col">Area<\/th><th scope="col">Detail<\/th>/);
   assert.match(kvHtml, /<td>Changed<\/td>/);
   assert.match(kvHtml, /<td>Remaining<\/td>/);
   assert.doesNotMatch(kvHtml, /\[object Object\]/);
@@ -2914,5 +2930,3 @@ test("Phase 3 review fixes: fallback completeAction gating, confirm metadata pre
   assert.equal(completeAct.title, "Release deck");
   assert.deepEqual(completeAct.confirm, { prompt: "Delete release branch?", confirmLabel: "Yes, delete", tone: "negative" });
 });
-
-

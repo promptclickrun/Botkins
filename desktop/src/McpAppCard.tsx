@@ -7,9 +7,11 @@
 // server and checks the chat's access each time. A tool that may change something, and a link, ask
 // the person first, in the card. Showing the card again never runs the tool again.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AppWindow, TriangleAlert } from "lucide-react";
+import A2uiSurface from "./A2uiSurface";
+import { appSurface } from "./shared/statusSurface";
 import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
 import { APPEARANCE_EVENT } from "./appearance";
+import { FrostSheet } from "./FrostSheet";
 import type { McpAppCard as Card, McpAppView, McpToolResult } from "./types";
 
 const api = window.botkins;
@@ -125,17 +127,8 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
       data-card-title={name}
       aria-label={name + " from " + card.server}
     >
-      <header className="mcp-app-head">
-        <AppWindow size={15} aria-hidden="true" />
-        <strong>{name}</strong>
-        <small>{card.server}</small>
-      </header>
-      {phase === "failed" ? (
-        <div className="mcp-app-fallback" role="status">
-          <TriangleAlert size={14} aria-hidden="true" />
-          <span>{card.summary || "This view can't be shown here."}</span>
-        </div>
-      ) : (
+      <div role="status"><A2uiSurface chatId={chatId} surface={appSurface(card, phase === "failed")} /></div>
+      {phase !== "failed" && (
         view && (
           <div className={"mcp-app-frame" + (phase === "loading" ? " loading" : "")}>
             <iframe ref={ref} title={name} src={"botkins-app://mcpview-" + card.id + "/"} sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ height }} />
@@ -143,6 +136,7 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
         )
       )}
       {ask && (
+        <FrostSheet title={name} close={() => ask.answer(false)}>
         <div className="mcp-app-ask" role="alertdialog" aria-label={ask.text}>
           <span>{ask.text}</span>
           <button className="secondary" onClick={() => ask.answer(false)}>
@@ -152,6 +146,7 @@ export function McpAppCard({ chatId, card }: { chatId: string; card: Card }) {
             {ask.yes}
           </button>
         </div>
+        </FrostSheet>
       )}
     </section>
   );

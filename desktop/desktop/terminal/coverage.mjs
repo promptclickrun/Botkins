@@ -124,6 +124,7 @@ export const WORKSPACE = {
   "chat.cardAction": cmd("chats card"),
   "chat.a2uiAction": no("window's own"),
   "chat.confirmRecipeWorkflow": no("person"),
+  "chat.saveWidget": no("person"),
   "chat.a2uiFunction": no("window's own"),
   "chat.a2uiPatchData": no("window's own"),
   forkChat: cmd("chats fork"),
@@ -395,6 +396,25 @@ export const WORKSPACE = {
   setRoutineToolScope: cmd("permissions routine-set"),
   spaceToolScopes: cmd("permissions spaces"),
   setSpaceToolScope: cmd("permissions space-set"),
+  // ── External agents (control-external-agents.mjs) ──
+  externalAgentsOverview: cmd("team external show"),
+  externalAgentDetail: cmd("team external detail"),
+  externalAgentCreateInvitation: cmd("team external invite"),
+  externalAgentRevokeInvitation: cmd("team external invite-revoke"),
+  externalAgentSetRole: cmd("team external role"),
+  externalAgentSetOverrides: cmd("team external access"),
+  externalAgentSetSetup: cmd("team external setup"),
+  externalAgentRevoke: cmd("team external revoke"),
+  externalAgentSaveRole: cmd("team external roles-save"),
+  externalAgentDeleteRole: cmd("team external roles-delete"),
+  externalAgentIssueCredential: cmd("team external credential-issue"),
+  externalAgentRotateCredential: cmd("team external credential-rotate"),
+  externalAgentRevokeCredential: cmd("team external credential-revoke"),
+  externalAgentAudit: cmd("team external audit"),
+  // Only the owner's app can read or change personal contact details and addresses, never the shared bot socket.
+  ...each("walletProfile walletSaveProfile", no("person")),
+  // Shop checkout grants and orders spend the owner's money: only their app or paired phone, never the bot socket.
+  ...each("shopWalletStatus shopWalletAction", no("person")),
   // ── Link Agent Wallet / payments (control-payments.mjs) ──
   linkWalletStatus: cmd("payments status"),
   ...each("linkWalletConnectStart linkWalletConnectPoll linkWalletConnectCancel", cmd("payments connect")),
@@ -622,6 +642,7 @@ export const LINK = {
   "link.credentials.protonPassDisconnect": cmd("password-managers disconnect"),
   ...each("link.device.answer link.device.file link.device.sources link.device.geofence link.browser.answer link.browser.state link.upload link.pullRequests", no("phone's own")),
   ...each("link.push.activity link.push.prefs link.push.presence link.push.register link.push.sealTest link.push.test link.push.unregister", no("phone's own")),
+  ...each("link.peer.config link.peer.offer link.peer.candidate link.peer.close", no("phone's own")),
   ...each("link.screen.frame link.screen.grant.begin link.screen.grant.confirm link.screen.info link.screen.input link.screen.revoke link.screen.stop link.screen.tab link.screen.video.open link.screen.video.read link.screen.video.close", no("phone's own")),
   ...each("link.pullRequest link.pullRequestDiff", no("window's own")),
   ...each("link.frame.chat link.frame.page", no("phone's own")),
@@ -1011,6 +1032,19 @@ export const CHANGES = {
   "team.removeMember": (args, value) => value?.id,
   "team.inviteToChat": (args, value) => (value ? value.chat.id + " (" + value.person.id + ")" : null),
   "team.removeFromChat": (args, value) => (value ? value.chat.id + " (" + value.person.id + ")" : null),
+  // ── External agents (control-external-agents.mjs) ──
+  // Log ids only: never an invitation code, credential token, note or policy value.
+  "team.external.invite": (args, value) => value?.invitation?.id,
+  "team.external.inviteRevoke": (args, value) => value?.id ?? args?.[0],
+  "team.external.setRole": (args, value) => value?.principal?.id,
+  "team.external.setOverrides": (args, value) => value?.principal?.id,
+  "team.external.setSetup": (args, value) => value?.principal?.id,
+  "team.external.revoke": (args, value) => value?.id,
+  "team.external.rolesSave": (args, value) => value?.role?.id,
+  "team.external.rolesDelete": (args, value) => value?.id,
+  "team.external.credentialIssue": (args, value) => value?.credentialId,
+  "team.external.credentialRotate": (args, value) => value?.credentialId,
+  "team.external.credentialRevoke": (args, value) => value?.id ?? args?.[0],
   // ── Marketplace › Apps (control-apps.mjs) ──
   // By the app's slug: never the page to sign in on, an account's id or its email.
   "apps.connect": (args, value) => (value?.chat ? value.slug + " (chat " + value.chat + ")" : (value?.slug ?? args?.[0])),
@@ -1109,7 +1143,7 @@ export const MORE_READS = {
   // (Sharing a space)
   sharing: ["sharing.list", "sharing.get", "sharing.preview", "sharing.getLinks"], // (`sharing.preview` changes nothing: it says who a change would add.)
   // (The team)
-  team: ["team.get", "team.roles", "team.role", "team.groups", "team.invites", "team.requests", "team.members", "team.chatPeople", "team.look"],
+  team: ["team.get", "team.roles", "team.role", "team.groups", "team.invites", "team.requests", "team.members", "team.chatPeople", "team.look", "team.external.overview", "team.external.detail", "team.external.audit"],
   // (Marketplace › Apps: the person's Composio apps, control-apps.mjs)
   apps: ["apps.list", "apps.connected", "apps.accounts", "apps.card"], // (`apps.card` looks at a chat's Connect card again; when the app is connected, the chat goes on as it would for the window.)
   // (Node host, control-node.mjs)

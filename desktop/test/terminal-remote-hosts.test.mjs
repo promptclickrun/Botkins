@@ -151,6 +151,28 @@ async function startPairedHosts(t, { pieceMs = "40", cloudSignedIn = true } = {}
   };
 }
 
+test("chats stop reaches an external request on its paired host without a streaming run", { skip }, async t => {
+  const { cloudService, cloudHostId, botkins } = await startPairedHosts(t);
+  const ws = cloudService.runtime.workspace;
+  const principals = ws.inbox.principals;
+  const all = { mode: "all", ids: [] };
+  const { code } = principals.createInvitation({ roleId: "xt_messenger", overrides: {
+    bots: { view: all, send: all, receive: all }, resources: { tasks: { ...all, actions: ["read", "write"] } },
+  } }, principals.ownerActor());
+  const { principalId } = principals.enroll(code, { name: "Partner", role: "Partner", source: "test" });
+  const task = ws.tasks.get(ws.tasks.save({ title: "Remote draft", assignee: { kind: "external", id: principalId }, status: "ready" }));
+  ws.tasks.tick();
+  const chatId = scopeId(cloudHostId, task.chatId);
+  await botkins(["hosts", "unified", "on"]);
+  await until("external chat synced", async () => (await botkins(["chats", "list", "--json"])).json().some(c => c.id === chatId));
+  const result = await botkins(["chats", "stop", chatId, "--json"]);
+  assert.equal(result.exit, 0, result.err);
+  assert.equal(result.json().stopped, true);
+  assert.equal(task.status, "blocked");
+  const { botId, requestId } = task.externalDispatch;
+  assert.equal(ws.inbox.service.host.wait(principalId, botId, requestId).state, "cancelled");
+});
+
 test("no-local-bots terminal host operates paired remote host end-to-end in unified and focused views", { skip }, async (t) => {
   const { cloudHostId, orbit, nova, botkins, localControl, localPaths, cloudService } = await startPairedHosts(t);
 

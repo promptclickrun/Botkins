@@ -1282,6 +1282,106 @@ test("Ship stage in PR mode dispatches to assignee and respects auto vs merged e
   assert.equal(gatedTask.status, "done");
 });
 
+test("a private project turn handles current owner assignments and votes without taking other reviewers' places", async t => {
+  const { ws } = setup(t);
+  const [agent, worker, reviewer] = bots(ws);
+  const projectId = ws.projects.create({ name: "Inbox" });
+  const other = ws.projects.create({ name: "Elsewhere" });
+  const owner = { kind: "person", id: "owner" };
+  const chat = ws.chat(ws.createChat(agent));
+  chat.projectId = projectId;
+  chat.messages.push({ role: "user", text: "Handle my project Inbox" });
+  const active = { stopped: false };
+  ws.active.set(chat.id, active);
+  const tools = (extra = {}) => ws.sessionTools(ws.bot(agent), chat, { id: "r", ...extra }, active);
+  for (const extra of [{ scheduleId: 2 }, { taskReviewId: "t" }, { workflowRunId: "w" }]) {
+    assert.ok(!tools(extra).some(x => ["task_inbox", "workflow_inbox"].includes(x.name)));
+  }
+  const inbox = tools().find(x => x.name === "task_inbox").handler;
+  const mine = ws.tasks.save({ title: "Assigned", projectId, assignee: owner, status: "ready" });
+  const old = ws.tasks.get(ws.tasks.save({ title: "Old", projectId, assignee: owner, status: "ready" }));
+  old.updatedAt = Date.now() - 2 * 86400000;
+  old.history = [];
+  ws.tasks.save({ title: "Other", projectId: other, assignee: owner, status: "ready" });
+  const id = ws.tasks.save({ title: "Review", projectId, botId: worker, reviewers: [owner, { kind: "bot", id: reviewer }] });
+  ws.tasks.move(id, "review");
+  const items = await inbox({ action: "list" });
+  assert.deepEqual(items.map(i => i.id), [id, mine]);
+  await inbox({ key: items[0].key, action: "approve" });
+  const voted = ws.tasks.get(id);
+  assert.equal(voted.status, "review");
+  assert.equal(voted.reviewDecisions["person:owner"].byName, ws.bot(agent).name);
+  assert.equal(voted.reviewerBotId, reviewer);
+  await assert.rejects(inbox({ key: items[0].key, action: "approve" }), /not pending/);
+  await inbox({ key: items[1].key, action: "complete" });
+  assert.equal(ws.tasks.get(mine).status, "done");
+  const gated = ws.tasks.get(ws.tasks.save({ title: "Spec", projectId, pipelineId: SOFTWARE_PIPELINE_ID, botId: worker }));
+  const spec = ws.pipelines.stageOfTask(gated);
+  ws.pipelines.openGate(gated, spec, { reason: "setup", waitingOn: [owner] });
+  assert.deepEqual(await inbox({ action: "list" }), []);
+  ws.pipelines.gateAfter(gated, spec);
+  const [approval] = await inbox({ action: "list" });
+  assert.equal((await inbox({ action: "approve", key: approval.key })).stage, "build");
+  assert.equal(gated.stageHistory[0].by, agent);
+  ws.state.settings.access = { allBots: false };
+  ws.bot(agent).access = { all: false, projects: [] };
+  await assert.rejects(inbox({ action: "list" }), /private project/);
+  ws.state.settings.access.allBots = true;
+  chat.projectId = other;
+  await assert.rejects(inbox({ action: "list" }), /private project/);
+  ws.active.delete(chat.id);
+});
+
+test("project workflow decisions apply only to the listed waiting step", async t => {
+  const { ws } = setup(t);
+  const [agent] = bots(ws);
+  const projectId = ws.projects.create({ name: "Decisions" });
+  const chat = ws.chat(ws.createChat(agent));
+  chat.projectId = projectId;
+  chat.messages.push({ role: "user", text: "Handle approvals" });
+  const active = { stopped: false };
+  ws.active.set(chat.id, active);
+  const inbox = ws.sessionTools(ws.bot(agent), chat, { id: "r" }, active).find(x => x.name === "workflow_inbox").handler;
+  const wf = ws.workflows.create({ name: "Draft", projectId, nodes: [
+    { id: "start", kind: "trigger", triggerKind: "manual", label: "Start", config: {} },
+    { id: "check", kind: "approval", label: "Check", config: { message: "Continue?" } },
+    { id: "again", kind: "approval", label: "Again", config: { message: "Finish?" } },
+  ], edges: [{ from: "start", to: "check" }, { from: "check", to: "again", branch: "approved" }] });
+  const run = ws.workflows.runManual(wf.id);
+  await settle(ws);
+  const [item] = await inbox({ action: "list" });
+  await inbox({ action: "approve", key: item.key });
+  await settle(ws);
+  assert.equal(ws.workflows.getRun(run.id).steps.check.decidedByBotId, agent);
+  await assert.rejects(inbox({ action: "approve", key: item.key }), /not pending/);
+  const [next] = await inbox({ action: "list" });
+  assert.equal(next.nodeId, "again");
+  assert.equal((await inbox({ action: "reject", key: next.key })).status, "cancelled");
+  ws.active.delete(chat.id);
+});
+
+test("autonomous Verify sends an unclear verdict to the coordinator, respecting explicit reviewers", async t => {
+  const { ws } = setup(t);
+  const [worker, lead, other] = bots(ws);
+  const projectId = ws.projects.create({ name: "Review" });
+  ws.projects.get(projectId).coordinator = { botId: lead };
+  ws.pipelines.setProject(projectId, SOFTWARE_AUTONOMOUS_PIPELINE_ID);
+  const task = ws.tasks.get(ws.tasks.save({ title: "Verify", botId: worker, projectId }));
+  const verify = SOFTWARE_AUTONOMOUS_PIPELINE.stages.find(s => s.id === "verify");
+  ws.pipelines.enter(task, verify, { quiet: true });
+  ws.pipelines.gateAfter(task, verify, { reply: "Not sure." });
+  assert.equal(task.reviewerBotId, lead);
+  assert.equal(taskNeedsSpecificPerson(task), false);
+  const owner = { kind: "person", id: "owner" };
+  const second = { kind: "bot", id: other };
+  ws.tasks.save({ id: task.id, title: task.title, reviewers: [owner, second] });
+  assert.equal(taskNeedsSpecificPerson(task), true);
+  await ws.pipelines.decide(task.id, "approve");
+  assert.deepEqual(task.gate.waitingOn, [second]);
+  assert.equal(taskNeedsSpecificPerson(task), false);
+  assert.equal(task.reviewerBotId, other);
+});
+
 test("buildTaskInbox surfaces person pipeline gates even when task.reviewers are bot-only", async () => {
   const { buildTaskInbox } = await import("../src/shared/taskViews.ts");
   const specTask = {
@@ -1320,7 +1420,9 @@ test("buildTaskInbox surfaces person pipeline gates even when task.reviewers are
     gate: { stageId: "review", kind: "reviewers_all", waitingOn: [{ kind: "bot", id: "bigbob" }], since: 10, reason: "review" },
     updatedAt: 10,
   };
-  const inbox = buildTaskInbox([specTask, shipTask, botOnlyGate], "owner", []);
+  const stale = { ...botOnlyGate, reviewers: [{ kind: "person", id: "owner" }] };
+  assert.equal(taskNeedsSpecificPerson(stale), false);
+  const inbox = buildTaskInbox([specTask, shipTask, stale], "owner", []);
   assert.deepEqual(inbox.map((i) => i.task.id), ["t-spec", "t-ship"]);
   assert.equal(inbox[0].summary, "Waiting for your approval");
   assert.equal(inbox[1].summary, "Ready to bring in");

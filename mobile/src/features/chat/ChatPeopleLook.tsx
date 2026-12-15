@@ -6,12 +6,13 @@ import { Text, View } from "react-native";
 import type { Bot, ChatSummary } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { useProfile } from "@/state/profile";
-import { BotAvatar, tint, useTheme } from "@/ui";
+import { BotAvatar, useTheme } from "@/ui";
 import { type InlineTags, InlineTagsContext, type InlineTagSpan } from "@/ui/inlineTags";
 import { type MentionMatcher, type MentionTarget, mentionMatcher } from "./mentionTags";
 import { myself, OWNER, starterOf } from "./people";
 import { PersonBadge } from "./PersonBadge";
 import { type PersonLook, peopleLooks } from "./personLook";
+import { tagInk } from "../../../../desktop/src/shared/promptTags";
 
 const NO_PEOPLE = new Map<string, PersonLook>();
 /** The chat's people by id, for the badges and names beside messages. */
@@ -31,23 +32,19 @@ function matcherFor(signature: string, targets: Target[]): MentionMatcher {
   return made;
 }
 
-/** A tint of a text color, for a tag's pill: the color itself at a low strength. */
-const soft = (color: string | undefined, fallback: string, strength: number) => (color && /^#[0-9a-f]{6}$/i.test(color) ? tint(color, strength) : fallback);
-
-function MentionTag({ text, target, color }: { text: string; target: Target; color: string | undefined }) {
-  const { colors, type, dark } = useTheme();
-  const ink = color ?? colors.ink;
+function MentionTag({ text, target }: { text: string; target: Target }) {
+  const { colors, type } = useTheme();
   const size = type.callout.fontSize;
   return (
     <View
       accessible
       accessibilityLabel={"Mention, " + target.name}
       // An inline view sits on the line's baseline; this lowers it to the middle of the line.
-      style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingLeft: target.look || target.bot ? 2 : 6, paddingRight: 6, paddingVertical: 1, borderRadius: 999, backgroundColor: soft(ink, colors.sunken, dark ? 0.2 : 0.13), transform: [{ translateY: Math.round(size * 0.22) }] }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 3, transform: [{ translateY: Math.round(size * 0.22) }] }}
     >
       {target.look ? <PersonBadge person={target.look} size={14} /> : target.bot ? <BotAvatar bot={target.bot} size={14} /> : null}
-      <Text maxFontSizeMultiplier={1.35} style={{ fontFamily: type.callout.fontFamily, fontSize: size, lineHeight: Math.round(size * 1.2), fontWeight: "500", color: ink }}>
-        {text}
+      <Text maxFontSizeMultiplier={1.35} style={{ fontFamily: type.callout.fontFamily, fontSize: size, lineHeight: Math.round(size * 1.2), fontWeight: "500", color: tagInk(colors) }}>
+        {text.replace(/^@/, "")}
       </Text>
     </View>
   );
@@ -58,7 +55,7 @@ function MentionTag({ text, target, color }: { text: string; target: Target; col
  * own (its one bot, or a group chat's members) can be @mentioned.
  */
 export function ChatPeopleLook({ chat, bots, children }: { chat: ChatSummary | undefined; bots: Map<string, Bot>; children: ReactNode }) {
-  const { colors, dark } = useTheme();
+  const { colors } = useTheme();
   const people = usePart("team")?.people;
   const meta = usePart("meta");
   const me = myself(meta);
@@ -83,10 +80,10 @@ export function ChatPeopleLook({ chat, bots, children }: { chat: ChatSummary | u
   const tags = useMemo<InlineTags>(
     () => ({
       find: (text) => matcher.find(text),
-      draw: (span: InlineTagSpan, text, key, color) => <MentionTag key={key} text={text} target={span.target as Target} color={color} />,
-      selected: (_span, color) => ({ fontWeight: "500", backgroundColor: soft(color, colors.sunken, dark ? 0.2 : 0.13) }),
+      draw: (span: InlineTagSpan, text, key) => <MentionTag key={key} text={text} target={span.target as Target} />,
+      selected: () => ({ fontWeight: "500", color: tagInk(colors) }),
     }),
-    [matcher, colors, dark],
+    [matcher, colors],
   );
   return (
     <ChatPeopleContext.Provider value={looks}>

@@ -38,11 +38,13 @@ export function inChatManageActions({
   person,
   canChat = true,
   canRegenerate = false,
+  started = false,
   regenerateAction,
   working = false,
   compacting = false,
 }: {
-  chat: Pick<ChatSummary, "main" | "archived" | "pinned" | "createdBy" | "invited">;
+  chat: Pick<ChatSummary, "main" | "archived" | "pinned" | "createdBy" | "invited" | "canvasClear">;
+  started?: boolean;
   person: string;
   canChat?: boolean;
   canRegenerate?: boolean;
@@ -57,10 +59,11 @@ export function inChatManageActions({
     { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
     ...(mine && !chat.main ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
     ...(canRegenerate && !chat.main && regenerateAction ? [regenerateAction] : []),
+    ...(ownMain && started && chat.canvasClear !== undefined ? [{ id: "clearCanvas", title: "Clear chat" }] : []),
     ...(mine
       ? [{
           id: "compact",
-          title: compacting ? "Compacting…" : "Compact",
+          title: compacting ? "Compacting…" : "Compact context",
           image: "arrow.down.right.and.arrow.up.left",
           ...(working || compacting ? { attributes: { disabled: true } } : {}),
         }]

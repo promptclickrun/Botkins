@@ -10,7 +10,7 @@ import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { oauthMcpServer } from "./oauth-server.mjs";
 import { pluginHandlers } from "../desktop/plugins.mjs";
 import { LinkHost, qrPath, REMOTE_METHODS } from "../desktop/link/index.mjs";
-import { COMPOSIO_METHODS, MCP_APP_METHODS } from "../desktop/link/methods.mjs";
+import { COMPOSIO_METHODS, EXTERNAL_AGENT_METHODS, MCP_APP_METHODS } from "../desktop/link/methods.mjs";
 
 const source = (file) => readFileSync(new URL("../desktop/" + file, import.meta.url), "utf8");
 const preload = new Set([...source("preload.cjs").matchAll(/^ {2}"([\w.]+)",$/gm)].map((m) => m[1]));
@@ -27,6 +27,7 @@ if (shared.includes("...pluginHandlers(workspace.plugins, savedCredentials)")) {
 if (/\.\.\.composioHandlers\(/.test(shared)) for (const name of COMPOSIO_METHODS) handlers.add(name);
 // The view of an MCP App in a chat: one factory gives its calls (desktop/mcp-apps.mjs).
 if (/\.\.\.mcpAppHandlers\(/.test(shared)) for (const name of MCP_APP_METHODS) handlers.add(name);
+if (table.includes("...externalAgentHandlers(")) for (const name of EXTERNAL_AGENT_METHODS) handlers.add(name);
 // The calls only Settings › Phone makes. A phone must never be able to make them.
 const PHONE_PAGE = ["remoteHosts", "pairRemoteHost", "useRemoteHost", "forgetRemoteHost", "renameRemoteHost", "renamePhone", "setPhonePerson", "phoneLink", "setPhoneLink", "startPhonePairing", "cancelPhonePairing", "removePhone", "renamePhoneLinkComputer", "configureGadget", "gadgetWifi", "restartGadget", "setPhoneScreen", "setPhoneRelay", "resetPhoneRelay", "requestScreenPermission", "allowLocalNetwork", "macToolsStatus", "setMacTool", "grantMacTool", "voiceSettings", "setVoice", "setVoiceKey", "voiceOptions", "transcribe", "speak", "startDictation", "startLiveVoice", "liveVoiceTool", "endLiveVoice", "savedCredentials", "saveSavedCredential", "removeSavedCredential", "checkSavedCredential", "passwordManagers", "unlockPasswordManager", "lockPasswordManager", "passwordManagerVaults", "passwordManagerItems", "passwordManagerItem", "linkPasswordManagerField"];
 
@@ -283,4 +284,3 @@ test("LinkHost hot paths use direct backend chat/bot accessors without calling b
   assert.equal(throwingLink.botOf("pip")?.id, "pip");
   assert.equal(throwingSnapshots, 0, "throwing direct accessors must not fall back to snapshot()");
 });
-

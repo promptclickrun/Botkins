@@ -14,7 +14,7 @@ import { mount, phoneModule } from "./render-phone";
 
 const native = { Text: "Text", View: "View", StyleSheet: { hairlineWidth: 0.5 }, Platform: { OS: "ios" }, ActivityIndicator: "ActivityIndicator" };
 const theme = { colors: { ink: "ink", ink2: "ink2", muted: "muted", faint: "faint", line: "line", lineStrong: "lineStrong", accent: "accent", accentText: "accentText", danger: "danger", warning: "warning", success: "success", sunken: "sunken" }, type: { body: {}, callout: {}, footnote: {}, subhead: {}, mono: {}, title3: {} } };
-const space = { xs: 4, sm: 8, md: 12, lg: 16, huge: 32 };
+const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 };
 
 const knownShot: Artifact = {
   id: "art-shot",
@@ -262,6 +262,7 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
     "./useElapsedClock": { useElapsedClock: () => 0 },
     "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
     "react-native": { ...native, ScrollView: "ScrollView" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
     "expo-router": { router: { push: () => {} }, useLocalSearchParams: () => ({ chatId: "chat-1", runId: requested }) },
     "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight", CircleDashed: "CircleDashed", MessageCircle: "MessageCircle" },
     "@/state/chatPrefs": prefs,

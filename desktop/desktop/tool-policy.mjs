@@ -88,6 +88,7 @@ export const VERIFIED_READ_ONLY_TOOLS = new Set([
   "space_list",
   "side_pane_list",
   "board_list",
+  "board_search_headlines",
   "feed_brief_get",
   "routine_list",
   "routine_notify_targets",
@@ -180,7 +181,7 @@ export const TOOL_FAMILIES = [
   { id: "simulators", label: "Device simulators", description: "List, open, view, and interact with iOS Simulators and Android Emulators.", aliases: ["simulator", "devices"] },
   { id: "composio", label: "Connected apps", description: "Connect and call Composio app tools.", aliases: ["connects"] },
   { id: "secureInputs", label: "Vault & passwords", description: "Saved credentials and secure input prompts.", aliases: ["vault", "secure_inputs"] },
-  { id: "payments", label: "Agent payments", description: "Stripe Link wallet spend requests and checkout fill.", aliases: ["link_payments", "linkWallet"] },
+  { id: "payments", label: "Agent payments", description: "One-order Wallet purchases and Stripe Link checkout.", aliases: ["link_payments", "linkWallet"] },
   { id: "plugins", label: "Plugins", description: "Search and propose Botkins plugins." },
   { id: "mcp", label: "MCP servers", description: "Default policy for tools from connected MCP servers." },
   { id: "scriptCommands", label: "Script commands", description: "List and propose approved shell script commands.", aliases: ["script_commands"] },
@@ -289,10 +290,17 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // tasks
   ["task_create", "tasks"],
   ["task_list", "tasks"],
+  ["task_inbox", "tasks"],
   ["task_update", "tasks"],
   ["task_interject", "tasks"],
   // teamwork
   ["ask_teammate", "teamwork"],
+  ["inbox_send", "teamwork"],
+  ["inbox_status", "teamwork"],
+  ["inbox_cancel", "teamwork"],
+  ["inbox_reply", "teamwork"],
+  ["inbox_attachment", "teamwork"],
+  ["inbox_project", "teamwork"],
   ["active_work", "teamwork"],
   ["work_interject", "teamwork"],
   ["list_host_teammates", "teamwork"],
@@ -331,6 +339,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["today_db_query", "panels"],
   ["today_db_exec", "panels"],
   ["render_card", "panels"],
+  ["render_widget", "panels"],
   ["today_routine", "panels"],
   ["today_remove", "panels"],
   // sidepane
@@ -342,6 +351,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // board
   ["board_post", "board"],
   ["board_list", "board"],
+  ["board_search_headlines", "board"],
   ["board_update", "board"],
   ["feed_brief_get", "board"],
   ["feed_brief_update", "board"],
@@ -367,6 +377,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["workflow_create", "workflows"],
   ["workflow_update", "workflows"],
   ["workflow_run", "workflows"],
+  ["workflow_inbox", "workflows"],
   ["workflow_pause", "workflows"],
   ["workflow_resume", "workflows"],
   ["workflow_delete", "workflows"],
@@ -393,6 +404,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["use_verification_code", "secureInputs"],
   // payments
   ["payment_request", "payments"],
+  ["payment_profile", "payments"],
   ["payment_status", "payments"],
   ["payment_cancel", "payments"],
   ["payment_fill", "payments"],
@@ -484,6 +496,8 @@ const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "tod
 /** Tools restricted to the host owner (denied in member turns). */
 const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments", "merchant"]);
 const OWNER_ONLY_TOOLS = new Set([
+  "task_inbox",
+  "workflow_inbox",
   "find_saved_credentials",
   "use_credential",
   "find_verification_code",
@@ -515,6 +529,7 @@ const OWNER_ONLY_TOOLS = new Set([
 // Only named tools may run on another agent's behalf. In particular, board jobs, edits,
 // automation and remote workers cannot carry this restriction to their eventual turns.
 // The remaining role, helper and per-bot checks below can only narrow this list.
+const INBOX_TURN_TOOLS = new Set(["inbox_reply", "inbox_attachment", "inbox_project", "wiki_read", "wiki_search", "task_list", "workflow_list", "workflow_get", "ask_teammate", "how_to_botkins", "update_plan", "emote"]);
 const EXTERNAL_AGENT_TOOLS = new Set([
   "how_to_botkins", "ask_person", "ask_user", "emote", "react", "update_plan",
   "memory_read", "memory_search", "memory_explain", "people_read", "people_search",
@@ -791,7 +806,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const isTask = !!run?.taskId;
   const isWorkflow = !!run?.workflowRunId;
   const isChannel = !!chat?.channel;
-  const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow;
+  const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow || !!run?.inbox?.unattended;
 
   if (PHONE_SOURCE_BY_TOOL.get(toolName) === "alarms" &&
       (unattended || access?.member || run?.upkeep || run?.reaction || task?.subagent || isRoutineChat(chat) || !isOwnerOnlyChat(context, chat))) return true;
@@ -824,8 +839,8 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
     if (isMcpFamily && access?.mcp === false) return true;
   }
 
-  if ((access?.agent || agentOriginOf(task) || agentOriginOf(run)) &&
-      (isMcpFamily || family === "plugins" || !EXTERNAL_AGENT_TOOLS.has(toolName))) return true;
+  if ((run?.inbox || access?.agent || agentOriginOf(task) || agentOriginOf(run)) &&
+      (isMcpFamily || family === "plugins" || !(run?.inbox ? INBOX_TURN_TOOLS : EXTERNAL_AGENT_TOOLS).has(toolName))) return true;
 
   // Helper chat: only record-reading tools
   if (isHelper) {

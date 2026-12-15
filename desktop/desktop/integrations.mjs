@@ -24,7 +24,7 @@ import { MANIFESTS as PLUGIN_MANIFESTS } from "./plugin-reading.mjs";
 import { isRef } from "./vault.mjs";
 import { SCRIPT_FILE, SCRIPT_KIND, cleanScriptCommand, commandKind, hashScript, scriptSkillFile } from "./script-commands.mjs";
 import { normalizeBackgroundSync } from "./background-sync.mjs";
-import { normalizeRecordTypes } from "./source-record-types.mjs";
+import { normalizeRecordTypes } from "./link/proactive-rules.mjs";
 import {
   MAX_ACTIVE_LEARNED_SKILLS,
   activeLearnedSkills,

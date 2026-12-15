@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act, createContext, createElement as el } from "react";
+import { mount, phoneModule } from "./render-phone";
+
+test("discarding a draft defers follow-up navigation and cannot pop a different screen", async t => {
+  const events: string[] = [];
+  let focused = true;
+  let discard: () => void;
+  const { useDraftExit } = phoneModule("../src/ui/useDraftExit", {
+    "expo-router": {
+      useNavigation: () => ({ isFocused: () => focused, canGoBack: () => true, goBack: () => events.push("back") }),
+      usePreventRemove: () => () => events.push("disable"),
+    },
+    "react-native": { Alert: { alert: (_title, _text, buttons) => { discard = buttons.find(item => item.style === "destructive").onPress; } } },
+  });
+  function Editor() { return el("Editor", useDraftExit(true)); }
+  const screen = await mount(el(Editor));
+  t.after(screen.unmount);
+  const leave = () => screen.root.root.findByType("Editor").props.leave(() => events.push("chat"));
+  leave();
+  assert.deepEqual(events, []);
+  focused = false;
+  await act(async () => discard());
+  assert.deepEqual(events, []);
+  focused = true;
+  leave();
+  await act(async () => discard());
+  assert.deepEqual(events, ["disable", "back", "chat"]);
+});
+
+function page(backdrop: string, pushedTab = false) {
+  return phoneModule("../src/ui/Screen", {
+    "expo-router": { useScrollToTop() {}, Stack: { Screen: "NativeOptions" } },
+    "./pageRoot": { usePageRoot: () => pushedTab },
+    "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
+    "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" } },
+    "react-native-keyboard-controller": { KeyboardAwareScrollView: "KeyboardScroll" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
+    "./useShape": { useShape: () => ({ left: 0, right: 0, tabRoom: 64 }) },
+    "./List": { WrapRows: createContext(false) }, "./Backdrop": { BackdropLayer: "Backdrop" },
+    "./theme": { useTheme: () => ({ colors: {} }), space: { xs: 4, sm: 8, md: 12, xl: 20, xxl: 24 } },
+    "./Text": { T: "Text" }, "@/state/prefs": { usePrefs: (pick) => pick({ backdrop }) },
+    "lucide-react-native": {}, "./Glass": {}, "./LoadingGrid": {}, "./Tap": {}, "./backHandler": {},
+    "@/state/appUpdate": {}, "@/state/link": {}, "@/state/store": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
+  }).Page;
+}
+
+test("pushed pages and off-bar tabs put the title in the native bar once and retain the caption", async t => {
+  for (const tab of [false, true]) {
+    const screen = await mount(el(page("clean", tab), { tab, title: "Tools", caption: "Alfie", quietLink: true }, el("Rows")));
+    t.after(screen.unmount);
+    const root = screen.root.root;
+    assert.equal(root.findByType("NativeOptions").props.options.title, "Tools");
+    assert.deepEqual(root.findAllByType("Text").map(node => node.props.children), ["Alfie"]);
+  }
+});
+
+test("a keyboard-aware tab keeps its menu above the scroller and clears the Island only once", async t => {
+  const screen = await mount(el(page("clean"), { title: "Projects", tab: true, keyboard: true, quietLink: true, actions: el("Add") }, el("Search")));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const list = root.findByType("KeyboardScroll");
+  assert.equal(list.findAllByType("Add").length, 0);
+  assert.equal(list.findAllByType("Search").length, 1);
+  assert.equal(root.findByType("Add").parent?.parent?.parent?.props.style.paddingTop, 63);
+  assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
+  assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
+});
+
+test("a pinned picker clears only a transparent native bar and leaves the list flush", async t => {
+  for (const backdrop of ["clean", "sky"]) {
+    const screen = await mount(el(page(backdrop), { quietLink: true, pinned: el("Picker") }, el("Rows")));
+    t.after(screen.unmount);
+    const root = screen.root.root;
+    assert.equal(root.findByType("Picker").parent?.props.style.paddingTop, backdrop === "clean" ? 4 : 107);
+    const list = root.findByType("Scroll");
+    assert.equal(list.findAllByType("Picker").length, 0);
+    assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
+    assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
+  }
+});

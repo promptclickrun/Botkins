@@ -4,6 +4,13 @@
   "version": "0.1.0",
   "private": true,
   "main": "index.js",
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "exclude": ["expo-background-task"]
+      }
+    }
+  },
   "scripts": {
     "start": "expo start",
     "ios": "expo run:ios",
@@ -26,6 +33,7 @@
     "expo": "~58.0.26",
     "expo-application": "~58.1.2",
     "expo-audio": "~58.0.12",
+    "expo-background-task": "~58.0.13",
     "expo-blur": "~58.0.6",
     "expo-build-properties": "~58.0.12",
     "expo-calendar": "~58.0.8",
@@ -89,6 +97,7 @@
     "react-test-renderer": "19.3.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
+    "werift": "^0.29.4",
     "yauzl": "^3.4.0",
     "yoga-layout": "^3.2.1"
   }

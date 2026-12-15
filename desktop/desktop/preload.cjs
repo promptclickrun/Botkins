@@ -341,6 +341,24 @@ for (const name of [
   "setRoutineToolScope",
   "spaceToolScopes",
   "setSpaceToolScope",
+  "externalAgentsOverview",
+  "externalAgentDetail",
+  "externalAgentCreateInvitation",
+  "externalAgentRevokeInvitation",
+  "externalAgentSetRole",
+  "externalAgentSetOverrides",
+  "externalAgentSetSetup",
+  "externalAgentRevoke",
+  "externalAgentSaveRole",
+  "externalAgentDeleteRole",
+  "externalAgentIssueCredential",
+  "externalAgentRotateCredential",
+  "externalAgentRevokeCredential",
+  "externalAgentAudit",
+  "walletProfile",
+  "walletSaveProfile",
+  "shopWalletStatus",
+  "shopWalletAction",
   "linkWalletStatus",
   "linkWalletConnectStart",
   "linkWalletConnectPoll",
@@ -569,6 +587,7 @@ for (const name of [
   "chat.cardAction",
   "chat.a2uiAction",
   "chat.confirmRecipeWorkflow",
+  "chat.saveWidget",
   "chat.a2uiFunction",
   "chat.a2uiPatchData",
   "showEmojiPanel",
@@ -721,7 +740,7 @@ api.subscribeHot = (fn) => {
 };
 // A notification click asks the renderer to open its chat.
 api.onOpenChat = (fn) => {
-  const listener = (_, chatId) => fn(chatId);
+  const listener = (_, chatId, requestId) => fn(chatId, requestId);
   ipcRenderer.on("open-chat", listener);
   return () => ipcRenderer.removeListener("open-chat", listener);
 };

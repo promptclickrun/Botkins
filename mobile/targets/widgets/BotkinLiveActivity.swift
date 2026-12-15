@@ -21,9 +21,11 @@ struct BotkinsWidgets: WidgetBundle {
     if #available(iOS 17.0, *) {
       BotkinWidget()
       CrewWidget()
+      MissionWidget()
       UsageWidget()
       // A panel of a space (PanelWidget.swift).
       PanelWidget()
+      CustomWidget()
     }
     // Control Center, the Lock Screen's buttons and the Action button (Controls.swift).
     if #available(iOS 18.0, *) {

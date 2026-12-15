@@ -6,25 +6,6 @@ import { OWNER, proactiveEligible } from "./proactive-rules.mjs";
 export const PROACTIVE_TEAM = "proactive-team-v1";
 export const PROACTIVE_TRACES = "proactive-traces-v1";
 export const BACKGROUND_SYNC = "background-sync-v1";
-export const SOURCE_RECORD_TYPES = ["calendar", "task", "order", "billing", "home", "travel", "issue"];
-export const SOURCE_RECORD_TYPE_LABELS = {
-  calendar: "Calendar",
-  task: "Tasks",
-  order: "Orders",
-  billing: "Billing",
-  home: "Smart home",
-  travel: "Travel",
-  issue: "Issues",
-};
-export const COVERAGE_GAP_MESSAGES = {
-  calendar: "No calendar source that can confirm alerts",
-  task: "No task source that can confirm alerts",
-  order: "No order source that can confirm alerts",
-  billing: "No billing source that can confirm alerts",
-  home: "No smart home source that can confirm alerts",
-  travel: "No travel source that can confirm alerts",
-  issue: "No issue tracker source that can confirm alerts",
-};
 
 /** The setup steps, in order. Each has a title and one short line. */
 export const WIZARD_STEPS = ["people", "notify", "matters", "often"];
@@ -44,7 +25,7 @@ export const WIZARD = {
   rules: "In your own words",
   rulesPlaceholder: "Anything from my manager, the same day",
   lookAround: "Look around",
-  lookAroundNote: "Reads this computer's own inbox, calendar and tools. Only for you.",
+  lookAroundNote: "Your bot can research interests on the web and check allowed sources. Choose Never to turn off those lookups.",
   every: "Check for changes",
   cap: "Most alerts a day",
   setUp: "Set up",
@@ -80,12 +61,13 @@ export const TRACE_OUTCOME = {
   alerted: "Alert sent",
   silent: "Nothing to say",
   silenced: "Blocked by never list",
-  held: "Held for primary-source verification",
+  held: "Held for review",
   deferred: "Deferred",
   failed: "Run failed",
 };
 
 export const TRACE_FILTER_REASON = {
+  unsupported_evidence: "The information didn't support the proposed alert",
   secondary_only: "Not confirmed against primary source",
   unverified: "Not verified against primary source",
   failed: "Verification failed",

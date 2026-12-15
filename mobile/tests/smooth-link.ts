@@ -30,6 +30,8 @@ export async function setup(t: TestContext, relay = false, options: Partial<Link
   const paired = await pair(fetch, { hosts: [host], code: link.startPairing().code }, { name: "phone", platform: "ios" });
   if (relay) paired.hosts = [makeRelayHost("a".repeat(43), "localhost")];
   else if (both) paired.hosts = [host, makeRelayHost("a".repeat(43), "localhost")];
+  // The in-process relay is part of this simulated host's authenticated address list too.
+  if (relay || both) link.hosts = () => [...paired.hosts];
 
   const wire = { dead: false, directDown: false, stall: false, attempts: 0, requests: 0, follows: 0, syncs: 0, pushes: 0, pages: 0, sentBytes: 0, receivedBytes: 0 };
   const additions: { from: number; add: string }[] = [];

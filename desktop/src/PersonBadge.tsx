@@ -38,7 +38,7 @@ export type MentionDirectory = { names: MentionName[]; targets: Map<string, Ment
 
 export const MentionContext = createContext<MentionDirectory | null>(null);
 
-/** The tag of one "@Name": a rounded pill with the person's picture or the bot's face, and the text as it was written. */
+/** Keep the original @ for copying; the face takes its place on screen. */
 export function MentionTag({ id, children }: { id: string; children?: ReactNode }) {
   const directory = useContext(MentionContext);
   const target = directory?.targets.get(id);
@@ -46,7 +46,7 @@ export function MentionTag({ id, children }: { id: string; children?: ReactNode 
   return (
     <span className={"mention-tag " + (target.kind === "bot" ? "is-bot" : "is-person person-color-" + personColor(target.person.id))}>
       {target.kind === "bot" ? directory?.botFace?.(target.bot) : <PersonBadge person={target.person} size={14} />}
-      <span className="mention-tag-text">{children}</span>
+      <span className="mention-tag-text">{typeof children === "string" && children.startsWith("@") ? <><span className="mention-sigil">@</span>{children.slice(1)}</> : children}</span>
     </span>
   );
 }

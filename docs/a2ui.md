@@ -13,7 +13,7 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
 2. **Botkins Catalog (`catalogVersion: 3`)** (`https://botkins.app/a2ui/catalog/v1.json`, mirrored in `desktop/desktop/link/a2ui-botkins-catalog.json` and `mobile/link-host/a2ui-botkins-catalog.json`, backward-compatible with revisions 1 and 2):
    - **Core:** `BotAvatar`, `Badge`, `StatusBadge`, `Metric`, `Progress` (`tone` and right-aligned `valueLabel`), `Chart` (`bar` and `line`), `Table`, `TaskCard`, `ApprovalCard`, `NutritionFacts`
    - **Stepped Prompts (`minCatalogVersion: 3`):**
-     - `QuestionCard`: Compact one-question-at-a-time prompt card modeled for narrow chat widths (`questions`, `activeIndex?`, `answersPath?`, `status?`, `allowSkip?`, `allowDismiss?`, `backLabel?`, `skipLabel?`, `continueLabel?`, `submitLabel?`, `submittedTitle?`, `submittedSubtitle?`, `submitAction?`, `dismissAction?`, `confirm?`). Renders interactive step dots (`tablist`), tabular `1/N` step count with polite live-region announcements, clickable last-step skipped counter, single-select radio options with `1-9` shortcuts, optional custom answer input, answer-preserving `Back`, `Skip`, and final `Send` submission. Zero-LLM step and answer persistence via `chat.a2uiPatchData`; never steals focus on mount and hands keyboard focus to the active step on navigation. Also available as the signed Marketplace recipe `botkins/question-card`.
+     - `QuestionCard`: A single scrolling form with radio options, optional custom answers and one Send action. Required questions must have an answer. Desktop number shortcuts apply to the focused question. The existing `answersPath`, `activeIndex` and action bindings remain compatible with older clients. Also available as the signed Marketplace recipe `botkins/question-card`.
    - **Editorial Atoms (`minCatalogVersion: 2`):**
      - **Editorial `Text` variants:** `eyebrow` (quiet 12px muted category label), `meta` (italic serif metadata using `Lora` italic on Desktop and platform serif italic on Mobile), and `tabular` (`tabular-nums` figures and timestamps).
      - `Collapsible`: Zero-LLM inline disclosure container (`label`, `expandedLabel?`, `defaultOpen?`, `openPath?`, `variant?: "subtle" | "row" | "card"`, `child` / `children`). Toggles locally with smooth disclosure on Desktop and Mobile, persists `openPath` via `chat.a2uiPatchData`, and falls back to plain-text lines in `summarizeA2uiSurface`.
@@ -21,7 +21,7 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
    - **`NutritionFacts`:** Draws an FDA-style label: `title` (default "Nutrition Facts"), `subtitle`, `servings`, `servingSize`, `calories`, `nutrients` rows `{ name, amount?, dailyValue?, indent?: 0-2, bold? }` (bold defaults on at indent 0; a numeric `dailyValue` gets a `%`), optional `vitamins` rows below a thick rule, and an optional `footnote`. Rows can be literal or `{"@path"}` bound. It always renders as a white printed label, in every theme.
    - **Living-Card Primitives:** `ScheduleStrip`, `Checklist`, `ActionRow`, `PipelineStepper`, `TriageList`, `ControlGrid`, `CompareCards`, `SlotGrid`
    - **Focus Deck & Tactile Primitives:**
-     - `CardDeck`: Multi-step peeking card carousel with a segmented top progress rail (active pill + completed checkmarks), spring snap physics on Mobile, arrow/keyboard navigation on Desktop, auto-advance on step completion or skip, an "All done!" completion summary card, and persisted deck progress over `chat.a2uiPatchData`.
+     - `CardDeck`: A vertical list of steps with individual completion and skip controls, a completion summary and persisted progress over `chat.a2uiPatchData`.
      - `HeroArtifact`: Visual deck and card header mini-widgets across 8 variants (`calendar`, `weather`/`alert`, `receipt`/`bill`, `pr-checks`, `home-scene`, `habit-rings`, `bot-team`, `metric-hero`) and 5 pastel/glass tone surfaces (`lavender`, `sage`, `peach`, `blue`, `neutral`) adapted for Light, Mesh, and Dark themes.
      - `OptionList`: Selectable option rows supporting `presentation: "inline"` or `presentation: "sheet"` (translucent blurred bottom-sheet picker on Mobile and blurred popover/modal picker on Desktop) with lime active-pill chips, `@path` + `labelPath` patching via `chat.a2uiPatchData`, and live `Button.labelTemplate` updates.
    - **Zero-LLM Living State:** Interactive selections, checklist toggles, triage resolutions, and control tiles persist directly into `surface.dataModel` over `chat.a2uiPatchData` without starting an LLM turn, syncing live across Desktop and Mobile.
@@ -31,6 +31,19 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
    - Mix components from multiple catalogs in one surface via `createSurface.catalogId` and per-component `@catalogId`.
    - Attach inline catalog definitions (`$schema`, `$id`, `catalogId`, `components`, `functions`) via `render_ui({ messages, inlineCatalogs })`.
    - Unknown catalogs or components automatically fall back to a safe plain-text summary + clickable action buttons and never crash.
+
+## When a card needs a response
+
+Use a status card for a notification. Add a link if there is somewhere useful to go. Omit the button row when there is nothing to do. A `dismiss` button is optional and stays on the card. Do not send a one-option `QuestionCard` to acknowledge a report.
+
+| Card intent | Chat | Inbox |
+| --- | --- | --- |
+| Status, receipt, link or acknowledgment | Inline. A single acknowledgment question shows the message without a submission form. | No decision or badge. |
+| Optional tool, picker, tracker, preference or shortcut | Use the control directly. Its own confirmation still applies. | No decision just for having controls. |
+| Unanswered question, approval, checkout review, explicit choice or form with a submit action | A response sheet collects the decision. Opening a link does not submit it. | The host projects an outstanding action for eligible people. Opening the request takes you to its original controls. |
+| Completed, dismissed or dispatched card | History, with the available receipt or destination. | No pending action. |
+
+Prefer `ApprovalCard` or `QuestionCard` for a decision. Use `ActionRow` for explicit alternatives and a named submit event for forms. The host evaluates the rendered tree, dynamic status and row-specific receipts. Clearing a suggestion never submits it. Protected checkout requires its own explicit approval.
 
 ## In-Place Mutation Loop
 

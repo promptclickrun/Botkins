@@ -24,7 +24,10 @@ export const MODES = ["off", "view", "control"];
 const NEED_RECORDING = "Allow screen recording for this app in System Settings › Privacy & Security.";
 const NO_VIEWING = "Viewing the screen isn't available in this app yet.";
 const POLL_MS = 300;
+const MAX_POLL_MS = 1500;
 const WAIT_MS = 1500;
+const CONGESTED_WAIT_MS = 350;
+const CONGESTED_STEP_MS = 50;
 const VIEWER_MS = 5000;
 const DISPLAYS_TTL = 5000;
 const LOOKUP_TTL = 5000; // how long info() reuses what it learned about permissions
@@ -34,7 +37,28 @@ const MAX_JPEG = 3 * 1024 * 1024;
 
 const clamp = (value, low, high, fallback) => (typeof value === "number" && Number.isFinite(value) ? Math.min(high, Math.max(low, Math.round(value))) : fallback);
 const clampFraction = value => Math.max(0, Math.min(1, value));
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class Superseded extends Error {}
+
+function sleepReader(ms, reader) {
+  if (ms <= 0 || reader.superseded) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      if (reader.wake === done) reader.wake = null;
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    reader.wake = done;
+  });
+}
+
+function pressureSized(size, level) {
+  if (!(level >= 0.35)) return size;
+  if (level >= 0.7) return { maxWidth: Math.min(size.maxWidth, 640), quality: Math.min(size.quality, 34) };
+  return { maxWidth: Math.min(size.maxWidth, 960), quality: Math.min(size.quality, 44) };
+}
 
 /** The size of a JPEG, read from its header. */
 export function jpegSize(bytes) {
@@ -95,9 +119,9 @@ export class Screen {
    * @param options.paired   (deviceId) → whether that phone is still paired.
    * @param options.log      Where a failure in a timer is written. Timers never throw.
    */
-  constructor({ adapter = () => undefined, mode, inject, emit = () => {}, paired = () => true, log = () => {}, dirs, platform = process.platform, idleMs = VIEWER_MS, workingTab }) {
+  constructor({ adapter = () => undefined, mode, inject, emit = () => {}, paired = () => true, pressure = () => ({ level: 0, congested: false }), log = () => {}, dirs, platform = process.platform, idleMs = VIEWER_MS, workingTab }) {
     this.tab = new ScreenTab(this, workingTab);
-    Object.assign(this, { adapter, mode, emit, paired, log, dirs, platform, idleMs });
+    Object.assign(this, { adapter, mode, emit, paired, pressure, log, dirs, platform, idleMs });
     this.held = null; // { deviceId, display, x, y } while a phone holds the mouse button down
     this.inputs = new Set(); // includes the batch currently being injected
     this.lookups = null;
@@ -268,16 +292,48 @@ export class Screen {
     entry.sizes.delete(key);
     entry.sizes.set(key, cursor);
     if (entry.sizes.size > MAX_SIZES) entry.sizes.delete(entry.sizes.keys().next().value);
-    return { seq: cursor.seq, jpeg, width: Number(shot.width) || 0, height: Number(shot.height) || 0 };
+    const width = Number(shot.width) || 0;
+    const height = Number(shot.height) || 0;
+    entry.lastWidth = width;
+    entry.lastHeight = height;
+    return { seq: cursor.seq, jpeg, width, height };
+  }
+  readPressure(via) {
+    try {
+      const raw = this.pressure(via);
+      if (typeof raw === "number") {
+        const level = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
+        return { level, congested: level >= 0.7 };
+      }
+      const level = Number.isFinite(raw?.level) ? Math.max(0, Math.min(1, raw.level)) : 0;
+      return { level, congested: Boolean(raw?.congested) };
+    } catch {
+      return { level: 0, congested: false };
+    }
+  }
+  async waitForHeadroom(via, reader, check) {
+    let load = this.readPressure(via);
+    if (!load.congested) return load;
+    const deadline = Date.now() + CONGESTED_WAIT_MS;
+    while (load.congested && Date.now() < deadline) {
+      check();
+      await sleepReader(Math.min(CONGESTED_STEP_MS, Math.max(0, deadline - Date.now())), reader);
+      check();
+      load = this.readPressure(via);
+    }
+    return load;
   }
   /** A relay connection can carry thousands of frames before it disconnects. Observe it once. */
   connection(gone) {
     if (!gone) return;
     let connection = this.connections.get(gone);
     if (!connection) {
-      connection = { closed: false };
+      connection = { closed: false, readers: new Set() };
       this.connections.set(gone, connection);
-      gone.then(() => { connection.closed = true; });
+      gone.then(() => {
+        connection.closed = true;
+        for (const reader of connection.readers) reader.wake?.();
+      });
     }
     return connection;
   }
@@ -333,17 +389,38 @@ export class Screen {
     return this.botActivity;
   }
   /** An interactive viewer waits for a change. A paced preview (wait: false) samples once. */
-  async frame(deviceId, options, gone) {
+  async frame(deviceId, options, gone, via = "http") {
     this.stillAllowed(deviceId);
     const o = options && typeof options === "object" ? options : {};
     const size = { maxWidth: clamp(o.maxWidth, 480, 1920, 1280), quality: clamp(o.quality, 30, 85, 60) };
     const after = typeof o.after === "number" && Number.isFinite(o.after) ? o.after : null;
     const connection = this.connection(gone);
-    const reader = { deviceId };
+    // An initial capture can be shared. Only replace refreshes of the same display.
+    const displayKey = typeof o.display === "string" ? o.display : "";
+    for (const existing of [...this.readers]) {
+      if (existing.deviceId !== deviceId || existing.displayKey !== displayKey || !existing.refresh) continue;
+      existing.superseded = true;
+      this.readers.delete(existing);
+      existing.wake?.();
+    }
+    const reader = { deviceId, displayKey, refresh: after !== null, superseded: false, wake: null };
     this.readers.add(reader);
+    connection?.readers.add(reader);
+    let pickedDisplay = typeof o.display === "string" && o.display ? o.display : "1";
     const check = () => {
       this.stillAllowed(deviceId);
+      if (reader.superseded) throw new Superseded();
       if (!this.readers.has(reader) || connection?.closed) throw new Failure("Screen viewing stopped.");
+    };
+    const unchangedReply = (displayId, activity) => {
+      const entry = this.shots.get(displayId);
+      return {
+        seq: after,
+        display: displayId,
+        width: entry?.lastWidth ?? 0,
+        height: entry?.lastHeight ?? 0,
+        ...(activity && { activity }),
+      };
     };
     try {
       const activity = this.recentActivity();
@@ -362,16 +439,22 @@ export class Screen {
         };
       }
       const display = await this.pick(o.display);
+      pickedDisplay = display.id;
       check();
       this.watch(deviceId);
-      let shot = await this.grab(display.id, size, check);
+      let load = await this.waitForHeadroom(via, reader, check);
+      if (load.congested && after !== null) return unchangedReply(display.id, activity);
+      let shot = await this.grab(display.id, pressureSized(size, load.level), check);
       const until = Date.now() + WAIT_MS;
       const startActivitySeq = this.activitySeq;
       while (o.wait !== false && shot.seq === after && this.activitySeq === startActivitySeq && Date.now() < until) {
         check();
-        await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())));
+        const pollMs = Math.min(MAX_POLL_MS, Math.round(POLL_MS * (1 + load.level)));
+        await sleepReader(Math.min(pollMs, Math.max(0, until - Date.now())), reader);
         check();
-        shot = await this.grab(display.id, size, check);
+        load = this.readPressure(via);
+        if (load.congested && after !== null) return unchangedReply(display.id, this.recentActivity());
+        shot = await this.grab(display.id, pressureSized(size, load.level), check);
       }
       check();
       const latestActivity = this.recentActivity();
@@ -396,7 +479,14 @@ export class Screen {
       return { seq: shot.seq, display: display.id, width: shot.width, height: shot.height,
         ...(shot.seq !== after && { jpeg: shot.jpeg.toString("base64") }),
         ...(latestActivity && { activity: latestActivity }) };
+    } catch (error) {
+      if (error instanceof Superseded) {
+        if (after !== null) return unchangedReply(pickedDisplay, this.recentActivity());
+        throw new Failure("Screen frame superseded.");
+      }
+      throw error;
     } finally {
+      connection?.readers.delete(reader);
       this.readers.delete(reader);
     }
   }
@@ -430,7 +520,11 @@ export class Screen {
     viewer.timer.unref?.();
   }
   stop(deviceId) {
-    for (const reader of this.readers) if (reader.deviceId === deviceId) this.readers.delete(reader);
+    for (const reader of [...this.readers]) {
+      if (reader.deviceId !== deviceId) continue;
+      this.readers.delete(reader);
+      reader.wake?.();
+    }
     this.endViewer(deviceId);
   }
   endViewer(deviceId) {
@@ -447,7 +541,10 @@ export class Screen {
   stopAll() {
     this.tab.drop();
     this.video.closeAll();
-    this.readers.clear();
+    for (const reader of [...this.readers]) {
+      this.readers.delete(reader);
+      reader.wake?.();
+    }
     for (const id of [...this.viewing.keys()]) this.stop(id);
     this.cancelInput();
   }

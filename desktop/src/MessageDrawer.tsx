@@ -129,7 +129,11 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
       setSavingRemind(false);
     }
   };
-  const send = (emoji: string) => react && run(() => react(emoji));
+  const send = (emoji: string) => {
+    if (!react) return;
+    if (target.mine === emoji && !window.confirm("Remove your reaction?")) return;
+    run(() => react(target.mine === emoji ? "" : emoji));
+  };
   const take = (text: string) => {
     setTyped(text);
     const emoji = firstEmoji(text);

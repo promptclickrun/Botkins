@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { computerLine, DRAWER_RECENT, drawerThreads } from "../src/features/home/drawerModel";
-import { needsYouList } from "../src/features/home/needsYou";
+import { needsYouList } from "../src/features/home/needsYouList";
 
 test("the drawer lists pinned threads, then the latest, without archived or routine chats", () => {
   const chats = [

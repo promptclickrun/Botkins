@@ -519,6 +519,7 @@ test("MediaCarousel renders a bordered pill bar whose active and inactive dots m
   let currentColors: Colors = THEMES[0].light;
   const icon = () => el("Icon");
   const { MediaCarousel } = phoneModule("../src/features/artifacts/ArtifactBits.tsx", {
+    "../chat/GifMedia": { useGifMotion: () => ({ visible: true, play: false }) },
     "expo-image": { Image: "Image" },
     "lucide-react-native": { CircleAlert: icon, File: icon, FileCode: icon, FileText: icon, Film: icon, Folder: icon, Image: icon, Maximize2: icon, Music: icon, Package: icon, Play: icon, Share: icon },
     "react-native": { View: "View", FlatList: (props: Record<string, unknown>) => el("FlatList", props) },
@@ -624,6 +625,7 @@ test("InlineMedia plays videos inline via NativeVideo on tap instead of navigati
   const galleryOpens: string[] = [];
   let cachedUri: string | undefined;
   const { InlineMedia } = phoneModule("../src/features/artifacts/ArtifactBits.tsx", {
+    "../chat/GifMedia": { useGifMotion: () => ({ visible: true, play: false }) },
     "expo-image": { Image: "Image" },
     "lucide-react-native": { CircleAlert: icon, File: icon, FileCode: icon, FileText: icon, Film: icon, Folder: icon, Image: icon, Maximize2: icon, Music: icon, Package: icon, Play: icon, Share: icon },
     "react-native": { View: "View", FlatList: (props: Record<string, unknown>) => el("FlatList", props) },

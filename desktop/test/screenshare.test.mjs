@@ -149,7 +149,10 @@ test("stopping during a capture cancels that viewer's wait even when the same ph
   };
   const screen = new Screen({ dirs: [], adapter: () => adapter, mode: () => "view" });
   t.after(() => screen.dispose());
-  const first = await screen.frame("phone", {});
+  const gone = Promise.withResolvers();
+  const [first, shared] = await Promise.all([screen.frame("phone", {}, gone.promise), screen.frame("phone", {}, gone.promise)]);
+  assert.ok(first.jpeg && shared.jpeg);
+  assert.equal(captures, 1);
   const old = screen.frame("phone", { after: first.seq });
   await started.promise;
   screen.stop("phone");

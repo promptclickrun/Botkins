@@ -4,13 +4,33 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+`settings.chatDisplay.realtimeReactions` defaults to true. When false, the host holds reactions for the next regular turn. In `reactToMessage`, an empty emoji clears the caller's reaction. Repeating a set or clear leaves the message unchanged. Older hosts reject the clear operation.
+
+Send an optional fifth argument `writeId` as `<client-session UUID>:<positive sequence number>`. Increment the sequence for each new choice and reuse the same ID on retry. The host remembers the highest sequence per message, actor and client session even after removal. Older clients without IDs retain arrival ordering.
+
 ### Simulator controls
 
 Owner-only `simulators.frame` can include `inputMode` (`touch`, `actions`, `preparing`, or `unavailable`) and `inputError` from the computer running the device. Missing mode means legacy tap/swipe. Only when the Link host advertises `simulator-touch-v1` and the frame says `touch`, send `simulators.input` actions `{kind:"touch", phase:"begin"|"move"|"end"|"cancel", gestureId, x, y}`. Use a fresh 1-64 character ASCII alphanumeric, dash or underscore ID per contact and normalized coordinates in the displayed image. Serialize each contact, coalesce pending moves, and release on cancellation or disconnect. A successful frame does not acknowledge input.
 
+### Private Wallet profile
+
+Only the owner's phone or desktop can call `walletProfile()` and `walletSaveProfile(profile)` on the selected Settings computer. Require `wallet-profile-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` covers Stripe Link and does not imply profile support. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.
+
+Both calls return `WalletProfile` from `desktop/src/shared/walletProfile.ts`: `revision`, `contact`, `addresses`, and `defaultAddressId`. Save the complete profile with the revision you read. If the revision is stale, reload before saving again. Send these details only in the sealed call and reply. Keep them out of sync parts, logs, chat, agent tools, and the terminal control socket.
+
+### Shop wallet
+
+Only the owner's phone or desktop can call `shopWalletStatus()` and `shopWalletAction(input)` on the selected Settings computer. Require `shop-wallet-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` and `wallet-profile-v1` do not imply it. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.
+
+Both calls return `ShopWalletStatus` from `desktop/src/shared/shopWallet.ts`. `input` is one `ShopWalletAction`: `action` is `connect`, `disconnect`, `refresh`, `grant`, `revoke`, or `verify`, with `id`, `shop`, `currency`, `limit`, `perOrder`, `period`, and `intent` as that action needs. Amounts are positive integers in minor units. Open `approvalUrl` only on the owner's tapping device, and never copy it to chat, surfaces, or the model. Tokens never leave the host. Keep both calls out of agent tools and the terminal control socket.
+
 ### Private Link checkout reviews
 
 Only the owner can act on a host-issued payment review. On an explicit Review in Link tap, a client that can open Link locally sends `context: { openOnDevice: true }` with the existing `chat.a2uiAction` event. Only the matching `route: "payment"` reply may carry `reviewUrl`. The client checks the Link origin and opens the URL on the tapping device. Never copy that URL to chat, a surface, history, analytics, or the model. Clients that do not request a local link keep the host opening behavior. A tap is not approval: the host verifies the spend with Link and checks the order again before any purchase.
+
+For a protected Wallet purchase, `payment_wallet` with `{ openWallet: true }` returns a private `walletReview` on the payment route. Show the host's order and masked choices in the native sheet. Only a direct Approve tap sends `{ review, decision: "approve", card }` on the same event. `review` and `card` are single-review random identifiers. Deny or dismiss sends `{ review, decision: "deny" }`. Another review replaces the first. Clients without the sheet cannot approve. Never persist the review reply or send it to the agent.
+
+When masks match, the host can include a safe `nickname` in the private reply. Require a selection when multiple cards are listed. Disable choices with an `unavailable` message and show the reason. The host rejects those choices even if the client ignores the message. Required card fields come from the protected browser inspection. Never request a missing security code in chat.
 
 ## Words
 
@@ -27,6 +47,7 @@ Only the owner can act on a host-issued payment review. On an explicit Review in
 | `client.ts` | `pair()`, `findHost()`, `LinkClient` (session, calls, sync), `LinkError`, `Pairing`. |
 | `crypto.ts` | X25519, HKDF-SHA256, ChaCha20-Poly1305 (the `@noble` packages). |
 | `relay.ts` | `relayFetch()`: the same sealed requests over the relay's socket. |
+| `peer.ts` | Optional WebRTC DataChannel peer transport (`peer-v1`) with chunked E2E Link framing and ICE policy. |
 | `pairing.ts` | `parsePairingUrl()` (the QR code's link), `normalizeHost()`, `formatCode()`. |
 | `types.ts` | Every part and every call, typed (`Parts`, `Calls`). |
 
@@ -62,6 +83,8 @@ Errors are `LinkError` with a `code`: `"code"` (wrong code), `"closed"` (the cod
 
 ## Sessions and calls
 
+For staged `link.upload` transfers, a nonfinal reply with `acceptsOffset: true` permits subsequent parts to include `offset` (the acknowledged byte count). The host accepts the next offset or returns the previous receipt for an identical last part, scoped to the device and transfer ID. Different bytes or gaps fail. A client may retry a lost continuation once on the same host. Never retry an unnumbered append. Older hosts ignore extra fields, so wait for the positive acknowledgement first.
+
 ```ts
 const client = new LinkClient(pairing, {
   fetch,                         // or relayFetch(fetch, { WebSocket }) to also reach the host through the relay
@@ -80,8 +103,28 @@ client.watch([chatId]);                                       // at most 4 chats
 - **State arrives by itself.** The client follows named parts (`meta`, `settings`, `bots`, `chats`, `live`, `runs`, `panels`, `board`, `tasks`, `projects`, `mcp`, `skills`, `phones`, `asks`, `voice`, `credentials`, `host`, `proactive` (the Proactive agent: the computer's switch and each proactive bot's settings and log, "proactive-agent-v2"; see below), …). After any change on the host, every connected client is sent the parts that changed. Do not update state by hand after a call.
 - **Every client is served alike.** A streaming reply (`live.streams[chatId]`, `run:<id>`), the task board (`tasks`) and Today (`board`, `panels`) reach every connected client, not only the one that acted.
 - **Calls from two clients at the same moment** are handled one after another by the host's app. Each call is one change; no call spans two requests. A client must not assume it is the only one acting: read the parts after a call, do not keep its own copy as the truth.
+
+### Staged requests
+
+An owner request with `group` advertises staged responses. Its outer `kind: "permission"` keeps the whole group private on older clients. Only the outer ID is actionable. Render `group.items` in order. Never send a single approval, cancellation or answer for a group. Opening and closing it do not respond.
+
+Sync one selection with `respond(id, {action: "draftGroup", groupId, revision, requestId, stepId, indices, skipped})`. `stepId` is empty for a single prompt. Indices refer to displayed options, or Allow once, Decline, then Remember if offered. The host advances `revision` on each accepted edit. Never sync typed text. A draft cannot release a tool.
+
+When `restored` is true, show Respond without opening the sheet automatically. A restored wait keeps its ID and advances its revision. Discard stale responses. An `ownerOnly` recheck is a question, not a permission. Only the owner may choose to request new decisions or stop. A recheck never submits the previous answers.
+
+The Watch snapshot can include `chat.requestId` for **Open on iPhone**. It carries no draft or authorization. The phone accepts the optional ID only for its selected chat and a synchronized, online, unexpired request. Older Watch clients can still open the chat without a request ID. The old `richCards` display field remains readable on the wire for older clients but no longer hides content on this phone.
+
+Group notifications and Live Activities use `k: "open"`. A tap opens the matching pending request on the originating computer. The phone discards a queued single-item answer if the request now requires full review. The Gadget receives only `{id, kind: "open", title}` for a group. Its existing form handoff directs you to the phone or computer. It cannot approve the outer permission or display the individual answers.
+
+Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, responses})`. Use the unscoped `groupId` from the group and a new UUID per submission. Retry the same envelope after a lost acknowledgment. Each response names `requestId` and contains the original `action` and optional `value` or `answers`. A stale revision, missing answer or invalid decision rejects the entire submission. A receipt confirms acceptance, not execution. Ordinary A2UI events cannot submit requests.
 - `LinkClient` reconnects by itself. Call `client.wake()` when the app comes to the front or the network changes.
 - `state === "revoked"` means the host no longer knows this device. Delete the stored `Pairing` and show the pairing screen. Do not retry.
+
+## Home Screen widgets (`home-widgets-v1`)
+
+A `render_widget` draft is a chat card with an optional `widget` and ordinary fallback blocks. A preview does not start a routine. Only a trusted owner device can call `chat.saveWidget(chatId, cardId, options)` in a private owner chat. The host looks up the original card, never accepts replacement items or refresh instructions from the client, and returns `{ id, title }`. `options` contains `title`, `size`, `style`, `showNotes`, `showJoin`, `everyMinutes` and the `revision` seen in the card (zero for a draft). Pass `{ remove: true, revision }` after confirmation to stop the refresh and forget the saved widget. An obsolete revision fails rather than replacing a newer edit. Use the chat's computer. Older clients can still read the fallback blocks.
+
+Only owners receive the `homeWidgets` part. Each row has the card `id`, `chatId`, `updatedAt` in milliseconds, the saved display options, `kind`, optional `source` label and `items`. The host keeps the routine and tool access. A connected refresh can change the items of that widget only. The phone writes display data after an authenticated sync, keyed by computer and widget, without refresh instructions. The launcher controls size and update delivery. Local scores stay on the phone.
 
 ## Profile-bound Link enrollment (`profile-v1`)
 
@@ -174,6 +217,14 @@ A watched chat's context window comes in its own part `context:<chatId>` (the `C
 
 A client may send `chatPages: "delta"` on sync or follow. After seeding a watched `chat:<chatId>` with its authorized `ChatDetail` (in the session's light or full step projection), the host keeps a bounded per-session LRU of recent chat page baselines (up to 12 chats / 2 MiB) and may return `{ patch: "chat", base, from, total, set?, append?, runs?, todos?, pane? }`. `base` must match the version the client acknowledged for `chat:<chatId>`. `from` and `total` move monotonically forward without a gap (`from <= prevEnd`); `set` holds `{ at, message }` edits to existing global indices within the new window, `append` holds newly added tail messages, `runs` uses the same keyed `set`/`remove`/`order` rules as run summaries, and `todos` and `pane` appear only when changed (`null` clears them). When a previously watched chat is re-watched unchanged (even if its host part version moved after eviction), the host omits `chat:<chatId>` from `parts` while advancing its version in `v`, and the client advances its baseline version with zero bytes sent. Any base mismatch, fork switch, layout bump, shrink, gap, deletion (`null`), or larger patch falls back to a complete `ChatDetail`. Clients and hosts without the option continue to exchange whole pages.
 
+### Persisted cold resume
+
+A client may keep a non-secret resume checkpoint beside its local display cache for each manual pairing: `{ epoch, deviceId, member?, chatSummaryDeltas?, have }`. Profile enrollments and hosted demos keep none. `have` may name only parts stored complete and unmodified in the local cache (`bots`, `settings`, `spaces`, `sections`, `chatSections`, `projects`, and `chats` only when every row is present, no `inboxActions` were stripped, and the projection matches `chatSummaries: "delta"`). `meta`, `live`, `runs`, `tasks`, `team`, `asks`, `credentials`, and trimmed or device-only `chat:<id>` pages are never acknowledged from disk. Cached state is for display only (`hydrated`); writes, approvals, settings edits, and widgets still wait for a live authenticated sync (`synced`).
+
+When a new session opens on the same `epoch`, the client sends its checkpoint's `have` map on the first `link.sync` (and seeds its raw `chats` delta baseline when `chatSummaries: "delta"` matches). A different `epoch`, a different `deviceId` or `member` role, or any tampered/missing cached part drops the checkpoint and fetches a complete snapshot. On revocation (`403 unknown_device` or `profile_revoked`), unpairing, or re-pairing a host with a new device identity, the client discards both in-memory baselines and persisted caches.
+
+The host validates `have` on `link.sync` and `link.follow` as a plain map of at most 256 keys (1–160 UTF-16 units each) with non-negative safe integer versions no greater than the host's current version under the matching `epoch`, after device authentication and per-principal view filtering. Role, permission, admin-mode, or data changes advance part versions so the host delivers the updated authorized parts; parts withdrawn from the principal's view are dropped from cached views and omitted from `v` so the client removes them. When `have.chats` matches the authorized `chats` version on a `chatSummaries: "delta"` session, the host primes that session's chat summary baseline from the authorized part so the next chat change travels as a row patch. Earlier hosts already check `epoch` and `have` per part and fall back cleanly to full lists when needed.
+
 ### Light steps (`step-details-v1`)
 
 Most of a long turn's bytes are the inputs and outputs of its steps, and a chat shows them only when a step is opened. A client that sends `steps: "light"` in the `link.sync` argument gets `chat:<id>` and `run:<id>` with light steps: a step keeps its `input` and `output` only when each is at most 400 characters, when the step is a question the bot asked (`ask_user`, `ask`), or when it started a helper. Any other step comes without them and says `more: true`. `link.messages` answers in the form the session follows in.
@@ -202,11 +253,11 @@ A working run's reasoning travels in a separate `reasoning:<chatId>` part for ea
 
 When the live thinking preview exactly matches the latest 4,000 characters of that reasoning, `text:<chatId>` carries `preview: {run, botId?}` with an empty thinking body. The phone rebuilds the preview from the indicated run and speaker and acknowledges the empty wire body. A provider-specific preview still travels as text. Sliding a reasoning preview leaves the reply cursor intact.
 
-A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 250 ms. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
+A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 125 ms when healthy, slowing smoothly under transport or bulk transfer pressure. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
 
 A host with `text-streaming-off-v1` accepts `text: false`. It sends boolean live indicators and clears any held text cursor once. Text growth alone leaves the long poll open. The finished reply arrives whole in the chat page. When the phone requests detailed thinking without partial replies, growth of an existing thought uses the same two-second interval as in a streaming chat. A new or finished thought, a request or any other structural update can carry the latest text immediately.
 
-A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first reply text can go immediately. Later appends normally travel every 250 ms directly or 650 ms through the relay, even when other parts change. Each update includes all available reply text except a trailing high surrogate. The phone advances its cursor only by the suffix it received. Thinking chunks use sentence or line boundaries and a two-second interval. Unfinished thinking can go after six seconds or 1200 UTF-16 units. Older hosts may wait for word boundaries or use different intervals. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
+A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first reply text can go immediately. Later appends adapt to route and transport pressure: 125 ms on a healthy direct link (100-150 ms) and 200 ms on a healthy relay link (150-250 ms), stretching smoothly up to 600 ms direct or 900 ms relay when socket buffers, RTT or concurrent bulk transfers create pressure, even when other parts change. Each update includes all available reply text except a trailing high surrogate. The phone advances its cursor only by the suffix it received. Thinking chunks use sentence or line boundaries and a two-second interval. Unfinished thinking can go after six seconds or 1200 UTF-16 units. Older hosts may wait for word boundaries or use different intervals. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
 
 ### What a client may call
 
@@ -223,6 +274,8 @@ With `client-message-id-v1`, a client may include a locally generated `clientMes
 `send` accepts optional `promptTags: string[]` containing recognized inline labels from the message. The host keeps up to 64 distinct labels of at most 512 characters each on the user message for display. Older clients ignore the field. Labels have no effect on routing, command execution or record access. A picked record still needs its `mentions` entry and a pull request travels as a Markdown link.
 
 With `main-chat-v1`, `mainChat(botId)` returns the caller’s private, stable Main chat, creating it if needed. A summary marked `main` carries `activeFork` and `forks` (id and name). `changeMainFork(chatId, action, value?, expectedFork?)` resets context, forks at a zero-based message index, or switches to a saved fork id (actions `reset`, `fork`, `switch`). A chat detail includes its active fork so earlier pages from different forks never join. `createChat` and `forkChat` still create separate chats. `setProactiveChatMode("main" | "new")` sets the authenticated person's chat delivery preference across bots. Their `proactive.chatMode` follows in sync.
+
+Main chat summaries with `canvasClear` support `changeMainFork(id, "clear" | "show", null, activeFork)`. A null marker means all messages are visible. Otherwise `{ before, at }` gives the first visible absolute message index and the clear time in Unix milliseconds. Only the creator can change it. This never resets a session or renumbers history.
 
 With `chat-title-regeneration-v1`, `regenerateChatTitle(chatId)` asks the host's summarizer to generate and save a title and returns the title. Only the chat's starter or the owner can request it. It needs a message to summarize and does not change the automatic naming setting or add a turn.
 
@@ -563,7 +616,7 @@ type AppUpdate = {
 
 Held log entries and trace candidates can include a host-defined `detailCode`. For a budget hold (`budgetReached: true` or `detailCode: "budget_reached"`), owners with `self-improvement-v1` and `upkeep-v1` can open the bot's Daily upkeep limit. `botLearning` reports `upkeepLearningPaused: true` when learning has spent its share but verification can still run. Older hosts may omit these fields. Treat unknown codes as generic holds. Never show raw provider text.
 
-`setSourceRecordTypes(kind, target, types)` is owner-only. Use `mcp` with a server ID, `composio` with a toolkit slug or `mac` with a Mac source when `settings.sourceRecordTypes.mac` is present. `null` lets the upkeep model decide. An empty array permits leads only. A nonempty array selects primary record types. This does not enable background reads. A held check with `reason: "verifier_unavailable"` means the upkeep model could not return a usable verdict. The log entry includes `budgetReached: true` when the bot has reached its daily upkeep limit. The Link never sends its private evidence packet.
+`setSourceRecordTypes(kind, target, types)` is owner-only. Use `mcp` with a server ID, `composio` with a toolkit slug or `mac` with a Mac source. `null` clears guidance, `[]` asks for caution and strings describe what the owner finds useful about the source. Existing lists remain readable. These hints neither grant access nor decide what can surface. Older hosts may reject unfamiliar labels. A held check with `reason: "verifier_unavailable"` means the upkeep model could not return a usable verdict. The Link never sends its private evidence packet.
 
 Experimental. Each proactive bot has its own recipient, managed routine and gate. A clock tick checks for relevant changes and due work without using a model. Hosts with `proactive-learning-v1` also ground suggestions in personal context and learn from ratings.
 
@@ -573,9 +626,9 @@ Experimental. Each proactive bot has its own recipient, managed routine and gate
 - **A member is sent** the switch, the whole entry of each bot their role manages whose agent is theirs (without `person`, and with `mine: true`), and for a bot whose agent is another person's only `{ enabled, taken: true }`. Never the owner's or another member's settings, rules or log.
 - **Whose agent it is.** A member's agent hears only of runs and questions in chats that member is part of, for bots their role sees. It never hears of the owner's tasks or of approvals and secure inputs (only the owner answers those), and it never looks around the computer's own tools and accounts (`sweepHours` stays 0, `tasks` is not watched). Its routine and chat are the member's (`createdBy`), and its alerts are a message in that member's chat with the bot (`deliver: "chat"`) or a card in that member's own Feed (`deliver: "feed"`, with `today` view). It pauses while the member's role stops managing the bot. The owner's agent hears of the owner's own chats and of what only the owner can answer.
 
-With `proactive-learning-v1`, `watch` also accepts `context`. This enables wakes on changes to personal context and a one-shot review of evidence at a later time. A review runs on the first eligible tick after the requested instant. A check can use the bot's recent private conversations with its recipient and their open goals with that bot. Only the owner's agent receives the bot's saved memory, USER.md preferences and enabled read connectors. Existing saved watches retain their selections.
+With `proactive-learning-v1`, `watch` also accepts `context`. This enables wakes on changes to personal context. A one-shot follow-up can also revisit a watched signal or an authorized lookup without `context`. It runs on the first eligible tick after the requested instant. The lookup plan stays on the host. Only the owner's agent receives the bot's saved memory, USER.md preferences and enabled read connectors. Existing saved watches retain their selections.
 
-The bot returns up to four proposals with evidence references. The host chooses the highest-scoring eligible suggestion, withholds repeats, and can stay quiet. Each entry may include `nextReviewAt`, `learning: { rated, preferred, retired, evaluation? }` and `log[].score` (0–100). Additional wake reasons are `context` and `review`. `evaluation` gives the training and held-out sample counts (`trained`, `tested`), the mean squared errors of the default, incumbent and challenger (`baseline`, `previous`, `challenger`) and whether the challenger was `promoted`. The host keeps raw evidence and individual training examples out of this part.
+The bot chooses topics and sources and orders suggestions by usefulness. The host checks access, silence rules, freshness and delivery receipts. `log[].decision` can explain a quiet check. Ignore historical `score` values. `nextReviewAt` is a planned follow-up. `learning: { rated, preferred, retired, evaluation? }` summarizes feedback. The legacy `retired` field means less helpful, not forbidden. Raw evidence and training examples stay on the host.
 
 Existing `reactToMessage` and `boardAct` calls handle feedback at the delivery site. The host links the delivery to its run and uses only the intended recipient's thumbs. A changed rating replaces the previous label. A neutral chat reaction or a removed Feed vote clears it. A shared Feed receives personal suggestions through a private chat instead. Forgetting the bot's proactive settings clears its learning state.
 
@@ -625,7 +678,9 @@ A gadget is a small device with a microphone, a speaker and maybe a screen that 
 
 ## The relay
 
-Away from the host's network a client goes through the relay (`relay.botkins.app`). The host lists it as one more address, `relay!<room>@<host>`, and `relayFetch` carries the same sealed requests over a socket. The relay sees sizes and timing, never contents. A room takes 16 client sockets at once (8 from one address). The relay is off until the person turns it on on the host.
+When allowed, the host lists the relay as one more address, `relay!<room>@<host>`, and `relayFetch` carries the same sealed requests over a socket. The relay sees sizes and timing, never contents. A room takes 16 client sockets at once (8 from one address). New hosts allow the relay while Link is enabled. Existing hosts need a saved opt-in. Opting out removes the advertised route and closes the relay sockets without changing the pairing or notification registrations.
+
+An authenticated `hosts` array replaces the saved relay entries, even when empty. An older host that omits `hosts` leaves the saved routes alone. Local discovery cannot add a relay. Direct discovery and authentication get a combined 250 ms head start. A foreground sync on a silent direct session starts relay authentication after the same delay. Only a verified session can replace the current path. Keep outstanding calls on their original session; never replay an uncertain write. A route change preserves acknowledged sync versions within the same epoch.
 
 ### Following through the relay (`sync-push-v1`)
 
@@ -641,9 +696,28 @@ A new follow or sync replaces the session's follow. On rest, stop or departure f
 
 ### Direct follow stream (`sync-stream-v1`)
 
-A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates are paced at 250 ms across direct and relay routes. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll.
+A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates adapt from 125 ms direct and 200 ms relay when healthy, slowing under backpressure or concurrent bulk transfers. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll.
 
-Backpressure: the host never queues parts for a slow reader. Each push reads the newest state, so a reader that falls behind skips the in-between text and steps. While the socket has not drained, the host sends nothing more. It closes the stream when more than 4 MiB is buffered, or when the socket stays undrained for 30 s. The client then opens a new follow from the versions it holds. A client counts the versions of a batch as held (its next `have`) only after its `onParts` applied that batch. If applying fails, the client drops every version and delta base, so the next sync gets a whole snapshot, never a delta against state it does not have.
+Backpressure and traffic priority: the relay wire format is unchanged and older peers stay compatible. Both endpoints schedule outbound relay frames by priority (`interactive` > `stream` > `screen` > `bulk`) with per-class socket buffer watermarks so interactive commands never stall behind large transfers and are never dropped. File transfers (`link.upload`, `artifacts.read`, memory import) use smaller route-aware adaptive chunks over the relay with inter-chunk yields under pressure. Screen capture supersedes stale in-flight frame requests per viewer, waits briefly for headroom before capturing, skips unchanged incremental captures while congested, and lowers width and JPEG quality under load. On direct streams, the host never queues parts for a slow reader: each push reads the newest state, skips in-between text and steps while undrained, and closes the stream past 4 MiB buffered or 30 s stuck. A client counts the versions of a batch as held (its next `have`) only after its `onParts` applied that batch. If applying fails, the client drops every version and delta base, so the next sync gets a whole snapshot, never a delta against state it does not have.
+
+### Peer-to-peer WebRTC transport (`peer-v1`)
+
+Away from the host's network, a client on the relay route may optionally upgrade its existing paired Link session to a WebRTC DataChannel when the host advertises `peer-v1` in `meta.capabilities` and both ends have peer transport enabled with a WebRTC backend (`react-native-webrtc` on the phone, pure-JS `werift` on Node desktop and host). Direct LAN or tailnet connections are always preferred: a direct session never negotiates peer, and a peer session continues probing direct addresses and switches back to direct LAN as soon as one opens. Older hosts without `peer-v1` never receive `link.peer.*` calls and stay on the relay.
+
+**Authenticated encrypted signaling only.** There are no unauthenticated signaling endpoints. Every signaling step runs as a sealed RPC inside an already-established paired Link session over the base transport (authorized like `link.sync` for paired phones and desktops; refused for gadgets and browser extensions):
+
+| Call | Answer |
+| --- | --- |
+| `link.peer.config()` | `{ enabled, iceServers, iceTransportPolicy?, maxChunkBytes, protocol: 1 }` |
+| `link.peer.offer({ type: "offer", sdp, candidates? })` | `{ peerId, answer: { type: "answer", sdp }, candidates }` |
+| `link.peer.candidate({ peerId, candidates?, done? })` | `{ candidates, done }` |
+| `link.peer.close({ peerId })` | `{ closed }` |
+
+Each host peer connection (`peerId`) is bound to `(session.id, session.deviceId)`. `link.peer.candidate` and `link.peer.close` reject calls from any other session or device. Ending a session, removing a device, or stopping the host closes its peer connections immediately.
+
+**ICE, STUN and TURN policy.** A sealed `link.peer.config` round trip over the candidate channel must succeed before handoff. The host keeps credentialed TURN entries local. Configure authenticated TURN independently on each endpoint. Only the default enabled Botkins relay uses `stun:stun.cloudflare.com:3478` by default. A custom host uses no public STUN service unless explicitly configured. Disabling the relay prevents new relay-based negotiations.
+
+**Preserved E2E Link and grant isolation.** The ordered DataChannel (`"botkins-link"`) carries the exact same ChaCha20-Poly1305 sealed Link RPC bytes (`[seq u64 BE][sealed RPC]`), answers, and `link.follow` push parts (`[counter u64 BE][sealed news]` with session nonces and AAD) as HTTP and the relay, chunked into <= 16 KiB SCTP messages (`[flags u8][msgId u32 BE][totalLen u32 BE][0x00][chunk]`). Logical frame types are `0x01` RPC request (bound to `peer.sessionId` only; `hello`, `pair`, `join`, `session` and `profile` are never served over peer), `0x02` RPC answer, `0x03` cancel, `0x07` follow push part, `0x08` ping, `0x09` pong, and `0x0a` graceful close. On the host, every DataChannel call is dispatched with `via: "peer"`, which is **never** treated as LAN (`"http"`) for screen grants (`grant.mjs`) or pairing presence keys. On the client, `route` stays `"relay"` while `transport` reports `"peer"`, so UI grant checks never treat peer as LAN either. If the DataChannel drops, stalls, or closes, the client falls back immediately to the relay on the same Link session with retry backoff. Calling `rest()` (phone background) or `stop()` sends `0x0a` and closes the DataChannel and `RTCPeerConnection` immediately without waking the relay.
 
 ## Upgrades
 
@@ -834,3 +908,31 @@ The host adds explicit `chats`, `routines`, `workflows`, `projects`, `tasks` and
 Role fields `pages` and `workflows` take `"all"` or an array of exact paths or IDs. An empty array shares nothing. A legacy role without a field keeps the prior all-eligible behavior. Omitting a field in an edit preserves its stored selection. Both the action and the object must be allowed. Clients should discard cached wiki results when the role changes. A projected project task marks whether the member may decide the review with `sharedReview`. Named task assignments retain their own rules.
 
 An `isolated` role has a reduced set of actions and single-bot text chat. The host enforces the runtime, persists it with the chat and stops incompatible work when access changes. Only the owner's team part includes `audit`, a newest-first rolling list of up to 500 events. Members receive their own role's effective selections. Update the link and workspace together on split deployments.
+
+## External agents (`external-agents-v1`)
+
+`mentionables` can include `externalNames: string[]` for the owner's private chats. Only offer these addresses at the start of a message. Older hosts omit the field. The host checks access again on send.
+
+An active external task or pipeline stage advertises `externalTaskRequestId` on its chat summary. Only hosts that send this field support `stop(chatId, externalTaskRequestId)`. The Task Board and chat use the same chat control permission. A stale request ID stops nothing. Older clients can still call `stop(chatId)` for the current turn. A local turn takes precedence over external work for that unqualified call.
+
+Owner-device-only management for external principals (`workspace.inbox.principals`, Settings › Team › External agents). Members, gadgets and browser extensions are refused every call. Invitation codes (`bkinv1_…`) and credential tokens (`bkx1.…`) are returned once from creation, issuance or rotation inside the sealed session and are never returned in overview, detail or audit responses.
+
+| Call | Answer |
+| --- | --- |
+| `externalAgentsOverview()` | `{ listener, roles, principals, invitations, resources }` |
+| `externalAgentDetail(principalId)` | `{ principal, credentials, audit, webhooks }` |
+| `externalAgentCreateInvitation({ roleId?, overrides?, note?, ttlMs?, setup? })` | `{ invitation, code, setup }` (`code` returned once) |
+| `externalAgentRevokeInvitation(invitationId)` | Updated `ExternalAgentsOverview` |
+| `externalAgentSetRole(principalId, roleId)` | Updated `ExternalAgentDetail` |
+| `externalAgentSetOverrides(principalId, overrides)` | Updated `ExternalAgentDetail` |
+| `externalAgentSetSetup(principalId, setup)` | Updated `ExternalAgentDetail` |
+| `externalAgentRevoke(principalId)` | Updated `ExternalAgentsOverview` (confirm before calling) |
+| `externalAgentSaveRole({ id?, name, policy })` | `{ role, roles }` |
+| `externalAgentDeleteRole(roleId)` | `{ roles }` (confirm before calling) |
+| `externalAgentIssueCredential(principalId)` | `{ principalId, credentialId, token }` (`token` returned once) |
+| `externalAgentRotateCredential(credentialId)` | `{ principalId, credentialId, token }` (`token` returned once) |
+| `externalAgentRevokeCredential(credentialId)` | Updated `ExternalAgentDetail` (confirm before calling) |
+| `externalAgentAudit({ principalId?, before?, limit? }?)` | `ExternalAuditEvent[]` |
+
+- `setup` holds client guide preferences only. CLI and SDK support manual or externally scheduled checks (`intervalMinutes` is an integer from 5 through 60). MCP and A2A are on demand. Offer `json` live pickup only when `listener.stream` is true. `delivery.observed` is `offline`, `unverified`, `live` or `disconnected`. Only a positive `delivery.streams` count confirms a live Inbox subscription. A registered webhook, a preference or a legacy response without a stream count cannot confirm delivery.
+- On a computer without `external-agents-v1`, clients show an update notice (`Update <host> to manage external agents from here.`) instead of calling these methods.

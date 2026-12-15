@@ -89,7 +89,7 @@ test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings with
   on(ws, "pip");
   failedRun(ws, "run-inv", "Billing check");
 
-  // Model returns an unverified secondary-only candidate: must be held, not delivered, and traced.
+  stubVerifier(ws, () => ({ unsupported: "why" }));
   seen.reply = (prompt) =>
     JSON.stringify({
       candidates: [
@@ -107,9 +107,9 @@ test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings with
   await tick(ws, "pip");
   assert.equal(seen.prompts.length, 1);
 
-  // Prompt contains primary-source verification rules and includes PROACTIVE_PREFERENCES.md sections once.
+  // The empty verification section is available for personal rules, without imposing one.
   const prompt = seen.prompts[0];
-  assert.match(prompt, /primary source/i);
+  assert.doesNotMatch(prompt, /primary source|Alert only on facts checked|Skip retired|one discovery skill/i);
   assert.match(prompt, /Verification bar for alerts/);
   assert.match(prompt, /Validate pending records before surfacing/);
   for (const heading of SECTIONS) {
@@ -147,7 +147,7 @@ test("verification uses the configured, disposable upkeep session and observes t
   const open = ws.runnerFor.bind(ws);
   const sessions = [];
   ws.runnerFor = async (model, ...args) => {
-    if (model?.model !== choice.model) return open(model, ...args);
+    if (args[1]?.sessionId || model?.model !== choice.model) return open(model, ...args);
     return { provider: { async openSession(options) {
       const entry = { options };
       sessions.push(entry);
@@ -195,7 +195,7 @@ test("a cut-off verdict holds the whole signal, persists only diagnostics and de
   const open = ws.runnerFor.bind(ws);
   const replies = [];
   ws.runnerFor = async (model, ...args) => {
-    if (model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
+    if (args[1]?.sessionId || model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
     return { provider: { openSession(options) {
       const entry = { options };
       replies.push(entry);
@@ -258,7 +258,7 @@ test("only an explicit pre-generation schema rejection can retry without a schem
   const sessions = [];
   let mode;
   ws.runnerFor = async (model, ...args) => {
-    if (model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
+    if (args[1]?.sessionId || model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
     return { provider: { openSession({ outputSchema }) {
       const entry = { schema: !!outputSchema };
       sessions.push(entry);
@@ -726,7 +726,7 @@ test("sweeps keep host provenance separate from display names and arbitrary URLs
   );
 
   const { ws, seen } = setup(t);
-  stubVerifier(ws, (_, i) => i === 0 ? { role: "neither" } : { quote: "delayed", domain: "order" });
+  stubVerifier(ws, (_, i) => i === 0 ? { unsupported: "title" } : { quote: "delayed" });
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 1 });
   ws.mac.tools = () => [
@@ -782,7 +782,7 @@ test("sweeps keep host provenance separate from display names and arbitrary URLs
   assert.equal(traces.length, 1);
   assert.equal(traces[0].outcome, "alerted");
   assert.equal(traces[0].candidates[0].status, "held", "GitHub__search_code candidate held");
-  assert.equal(traces[0].candidates[0].reason, "mismatched_primary_evidence");
+  assert.equal(traces[0].candidates[0].reason, "unsupported_evidence");
   assert.equal(traces[0].candidates[1].status, "selected", "trusted Shopify order read verifies Order 42 alert");
   const orderSource = traces[0].sources.find((s) => s.tool === "composio__SHOPIFY_GET_ORDER");
   assert.ok(orderSource);
@@ -876,8 +876,8 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
     assert.deepEqual(
       traces[0].candidates.map((c) => [c.status, c.reason]),
       [
-        ["held", "mismatched_primary_evidence"],
-        ["held", "mismatched_primary_evidence"],
+        ["held", "unsupported_evidence"],
+        ["held", "unsupported_evidence"],
       ],
     );
     const raw = readTracesRaw(ws, "pip");
@@ -904,7 +904,7 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
       },
     ];
     let phase = 0;
-    stubVerifier(ws, () => phase < 3 ? { role: "neither", domain: "travel", unsupported: "title" } : {});
+    stubVerifier(ws, () => phase < 3 ? { unsupported: "title" } : {});
     seen.reply = async (_prompt, options) => {
       phase += 1;
       const searchTool = options?.tools?.definitions?.find((d) => d.name === "GitHub__search_code");
@@ -969,20 +969,17 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
     await tick(ws, "pip");
     assert.equal(pipAlerts().length, 0, "unverified 'Your flight boards at noon' is held");
     assert.equal(readTraces(ws, "pip")[0].outcome, "held");
-    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
+    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
     // Reset cadence gate and run Phase 2: gentle_check on unknown code search is dropped (never sends fact-free question)
-    // and records a coverage gap for travel.
+    // without inventing a missing connection.
     resetGate();
     await tick(ws, "pip");
     const gentleMsgs = pipAlerts();
     assert.equal(gentleMsgs.length, 0, "fact-free gentle_check on unknown source is dropped");
     assert.equal(readTraces(ws, "pip")[0].outcome, "held");
-    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unverified_lead");
-    assert.ok(
-      ws.proactive.view("pip").coverageGaps?.some((g) => g.domain === "travel"),
-      "records a travel coverage gap when no travel primary source is configured",
-    );
+    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
+    assert.equal(ws.proactive.view("pip").coverageGaps, undefined);
 
     // Reset cadence gate and run Phase 3: legitimate personal-goal suggestion passes.
     resetGate();
@@ -1348,8 +1345,8 @@ test("only supported amounts and times reach delivery, without recording claims 
   assert.deepEqual(
     traces[0].candidates.map((c) => [c.status, c.reason ?? null]),
     [
-      ["held", "mismatched_primary_evidence"],
-      ["held", "mismatched_primary_evidence"],
+      ["held", "unsupported_evidence"],
+      ["held", "unsupported_evidence"],
       ["selected", null],
     ],
   );
@@ -1493,13 +1490,13 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
 
   // 1) structuredContent alone: false cross-record proposal for order 42 is held, zero cards delivered.
   const replay = [
-    { record: ["orders", 0], quote: "cancelled" },
-    { record: ["orders", 0], quote: "cancelled" },
+    { record: ["orders", 0], quote: "cancelled", unsupported: "title" },
+    { record: ["orders", 0], quote: "cancelled", unsupported: "title" },
     { record: ["orders", 1], quote: "cancelled" },
-    { record: ["orders", 0], quote: "cancelled" },
+    { record: ["orders", 0], quote: "cancelled", unsupported: "title" },
     { record: ["orders", 0], quote: "delivered" },
-    { role: "neither", unsupported: "title" },
-    { role: "neither", unsupported: "why" },
+    { unsupported: "title" },
+    { unsupported: "why" },
   ];
   const calls = stubVerifier(ws, () => replay.shift());
   currentMcpResult = { content: [], structuredContent: structuredOrders };
@@ -1516,7 +1513,7 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   assert.equal(pipAlerts().length, 0, "structuredContent-only sweep holds false Order 42 cancelled claim");
   assert.equal(readTraces(ws, "pip").length, 1);
   assert.equal(readTraces(ws, "pip")[0].outcome, "held");
-  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
   // 2) Same structuredContent PLUS equivalent MCP text content parts:
   //    real resultText() prefers text parts for display, yet verifier still binds structuredContent records and holds.
@@ -1531,7 +1528,7 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   assert.equal(pipAlerts().length, 0, "text parts + structuredContent must still hold false Order 42 cancelled claim");
   assert.equal(readTraces(ws, "pip").length, 2);
   assert.equal(readTraces(ws, "pip")[0].outcome, "held");
-  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
   // A display-only count must not hide the records from the proposing model.
   resetGate();
@@ -1604,7 +1601,7 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   assert.equal(pipAlerts().length, 2, "text-only MCP result never renders a verified assertion");
   assert.equal(readTraces(ws, "pip").length, 6);
   assert.equal(readTraces(ws, "pip")[0].outcome, "held");
-  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
   resetGate();
   proposal = (ref) => ({
@@ -1620,7 +1617,7 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   assert.equal(pipAlerts().length, 2, "text-only non-secondary lead is dropped instead of sending a fact-free question");
   assert.equal(readTraces(ws, "pip").length, 7);
   assert.equal(readTraces(ws, "pip")[0].outcome, "held");
-  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unverified_lead");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unsupported_evidence");
 
   // Traces never persist connector text or structured record bodies.
   const rawTraces = readTracesRaw(ws, "pip");

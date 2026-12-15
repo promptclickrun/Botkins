@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { act, createContext, createElement as el } from "react";
 import type { Workflow, WorkflowNode, WorkflowRun } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
+import { decisionKit } from "./decision-kit";
 
 function loadRuns(
   apiCalls: { approve: unknown[][]; retry: unknown[][]; cancel: unknown[][] },
@@ -13,6 +14,7 @@ function loadRuns(
   },
 ) {
   return phoneModule("../src/features/workflows/Runs", {
+    "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
     "lucide-react-native": {
       ChevronDown: "ChevronDown",
       ChevronRight: "ChevronRight",
@@ -53,6 +55,7 @@ function loadRuns(
       attempt: (p: Promise<unknown>) => p,
     },
     "@/ui": {
+      ...decisionKit(),
       Button: "Button",
       Dot: "Dot",
       EmptyState: "EmptyState",
@@ -148,6 +151,8 @@ test("RunsView renders realistic completed, failed, and waiting_approval runs wi
   assert.equal(headers[1].props.accessibilityState.expanded, false);
 
   // Waiting-approval card can submit an approval with a note.
+  assert.equal(tree.findAllByType("Field" as never).length, 0);
+  await act(async () => tree.findByProps({ accessibilityLabel: "Respond: Approve release" }).props.onPress());
   const field = tree.findByType("Field" as never);
   await act(async () => field.props.onChangeText("looks good"));
   const approveButton = tree.findAllByType("Button" as never).find((b) => b.props.title === "Approve");
@@ -196,8 +201,10 @@ test("an approval opens only the requested run, even past the recent cut, and ne
   const screen = await mount(view([...others, approval("target")]));
   t.after(screen.unmount);
   const approve = () => screen.root.root.findAllByType("Button" as never).filter((b) => b.props.title === "Approve");
+  assert.equal(approve().length, 0);
+  assert.ok(screen.root.root.findAllByType("Tap" as never)[0].props.accessibilityState.expanded);
+  await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Respond: target" }).props.onPress());
   assert.equal(approve().length, 1);
-  assert.ok(screen.root.root.findByType("Tap" as never).props.accessibilityState.expanded);
   assert.deepEqual(apiCalls.approve, []);
   await act(async () => approve()[0].props.onPress());
   assert.deepEqual(apiCalls.approve, [["target", "ap1", "approved", undefined]]);

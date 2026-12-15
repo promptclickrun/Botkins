@@ -65,6 +65,7 @@ export class Access {
     const bot = this.ws.bot(botId);
     bot.access = accessField(this.ws.state, value);
     this.ws.save();
+    this.ws.inbox?.recheckAccess();
   }
   /** Throws when any bot answering in this chat can't use the chat's project. */
   assertChat(chat, bots) {

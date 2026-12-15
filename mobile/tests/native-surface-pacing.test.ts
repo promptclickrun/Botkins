@@ -94,6 +94,7 @@ async function scenario(t: import("node:test").TestContext, { cards, widgets, vo
   // The native halves, counting what crosses the bridge.
   const listeners: Record<string, (event: any) => void> = {};
   let legacyWrites = 0;
+  standIn("../modules/botkins-widgets", { AndroidWidgets: null });
   standIn("../modules/botkins-activity", {
     Activities: {
       enabled: () => true,
@@ -435,6 +436,70 @@ test("followCards saves local and profile push keys and retries sealing when pus
   t.mock.timers.reset();
 });
 
+test("a cold widget-only push waits for the saved offline computer and reports only successful writes", async t => {
+  fresh();
+  standIn("react-native", { AppState: { currentState: "background", addEventListener() {} }, Platform: { OS: "ios" } });
+  standIn("expo-application", {});
+  standIn("expo-router", { router: {} });
+  let wake!: () => Promise<string>;
+  standIn("expo-task-manager", { defineTask: (_name: string, handler: typeof wake) => { wake = handler; } });
+  standIn("expo-notifications", { BackgroundNotificationTaskResult: { NewData: "new", NoData: "none" } });
+  standIn("../src/state/keep", {});
+  standIn("../src/state/answers", { sendAnswers: async () => {} });
+  standIn("../src/state/device", { answerPendingAsks: async () => 0 });
+  standIn("../src/features/chat/navigate", {});
+  standIn("../src/features/open/opening", {});
+  standIn("../src/data/botLook", { lookOf: () => BOT.look });
+  standIn("../src/data/downloadedFaces", { watchFaces() {} });
+  standIn("../src/features/spaces/data", { readPanels: () => ({}), watchSpaceContents() {} });
+  standIn("../src/state/providerUsage", { providerUsageNow: () => ({}), watchProviderUsage() {} });
+  standIn("../modules/botkins-widgets", { AndroidWidgets: null });
+  const restore = Promise.withResolvers<string>();
+  const written: string[] = [];
+  let fail = false;
+  standIn("../modules/botkins-activity", { Activities: {
+    getWidgetData: () => restore.promise,
+    setWidgetData: async (json: string) => {
+      if (fail) throw new Error("Storage unavailable");
+      written.push(json);
+    },
+    tokens: async () => [], running: async () => [],
+  } });
+  const { useApp } = load("../src/state/store");
+  const pairing = { serverId: "active", name: "Active" };
+  const meta = { name: "Active", capabilities: ["home-widgets-v1"] };
+  const parts = { meta, bots: [], chats: [], runs: [] };
+  useApp.setState({ booted: true, synced: true, pairing, pairings: [pairing, { serverId: "offline" }], parts });
+  let revision = 1;
+  standIn("../src/state/link", {
+    holdBackgroundLink: () => () => {}, restIfAway() {}, isSavedStorageLocked: () => false, isUnifiedActive: () => false,
+    syncForPush: async () => {
+      useApp.setState({ parts: { ...parts, homeWidgets: [{ id: "agenda", revision }] } });
+      return true;
+    },
+  });
+  load("../src/state/push");
+  const starting = load("../src/state/widgets").startWidgets();
+  const first = wake();
+  await flush();
+  const offline = { name: "Away", at: 1, bots: [], chats: {}, models: {}, widgets: [{ id: "saved" }] };
+  restore.resolve(JSON.stringify({ v: 1, computers: { offline } }));
+  await starting;
+  const result = await first;
+  assert.equal(written.length, 1);
+  assert.deepEqual(JSON.parse(written[0]!).computers.offline, offline);
+  assert.equal(result, "new");
+  assert.equal(await wake(), "none");
+  revision++;
+  assert.equal(await wake(), "new", "the store subscription can finish the write during sync");
+  t.mock.method(console, "warn", () => {});
+  fail = true;
+  revision++;
+  assert.equal(await wake(), "none");
+  fail = false;
+  assert.equal(await wake(), "new", "a failed write must be retryable");
+});
+
 test("widgets.ts pins snapshot.inUse to the active host in unified mode", async (t) => {
   fresh();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_800_000_000_000 });
@@ -451,6 +516,7 @@ test("widgets.ts pins snapshot.inUse to the active host in unified mode", async 
   const emptyLive = { active: [], streams: {}, thinking: {}, speakers: {}, intents: {}, requests: [], queued: {} };
   standIn("../src/state/link", {
     isUnifiedActive: () => true,
+    isSavedStorageLocked: () => false,
     pooledEntries: () => [
       {
         pairing: hostA,
@@ -459,13 +525,20 @@ test("widgets.ts pins snapshot.inUse to the active host in unified mode", async 
       },
       {
         pairing: hostB,
+        link: "online",
         synced: true,
-        parts: { meta: { name: "Secondary Box", capabilities: [] }, bots: [{ ...BOT, id: "rh~host-b~gordie", name: "Gordie" }], chats: [], runs: [], live: emptyLive },
+        parts: {
+          meta: { serverId: hostB.serverId, name: "Secondary Box", capabilities: ["home-widgets-v1"] },
+          homeWidgets: [{ id: "custom", chatId: "raw" }], bots: [{ ...BOT, id: "rh~host-b~gordie", name: "Gordie" }],
+          chats: [{ id: "rh~host-b~raw", botId: "rh~host-b~gordie", title: "raw", main: true, time: Date.now() }], runs: [],
+          live: { ...emptyLive, streams: { "rh~host-b~raw": "" } },
+        },
       },
     ],
   });
 
   const written: string[] = [];
+  standIn("../modules/botkins-widgets", { AndroidWidgets: null });
   standIn("../modules/botkins-activity", {
     Activities: {
       setWidgetData: async (json: string) => written.push(json),
@@ -499,5 +572,11 @@ test("widgets.ts pins snapshot.inUse to the active host in unified mode", async 
   assert.equal(snapshot.computers["host-a"]!.bots[0]!.name, "Alfie");
   assert.equal(snapshot.computers["host-b"]!.bots[0]!.id, "gordie");
   assert.equal(snapshot.computers["host-b"]!.bots[0]!.name, "Gordie");
+  assert.deepEqual(JSON.parse(written.at(-1)!).computers["host-b"].widgets, [{ id: "custom", chatId: "raw" }]);
+  const mission = JSON.parse(written.at(-1)!).mission;
+  assert.equal(mission.state, "working");
+  assert.equal(mission.focus.host, hostB.serverId);
+  assert.equal(mission.focus.target.id, "raw");
+  assert.equal(mission.focus.bot, snapshot.computers["host-b"]!.bots[0]!.name);
   t.mock.timers.reset();
 });

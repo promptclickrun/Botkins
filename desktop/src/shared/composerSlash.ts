@@ -33,13 +33,21 @@ export function catalogWithOptions(choices: SlashCapability[], picked: SlashCapa
     const seen = new Set(choices.map(c => c.command.toLowerCase()));
     list = [...choices, ...picked.filter(c => !seen.has(c.command.toLowerCase()))];
   }
-  return list.map(cap => {
-    if (cap.options?.length || !cap.hint || cap.kind === "Tool") return cap;
-    const match = /^(?:\[([\w-]+(?:\|[\w-]+)+)\]|<([\w-]+(?:\|[\w-]+)+)>)(?:\s+(.+))?$/.exec(cap.hint.trim());
-    if (!match) return cap;
-    const options = (match[1] || match[2]).split("|").map(name => ({ name, description: "", hint: match[3] }));
-    return { ...cap, options };
-  });
+  return list.map(cap => cap.kind === "Tool" ? cap : expandHints(cap, OPTION_DEPTH));
+}
+
+function expandHints<T extends SlashOption>(item: T, depth: number): T {
+  if (!depth) return item;
+  if (item.options?.length) {
+    const options = item.options.map(child => expandHints(child, depth - 1));
+    return options.some((child, i) => child !== item.options?.[i]) ? { ...item, options } : item;
+  }
+  const match = /^(?:\[([\w-]+(?:\|[\w-]+)+)\]|<([\w-]+(?:\|[\w-]+)+)>)(?:\s+(.+))?$/.exec(item.hint?.trim() ?? "");
+  if (!match) return item;
+  // Every choice has the same remaining arguments. Build that subtree just once.
+  const rest = expandHints<SlashOption>({ name: "", description: "", hint: match[3] }, depth - 1);
+  const options = (match[1] || match[2]).split("|").map(name => ({ ...rest, name }));
+  return { ...item, options };
 }
 
 export type SlashInput =
@@ -67,15 +75,16 @@ export function parseSlashInput(draft: string, caret = draft.length): SlashInput
     return { mode: "command", query, start: at - query.length - 1, end: at };
   }
 
-  const sub = /(?:^|[\s(\[{])\/([^\s/@#]+)((?: [^\s/@#]+){0,2}) ([^\s/@#]*)$/.exec(before);
+  const sub = /(?:^|[\s(\[{])\/([^\s/@#]+)((?: [^\s/@#]+){0,3}) ([^\s/@#]*)$/.exec(before);
   if (sub) {
     const query = sub[3];
-    if (query && after && !AFTER_BOUNDARY.test(after)) return null;
+    const path = sub[2].split(" ").filter(Boolean);
+    if (query && (path.length === OPTION_DEPTH || (after && !AFTER_BOUNDARY.test(after)))) return null;
     const totalLen = 1 + sub[1].length + sub[2].length + 1 + query.length;
     return {
       mode: "subcommand",
       parent: sub[1],
-      path: sub[2].split(" ").filter(Boolean),
+      path,
       query,
       start: at - totalLen,
       end: at,
@@ -158,6 +167,23 @@ export function slashMenu(input: SlashInput | null, capabilities: readonly Slash
   const cap = findSlashParent(capabilities, parent, input.start === 0);
   if (!cap?.options?.length || !resolveCommandOptions(cap.options, path).length) return input;
   return { mode: "subcommand", parent, path, query: "", start: input.start, end: input.end };
+}
+
+/** Show a leaf's usage, never insert its placeholder as an argument. */
+export function slashArgumentHint(input: SlashInput | null, capabilities: readonly SlashCapability[]): string | undefined {
+  if (!input) return;
+  const name = input.mode === "command" ? input.query : input.parent;
+  const cap = findSlashParent(capabilities, name, input.start === 0);
+  if (!cap || (cap.kind !== "Skill" && cap.source !== "Script")) return;
+  let current: SlashOption = cap;
+  if (input.mode === "subcommand") {
+    for (const word of [...input.path, input.query].filter(Boolean)) {
+      const next: SlashOption | undefined = current.options?.find(o => o.name.toLowerCase() === word.toLowerCase());
+      if (!next) return;
+      current = next;
+    }
+  }
+  if (!current.options?.length) return current.hint?.trim() || undefined;
 }
 
 /** Match subcommand options by query, prefix matches first. */

@@ -89,6 +89,19 @@ export class BrowserExtensionTools {
             const result = await withWorkingTab(this.ws, tool.name, async check => {
               if (!active()) throw new Error("This turn is no longer active");
               const call = async () => {
+                if (tool.name === 'browser_restart') {
+                  if (unattended || this.ws.chatPeople?.(chat.id)?.invited?.length !== 0) throw new Error('Restart requires a private owner chat.');
+                  const restarted = await link.restartNative(context, async count => {
+                    const answer = await this.ws.interactions.request(chat, task, {
+                      kind: 'permission', risk: 'high', remember: false, botId: bot.id,
+                      title: 'Restart built-in Chromium?', detail: `This closes ${count} built-in tab(s) across chats. Unsaved work will be lost.`,
+                    });
+                    check?.();
+                    return answer.action === 'approve' && active() && !turnAccess(chat, task).member && this.ws.chatPeople(chat.id)?.invited?.length === 0;
+                  });
+                  if (this.ws.workingTab?.source?.browser === 'native') this.ws.workingTab.target('native', null);
+                  return restarted;
+                }
                 const opened = await link.call(tool.name, input, context);
                 const canRead = () => ["always", "deferred"].includes(this.ws.policyFor?.(bot, chat, run, task, "browser_snapshot", { family:"browser" }));
                 return pageReadiness(tool.name, opened, !unattended && opened?.snapshot && canRead() ? () => {

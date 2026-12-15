@@ -303,7 +303,13 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.pane-table table {
+.pane-table .a2ui-table-frame {
+  overflow: visible;
+  border: none;
+  border-radius: 0;
+}
+.pane-table .a2ui-table {
+  table-layout: auto;
   border-collapse: separate;
   border-spacing: 0;
   /* Each column as wide as its text, up to a cap: a wide table scrolls sideways. */

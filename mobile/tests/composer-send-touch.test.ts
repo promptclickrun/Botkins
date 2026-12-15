@@ -6,22 +6,53 @@
 // 3. Keeps composer-model's right hitSlop at 0 so it never overlaps into Send.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, createRef, Profiler, useState } from "react";
+import { act, createContext, createElement as el, createRef, Profiler, useState } from "react";
 import * as compose from "../src/features/chat/compose";
+import { composerOutsideTap } from "../src/features/chat/composerOutsideTap";
 import * as rail from "../src/features/chat/rail";
 import { mount, phoneModule } from "./render-phone";
 
+const touch = (timestamp: number, pageY = 80, fingers = 1) => ({
+  nativeEvent: { timestamp, pageX: 40, pageY, touches: Array.from({ length: fingers }) },
+});
+
+test("the first outside tap blurs only the composer focused at touch down", () => {
+  let blurs = 0;
+  const input = { current: { isFocused: () => true, blur: () => { blurs++; } } };
+  const { chat } = composerOutsideTap(input);
+  chat.onTouchStartCapture(touch(0));
+  chat.onTouchEndCapture(touch(90, 83, 0));
+  assert.equal(blurs, 1);
+  chat.onTouchStartCapture(touch(100));
+  input.current = { ...input.current };
+  chat.onTouchEndCapture(touch(160, 80, 0));
+  assert.equal(blurs, 1);
+});
+
+test("composer controls, cancelled touches, drags, holds and multi-touch leave focus alone", () => {
+  const { chat, cancel } = composerOutsideTap({ current: { isFocused: () => true, blur: () => assert.fail("unexpected blur") } });
+  for (const interrupt of [cancel, chat.onTouchCancelCapture, () => chat.onTouchMoveCapture(touch(30, 120)), () => chat.onTouchStartCapture(touch(30, 80, 2))]) {
+    chat.onTouchStartCapture(touch(0));
+    interrupt();
+    chat.onTouchEndCapture(touch(90, 80, 0));
+  }
+  chat.onTouchStartCapture(touch(0));
+  chat.onTouchEndCapture(touch(500, 80, 0));
+});
+
 type RenderedProps = Record<string, unknown>;
+const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
 // Reanimated's chainable layout animation builder, as a stand-in.
 const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn });
 
-function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown>; suggestions?: Record<string, unknown> } = {}) {
-  const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
+function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown>; suggestions?: Record<string, unknown>; picker?: object; upload?: (uri: string, name: string) => Promise<{ path: string }> } = {}) {
   const hapticCalls = { tap: 0, select: 0 };
 
   const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
   for (const [id, draft] of overrides.drafts ?? []) split.drafts.set(id, draft);
   const ComposerMod = phoneModule("../src/features/chat/Composer", {
+    "./GifMedia": { LocalGif: "LocalGif", MediaInView: createContext(true) },
+    "./SketchSheet": { SketchSheet: "SketchSheet" },
     "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", p, p.children as never) },
     "expo-router": { router: { push() {} } },
     "lucide-react-native": iconProxy,
@@ -59,7 +90,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
     "@/state/hooks": {
       useCan: (scope: string, action: string) => !overrides.deny?.includes(scope + "." + action),
       useChat: (id: string) => ({ id }),
-      usePart: () => undefined,
+      usePart: (name: string) => name === "meta" ? { capabilities: ["uploads-v1"] } : undefined,
       useSettings: () => ({ teamwork: false }),
     },
     "@/features/models/ModelPickerHost": { usePickerHost: () => ({ live: true, access: { member: false, manage: true } }) },
@@ -120,7 +151,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
     },
     "./compose": compose,
     "./rail": rail,
-    "./native": { documentPickerModule: () => null, imagePickerModule: () => null, NEEDS_UPDATE: "" },
+    "./native": { documentPickerModule: () => null, imagePickerModule: () => overrides.picker ?? null, NEEDS_UPDATE: "" },
     // The paste package (expo-paste-input) and the clipboard need native code: stand-ins that pass the field through.
     "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children, useClipboardImage: () => false, clipboardAttachment: async () => ({ error: "" }) },
     "./Suggestions": {
@@ -138,17 +169,89 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
       usePullRequests: () => ({ pulls: [], loading: false }),
       ...overrides.suggestions,
     },
-    "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => "0 B", upload: async () => ({}) },
+    "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => 100, upload: overrides.upload ?? (async (_: string, name: string) => ({ path: `/uploads/${name}` })) },
   });
 
-  return { ComposerMod, hapticCalls };
+  return { ComposerMod, hapticCalls, drafts: split.drafts };
 }
+
+test("Photo library sends a photo, video and animated GIF together and restores the files if send fails", async t => {
+  const assets = [
+    { uri: "file:///IMG_031.HEIC", type: "image", mimeType: "image/heic" },
+    { uri: "content://media/2", fileName: "Clip", type: "video", mimeType: "video/quicktime" },
+    { uri: "file:///cache/3.gif?original=1", fileName: "Wave.jpg", type: "image", mimeType: "image/gif" },
+  ];
+  const picker = {
+    UIImagePickerPreferredAssetRepresentationMode: { Current: "current" }, VideoExportPreset: { Passthrough: 0 },
+    launchImageLibraryAsync: t.mock.fn(async (_options: object) => ({ canceled: false, assets })),
+  };
+  const upload = t.mock.fn(async (_uri: string, name: string) => ({ path: `/uploads/${name}` }));
+  const { ComposerMod, drafts } = loadComposer({ picker, upload });
+  const sends: unknown[] = [];
+  const props = { chatId: "gif", bots: new Map(), model: { name: "Model" }, value: "", onChange() {}, inputRef: createRef(),
+    onSend: async (options: unknown) => { sends.push(options); return false; }, keyboardProgress: { value: 0 } };
+  const screen = await mount(el(ComposerMod.Composer, props));
+  t.after(screen.unmount);
+  const menu = () => screen.root.root.findByType("MenuView" as never).props;
+  const open = (event: string) => act(async () => menu().onPressAction({ nativeEvent: { event } }));
+  await open("library");
+  assert.deepEqual(picker.launchImageLibraryAsync.mock.calls[0].arguments[0], {
+    mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: 4,
+    quality: 1, allowsEditing: false, preferredAssetRepresentationMode: "current", videoExportPreset: 0,
+  });
+  const names = ["IMG_031.HEIC", "Clip.mov", "Wave.gif"];
+  assert.deepEqual(upload.mock.calls.map(call => call.arguments.slice(0, 2)), assets.map((asset, index) => [asset.uri, names[index]]));
+  assert.deepEqual(drafts.get("gif").files.map((file: {kind: string}) => file.kind), ["image", "video", "image"]);
+  await act(async () => screen.root.update(el(ComposerMod.Composer, { ...props, key: "restored" })));
+  assert.equal(screen.root.root.findByType("LocalGif" as never).props.uri, assets[2].uri);
+  assert.deepEqual(sends, []);
+  await act(async () => screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress());
+  assert.deepEqual(sends, [{ attachments: names.map(name => ({ name, path: `/uploads/${name}` })) }]);
+  assert.equal(drafts.get("gif").files.length, 3);
+  await open("sketch");
+  await act(async () => screen.root.root.findByType("SketchSheet" as never).props.onAdd("file:///Sketch.png"));
+  assert.ok(menu().actions.every((action: { attributes: { disabled: boolean } }) => action.attributes.disabled));
+  assert.equal(drafts.get("gif").files.length, 4);
+});
+
+test("text-only group chats cannot open the photo library or sketch picker", async t => {
+  const { ComposerMod } = loadComposer();
+  const screen = await mount(el(ComposerMod.Composer, { group: true, chatId: "team", bots: new Map(), model: { name: "Model" }, value: "", inputRef: createRef(), keyboardProgress: { value: 0 } }));
+  t.after(screen.unmount);
+  assert.equal(screen.root.root.findAllByType("MenuView" as never).length, 0);
+});
 
 function flattenStyle(style: unknown): Record<string, unknown> {
   if (!style) return {};
   if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
   return typeof style === "object" ? (style as Record<string, unknown>) : {};
 }
+
+test("picking an external agent inserts a leading Inbox address, never a record attachment", async t => {
+  const { botOptions } = phoneModule("../src/features/chat/Suggestions", {
+    "lucide-react-native": iconProxy, "react-native": { StyleSheet: {} }, "react-native-gesture-handler": {},
+    "./compose": compose, "@/state/link": { api: {} }, "@/ui": {},
+  });
+  const { ComposerMod } = loadComposer({ suggestions: {
+    botOptions, useMentionables: () => ({ data: { externalNames: ["Gus", "Pat"] } }),
+  } });
+  const inputRef = createRef();
+  let current = "";
+  function Draft() {
+    const [value, onChange] = useState("");
+    current = value;
+    return el(ComposerMod.Composer, { chatId: "test", botId: "pip", bots: new Map(), model: { name: "Model", provider: "copilot" }, value, onChange, inputRef, onSend: async () => true, keyboardProgress: { value: 1 } });
+  }
+  const screen = await mount(el(Draft));
+  t.after(screen.unmount);
+  const input = () => screen.root.root.findByProps({ testID: "composer-input" });
+  await act(async () => input().props.onFocus());
+  await act(async () => input().props.onChangeText("@gu"));
+  const menu = screen.root.root.findByType("SuggestionList" as never).props;
+  assert.equal(menu.options.length, 1);
+  await act(async () => menu.onPick(menu.options[0]));
+  assert.equal(current, "@Gus ");
+});
 
 test("typed and picked skills share one native run, offer options and delete in one edit", async t => {
   const alarm = { name: "alarm", command: "alarm", kind: "Skill", options: [{ name: "at", hint: "<time>", description: "Schedule" }] };
@@ -179,10 +282,75 @@ test("typed and picked skills share one native run, offer options and delete in 
     assert.equal(input().children[0].children[1], "alarm");
     await choose();
     assert.equal(current, "/alarm at ");
+    assert.equal(menu().argument, "<time>");
+    assert.deepEqual(menu().options, []);
     await type("/alarm at");
     assert.equal(current, "");
     assert.equal(input().children.length, 0);
   }
+});
+
+test("clearing a skill or script resets the iOS typing color before the next plain edit", async t => {
+  const skill = { name: "review", command: "/review", kind: "Skill", source: "Botkins" };
+  const script = { name: "report", command: "/report", kind: "Command", source: "Script" };
+  const { ComposerMod } = loadComposer({ suggestions: {
+    useCatalog: () => ({ items: [skill, script] }),
+    slashOptions: () => [{ capability: skill, slashCommand: skill.name }],
+    optionRows: () => [],
+  } });
+  const { createStore } = await import("zustand");
+  const draft = createStore<string>(() => "");
+  const sent: { text: string; tags?: string[] }[] = [];
+  const screen = await mount(el(ComposerMod.ComposerWithDraft, {
+    draft, chatId: "tint", botId: "test", bots: new Map(), inputRef: createRef(),
+    model: { name: "Model" }, keyboardProgress: { value: 1 },
+    onSend: async (text: string, options: { promptTags?: string[] }) => {
+      sent.push({ text, tags: options.promptTags });
+      draft.setState("");
+      return true;
+    },
+  }));
+  t.after(screen.unmount);
+  const field = () => screen.root.root.findByProps({ testID: "composer-input" });
+  const input = field();
+  const ink = () => flattenStyle(field().props.style).color;
+  const body = "#111"; // The theme's normal text color in loadComposer.
+  assert.equal(ink(), body);
+  const type = (text: string) => act(async () => field().props.onChangeText(text));
+  const send = () => act(async () => screen.root.root.findByProps({ testID: "composer-send" }).props.onPress());
+  await act(async () => field().props.onFocus());
+  for (const command of [skill, script]) {
+    if (command === skill) {
+      await type("/re");
+      const menu = screen.root.root.findByType("SuggestionList" as never).props;
+      await act(async () => menu.onPick(menu.options[0]));
+    } else {
+      await type(command.command);
+    }
+    const tag = field().children[0];
+    assert.equal(flattenStyle(tag.props.style).color, "#a54");
+    // iOS keeps the last run's typing attributes on clear. RCTUITextView only
+    // installs the defaults again when the field's own attributes change.
+    const beforeClear = ink();
+    await send();
+    assert.deepEqual(sent.at(-1)?.tags, [command.command]);
+    assert.equal(field(), input, "do not remount the keyboard");
+    assert.equal(field().children.length, 0);
+    assert.notEqual(ink(), beforeClear, "reset the native default even though the field is empty");
+    assert.equal(ink(), body);
+    await type("H");
+    await type("Hello again");
+    assert.equal(field().props.value, undefined);
+    assert.equal(field().children.length, 0, "leave ordinary typing to the native field");
+    await send();
+    assert.deepEqual(sent.at(-1), { text: "Hello again", tags: undefined });
+  }
+  await type("/report this week");
+  const [command, words] = field().children;
+  assert.equal(flattenStyle(command.props.style).color, "#a54");
+  assert.equal(flattenStyle(words.props.style).color, body, "arguments stay plain in a tagged draft");
+  await type("");
+  assert.equal(ink(), body, "deleting the draft also resets the color");
 });
 
 test("Send button uses an unclipped >=44x44 native Touchable with zero model-button overlap", async (t) => {
@@ -412,7 +580,6 @@ test("attachment chips stay clipped inside the glass when many files are attache
 });
 
 test("SuggestionList rows use RNGH ScrollView and Touchable so first tap attaches /, @, and # items immediately", async (t) => {
-  const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   let haptics = 0;
   const SuggestionsMod = phoneModule("../src/features/chat/Suggestions", {
     "lucide-react-native": iconProxy,
@@ -624,6 +791,31 @@ test("the iOS field ignores width-only text measurements until they change its l
   assert.equal(field().props.scrollEnabled, false);
 });
 
+test("an open decision stops the covered composer accepting keyboard focus without losing its draft", async t => {
+  const { ComposerMod } = loadComposer();
+  const ref = createRef();
+  function Chat({ covered }: { covered: boolean }) {
+    const { store } = ComposerMod.useComposerDraft("covered");
+    return el(ComposerMod.ComposerWithDraft, {
+      draft: store, chatId: "covered", botId: "test", working: true, bots: new Map(),
+      model: { name: "Model", provider: "copilot" }, inputRef: ref, keyboardProgress: { value: 1 },
+      coveredByDecision: covered, onSend: async () => true,
+    });
+  }
+  const screen = await mount(el(Chat, {covered:false}));
+  t.after(screen.unmount);
+  const field = () => screen.root.root.findByProps({testID:"composer-input"});
+  const original = field();
+  await act(async () => original.props.onChangeText("Keep this draft"));
+  for (const covered of [true, false]) {
+    await act(async () => screen.root.update(el(Chat,{covered})));
+    assert.equal(field(), original);
+    assert.equal(field().props.editable, !covered);
+    assert.equal(field().props.focusable, !covered);
+    assert.equal(field().props.showSoftInputOnFocus, !covered);
+  }
+});
+
 test("ordinary typing stays inside the field and sends the freshest draft even during a reply", async t => {
   const { ComposerMod } = loadComposer();
   const typing: boolean[] = [];
@@ -659,6 +851,51 @@ test("ordinary typing stays inside the field and sends the freshest draft even d
   });
   assert.deepEqual(sent, ["it’s ready!"]);
   assert.deepEqual(typing, [false, true, false]);
+});
+
+test("a final keyboard echo cannot restore a sent draft or clear the next edit", async t => {
+  const { ComposerMod } = loadComposer();
+  const ref = createRef<{ clear(): void }>();
+  let clears = 0;
+  const frames = new Map<number, () => void>();
+  const original = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame };
+  t.after(() => { Object.assign(globalThis, original); });
+  let id = 0;
+  Object.assign(globalThis, {
+    requestAnimationFrame(fn: () => void) { frames.set(++id, fn); return id; },
+    cancelAnimationFrame(key: number) { frames.delete(key); },
+  });
+  const { createStore } = await import("zustand");
+  const draft = createStore<string>(() => "ready");
+  const screen = await mount(el(ComposerMod.ComposerWithDraft, {
+    draft, chatId: "test", botId: "test", bots: new Map(), inputRef: ref,
+    model: { name: "Model" }, keyboardProgress: { value: 1 },
+    onSend: async () => { draft.setState(""); return true; },
+  }));
+  t.after(screen.unmount);
+  ref.current = { clear() { clears++; } };
+  const type = (text: string) => screen.root.root.findByProps({ testID: "composer-input" }).props.onChangeText(text);
+  await act(async () => {
+    screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress();
+    type("ready");
+  });
+  assert.equal(draft.getState(), "");
+  assert.ok(clears > 0);
+  await act(async () => type("next"));
+  const before = clears;
+  for (const fn of frames.values()) fn();
+  assert.equal(clears, before);
+  assert.equal(draft.getState(), "next");
+  await act(async () => {
+    screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress();
+  });
+  const afterSend = clears;
+  await act(async () => type("next"));
+  for (const fn of frames.values()) fn();
+  assert.equal(clears, afterSend + 1, "retry the rejected native clear after the echo");
+  assert.equal(draft.getState(), "");
+  await act(async () => type("next"));
+  assert.equal(draft.getState(), "next", "the same text is valid in the next message");
 });
 
 test("switching chats and restoring a failed send keep unsent edits with their own chat", async t => {

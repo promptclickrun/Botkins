@@ -973,6 +973,29 @@ describe("NativeBrowserEngine live Chromium pipe smoke test", () => {
 });
 
 describe("NativeBrowserEngine lifecycle and CDP cleanup", () => {
+  it("keeps a closing tab tracked until Chromium destroys that target", async () => {
+    const engine = new NativeBrowserEngine({ persist: false });
+    const tab = { id: 1, targetId: "closing", cleanup: [] };
+    engine.tabsById.set(tab.id, tab);
+    engine.tabIdByTarget.set(tab.targetId, tab.id);
+    engine._resolveTab = async () => tab;
+    const output = new PassThrough();
+    const cdp = new CdpPipeClient(new PassThrough(), output);
+    engine.cdp = cdp;
+    cdp.send = async () => ({ success: true });
+    const destroyed = targetId => output.write(JSON.stringify({ method: "Target.targetDestroyed", params: { targetId } }) + "\0");
+    let closed = false;
+    const result = engine._closeTab({ tabId: tab.id }).then(value => { closed = true; return value; });
+    await new Promise(resolve => setImmediate(resolve));
+    destroyed("other");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closed, false);
+    assert.equal(engine.tabsById.get(tab.id), tab);
+    destroyed(tab.targetId);
+    assert.deepEqual(await result, { closed: true, tabId: tab.id });
+    cdp.close();
+  });
+
   it("waits for an in-flight close() before ensureStarted() launches a new Chromium process", async () => {
     const events = [];
     let releaseFirstExit;
@@ -1236,6 +1259,43 @@ describe("Policy cooperative transient Submit-Origin guard", () => {
 });
 
 describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (live Chromium)", () => {
+  it('reports blocked background requests separately from a fill-only card operation', async t => {
+    const executable = findChromiumExecutable();
+    if (!executable) return t.skip('Chromium unavailable');
+    const engine = new NativeBrowserEngine({ executable, allowPrivate: true, persist: false, displayMode: 'headless' });
+    let requests = 0;
+    const other = http.createServer((req, res) => { requests++; res.end(); });
+    await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
+    const app = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html');
+      res.end(`<input name="number"><input name="expiry"><input name="cvv">
+        <script>document.querySelector('input').onchange = () => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', 'http://127.0.0.1:${other.address().port}/lookup');
+          xhr.send('lookup');
+        }</script>`);
+    });
+    await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+    t.after(async () => { await engine.close(); app.close(); other.close(); });
+    const origin = `http://127.0.0.1:${app.address().port}`;
+    const { tabId, snapshot } = await engine.call('browser_open', { url: origin, snapshot: true });
+    const fields = [['number', '0000000000000000'], ['expiry', '03/32'], ['cvv', '000']].map(([key, value]) => ({
+      key, value, kind: `card-${key}`, ref: snapshot.elements.find(e => e.inputName === key).ref,
+    }));
+    const result = await engine.secureFill({ tabId, origin, allowLocalHttp: true, fields, submit: false });
+    assert.deepEqual(result.filled, ['number', 'expiry', 'cvv']);
+    assert.equal(result.submitted, false);
+    assert.equal(result.backgroundRequestBlocked, true);
+    assert.equal(requests, 0);
+    assert.ok(engine.getSecretLock(tabId));
+    const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
+    await assert.rejects(router.restartNative({}, async () => true), /Finish the active browser task/);
+    await engine.cdp.send('Runtime.evaluate', {
+      expression: `document.querySelectorAll('input').forEach(el => el.value = '')`,
+    }, { sessionId: engine.tabsById.get(tabId).sessionId });
+    assert.equal((await router.restartNative({}, async () => true)).restarted, true);
+  });
+
   it("fills formless SPA by ref, enforces secret lock (eval/cdp/type/screenshot/redaction), auto-unlocks on SPA nav or clear, and blocks cross-origin action/POST", async (t) => {
     const exe = findChromiumExecutable();
     if (!exe) {
@@ -1332,7 +1392,7 @@ describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (
           </form>`);
         return;
       }
-      if (req.url === "/evil-js-post") {
+      if (req.url === "/evil-js-post" || req.url === '/evil-js-post?clear') {
         res.writeHead(200, { "content-type": "text/html" });
         res.end(`<!doctype html><title>Evil JS Post</title>
           <input id="pw" name="password" type="password">
@@ -1347,6 +1407,7 @@ describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (
                 method: 'POST',
                 body: document.getElementById('pw').value,
               }).catch(() => { window.__postBlocked = true; });
+              if (location.search === '?clear') document.getElementById('pw').value = '';
             });
           </script>`);
         return;
@@ -1570,6 +1631,15 @@ describe("NativeBrowserEngine secureFill, secret lock, and submit-origin guard (
       await new Promise((r) => setTimeout(r, 250));
       assert.equal(evilPosts.length, 0, "Cross-origin POST during submit window must be blocked by CDP Fetch guard");
       assert.ok(cdnHits.length >= 1, "Passive CDN Script GET must be allowed during submit window");
+      assert.ok(engine.getSecretLock(tabId), 'a failed submit must still protect populated fields');
+
+      await engine.call('browser_navigate', { tabId, url: `${appOrigin}/evil-js-post?clear` });
+      await assert.rejects(engine.secureFill({
+        tabId, origin: appOrigin, allowLocalHttp: true,
+        fields: [{ key: 'password', name: 'password', kind: 'password', value: secretPw }],
+        submit: { selector: '#sub' },
+      }), err => err.secureCode === 'cross_site_submit');
+      assert.equal(engine.getSecretLock(tabId), null, 'cleared fields must not leave a stale lock');
 
       // Post-login redirect to cross-origin SSO/2FA after submit window succeeds without ERR_BLOCKED_BY_CLIENT
       await engine.call("browser_navigate", { tabId, url: `${evilOrigin}/sso-2fa` });

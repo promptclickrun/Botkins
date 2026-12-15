@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { taskChatCard } from "../src/shared/taskChatCard.ts";
+import { taskChatCard, supersededTaskCards } from "../src/shared/taskChatCard.ts";
 import { formatDetailsDiff, MAX_TASK_UPDATE_CHARS, TASK_INTERJECT_CAPABILITY } from "../desktop/tasks.mjs";
 import { SOFTWARE_PIPELINE_ID } from "../desktop/link/task-pipelines.mjs";
 import { remoteArgs, REMOTE_METHODS } from "../desktop/link/methods.mjs";
@@ -151,6 +151,7 @@ test("1. interject during active run steers framed message into task chat (and n
   assert.equal(fake.allSteers.length, 1);
   const live = taskChatCard(ws.chat(task.chatId).messages.find(m => m.taskUpdate));
   assert.equal(live.title, task.title);
+  assert.equal(live.taskId, taskId);
   assert.match(live.body, /Switch to v2 schema instead\./);
   assert.doesNotMatch(live.body, /\[Task update from/);
   assert.match(fake.allSteers[0].prompt, /^\[Task update from .+, .+: Switch to v2 schema instead\.\]$/);
@@ -160,6 +161,17 @@ test("1. interject during active run steers framed message into task chat (and n
   // Finish the turn cleanly.
   fake.sessions[0].finishCurrent("Switched to v2 schema.");
   await until("task finished", () => ws.tasks.get(taskId).status === "review");
+});
+
+test("latest task card wins without overwriting history, other tasks, media or quoted prompts", () => {
+  const update = (taskCardId, text) => ({ taskCardId, taskTitle: "Shared title", taskUpdate: true, role: "user", text, from: { via: "task", name: "Reviewer" } });
+  const messages = [update("a", "one"), update("b", "two"), update(undefined, "unkeyed"),
+    { ...update("a", "attachment"), attachments: [{}] }, {role:"user",text:"[Task update from Bot, 8:04 AM: one]"},
+    update("a", "three"), { role: "assistant", text: "ready", taskResult: {taskId:"a", title:"Renamed", result:"ready", status:"review"} }];
+  const before = structuredClone(messages);
+  assert.deepEqual([...supersededTaskCards(messages)], [5, 0]);
+  assert.deepEqual(messages, before);
+  assert.equal(taskChatCard(messages.at(-1)).taskId, "a");
 });
 
 test("older automatic handoffs keep working notes and multiline specs out of the visible request", () => {

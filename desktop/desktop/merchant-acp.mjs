@@ -178,7 +178,12 @@ export async function acpQuote(ctx, state, args, transport) {
   // A lost create response is ambiguous. Never create a replacement on this handle.
   state.stopped = true;
   if (create) {
-    const session = await call(ctx, state, transport, { line_items: state.items.map(id => ({ id })), currency: state.currency, capabilities: {} });
+    const session = await call(ctx, state, transport, { line_items: state.items.map(id => ({ id })), currency: state.currency, capabilities: {},
+      ...(ctx.fulfillment && { fulfillment_details: ctx.fulfillment }), ...(ctx.buyer && { buyer: ctx.buyer }) });
+    if (ctx.fulfillment) {
+      const returned = session.fulfillment_details?.address;
+      valid(returned && Object.entries(ctx.fulfillment.address).every(([field, value]) => !value || returned[field] === value));
+    }
     state.quoted = inspect(session, state).fingerprint;
     state.checkoutId = session.id;
   }

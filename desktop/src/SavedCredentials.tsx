@@ -42,6 +42,7 @@ import type {
   RecipientGrant,
   SavedCredential,
   SavedCredentialInput,
+  State,
 } from "./types";
 import { connectorShortLabel, recipientChannelLabel } from "./shared/permissions";
 import { useAsk } from "./Pages";
@@ -50,6 +51,11 @@ import { UpdateHost, needsUpdate } from "./UpdateHost";
 import { ProtonManagerRow, ProtonPassSheet, protonCalls } from "./ProtonPassSetup";
 import { isUnsharedProtonVault, useProtonSetup } from "./proton-pass";
 import { LinkWalletSection } from "./LinkWalletSection";
+import { splitWallet } from "./shared/wallet";
+import { walletProfileAccess } from "./shared/walletProfile";
+import { WalletProfileRows } from "./WalletProfileRows";
+import { ShopWalletRows } from "./ShopWalletRows";
+import { shopCapability } from "./shared/shopWalletForm";
 import "./savedcredentials.css";
 
 const api = window.botkins;
@@ -172,7 +178,7 @@ export function CredentialsIntro() {
   );
 }
 
-export default function SavedCredentials({ remote }: { remote?: { id: string; name: string } } = {}) {
+export default function SavedCredentials({ remote, owner }: { remote?: NonNullable<State["remote"]>["using"]; owner: boolean }) {
   const [managers, setManagers] = useState<PasswordManagerStatus[] | null>();
   const [checking, setChecking] = useState(false);
   const [list, setList] = useState<{ locked?: boolean; entries: SavedCredential[] }>();
@@ -181,7 +187,7 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
   const [audit, setAudit] = useState<CredentialAuditEntry[]>();
   const [checks, setChecks] = useState<Record<string, { ok: boolean; message?: string } | "checking">>({});
   const [unlockedHere, setUnlockedHere] = useState<PasswordManagerId[]>([]);
-  const [editing, setEditing] = useState<SavedCredential | "new">();
+  const [editing, setEditing] = useState<SavedCredential | "new" | "card">();
   const [browsing, setBrowsing] = useState<PasswordManagerStatus>();
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
@@ -307,6 +313,8 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
     }
   }
   const locked = !!list?.locked;
+  const profileAccess = remote ? walletProfileAccess(!!remote.member, remote.capabilities) : "open";
+  const { cards, remaining } = splitWallet(list?.entries ?? []);
   return (
     <>
       <Group
@@ -361,13 +369,18 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
           {error}
         </p>
       )}
+      {[
+        { title: "Wallet", entries: cards, wallet: true },
+        { title: "Saved credentials", entries: remaining, wallet: false },
+      ].map(({ title, entries, wallet }) => (
       <Group
-        title="Saved credentials"
-        footer="Values are never shown again once saved."
+        key={title}
+        title={title}
+        footer={wallet ? "Payment cards stay encrypted on your computer." : "Values are never shown again once saved."}
         actions={
-          <button type="button" className="set-button" disabled={!list || locked} onClick={() => setEditing("new")}>
+          <button type="button" className="set-button" disabled={!list || locked} onClick={() => setEditing(wallet ? "card" : "new")}>
             <Plus size={14} aria-hidden="true" />
-            Add credential
+            {wallet ? "Add a payment card" : "Add credential"}
           </button>
         }
       >
@@ -375,7 +388,9 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
           <div className="set-row">
             <small>Loading…</small>
           </div>
-        ) : !list.entries.length ? (
+        ) : !entries.length && wallet ? (
+          <div className="set-row"><small>No payment cards saved yet.</small></div>
+        ) : !entries.length ? (
           <div className="int-empty">
             <span className="int-empty-icon" aria-hidden="true">
               <KeyRound size={20} />
@@ -384,7 +399,7 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
             <p>Add a key or a password, or link one from a password manager above.</p>
           </div>
         ) : (
-          list.entries.map((c) => {
+          entries.map((c) => {
             const Glyph = c.source === "vault" ? (KIND_ICON[c.kind] ?? KeyRound) : (MANAGER_ICON[c.source] ?? KeyRound);
             const aliasHosts = (c.aliases ?? []).map((a) => hostOf(a)).filter(Boolean);
             const facts =
@@ -435,7 +450,18 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
             );
           })
         )}
+        {wallet && list && !locked && profileAccess !== "hidden" && (!remote || remote.state === "online") && (
+          remote && profileAccess === "update"
+            ? <UpdateHost name={remote.name} hostId={remote.id} what="manage contact and shipping addresses" />
+            : <WalletProfileRows />
+        )}
+        {wallet && list && !locked && owner && !remote?.member && (!remote || remote.state === "online") && (
+          remote && !remote.capabilities?.includes(shopCapability)
+            ? <UpdateHost name={remote.name} hostId={remote.id} what="manage Shop orders" />
+            : <ShopWalletRows />
+        )}
       </Group>
+      ))}
       <Group
         title="Standing bot grants"
         footer="Each grant covers one bot, credential, site and action. Without one, bots ask every time."
@@ -588,7 +614,8 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
       </Group>
       {editing && (
         <CredentialSheet
-          credential={editing === "new" ? undefined : editing}
+          credential={typeof editing === "string" ? undefined : editing}
+          initialKind={editing === "card" ? "payment-card" : "api-key"}
           close={() => setEditing(undefined)}
           saved={(name, added) => {
             setEditing(undefined);
@@ -769,10 +796,10 @@ function Unlock({ status, unlocked }: { status: PasswordManagerStatus; unlocked:
 }
 
 /** Add one typed in by hand, or change one: name, kind, structured fields (for payment or ID cards), and secret values. */
-function CredentialSheet({ credential, close, saved }: { credential?: SavedCredential; close: () => void; saved: (name: string, added: boolean) => void }) {
+function CredentialSheet({ credential, initialKind, close, saved }: { credential?: SavedCredential; initialKind: CredentialKind; close: () => void; saved: (name: string, added: boolean) => void }) {
   const linked = !!credential && credential.source !== "vault";
   const [name, setName] = useState(credential?.name ?? "");
-  const [kind, setKind] = useState<CredentialKind>(credential?.kind ?? "api-key");
+  const [kind, setKind] = useState<CredentialKind>(credential?.kind ?? initialKind);
   const [username, setUsername] = useState(credential?.username ?? "");
   const [website, setWebsite] = useState(credential?.website ?? "");
   const [aliasesText, setAliasesText] = useState((credential?.aliases ?? []).join(", "));

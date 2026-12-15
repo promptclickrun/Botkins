@@ -660,6 +660,8 @@ test("Desktop A2uiSurface preview mode isolates media, host RPCs, and external l
       {
         name: "test-stubs",
         setup(b) {
+          // Keep the desktop-only window.botkins dependency out of the Node renderer.
+          b.onLoad({ filter: /[/\\]RemoteHosts\.tsx$/ }, () => ({ contents: "export const HostChip = () => null;" }));
           b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
           b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar-stub", namespace: "stub" }));
           b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({

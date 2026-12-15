@@ -6,6 +6,7 @@ import { interned } from "./json-cache.mjs";
 import { isBackgroundStep } from "./activity-steps.mjs";
 import { formatFeedWork } from "./activityModel.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
+import { isSilentMessage } from "./silent-reply.mjs";
 
 const PREVIEW = 160;
 const STEP_TEXT = 4000;
@@ -33,13 +34,14 @@ function jobSummary(job) {
 /** A chat without its messages: what lists and headers need. */
 function chatSummary(chat) {
   const messages = chat.messages ?? [];
-  const last = messages[messages.length - 1];
+  const last = messages.findLast((m) => m && !isSilentMessage(m) && !m.receipt && !m.answer);
   return {
     id: chat.id,
     botId: chat.botId,
     ...(chat.botIds && { botIds: chat.botIds }),
     ...(chat.projectChat && { projectChat: true, ...(chat.lastAgent && { lastAgent: chat.lastAgent }) }),
     ...(chat.hostDispatch && { hostDispatch: true }),
+    ...(chat.externalTaskRequestId && { externalTaskRequestId: chat.externalTaskRequestId }),
     ...(chat.createdBy && { createdBy: chat.createdBy }),
     title: chat.title,
     time: chat.time,
@@ -61,7 +63,7 @@ function chatSummary(chat) {
     ...(Array.isArray(chat.pane?.panels) && chat.pane.panels.length > 0 && { panes: chat.pane.panels.length }),
     ...(chat.fastMode && { fastMode: chat.fastMode }),
     ...(chat.model && { model: chat.model }),
-    ...(chat.main && { main: true, activeFork: chat.activeFork, forks: chat.forks }),
+    ...(chat.main && { main: true, activeFork: chat.activeFork, forks: chat.forks, canvasClear: chat.canvasClear ?? null }),
     ...(chat.forkedFrom && { forkedFrom: chat.forkedFrom }),
     ...(chat.context && { context: chat.context }),
     ...(chat.schedules?.length && { schedules: chat.schedules }),
@@ -157,6 +159,11 @@ export function sanitizeMessageForMember(message) {
     return { ...rest, text: "[Private owner routine trigger]" };
   }
   return rest;
+}
+
+export function withoutWidgetCards(run) {
+  if (!run?.cards?.some(card => card.widget)) return run;
+  return { ...run, cards: run.cards.filter(card => !card.widget) };
 }
 
 export function redactLocationStepInput(name, rawInput) {
@@ -278,6 +285,7 @@ export function baseParts(state, info, looks = {}, link = {}) {
     // Subagents and teammate workers that run now or ended lately ("child-work-v1"). An app without the list sends none.
     ...(Array.isArray(state.childWork) && { childWork: state.childWork }),
     panels: state.panels ?? [],
+    ...(Array.isArray(state.homeWidgets) && { homeWidgets: state.homeWidgets }),
     board: state.board ?? [],
     tasks: state.tasks ?? [],
     workflows: state.workflows ?? [],
@@ -316,11 +324,36 @@ export function quietLive(live) {
  * (the phone's request and the computer's answer, 20 to 1; relay/README.md, "Pricing notes").
  */
 export const CHUNK_MS = 2000;
-/** Keep relay traffic bounded even when a model emits many tiny reply deltas. */
-export const CHUNK_LIVE_MS = 650;
+/** Healthy reply delivery cadence on a direct link (100-150 ms). */
+export const CHUNK_DIRECT_MS = 125;
+/** Healthy reply delivery cadence through the relay (150-250 ms). */
+export const CHUNK_LIVE_MS = 200;
+/** Slowest reply cadence under heavy transport pressure. */
+export const CHUNK_PRESSURE_DIRECT_MS = 600;
+export const CHUNK_PRESSURE_RELAY_MS = 900;
 /** Text held for want of a complete sentence goes anyway after this long, or once it is this long. */
 export const CHUNK_HOLD_MAX_MS = 6000;
 export const CHUNK_HOLD_MAX_CHARS = 1200;
+
+/**
+ * Computes the adaptive reply text pacing interval (ms) for a route and normalized transport pressure (0..1).
+ * Healthy links stay crisp (125 ms direct, 200 ms relay); congested or high-RTT links stretch smoothly up to cap.
+ */
+export function adaptiveReplyPaceMs({
+  via = "http",
+  pressure = 0,
+  directMs = CHUNK_DIRECT_MS,
+  relayMs = CHUNK_LIVE_MS,
+  maxDirectMs = CHUNK_PRESSURE_DIRECT_MS,
+  maxRelayMs = CHUNK_PRESSURE_RELAY_MS,
+} = {}) {
+  const base = via === "relay" ? relayMs : directMs;
+  const cap = Math.max(base, via === "relay" ? maxRelayMs : maxDirectMs);
+  const clamped = Number.isFinite(pressure) ? Math.max(0, Math.min(1, pressure)) : 0;
+  if (clamped <= 0) return base;
+  const eased = clamped * (0.4 + 0.6 * clamped);
+  return Math.round(base + (cap - base) * eased);
+}
 
 const SENTENCE_ENDS = ".!?…";
 const CLOSERS = "\"')]”’*_";
@@ -504,7 +537,7 @@ export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(c
   const all = chat.messages ?? [];
   const end = Number.isInteger(before) ? Math.max(0, Math.min(before, all.length)) : all.length;
   const from = Math.max(0, end - limit);
-  const rawMessages = all.slice(from, end).map((message) => interned(message, ({ context: _context, location: _loc, ...rest }) => rest));
+  const rawMessages = all.slice(from, end).map((message) => interned(message, ({ context: _context, location: _loc, reactionCursors: _cursors, ...rest }) => rest));
   const messages = member ? rawMessages.map(sanitizeMessageForMember) : rawMessages;
   const ids = new Set(messages.map((m) => m.runId).filter(Boolean));
   // Older group chats kept the task list on the run alone.
@@ -518,7 +551,7 @@ export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(c
     // client holds by index are stale then.
     ...(Number.isFinite(chat.layout) && { layout: chat.layout }),
     messages,
-    runs: runs.filter((run) => ids.has(run.id) && run.status !== "Working").map(runDetail),
+    runs: runs.filter((run) => ids.has(run.id) && run.status !== "Working").map(run => runDetail(member ? withoutWidgetCards(run) : run)),
     ...(todos && { todos }),
     // The side pane a bot opened beside this chat: its tabs, the one in front, and the latest ask.
     ...(chat.pane && typeof chat.pane === "object" && { pane: chat.pane }),

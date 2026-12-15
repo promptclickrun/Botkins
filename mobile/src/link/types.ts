@@ -1,6 +1,21 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type {
+  ExternalAgentDetail,
+  ExternalAgentsOverview,
+  ExternalAuditEvent,
+  ExternalCreatedInvitation,
+  ExternalIssuedCredential,
+  ExternalPolicyPartial,
+  ExternalRole,
+  ExternalSetupPrefs,
+} from "../../../desktop/src/shared/externalAgents";
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
+import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { HomeWidget, WidgetDraft, WidgetReceipt, WidgetSave } from "../../../desktop/src/shared/homeWidgets";
+export type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { ShopWalletAction, ShopWalletStatus } from "../../../desktop/src/shared/shopWallet";
+export type { ShopOrder, ShopPeriod, ShopPermission, ShopWalletAction, ShopWalletStatus } from "../../../desktop/src/shared/shopWallet";
 import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "../../../desktop/src/shared/recipeDrafts";
 export type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "../../../desktop/src/shared/recipeDrafts";
 import type { InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
@@ -474,7 +489,7 @@ export type Message = TaskMessageFields & {
   /** True when the message is a system receipt for a request answer (rendered as a muted line, not a person bubble). */
   receipt?: boolean;
   /** What the person answered to a request in a turn ("turn-timeline-v1"): `text` is the answer in words, never a secret. */
-  answer?: { runId: string; requestId: string; kind: AgentRequest["kind"]; title: string };
+  answer?: { runId: string; requestId: string; kind: AgentRequest["kind"]; title: string; grouped?: true };
   /** Metadata when this message was posted by a Workflow Output step. */
   fromWorkflow?: { workflowId: string; workflowName: string; runId: string };
   /** Interactive action card attached by a Workflow Output step (dispatch/dismiss + needs-you badge). */
@@ -603,6 +618,7 @@ export type ChatA2uiActionResult = {
   route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow";
   request?: import("../../../desktop/src/shared/recipeDrafts").RecipeWorkflowRequest;
   reviewUrl?: string;
+  walletReview?: import("../../../desktop/src/shared/paymentReview").WalletReview;
   state?: "dispatched" | "dismissed";
   chatId?: string;
   botId?: string;
@@ -653,6 +669,7 @@ export type ChatCardActionResult = {
 export type MentionInput = { kind: "project" | "board" | "task"; id: string } | { kind: "file" | "wiki"; path: string };
 /** What can be mentioned in a chat (the computer's own list). Files are the bot's workspace and the project folder. */
 export type Mentionables = {
+  externalNames?: string[];
   projects: { id: string; name: string; hint: string; current?: boolean }[];
   tasks?: { id: string; title: string; kind: TaskKind; status: TaskStatus | "archived"; priority: TaskPriority; projectId?: string; hint: string }[];
   wiki: { path: string; title: string; hint: string; modified: number }[];
@@ -666,7 +683,7 @@ export type Capability = { name: string; kind: "Skill" | "Tool" | "Command"; ali
 export type Catalog = { choices: Capability[]; servers: { name: string; status: string }[]; plugins: { name: string; enabled: boolean }[] };
 /** A file the phone uploaded to the computer for a message. */
 /** `uploadId` comes back from a host that keeps files by the phone's own id (a retry returns the same file). */
-export type UploadedFile = { id: string; uploadId?: string; name: string; path: string; size: number };
+export type UploadedFile = { id: string; uploadId?: string; name: string; path: string; size: number; acceptsOffset?: boolean };
 /** A pull request of the repository a chat's project works in. */
 /** "pr-panel-v2" adds the optional fields of `PullRequestMore` and a check's `url`, times and workflow (desktop/src/shared/pullRequest.ts). */
 export type PullRequestDetail = PullRequest & PullRequestMore & {
@@ -923,8 +940,10 @@ export type ChatSummary = {
   inboxActions?: import("../../../desktop/src/shared/inboxDecisions").InboxAction[];
   waitingForOwner?: boolean;
   hostDispatch?: true;
+  externalTaskRequestId?: string;
   main?: boolean;
   activeFork?: string;
+  canvasClear?: { before: number; at: number } | null;
   forks?: { id: string; name: string }[];
   fastMode?: FastMode;
   id: string;
@@ -1121,7 +1140,7 @@ export type PanelBlock =
   | { type: "badges"; items: { label: string; tone: "neutral" | "positive" | "warning" | "negative" | "accent" }[] }
   | { type: "line"; label: string; labels: string[]; series: { name: string; values: number[] }[] }
   | { type: "html"; frame: string; height: number };
-export type Card = { id: string; title: string; blocks: PanelBlock[]; replies: string[] };
+export type Card = { id: string; title: string; blocks: PanelBlock[]; replies: string[]; widget?: WidgetDraft };
 /**
  * A bot asked the person to connect a Composio app (the computer's desktop/connects.mjs). The card
  * holds only the app and where it stands; the page to sign in on goes to the owner who presses Connect.
@@ -1351,7 +1370,7 @@ export type SecureField = {
 /** A cross-host or credential permission is scoped to the bot, credential and destination shown on the card. */
 export type DispatchAction = "approve" | "today" | "remember" | "deny" | "deny_always";
 export type RequestAnswer = {
-  action: DispatchAction | "cancel" | "answer" | "accept";
+  action: DispatchAction | "cancel" | "answer" | "accept" | "submitGroup" | "draftGroup";
   /** A saved credential's reference instead of text: the computer puts the value in. */
   value?: string | CredentialRef;
   content?: Record<string, unknown>;
@@ -1448,6 +1467,9 @@ export type CredentialAuditEntry = {
   reason?: string;
 };
 export type AgentRequest = {
+  restored?: true;
+  group?: import("../../../desktop/src/shared/interactionGroup").Group;
+  ownerOnly?: boolean;
   dispatch?: true;
   /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */
   credentialGrant?: true;
@@ -1945,7 +1967,7 @@ export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
-export type TaskActorKind = "bot" | "person";
+export type TaskActorKind = "bot" | "person" | "external";
 export type TaskActor = { kind: TaskActorKind; id: string };
 export type TaskReviewRule = "all" | "any";
 export type TaskReviewDecision = {
@@ -2106,14 +2128,13 @@ export type BackgroundSyncSettings = {
   composio?: Record<string, BackgroundSyncSetting>;
 };
 export type SourceRecordType = import("../../../desktop/src/shared/sourceTrust").SourceRecordType;
-export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
 export type McpServer = {
   id: string;
   name: string;
   type: "stdio" | "http" | "sse";
   enabled: boolean;
   backgroundSync?: BackgroundSyncSetting;
-  /** Owner's primary record types (omitted = upkeep model decides, empty = lead only). */
+  /** Source hints (omitted = automatic, empty = use caution). */
   recordTypes?: SourceRecordType[];
   command?: string;
   args?: string[];
@@ -2311,6 +2332,7 @@ export type Preferences = {
     highlight?: boolean;
     wrapCode?: boolean;
     timestamps?: boolean;
+    realtimeReactions?: boolean;
     /** The usage line under each reply ("usage-cost-v2"): off by default. */
     usageLine?: boolean;
     usageLineShows?: "tokens" | "cost";
@@ -2536,6 +2558,8 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
+ * "wallet-profile-v1" (the owner's contact details and addresses, independent of Stripe Link),
+ * "shop-wallet-v1" (owner-only native shop checkout: per-shop spending permissions and orders, in minor units),
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
  * "pr-panel-v2" (the same details with mergeability, labels, reviewers, totals, check links and a timeline),
  * "screen-v1", "prs-v1", "uploads-v1", "relay-v1" (the computer keeps a relay open, so a phone away
@@ -2688,7 +2712,6 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   day?: string;
   log?: ProactiveLog[];
   nextReviewAt?: number;
-  coverageGaps?: ProactiveCoverageGap[];
   learning?: { rated: number; preferred: string[]; retired: string[];
     evaluation?: { trained: number; tested: number; baseline: number; previous: number; challenger: number; promoted: boolean };
   };
@@ -3162,6 +3185,7 @@ export type Parts = {
   /** Subagents and teammate workers that run now or ended lately ("child-work-v1"). A computer without the list sends none. */
   childWork?: ChildWork[];
   panels: Panel[];
+  homeWidgets?: HomeWidget[];
   /** Owner devices, "spaces-v1": every panel that has a project, in whichever space it is. A project's "Spaces and panels" is drawn from it. */
   projectPanels?: PanelView[];
   board: BoardItem[];
@@ -3843,7 +3867,7 @@ export type Calls = {
   proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
   /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
   setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): void;
-  /** Sets or resets per-connection proactive verification record types (owner only). */
+  /** Sets or resets per-connection source guidance (owner only). */
   setSourceRecordTypes(kind: "mcp" | "mac" | "composio", target: string, recordTypes: SourceRecordType[] | null): void;
   /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
   proactiveTraces(botId: string, query?: ProactiveTraceQuery): ProactiveTrace[];
@@ -3901,7 +3925,7 @@ export type Calls = {
   /** Makes a template from a shared file's text and answers its id. Needs "files-v1". */
   importTemplateText(file: { name?: string; text: string }): string;
   mainChat(botId: string): string;
-  changeMainFork(id: string, action: "reset" | "switch", value?: number | string, expected?: string): string;
+  changeMainFork(id: string, action: "reset" | "switch" | "clear" | "show", value?: number | string, expected?: string): string;
   setProactiveChatMode(mode: "main" | "new"): void;
   createChat(botId: string): string;
   createGroupChat(botIds: string[], title?: string): string;
@@ -3913,10 +3937,11 @@ export type Calls = {
   /** A chat's transcript as a file the phone shares ("chat-export-v1"). The computer lays it out; only a chat the caller is in. */
   exportChatText(id: string, options?: { format?: "md" | "txt" | "csv"; fork?: string; includeTools?: boolean; timeZone?: string }): SharedFile;
   deleteChat(id: string): void;
-  reactToMessage(chatId: string, index: number, time: number | null, emoji: string): NonNullable<Message["reactions"]>;
+  reactToMessage(chatId: string, index: number, time: number | null, emoji: string, writeId?: string): NonNullable<Message["reactions"]>;
   "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): ChatCardActionResult;
   "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): ChatA2uiActionResult;
   "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): { started: boolean };
+  "chat.saveWidget"(chatId: string, cardId: string, options: WidgetSave): WidgetReceipt;
   "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): ChatA2uiFunctionResult;
   "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): ChatA2uiPatchDataResult;
   forkChat(chatId: string, messageIndex: number): string;
@@ -3956,7 +3981,7 @@ export type Calls = {
   /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
   setMyAvatar(image: string | null): { avatar?: string };
   catalog(botId: string, chatId?: string, refresh?: boolean): Catalog;
-  stop(chatId: string): void;
+  stop(chatId: string, externalTaskRequestId?: string): void;
   /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
   stopHelper(chatId: string, id: string): void;
   /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
@@ -4415,6 +4440,21 @@ export type Calls = {
   // ---- Teams ("teams-v1")
   "link.team.get"(): Extract<TeamPart, { roles: Role[] }>;
   "link.team.saveRole"(role: Role): Extract<TeamPart, { roles: Role[] }>;
+  // ---- External agents ("external-agents-v1", owner-device-only)
+  externalAgentsOverview(): ExternalAgentsOverview;
+  externalAgentDetail(principalId: string): ExternalAgentDetail;
+  externalAgentCreateInvitation(input?: { roleId?: string; overrides?: ExternalPolicyPartial; note?: string; ttlMs?: number; setup?: ExternalSetupPrefs }): ExternalCreatedInvitation;
+  externalAgentRevokeInvitation(invitationId: string): ExternalAgentsOverview;
+  externalAgentSetRole(principalId: string, roleId: string): ExternalAgentDetail;
+  externalAgentSetOverrides(principalId: string, overrides: ExternalPolicyPartial): ExternalAgentDetail;
+  externalAgentSetSetup(principalId: string, setup: ExternalSetupPrefs): ExternalAgentDetail;
+  externalAgentRevoke(principalId: string): ExternalAgentsOverview;
+  externalAgentSaveRole(input: { id?: string; name: string; policy: ExternalPolicyPartial }): { role: ExternalRole; roles: ExternalRole[] };
+  externalAgentDeleteRole(roleId: string): { roles: ExternalRole[] };
+  externalAgentIssueCredential(principalId: string): ExternalIssuedCredential;
+  externalAgentRotateCredential(credentialId: string): ExternalIssuedCredential;
+  externalAgentRevokeCredential(credentialId: string): ExternalAgentDetail;
+  externalAgentAudit(options?: { principalId?: string; before?: number; limit?: number }): ExternalAuditEvent[];
   "link.team.deleteRole"(id: string): Extract<TeamPart, { roles: Role[] }>;
   "link.team.saveGroup"(group: Group): Extract<TeamPart, { roles: Role[] }>;
   "link.team.deleteGroup"(id: string, moveTo?: string): Extract<TeamPart, { roles: Role[] }>;
@@ -4430,7 +4470,7 @@ export type Calls = {
   "link.frame.page"(frame: string): { html: string; data: unknown };
   /** The chat a custom view's answer goes to, for a view in a Today panel. */
   "link.frame.chat"(frame: string): { chatId: string | null };
-  "link.upload"(file: { id?: string; uploadId?: string; name: string; data: string; last?: boolean; type?: string }): UploadedFile;
+  "link.upload"(file: { id?: string; uploadId?: string; offset?: number; name: string; data: string; last?: boolean; type?: string }): UploadedFile;
   /** Pull requests of the repository behind a chat's project. `available: false` says why there are none to offer. */
   "link.pullRequest"(input: { url: string }): PullAnswer<{ pull: PullRequestDetail }>;
   "link.pullRequestDiff"(input: { url: string; path: string }): PullAnswer<{ text: string }>;
@@ -4549,6 +4589,13 @@ export type Calls = {
   spaceToolScopes(spaceId?: string): Record<string, unknown>;
   /** Sets or clears one Space's connector scope (inherit, off, read, write). */
   setSpaceToolScope(spaceId: string, target: string, level: "inherit" | "off" | "read" | "write"): Record<string, unknown>;
+  /** Owner devices only. The profile travels in these calls, never in a sync part. */
+  walletProfile(): WalletProfile;
+  walletSaveProfile(profile: WalletProfile): WalletProfile;
+  /** Owner devices only ("shop-wallet-v1"). Native shop checkout status, spending permissions and recent orders (never tokens). */
+  shopWalletStatus(): ShopWalletStatus;
+  /** Owner devices only ("shop-wallet-v1"). Connects, grants, revokes or verifies, then returns the new status. */
+  shopWalletAction(input: ShopWalletAction): ShopWalletStatus;
   /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
   linkWalletStatus(options?: { refresh?: boolean }): LinkWalletStatus;
   /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
@@ -4599,6 +4646,11 @@ export type Calls = {
   "link.push.test"(): void;
   /** Returns a sealed `{ probe: 1 }` card blob plus the 4-byte SHA-256 push-key fingerprint (never the raw key). */
   "link.push.sealTest"(): { sealed: string; fingerprint: string; aad: string; deviceId: string; serverId: string | null };
+  // ---- Peer-to-peer WebRTC transport signaling ("peer-v1")
+  "link.peer.config"(): { enabled: boolean; iceServers: { urls: string[]; username?: string; credential?: string }[]; iceTransportPolicy?: "all" | "relay"; maxChunkBytes: number; protocol: number };
+  "link.peer.offer"(input: { type: "offer"; sdp: string; candidates?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[] }): { peerId: string; answer: { type: "answer"; sdp: string }; candidates: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done: boolean };
+  "link.peer.candidate"(input: { peerId: string; candidates?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done?: boolean }): { candidates: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done: boolean };
+  "link.peer.close"(input: { peerId: string }): { closed: boolean };
   /** A bug report or feature request becomes an issue on the Botkins repo ("feedback-v1"). */
   /** With `diagnostics` (default true) the issue lists app, version, platform, Object ID and Device ID; false sends none of them. */
   "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string; diagnostics?: boolean; objectId?: string; deviceId?: string }): { number: number; url: string };

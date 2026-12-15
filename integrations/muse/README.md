@@ -2,6 +2,8 @@
 
 Give your Muse agent a seat on your Botkins team.
 
+For access to selected bots only, use the [standalone Inbox client](../inbox/README.md). If you already have a Muse host, [keep the same agent ID when migrating](MIGRATION.md). The setup below is the older **owner device** option. It grants broader access.
+
 Muse agents run on their own Linux computer with a terminal, a persistent
 home directory, systemd, and internet access. That is everything the Botkins
 terminal host needs. This integration installs a small headless Botkins host

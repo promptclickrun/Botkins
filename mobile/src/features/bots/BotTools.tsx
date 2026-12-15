@@ -1,10 +1,11 @@
 import { type Href, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
+import { Check } from "lucide-react-native";
 import type { BotToolFamilySummary, BotToolSetting, BotToolsSummary } from "@/link/types";
 import { useBot, useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { EmptyState, Group, Label, LoadingGrid, Page, Row, Segmented, space, T, useTheme } from "@/ui";
+import { EmptyState, Group, Label, LoadingGrid, Page, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 
 export const TOOL_POLICY_CAPABILITY = "tool-policy-v1";
 
@@ -13,6 +14,23 @@ const CHOICES: { value: BotToolSetting; label: string }[] = [
   { value: "deferred", label: "On demand" },
   { value: "off", label: "Off" },
 ];
+
+function ToolChoices({ value, onChange }: { value: BotToolSetting; onChange: (setting: BotToolSetting) => void }) {
+  const { colors, type } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const available = width - 2 * (space.xl + space.md);
+  if (available / CHOICES.length >= type.subhead.fontSize * fontScale * 6) {
+    return <Segmented options={CHOICES} value={value} onChange={onChange} />;
+  }
+  return <View>{CHOICES.map(choice => (
+    <Tap key={choice.value} accessibilityRole="radio" accessibilityState={{ checked: value === choice.value }}
+      onPress={() => onChange(choice.value)} hitSlop={0}
+      style={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm }}>
+      <T variant="subhead" style={{ flex: 1 }}>{choice.label}</T>
+      {choice.value === value && <Check size={20} color={colors.ink} />}
+    </Tap>
+  ))}</View>;
+}
 
 // Shared per-bot cache so pushing into a family or popping back renders instantaneously with no flicker.
 const summaryCache = new Map<string, BotToolsSummary>();
@@ -179,19 +197,21 @@ export default function BotToolsScreen() {
   }
 
   return (
-    <Page title="Tools" caption={bot.name}>
+    <Page title="Tools" caption={summary?.families.length ? undefined : bot.name}>
       {loading && !summary ? (
         <LoadingGrid label="Loading tools" />
       ) : !summary || summary.families.length === 0 ? (
         <EmptyState title="No tools found" text="No tools are registered in this workspace catalog yet." />
       ) : (
         <View>
-          <Label>Tool families</Label>
+          <Label>{bot.name + " · Tool families"}</Label>
           <Group>
             {summary.families.map((family) => (
               <Row
                 key={family.id}
                 title={family.label}
+                titleLines={0}
+                subtitleLines={0}
                 subtitle={familySubtitle(family)}
                 value={String(family.counts.total)}
                 chevron
@@ -240,7 +260,7 @@ export function BotToolsFamilyScreen() {
   if (!family) {
     return (
       <Page title="Tools" caption={bot.name}>
-        <EmptyState title="Family not found" action="Go back" onAction={() => router.back()} />
+          <EmptyState title="Family not found" />
       </Page>
     );
   }
@@ -275,8 +295,7 @@ export function BotToolsFamilyScreen() {
                   ? "Set to On demand when you connected Link. Changing it here applies to this bot only."
                   : `Applies to tools in ${family.label} without a per-tool override.`}
               </T>
-              <Segmented
-                options={CHOICES}
+              <ToolChoices
                 value={familyUniform}
                 onChange={(setting) => setPolicy("family", family.id, setting)}
               />
@@ -300,17 +319,16 @@ export function BotToolsFamilyScreen() {
                 }}
               >
                 <View style={{ gap: 2 }}>
-                  <T variant="callout" weight="600" numberOfLines={1}>
+                  <T variant="callout" weight="600">
                     {tool.name}
                   </T>
                   {!!tool.shortDescription && (
-                    <T variant="footnote" color="muted" numberOfLines={2}>
+                    <T variant="footnote" color="muted">
                       {tool.shortDescription}
                     </T>
                   )}
                 </View>
-                <Segmented
-                  options={CHOICES}
+                <ToolChoices
                   value={tool.setting}
                   onChange={(setting) => setPolicy("tool", tool.name, setting)}
                 />

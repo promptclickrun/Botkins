@@ -26,13 +26,13 @@ import { isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
 import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
 import { TASK_INTERJECT_CAPABILITY } from "./task-roles.mjs";
-import { proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
-import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibleChat } from "./main-chat.mjs";
+import { normalizeRecordTypes, proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
+import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, changeCanvas, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { RecipeDraftReviews } from "./recipe-drafts.mjs";
-import { RECIPE_DRAFT_METHODS } from "./methods.mjs";
+import { RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./methods.mjs";
 import { byFolderThenName, firstAfter, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
@@ -1729,7 +1729,12 @@ export class MockBackend {
       workflows: () => this.state.workflows ?? [],
     });
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
-    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1");
+    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1", "external-agents-v1");
+    this.capabilities.push("wallet-profile-v1", "shop-wallet-v1");
+    // Demo shop checkout: no store, no approval link, no money. Amounts are minor units.
+    this.demoShopWallet = { connected: false, permissions: [], orders: [] };
+    this.demoWalletProfile = { revision: 0, contact: { name: "", email: "", phone: "" }, addresses: [], defaultAddressId: null };
+    this.mockExternalAgents = this.seedExternalAgents();
     this.routineScopes = new Map();
     this.spaceScopes = new Map();
     this.mockRecipientGrants = [
@@ -1821,6 +1826,127 @@ export class MockBackend {
         return { status: "connected", tools: ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"] };
       },
     };
+  }
+  seedExternalAgents() {
+    const t = now();
+    const emptyRes = () => ({
+      chats: { mode: "none", ids: [], actions: [] },
+      projects: { mode: "none", ids: [], actions: [] },
+      wiki: { mode: "none", ids: [], actions: [] },
+      tasks: { mode: "none", ids: [], actions: [] },
+      attachments: { mode: "none", ids: [], actions: [] },
+      workflows: { mode: "none", ids: [], actions: [] },
+    });
+    const emptyPolicy = () => ({
+      bots: { view: { mode: "none", ids: [] }, send: { mode: "none", ids: [] }, receive: { mode: "none", ids: [] }, delegate: { mode: "none", ids: [] } },
+      resources: emptyRes(),
+      deny: { bots: {}, resources: {} },
+    });
+    const bot0 = this.state.bots[0]?.id ?? "pip";
+    const bot1 = this.state.bots[1]?.id ?? bot0;
+    const bot2 = this.state.bots[2]?.id ?? bot0;
+    const roles = [
+      { id: "xt_none", name: "No access", template: true, policy: emptyPolicy() },
+      {
+        id: "xt_messenger",
+        name: "Messenger",
+        template: true,
+        policy: { ...emptyPolicy(), bots: { view: { mode: "selected", ids: [] }, send: { mode: "selected", ids: [] }, receive: { mode: "selected", ids: [] }, delegate: { mode: "none", ids: [] } } },
+      },
+      {
+        id: "xt_collaborator",
+        name: "Collaborator",
+        template: true,
+        policy: {
+          bots: { view: { mode: "selected", ids: [] }, send: { mode: "selected", ids: [] }, receive: { mode: "selected", ids: [] }, delegate: { mode: "selected", ids: [] } },
+          resources: {
+            ...emptyRes(),
+            chats: { mode: "selected", ids: [], actions: ["read"] },
+            projects: { mode: "selected", ids: [], actions: ["read"] },
+            tasks: { mode: "selected", ids: [], actions: ["read"] },
+            attachments: { mode: "selected", ids: [], actions: ["read"] },
+          },
+          deny: { bots: {}, resources: {} },
+        },
+      },
+    ];
+    const principals = [
+      {
+        id: "agent_11111111111111111111111111111111",
+        profile: { name: "Juniper", source: "CLI" },
+        roleId: "xt_messenger",
+        overrides: {
+          bots: {
+            view: { mode: "selected", ids: [bot0, bot1].filter((v, i, a) => a.indexOf(v) === i) },
+            send: { mode: "selected", ids: [bot0] },
+            receive: { mode: "selected", ids: [bot0, bot1].filter((v, i, a) => a.indexOf(v) === i) },
+            delegate: { mode: "none", ids: [] },
+          },
+          deny: bot2 !== bot0 && bot2 !== bot1 ? { bots: { [bot2]: ["*"] } } : { bots: {} },
+        },
+        status: "active",
+        origin: "invitation",
+        createdAt: t - 3 * 24 * 60 * 60_000,
+        updatedAt: t - 15 * MIN,
+        credentials: [{ id: "xc_111111111111111111111111", status: "active", createdAt: t - 3 * 24 * 60 * 60_000 }],
+        setup: { client: "cli", pickup: "scheduled", intervalMinutes: 10 },
+        webhooks: [],
+        queuedItems: [{ requestId: "req_demo_24", botId: bot0, botName: this.state.bots[0]?.name ?? bot0, chatTitle: "Launch copy", state: "queued", at: t - 13 * MIN }],
+      },
+      {
+        id: "agent_22222222222222222222222222222222",
+        profile: { name: "Slate", source: "MCP" },
+        roleId: "xt_collaborator",
+        overrides: {
+          bots: { view: { mode: "selected", ids: [bot0] }, send: { mode: "selected", ids: [bot0] }, receive: { mode: "selected", ids: [bot0] }, delegate: { mode: "none", ids: [] } },
+        },
+        status: "active",
+        origin: "invitation",
+        createdAt: t - 2 * 24 * 60 * 60_000,
+        updatedAt: t - 4 * MIN,
+        credentials: [{ id: "xc_222222222222222222222222", status: "active", createdAt: t - 2 * 24 * 60 * 60_000 }],
+        setup: { client: "mcp", pickup: "live" },
+        webhooks: [{ subscriptionId: "sub_demo_1", botId: bot0, threadId: "", attempts: 0, hasPending: false }],
+        queuedItems: [],
+      },
+      {
+        id: "agent_33333333333333333333333333333333",
+        profile: { name: "Finch", source: "SDK" },
+        roleId: "xt_messenger",
+        overrides: {
+          bots: { view: { mode: "selected", ids: [bot0] }, send: { mode: "selected", ids: [bot0] }, receive: { mode: "selected", ids: [bot0] }, delegate: { mode: "none", ids: [] } },
+        },
+        status: "active",
+        origin: "invitation",
+        createdAt: t - 5 * 24 * 60 * 60_000,
+        updatedAt: t - 24 * 60 * 60_000,
+        credentials: [{ id: "xc_333333333333333333333333", status: "active", createdAt: t - 5 * 24 * 60 * 60_000 }],
+        setup: { client: "sdk", pickup: "manual" },
+        webhooks: [],
+        queuedItems: [],
+      },
+      {
+        id: "agent_44444444444444444444444444444444",
+        profile: { name: "Bramble", source: "CLI" },
+        roleId: "xt_none",
+        overrides: {},
+        status: "revoked",
+        origin: "invitation",
+        createdAt: t - 14 * 24 * 60 * 60_000,
+        updatedAt: t - 6 * 24 * 60 * 60_000,
+        revokedAt: t - 6 * 24 * 60 * 60_000,
+        credentials: [{ id: "xc_444444444444444444444444", status: "revoked", createdAt: t - 14 * 24 * 60 * 60_000, endedAt: t - 6 * 24 * 60 * 60_000 }],
+        setup: { client: "cli", pickup: "manual" },
+        webhooks: [],
+        queuedItems: [],
+      },
+    ];
+    const audit = [
+      { seq: 3, at: t - 15 * MIN, actor: { kind: "owner" }, action: "principal.overrides", principalId: principals[0].id, detail: {} },
+      { seq: 2, at: t - 2 * 24 * 60 * 60_000, actor: { kind: "external", principalId: principals[1].id }, action: "principal.enroll", principalId: principals[1].id, detail: {} },
+      { seq: 1, at: t - 6 * 24 * 60 * 60_000, actor: { kind: "owner" }, action: "principal.revoke", principalId: principals[3].id, detail: {} },
+    ];
+    return { roles, principals, invitations: [], audit, seq: 4 };
   }
   seedChannels() {
     const t = now();
@@ -2310,6 +2436,9 @@ export class MockBackend {
     });
   }
   async call(method, args, context = {}) {
+    if ((WALLET_PROFILE_METHODS.includes(method) || SHOP_WALLET_METHODS.includes(method)) && (context.principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can manage Wallet details from a phone or computer.");
+    }
     if ((RECIPE_DRAFT_METHODS.includes(method) || method === "chat.confirmRecipeWorkflow") &&
         (context.principal?.kind !== "owner" || context.gadget || context.browser)) throw new Error("Only the owner can use Card Studio.");
     this.callContexts.push({ method, principal: context.principal ? structuredClone(context.principal) : null });
@@ -3318,6 +3447,199 @@ export class MockBackend {
         codes: { count: this.mockOtpHandles.length },
       };
     },
+    externalAgentsOverview() {
+      const store = this.mockExternalAgents;
+      const roleById = new Map(store.roles.map((r) => [r.id, r]));
+      const mergePolicy = (rolePolicy, overrides, status) => {
+        const empty = store.roles[0].policy;
+        if (status === "revoked") return structuredClone(empty);
+        const base = structuredClone(rolePolicy ?? empty);
+        for (const g of ["view", "send", "receive", "delegate"]) {
+          if (overrides?.bots?.[g]) base.bots[g] = { mode: overrides.bots[g].mode, ids: [...(overrides.bots[g].ids ?? [])] };
+        }
+        for (const k of ["chats", "projects", "wiki", "tasks", "attachments", "workflows"]) {
+          if (overrides?.resources?.[k]) base.resources[k] = { mode: overrides.resources[k].mode, ids: [...(overrides.resources[k].ids ?? [])], actions: [...(overrides.resources[k].actions ?? [])] };
+        }
+        base.deny = { bots: { ...(base.deny?.bots ?? {}), ...(overrides?.deny?.bots ?? {}) }, resources: { ...(base.deny?.resources ?? {}), ...(overrides?.deny?.resources ?? {}) } };
+        return base;
+      };
+      const botIds = this.state.bots.map((b) => b.id);
+      const countBots = (eff) => botIds.filter((id) => {
+        const deny = [...(eff.deny?.bots?.[id] ?? []), ...(eff.deny?.bots?.["*"] ?? [])];
+        if (deny.includes("*")) return false;
+        return ["view", "send", "receive", "delegate"].some((g) => {
+          if (deny.includes(g)) return false;
+          const s = eff.bots[g];
+          return s.mode === "all" || (s.mode === "selected" && s.ids.includes(id)) || (s.mode === "allExcept" && !s.ids.includes(id));
+        });
+      }).length;
+      const summarize = (p) => {
+        const role = roleById.get(p.roleId);
+        const effective = mergePolicy(role?.policy, p.overrides, p.status);
+        const latestEvent = store.audit.find((a) => a.principalId === p.id) ?? null;
+        const pickup = p.setup?.pickup ?? "manual";
+        const webhooks = p.webhooks?.length ?? 0;
+        return {
+          id: p.id,
+          profile: { ...p.profile },
+          roleId: p.roleId,
+          roleName: role?.name ?? p.roleId,
+          overrides: structuredClone(p.overrides ?? {}),
+          effective,
+          status: p.status,
+          origin: p.origin,
+          createdAt: p.createdAt,
+          updatedAt: p.updatedAt,
+          ...(p.revokedAt ? { revokedAt: p.revokedAt } : {}),
+          lastActivityAt: latestEvent?.at ?? p.updatedAt ?? null,
+          activeCredentials: p.credentials.filter((c) => c.status === "active").length,
+          delivery: {
+            observed: "unverified",
+            streams: 0,
+            webhooks,
+            queued: p.queuedItems?.length ?? 0,
+            client: p.setup?.client ?? "cli",
+            pickup,
+            ...(p.setup?.intervalMinutes ? { intervalMinutes: p.setup.intervalMinutes } : {}),
+          },
+          queuedItems: [...(p.queuedItems ?? [])],
+          botCount: countBots(effective),
+          latestEvent,
+        };
+      };
+      return {
+        listener: { active: true, stream: true, port: 4789, discoveryPath: "/.well-known/botkins-external", enrollPath: "/v1/enroll", inboxPath: "/v1/inbox", mcpPath: "/mcp" },
+        roles: store.roles.map((r) => structuredClone(r)),
+        principals: store.principals.map(summarize),
+        invitations: store.invitations.map((inv) => ({ ...inv, roleName: roleById.get(inv.roleId)?.name ?? inv.roleId })),
+        resources: {
+          bots: this.state.bots.map((b) => ({ id: b.id, name: b.name, role: b.role })),
+          chats: (this.state.chats ?? []).map((c) => ({ id: c.id, title: c.title || "Chat", botId: c.botId, shared: Array.isArray(c.botIds) && c.botIds.length > 1 })),
+          projects: (this.state.projects ?? []).map((p) => ({ id: p.id, name: p.name })),
+          wiki: (this.wikiPages ?? []).map((p) => ({ path: p.path, title: p.title || p.path })),
+          tasks: (this.state.tasks ?? []).map((t) => ({ id: t.id, title: t.title, status: t.status })),
+          workflows: (this.state.workflows ?? []).map((w) => ({ id: w.id, name: w.name })),
+        },
+      };
+    },
+    externalAgentDetail(id) {
+      const overview = this.handlers.externalAgentsOverview.call(this);
+      const principal = overview.principals.find((p) => p.id === id);
+      const raw = this.mockExternalAgents.principals.find((p) => p.id === id);
+      if (!principal || !raw) throw new Error("There is no external agent " + id + ".");
+      return {
+        principal,
+        credentials: raw.credentials.map((c) => ({ ...c })),
+        audit: this.mockExternalAgents.audit.filter((a) => a.principalId === id),
+        webhooks: [...(raw.webhooks ?? [])],
+      };
+    },
+    externalAgentCreateInvitation(input = {}) {
+      const store = this.mockExternalAgents;
+      const roleId = input.roleId ?? "xt_messenger";
+      const role = store.roles.find((r) => r.id === roleId);
+      if (!role) throw new Error("Unknown external agent template.");
+      const id = "xi_" + Math.random().toString(16).slice(2, 26).padEnd(24, "0");
+      const setup = { client: input.setup?.client ?? "cli", pickup: input.setup?.pickup ?? "scheduled", ...(input.setup?.intervalMinutes ? { intervalMinutes: input.setup.intervalMinutes } : {}) };
+      const inv = { id, roleId, overrides: input.overrides ?? {}, ...(input.note ? { note: input.note } : {}), createdAt: now(), expiresAt: now() + (input.ttlMs ?? 24 * 60 * 60_000), state: "open", setup };
+      store.invitations.unshift(inv);
+      store.audit.unshift({ seq: store.seq++, at: now(), actor: { kind: "owner" }, action: "invitation.create", target: id, detail: { roleId } });
+      return { invitation: { ...inv, roleName: role.name }, code: "bkinv1_demo_" + id.slice(3), setup };
+    },
+    externalAgentRevokeInvitation(id) {
+      const inv = this.mockExternalAgents.invitations.find((item) => item.id === id);
+      if (!inv) throw new Error("There is no invitation " + id + ".");
+      inv.state = "revoked";
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "invitation.revoke", target: id, detail: {} });
+      return this.handlers.externalAgentsOverview.call(this);
+    },
+    externalAgentSetRole(id, roleId) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p) throw new Error("There is no external agent " + id + ".");
+      if (!this.mockExternalAgents.roles.some((r) => r.id === roleId)) throw new Error("Unknown template.");
+      p.roleId = roleId;
+      p.updatedAt = now();
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "principal.role", principalId: id, detail: { roleId } });
+      return this.handlers.externalAgentDetail.call(this, id);
+    },
+    externalAgentSetOverrides(id, overrides) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p) throw new Error("There is no external agent " + id + ".");
+      p.overrides = structuredClone(overrides ?? {});
+      p.updatedAt = now();
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "principal.overrides", principalId: id, detail: {} });
+      return this.handlers.externalAgentDetail.call(this, id);
+    },
+    externalAgentSetSetup(id, setup) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p) throw new Error("There is no external agent " + id + ".");
+      p.setup = { ...(p.setup ?? {}), ...setup };
+      return this.handlers.externalAgentDetail.call(this, id);
+    },
+    externalAgentRevoke(id) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p) throw new Error("There is no external agent " + id + ".");
+      p.status = "revoked";
+      p.revokedAt = now();
+      p.updatedAt = now();
+      p.webhooks = [];
+      for (const c of p.credentials) if (c.status === "active") { c.status = "revoked"; c.endedAt = now(); }
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "principal.revoke", principalId: id, detail: {} });
+      return this.handlers.externalAgentsOverview.call(this);
+    },
+    externalAgentSaveRole(input) {
+      const store = this.mockExternalAgents;
+      const existing = input.id ? store.roles.find((r) => r.id === input.id) : null;
+      if (existing?.template) throw new Error("Built-in templates can't be changed.");
+      const role = existing
+        ? Object.assign(existing, { name: input.name, policy: structuredClone(input.policy), updatedAt: now() })
+        : { id: "xr_" + Math.random().toString(16).slice(2, 18), name: input.name, policy: structuredClone(input.policy), createdAt: now(), updatedAt: now() };
+      if (!existing) store.roles.push(role);
+      store.audit.unshift({ seq: store.seq++, at: now(), actor: { kind: "owner" }, action: "role.save", target: role.id, detail: { name: role.name } });
+      return { role: structuredClone(role), roles: store.roles.map((r) => structuredClone(r)) };
+    },
+    externalAgentDeleteRole(roleId) {
+      const store = this.mockExternalAgents;
+      const role = store.roles.find((r) => r.id === roleId);
+      if (!role || role.template) throw new Error("Built-in templates can't be deleted.");
+      if (store.principals.some((p) => p.roleId === roleId)) throw new Error("This template is still assigned to an agent.");
+      store.roles = store.roles.filter((r) => r.id !== roleId);
+      store.audit.unshift({ seq: store.seq++, at: now(), actor: { kind: "owner" }, action: "role.delete", target: roleId, detail: {} });
+      return { roles: store.roles.map((r) => structuredClone(r)) };
+    },
+    externalAgentIssueCredential(id) {
+      const p = this.mockExternalAgents.principals.find((item) => item.id === id);
+      if (!p || p.status !== "active") throw new Error("Only an active agent can receive a credential.");
+      const credentialId = "xc_" + Math.random().toString(16).slice(2, 26).padEnd(24, "0");
+      p.credentials.push({ id: credentialId, status: "active", createdAt: now() });
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "credential.issue", principalId: id, target: credentialId, detail: {} });
+      return { principalId: id, credentialId, token: `bkx1.${credentialId}.demo_secret` };
+    },
+    externalAgentRotateCredential(credentialId) {
+      const p = this.mockExternalAgents.principals.find((item) => item.credentials.some((c) => c.id === credentialId));
+      const old = p?.credentials.find((c) => c.id === credentialId);
+      if (!p || !old || old.status !== "active") throw new Error("Only an active credential can be rotated.");
+      const nextId = "xc_" + Math.random().toString(16).slice(2, 26).padEnd(24, "0");
+      old.status = "rotated";
+      old.replacedBy = nextId;
+      old.endedAt = now();
+      p.credentials.push({ id: nextId, status: "active", createdAt: now() });
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "credential.rotate", principalId: p.id, target: credentialId, detail: { replacedBy: nextId } });
+      return { principalId: p.id, credentialId: nextId, token: `bkx1.${nextId}.demo_secret` };
+    },
+    externalAgentRevokeCredential(credentialId) {
+      const p = this.mockExternalAgents.principals.find((item) => item.credentials.some((c) => c.id === credentialId));
+      const c = p?.credentials.find((item) => item.id === credentialId);
+      if (!p || !c) throw new Error("There is no credential " + credentialId + ".");
+      c.status = "revoked";
+      c.endedAt = now();
+      this.mockExternalAgents.audit.unshift({ seq: this.mockExternalAgents.seq++, at: now(), actor: { kind: "owner" }, action: "credential.revoke", principalId: p.id, target: credentialId, detail: {} });
+      return this.handlers.externalAgentDetail.call(this, p.id);
+    },
+    externalAgentAudit(opts = {}) {
+      const list = this.mockExternalAgents.audit.filter((a) => (!opts?.principalId || a.principalId === opts.principalId) && (!opts?.before || a.seq < opts.before));
+      return list.slice(0, opts?.limit ?? 100);
+    },
     routineToolScopes(routineId = null) {
       const baseConnectors = [
         { id: "mac_mail", label: "Mail (Mac)", kind: "mac", family: "mac", maxLevel: "read" },
@@ -4095,6 +4417,10 @@ export class MockBackend {
       const chat = this.chat(id);
       if ((chat.createdBy ?? "owner") !== (this.caller?.id ?? "owner")) throw new Error("Only the person whose Main chat this is can change its context.");
       if (expected && expected !== chat.activeFork) throw new Error("The active fork changed. Choose it again.");
+      if (action === "clear" || action === "show") {
+        changeCanvas(chat, action, this.state.runs, this.state.requests ?? []);
+        return id;
+      }
       if (this.turns.has(id) || this.state.queued?.[id]?.length || this.state.requests?.some(r => r.chatId === id)) throw new Error("Finish the reply, waiting messages and questions before changing forks.");
       changeMainContext(chat, action, value);
       return id;
@@ -4171,12 +4497,12 @@ export class MockBackend {
       recordVoiceLine(this.chat(chatId), id, text, final, author, options);
     },
     // A new chat with the messages up to and including `messageIndex`.
-    reactToMessage(chatId, index, time, emoji) {
+    reactToMessage(chatId, index, time, emoji, writeId) {
       const message = this.chat(chatId).messages[index];
       if (!Number.isSafeInteger(index) || !message || (message.time ?? null) !== time)
         throw new Error("The message changed. Choose it again.");
-      setReaction(message, emoji, this.caller.id === "owner" ? "owner" : "member:" + this.caller.id);
-      return message.reactions;
+      setReaction(message, emoji, this.caller.id === "owner" ? "owner" : "member:" + this.caller.id, writeId);
+      return message.reactions ?? [];
     },
     "chat.cardAction"(chatId, target, action) {
       const chat = this.chat(chatId);
@@ -4226,6 +4552,9 @@ export class MockBackend {
       this.send(newChatId, prompt);
       this.emit?.();
       return { ok: true, state: "dispatched", chatId: newChatId, botId: bot.id, botName: bot.name, alreadyDispatched: false, card: next };
+    },
+    "chat.saveWidget"() {
+      throw new Error("Pair with your computer to save a Home Screen widget.");
     },
     "chat.confirmRecipeWorkflow"() {
       throw new Error("The demo computer cannot start workflows from cards.");
@@ -4515,7 +4844,16 @@ export class MockBackend {
         }
       this.changed();
     },
-    stop(id) {
+    stop(id, externalTaskRequestId) {
+      if (externalTaskRequestId !== undefined) {
+        const chat = this.state.chats.find(c => c.id === id);
+        if (chat?.externalTaskRequestId !== externalTaskRequestId) return;
+        delete chat.externalTaskRequestId;
+        const task = this.state.tasks.find(t => t.chatId === id && t.status === "working");
+        if (task) Object.assign(task, { status: "blocked", problem: "Stopped" });
+        this.changed();
+        return;
+      }
       const turn = this.turns.get(id);
       if (turn) turn.stopped = true;
       for (const request of this.state.requests.filter((r) => r.chatId === id)) this.handlers.respond.call(this, request.id, { action: "cancel" });
@@ -5740,10 +6078,7 @@ export class MockBackend {
       throw new Error("Choose mcp, mac, or composio.");
     },
     setSourceRecordTypes(kind, target, recordTypes) {
-      const allowed = ["calendar", "task", "order", "billing", "home", "travel", "issue"];
-      const normalized = recordTypes === null || recordTypes === undefined
-        ? null
-        : allowed.filter((t) => Array.isArray(recordTypes) && recordTypes.includes(t));
+      const normalized = normalizeRecordTypes(recordTypes) ?? null;
       if (kind === "mcp") {
         const srv = this.server(target);
         if (normalized === null) delete srv.recordTypes;
@@ -7177,6 +7512,46 @@ export class MockBackend {
       const limit = Math.max(1, Math.min(200, Number(options?.limit) || 100));
       const list = id ? this.channelAudit.filter((e) => e.connectionId === id) : this.channelAudit;
       return structuredClone(list.slice(0, limit));
+    },
+    walletProfile() {
+      return structuredClone(this.demoWalletProfile);
+    },
+    shopWalletStatus() {
+      const { connected, permissions, orders } = this.demoShopWallet;
+      return structuredClone({
+        connected, canConnect: !connected, canGrant: connected, canPay: connected && permissions.some(p => p.active), permissions, orders,
+      });
+    },
+    shopWalletAction(input) {
+      const wallet = this.demoShopWallet;
+      const status = () => (this.handlers?.shopWalletStatus ?? this.shopWalletStatus).call(this);
+      if (input.action === "connect") wallet.connected = true;
+      else if (input.action === "disconnect") Object.assign(wallet, { connected: false, permissions: [] });
+      else if (input.action === "grant") {
+        if (!wallet.connected) throw new Error("Connect the shop wallet first.");
+        if (!input.shop || !input.currency || !input.limit || !input.perOrder || !input.period) throw new Error("Choose a shop, currency, limit and period.");
+        if (input.perOrder > input.limit) throw new Error("The per-order limit can't be more than the total.");
+        wallet.permissions.push({
+          id: "perm-" + randomUUID().slice(0, 8), shop: input.shop, currency: input.currency.toUpperCase(), limit: input.limit,
+          perOrder: input.perOrder, period: input.period, used: 0, pending: 0, remaining: input.limit, active: true,
+        });
+      } else if (input.action === "revoke") {
+        const permission = wallet.permissions.find(p => p.id === input.id);
+        if (!permission) throw new Error("That permission is gone.");
+        permission.active = false;
+      }
+      return status();
+    },
+    walletSaveProfile(profile) {
+      if (profile.revision !== this.demoWalletProfile.revision) throw new Error("Wallet details changed. Reload before saving.");
+      const selected = profile.addresses.findIndex(address => address.id === profile.defaultAddressId);
+      if (profile.defaultAddressId && selected < 0) throw new Error("Choose an address in the address book.");
+      const addresses = profile.addresses.map(address => ({ ...address, id: address.id || randomUUID() }));
+      this.demoWalletProfile = {
+        revision: profile.revision + 1, contact: { ...profile.contact }, addresses,
+        defaultAddressId: addresses[selected]?.id ?? addresses[0]?.id ?? null,
+      };
+      return structuredClone(this.demoWalletProfile);
     },
     linkWalletStatus() {
       this._linkWallet ??= { connected: false, pending: null };

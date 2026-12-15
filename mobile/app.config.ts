@@ -145,7 +145,12 @@ const config: ExpoConfig = {
     ["expo-local-authentication", { faceIDPermission: "Botkins checks it is you before showing your computer's screen or your credentials, and before letting phones use a computer's screen." }],
     "expo-screen-orientation",
     // WebRTC refers to a decoder class it does not ship; R8 fails a release build without these rules.
-    ["expo-build-properties", { android: { usesCleartextTraffic: true, extraProguardRules: "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**" } }],
+    ["expo-build-properties", { android: { usesCleartextTraffic: true, extraProguardRules: [
+      "-keep class org.webrtc.** { *; }",
+      "-dontwarn org.webrtc.**",
+      // Room invokes generated database constructors by reflection during WorkManager startup.
+      "-keep class * extends androidx.room.RoomDatabase { <init>(); }",
+    ].join("\n") } }],
     "@react-native-community/datetimepicker",
     "expo-web-browser",
     // Notifications. A build for TestFlight (scripts/testflight.sh sets BOTKINS_BUILD) uses Apple's production service.

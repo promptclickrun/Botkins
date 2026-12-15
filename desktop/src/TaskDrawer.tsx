@@ -1,6 +1,9 @@
 // Slide-over Task Drawer for Desktop: full editable Actor roles (assignee, orchestrator, reviewers + rule),
 // description, working notes, linked thread transcript preview/jump, PR summary, review actions, and history.
 import { useEffect, useMemo, useState } from "react";
+import { FrostCard } from "./FrostSheet";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import {
   Bot as BotIcon,
   Check,
@@ -22,6 +25,10 @@ import {
 import { Button } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { RichText } from "./RichText";
+import { useAsk } from "./Pages";
+import { StopExternalTask } from "./StopExternalTask";
+import { externalActors } from "./shared/externalActors";
+import { useExternalActors } from "./useExternalActors";
 import type {
   Attachment,
   BotTask,
@@ -48,7 +55,7 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./shared/taskViews";
-import { canOfferEnableBypassAndRetry, findPipeline, pipelineIdOf } from "./shared/taskPipelines";
+import { canOfferEnableBypassAndRetry, draftReviewers, findPipeline, pipelineIdOf } from "./shared/taskPipelines";
 import { PipelinePicker, TaskPipelinePanel } from "./TaskPipeline";
 
 const api = window.botkins;
@@ -72,7 +79,7 @@ function decodeActor(value: string): TaskActor | null {
   if (idx <= 0) return null;
   const kind = value.slice(0, idx);
   const id = value.slice(idx + 1);
-  if ((kind !== "bot" && kind !== "person") || !id) return null;
+  if ((kind !== "bot" && kind !== "person" && kind !== "external") || !id) return null;
   return { kind, id };
 }
 
@@ -146,7 +153,7 @@ export function TaskDrawer({
   const [parentId, setParentId] = useState("");
   const [assignee, setAssignee] = useState<TaskActor | null>(null);
   const [orchestrator, setOrchestrator] = useState<TaskActor | null>(null);
-  const [reviewers, setReviewers] = useState<TaskActor[]>([]);
+  const [chosenReviewers, setReviewers] = useState<TaskActor[] | null>(null);
   const [reviewRule, setReviewRule] = useState<TaskReviewRule>("all");
   const [targetDate, setTargetDate] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -156,6 +163,7 @@ export function TaskDrawer({
   const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [reviewerPicker, setReviewerPicker] = useState("");
+  const dialogs = useAsk();
   const [saving, setSaving] = useState(false);
   const [updateText, setUpdateText] = useState("");
   const [updateKind, setUpdateKind] = useState<"update" | "correction">("update");
@@ -168,6 +176,11 @@ export function TaskDrawer({
   const isOwner = state.remote?.using?.member !== true && !(state.team && "me" in state.team);
 
   const editKey = current ? current.id : editing ? "new:" + (editing.kind ?? "task") + ":" + (editing.parentId ?? "") + ":" + (editing.projectId ?? "") : "";
+  const directory = useExternalActors(state.remote?.using, isOwner ? editKey : undefined);
+  const external = externalActors(directory.agents, state.bots, "tasks", current?.id, projectId);
+  const externalOptions = external.length > 0 && <optgroup label="External agents">
+    {external.map(agent => <option key={agent.id} value={"external:" + agent.id}>{agent.name}</option>)}
+  </optgroup>;
 
   useEffect(() => {
     if (!editing) return;
@@ -206,9 +219,8 @@ export function TaskDrawer({
       setParentId(k === "epic" ? "" : (editing.parentId ?? ""));
       const defaultBot = state.bots[0]?.id;
       setAssignee(k === "epic" ? null : (defaultBot ? { kind: "bot", id: defaultBot } : null));
-      const inheritedOrch = parentEpic ? effectiveOrchestrator(parentEpic) : null;
-      setOrchestrator(inheritedOrch);
-      setReviewers(k === "epic" ? [] : (inheritedOrch ? [inheritedOrch] : [{ kind: "person", id: "owner" }]));
+      setOrchestrator(parentEpic ? effectiveOrchestrator(parentEpic) : null);
+      setReviewers(null);
       setReviewRule("all");
       setTargetDate("");
       setAttachments([]);
@@ -245,7 +257,7 @@ export function TaskDrawer({
   useEffect(() => {
     if (!editing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !document.querySelector("dialog:modal")) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -266,6 +278,11 @@ export function TaskDrawer({
   );
 
   const selectedProject = useMemo(() => (projectId ? projects.find((p) => p.id === projectId) : undefined), [projectId, projects]);
+  const draftEpic = editing?.parentId ? epicMap.get(editing.parentId) : undefined;
+  const reviewers = chosenReviewers ?? (kind === "epic" ? [] : draftReviewers(
+    pipelineId || pipelineIdOf({ id: "new", status, projectId, parentId }, { tasks: state.tasks, projects }),
+    orchestrator, selectedProject?.coordinator?.botId, draftEpic && effectiveOrchestrator(draftEpic),
+  ));
   const currentProject = useMemo(() => (current?.projectId ? projects.find((p) => p.id === current.projectId) : undefined), [current?.projectId, projects]);
   const showShipMergeRules = useMemo(() => {
     if (kind === "epic") return false;
@@ -314,7 +331,7 @@ export function TaskDrawer({
     setSaving(true);
     try {
       const isEpic = kind === "epic";
-      const hasBotReviewer = reviewers.some((r) => r.kind === "bot");
+      const hasBotReviewer = reviewers.some((r) => r.kind !== "person");
       const hasPersonReviewer = reviewers.some((r) => r.kind === "person");
       const derivedReview: TaskReviewMode = !reviewers.length
         ? "auto"
@@ -356,12 +373,19 @@ export function TaskDrawer({
   const addReviewer = (encoded: string) => {
     const actor = decodeActor(encoded);
     if (!actor) return;
-    setReviewers((prev) => (prev.some((r) => sameActor(r, actor)) ? prev : [...prev, actor]));
+    if (!reviewers.some((r) => sameActor(r, actor))) setReviewers([...reviewers, actor]);
     setReviewerPicker("");
   };
 
-  const removeReviewer = (target: TaskActor) => {
-    setReviewers((prev) => prev.filter((r) => !sameActor(r, target)));
+  const reviewerName = (r: TaskActor) => r.kind === "external"
+    ? external.find(a => a.id === r.id)?.name ?? `${actorDisplayName(r, state.bots, people)} (unavailable)`
+    : actorDisplayName(r, state.bots, people);
+  const removeReviewer = async (target: TaskActor) => {
+    if (!await dialogs.ask({
+      title: `Remove ${reviewerName(target)} as a reviewer?`, confirm: "Remove reviewer", danger: true,
+      body: reviewers.length === 1 ? "Saving will turn on auto-accept for this task." : "The change takes effect when you save.",
+    })) return;
+    setReviewers(reviewers.filter((r) => !sameActor(r, target)));
   };
 
   async function sendUpdate() {
@@ -440,11 +464,13 @@ export function TaskDrawer({
             <TaskPipelinePanel task={current} pipeline={findPipeline(state.workflows, current.pipelineId)!} state={state} people={people} openChat={openChat} fail={fail} onApproved={onClose} />
           )}
           {current?.status === "review" && revState && !current.gate && (
+            <FrostCard title={current.title} key={current.runId || current.id} autoOpen={initialAskChanges}>
             <div className="task-review-summary">
+              <A2uiSurface chatId={current.chatId ?? ""} readOnly surface={statusSurface({
+                id: `review-${current.id}`, title: current.title, summary: current.result,
+                caption: `Review (${revState.rule === "any" ? "any reviewer" : "all reviewers"} · ${revState.approved.length}/${revState.reviewers.length} approved)`,
+              })} />
               <div className="task-review-summary-head">
-                <strong>
-                  Review ({revState.rule === "any" ? "any reviewer" : "all reviewers"} · {revState.approved.length}/{revState.reviewers.length} approved)
-                </strong>
                 <div className="task-review-summary-actions">
                   <button
                     type="button"
@@ -510,6 +536,7 @@ export function TaskDrawer({
                 </div>
               )}
             </div>
+            </FrostCard>
           )}
 
           {/* Live updates / Add an update box */}
@@ -710,6 +737,11 @@ export function TaskDrawer({
                   Assignee
                   <select value={encodeActor(assignee)} disabled={currentRunning} onChange={(e) => setAssignee(decodeActor(e.target.value))}>
                     <option value="">Unassigned</option>
+                    {assignee?.kind === "external" && !external.some(a => a.id === assignee.id) && (
+                      <option value={encodeActor(assignee)} disabled>{actorDisplayName(assignee, state.bots, people)} (unavailable)</option>
+                    )}
+                    {directory.error && <option disabled>{directory.error}</option>}
+                    {externalOptions}
                     <optgroup label="Bots">
                       {state.bots.map((b) => (
                         <option key={"bot:" + b.id} value={"bot:" + b.id}>
@@ -751,6 +783,7 @@ export function TaskDrawer({
 
             {kind !== "epic" && (
               <div className="task-reviewers-editor">
+                {dialogs.node}
                 <div className="task-reviewers-head">
                   <span>Reviewers</span>
                   <select
@@ -770,12 +803,12 @@ export function TaskDrawer({
                     reviewers.map((r) => (
                       <span key={actorKey(r)} className={"task-actor-chip kind-" + r.kind}>
                         {r.kind === "bot" ? <BotIcon size={12} aria-hidden="true" /> : <User size={12} aria-hidden="true" />}
-                        <span>{actorDisplayName(r, state.bots, people)}</span>
+                        <span>{reviewerName(r)}</span>
                         <button
                           type="button"
                           className="task-chip-remove"
-                          aria-label={"Remove reviewer " + actorDisplayName(r, state.bots, people)}
-                          onClick={() => removeReviewer(r)}
+                          aria-label={"Remove reviewer " + reviewerName(r)}
+                          onClick={() => void removeReviewer(r)}
                         >
                           <X size={11} aria-hidden="true" />
                         </button>
@@ -788,7 +821,8 @@ export function TaskDrawer({
                   value={reviewerPicker}
                   onChange={(e) => addReviewer(e.target.value)}
                 >
-                  <option value="">+ Add reviewer (bot or person)…</option>
+                  <option value="">+ Add reviewer</option>
+                  {externalOptions}
                   <optgroup label="People">
                     {people.map((p) => (
                       <option key={"person:" + p.id} value={"person:" + p.id}>
@@ -976,6 +1010,7 @@ export function TaskDrawer({
                 <span>
                   <MessageCircle size={14} aria-hidden="true" /> Linked thread · {linkedChat.title}
                 </span>
+                {current?.status === "working" && current.chatId === linkedChat.id && <StopExternalTask chat={linkedChat} state={state} fail={fail} />}
                 <button type="button" className="btn soft small" onClick={() => openChat(linkedChat.id)}>
                   Jump to thread
                 </button>

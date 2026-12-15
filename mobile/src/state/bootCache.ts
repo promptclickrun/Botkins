@@ -24,10 +24,17 @@ export function readBootCache(topology: string): BootCache | null {
 export async function writeBootCache(cache: BootCache): Promise<boolean> {
   try {
     const text = serializeBootCache(cache);
-    if (!text) return true;
     const dir = folder();
-    dir.create({ idempotent: true, intermediates: true });
     const name = fileNameOf(cache.topology);
+    if (!text) {
+      // Never leave an older cache/checkpoint behind when the fresh state no longer fits.
+      if (dir.exists) {
+        const stale = new File(dir, name);
+        if (stale.exists) stale.delete();
+      }
+      return true;
+    }
+    dir.create({ idempotent: true, intermediates: true });
     const temp = new File(dir, name + ".tmp");
     await temp.write(text);
     const target = new File(dir, name);

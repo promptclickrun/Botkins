@@ -1,9 +1,7 @@
-// The question card and the approval card, docked above the composer. A plain request (a question
-// and its choices, an approval with a command) shows as it always did, in these cards' frame; the
-// rich fields (desktop/desktop/ask.mjs, approval-fields.mjs) add to it when they are there. The
-// plain logic is shared with the phone in src/shared/askCard.ts.
+// Chat and Inbox share these sheet bodies and the phone's answer format in shared/askCard.ts.
 import { useEffect, useId, useState } from "react";
-import { ChevronRight, ExternalLink } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, Pencil } from "lucide-react";
+import { DecisionCode, DecisionPages, focusDecisionField, RequestDetails } from "./DecisionPages";
 import { BotAvatar } from "./Avatar";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
@@ -13,6 +11,8 @@ import {
   approvalBadges,
   approvalHeading,
   approvalRows,
+  type AskRequest,
+  cardAnswer,
   expiryCaption,
   hasContext,
   questionCaption,
@@ -21,10 +21,61 @@ import {
   rememberCheckLabel,
   sendLabel,
   stepAnswer,
-  stepLabel,
   togglePick,
 } from "./shared/askCard";
 import "./askCards.css";
+import { groupProgress, sharedDraft, type BoundGroupCard, type Draft, type Group, type GroupBinding } from "./shared/interactionGroup";
+
+export function useGroupDecision(req: AgentRequest, group: Group) {
+  const [local, setDraft] = useState<Draft>({});
+  const [syncing, setSyncing] = useState<number>();
+  const [syncError, setSyncError] = useState("");
+  const draft = sharedDraft(group, local);
+  const [submissionId, setId] = useState(() => crypto.randomUUID());
+  const { busy: sending, error, reply } = useReply(req);
+  const busy = sending || syncing === group.revision;
+  const progress = groupProgress(group, draft);
+  const edit = (next: Draft) => { setDraft(next); setId(crypto.randomUUID()); };
+  const sync: GroupBinding["sync"] = async (change, next) => {
+    setSyncing(group.revision);
+    setSyncError("");
+    edit(next);
+    try { await window.botkins.respond(req.id, change); }
+    catch (e) { setSyncError(e instanceof Error ? e.message : String(e)); setSyncing(undefined); }
+  };
+  const binding: GroupBinding = { mode: "group", group, draft, busy: !!busy, edit, sync };
+  return { binding, progress, error: syncError || error, send: () => void reply(progress.submission(submissionId), "send") };
+}
+
+export function DecisionFields({ item, fields, busy }: BoundGroupCard) {
+  return <section className="a2ui-botkins-card ask-question">
+    <strong className="a2ui-botkins-card-title">{decisionText(item.title)}</strong>
+    {item.label && <small>{decisionText(item.label)}</small>}
+    {item.summary && <p>{decisionText(item.summary)}</p>}
+    {item.risk && <small>{item.risk} risk</small>}
+    {approvalRows(item).map(([label, value]) => <p key={label}>{label}: {decisionText(value)}</p>)}
+    {item.preview && <DecisionCode text={decisionText(item.preview)} />}
+    {item.detail && <DecisionCode text={decisionText(item.detail)} />}
+    <Context req={item} />
+    {fields.map(field => {
+      const { step } = field;
+      return <div className="ask-options" key={step.id} role="group" aria-label={step.prompt}>
+        {step.id && <strong>{step.prompt}</strong>}
+        {step.description && <p>{step.description}</p>}
+        {step.options.map(option => <button type="button" key={option.label} disabled={busy}
+          className={"ask-option" + (field.picked.includes(option.label) ? " on" : "")} aria-pressed={field.picked.includes(option.label)}
+          onClick={() => field.choose(option.label)}>
+          <span aria-hidden="true" className={"ask-mark" + (step.multiSelect ? " square" : "")}>{field.picked.includes(option.label) && <Check size={14} />}</span>
+          <span className="ask-option-words">{decisionText(option.label)}{option.recommended && " (Recommended)"}{option.badge && ` (${option.badge})`}
+            {option.description && <small>{option.description}</small>}</span>
+        </button>)}
+        {step.allowCustom && <label className="ask-custom">Your answer<textarea disabled={busy} maxLength={32000} value={field.typed} onFocus={e => e.currentTarget.scrollIntoView({ block: "nearest" })} onChange={e => field.type(e.target.value)} /></label>}
+        {step.skippable && <button type="button" disabled={busy} onClick={field.skip}>{field.skipped ? "Undo skip" : "Skip"}</button>}
+        {!field.value && !field.skipped && <small>{step.skippable ? "Answer or skip" : "Answer required"}</small>}
+      </div>;
+    })}
+  </section>;
+}
 
 function useReply(req: AgentRequest) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -45,10 +96,16 @@ function useReply(req: AgentRequest) {
   return { busy, error, reply };
 }
 
-function Header({ bot, title, caption, count, waiting, hostName, hostId }: { bot?: Bot; title: string; caption?: string; count: number; waiting?: boolean; hostName?: string; hostId?: string }) {
+export function RequestHeader({ bot, title, caption, count, hostName, hostId, expiresAt }: { bot?: Bot; title: string; caption?: string; count: number; hostName?: string; hostId?: string; expiresAt?: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
   return (
     <header className="ask-head">
-      {bot ? <BotAvatar bot={bot} size={30} state="waiting" /> : <span className="ask-head-dot" aria-hidden="true" />}
+      {bot ? <BotAvatar bot={bot} size={28} state="waiting" animated={false} /> : <span className="ask-head-dot" aria-hidden="true" />}
       <div className="ask-head-words">
         <strong>
           {title}
@@ -60,29 +117,24 @@ function Header({ bot, title, caption, count, waiting, hostName, hostId }: { bot
           )}
         </strong>
         {caption && <small>{caption}</small>}
+        {expiresAt && <small>{expiryCaption(expiresAt, now)}</small>}
       </div>
       {count > 1 && <small className="ask-count">1 of {count}</small>}
-      {waiting && (
-        <span className="ask-badge tone-warning ask-waiting">
-          <span className="ask-pulse" aria-hidden="true" />
-          Waiting on you
-        </span>
-      )}
     </header>
   );
 }
 
-function Context({ req }: { req: AgentRequest }) {
+function Context({ req }: { req: AskRequest }) {
   const [open, setOpen] = useState(false);
   if (!hasContext(req)) return null;
   return (
-    <div className="ask-context">
+    <>
       <button type="button" className="ask-context-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={14} className={open ? "open" : undefined} aria-hidden="true" />
         {open ? "Hide context" : "Show context"}
       </button>
       {open && (
-        <div className="ask-context-body">
+        <div data-page-group="" className="ask-context-body">
           {req.context?.map((section, i) => (
             <section key={i}>
               <h4>{section.heading}</h4>
@@ -123,7 +175,7 @@ function Context({ req }: { req: AgentRequest }) {
           )}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -132,147 +184,156 @@ function Context({ req }: { req: AgentRequest }) {
 export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; bot?: Bot; botName: string; count: number }) {
   const steps = questionSteps(req);
   const many = steps.length > 1;
-  const [index, setIndex] = useState(0);
+  const [validate, setValidate] = useState(false);
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [skipped, setSkipped] = useState<Record<string, boolean>>({});
   const [sent, setSent] = useState(false);
   const { busy, error, reply } = useReply(req);
   const id = useId();
-  const step = steps[index];
-  const value = (s = step) => (skipped[s.id] ? null : stepAnswer(s, picked[s.id] ?? [], typed[s.id] ?? ""));
-  const current = value();
-  const last = index === steps.length - 1;
+  const values = Object.fromEntries(steps.map((s) => [s.id, skipped[s.id] ? null : stepAnswer(s, picked[s.id] ?? [], typed[s.id] ?? "")]));
+  const missing = steps.findIndex((s) => !s.skippable && !values[s.id]);
 
   const send = async () => {
-    const values = Object.fromEntries(steps.map((s) => [s.id, value(s)]));
-    const answer: RequestAnswer = many
-      ? { action: "answer", answers: Object.fromEntries(Object.entries(values).filter((entry): entry is [string, string] => !!entry[1])) }
-      : { action: "answer", value: values[step.id] ?? "" };
+    if (busy) return;
+    if (missing >= 0) {
+      setValidate(true);
+      focusDecisionField(document.getElementById(`${id}-question-${missing}`)?.querySelector<HTMLElement>("button, textarea"));
+      return;
+    }
     // The card says Sent the moment it is pressed; an error brings the card back.
     setSent(true);
-    if (!(await reply(answer, "send"))) setSent(false);
-  };
-  const next = () => {
-    if (last) void send();
-    else setIndex(index + 1);
-  };
-  const skip = () => {
-    setSkipped({ ...skipped, [step.id]: true });
-    if (last) {
-      // State updates are async: send with this step marked skipped.
-      const values = Object.fromEntries(steps.map((s) => [s.id, s.id === step.id ? null : value(s)]));
-      setSent(true);
-      void reply({ action: "answer", answers: Object.fromEntries(Object.entries(values).filter((entry): entry is [string, string] => !!entry[1])) }, "send").then((ok) => !ok && setSent(false));
-    } else setIndex(index + 1);
+    if (!(await reply(cardAnswer(req, values), "send"))) setSent(false);
   };
 
   if (sent && !error)
     return (
-      <section className="request-panel ask-card" role="region" aria-label="Clarifying question">
-        <Header bot={bot} title={questionHeading(botName)} caption={questionCaption(req)} count={count} />
+      <section className="request-panel decision-sheet" role="region" aria-label="Clarifying question">
+        <RequestHeader bot={bot} title={questionHeading(botName)} caption={questionCaption(req)} count={count} />
         <p className="ask-sent" role="status">
           Sent
         </p>
       </section>
     );
 
-  const title = many ? step.prompt : req.title;
   return (
-    <section className="request-panel ask-card" role="region" aria-label="Clarifying question">
-      <Header bot={bot} title={questionHeading(botName)} caption={questionCaption(req)} count={count} waiting hostName={req.hostName} hostId={req.hostId} />
+    <section className="request-panel decision-sheet" role="region" aria-label="Clarifying question">
+      <RequestHeader
+        bot={bot}
+        title={`${botName} · Question`}
+        caption={questionCaption(req)}
+        count={count}
+        hostName={req.hostName}
+        hostId={req.hostId}
+      />
       {req.askedBy && <small className="request-member">Asked by {req.askedBy.name}'s turn</small>}
       {req.detached && <small className="request-member">{DETACHED_LINE}</small>}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (current) next();
+          void send();
+        }}
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void send();
+          }
         }}
       >
-        <div className="request-scroll" tabIndex={0} aria-label="Request details">
-          {many && (
-            <div className="ask-steps" aria-label={stepLabel(index, steps.length)}>
-              <small>{stepLabel(index, steps.length)}</small>
-              <div className="ask-step-dots" aria-hidden="true">
-                {steps.map((s, i) => (
-                  <span key={s.id} className={i === index ? "on" : i < index ? "done" : undefined} />
-                ))}
-              </div>
-            </div>
-          )}
-          {many && req.title && index === 0 && <small className="ask-topic">{req.title}</small>}
-          <p className="request-title">{title}</p>
-          {req.summary && index === 0 && <p className="ask-summary">{req.summary}</p>}
-          {many && step.description && <p className="ask-summary">{step.description}</p>}
-          {req.preview && <pre>{req.preview}</pre>}
-          {index === 0 && <Context req={req} />}
-          {!!step.options.length && (
-            <div className="ask-options" role={step.multiSelect ? "group" : "radiogroup"} aria-label={title}>
-              {step.options.map((option) => {
-                const on = (picked[step.id] ?? []).includes(option.label) && !(typed[step.id] ?? "").trim();
-                return (
+        <DecisionPages className="request-scroll" label={req.title}>
+          {req.title && <p className={many ? "ask-topic" : "request-title"}>{req.title}</p>}
+          {req.summary && <p className="ask-summary">{req.summary}</p>}
+          {req.preview && <DecisionCode text={req.preview} />}
+          <Context req={req} />
+          {steps.map((step, index) => (
+            <div key={step.id} id={`${id}-question-${index}`} className="ask-question" role="group" aria-label={step.prompt}>
+              {many && <p className="request-title">{step.prompt}</p>}
+              {step.description && <p className="ask-summary">{step.description}</p>}
+              {validate && missing === index && <small role="alert">Answer this question before sending.</small>}
+              {step.skippable && (
+                <div className="ask-optional">
+                  <small>{req.defaultIfSkipped ? `If you skip it: ${req.defaultIfSkipped}` : "Optional"}</small>
                   <button
-                    key={option.label}
                     type="button"
-                    role={step.multiSelect ? "checkbox" : "radio"}
-                    aria-checked={on}
-                    className={"ask-option" + (on ? " on" : "")}
+                    aria-pressed={!!skipped[step.id]}
                     disabled={!!busy}
-                    onClick={() => {
-                      setPicked({ ...picked, [step.id]: togglePick(step, picked[step.id] ?? [], option.label) });
-                      setTyped({ ...typed, [step.id]: "" });
+                    onClick={() => setSkipped({ ...skipped, [step.id]: !skipped[step.id] })}
+                  >
+                    {skipped[step.id] ? "Skipped" : "Skip"}
+                  </button>
+                </div>
+              )}
+              {!!step.options.length && (
+                <div data-page-group="" className="ask-options" role={step.multiSelect ? "group" : "radiogroup"} aria-label={step.prompt}>
+                  {step.options.map((option, optionIndex) => {
+                    const on = !skipped[step.id] && (picked[step.id] ?? []).includes(option.label) && !(typed[step.id] ?? "").trim();
+                    return (
+                      <button
+                        key={option.label}
+                        type="button"
+                        role={step.multiSelect ? "checkbox" : "radio"}
+                        aria-checked={on}
+                        tabIndex={step.multiSelect || on || (optionIndex === 0 && (!values[step.id] || typed[step.id]?.trim())) ? 0 : -1}
+                        className={"ask-option" + (on ? " on" : "")}
+                        disabled={!!busy}
+                        onKeyDown={(e) => {
+                          if (step.multiSelect || !["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(e.key)) return;
+                          e.preventDefault();
+                          const delta = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+                          const radios = e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+                          const next = radios[(optionIndex + delta + radios.length) % radios.length];
+                          next.click();
+                          focusDecisionField(next);
+                        }}
+                        onClick={() => {
+                          setPicked({ ...picked, [step.id]: togglePick(step, skipped[step.id] ? [] : (picked[step.id] ?? []), option.label) });
+                          setTyped({ ...typed, [step.id]: "" });
+                          setSkipped({ ...skipped, [step.id]: false });
+                        }}
+                      >
+                        <span className={"ask-mark" + (step.multiSelect ? " square" : "")} aria-hidden="true">
+                          {on && <Check size={14} />}
+                        </span>
+                        <span className="ask-option-words">
+                          <span className="ask-option-label">
+                            {option.label}
+                            {option.recommended && <span className="ask-badge tone-accent">Recommended</span>}
+                            {option.badge && <span className="ask-badge tone-accent">{option.badge}</span>}
+                          </span>
+                          {option.description && <small>{option.description}</small>}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {step.allowCustom && (
+                <label htmlFor={id + index} className="ask-custom">
+                  {step.options.length ? <Pencil size={16} aria-hidden="true" /> : "Your answer"}
+                  <textarea
+                    id={id + index}
+                    aria-label={step.options.length ? "Write another answer" : "Your answer"}
+                    placeholder={step.options.length ? "Write another answer" : undefined}
+                    value={skipped[step.id] ? "" : (typed[step.id] ?? "")}
+                    maxLength={32000}
+                    rows={step.options.length ? 1 : 2}
+                    disabled={!!busy}
+                    onChange={(e) => {
+                      setTyped({ ...typed, [step.id]: e.target.value });
                       setSkipped({ ...skipped, [step.id]: false });
                     }}
-                  >
-                    <span className={"ask-mark" + (step.multiSelect ? " square" : "")} aria-hidden="true" />
-                    <span className="ask-option-words">
-                      <span className="ask-option-label">
-                        {option.label}
-                        {option.recommended && <span className="ask-badge tone-accent">Recommended</span>}
-                        {option.badge && <span className="ask-badge tone-neutral">{option.badge}</span>}
-                      </span>
-                      {option.description && <small>{option.description}</small>}
-                    </span>
-                  </button>
-                );
-              })}
+                  />
+                </label>
+              )}
             </div>
-          )}
-          {step.allowCustom && (
-            <label htmlFor={id + index} className="ask-custom">
-              {step.options.length ? "Or type your own answer" : "Your answer"}
-              <textarea
-                id={id + index}
-                value={typed[step.id] ?? ""}
-                maxLength={32000}
-                rows={2}
-                disabled={!!busy}
-                onChange={(e) => {
-                  setTyped({ ...typed, [step.id]: e.target.value });
-                  setSkipped({ ...skipped, [step.id]: false });
-                }}
-              />
-            </label>
-          )}
-          {many && step.skippable && req.defaultIfSkipped && <small className="ask-default">If you skip it: {req.defaultIfSkipped}</small>}
-        </div>
+          ))}
+        </DecisionPages>
         <div className="request-controls">
-          {index > 0 ? (
-            <button type="button" disabled={!!busy} onClick={() => setIndex(index - 1)}>
-              Back
-            </button>
-          ) : (
-            <button type="button" disabled={!!busy} onClick={() => void reply({ action: "cancel" }, "cancel")}>
-              Dismiss
-            </button>
-          )}
-          {many && step.skippable && (
-            <button type="button" disabled={!!busy} onClick={skip}>
-              Skip
-            </button>
-          )}
-          <button className="primary" disabled={!!busy || !current}>
-            {many && !last ? "Next" : sendLabel(botName)}
+          <button type="button" disabled={!!busy} onClick={() => void reply({ action: "cancel" }, "cancel")}>
+            Dismiss
+          </button>
+          <button className="primary" disabled={!!busy || (!many && missing >= 0)}>
+            {sendLabel(botName)}
           </button>
         </div>
         {error && <small role="alert">{error}</small>}
@@ -285,21 +346,16 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
 
 export function ApprovalCard({ req, bot, botName, count }: { req: AgentRequest; bot?: Bot; botName: string; count: number }) {
   const [always, setAlways] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [lastPage, setLastPage] = useState(false);
   const { busy, error, reply } = useReply(req);
   const badges = approvalBadges(req);
   const rows = approvalRows(req);
-  useEffect(() => {
-    if (!req.expiresAt) return;
-    const timer = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(timer);
-  }, [req.expiresAt]);
   const shown = decisionText;
   return (
-    <section className="request-panel ask-card" role="region" aria-label="Approval request">
-      <Header bot={bot} title={approvalHeading(req, botName)} caption={expiryCaption(req.expiresAt, now)} count={count} hostName={req.hostName} hostId={req.hostId} />
+    <section className="request-panel decision-sheet" role="region" aria-label="Approval request">
+      <RequestHeader bot={bot} title={shown(approvalHeading(req, botName))} expiresAt={req.expiresAt} count={count} hostName={req.hostName} hostId={req.hostId} />
       {req.askedBy && <small className="request-member">Asked by {req.askedBy.name}'s turn</small>}
-      <div className="request-scroll" tabIndex={0} aria-label="Request details">
+      <DecisionPages className="request-scroll" onLastPage={setLastPage}>
         {!!badges.length && (
           <div className="ask-badges">
             {badges.map((badge) => (
@@ -312,9 +368,9 @@ export function ApprovalCard({ req, bot, botName, count }: { req: AgentRequest; 
         {/* An approval is a decision: its words go through the rule for such text (src/pluginStarts.ts). */}
         <p className="request-title">{shown(req.title)}</p>
         {req.label && <small className="request-label">{shown(req.label)}</small>}
-        {req.preview && <pre className="ask-command">{shown(req.preview)}</pre>}
+        {req.preview && <DecisionCode text={shown(req.preview)} />}
         {!!rows.length && (
-          <dl className="ask-details">
+          <dl data-page-group="" className="ask-details">
             {rows.map(([name, value]) => (
               <div key={name}>
                 <dt>{name}</dt>
@@ -324,10 +380,7 @@ export function ApprovalCard({ req, bot, botName, count }: { req: AgentRequest; 
           </dl>
         )}
         {req.detail && (
-          <details className="request-raw" open={req.preview ? undefined : true}>
-            <summary>Full request</summary>
-            <pre>{shown(req.detail)}</pre>
-          </details>
+          <RequestDetails text={shown(req.detail)} expanded={!req.preview} />
         )}
         {req.remember && (
           <label className="ask-always">
@@ -335,12 +388,12 @@ export function ApprovalCard({ req, bot, botName, count }: { req: AgentRequest; 
             {rememberCheckLabel(req.remember)}
           </label>
         )}
-      </div>
+      </DecisionPages>
       <div className="request-controls">
         <button type="button" disabled={!!busy} onClick={() => void reply({ action: "deny" }, "deny")}>
           Deny
         </button>
-        <button className="primary" type="button" disabled={!!busy} onClick={() => void reply({ action: always && req.remember ? "remember" : "approve" }, "approve")}>
+        <button className="primary" type="button" disabled={!!busy || !lastPage} onClick={() => void reply({ action: always && req.remember ? "remember" : "approve" }, "approve")}>
           {always && req.remember ? "Always allow" : "Approve"}
         </button>
       </div>

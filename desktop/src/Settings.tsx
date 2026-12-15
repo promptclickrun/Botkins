@@ -89,7 +89,7 @@ let recent: PreferenceChange[] = [];
 export default function Settings(props: SettingsProps) {
   const state = useMemo(() => settingsState(props.state), [props.state]);
   const [problem, setProblem] = useState("");
-  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles)$/i.test(props.initialTab.trim()) ? "team" : sectionFor(props.initialTab));
+  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : sectionFor(props.initialTab));
   if (!state) return <div className="settings-page settings-study">
     <div className="set-page">
       <p role="alert">{problem || "The selected computer is offline."}</p>
@@ -109,7 +109,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   // Pin reads and reset confirmations to this Settings selection, never a chat's computer.
   const settingsTarget = state.remote?.unified ? host : undefined;
   const [history, setHistory] = useState(() => recent.filter((item) => item.host === host));
-  const teamView = /^team:(requests|invite|members|groups|roles)$/.exec(initialTab.trim().toLowerCase())?.[1] as TeamView | undefined;
+  const teamView = /^team:(requests|invite|members|groups|roles|external|audit)$/.exec(initialTab.trim().toLowerCase())?.[1] as TeamView | undefined;
   const [skillToOpen, setSkillToOpen] = useState<string>(),
     // The installed plugin that Skills asked to show: Marketplace opens on its page.
     [pluginToOpen, setPluginToOpen] = useState<string>();

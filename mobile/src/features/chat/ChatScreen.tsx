@@ -5,12 +5,16 @@ import { CompactionPill } from "./CompactionPill";
 import { isCompactCommand } from "./compactionModel";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
-import { MenuView } from "@react-native-menu/menu";
+import { openPlace } from "@/features/all/open";
+import { ChatOptions } from "./ChatOptions";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { AccessibilityInfo, AppState, findNodeHandle, Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { BlurTargetView } from "expo-blur";
+import { shownText } from "@/ui/shownText";
+import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCanvas";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
@@ -23,6 +27,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage, startBotThread } from "@/state/link";
+import { StopExternalTask } from "@/features/work/StopExternalTask";
 import { parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -31,11 +36,13 @@ import { AgentChip } from "@/features/projects/AgentChip";
 import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
+import { useAppActive } from "@/state/useAppActive";
+import { ChatDecisionDepth, useLiveDecisions } from "@/ui/Decision";
 import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { chatDockRoom, dockGap } from "@/ui/shape";
-import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, slopFor, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
@@ -70,9 +77,10 @@ import { regenerateTitle, regenerateTitleAction, useCanRegenerateTitle } from ".
 import { ChatFindBar } from "./ChatFindBar";
 import { clampMatch, closeChatFind, followMatch, findMatches, openChatFind, useChatFind } from "./find";
 import { ComposerWithDraft, type ModelPill, type SendOptions, useComposerDraft } from "./Composer";
+import { MediaInView } from "./GifMedia";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
-import { drafts, keepDraft, useChatSplit } from "./split";
+import { drafts, keepDraft, setChatListShown, useChatSplit } from "./split";
 import { RECORDS_ONLY_TEXT, withRail } from "./rail";
 import { sessionTodos, todoLabel } from "../../../link-host/session-todos";
 import { openTodoSheet } from "./todoSheetOpen";
@@ -91,11 +99,15 @@ import { ProjectPill, projectActions, runProjectChoice, type Side, SideAnswer } 
 import { quoteOf, sideQuestionOf } from "./side";
 import { useWatchedReasoning } from "./useWatchedReasoning";
 import { endSelecting, selectionEnds } from "./selecting";
+import { composerOutsideTap } from "./composerOutsideTap";
 import { MessageLink, openLink } from "@/ui/LinkHold";
 import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
+import { summarizeA2uiSurface } from "../../../link-host/a2ui.mjs";
 import { usePane } from "../pane/usePane";
 import { ScreenCard } from "../pane/ScreenCard";
-import { RequestPanel } from "./RequestPanel";
+import { RequestOverlay } from "./RequestOverlay";
+import { A2uiSurface, LiveCardIds, pendingDecision, pendingPurchase } from "./A2uiSurface";
+import { ConnectCard } from "./ConnectCard";
 import { readAloudText } from "./readAloudText";
 import { helloLine, starterPrompts } from "./starterPrompts";
 import { useFilesMenu } from "@/features/files/menu"; // Files mount
@@ -149,6 +161,9 @@ function TypingRow({ label }: { label: string }) {
     </View>
   );
 }
+
+// Outside iOS the guard is a Fragment, so use a View to preserve title layout.
+const ChatTitleSlot = Platform.OS === "ios" ? ScrollToTopGuard : View;
 
 // UIKit can give a long title a slot that starts under the glass Back button.
 // Keep clearance inside the slot so the text, not the face, yields to the meter.
@@ -215,11 +230,10 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const cacheSummary = context?.cache ? formatCacheStatus(context.cache, cacheNow) : null;
   const diff = useChangeCounts(project?.id, chat.folder ?? project?.folder);
   const files = useFilesMenu(chat.id); // Files mount
+  const [open, setOpen] = useState(false);
   const actions = [
     // The project's uncommitted changes lead, as their counts: a green +added and a red −removed (a menu row takes one color per image, so each count is its own).
     ...(project?.folder ? [changesAction(diff, colors)] : []),
-    // Where the bar has no meter of its own, the menu's button is the meter and this line is its number.
-    ...(used !== undefined ? [{ id: "context", title: "Context · " + used + "% used" + (cacheSummary ? " · " + cacheSummary : ""), image: "circle.dashed" }] : []),
     ...(canStart && bot && !chat.botIds ? [{ id: "new", title: "Start a side thread", image: "bubble.left.and.text.bubble.right" }] : []),
     ...(!chat.main && canShare && (mine ? teamSize > 1 : place === "invited") ? [{ id: "people", title: invite ? "Invite" : "People in this chat", image: mine ? "person.badge.plus" : "person.2" }] : []),
     // Before the first message the chat can still change its project and mode.
@@ -227,22 +241,32 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     ...(panes > 0 ? [{ id: "pane", title: "Side pane", image: "sidebar.right" }] : []),
     ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
-    ...(started ? [{ id: "find", title: "Find in chat", image: "magnifyingglass" }] : []),
-    ...inChatManageActions({ chat, person, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }).filter((action) => action.id === "pin" ? canPin : action.id === "delete" ? remove : manage),
+    ...inChatManageActions({ chat, person, started, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }).filter((action) => action.id === "pin" ? canPin : action.id === "delete" ? remove : manage),
   ];
   return (
     <>
     {prompt.node}
-    <MenuView
+    {open && <ChatOptions
+      key={JSON.stringify([chat.hostId, chat.id, chat.activeFork])}
+      contextSummary={used !== undefined ? "Context · " + used + "% used" + (cacheSummary ? " · " + cacheSummary : "") : undefined}
+      main={chat.main}
+      started={started}
       actions={actions}
-      onPressAction={({ nativeEvent }) => {
-        const action = nativeEvent.event;
+      onClose={() => setOpen(false)}
+      onPick={(action) => {
+        setOpen(false);
+        if (action === "threads") {
+          const split = useChatSplit.getState();
+          if (!round && split.active && split.id === chat.id) return setChatListShown(true);
+          return openPlace("chats");
+        }
         if (runProjectChoice(chat, action, savesMode)) return;
         if (action === "context") return void router.push({ pathname: "/chat/context", params: { id: chat.id } });
         if (action === "pane") return void onPane?.();
         if (files.run(action)) return; // Files mount
         if (action === "simulator") return void simulatorOpen?.();
         if (action === "find") return void openChatFind(chat.id);
+        if (action === "clearCanvas") return void attempt(api.changeMainFork(chat.id, "clear", undefined, chat.activeFork));
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
         if (action.startsWith("changes") && project) router.push(("/chat/changes?id=" + encodeURIComponent(project.id) + "&chatId=" + encodeURIComponent(chat.id)) as Href);
         else if (action === "new" && bot)
@@ -258,20 +282,21 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
         else if (action === "archive") onArchive();
         else if (action === "restore") onRestore();
       }}
-    >
+    />}
+    <Tap onPress={() => setOpen(true)} hitSlop={slopFor(round ?? 44)} accessibilityRole="button" accessibilityLabel={"Chat options" + (used !== undefined ? ", context " + used + "% used" : "")}>
       {round ? (
-        <View accessible accessibilityRole="button" accessibilityLabel={"Chat options" + (used !== undefined ? ", context " + used + "% used" : "")} style={{ width: round, height: round }}>
+        <View style={{ width: round, height: round }}>
           <Glass interactive style={{ width: round, height: round, borderRadius: round / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
             <Ellipsis size={Math.round(round * 0.5)} color={colors.ink} strokeWidth={2.2} />
           </Glass>
           {used !== undefined && <ContextRing size={round + 2 * RING_OUT} percent={used} style={{ position: "absolute", left: -RING_OUT, top: -RING_OUT }} />}
         </View>
       ) : (
-        <View accessible accessibilityRole="button" accessibilityLabel="Chat options" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+        <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
           <Ellipsis size={22} color={colors.ink} strokeWidth={2.2} />
         </View>
       )}
-    </MenuView>
+    </Tap>
     </>
   );
 }
@@ -512,7 +537,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   return (
     <>
       {!isUserBubble && highlightSeq > 0 && <RowHighlightBackdrop seq={highlightSeq} />}
-      {row}
+      <MediaInView.Provider value={inView}>{row}</MediaInView.Provider>
     </>
   );
 });
@@ -563,12 +588,25 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   // The chat in the order things happened (turn.ts), oldest first: steps, thinking and text in
   // place, a steer or an answer where it came, and how a turn ended when it didn't finish. Built a
   // stretch at a time, so a row that didn't change is the same object and isn't drawn again (useFeedItems.ts).
-  const rowsOf = useFeedItems({ chatId, view, runPart, streaming, group, pending });
+  const summary = useChat(chatId);
+  const findQuery = useChatFind((state) => (state.chatId === chatId ? state.query : ""));
+  const marker = summary?.activeFork === view.activeFork ? summary?.canvasClear : undefined;
+  const [revealed, reveal] = useState<number>();
+  const target = pin?.index ?? (at !== undefined && /^\d{1,7}$/.test(at) ? Number(at) : undefined);
+  const inspecting = marker && target !== undefined && target < marker.before;
+  useEffect(() => { if (inspecting) reveal(marker.at); }, [inspecting, marker?.at]);
+  const clear = findQuery || inspecting || revealed === marker?.at ? undefined : marker;
+  const canvas = useMemo(() => {
+    if (!clear || clear.before <= view.from) return view;
+    const { messages, from } = canvasPage(view.messages, view.from, clear.before);
+    return { ...view, messages, from };
+  }, [view, clear?.before]);
+  const rowsOf = useFeedItems({ chatId, view: canvas, runPart, streaming, group, pending });
   const data = rowsOf.items;
   // The newest thought paragraph streams in the chat whenever the Thinking switch is on.
   const liveThinking = rowsOf.prefs.showThinking !== false;
   // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
-  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: prefs.richCards, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
+  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: true, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const me = myself(usePart("meta"));
@@ -576,7 +614,6 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const { timestamps } = chatLook;
 
   // Going to one message: earlier pages are loaded until it is there, then the list scrolls to it.
-  const target = pin?.index ?? (at !== undefined && /^\d{1,7}$/.test(at) ? Number(at) : undefined);
   const still = useReducedMotion();
   const pageAttempt = useRef({ from: -1, tries: 0 });
   useEffect(() => {
@@ -669,7 +706,6 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   }, [view, runPart, liveRow, completionPosition, onShow, inFront, position, turnLive, pending.length, chatId, still, feed, latest, setPosition, followLatest]);
 
   // Find in chat (find.ts): the rows that hold the words, newest first, and the one shown. Nothing is read while the bar is closed.
-  const findQuery = useChatFind((state) => (state.chatId === chatId ? state.query : ""));
   const findAt = useChatFind((state) => state.at);
   const found = useMemo(() => (findQuery.trim() ? findMatches(data, findQuery).reverse() : NO_MATCHES), [data, findQuery]);
   useEffect(() => {
@@ -711,7 +747,9 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
       draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continues}
       replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
-      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working") || (item.kind === "fold" && !!item.live))} />
+      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working") || (item.kind === "fold" && !!item.live)
+        || (item.kind === "text" && /MEDIA:/i.test(item.text))
+        || ((item.kind === "message" || item.kind === "pending") && (!!item.message.attachments?.length || /MEDIA:/i.test(item.message.text))))} />
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
   if (emptyView) return emptyView;
   const transcript = (
@@ -727,7 +765,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
           room={room}
           position={position}
           onPosition={onPosition}
-          earlier={from > 0}
+          earlier={from > (clear?.before ?? 0)}
+          cleared={clear && from <= clear.before ? { label: clearedLabel(clear.at), show: () => void attempt(api.changeMainFork(chatId, "show", undefined, view.activeFork)) } : undefined}
           loadingEarlier={loadingEarlier}
           onEarlier={onEarlier}
           jumping={target !== undefined}
@@ -777,11 +816,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: windowHeight } = useWindowDimensions();
   const screenHeight = sheet?.height ?? windowHeight;
-  // A bot's request leaves room for the bar above it and the composer below it, also over the keyboard.
+  // The request overlay shares the chat's keyboard-adjusted viewport.
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const visibleChatHeight = Math.max(240, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 120);
-  const requestRoom = Math.max(200, Math.min(screenHeight * 0.6, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 168));
+  const returnToRequest = useRef<string | undefined>(undefined);
+  const requestSource = useRef<ComponentRef<typeof View>>(null);
   const ledgerMaxHeight = Math.max(88, Math.min(280, Math.round(visibleChatHeight * 0.42)));
   const chat = useChat(chatId);
   const context = useApp((state) => chatContext(state, chat));
@@ -820,8 +860,37 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
   const group = !!chat?.botIds && chat.botIds.length > 1;
-  const defaultChat = useCan("agents", "chat");
-  const canChat = sheet?.chat ?? defaultChat;
+  const picker = usePickerHost(chat?.hostId);
+  const canChat = sheet?.chat ?? picker.access.chat;
+  const online = useApp(state => state.synced && !state.pendingBaselines?.includes(chat?.hostId ?? state.pairing?.serverId ?? "") && (state.unified && chat?.hostId
+    ? state.unifiedHosts.some(host => host.id === chat.hostId && host.included && host.state === "online")
+    : state.link === "online"));
+  const shown = useOnShow();
+  const foreground = useAppActive(focused && shown && (sheet?.live ?? true));
+  const [windowFocused, setWindowFocused] = useState(true);
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const blur = AppState.addEventListener("blur", () => setWindowFocused(false));
+    const focus = AppState.addEventListener("focus", () => setWindowFocused(true));
+    return () => { blur.remove(); focus.remove(); };
+  }, []);
+  const meta = usePart("meta");
+  const member = picker.access.member;
+  // Own live decisions outside the virtualized transcript, even before the first reply.
+  const cards = useMemo(() => (turnRun?.a2uiSurfaces ?? []).filter(surface =>
+    (!member || (surface.allowMembers && !pendingPurchase(surface))) && pendingDecision(surface))
+    .map(surface => ({ surface, id: `${pendingPurchase(surface) ? "purchase" : "surface"}:${surface.surfaceId}` })), [turnRun?.a2uiSurfaces, member]);
+  const managed = useMemo(() => canChat && cards.length ? new Set(cards.map(card => card.surface.surfaceId)) : null, [cards, canChat]);
+  const connects = useMemo(() => member ? [] : (turnRun?.connects ?? []).filter(c => c.status === "needed"), [member, turnRun?.connects]);
+  const launchers = useMemo(() => [
+    ...requests.map(r => ({ id: r.id, botId: r.botId, title: r.kind === "secure" ? "Secure input" : shownText(r.title) })),
+    ...cards.map(({ surface, id }) => ({ id, botId: surface.ownerBotId ?? chat?.botId ?? "", title: pendingPurchase(surface) ? "Purchase confirmation" : shownText(summarizeA2uiSurface(surface).lines[0] || "Request") })),
+    ...connects.map(c => ({ id: `connect:${c.id}`, botId: chat?.botId ?? "", title: `Connect ${shownText(c.name)}` })),
+  ], [requests, cards, connects, chat?.botId]);
+  const decisions = useMemo(() => [...requests, ...cards, ...connects.map(c => ({ id: `connect:${c.id}` }))], [requests, cards, connects]);
+  const { active: openRequest, show: setOpenRequest, setDepth } = useLiveDecisions(chatId,
+    foreground && online && picker.live && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
+  const connect = connects.find(c => `connect:${c.id}` === openRequest);
   const canControl = useCan("chats", "control");
   const canVoice = useCan("chats", "voice");
   const canFork = useCan("chats", "create");
@@ -858,7 +927,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     if (board) setPinnedId(board);
   }, [board]);
   const pinned = usePart("board")?.find((item) => item.id === pinnedId);
-  const meta = usePart("meta");
   const liveTyping = useApp((state) => (chatId ? state.parts.live?.typing?.[chatId] : undefined));
   const typingLabel = formatTypingLabel(liveTyping, myself(meta));
   const boardMentions = !!meta?.capabilities.includes("board-mentions-v1");
@@ -877,6 +945,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [side, setSide] = useState<Side | null>(null);
   const projects = usePart("projects");
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const outsideTap = useMemo(() => composerOutsideTap(input), [input]);
   const feed = useRef<ChatFeedHandle>(null);
   // An automatic completion jump lasts one turn. An intentional scroll into history lasts until
   // the person returns to the latest content or sends a message.
@@ -930,7 +999,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const coordinator = coordinatorOn ? chatProject?.coordinator : undefined;
   const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId, coordinator?.botId) : undefined;
   const nextAgent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
-  const picker = usePickerHost(chat?.hostId);
   const coordinatorChoice = coordinatorModel(coordinator, agentBot?.id, effectiveModel(picker.settings, agentBot));
   const choice = projectChat ? nextAgent?.model ?? coordinatorChoice ?? effectiveModel(picker.settings, agentBot) : effectiveModel(picker.settings, bot, chat);
   const info = models ? findModel(models, choice) : undefined;
@@ -947,6 +1015,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const hasTodos = !!todos?.length;
 
   const clearSentDraft = (fromComposer: boolean) => {
+    if (fromComposer) input.current?.clear();
     setText("");
     if (fromComposer && !useChatPrefs.getState().keepKeyboardOpenAfterSend) input.current?.blur();
   };
@@ -973,6 +1042,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const typed = value.trim();
     // Expand picked pull requests into links without moving them in the prompt.
     const composed = withRail(typed, fromComposer ? options?.refs : undefined);
+    if (options?.attachments?.length && (sideQuestionOf(composed) || isCompactCommand(composed) || (chat?.main && /^\/(?:new|clear)$/i.test(composed)))) {
+      showToast("Send attachments separately from this command.", "error");
+      return Promise.resolve(false);
+    }
     // "/btw" and "/ask" are answered beside the chat, also while the bot works.
     const asked = fromComposer && chatId ? sideQuestionOf(composed) : null;
     if (asked) return Promise.resolve(askSide(asked.command, asked.question));
@@ -1267,7 +1340,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const empty = !!view && view.messages.length === 0 && !pending.length && !working;
   const measured = context && context.limit > 0 ? context : undefined;
   // The first tab's bar has no meter of its own: its menu button wears the context ring.
-  const meter = measured ? <ContextMeter chatId={chat.id} context={measured} compact={!!sheet} /> : null;
+  // Reuse the home bar's context menu entry when a fifth button would crowd the sheet title.
+  const compactSheet = !!sheet && screenWidth - insets.left - insets.right < 420;
+  const meter = measured && !compactSheet ? <ContextMeter chatId={chat.id} context={measured} compact={!!sheet} /> : null;
   const viewsButton = (
     <IconButton icon={PanelsTopLeft} size={44} label="Chat views" accessibilityState={{ expanded: viewsOpen }}
       variant={viewsOpen ? "soft" : "plain"} color={viewsOpen ? colors.accent : colors.ink}
@@ -1275,7 +1350,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
-  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar || compactSheet ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}
@@ -1319,15 +1394,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   ) : (
     <Stack.Screen
       options={{
-        // Keep control taps out of the iOS scroll-to-top gesture, leaving empty bar space active.
-        headerTitle: () => {
-          // The title slot shrinks as the context label grows. iOS also insets the buttons inside their glass.
-          return (
-              <View style={nativeChatTitleStyle}>
-              {bot && !group ? <ScrollToTopGuard>{title}</ScrollToTopGuard> : title}
-            </View>
-          );
-        },
+        headerTitle: () => <ChatTitleSlot style={nativeChatTitleStyle}>{title}</ChatTitleSlot>,
         headerRight: () => <ScrollToTopGuard>{barEnd}</ScrollToTopGuard>,
         headerTransparent: false,
         headerStyle: { backgroundColor: colors.canvas },
@@ -1341,7 +1408,13 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? todoHeight + space.sm : 0;
-  const slotCounts = { requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
+  const folded = canChat && !openRequest && launchers.length > 0;
+  const foldRequest = (id: string) => {
+    returnToRequest.current = id;
+    if (!input.current?.isFocused()) Keyboard.dismiss();
+    setOpenRequest(undefined);
+  };
+  const slotCounts = { requests: folded ? launchers.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
   const room = { top: topBar + banners, dock: listDock + todoRoom, bottom: dock + todoRoom };
@@ -1369,6 +1442,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
     <VeiledChat.Provider value={!!veil}>
     <View
+      {...outsideTap.chat}
       onAccessibilityEscape={() => {
         triggerAccessibilityEscape();
         return true;
@@ -1382,11 +1456,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
+        <BlurTargetView ref={requestSource} style={{ flex: 1 }} accessibilityElementsHidden={!!openRequest} importantForAccessibility={openRequest ? "no-hide-descendants" : "auto"}>
         {!view && !pending.length ? (
           <View style={{ flex: 1, justifyContent: "center" }}>
             <Loading />
           </View>
         ) : (
+          <ChatDecisionDepth.Provider value={setDepth}>
+          <LiveCardIds.Provider value={managed}>
           <ChatPeopleLook chat={chat} bots={bots}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
@@ -1399,10 +1476,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               )}
             />
           </ChatPeopleLook>
+          </LiveCardIds.Provider>
+          </ChatDecisionDepth.Provider>
         )}
         {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It adapts tightly to the pill when the row tucks away. */}
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
-        {sheet && <Frost edge="top" whole={Math.max(0, topBar - 20)} end={topBar} />}
+        {sheet && <Frost edge="top" veilOnly whole={Math.max(0, topBar - 20)} end={topBar} />}
         {(paneId || sheet) && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
           {!bar && viewsOpen && (
@@ -1437,10 +1516,29 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               <ComposerSlot
                 counts={slotCounts}
                 parts={{
-                  request: canChat && requests[0] ? (
-                    <View style={{ paddingHorizontal: space.md }}>
-                      <RequestPanel key={requests[0].id} request={requests[0]} bot={bots.get(requests[0].botId) ?? bot} maxHeight={requestRoom} count={requests.length} />
-                    </View>
+                  request: folded ? (
+                    <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: ledgerMaxHeight }} contentContainerStyle={{ paddingHorizontal: space.md, gap: space.sm }}>
+                      {launchers.length > 1 && <T variant="footnote" color="ink2">{launchers.length} requests</T>}
+                      {launchers.map(request => {
+                        const title = request.title;
+                        return <View key={request.id} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, backgroundColor: colors.raised, borderRadius: radius.lg }}>
+                          <View style={{ flex: 1 }}>
+                            <T variant="footnote" color="ink2">{(bots.get(request.botId) ?? bot)?.name}</T>
+                            <T variant="subhead" weight="600" numberOfLines={2}>{title}</T>
+                          </View>
+                          <Tap accessibilityRole="button" accessibilityLabel={`Respond: ${title}`} disabled={!online} onPress={() => setOpenRequest(request.id)}
+                            onLayout={event => {
+                              if (returnToRequest.current !== request.id) return;
+                              returnToRequest.current = undefined;
+                              const node = findNodeHandle(event.currentTarget);
+                              if (node) AccessibilityInfo.setAccessibilityFocus(node);
+                            }}
+                            style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: space.md, backgroundColor: colors.accent, borderRadius: radius.lg }}>
+                            <T variant="subhead" color={colors.onAccent} weight="600">Respond</T>
+                          </Tap>
+                        </View>;
+                      })}
+                    </ScrollView>
                   ) : undefined,
                   side: side ? (
                     <View style={{ paddingHorizontal: space.md }}>
@@ -1454,16 +1552,20 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           )}
           <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs }}>
             <View onLayout={(event) => setComposerDock(Math.round(event.nativeEvent.layout.height))} style={{ paddingBottom: dockGap(!!paneId, space.sm) }}>
+              {canChat && !!chat.externalTaskRequestId && (
+                <View style={{ paddingHorizontal: space.md }}><StopExternalTask chatId={chatId} /></View>
+              )}
               {canChat && chat.hostDispatch ? (
                 working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
               ) : canChat ? (
-                <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
+                <View onTouchStartCapture={outsideTap.cancel} hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
                   <TalkBar chatId={chatId} botId={chat?.botId} />
                   <VoiceDock chatId={chatId} hero={!!bar} />
                   {!docked && <CompactionPill chatId={chatId} />}
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
                   {!docked && <ComposerWithDraft
                     key={chatId}
+                    coveredByDecision={!!openRequest}
                     chatId={chatId}
                     botId={chat.botId}
                     group={group || projectChat}
@@ -1498,6 +1600,15 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             </View>
           </View>
         </View>
+        </BlurTargetView>
+        {canChat && requests.map(request => (
+          <RequestOverlay key={request.id} request={request} bot={bots.get(request.botId) ?? bot} count={requests.length}
+            source={requestSource} folded={openRequest !== request.id} onFold={() => foldRequest(request.id)} onReveal={() => setOpenRequest(request.id)}
+            fallbackHeight={visibleChatHeight} topInset={insets.top} />
+        ))}
+        {canChat && cards.map(({ surface, id }) => <A2uiSurface key={`${chatId}:${id}`} inChat rich chatId={chatId} surface={surface}
+          liveReview={{ open: openRequest === id, close: () => foldRequest(id) }} />)}
+        {canChat && connect && <ConnectCard key={connect.id} chatId={chatId} card={connect} close={() => foldRequest(`connect:${connect.id}`)} />}
       </View>
       <Animated.View style={spacer} />
     </View>

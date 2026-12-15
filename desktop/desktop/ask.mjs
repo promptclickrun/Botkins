@@ -11,13 +11,17 @@
 //   questions [{ id?, question|prompt, header?, description?, options?, allowCustom?, skippable?, multiSelect? }]
 // Two or more `questions` make a stepper; the answer is then `answers`, keyed by each question's id.
 
-import { defineTool } from "./providers/provider.mjs";
+import { defineTool, PREPARE_INTERACTION } from "./providers/provider.mjs";
 import { turnLive } from "./child-work.mjs";
 
 const LIMIT = { title: 2000, text: 4000, label: 200, description: 1000, cell: 300, options: 12, questions: 12, sections: 12, rows: 50, columns: 8, links: 8, answer: 32000 };
 const SECRET = /\b(password|passwd|passcode|passphrase|secret|token|api ?key|access ?key|private ?key|pin|otp|2fa|mfa|one ?time ?code|verification ?code)s?\b/i;
 
 const str = (value, max) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
+
+export function privateQuestion(view) {
+  return SECRET.test(view.title) || view.questions?.some(q => SECRET.test(q.prompt));
+}
 const plain = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
 function cleanOption(option) {
@@ -244,6 +248,7 @@ export function askPersonTool(ws, bot, chat, run, task, ask) {
   if (!run || !ask || chat.helper || chat.channel || run.panelId) return [];
   return [
     defineTool("ask_person", {
+      interactionScope: "question",
       family: "help",
       description: ASK_PERSON_DESCRIPTION,
       parameters: {
@@ -286,8 +291,12 @@ export function askPersonTool(ws, bot, chat, run, task, ask) {
         if (ws.closing || task?.stopped || task?.ended || !turnLive(ws, chat, task)) throw new Error("This turn is no longer active.");
         const req = { ...(args ?? {}), allowFreeform: args?.allowCustom !== false, signal: invocation?.signal };
         if (!str(req.question, LIMIT.title) && !(Array.isArray(req.questions) && req.questions.length > 1)) throw new Error("Give a question, or two or more questions.");
-        const reply = await ask(req);
-        return reply.answers ? JSON.stringify({ answers: reply.answers, text: reply.answer }) : reply.answer;
+        const finish = reply => reply.answers ? JSON.stringify({ answers: reply.answers, text: reply.answer }) : reply.answer;
+        if (invocation?.[PREPARE_INTERACTION]) {
+          delete req.signal;
+          return { kind: "question", request: req, finish };
+        }
+        return finish(await ask(req));
       },
     }),
   ];

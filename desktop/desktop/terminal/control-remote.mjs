@@ -575,6 +575,7 @@ export function createRemoteControl({ service, workspace, link }) {
             id: displayId(request.id),
             kind: request.kind,
             title: request.title,
+            ...(request.group && { group: request.group }),
             ...(request.external === true && { external: true }),
             ...(request.dispatch && { dispatch: true }),
             ...(request.review && { review: true }),

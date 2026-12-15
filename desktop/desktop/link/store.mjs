@@ -119,7 +119,7 @@ export class LinkStore {
     try {
       saved = JSON.parse(readFileSync(this.file, "utf8"));
     } catch (error) {
-      return error.code === "ENOENT" ? this.fresh() : { ...this.fresh(), locked: "unreadable" };
+      return error.code === "ENOENT" ? this.fresh({ relayEnabled: true }) : { ...this.fresh(), locked: "unreadable" };
     }
     if (saved?.version === 1 && saved.serverId && saved.publicKey && saved.privateKey) {
       try {
@@ -151,10 +151,10 @@ export class LinkStore {
         return { ...this.fresh(), locked: error.message };
       }
     }
-    return this.fresh();
+    return { ...this.fresh(), locked: "unreadable" };
   }
   /**
-   * The relay settings: off unless switched on, the default relay unless another was chosen, and the
+   * Older files without a choice stay off. Keep the chosen address and the
    * relay key pair (the private half unwrapped here). A file from before keys, with only a token, has no
    * key yet; one is made when it is needed.
    */
@@ -220,8 +220,8 @@ export class LinkStore {
     this.set({ relay: { ...this.data.relay, key: newRelayKey() } });
     return this.data.relay.key;
   }
-  fresh() {
-    return { serverId: newId(12), keys: newKeyPair(), port: DEFAULT_PORT, enabled: false, name: "", devices: [], looks: {}, screen: "off", relay: { enabled: false, url: DEFAULT_RELAY_URL, key: null }, push: {}, sources: {}, profiles: { owner: null, members: {} }, team: defaultTeam() };
+  fresh({ relayEnabled = false } = {}) {
+    return { serverId: newId(12), keys: newKeyPair(), port: DEFAULT_PORT, enabled: false, name: "", devices: [], looks: {}, screen: "off", relay: { enabled: relayEnabled, url: DEFAULT_RELAY_URL, key: null }, push: {}, sources: {}, profiles: { owner: null, members: {} }, team: defaultTeam() };
   }
   save() {
     // A store that couldn't open its key never overwrites the file it failed to read.

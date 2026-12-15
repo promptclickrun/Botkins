@@ -1,0 +1,26 @@
+.wallet-review {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: calc(14px * var(--text-scale));
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-review .wallet-merchant { padding: 4px 42px 12px 0; border-bottom: 1px solid var(--frost-rim); }
+.wallet-merchant strong { display: block; font: 600 calc(23px * var(--text-scale))/1.25 var(--font-display); letter-spacing: -.035em; }
+.wallet-total { display: flex; justify-content: space-between; flex-wrap: wrap; padding: 12px 0 4px; font-size: calc(17px * var(--text-scale)); }
+.wallet-review small { display: block; color: var(--muted); font-size: calc(13px * var(--text-scale)); }
+.wallet-review button[aria-expanded] { font: inherit; font-weight: 600; cursor: pointer; background: transparent; color: var(--accent-text); border: 0; min-height: 38px; text-align: left; }
+.wallet-review div.decision-item { display: flex; justify-content: space-between; gap: 12px; }
+.wallet-review label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  border-radius: 12px;
+  padding: 0 12px;
+  cursor: pointer;
+}
+.wallet-review label:has(:disabled) { cursor: not-allowed; padding-block: 8px; }
+.wallet-brand { text-transform: capitalize; }
+.wallet-review label > svg, .wallet-review input[type="radio"] { flex-shrink: 0; }
+.wallet-review input[type="radio"] { margin-left: auto; width: 17px; height: 17px; accent-color: var(--accent); }

@@ -827,6 +827,21 @@ function phoneKnows() {
   };
 }
 
+test("phone Live Activity keeps generated summaries but never displays a vacated shell", () => {
+  const known = phoneKnows();
+  known.running = {} as any;
+  known.parts.live.active = [];
+  known.parts.live.streams = {};
+  known.parts.chats = known.parts.chats.filter((chat: any) => chat.id === "login");
+  known.parts.runs = [{ id:"r-login",chatId:"login",time:NOW-3000,finished:NOW-1000,status:"Completed" }];
+  const preview = (text:string) => {
+    known.parts.chats[0].last={role:"assistant",text,time:NOW-1500,runId:"r-login"};
+    return phoneCard(known,"patch",true,NOW)?.detail?.c[0].r;
+  };
+  assert.equal(preview("Weekly total\nScore: 42"), "Weekly total");
+  assert.equal(preview("[SILENT]"), undefined);
+});
+
 test("the phone draws the same card as the computer for the chat it follows", () => {
   const state = world();
   state.chats = state.chats.filter((chat) => chat.id === "login");

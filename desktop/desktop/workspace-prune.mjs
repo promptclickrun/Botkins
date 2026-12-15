@@ -302,7 +302,7 @@ function runTimestamp(run) {
 export function protectedRunIds(ws) {
   const state = ws.state ?? {};
   const runs = Array.isArray(state.runs) ? state.runs : [];
-  const protectedIds = new Set();
+  const protectedIds = new Set(ws.inbox?.waitingTurns());
   const activeChatIds = new Set();
   for (const chat of state.chats ?? []) for (const child of chat.childWork ?? []) protectedIds.add(child.runId);
 
@@ -370,7 +370,7 @@ export function protectedRunIds(ws) {
   const newestByChat = new Map();
   for (const run of runs) {
     if (!run?.id) continue;
-    if (run.status === "Working" || run.status === "Queued" || activeChatIds.has(run.chatId)) {
+    if (run.status === "Working" || run.status === "Queued" || activeChatIds.has(run.chatId) || run.cards?.some(card => card.widget?.revision > 0)) {
       protectedIds.add(run.id);
     }
     if (run.chatId) {

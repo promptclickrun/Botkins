@@ -9,6 +9,7 @@ import { mediaModule } from "@/device/native";
 import { detectPaths, type PathSpan } from "@/features/chat/paths";
 import { fileIntent } from "@/features/market/recipeIntent";
 import { fromUtf8, unb64u } from "@/link/crypto";
+import { nextTransferChunkBytes, relayPressure, transferYieldMs } from "@/link/relay";
 import type { Artifact, ArtifactPage } from "@/link/types";
 import { cleanFileName } from "@/state/fileText";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
@@ -17,9 +18,38 @@ import { onComputerChange, showToast, useApp } from "@/state/store";
 import type { PathLinks } from "@/ui";
 import { FolderCache } from "../files/folderCache";
 import { readWholePage } from "../../../../desktop/src/shared/htmlFile";
-import { type Filter, inFilter, INLINE_PICTURE_MAX, INLINE_PICTURE_SHARP, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, uniquePaths } from "./logic";
+import { type Filter, inFilter, inlineOriginal, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, uniquePaths } from "./logic";
+import { isGif } from "../../../../desktop/src/shared/chatGif";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+
+/** FIFO concurrency limiter so gallery thumbnails and downloads never saturate the relay's request slots. */
+function createGate(limit: () => number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const pump = () => {
+    while (active < Math.max(1, limit()) && waiting.length > 0) {
+      active++;
+      waiting.shift()!();
+    }
+  };
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    await new Promise<void>((resolve) => {
+      waiting.push(resolve);
+      pump();
+    });
+    try {
+      return await work();
+    } finally {
+      active = Math.max(0, active - 1);
+      pump();
+    }
+  };
+}
+
+const thumbGate = createGate(() => (useApp.getState().route === "relay" ? 2 : 4));
+const downloadGate = createGate(() => (useApp.getState().route === "relay" ? 1 : 2));
+const pause = (ms: number) => (ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 
 // ---- Artifacts the phone has seen, so a preview can show its name at once
 
@@ -196,7 +226,7 @@ export function loadThumbnail(id: string, size = THUMB): Promise<string | null> 
   if (thumbs.has(key)) return Promise.resolve(thumbs.get(key) ?? null);
   let asking = thumbsAsked.get(key);
   if (!asking) {
-    asking = api["artifacts.thumbnail"](id, { size })
+    asking = thumbGate(() => api["artifacts.thumbnail"](id, { size }))
       .then((thumb) => {
         const uri = thumb && typeof thumb.data === "string" && /^image\/[\w.+-]+$/.test(thumb.mime) ? "data:" + thumb.mime + ";base64," + thumb.data : null;
         keepThumb(key, uri);
@@ -216,31 +246,34 @@ export function loadThumbnail(id: string, size = THUMB): Promise<string | null> 
  * picture, or when there is no small picture at all (a server host has nothing to make one with).
  * `settled` says nothing more is coming: with no `uri` then, the picture can only be opened.
  */
-export function useInlinePicture(artifact: Artifact): { uri: string | null; settled: boolean } {
+export function useInlinePicture(artifact: Artifact, visible = true) {
   const can = useCapability("artifacts-v1");
-  const [state, setState] = useState<{ id: string; uri: string | null; settled: boolean }>({ id: artifact.id, uri: null, settled: false });
+  const [state, setState] = useState<{ id: string; uri: string | null; settled: boolean; original?: boolean }>({ id: artifact.id, uri: null, settled: false });
   const latest = useRef(artifact);
   useEffect(() => {
     latest.current = artifact;
   });
   const { id, kind } = artifact;
   const size = artifact.size ?? 0;
+  const gif = isGif(artifact);
+  const load = !gif || visible;
   useEffect(() => {
-    if (!can || kind !== "image") return;
+    if (!can || (kind !== "image" && !gif) || !load) return;
     let live = true;
     void loadThumbnail(id, THUMB_LARGE).then(async (thumb) => {
-      const whole = size > 0 && (size <= INLINE_PICTURE_SHARP || (!thumb && size <= INLINE_PICTURE_MAX));
-      if (live) setState({ id, uri: thumb, settled: !whole });
+      if (!live) return;
+      const whole = inlineOriginal(size, !!thumb, gif);
+      setState({ id, uri: thumb, settled: !whole });
       if (!whole) return;
       const file = await download(latest.current).catch(() => null);
-      if (live) setState({ id, uri: file ?? thumb, settled: true });
+      if (live) setState({ id, uri: file ?? thumb, settled: true, original: !!file });
     });
     return () => {
       live = false;
     };
-  }, [can, id, kind, size]);
-  if (!can || kind !== "image") return { uri: null, settled: true };
-  return state.id === id ? { uri: state.uri, settled: state.settled } : { uri: null, settled: false };
+  }, [can, id, kind, size, gif, load]);
+  if (!can || (kind !== "image" && !gif)) return { uri: null, settled: true, original: false };
+  return state.id === id ? state : { uri: null, settled: false, original: false };
 }
 
 /** The thumbnail for an artifact that has one (a picture or a video), once it has loaded. */
@@ -278,10 +311,16 @@ export async function readText(id: string): Promise<{ text: string; cut: boolean
 
 /** An HTML file whole, for its rendered preview (the rule is shared with the computer's window). */
 export async function readPage(id: string): Promise<{ text: string; whole: boolean }> {
+  const partSize = nextTransferChunkBytes({
+    route: useApp.getState().route,
+    direction: "download",
+    pressure: useApp.getState().route === "relay" ? relayPressure().level : 0,
+    cap: TEXT_LIMIT,
+  });
   const { bytes, whole } = await readWholePage(async (offset, length) => {
     const chunk = await api["artifacts.read"](id, { offset, length });
     return { data: chunk.data ? unb64u(chunk.data) : new Uint8Array(), nextOffset: chunk.nextOffset };
-  }, TEXT_LIMIT);
+  }, partSize);
   return { text: fromUtf8(bytes), whole };
 }
 
@@ -358,17 +397,28 @@ export function download(artifact: Artifact): Promise<string> {
   const flag = { stop: false };
   running.set(artifact.id, flag);
   setDownload(artifact.id, { progress: 0 });
-  return (async () => {
+  return downloadGate(async () => {
     const folder = folderOf(artifact.id);
     const file = new File(folder, cleanFileName(artifact.name, "file"));
     try {
+      if (flag.stop) throw new Error("Stopped.");
       if (folder.exists) folder.delete();
       folder.create({ intermediates: true });
       file.create({ overwrite: true });
       let offset: number | null = 0;
       let got = 0;
+      const startRoute = useApp.getState().route;
+      let chunkSize = nextTransferChunkBytes({
+        route: startRoute,
+        direction: "download",
+        pressure: startRoute === "relay" ? relayPressure().level : 0,
+        cap: TEXT_LIMIT,
+      });
       while (offset !== null) {
-        const chunk = await api["artifacts.read"](artifact.id, { offset });
+        if (flag.stop) throw new Error("Stopped.");
+        const started = Date.now();
+        const chunk = await api["artifacts.read"](artifact.id, { offset, length: chunkSize });
+        const rttMs = Math.max(0, Date.now() - started);
         if (flag.stop) throw new Error("Stopped.");
         if (chunk.data) await file.write(chunk.data, { encoding: "base64", append: true });
         got += Math.floor(((chunk.data?.length ?? 0) * 3) / 4);
@@ -377,6 +427,12 @@ export function download(artifact: Artifact): Promise<string> {
         offset = chunk.nextOffset;
         const size = artifact.size ?? 0;
         setDownload(artifact.id, { progress: size > 0 ? Math.min(1, got / size) : 0 });
+        if (offset !== null) {
+          const route = useApp.getState().route;
+          const pressure = route === "relay" ? relayPressure().level : 0;
+          chunkSize = nextTransferChunkBytes({ current: chunkSize, route, direction: "download", rttMs, pressure, cap: TEXT_LIMIT });
+          await pause(transferYieldMs({ route, rttMs, pressure }));
+        }
       }
       setDownload(artifact.id, { progress: 1, uri: file.uri });
       keepFile(artifact.id);
@@ -389,7 +445,7 @@ export function download(artifact: Artifact): Promise<string> {
     } finally {
       running.delete(artifact.id);
     }
-  })();
+  });
 }
 
 /** Stops a download that is under way (leaving the preview). */

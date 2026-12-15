@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Activity, ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck,
+  Activity, ArrowLeft, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck,
   ClipboardCheck, ClipboardList, History, ListFilter, MessageSquare, MessagesSquare, Plus,
   Search, ShieldCheck, SquareCheck, UserPlus, Users, X,
 } from "lucide-react";
@@ -9,13 +9,16 @@ import InboxBots, { useInboxList } from "./InboxBots";
 import { inboxSession, resumeChats, updateRef } from "./inboxView";
 import { useMenu, type MenuItem } from "./Pages";
 import RequestPanel from "./RequestPanel";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
+import { FrostSheet } from "./FrostSheet";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
+import { isSecretField, looksSecret } from "./CredentialPicker";
 import { reviewGroup, reviewGroups, reviewStep } from "./shared/inboxDecisions";
 import { useInboxDay } from "./useInboxDay";
 import { gateActions } from "./shared/taskPipelines";
-import { reviewProgress } from "./shared/taskViews";
-import { teamCan } from "./teamAccess";
+import { Review, canReview } from "./TaskReview";
 import { safeStreamingText } from "./transcriptViewport";
 import type { Bot, BotTask, State } from "./types";
 import "./inbox.css";
@@ -38,7 +41,10 @@ type Props = {
   newBot?: () => void;
   allBots?: () => void;
   newTodo?: () => void;
-  renderHeader?: (actions: ReactNode) => ReactNode;
+  navigation?: ReactNode;
+  composer?: ReactNode;
+  openStudio?: (chatId: string, panelId?: string) => void;
+  renderHeader?: (actions: ReactNode, summary: string) => ReactNode;
   todos?: ReactNode;
 };
 
@@ -53,7 +59,11 @@ function nameOf({ request, bot, task, workflow }: InboxRow) {
 function titleOf({ request, task, run, chat, workflow, action, summary }: InboxRow) {
   if (action && summary) return summary;
   if (workflow) return workflow.pendingApproval?.label || workflow.workflowName;
-  if (request) return request.kind === "permission" ? decisionText(request.title) : request.title;
+  if (request) {
+    if (request.kind === "secure" || (request.kind === "question" && looksSecret(request.title, request.label)) ||
+      (request.kind === "form" && Object.entries(request.schema?.properties ?? {}).some(([name, field]) => isSecretField(name, field)))) return "Secure input";
+    return request.kind === "permission" ? decisionText(request.title) : request.title;
+  }
   return run?.title || task?.title || chat?.title || "Activity";
 }
 
@@ -71,47 +81,10 @@ function Face({ row, size }: { row: InboxRow; size: number }) {
   return <span className="inbox-face" style={{ width: size }}><Icon size={size * 0.6} aria-hidden="true" /></span>;
 }
 
-/** Only plain reviews use reviewTask. The drawer owns gate-specific prompts, Send back and Bring in. */
-function Review({ task, fail }: { task: BotTask; fail: Props["fail"] }) {
-  const [note, setNote] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const progress = reviewProgress(task);
-  async function decide() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      if (task.sharedReview) await window.botkins.moveTask(task.id, note === undefined ? "done" : "later", note === undefined ? undefined : { note: note.trim() });
-      else if (note === undefined) await window.botkins.reviewTask(task.id, "approved");
-      else await window.botkins.reviewTask(task.id, "changes_requested", note.trim());
-    } catch (e) {
-      setBusy(false);
-      fail(e);
-    }
-  }
-  return (
-    <div className="inbox-review">
-      {progress.reviewers.length > 1 && <p>{progress.approved.length} of {progress.reviewers.length} approved · {progress.rule === "all" ? "All required" : "Any reviewer"}</p>}
-      {note !== undefined && (
-        <label>Changes requested
-          <textarea autoFocus rows={3} maxLength={4000} value={note} disabled={busy} onChange={e => setNote(e.target.value)} />
-        </label>
-      )}
-      <div className="inbox-actions">
-        <button type="button" className="btn soft" disabled={busy} onClick={() => setNote(note === undefined ? "" : undefined)}>
-          {note === undefined ? "Request changes" : "Cancel"}
-        </button>
-        <button type="button" className="btn primary" disabled={busy || note?.trim() === ""} onClick={() => void decide()}>
-          {note === undefined ? <><Check size={15} aria-hidden="true" /> Approve</> : "Send back"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask" | "fail"> & { row: InboxRow }) {
   const { request, task, run, chat } = row;
   if (row.workflow?.pendingApproval) return <WorkflowDecision key={row.workflow.id + row.workflow.pendingApproval.nodeId} run={row.workflow} fail={fail} />;
-  if (request) return <RequestPanel req={request} count={1} bot={nameOf(row)} botInfo={row.bot} />;
+  if (request) return <RequestPanel embedded req={request} count={1} bot={nameOf(row)} botInfo={row.bot} />;
 
   const live = row.group === "working";
   const Icon = live ? Activity : run ? CircleCheck : ClipboardCheck;
@@ -131,15 +104,14 @@ function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask"
         <div><strong>{nameOf(row)}</strong><small>{[row.bot?.role, chat?.hostName || task?.hostName, row.time && clock.format(row.time)].filter(Boolean).join(" · ")}</small></div>
         <span data-group={row.group}><Icon size={15} aria-hidden="true" />{statusOf(row)}</span>
       </div>
-      <h2 className="inbox-subject">{titleOf(row)}</h2>
-      {text && <p className="inbox-output">{safeStreamingText(text, true)}</p>}
+      <A2uiSurface chatId={chat?.id ?? ""} surface={statusSurface({ id: `inbox-${row.time}`, title: titleOf(row), summary: text ? safeStreamingText(text, true) : undefined })} />
       {run && run.detail && run.detail !== text && run.status !== "Completed" && <p className="inbox-output">{safeStreamingText(run.detail, true)}</p>}
       {gate && <p className="inbox-output">{gate.prompt}</p>}
-      {task && !run && task.status === "review" && !task.gate && (task.sharedReview ? teamCan(state, "tasks", "review") : teamCan(state, "today", "view")) && typeof window.botkins.reviewTask === "function"
+      {task && !run && canReview(state, task)
         ? <Review task={task} fail={fail} />
         : task && <div className="inbox-actions">
             <button type="button" className={run ? "btn soft" : "btn primary"} onClick={() => openTask(task)}>
-              {gate ? "Review task" : "View task"}
+              {gate ? "Respond" : "View task"}
             </button>
           </div>}
     </>
@@ -217,7 +189,7 @@ export default function Inbox(props: Props) {
 }
 
 function Daybreak({ state, openChat, openTask, openProject, fail, back, openActivity, openMain, sheetOpen, search,
-  renderHeader, todos, newChat, newGroup, newBot, allBots, newTodo }: Props) {
+  renderHeader, navigation, openStudio, todos, newChat, newGroup, newBot, allBots, newTodo }: Props) {
   const [onlyNeeds, setOnlyNeeds] = useState(false);
   const [review, setReview] = useState<ReviewPass>();
   const [detail, setDetail] = useState<OptionalGroup>();
@@ -232,6 +204,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
   const day = useInboxDay();
   const root = useRef<HTMLDivElement>(null);
   const decisions = useRef<HTMLElement>(null);
+  const reviewEntry = useRef<HTMLDivElement>(null);
   const optional = useRef<HTMLElement>(null);
   const reader = useRef<HTMLElement>(null);
   const { needs, cards, updates, working } = useMemo(() => {
@@ -245,17 +218,20 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
   }, [state.requests, state.tasks, state.workflowRuns, state.runs, state.chats, state.projects, state.bots, state.remote, state.team, state.inboxMembers, day, cleared]);
   const availability = inboxAvailability(state);
   const recent = useMemo(() => resumeChats(state), [state.chats, state.bots, state.remote, state.team]);
+  const activeBots = new Set(working.map(row => row.bot?.id ?? row.chat?.botId).filter(Boolean)).size;
+  const summary = [
+    needs.length ? needs.length === 1 ? "1 decision needs you." : needs.length + " decisions need you." : "",
+    activeBots ? activeBots === 1 ? "1 bot is working." : activeBots + " bots are working." : "",
+  ].filter(Boolean).join(" ") || (availability === "live" ? "You’re all caught up." : "");
   const step = review && reviewStep(review.keys, needs, review.skipped);
   const items = detail === "optional" ? cards : detail === "finished" ? updates : [];
   const eligible = detail ? items : [...cards, ...updates];
-  const rows = [...items, ...working];
+  const rows = [...working, ...items];
   const index = rows.findIndex(item => item.key === reading);
 
   useLayoutEffect(() => {
     if (!review) return;
     if (!step) return done();
-    const panel = decisions.current?.querySelector<HTMLElement>(".inbox-reader");
-    if (document.activeElement === document.body || decisions.current?.contains(document.activeElement)) panel?.focus();
   }, [review, step?.item.key]);
   useLayoutEffect(() => {
     if (detail && !items.length) setDetail(undefined);
@@ -272,7 +248,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
   }
   function done() {
     setReview(undefined);
-    if (document.activeElement !== document.body && !decisions.current?.contains(document.activeElement)) return;
+    if (document.activeElement !== document.body && !decisions.current?.contains(document.activeElement) && !reviewEntry.current?.closest("dialog")?.contains(document.activeElement)) return;
     requestAnimationFrame(() => {
       const section = decisions.current;
       const trigger = review?.group && section?.querySelector<HTMLButtonElement>(`[data-category="${review.group}"]`);
@@ -301,12 +277,13 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     if (sheetOpen || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     const target = e.target;
     if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest("input,textarea,select,[role=textbox]")) return;
-    if (!root.current || root.current.closest("[inert]") || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return;
+    const inReview = reviewEntry.current?.closest("dialog")?.contains(target);
+    if (!root.current || root.current.closest("[inert]") || (!inReview && document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]'))) return;
     const k = e.key.toLowerCase();
     const back = k === "escape" || k === "arrowleft";
     const onRow = target.closest<HTMLButtonElement>(".inbox-item, .inbox-category");
     const move = k === "j" || k === "k";
-    if (review && (decisions.current?.contains(target) || target === document.body)) {
+    if (review && (inReview || decisions.current?.contains(target) || target === document.body)) {
       if (back) done();
       else if (k === "j") skip();
       else if (k === "k") setReview({ ...review, skipped: review.skipped.slice(0, -1) });
@@ -375,15 +352,19 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       const expanded = item.key === reading;
       const active = item.group === "working";
       const plan = active ? run?.todos : undefined;
-      const progress = plan?.length ? `${plan.filter(step => step.status === "done").length} of ${plan.length} steps` : undefined;
+      const completed = plan?.filter(step => step.status === "done").length ?? 0;
       const context = active && state.settings.showUpdates !== false ? state.intents[run?.chatId ?? ""] || plan?.find(step => step.status === "in_progress")?.title || run?.summary : undefined;
-      const meta = [nameOf(item), chat?.hostName || task?.hostName, context || statusOf(item), progress,
+      const meta = [nameOf(item), chat?.hostName || task?.hostName, context || statusOf(item),
         item.time > 0 && (item.time < day ? date : clock).format(item.time)].filter(Boolean).join(" · ");
       const trigger = <button type="button" className="inbox-item" data-index={start + i} aria-current={expanded || undefined}
         aria-expanded={expanded} aria-keyshortcuts="J K ArrowUp ArrowDown Enter" onClick={() => setReading(expanded ? "" : item.key)}>
-        {!expanded && <Face row={item} size={40} />}
+        {!expanded && <Face row={item} size={navigation ? 52 : 40} />}
         <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small title={meta}>{expanded ? project?.name || chat?.title || statusOf(item) : meta}</small></span>
-        {active && <Activity size={17} />}{expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        {active && !expanded && plan?.length ? <span className="brief-progress">
+          <progress aria-label="Steps completed" value={completed} max={plan.length} data-segments={plan.length > 1 && plan.length <= 12}
+            style={{ "--steps": plan.length } as React.CSSProperties} />{completed} of {plan.length} steps
+        </span> : active && <Activity size={17} />}
+        {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>;
       const label = item.action && chat ? `${titleOf(item)} in ${chat.title}` : titleOf(item);
       return <div className="inbox-entry" key={item.key} data-expanded={expanded}>
@@ -400,31 +381,50 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     <NewMenu key={`${!!newChat}:${!!newGroup}:${!!newBot}:${!!newTodo}`} newChat={newChat} newGroup={newGroup} newBot={newBot}
       newTodo={newTodo && (() => { setOnlyNeeds(false); newTodo(); })} />
   </div>;
-  return <div className="inbox" ref={root} inert={sheetOpen} role="region" aria-label="Inbox">
+  return <div className="inbox" data-briefing={!!navigation} ref={root} inert={sheetOpen} role="region" aria-label="Inbox">
     <div className="inbox-scroll">
-      {renderHeader ? renderHeader(actions) : <div className="inbox-mast"><div className="inbox-wrap">
+      {renderHeader ? renderHeader(actions, summary) : <div className="inbox-mast"><div className="inbox-wrap">
         <div><time>{new Date(day).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</time><h1>Inbox</h1></div>{actions}
       </div></div>}
       <div className="inbox-wrap inbox-columns">
         <div className="inbox-primary">
           {!!needs.length && <section className="inbox-queue" aria-label="Needs you" ref={decisions}>
-            {step ? <>
-              <div className="inbox-title"><h2>Review</h2>
-                <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>
-                <button type="button" className="inbox-link" onClick={done}>Done</button>
+            {step ? <FrostSheet key={step.item.key} title={titleOf(step.item)} open={!sheetOpen} close={done}>
+              <div className="inbox-title"><h2>{reviewGroup(step.item) === "Tasks" ? "Tasks" : "Respond"}</h2>
+                {step.total > 1 && <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>}
               </div>
-              <div className="inbox-entry" data-expanded="true">{result(step.item)}</div>
-            </> : <>
-              <div className="inbox-title"><h2>Needs you</h2>
+              <div className="inbox-entry" ref={reviewEntry} data-expanded="true">{result(step.item)}</div>
+            </FrostSheet> : <>
+              <div className="inbox-title"><h2>Needs you{navigation && <span className="brief-total">{needs.length}</span>}</h2>
                 <span className="inbox-keys"><kbd>J</kbd><kbd>K</kbd> Move</span>
-                <button type="button" className="inbox-link" onClick={() => start(needs)}>Review {needs.length}</button>
+                <button type="button" className="btn primary small" aria-haspopup="dialog" onClick={() => start(needs)}>Respond</button>
               </div>
+              {navigation && needs.slice(0, 4).map(item => {
+                const panel = item.chat?.pane?.panels.find(p => p.id === item.chat?.pane?.active && p.kind !== "screen" && p.kind !== "device");
+                const line = [nameOf(item), item.project?.name || item.chat?.hostName, statusOf(item),
+                  item.time > 0 && (item.time < day ? date : clock).format(item.time)].filter(Boolean).join(" · ");
+                return <div className="brief-decision" key={item.key}>
+                  <button type="button" className="inbox-item inbox-category" onClick={() => start([item])}>
+                    <Face row={item} size={52} />
+                    <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small>{line}</small></span>
+                    <span className="brief-act">{item.action ? "Review" : !item.request && item.task?.status === "review" ? "Review task" : "Respond"}<ChevronRight size={15} /></span>
+                  </button>
+                  {panel && item.chat && openStudio && <button type="button" className="brief-panel"
+                    title={panel.title} onClick={() => openStudio(item.chat!.id, panel.id)}>Studio <ArrowUpRight size={14} /></button>}
+                </div>;
+              })}
               <div className="group inbox-decisions">{reviewGroups.map(group => {
                 const items = needs.filter(item => reviewGroup(item) === group);
                 const hint = group === "Approvals" ? "Review each request" : group === "Questions" ? "Waiting for an answer" : undefined;
                 return <Category key={group} title={group} count={items.length} hint={hint} open={() => start(items, group)} />;
               })}</div>
             </>}
+          </section>}
+          {!onlyNeeds && !!working.length && <section aria-label="In progress">
+            <div className="inbox-title"><h2>In progress <span className="brief-total">{working.length}</span></h2>
+              {openActivity && canOpenActivity(state) && <button type="button" className="inbox-link" onClick={openActivity}>View work <ChevronRight size={15} /></button>}
+            </div>
+            {entries(working, 0)}
           </section>}
           {availability !== "live" && <div role="status">{availability === "offline" ? "Reconnect to check pending requests." : availability === "partial" ? "Some computers haven’t synced. More requests may be waiting." : "Checking for requests…"}</div>}
           {onlyNeeds && !needs.length && <div>{availability === "live" && <span role="status">Nothing needs you right now. </span>}<button type="button" className="inbox-link" onClick={() => setOnlyNeeds(false)}>Show all items</button></div>}
@@ -433,7 +433,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
               {detail ? optionalTitles[detail] : "Optional"}</h2>
               <button type="button" className="inbox-link" onClick={() => dismiss(eligible)}>Clear all {eligible.length}</button>
             </div>
-            {detail ? <section aria-label={optionalTitles[detail]}>{entries(items, 0)}</section> : <div className="group">
+            {detail ? <section aria-label={optionalTitles[detail]}>{entries(items, working.length)}</section> : <div className="group">
               <Category title={optionalTitles.optional} count={cards.length} open={() => showDetail("optional")} />
               <Category title={optionalTitles.finished} count={updates.length} open={() => showDetail("finished")} />
             </div>}
@@ -443,10 +443,6 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
         </div>
         {!onlyNeeds && <div className="inbox-extra">
           {todos}
-          {!!working.length && <section aria-label="In progress">
-            <div className="inbox-title"><h2>In progress</h2></div>
-            {entries(working, items.length)}
-          </section>}
           {!!recent.length && <section aria-label="Resume">
             <div className="inbox-title"><h2>Resume</h2></div>
             {recent.map(chat => <button type="button" key={chat.id} className="inbox-resume" onClick={() => openChat(chat.id)}>
@@ -477,9 +473,7 @@ function WorkflowDecision({ run, fail }: { run: NonNullable<InboxRow["workflow"]
     catch (error) { fail(error); setBusy(false); }
   };
   return <div className="inbox-review">
-    <strong>{run.workflowName}</strong>
-    <h2 className="inbox-subject">{pending.label}</h2>
-    <p className="inbox-output">{pending.message}</p>
+    <A2uiSurface chatId="" surface={statusSurface({ id: `workflow-${run.id}`, title: pending.label, caption: run.workflowName, summary: pending.message })} />
     <textarea aria-label="Decision note" placeholder="Optional note" value={note} onChange={e => setNote(e.target.value)} />
     <div className="inbox-actions">
       <button type="button" disabled={busy} className="btn soft" onClick={() => void decide("rejected")}>Reject</button>

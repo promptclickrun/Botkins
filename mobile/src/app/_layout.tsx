@@ -1,7 +1,11 @@
 import "react-native-reanimated";
+import { ChevronLeft } from "lucide-react-native";
+import { IconButton } from "@/ui/Button";
 import "@/device/geofences";
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, useNavigationContainerRef, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
+import { useFonts } from "expo-font";
+import { TagFontReady } from "@/ui/inlineTags";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Appearance, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -24,7 +28,7 @@ import { loadProfile, useProfile } from "@/state/profile";
 import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { DemoBanner } from "@/features/pair/DemoBanner";
 import { chatRouteId } from "@/features/chat/chatNavigation";
-import { backdropBaseColor, EdgeSwipeHost, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
+import { backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
 import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { PerfProbe } from "@/dev/PerfProbe";
@@ -49,6 +53,10 @@ sweepAbandonedMemoryImportCache();
 export { Failed as ErrorBoundary };
 
 export default function RootLayout() {
+  const [tagFontReady, tagFontError] = useFonts({ BotkinsTags: require("../../../desktop/src/shared/BotkinsTags.ttf") });
+  useEffect(() => {
+    if (tagFontError) console.warn("Could not load inline command icons", tagFontError);
+  }, [tagFontError]);
   const theme = useTheme();
   const shape = useShape();
   const { colors } = theme;
@@ -141,11 +149,13 @@ export default function RootLayout() {
   // The tabs lay themselves out: their tab bar is that rail.
   const sides = { paddingLeft: shape.left, paddingRight: shape.right };
   const navigation = { ...base, colors: { ...base.colors, background: screenBg, card: screenBg, text: colors.ink, border: colors.line, primary: colors.accent } };
-  // A pushed page: a bare native bar with a back button, the page draws its own title.
+  // A direct link can be the first screen. Keep the native Back item whenever there is history.
   const pageBase = {
     headerShown: true,
     title: "",
-    headerTitle: "",
+    headerLeft: ({ canGoBack }: { canGoBack?: boolean }) => canGoBack ? null : (
+      <IconButton icon={ChevronLeft} label="Back to start" size={44} onPress={() => router.replace("/")} />
+    ),
     headerShadowVisible: false,
     headerBackButtonDisplayMode: "minimal",
     headerTintColor: colors.ink,
@@ -171,7 +181,7 @@ export default function RootLayout() {
     sheetCornerRadius: 28,
     contentStyle: { backgroundColor: screenBg, ...(shape.wide ? {} : sides) },
   } as const;
-  const tall = { ...sheet, sheetAllowedDetents: [1] };
+  const tall = { ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [1] };
   const half = { ...sheet, sheetAllowedDetents: [0.6, 1] };
 
   return (
@@ -179,9 +189,11 @@ export default function RootLayout() {
       {booted && <KeyboardProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
+        <TagFontReady.Provider value={tagFontReady}>
         <ThemeProvider value={navigation}>
           {demo && <DemoBanner />}
           <EdgeSwipeHost>
+          <DecisionBackdrop>
           <Stack screenOptions={page} screenLayout={settingsLayout}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
             <Stack.Protected guard={!paired} redirectTo="/">
@@ -206,6 +218,7 @@ export default function RootLayout() {
               <Stack.Screen name="open/chat/[id]" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/answer" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/usage" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
+              <Stack.Screen name="open/mission" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/panel" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Protected guard={!demo} redirectTo="/">
                 <Stack.Screen name="open/share" options={tall} />
@@ -375,6 +388,11 @@ export default function RootLayout() {
               <Stack.Screen name="settings/bubble" options={half} />
               <Stack.Screen name="settings/team/index" />
               <Stack.Screen name="settings/team/role" options={tall} />
+              <Stack.Screen name="settings/team/external" />
+              <Stack.Screen name="settings/team/external-connect" />
+              <Stack.Screen name="settings/team/external-agent" />
+              <Stack.Screen name="settings/team/external-bot" />
+              <Stack.Screen name="settings/team/external-role" />
               <Stack.Screen name="tools/import" options={tall} />
               <Stack.Screen name="folders" options={tall} />
               <Stack.Screen name="credentials/index" />
@@ -398,7 +416,7 @@ export default function RootLayout() {
               <Stack.Screen name="profile/index" />
               <Stack.Screen name="profile/computers" />
               <Stack.Screen name="profile/devices" />
-              <Stack.Screen name="pair/index" options={{ ...sheet, sheetAllowedDetents: [0.5] }} />
+              <Stack.Screen name="pair/index" options={{ ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [0.5] }} />
               <Stack.Screen name="pair/scan" options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }} />
               <Stack.Screen name="pair/manual" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
               <Stack.Screen name="pair/name" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
@@ -406,9 +424,11 @@ export default function RootLayout() {
               <Stack.Screen name="setup" options={tall} />
             </Stack.Protected>
           </Stack>
+          </DecisionBackdrop>
           </EdgeSwipeHost>
           <ToastHost />
         </ThemeProvider>
+        </TagFontReady.Provider>
         </PerfProbe>
       </KeyboardProvider>}
       {cover !== "off" && <LaunchCover holding={cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}

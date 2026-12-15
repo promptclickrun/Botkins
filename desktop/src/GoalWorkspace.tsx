@@ -17,7 +17,8 @@ import {
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { HostChip } from "./RemoteHosts";
-import { RichText } from "./RichText";
+import A2uiSurface from "./A2uiSurface";
+import { panelText } from "./shared/legacyCard";
 import { formatDeadlineLabel } from "./shared/feedRanking";
 import { teamCan } from "./teamAccess";
 import type { BoardItem, Bot, GoalBriefLetter, GoalWorkspaceDetail, State } from "./types";
@@ -306,7 +307,7 @@ export default function GoalWorkspace({
 
       {goal.body && (
         <div className="panel-prose goal-ws-body">
-          <RichText text={goal.body} />
+          <A2uiSurface chatId="" readOnly panel="markdown" surface={panelText(goal.body, "body")} />
         </div>
       )}
 
@@ -386,7 +387,7 @@ export default function GoalWorkspace({
             <h4 className="goal-letter-title">{activeBrief.title}</h4>
           )}
           <div className="panel-prose goal-letter-body">
-            <RichText text={activeBrief.content || activeBrief.preview} />
+            <A2uiSurface chatId="" readOnly panel="markdown" surface={panelText(activeBrief.content || activeBrief.preview, "body")} />
           </div>
           {activeBrief.nextStep && (
             <div className="goal-letter-step">
@@ -603,7 +604,7 @@ export default function GoalWorkspace({
                   </div>
                 ) : detail?.goalMd?.trim() ? (
                   <div className="panel-prose goal-doc-preview">
-                    <RichText text={detail.goalMd} />
+                    <A2uiSurface chatId="" readOnly panel="markdown" surface={panelText(detail.goalMd, "body")} />
                   </div>
                 ) : (
                   <p className="goal-empty-note">No GOAL.md notes yet.</p>

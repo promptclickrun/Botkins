@@ -1,6 +1,6 @@
 // "Needs you": what bots wait on the person for, as one list for the top of the desktop side menu
 // and the phone's Home and drawer. Which requests may be answered right in the row (Deny and Allow),
-// and in what order they show. Platform-neutral: the phone re-exports it (features/home/needsYou.ts),
+// and in what order they show. Platform-neutral: the phone re-exports it (features/home/needsYouList.ts),
 // and test/needs-you.test.mjs runs it.
 
 /** The parts of a bot's request this needs. Both apps' AgentRequest fit. */

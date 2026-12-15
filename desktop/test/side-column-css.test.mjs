@@ -106,6 +106,9 @@ test("a side pane beside the chat folds the side column on a medium window, and 
   assert.equal(autoCompactSide(true, Number.NaN), false);
   // Folding only widens the chat, so it can never turn the pane into a drawer and back (no flip-flop).
   const app = readFileSync(new URL("../src/app.tsx", import.meta.url), "utf8");
-  assert.match(app, /listShown=\{!collapsed && !compacted\}/);
-  assert.match(app, /onPaneBeside=\{setPaneBeside\}/);
+  const chat = readFileSync(new URL("../src/ChatView.tsx", import.meta.url), "utf8");
+  assert.match(chat, /const narrow = useNarrow\(\)/, "the width breakpoint is independent of the folding sidebar");
+  assert.match(app, /const sideShown = !collapsed && !compacted && !inCanvas/);
+  assert.match(app, /onPaneBeside: setPaneBeside/);
+  assert.equal((app.match(/\.\.\.studioProps/g) ?? []).length, 2, "both project and regular chat report visibility");
 });

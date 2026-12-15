@@ -11,6 +11,7 @@ import { Alert, ScrollView, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { openLink } from "@/ui/LinkHold";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
+import { useGifMotion } from "@/features/chat/GifMedia";
 import type { Artifact } from "@/link/types";
 import { shareLocalFile } from "@/state/files";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
@@ -380,12 +381,13 @@ function Fetching({ artifact, progress }: { artifact: Artifact; progress: number
 
 /** A picture to pinch and zoom (the scroll view's own zoom). */
 function Zoomable({ uri, name }: { uri: string; name: string }) {
+  const { play } = useGifMotion();
   const [room, setRoom] = useState<{ width: number; height: number }>();
   return (
     <View style={{ flex: 1, marginHorizontal: -space.xl }} onLayout={(event) => setRoom({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
       {room && (
         <ScrollView maximumZoomScale={6} minimumZoomScale={1} centerContent bouncesZoom showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ width: room.width, height: room.height }}>
-          <Image source={{ uri }} style={{ width: room.width, height: room.height }} contentFit="contain" accessible accessibilityLabel={name} accessibilityIgnoresInvertColors />
+          <Image key={String(play)} autoplay={play} source={{ uri }} style={{ width: room.width, height: room.height }} contentFit="contain" accessible accessibilityLabel={name} accessibilityIgnoresInvertColors />
         </ScrollView>
       )}
     </View>

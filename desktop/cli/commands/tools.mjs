@@ -556,19 +556,19 @@ export const tools = {
         },
       },
       "record-types": {
-        summary: "Set or reset which proactive record types a connection verifies",
+        summary: "Tell your bot what a connection is useful for",
         usage: "botkins tools record-types <target> <types|auto|none> [--kind <mcp|mac|composio>]",
         options: {
           kind: { type: "string", value: "mcp|mac|composio", about: "Connector kind (default: mcp)" },
         },
-        details: "Give comma-separated record types (calendar, task, order, billing, home, travel, issue) to trust as primary, `none` for leads only, or `auto` for the upkeep model to decide.",
+        details: "Give comma-separated hints, `none` to suggest caution, or `auto` to clear them. Hints don't change permissions.",
         async run(context) {
           if (context.args.length !== 2) throw usage("Give the target (tool name or id, Mac source, or Composio app slug) and comma-separated record types, `none`, or `auto`.");
           const [id, raw] = context.args;
           const kind = context.options.kind ?? "mcp";
           if (kind !== "mcp" && kind !== "composio" && kind !== "mac") throw usage("--kind must be mcp, mac or composio.");
-          const clean = String(raw ?? "").trim().toLowerCase();
-          const recordTypes = clean === "auto" ? null : clean === "none" ? [] : clean.split(",").map((s) => s.trim()).filter(Boolean);
+          const clean = raw.trim().toLowerCase();
+          const recordTypes = clean === "auto" ? null : clean === "none" ? [] : raw.split(",").map((s) => s.trim());
           const done = await context.client.call("tools.recordTypes", { kind, id, recordTypes });
           context.print(done, (result) => {
             const label = result.recordTypes === null ? "auto" : result.recordTypes.length ? result.recordTypes.join(", ") : "none";

@@ -87,7 +87,7 @@ npm test           # unit tests, then real `wrangler dev` runs on free ports (th
 npm run typecheck  # wrangler types, then tsc
 ```
 
-The relay and push test files run side by side. The relay suite waits through real hibernation, liveness and recovery deadlines. Three tests wait about 10 seconds each, see "Known behavior".
+The idle-room tests and protocol tests use separate local servers so their real hibernation, liveness and recovery deadlines can overlap. Run both files with `npm test` or `npm run test:node`. Three tests wait about 10 seconds each, see "Known behavior".
 
 Under `wrangler dev` a local client can set `CF-Connecting-IP` itself, and the Worker uses it. The tests use that to act as many addresses. On Cloudflare the header is set by Cloudflare and can not be set by a client.
 
@@ -102,7 +102,7 @@ npm run start:node   # PORT (8080), HOST, DATA_DIR, CLIENT_IP_HEADER, PUSH_UPSTR
 npm run test:node    # the relay tests above against it (RELAY_TARGET=node), and test/node.test.mjs
 ```
 
-- It speaks `botkins.host.v3` and `botkins.host.v2` as the Worker does: the active and standby host sockets, the bounded request cache and its replay, the `0x06` acknowledgements, the silent-seat rules and the 4001 repair close. The checks and limits are the Worker's own code (`src/pure.ts`, `src/shared.ts`). The whole of `test/relay.test.mjs` passes against it. Assertions that count Durable Object wakes are skipped, because Node has nothing to hibernate.
+- It speaks `botkins.host.v3` and `botkins.host.v2` as the Worker does: the active and standby host sockets, the bounded request cache and its replay, the `0x06` acknowledgements, the silent-seat rules and the 4001 repair close. The checks and limits are the Worker's own code (`src/pure.ts`, `src/shared.ts`). The same `test/relay*.test.mjs` files run against it. Assertions that count Durable Object wakes are skipped, because Node has nothing to hibernate.
 - Rooms and held requests are in memory. A restart drops the sockets, and computers and phones connect again on their own. Invite cards are kept in `DATA_DIR/invites.json`, and the sealed copies of shared spaces in `DATA_DIR/spaces` with `DATA_DIR/spaces.json`.
 - It serves the shared-space routes as the Worker does. The Botkin pictures come from `BOTKINS_DIR` (the phone app's `assets/botkins` by default; the Docker image has a copy).
 - It runs behind a TLS proxy. `CLIENT_IP_HEADER` names the header in which that proxy gives the client's address. Without it the relay uses the address of the socket.

@@ -28,6 +28,43 @@ import {
   taskShortKey,
 } from "../src/shared/taskViews.ts";
 import { linkCapabilities } from "../desktop/runtime.mjs";
+import { externalActors } from "../src/shared/externalActors.ts";
+import { emptyExternalPolicy } from "../src/shared/externalAgents.ts";
+import { projectsApi } from "../desktop/terminal/control-projects.mjs";
+import { ownerActor } from "../desktop/external-agents/principals.mjs";
+
+test("terminal task selectors preserve the external actor and keep it out of the human Inbox", async t => {
+  const { ws, tasks } = setup(t);
+  t.after(() => ws.close());
+  const principals = ws.inbox.principals;
+  const { code } = principals.createInvitation({}, ownerActor());
+  const { principalId: id } = principals.enroll(code, { name: "Gus" });
+  const api = projectsApi({ workspace: ws, handlers: { saveTask: value => tasks.save(value) }, bot: id => ws.bot(id) });
+  const ref = "external:" + id;
+  const task = await api["tasks.add"]([{ title: "Draft", assignee: ref, status: "later" }]);
+  assert.deepEqual(task.assignee, { kind: "external", id, name: "Gus" });
+  assert.equal(api["tasks.list"]([{ assignee: ref }])[0].id, task.id);
+  assert.deepEqual(api["tasks.inbox"]([{}]), []);
+  await assert.rejects(api["tasks.add"]([{ title: "Invalid", orchestrator: ref }]), /orchestrate/);
+});
+
+test("external task choices require a two-way bot and access to this task and project", () => {
+  const policy = emptyExternalPolicy();
+  const all = { mode: "all", ids: [] };
+  policy.bots.view = policy.bots.send = policy.bots.receive = all;
+  policy.resources.tasks = { mode: "selected", ids: ["task"], actions: ["read", "write"] };
+  const agent = { id: "g", profile: { name: "Gus" }, status: "active", effective: policy, activeCredentials: 1 };
+  const choices = () => externalActors([agent], [{ id: "pip" }], "tasks", "task", "project");
+  assert.deepEqual(choices(), []);
+  policy.resources.projects = { ...all, actions: ["read"] };
+  assert.deepEqual(choices(), [{ id: "g", name: "Gus" }]);
+  assert.deepEqual(externalActors([agent], [{ id: "pip" }], "tasks"), []);
+  assert.deepEqual(externalActors([agent], [{ id: "pip" }], "workflows", "flow"), []);
+  policy.resources.workflows = { ...all, actions: ["read", "run"] };
+  assert.deepEqual(externalActors([agent], [{ id: "pip" }], "workflows", "flow"), choices());
+  policy.deny.bots.pip = ["send"];
+  assert.deepEqual(choices(), []);
+});
 
 function setup(t, { team = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-task-roles-"));

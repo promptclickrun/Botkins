@@ -8,7 +8,8 @@
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import type { ImagePickerAsset } from "expo-image-picker";
 import { createStore, type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -20,14 +21,18 @@ import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
 import { drafts, keepDraft } from "./split";
+import { isGif } from "../../../../desktop/src/shared/chatGif";
+import { LocalGif, MediaInView } from "./GifMedia";
+import { SketchSheet } from "./SketchSheet";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { brand, Glass, haptic, HoldMenu, ProviderIcon, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
 import { boardKindLabel, findSlashParent, insertSlashTag, resolveCommandOptions, stripSlashRange, teammates, toInput } from "./compose";
-import { catalogWithOptions, insertTag, parseSlashInput, slashMenu } from "../../../../desktop/src/shared/composerSlash";
-import { deletedTag, promptSegments, referenceLabels, tagLabels } from "../../../../desktop/src/shared/promptTags";
+import { catalogWithOptions, insertTag, parseSlashInput, slashArgumentHint, slashMenu } from "../../../../desktop/src/shared/composerSlash";
+import { useTagIcon } from "@/ui/inlineTags";
+import { deletedTag, promptSegments, referenceLabels, tagInk, tagLabels } from "../../../../desktop/src/shared/promptTags";
 import { COMPOSER_TRANSITION_MS, composerChrome, composerExpanded, compactInsets, EDITOR_INSET, editorGeometry, EXPANDED_EDITOR_INSET, MAX_LINES, ROW, sendHitBox } from "./composerLayout";
 import { documentPickerModule, imagePickerModule, NEEDS_UPDATE } from "./native";
 import { pastedFiles, showPasteRow, type PastePayload } from "./paste";
@@ -230,14 +235,15 @@ const fileState = (file: Attachment) => (file.status === "failed" ? ", failed" +
 /** One attached file as a square: the picture itself, or a file's mark and name. */
 function Thumbnail({ file, size, corner, compact }: { file: Attachment; size: number; corner: number; compact?: boolean }) {
   const { colors } = useTheme();
+  const Icon = file.kind === "video" ? Film : FileText;
   const box = { width: size, height: size, borderRadius: corner };
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={file.name + fileState(file)} style={box}>
-      {file.kind === "image" ? (
+      {isGif(file) ? <LocalGif uri={file.uri} size={size} corner={corner} /> : file.kind === "image" ? (
         <Image source={{ uri: file.uri }} resizeMode="cover" style={[box, { backgroundColor: colors.sunken }]} />
       ) : (
         <View style={[box, { alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: compact ? 0 : space.sm, backgroundColor: colors.sunken }]}>
-          <FileText size={compact ? 15 : 22} color={colors.muted} strokeWidth={2} />
+          <Icon size={compact ? 15 : 22} color={colors.muted} strokeWidth={2} />
           {!compact && (
             <T variant="caption" color="ink2" numberOfLines={1} style={{ fontSize: 10, lineHeight: 12, fontWeight: "400", textAlign: "center", alignSelf: "stretch" }}>
               {file.name}
@@ -254,13 +260,20 @@ function Thumbnail({ file, size, corner, compact }: { file: Attachment; size: nu
 /** The files going with the message, as removable thumbnails above the focused field (T3 Code's strip). */
 function AttachmentStrip({ files, onRemove }: { files: Attachment[]; onRemove: (key: string) => void }) {
   const { colors } = useTheme();
+  const [width, setWidth] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const stride = THUMB.size + 10;
   return (
-    <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={STRIP_ROW} contentContainerStyle={{ gap: 10 }}>
-      {files.map((file) => (
+    <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={STRIP_ROW} contentContainerStyle={{ gap: 10 }}
+      onLayout={event => setWidth(event.nativeEvent.layout.width)} scrollEventThrottle={64}
+      onScroll={event => setOffset(event.nativeEvent.contentOffset.x)}>
+      {files.map((file, index) => (
         <View key={file.key}>
-          <Thumbnail file={file} size={THUMB.size} corner={THUMB.radius} />
+          <MediaInView.Provider value={index * stride + THUMB.size > offset && index * stride < offset + width}>
+            <Thumbnail file={file} size={THUMB.size} corner={THUMB.radius} />
+          </MediaInView.Provider>
           <Tap
-            onPress={() => onRemove(file.key)}
+            onPress={() => Alert.alert("Remove " + file.name + "?", "", [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => onRemove(file.key) }])}
             feel="select"
             sink={0.9}
             hitSlop={(44 - REMOVE) / 2}
@@ -392,7 +405,34 @@ function QuoteBar({ text, onRemove }: { text: string; onRemove: () => void }) {
   );
 }
 
-const nameFromUri = (uri: string, fallback: string) => decodeURIComponent(uri.split("/").pop() || "") || fallback;
+const nameFromUri = (uri: string, fallback: string) => decodeURIComponent(uri.split(/[?#]/)[0].split("/").pop() || "") || fallback;
+
+const videoExtension = /\.(mp4|mov|m4v|webm|mkv|avi|ogv|3gp)$/i;
+const imageExtension = /\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?)$/i;
+const mediaExtensions: Record<string, string> = {
+  "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif", "image/avif": "avif",
+  "video/mp4": "mp4", "video/quicktime": "mov", "video/x-m4v": "m4v", "video/webm": "webm", "video/3gpp": "3gp",
+};
+
+/** Link identifies uploads by filename. The system picker can supply just a display name or a content URI. */
+function libraryFile(asset: ImagePickerAsset): Pick<Attachment, "name" | "uri" | "size" | "kind"> {
+  const { uri } = asset;
+  const mime = asset.mimeType?.toLowerCase().split(";")[0] ?? "";
+  const leaf = nameFromUri(uri, "");
+  const name = asset.fileName?.trim() || leaf;
+  const video = asset.type === "video" || asset.type === "pairedVideo" || mime.startsWith("video/") ||
+    (!asset.type && !mime.startsWith("image/") && (videoExtension.test(leaf) || videoExtension.test(name)));
+  const extension = video ? videoExtension : imageExtension;
+  const fallback = video ? "Video" : "Photo";
+  const format = mime.startsWith(video ? "video/" : "image/") ? mediaExtensions[mime] : undefined;
+  const ext = format ?? extension.exec(leaf)?.[1] ?? extension.exec(name)?.[1] ?? (video ? "mp4" : "jpg");
+  const suffix = extension.exec(name)?.[1]?.toLowerCase();
+  const matches = suffix && (suffix === ext.toLowerCase() || (suffix === "jpeg" && ext === "jpg"));
+  return {
+    name: matches ? name : `${name.replace(/\.[^.]+$/, "") || fallback}.${ext}`,
+    uri, size: asset.fileSize ?? sizeOf(uri), kind: video ? "video" : "image",
+  };
+}
 
 /** One store for the lifetime of this chat screen, including when the voice dock covers the field.
  * Only the composer follows each edit. The header cares when typing starts or stops. */
@@ -410,12 +450,44 @@ type DraftProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange" | "
 
 export function ComposerWithDraft({ draft, onSend, ...props }: DraftProps) {
   const value = useStore(draft);
+  const clearing = useRef<{ text: string; echoed: boolean } | null>(null);
+  const frame = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const reset = () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      clearing.current = null;
+    };
+    const unsubscribe = draft.subscribe(reset);
+    return () => { unsubscribe(); reset(); };
+  }, [draft]);
   return <Composer {...props} value={value} onChange={draft.setState}
-    onSend={(options, mentions) => onSend(draft.getState(), options, mentions)} />;
+    isSendEcho={text => {
+      if (clearing.current?.text !== text) return false;
+      clearing.current.echoed = true;
+      return true;
+    }}
+    onSend={(options, mentions) => {
+      const sent = draft.getState();
+      const result = onSend(sent, options, mentions);
+      // Blur can echo the old text before the native clear commits. Retry with
+      // the latest native event count only if no new edit or restore intervened.
+      if (sent && !draft.getState() && props.inputRef.current) {
+        clearing.current = { text: sent, echoed: false };
+        frame.current = requestAnimationFrame(() => {
+          const retry = clearing.current?.echoed;
+          frame.current = null;
+          clearing.current = null;
+          if (retry && !draft.getState()) props.inputRef.current?.clear();
+        });
+      }
+      return result;
+    }} />;
 }
 
 export function Composer({
   chatId,
+  coveredByDecision = false,
   botId,
   group,
   members,
@@ -437,9 +509,11 @@ export function Composer({
   allowFiles,
   textOnly,
   inputRef,
+  isSendEcho,
   keyboardProgress,
 }: {
   chatId: string;
+  coveredByDecision?: boolean;
   botId?: string;
   group: boolean;
   /** A group chat's members, in answer order. */
@@ -470,6 +544,7 @@ export function Composer({
   /** Why files can't be sent here, when the chat takes text only. */
   textOnly?: string;
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
+  isSendEcho?: (text: string) => boolean;
   keyboardProgress: SharedValue<number>;
 }) {
   const compactionPill = useCompactionPill(chatId);
@@ -519,10 +594,15 @@ export function Composer({
   useEffect(() => cancelBlur, []);
   // Remember picked capabilities locally so inline tags & nested subcommands stay highlighted even while the catalog refreshes.
   const [pickedCaps, setPickedCaps] = useState<Capability[]>([]);
+  // Picks belong to this draft, even when a command clears it without starting a turn.
+  useEffect(() => {
+    if (!value && pickedCaps.length) setPickedCaps([]);
+  }, [value, pickedCaps.length]);
   // Carried over when the chat moves between the pane and its own page (folding the phone).
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
   const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
   const [files, setFiles] = useState<Attachment[]>(() => drafts.get(chatId)?.files ?? []);
+  const [sketch, setSketch] = useState(false);
   useEffect(() => {
     keepDraft(chatId, { mentions, refs, files: files.filter((file) => file.status === "done") });
   }, [chatId, mentions, refs, files]);
@@ -575,7 +655,9 @@ export function Composer({
   const pulls = usePullRequests(sigil === "#", canListPulls, chatId, query);
 
   const knownCaps = useMemo(() => catalogWithOptions(catalog.items ?? [], pickedCaps), [catalog.items, pickedCaps]);
-  const slash = focused && hasSlashText ? slashMenu(parseSlashInput(value, clampedCaret), knownCaps) : null;
+  const parsed = focused && hasSlashText ? parseSlashInput(value, clampedCaret) : null;
+  const slash = slashMenu(parsed, knownCaps);
+  const argument = slashArgumentHint(parsed, knownCaps);
   const typedSub = slash?.mode === "subcommand" ? slash : null;
   // Ordinary typing needs neither the full bot roster nor the record and command indexes.
   const roster = !value.includes("@") ? [] : group
@@ -585,12 +667,19 @@ export function Composer({
     refs.map(refLabel), mentions, [...chatPeople, ...roster, ...(group ? [{ name: "everyone" }] : [])], records.data,
   )) : [];
   const labels = tagLabels(segments);
-  const taggedText = labels.length ? segments.map((part, i) => part.kind === "text" ? part.text : (
-    <Text key={i} style={{ backgroundColor: colors.accentSoft, color: colors.ink }}>
-      <Text style={{ backgroundColor: colors.accent, color: colors.onAccent, fontWeight: "700" }}>{part.text[0]}</Text>{part.text.slice(1)}
+  const tagIcon = useTagIcon();
+  const tagColor = tagInk(colors);
+  const taggedText = labels.length ? segments.map((part, i) => part.kind === "text" ? (
+    <Text key={i} style={{ color: colors.ink }}>{part.text}</Text>
+  ) : (
+    <Text key={i} style={{ color: tagColor }}>
+      <Text style={tagIcon}>{part.text[0]}</Text>{part.text.slice(1)}
     </Text>
   )) : null;
   const hasInlineTags = taggedText !== null;
+  // iOS keeps the last run's typing attributes when clear() leaves no character to sample.
+  // Give tagged drafts their own default so removing the last tag reinstalls the body ink.
+  const inputColor = Platform.OS === "ios" && hasInlineTags ? tagColor : colors.ink;
   const activeMentions = mentions.filter(m => labels.includes("#" + m.label));
   const activeRefs = refs.filter(ref => labels.includes(refLabel(ref)));
   useEffect(() => {
@@ -602,14 +691,15 @@ export function Composer({
   let loading = false;
   let note: string | undefined;
   const slashAtStart = (typedSub ?? trigger)?.start === 0;
-  if (sigil === "/" && !typedSub) {
+  if (sigil === "/" && !typedSub && !argument) {
     // "/model" and "/compact" change the chat itself: its starter's (and the owner's), not someone's who was invited.
     options = slashOptions(query, catalog.items, colors.muted, slashAtStart).filter((option) => option.action === "model" ? !!onModel || canPick : mine || !option.action);
     loading = catalog.loading;
     note = catalog.error || undefined;
   } else if (sigil === "@") {
     // People in this chat first, then bots, then records.
-    options = [...personOptions(query, chatPeople, colors.muted), ...botOptions(query, roster, group, colors.muted), ...recordOptions(query, records.data, colors.muted)];
+    const externalNames = value.slice(0, trigger?.start).trim() ? undefined : records.data?.externalNames;
+    options = [...personOptions(query, chatPeople, colors.muted), ...botOptions(query, roster, group, colors.muted, externalNames), ...recordOptions(query, records.data, colors.muted)];
     loading = records.loading;
     note = records.error || undefined;
   } else if (sigil === "#") {
@@ -618,7 +708,7 @@ export function Composer({
     options = [...recordOptions(query, records.data, colors.muted), ...(pullsShown ? pullOptions(pulls.value?.items ?? [], colors) : [])];
     loading = records.loading || (pullsShown && pulls.loading && !pulls.value);
     note = records.error || (canListPulls && pulls.value?.reason) || undefined;
-  } else if (typedSub) {
+  } else if (typedSub && !argument) {
     const parent = findSlashParent(knownCaps, typedSub.parent, slashAtStart);
     if (parent) {
       const prefix = [parent.command.replace(/^\//, ""), ...typedSub.path].join(" ");
@@ -626,7 +716,7 @@ export function Composer({
     }
   }
   // A subcommand list shows only when something in it fits what is typed.
-  const listOpen = typedSub ? options.length > 0 : !!trigger;
+  const listOpen = !!argument || (typedSub ? options.length > 0 : !!trigger);
 
   // TextInput paints its own attributed text. Never mix native `text` props with children:
   // Fabric concatenates them. Keep plain typing native to preserve predictions and marked text.
@@ -701,7 +791,7 @@ export function Composer({
       }
       setRefs(list);
     }
-    const token = option.ref ? refLabel(option.ref) : mention ? "#" + mention.label : null;
+    const token = option.externalName ? "@" + option.externalName : option.ref ? refLabel(option.ref) : mention ? "#" + mention.label : null;
     if (!token) return;
     const next = insertTag(value, trigger.start, trigger.end, token);
     replace(next.text, next.caret);
@@ -750,9 +840,14 @@ export function Composer({
   const pickPhotos = async () => {
     const ImagePicker = imagePickerModule();
     if (!ImagePicker) return showToast(NEEDS_UPDATE, "error");
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_FILES - files.length), quality: 1 });
+    // Android flattens GIFs when editing or compressing. iOS can copy the current asset directly.
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_FILES - files.length),
+      quality: 1, allowsEditing: false, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+      videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
+    });
     if (result.canceled) return;
-    addFiles(result.assets.map((asset) => ({ name: asset.fileName || nameFromUri(asset.uri, "Photo.jpg"), uri: asset.uri, size: asset.fileSize ?? sizeOf(asset.uri), kind: "image" as const })));
+    addFiles(result.assets.map(libraryFile));
   };
   const takePhoto = async () => {
     const ImagePicker = imagePickerModule();
@@ -790,6 +885,12 @@ export function Composer({
     addFiles(pictures);
   };
   const attachAction = (id: string) => {
+    if (attachBlocked || files.length >= MAX_FILES) return;
+    if (id === "sketch") {
+      inputRef.current?.blur();
+      setSketch(true);
+      return;
+    }
     if (id === "paste") {
       pasteClipboard().catch((error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't paste that.", "error"));
       return;
@@ -799,6 +900,7 @@ export function Composer({
   };
   const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !uploadAllowed ? "Your team role doesn't allow uploads." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
   const clipboardHasPicture = useClipboardImage(!attachBlocked);
+  useEffect(() => { if (attachBlocked) setSketch(false); }, [attachBlocked]);
 
   // --- Send
   const uploading = files.some((file) => file.status === "uploading");
@@ -821,6 +923,9 @@ export function Composer({
   const deliveries = mayStop ? DELIVERIES : DELIVERIES.filter(option => option.id !== "interrupt");
   const submit = async (delivery?: Delivery) => {
     if (empty || uploading) return;
+    if (files.length && attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
+    if (ready.length !== files.length) return showToast("Remove the failed attachment before sending.", "error");
+    if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
     stopTyping();
     const sentMentions = activeMentions;
     const sentRefs = activeRefs;
@@ -892,7 +997,7 @@ export function Composer({
   }));
   // The expanded controls take the row the text is leaving; they show once the text has lifted.
   const controlsEntering = animate && expanded ? FadeIn.delay(COMPOSER_TRANSITION_MS / 2).duration(COMPOSER_TRANSITION_MS / 2).reduceMotion(ReduceMotion.System) : undefined;
-  const compactThumbs = !focused && files.length > 0;
+  const compactThumbs = !focused && files.length > 0 && !files.some(file => isGif(file) || file.name === "Sketch.png" || file.status === "failed");
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
   const plus = (
@@ -939,12 +1044,17 @@ export function Composer({
 
   return (
     <View hitSlop={COMPOSER_EDGE_SLOP} style={{ gap: space.sm }}>
+      {!attachBlocked && sketch && <SketchSheet close={() => setSketch(false)} onAdd={uri => {
+        addFiles([{ uri, name: "Sketch.png", size: sizeOf(uri), kind: "image" }]);
+        setSketch(false);
+      }} />}
       {listOpen && (
         <SuggestionList
           options={options}
           onPick={pick}
           loading={loading}
           note={note}
+          argument={argument}
           label={sigil === "/" || typedSub ? (slashAtStart ? "Commands, skills and tools" : "Skills and tools") : sigil === "@" ? "Mention a person, bot, project, page or file" : "Mention a project, page, file or pull request"}
         />
       )}
@@ -954,7 +1064,7 @@ export function Composer({
           {pinned && <PinnedCard item={pinned} onRemove={() => onUnpin?.()} />}
           {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
           {/* Removable thumbnails above the focused field; small ones inside the row otherwise. */}
-          {focused && files.length > 0 && <AttachmentStrip files={files} onRemove={removeFile} />}
+          {!compactThumbs && files.length > 0 && <AttachmentStrip files={files} onRemove={removeFile} />}
           <View
             hitSlop={COMPOSER_EDGE_SLOP}
             onLayout={({ nativeEvent }) => {
@@ -975,6 +1085,7 @@ export function Composer({
                   { id: "camera", title: "Take photo", image: "camera", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "library", title: "Photo library", image: "photo", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "file", title: "Choose files", image: "folder", attributes: { disabled: files.length >= MAX_FILES } },
+                  { id: "sketch", title: "Draw a sketch", image: "pencil.tip", attributes: { disabled: files.length >= MAX_FILES } },
                   // Only while the clipboard holds a picture.
                   ...(showPasteRow(clipboardHasPicture, attachBlocked) ? [{ id: "paste", title: "Paste", subtitle: "The picture you copied", image: "doc.on.clipboard", attributes: { disabled: files.length >= MAX_FILES } }] : []),
                 ]}
@@ -1026,7 +1137,11 @@ export function Composer({
                 <TextInput
                   ref={inputRef}
                   testID="composer-input"
+                  editable={!coveredByDecision}
+                  focusable={!coveredByDecision}
+                  showSoftInputOnFocus={!coveredByDecision}
                   onChangeText={(text) => {
+                    if (isSendEcho?.(text)) return;
                     const { start, end } = selection.current;
                     const edit = hasInlineTags && start === end ? deletedTag(value, text, segments) : null;
                     if (edit) {
@@ -1081,9 +1196,9 @@ export function Composer({
                   maxFontSizeMultiplier={1.3}
                   accessibilityLabel={placeholder}
                   textAlignVertical="top"
-                  style={[StyleSheet.absoluteFill, type.body, { color: colors.ink, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
+                  style={[StyleSheet.absoluteFill, type.body, { color: inputColor, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
                 >
-                  {taggedText ?? (plain || null)}
+                  {value ? taggedText ?? (plain || null) : null}
                 </TextInput>
               </PasteWrap>
             </Animated.View>

@@ -229,8 +229,11 @@ test("group-member sessions (memberSessionId) survive A -> B -> A harness switch
   const pipSession = memberSessionId(ws.chat(groupId), "pip");
   assert.deepEqual(a.log.created.filter((x) => x === pipSession).length, 1);
 
-  // Switch Pip to Codex (B); Scout stays on Copilot.
   await ws.setModel("bot", "pip", { provider: "codex", model: "m1" });
+  await ws.send(groupId, "Stay on Copilot");
+  assert.ok(a.log.resumed.includes(pipSession));
+  assert.deepEqual(b.log.created, []);
+  await ws.setModel("chat", groupId, { provider: "codex", model: "m1" });
   await ws.send(groupId, "Round 2");
   assert.deepEqual(a.log.deleted, [], "Pip's Copilot member session is not deleted");
   assert.ok(b.log.created.includes(pipSession));
@@ -238,7 +241,7 @@ test("group-member sessions (memberSessionId) survive A -> B -> A harness switch
   assert.match(b.log.prompts.at(-1).prompt, /Round 2/, "Pip on Codex sees Round 2");
 
   // Switch Pip back to Copilot (A): resumes Pip's Copilot member session and catches up on Round 2.
-  await ws.setModel("bot", "pip", { provider: "copilot", model: "m1" });
+  await ws.setModel("chat", groupId, { provider: "copilot", model: "m1" });
   await ws.send(groupId, "Round 3");
   assert.ok(a.log.resumed.includes(pipSession), "Pip resumed its Copilot member session");
   const pipBackPrompt = a.log.prompts.filter((p) => p.ref === pipSession).at(-1).prompt;

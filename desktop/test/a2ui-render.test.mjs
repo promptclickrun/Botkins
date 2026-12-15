@@ -291,6 +291,7 @@ export const useId = () => "test-id";
 export const createContext = (def) => ({ _def: def });
 export const useContext = (ctx) => ctx?._def;
 export const forwardRef = (fn) => fn;
+export const memo = (component) => component;
 export const createElement = (type, props, ...children) => ({
   type,
   props: { ...(props || {}), ...(children.length === 1 ? { children: children[0] } : children.length > 1 ? { children } : {}) },
@@ -438,7 +439,7 @@ test("Desktop A2uiSurface Modal Button trigger opens dialog portaled into docume
     assert.equal(actions[0].name, "open_brief");
 
     // Pressing Escape closes the open Modal
-    for (const fn of listeners.get("keydown") ?? []) fn({ key: "Escape" });
+    for (const fn of listeners.get("keydown") ?? []) fn({ key: "Escape", preventDefault() {} });
     tree = render();
     assert.equal(interactiveMod.__getPortals().length, 0, "Escape key must close the open modal");
 
@@ -641,7 +642,9 @@ test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zer
       dataModel: { done: false, filter: ["all"] },
       components: [
         { id: "root", component: "Card", child: "col" },
-        { id: "col", component: "Column", children: ["metrics", "chk", "picker", "ap"] },
+        { id: "col", component: "Column", children: ["tag", "warning", "metrics", "chk", "picker", "ap"] },
+        { id: "tag", component: "Badge", label: "Needs review", tone: "warning" },
+        { id: "warning", component: "StatusBadge", label: "Limit approaching", tone: "warning" },
         { id: "metrics", component: "Row", children: ["m1", "m2"] },
         { id: "m1", component: "Metric", label: "Ready", value: "4", tone: "positive" },
         { id: "m2", component: "Metric", label: "Needs you", value: "2", tone: "warning" },
@@ -662,6 +665,7 @@ test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zer
           component: "ApprovalCard",
           title: "Deploy prod",
           status: "pending",
+          risk: "medium",
           approveAction: { event: { name: "approve_deploy" } },
           rejectAction: { event: { name: "reject_deploy" } },
         },
@@ -681,6 +685,9 @@ test("Desktop A2uiSurface Phase 1: root Card unwrap, equal-width Metric row, zer
     assert.doesNotMatch(html, /class="a2ui-card"/, "Root Card must unwrap to avoid double-bordered nesting");
     assert.match(html, /class="a2ui-row a2ui-metrics-row"/, "All-Metric Row gets equal-width grid class");
     assert.match(html, /class="a2ui-metric tone-warning"/, "Warning metric carries semantic tone class");
+    assert.match(html, /class="a2ui-badge tone-accent"[^>]*>Needs review/);
+    assert.match(html, /class="a2ui-badge a2ui-status-badge tone-warning"/);
+    assert.match(html, /class="a2ui-badge tone-warning">medium risk/);
     assert.match(html, /class="a2ui-checkbox-mark"/, "CheckBox renders custom animated SVG checkmark");
 
     // Interactive check: CheckBox and ChoicePicker call onPatchData (zero LLM turns) and ApprovalCard updates optimistically
@@ -1085,7 +1092,7 @@ test("Desktop A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallba
     await Promise.resolve();
     assert.deepEqual(lockPatches[1], { version: "1.0", surfaceId: "desk-lock-confirm", path: "/tasks/1/done", value: true });
 
-    // 2) Fallback (rich: false) enforces two-step confirmation for ActionRow destructive actions
+    // 2) An unsupported component must not bypass ActionRow confirmation.
     const fbActions = [];
     const fbSurface = {
       surfaceId: "desk-fb-confirm",
@@ -1093,7 +1100,8 @@ test("Desktop A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallba
       catalogId: "https://botkins.app/a2ui/catalog/v1.json",
       dataModel: {},
       components: [
-        { id: "root", component: "Column", children: ["arow"] },
+        { id: "root", component: "Column", children: ["arow", "future"] },
+        { id: "future", component: "FutureWidget" },
         {
           id: "arow",
           component: "ActionRow",
@@ -1234,9 +1242,7 @@ test("Desktop A2uiSurface Phase 3: CardDeck progression, HeroArtifact all 8 vari
   // Verify Light, Mesh, and Dark CSS tokens exist for CardDeck, HeroArtifact tones, and OptionList sheet
   const css = readFileSync(new URL("../src/a2uiSurface.css", import.meta.url), "utf8");
   for (const selector of [
-    ".a2ui-deck-rail",
-    ".a2ui-deck-pill.is-active",
-    ".a2ui-deck-check-badge",
+    ".a2ui-deck-entry",
     ".a2ui-deck-done-card",
     ".a2ui-hero-artifact.hero-tone-lavender",
     ".a2ui-hero-artifact.hero-tone-sage",
@@ -1375,7 +1381,7 @@ test("Desktop A2uiSurface Phase 3: CardDeck progression, HeroArtifact all 8 vari
     const html = renderToStaticMarkup(
       React.createElement(A2uiSurface, { chatId: "chat-1", surface, rich: true, onAction: async () => {}, onPatchData: async () => {} }),
     );
-    assert.match(html, /a2ui-deck-rail/);
+    assert.match(html, /a2ui-deck-list/);
     assert.match(html, /hero-tone-lavender/);
     assert.match(html, /variant-pr-checks/);
     assert.match(html, /variant-habit-rings/);
@@ -1432,12 +1438,12 @@ test("Desktop A2uiSurface Phase 3: CardDeck progression, HeroArtifact all 8 vari
     tree = render();
     assert.ok(collectText(tree).includes("All done!"), "Completing every step must show the All done! summary card");
 
-    // 3. Review steps brings back the step carousel
+    // 3. Review steps restores both entries in one list.
     const reviewBtn = findElements(tree, (el) => el.type === "button" && collectText(el) === "Review steps")[0];
     assert.ok(reviewBtn);
     reviewBtn.props.onClick();
     tree = render();
-    assert.ok(findElements(tree, (el) => el.props?.className?.includes("a2ui-deck-track")).length === 1);
+    assert.equal(findElements(tree, el => el.props?.className === "a2ui-deck-entry").length, 2);
   } finally {
     interactiveMod.__resetHooks();
     globalThis.document = prevDoc;
@@ -1445,9 +1451,8 @@ test("Desktop A2uiSurface Phase 3: CardDeck progression, HeroArtifact all 8 vari
   }
 });
 
-test("Desktop A2uiSurface Phase 3 review fixes: confirmations, fresh model on commit, failed action gating, inert slides, pr-checks status, and P2 parity", async () => {
+test("Desktop A2uiSurface Phase 3 review fixes: confirmations, fresh model on commit, failed action gating, continuous decks, pr-checks status, and P2 parity", async () => {
   const css = readFileSync(new URL("../src/a2uiSurface.css", import.meta.url), "utf8");
-  assert.match(css, /\.a2ui-deck-slide\.is-peek\s+\.a2ui-deck-slide-body/, "Inactive deck slides must disable pointer-events in CSS");
   assert.match(css, /\.a2ui-hero-check-pill\.is-neutral/, "pr-checks neutral status must have muted styling");
 
   const prevDoc = globalThis.document;
@@ -1609,9 +1614,8 @@ test("Desktop A2uiSurface Phase 3 review fixes: confirmations, fresh model on co
 
     let tree = render();
 
-    // P1 #5: Inactive slide bodies are inert
-    const inertBodies = findElements(tree, (el) => el.props?.className === "a2ui-deck-slide-body" && el.props?.inert === true);
-    assert.equal(inertBodies.length, 2, "Inactive CardDeck slide bodies must have inert=true");
+    const entries = findElements(tree, el => el.props?.className === "a2ui-deck-entry");
+    assert.equal(entries.filter(el => !el.props.inert && !el.props["aria-hidden"]).length, 3);
 
     // P1 #6: pr-checks renders negative/error as is-fail, pass as is-pass, unknown as is-neutral
     const checkPills = findElements(tree, (el) => typeof el.props?.className === "string" && el.props.className.includes("a2ui-hero-check-pill"));

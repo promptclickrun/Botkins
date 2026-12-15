@@ -123,16 +123,57 @@ test("a Router level change shows both levels", async (t) => {
   assert.equal(lines(ws, id).at(-1), "Botkins Router · Balanced → Botkins Router · Ultra");
 });
 
-test("a bot's default reaches only its chats with no model of their own", async (t) => {
-  const ws = setup(t).open();
+test("a bot default edit leaves inherited and explicit chats alone across restart", async (t) => {
+  const { open } = setup(t);
+  const ws = open();
   const plain = await chatWithHistory(ws);
+  const empty = ws.createChat("pip");
   const own = await chatWithHistory(ws);
   await ws.setModel("chat", own, { model: "small-1", provider: "copilot" });
   const before = dividers(ws, own).length;
   await ws.setModel("bot", "pip", { model: "big-1", provider: "copilot" });
-  assert.deepEqual(lines(ws, plain), ["Mid → Big"]);
-  assert.equal(dividers(ws, plain)[0].modelSwitch.cause, "bot-default");
+  assert.deepEqual(lines(ws, plain), []);
+  assert.equal(ws.snapshot().chats.find(c => c.id === plain).model.model, "mid-1");
+  assert.equal(ws.chosenModel(ws.chat(empty)).model, "mid-1");
   assert.equal(dividers(ws, own).length, before, "a chat with its own model keeps it: no divider");
+  ws.flushSave();
+  const again = open();
+  assert.equal(again.chosenModel(again.chat(plain)).model, "mid-1");
+  assert.equal(again.chosenModel(again.chat(again.createChat("pip"))).model, "big-1");
+  await again.setModel("chat", plain, null);
+  assert.deepEqual(lines(again, plain), ["Mid → Big"]);
+});
+
+test("editing effort during a reply retains the current and next turn's choice", async (t) => {
+  const ws = setup(t).open();
+  const choice = { model: "mid-1", provider: "copilot", reasoningEffort: "low" };
+  await ws.setModel("bot", "pip", choice);
+  const id = ws.createChat("pip");
+  const opened = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const open = ws.openSession.bind(ws);
+  ws.openSession = async (...args) => {
+    const session = await open(...args);
+    opened.resolve();
+    await resume.promise;
+    return session;
+  };
+  const sending = ws.send(id, "first");
+  await opened.promise;
+  try {
+    await ws.setModel("bot", "pip", { ...choice, reasoningEffort: "high" });
+    assert.ok(ws.active.has(id));
+    assert.deepEqual(ws.effectiveModel(ws.chat(id)), choice);
+    assert.deepEqual(lines(ws, id), []);
+  } finally {
+    resume.resolve();
+    await sending;
+    await settle(ws);
+  }
+  await ws.send(id, "next");
+  await settle(ws);
+  assert.deepEqual(ws.effectiveModel(ws.chat(id)), choice);
+  assert.equal(ws.effectiveModel(ws.chat(ws.createChat("pip"))).reasoningEffort, "high");
 });
 
 test("opening or creating a chat makes no divider, even when its model is set before the first message", async (t) => {

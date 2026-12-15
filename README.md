@@ -61,7 +61,7 @@ Pair the phone app, and your team goes with you.
 - **Routines.** Schedule a bot once, daily, on weekdays, weekly, or with cron. Choose where the result goes.
 - **Workflows.** Build event-driven graphs from schedules, tasks, chats, webhooks, channels, and GitHub triggers (real-time relay webhooks + persisted-cursor `gh` backfill/fallback, multi-repo `repos[]`, 12 canonical events, durable delivery ledger, waiting-queue serialization, self/chain loop guards, 1-click **Run last event** replay, and 24 typed fields) with deterministic conditions, approvals, agent/model steps, and outputs including native GitHub actions (`comment`, `label.add`, `label.remove`, `assign`, `review.request`, `review.approve`, `review.changes`, `close`, `reopen`, `issue.create`) backed by single-repo Botkins Agent installation tokens or local `gh`.
 - **GitHub (`@botkins-agent`).** Install the **Botkins Agent** GitHub App from **Settings › GitHub** (desktop, phone, or `botkins github install`), turn on **Answer `@botkins-agent` mentions** per repository, and mention `@botkins-agent` (or `@botkins-agent <bot name>`) on issues and pull requests. Your host acknowledges with 👀, runs the bot under unattended read-only safety gates, and replies as **Botkins Agent** showing which bot answered—with strict per-installation isolation and no personal GitHub tokens sent through the relay.
-- **Tasks.** A task board with Later, Ready, Working, Needs you and Done. Ready tasks start on their own. You approve the result. A task can wait on other tasks, be a part of one, and belong to a project.
+- **Tasks.** A task board with Later, Ready, Working, Needs you and Done. Ready tasks start on their own. You can name a bot to review the result. In a private project chat, ask a bot to handle your current task reviews, assignments and workflow approvals for that project.
 - **Working notes.** Bots leave each other short notes on a task or in a project: a finding, a decision, a blocker, a handoff. The next bot reads them as notes, never as instructions. Read and delete them with `botkins notes`.
 - **Usage.** See turns, tokens and cost by day, model and bot. Export to CSV.
 - **Background mode.** Close the window. Botkins keeps running, so routines and your phone keep working.
@@ -99,6 +99,7 @@ In a private chat, you can ask Botkins to buy from a [connected ACP merchant](de
 
 - **macOS, Windows and Linux.** Signed and notarized on Mac. Updates check GitHub Releases.
 - **Headless servers.** Run Botkins as a service on a computer with no screen, and use it from your phone. One command installs it, and `botkins` operates it from a terminal. See [Run Botkins from a terminal](desktop/docs/terminal.md).
+- **External agents.** Give another agent an Inbox and access to selected bots without adding an owner device. See the [integration directory and tested clients](integrations/README.md).
 - **One-click Azure.** Deploy a VM that runs Botkins with its own relay, then open the pairing link it returns on your phone. It works from a phone, with no SSH key. New deployments include a virtual desktop with Chrome that you can see and control after granting access on your phone. See [Botkins on Azure](deploy/azure/README.md).
 
   [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fpromptclickrun%2FBotkins%2Fmain%2Fdeploy%2Fazure%2Fazuredeploy.json/createUIDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2Fpromptclickrun%2FBotkins%2Fmain%2Fdeploy%2Fazure%2FcreateUiDefinition.json)
@@ -118,7 +119,7 @@ Botkins is built to keep your work yours. This is how.
 | **Bots never see your passwords either.** | A bot asks for a secret with a **secure input**. It gets a one-time handle that works only for the destination you approved, and expires in five minutes. |
 | **Your password manager works.** | Link fields from 1Password, Bitwarden or Proton Pass. The value is read only when needed. |
 | **Phone links are end-to-end encrypted.** | X25519 key exchange and ChaCha20-Poly1305 seal every message. Each message number is accepted once. |
-| **The relay is blind.** | The relay is off by default. When on, it passes sealed messages only. It stores nothing and logs no content. |
+| **Relay privacy** | New installations allow the relay when phone access is on. Upgrades keep your choice. The relay cannot read your encrypted conversations. If you turn it off, Botkins push alerts use generic text. |
 | **Notifications are sealed.** | Apple and the relay see only "New message". Your phone opens the text. |
 | **You set the limits.** | Per-chat approvals, per-bot project access, and per-source phone permissions. Unwatched runs (routines, tasks, refreshes) can only read. |
 | **Bot apps are sandboxed.** | Pages that bots make have no network and no file access. Botkins asks before one opens a link. |
@@ -155,6 +156,8 @@ The project website is in [`docs/`](docs/). GitHub Pages serves it from the `mai
 ## Contributions
 
 Open a pull request to change the default branch. A reviewer must approve the latest changes. The repository owner can merge a pull request without an approval.
+
+If your change affects battery life, use the [energy efficiency guide](ENERGY.md) to check what runs while a feature is active, idle and out of view. Include the comparison in your pull request.
 
 ## License
 

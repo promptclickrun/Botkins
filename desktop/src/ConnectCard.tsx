@@ -2,8 +2,10 @@
 // Connect asks the computer to start or join the app's sign-in and opens the page it answers in
 // the browser. Coming back to the window looks again; the computer goes on with the chat once.
 import { useEffect, useState } from "react";
-import { Check } from "lucide-react";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import { AppLogo } from "./MarketApps";
+import { FrostCard } from "./FrostSheet";
 import { errorText } from "./SettingsRows";
 import type { ConnectCard as Card, ConnectStatus } from "./types";
 
@@ -49,17 +51,13 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
     }
   };
 
-  return (
+  const content = (
     <section className="chat-card app-card connect-card" aria-label={"Connect " + card.name}>
       <AppLogo app={{ name: card.name, logo: card.logo ?? null }} size={38} />
-      <span className="app-card-text">
-        <strong>{card.status === "connected" ? card.name : "Connect " + card.name}</strong>
-        <small className={card.status === "connected" ? "connect-done" : undefined} role="status">
-          {card.status === "connected" && <Check size={13} strokeWidth={3} aria-hidden="true" />}
-          {card.note || words.line(card.name)}
-        </small>
-        {error && <small className="connect-error">{error}</small>}
-      </span>
+      <div className="app-card-text" role="status">
+        <A2uiSurface chatId={chatId} surface={statusSurface({ id: `connect-${card.id}`, title: card.status === "connected" ? card.name : "Connect " + card.name,
+          caption: card.note || words.line(card.name), error, ...(card.status === "connected" && { badge: { label: "Connected", tone: "positive" } }) })} />
+      </div>
       {words.button && (
         <button className={card.status === "needed" ? "primary" : "secondary"} disabled={busy} onClick={() => void press()}>
           {words.button}
@@ -67,4 +65,5 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
       )}
     </section>
   );
+  return words.button ? <FrostCard liveId={`connect:${card.id}`} title={`Connect ${card.name}`}>{content}</FrostCard> : content;
 }

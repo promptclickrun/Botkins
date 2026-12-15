@@ -1,13 +1,22 @@
 ---
 name: hill-climb-retro
-description: Use when the person corrects you, states a standing preference ("from now on", "always", "never"), asks how you can improve, or says "retro", "lessons learned" or "hill climb". Turns evidence into small, measured changes to your memory, profile and learned skills, each with how to undo it.
+description: Use when the person asks to improve toward a goal, corrects you, states a standing preference, or says "retro", "lessons learned" or "hill climb". Measure one reversible change at a time.
 ---
 
-A hill climb: make one small change, measure whether friction drops, keep it if it helped and take it back if it didn't. Botkins does the counting with no model: `hill_pending`, `hill_score`, `hill_digest`, `hill_log`, `hill_verdict` and `hill_reviewed`. If those tools are missing, self-improvement is off for you: say so and stop. When the person asks to change how many changes a review may make, or to switch self-improvement, use `hill_settings`.
+A hill climb: make one small change, measure whether friction drops, keep it if it helped and take it back if it didn't. Botkins does the counting with no model: `hill_pending`, `hill_score`, `hill_digest`, `hill_log`, `hill_verdict` and `hill_reviewed`. If a tool is missing, check `hill_settings` without arguments if available. Report the restriction. Never enable learning or schedule background work to run an experiment. Only change settings at the person's explicit request.
+
+## On-demand goal
+
+For an explicit request in the owner's chat, start now. Read `hill_settings` without arguments. If `hostOn` or `on` is false, automatic collection and reviews are off. Leave them off. Use the tools for the requested experiment only. Do not start a quick capture from an incidental correction or review unrelated history.
+
+1. State the goal, success measure and stopping condition. Establish a baseline on representative examples. Reserve separate examples for the final check.
+2. Try one reversible change within the person's scope. Repeat the baseline under the same conditions. Check for regressions as well as improvements.
+3. For a persistent change, call `hill_log` with the baseline and undo steps. Keep an improvement or undo the change and verify the restoration. Record the before and after measurements in `hill_verdict.note` for this trial. `hill_score` measures recorded friction, not your direct experiment. A new trial can show `wait` even when you can measure the goal directly. Never fabricate turns or close unrelated changes.
+4. If the goal is unmet, use the miss to choose the next change and repeat. Stop at the agreed limit, a pre-existing open change on the same target, or a concrete blocker. If the goal requires future usage and collection is off, explain why you cannot measure it. Never enable collection yourself. Report the results and what remains. Never use a score to decide what the person may hear about.
 
 ## Pick the mode
 
-- **Quick capture**: the person just stated a rule or corrected you. Finish their request first. Read `hill_score`, `memory_read`, and `profile_read` for `AGENTS.md`, `USER.md`, `TOOLS.md` and `PROACTIVE_PREFERENCES.md` before writing anything. If the rule is already captured in any of them, skip it instead of duplicating it. If the single right target file already has an open change being watched, leave it for the next review instead of writing into a different file. Otherwise make that one change in the right file, read it back, and `hill_log` it. Never more than one capture per correction.
+- **Quick capture**: the person just stated a rule or corrected you. Finish their request first. Check `hill_score` and `memory_read`. Use `profile_read` as needed to check for duplicates. If memory or a profile file already covers the rule, skip it. If the single right target file already has an open change being watched, leave it for the next review instead of writing into a different file. Otherwise make that one change in the right file, read it back, and `hill_log` it. Never more than one capture per correction.
 - **Full retro**: the person asked, or a review was started for you. Run the loop below.
 
 ## Full retro
@@ -16,10 +25,10 @@ A hill climb: make one small change, measure whether friction drops, keep it if 
    - `keep`: `hill_verdict` kept.
    - `revert`: undo it with its `undo` field (put back the old text, take out the line, `memory_forget`), read the target back, then `hill_verdict` reverted with a short note. A learned skill (`skill:<name>`) is put back by Botkins itself when you record the revert.
    - `wait`: leave it. Never stack a second change on a target that is still being watched, and never route a lesson into a different file to work around a watched target.
-2. **Gather.** `hill_pending` lists unreviewed signals grouped by pattern, with counts, chats and samples. Read at most three chats with `hill_digest`. Also read what you have: `memory_read`, `profile_read` AGENTS.md, USER.md, TOOLS.md and PROACTIVE_PREFERENCES.md, and `skill_list` (then `skill_read` the ones that touch the lesson).
+2. **Gather.** `hill_pending` lists unreviewed signals grouped by pattern, with counts, chats and samples. Read at most three chats with `hill_digest`. Check `memory_read` and `skill_list`, then use `skill_read` for skills that touch the lesson. Use `profile_read` if you need a file's current text.
 3. **Find lessons.** A lesson is a pattern, not an incident. Keep it when at least one holds: the person stated it as a rule; the same correction or failure came back (3 times in 2 chats is the bar); one mistake was costly (wrong recipient, lost work). Drop one-offs, moods and anything about a single task.
-4. **Route each lesson** (below). Check `memory`, your profile files and your learned skills first. If the lesson is already stored in any file, do not copy it into another file: update the existing entry in place if it needs sharpening, or skip it if it already covers the case.
-5. **Change it.** Short and concrete, written as an instruction you could follow cold: "Give times in Central" beats "the person cares about time zones".
+4. **Route each lesson** (below). If the lesson is already stored in any file, do not copy it into another file: update the existing entry in place if it needs sharpening, or skip it if it already covers the case.
+5. **Change it.** Short and concrete, written as an instruction you could follow cold: "Give times in Central" beats "the person cares about time zones". For a profile file, pass `file` and the full `text` to `profile_write`, including every line you want to keep.
 6. **Verify.** Read the target back. Check it doesn't contradict or duplicate another line across `memory` and your profile files.
 7. **Log.** `hill_log` with target, change, why (quote the person), watch and undo.
    - `watch` is a case-insensitive regex for the signals this change should stop (`gmail.*401`, `central|time ?zone`). It makes the score specific. Skip it only when there is no clear signal.

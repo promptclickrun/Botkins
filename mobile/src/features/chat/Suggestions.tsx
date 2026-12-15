@@ -23,6 +23,7 @@ export type Option = {
   leading: ReactNode;
   /** A person, bot or pull request behind an inline label. */
   ref?: RailRef;
+  externalName?: string;
   /** A record sent as a mention that the computer turns into context. */
   mention?: DraftMention;
   /** The slash command, skill, tool, or subcommand path to insert inline as a highlighted tag (without leading "/"). */
@@ -98,7 +99,7 @@ export function slashOptions(query: string, items: Capability[] | undefined, ico
     return {
       key: item.kind + ":" + slug + ":" + item.source,
       group,
-      title: "/" + label + (item.hint && item.kind !== "Tool" ? " " + item.hint : ""),
+      title: label,
       subtitle: item.kind === "Tool" ? [item.source, item.description].filter(Boolean).join(" · ") : item.description || item.hint,
       leading: icon,
       slashCommand: slug,
@@ -178,7 +179,7 @@ export function personOptions(query: string, people: { id: string; name: string;
 }
 
 /** The bots "@" can address: a group chat's members and "everyone", or a one-bot chat's teammates. */
-export function botOptions(query: string, roster: Bot[], group: boolean, iconColor: string): Option[] {
+export function botOptions(query: string, roster: Bot[], group: boolean, iconColor: string, externalNames: string[] = []): Option[] {
   const q = query.toLowerCase();
   const heading = group ? "Bots" : "Teammates";
   const out: Option[] = ranked(
@@ -189,6 +190,10 @@ export function botOptions(query: string, roster: Bot[], group: boolean, iconCol
   // The desktop asks every member for "@everyone" (desktop/groups.mjs, `responders`).
   if (group && roster.length > 1 && has(q, "everyone", "all"))
     out.push({ key: "bot:everyone", group: heading, title: "everyone", subtitle: "Every member answers", leading: <Users size={16} color={iconColor} strokeWidth={2.2} />, ref: { kind: "everyone" } });
+  for (const name of externalNames) {
+    if (has(q, name)) out.push({ key: "external:" + name, group: "Teammates", title: name, subtitle: "External agent",
+      leading: <Users size={16} color={iconColor} strokeWidth={2.2} />, externalName: name });
+  }
   return out;
 }
 
@@ -280,69 +285,47 @@ export function pullOptions(items: PullRequest[], colors: { success: string; fai
 /** Rows keep a 44pt target. */
 const ROW = 44;
 /** The list scrolls past this height. */
-const LIST_MAX = 220;
+const LIST_MAX = 250;
 
-/**
- * The suggestions, directly above the composer, on glass (T3 Code's popover): a small uppercase
- * heading for each group, then one line a row, the name and its description beside it. Taps keep the
- * keyboard up and always register on first press.
- */
-export function SuggestionList({ options, onPick, loading, note, label }: { options: Option[]; onPick: (option: Option) => void; loading?: boolean; note?: string; label: string }) {
+function optionType({ capability, option, group }: Option) {
+  if (option) return "Option";
+  if (capability?.source === "Script") return "Script";
+  if (capability?.source === "plugin") return "Plugin";
+  if (group === "People") return "Person";
+  if (group === "Files and artifacts") return "File";
+  return group.replace(/s$/, "");
+}
+
+export function SuggestionList({ options, onPick, loading, note, label, argument }: { options: Option[]; onPick: (option: Option) => void; loading?: boolean; note?: string; label: string; argument?: string }) {
   const { colors } = useTheme();
-  const groups: { name: string; options: Option[] }[] = [];
-  for (const option of options) {
-    const last = groups[groups.length - 1];
-    if (last?.name === option.group) last.options.push(option);
-    else groups.push({ name: option.group, options: [option] });
-  }
   const quiet = (content: ReactNode) => <View style={{ minHeight: ROW, paddingHorizontal: 14, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: space.sm }}>{content}</View>;
   return (
-    <View accessibilityLabel={label} style={{ borderRadius: 16, overflow: "hidden" }}>
-      <Glass glassEffectStyle="clear" tintColor={tint(colors.surface, 0.55)} style={{ borderRadius: 16 }}>
-        <ScrollView keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsVerticalScrollIndicator={false} style={{ maxHeight: LIST_MAX }}>
-          {groups.map((group) => (
-            <View key={group.name} accessibilityRole="list">
-              {groups.length > 1 || group.name !== "Pull requests" ? (
-                <T variant="label" color="muted" accessibilityRole="header" style={{ fontSize: 10, lineHeight: 13, letterSpacing: 0.8, textTransform: "uppercase", paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 }}>
-                  {group.name}
-                </T>
-              ) : null}
-              {group.options.map((option, index) => (
+    <View accessibilityLabel={label} style={{ borderRadius: 17, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
+      <Glass glassEffectStyle="clear" tintColor={tint(colors.surface, 0.88)} style={{ borderRadius: 17 }}>
+        <ScrollView accessibilityRole="list" keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsVerticalScrollIndicator={false} style={{ maxHeight: LIST_MAX }} contentContainerStyle={{ padding: 6 }}>
+          {options.map((option, index) => (
                 <Touchable
                   key={option.key}
                   accessible
                   accessibilityRole="button"
-                  accessibilityLabel={[option.title, option.option?.hint, option.subtitle].filter(Boolean).join(", ")}
+                  accessibilityLabel={[option.title, optionType(option), option.option?.hint, option.subtitle].filter(Boolean).join(", ")}
                   underlayColor={colors.sunken}
                   activeUnderlayOpacity={0.6}
                   onPress={() => {
                     haptic.select();
                     onPick(option);
                   }}
-                  style={{ minHeight: ROW, paddingHorizontal: 14, paddingVertical: space.sm, flexDirection: "row", alignItems: "center", gap: 10, borderBottomWidth: index === group.options.length - 1 ? 0 : StyleSheet.hairlineWidth, borderColor: colors.line }}
+                  style={{ minHeight: ROW, padding: space.sm, flexDirection: "row", alignItems: "flex-start", gap: 9, borderRadius: 11, backgroundColor: index === 0 ? tint(colors.ink, 0.07) : undefined }}
                 >
-                  {option.option ? (
-                    <View pointerEvents="none" style={{ flex: 1 }}>
-                      <T variant="callout" weight="600">{option.title}{!!option.option.hint && <T variant="footnote" color="accentText"> {option.option.hint}</T>}</T>
-                      {!!option.subtitle && <T variant="footnote" color="muted">{option.subtitle}</T>}
-                    </View>
-                  ) : (
-                    <>
-                      <View pointerEvents="none" style={{ width: 22, alignItems: "center" }}>{option.leading}</View>
-                      <T pointerEvents="none" variant="callout" weight="500" numberOfLines={1} style={{ flexShrink: 0, maxWidth: "60%" }}>
-                        {option.title}
-                      </T>
-                      {!!option.subtitle && (
-                        <T pointerEvents="none" variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
-                          {option.subtitle}
-                        </T>
-                      )}
-                    </>
-                  )}
+                  <View pointerEvents="none" style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}>{option.leading}</View>
+                  <View pointerEvents="none" style={{ flex: 1, gap: 2 }}>
+                    <T variant="body">{option.title.replace(/^\//, "")}</T>
+                    {!!(option.subtitle || option.option?.hint) && <T variant="footnote" color="muted">{option.subtitle || option.option?.hint}</T>}
+                  </View>
+                  <T pointerEvents="none" variant="footnote" color="muted" style={{ maxWidth: "32%" }}>{optionType(option)}</T>
                 </Touchable>
-              ))}
-            </View>
           ))}
+          {!!argument && quiet(<><SquareSlash size={18} color={colors.muted} /><T variant="body" style={{ flex: 1 }}>{argument}</T><T variant="footnote" color="muted">Argument</T></>)}
           {loading &&
             quiet(
               <>
@@ -352,7 +335,7 @@ export function SuggestionList({ options, onPick, loading, note, label }: { opti
                 </T>
               </>,
             )}
-          {!loading &&
+          {!loading && !argument &&
             options.length === 0 &&
             quiet(
               <T variant="footnote" color="faint" numberOfLines={2} style={{ flex: 1 }}>

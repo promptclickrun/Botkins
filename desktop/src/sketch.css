@@ -1,0 +1,48 @@
+.composer-tile > img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+/* The page is the exported white paper, even with a dark app theme. */
+:root body dialog.sketch-dialog {
+  color-scheme: light;
+  color: #111;
+  background: white;
+  border: 0;
+  border-radius: 24px;
+  padding: 14px;
+  width: min(760px, 96vw, (100vh - 164px) * 1.636);
+  max-height: 96vh;
+}
+.sketch-dialog header { padding: 0; height: auto; justify-content: space-between; }
+.sketch-dialog button {
+  display: inline-grid;
+  place-items: center;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  color: #111;
+  background: transparent;
+}
+.sketch-dialog header button { background: #eee; padding: 0 16px; font-weight: 600; }
+.sketch-dialog button:not(:disabled):hover { background: #ddd; }
+.sketch-dialog button[aria-pressed="true"], .sketch-dialog header button:last-child { background: #111; color: white; }
+.sketch-dialog header button:last-child:not(:disabled):hover { background: #333; }
+.sketch-dialog button:disabled { opacity: .45; }
+.sketch-dialog canvas { display: block; width: 100%; height: auto; background: white; cursor: crosshair; touch-action: none; }
+.sketch-dialog fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  min-width: 0;
+  margin: auto;
+  padding: 6px;
+  border: 0;
+  border-radius: 25px;
+  background: #f5f5f3;
+  box-shadow: 0 4px 14px #0002;
+}
+.sketch-dialog input[type="color"] { width: 34px; height: 34px; padding: 2px; border: none; background: transparent; cursor: pointer; }
+.sketch-dialog input::-webkit-color-swatch { border-radius: 50%; border-color: #777; }
+.sketch-dialog p { color: #9b231c; text-align: center; }

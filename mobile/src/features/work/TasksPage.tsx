@@ -1,6 +1,6 @@
 // Every task (the route `/work/tasks`): full 4-view parity with Desktop (Board | List | Epics | Inbox),
 // unified project switcher + saved filters and swimlanes ("task-factory-v1"), Actor role badges (bots + people), reviewer actions, and Epic child tree.
-import { router, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import {
   AlertTriangle,
   Calendar,
@@ -18,6 +18,9 @@ import {
 import { Fragment, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { NeedsYou } from "@/features/home/NeedsYou";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import type { Bot, BotTask, Project, TaskActor } from "@/link/types";
 import { useBots, useCapability, useMember, usePart, useReady, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -28,6 +31,7 @@ import {
   Button,
   Chip,
   EmptyState,
+  Field,
   Group,
   IconButton,
   IconTile,
@@ -36,6 +40,7 @@ import {
   Loading,
   Mascot,
   radius,
+  ReviewSheet,
   Row,
   space,
   T,
@@ -118,6 +123,18 @@ function NeedCard({
   const offerBypass = !member && canOfferEnableBypassAndRetry(task, project);
 
   const gate = task.gate ? gateActions(task) : null;
+  const reviewText = said || task.body;
+  const result = reviewText && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(reviewText, "body")} />;
+  const [feedback, setFeedback] = useState<string>();
+  const sendBack = async () => {
+    const note = feedback?.trim();
+    if (!note || busy) return;
+    setBusy("send_back");
+    const result = task.gate ? api.taskStageGate(task.id, "send_back", note)
+      : canReviewApi ? api.reviewTask(task.id, "changes_requested", note) : api.moveTask(task.id, "ready", { note });
+    if (await attempt(result.then(() => true), "Sent back")) setFeedback(undefined);
+    setBusy(null);
+  };
   const approve = async () => {
     if (busy) return;
     setBusy("approve");
@@ -181,19 +198,27 @@ function NeedCard({
           </T>
         </View>
       </Tap>
-      {!!said && (
+      {!review && !!said && (
         <View style={{ borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm + 2, backgroundColor: review ? colors.sunken : colors.warningSoft }}>
           <T variant="subhead" color="ink2" numberOfLines={4}>
             {said}
           </T>
         </View>
       )}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
+      <View style={{ flexDirection: review ? "column" : "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
         {review ? (
-          <>
-            <Button title={gate?.sendBack ?? "Request changes"} variant="secondary" size="sm" disabled={!!busy} onPress={() => openTask(task.id)} />
-            <Button title={gate?.approve ?? "Approve"} size="sm" loading={busy === "approve"} disabled={!!busy} onPress={() => void approve()} />
-          </>
+          <ReviewSheet title={task.title} preview={result}
+            choices={[gate?.approve ?? "Approve", ...(!gate || gate.sendBack ? [gate?.sendBack ?? "Request changes"] : [])]} actions={feedback !== undefined ? <>
+            <Button title="Send back" disabled={!!busy || !feedback.trim()} onPress={() => void sendBack()} />
+            <Button title="Cancel" variant="secondary" disabled={!!busy} onPress={() => setFeedback(undefined)} />
+          </> : <>
+            {(!gate || gate.sendBack) && <Button title={gate?.sendBack ?? "Request changes"} variant="secondary" disabled={!!busy} onPress={() => setFeedback("")} />}
+            <Button title={gate?.approve ?? "Approve"} loading={busy === "approve"} disabled={!!busy} onPress={() => void approve()} />
+          </>}>
+            {!!gate && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(gate.prompt, "body")} />}
+            {result}
+            {feedback !== undefined && <Field label="What needs to change?" value={feedback} onChangeText={setFeedback} area />}
+          </ReviewSheet>
         ) : task.status === "blocked" ? (
           <>
             {!!task.chatId && <Button title="Open chat" variant="secondary" size="sm" disabled={!!busy} onPress={() => openChat(task.chatId!)} />}
@@ -438,7 +463,18 @@ export default function TasksPage() {
   const remaining = allShown.length - shown.length;
 
   return (
-    <TaskPage title="Tasks" actions={add}>
+    <TaskPage viewKey={mode} pinned={synced && activeAll.length > 0 && (
+      <LiquidSegmented
+        options={VIEW_MODES.map((m) => ({
+          value: m.value,
+          label: m.value === "inbox" && inboxItems.length > 0 ? `${m.label} (${inboxItems.length})` : m.label,
+        }))}
+        value={mode}
+        onChange={switchMode}
+        accessibilityLabel="Tasks view"
+      />
+    )}>
+      <Stack.Screen options={{ headerTitle: "Tasks", headerRight: () => add }} />
       {!synced ? (
         <Loading />
       ) : activeAll.length === 0 ? (
@@ -450,17 +486,6 @@ export default function TasksPage() {
         />
       ) : (
         <>
-          {/* 4-view switcher */}
-          <LiquidSegmented
-            options={VIEW_MODES.map((m) => ({
-              value: m.value,
-              label: m.value === "inbox" && inboxItems.length > 0 ? `${m.label} (${inboxItems.length})` : m.label,
-            }))}
-            value={mode}
-            onChange={switchMode}
-            accessibilityLabel="Tasks view"
-          />
-
           {/* Project, Filter and Swimlanes pickers ("task-factory-v1"): glass pills that open a menu, never a sideways scroll */}
           <TaskPickerRows
             project={projects.length > 0 && <GlassPicker testID="tasks-project" name="Project" value={projectMenu.label} actions={projectMenu.actions} onPick={pickFilter} />}
@@ -846,18 +871,8 @@ export default function TasksPage() {
                 <Group inset={0}>
                   {inboxItems.map((item) => {
                     if (item.reason === "request") {
-                      const reqBot = item.requestBotId ? bots.get(item.requestBotId) : undefined;
-                      return (
-                        <Row
-                          key={item.id}
-                          leading={reqBot ? <BotAvatar bot={reqBot} size={40} state="waiting" /> : <IconTile icon={CircleDashed} color={colors.warning} size={40} />}
-                          title={item.requestTitle ?? "Approval needed"}
-                          subtitle={item.summary}
-                          trailing={<Badge label="Request" tone="danger" />}
-                          chevron
-                          onPress={() => item.requestChatId && openChat(item.requestChatId)}
-                        />
-                      );
+                      const request = live?.requests.find(req => req.id === item.requestId && req.chatId === item.requestChatId);
+                      return request && <NeedsYou key={item.id} request={request} bot={bots.get(request.botId)} />;
                     }
                     return <NeedCard key={item.id} task={item.task!} project={item.task!.projectId ? projectMap.get(item.task!.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />;
                   })}

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createElement as el, useState } from "react";
 import {
   archiveChatFromMenu,
   chatArchiveMenuAction,
@@ -13,6 +13,92 @@ import {
 import { mount, phoneModule } from "./render-phone";
 import { makeChat, threadsScreen } from "./threads-screen";
 import { findSpills } from "./yoga-layout";
+
+function chatOptions() {
+  return phoneModule("../src/features/chat/ChatOptions", {
+    "react-native": { Modal: "Modal", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", StyleSheet: {} },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+    "@/ui": { Glass: "Glass", T: "T", Row: "Row", Button: "Button", radius: {}, space: {}, tint: () => "", useTheme: () => ({ colors: {} }) },
+  }).ChatOptions;
+}
+
+test("More replaces chat options, backs up one level and dismisses the entire sheet on an outside tap", async (t) => {
+  const ChatOptions = chatOptions();
+  const picked: string[] = [];
+  const actions = [
+    { id: "changes", title: "", displayInline: true, subactions: [{ id: "changes:added", title: "+3" }] },
+    { id: "project", title: "Project", subactions: [
+      { id: "project:p", title: "Private", attributes: { disabled: true } },
+      { id: "project:", title: "No project" },
+    ] },
+  ];
+  function Menu() {
+    const [open, setOpen] = useState(true);
+    return open ? el(ChatOptions, { actions, started: false, onClose: () => setOpen(false), onPick: (id: string) => picked.push(id) }) : null;
+  }
+  const { root, unmount } = await mount(el(Menu));
+  t.after(unmount);
+  const rows = () => root.root.findAllByType("Row").map(r => r.props);
+  const press = async (title: string) => act(async () => { rows().find(r => r.title === title).onPress(); });
+  await press("More");
+  assert.deepEqual(rows().map(r => r.title), ["Back", "+3", "Project"]);
+  await press("Project");
+  assert.equal(rows().find(r => r.title === "Private").disabled, true);
+  await act(async () => root.root.findByType("Modal").props.onRequestClose());
+  await press("Back");
+  await press("More");
+  await act(async () => root.root.findByProps({ accessibilityLabel: "Dismiss chat options" }).props.onPress());
+  assert.equal(root.toJSON(), null);
+  assert.deepEqual(picked, []);
+});
+
+test("chat options group reversible actions above reset and wait for confirmation", async (t) => {
+  const ChatOptions = chatOptions();
+  const picked: string[] = [];
+  const options = (main: boolean, started = true, working = false) => {
+    const chat = { ...makeChat({ id: "c", botId: "b", title: "Chat", main }), canvasClear: null };
+    return el(ChatOptions, { main, started, actions: inChatManageActions({ chat, person: "owner", started, working }), onClose: () => {}, onPick: (id: string) => picked.push(id) });
+  };
+  const { root, unmount } = await mount(options(true));
+  t.after(unmount);
+  const rows = () => root.root.findAllByType("Row").map(r => r.props);
+  const titles = () => rows().map(r => r.title);
+  assert.deepEqual(titles(), ["Find in chat", "Threads", "Clear chat", "Archive", "Details and model", "Compact context", "More", "Reset context"]);
+  assert.equal(rows().at(-1).tone, "danger");
+  const press = async (title: string) => act(async () => { rows().find(r => r.title === title).onPress(); });
+  const button = (title: string) => root.root.findAllByType("Button").find(b => b.props.title === title)!.props;
+  for (const [title, subtitle, message] of [
+    ["Clear chat", "Hide messages. Keep context.", "Hide earlier messages on all your devices? The bot keeps its context. You can show the messages again."],
+    ["Archive", "Move this chat out of your list.", "This chat moves to Archived. Your next Main chat will be new. You can still open the archived chat."],
+    ["Reset context", "Start fresh. Keep messages visible.", "The bot will start a new session without the current conversation. Your messages stay here. You can’t undo this."],
+  ]) {
+    assert.equal(rows().find(r => r.title === title).subtitle, subtitle);
+    await press(title);
+    assert.deepEqual(root.root.findAllByType("T").map(r => r.children.join("")), [title + "?", message]);
+    assert.equal(button(title).variant === "danger", title === "Reset context");
+    await act(async () => { button("Cancel").onPress(); });
+    assert.deepEqual(picked, []);
+  }
+  await press("Reset context");
+  await act(async () => { button("Reset context").onPress(); });
+  assert.deepEqual(picked, ["reset"]);
+  await act(async () => root.update(options(false, true, true)));
+  assert.deepEqual(titles(), ["Find in chat", "Threads", "Archive", "Details and model", "Compact context", "More"]);
+  assert.equal(rows().find(r => r.title === "Compact context").disabled, true);
+  await press("Archive");
+  assert.equal(root.root.findAllByType("T")[1].children.join(""), "This chat moves to Archived. You can still open the archived chat.");
+  await act(async () => { button("Archive").onPress(); });
+  await act(async () => root.update(options(true, false)));
+  assert.ok(!titles().includes("Clear chat") && !titles().includes("Find in chat"));
+  await act(async () => root.update(options(true)));
+  await press("Clear chat");
+  await act(async () => { button("Clear chat").onPress(); });
+  assert.deepEqual(picked, ["reset", "archive", "clearCanvas"]);
+  await press("More");
+  await press("Pin");
+  assert.equal(picked.at(-1), "pin");
+});
 
 const regen = { id: "regen", title: "Regenerate title", image: "sparkles" };
 
@@ -31,15 +117,16 @@ test("the native chat header guards the bot name and right-hand controls from sc
   const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
   assert.ok(headerTitle);
   // The native title must leave space on both sides before live usage arrives.
-  assert.match(headerTitle, /<View style=\{nativeChatTitleStyle\}>/);
+  assert.match(headerTitle, /<ChatTitleSlot style=\{nativeChatTitleStyle\}>\{title\}<\/ChatTitleSlot>/);
   const slot = screen.match(/const nativeChatTitleStyle = \{(.*?)\} as const/s)?.[1];
   assert.ok(slot);
   assert.match(slot, /flexShrink: 1/);
   assert.match(slot, /paddingStart: Platform.OS === "ios" \? space.md : 0/);
   assert.match(slot, /paddingEnd: Platform.OS === "ios" \? space.xxl : space.sm/);
   assert.match(screen, /const title = <ChatTitle\b/);
-  // A project chat with one bot also opens its bot page.
-  assert.match(headerTitle, /bot && !group\s*\?\s*<ScrollToTopGuard>\{title\}<\/ScrollToTopGuard>\s*:\s*title/);
+  // The entire slot, including its padding, is protected for groups and single bots alike.
+  assert.match(screen, /const ChatTitleSlot = Platform.OS === "ios" \? ScrollToTopGuard : View/);
+  assert.doesNotMatch(headerTitle, /bot && !group/);
 });
 
 test("the header countdown leaves room for the title and names the cache for screen readers", async (t) => {

@@ -112,6 +112,9 @@ export function usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h, 
   };
 }
 
+// Only host tool definitions and invocation metadata carry this symbol, never model arguments.
+export const PREPARE_INTERACTION = Symbol("prepareInteraction");
+
 /** A tool Botkins gives a bot. `skipPermission` marks Botkins' own tools, which never ask. */
 export function defineTool(
   name,
@@ -131,9 +134,11 @@ export function defineTool(
     readOnly,
     annotations,
     sourceMeta,
+    interactionScope,
   },
 ) {
   const tool = {
+    ...(interactionScope && { [PREPARE_INTERACTION]: interactionScope }),
     name,
     description,
     ...(shortDescription ? { shortDescription } : {}),

@@ -474,7 +474,7 @@ test("text-only legacy and append syncs preserve live and every unchanged inner 
 });
 
 for (const optIn of [false, true]) {
-  test(`text-only waits respect 200 ms and release pending text with a step (appends ${optIn})`, async (t) => {
+  test(`text-only waits respect the healthy direct cadence (125 ms) and release pending text with a step (appends ${optIn})`, async (t) => {
     const { backend, link, phone } = await setup(t);
     const id = backend.state.chats[0].id;
     const received = [];
@@ -491,7 +491,7 @@ for (const optIn of [false, true]) {
     stream[id] += "b";
     backend.changed();
     await until(() => received.length === 2);
-    assert.ok(session.lastNews - first >= 200, "two text deliveries too close");
+    assert.ok(session.lastNews - first >= 115, "two text deliveries too close");
     await until(() => link.waiters.size === 1);
     stream[id] += "c";
     backend.changed();

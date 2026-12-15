@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/bw_root" android:layout_width="match_parent" android:layout_height="match_parent"
+  android:background="@drawable/botkins_widget_surface" android:orientation="horizontal"
+  android:gravity="center_vertical" android:padding="16dp">
+  <TextView android:id="@+id/bw_message" android:layout_width="0dp" android:layout_weight="1"
+    android:layout_height="wrap_content" android:text="@string/bw_choose" android:textSize="16sp"
+    android:textColor="#ffffff" android:fontFamily="sans-serif-medium" />
+  <ImageView android:layout_width="52dp" android:layout_height="48dp"
+    android:importantForAccessibility="no" android:src="@drawable/botkins_widget_coast" />
+</LinearLayout>

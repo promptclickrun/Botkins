@@ -575,6 +575,7 @@ export class Routines {
   update(chatId, data, now = Date.now(), actor = "owner", opts = {}) {
     const { chat, entry } = this.find(chatId);
     if (entry.proactive) throw new Error(MANAGED);
+    if (entry.widgetId) throw new Error("Edit this refresh from the saved widget in its original chat.");
     // Whoever changes it, the result may only go to a chat of the routine's creator.
     const deliver = data.deliver === undefined ? undefined : (deliveryField(data.deliver, this.ws, chat.botId, personOf(entry.createdBy)) ?? null);
     const notifyChange = this.notifyChange(chat.botId, data, actor, opts);
@@ -706,6 +707,7 @@ export class Routines {
         if (entry.enabled === false) entry.nextAt = upcoming(entry, now);
       }
     }
+    if (entry.widgetId) this.ws.panels.widgets.switched(entry, enabled);
     entry.enabled = enabled;
     // Pausing the routine Botkins keeps for a person is that person's own alerts switch: it is kept there, so it stays as they left it.
     if (entry.proactive) this.ws.proactive.routineSwitched(this.ws.chat(chatId), enabled);
@@ -758,6 +760,7 @@ export class Routines {
   duplicate(chatId, botId, now = Date.now(), createdBy) {
     const { chat, entry } = this.find(chatId);
     if (entry.proactive) throw new Error(MANAGED);
+    if (entry.widgetId) throw new Error("Create a new widget in chat instead of copying its refresh.");
     // A chat chosen on the old bot isn't the new bot's, so a copy for another bot goes to its latest chat.
     // Nor is a chosen chat kept when the copy's owner is not in it.
     const { chatId: picked, ...rest } = entry.deliver ?? {};
@@ -990,6 +993,9 @@ export class Routines {
         );
         if (run.proactive) Object.assign(item, { proactiveRunId: run.id, alert: this.ws.proactive.alertOf(run, proactiveCheck) });
         run.delivery = { to, itemId: item.id };
+      }
+      if (run.proactive && proactiveCheck?.receiptKeys) {
+        this.ws.proactive.receipt(chat.botId, personOf(maker), proactiveCheck.receiptKeys, Date.now());
       }
     } catch (error) {
       run.detail = "Not delivered: " + error.message;
@@ -1371,6 +1377,7 @@ export class Routines {
 
 /** Sends a schedule entry's prompt as a turn in its chat; the run carries `scheduleId`. A script routine runs its script first. */
 export function dispatch(ws, chat, entry, trigger, extra = {}) {
+  if (entry.widgetId) return ws.panels.widgets.dispatch(chat, entry, trigger);
   if (extra?.geofence && !isOwnerOnlyChat(ws, chat)) return Promise.resolve(null);
   if (entry.routine && entry.proactive) {
     // The gate decides, with no model, whether this tick wakes the bot for the person this routine is kept for (desktop/proactive.mjs).

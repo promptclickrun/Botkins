@@ -615,6 +615,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     if let flag = message["value"] as? Bool { value["value"] = flag }
     if message["fresh"] as? Bool == true { value["fresh"] = true }
     if let chat = message["chatId"] as? String, !chat.isEmpty, chat.count <= 200 { value["chatId"] = chat }
+    if command == "openOnPhone", let request = message["requestId"] as? String, !request.isEmpty, request.count <= 200 { value["requestId"] = request }
     var event: [String: Any] = ["command": value]
     if let revision = message["revision"] as? NSNumber { event["revision"] = revision.int64Value }
     if let sessionId = message["sessionId"] as? String, sessionId.count <= 200 { event["sessionId"] = sessionId }

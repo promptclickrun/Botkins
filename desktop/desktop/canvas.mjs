@@ -27,8 +27,17 @@ export function recordProgress(task, streaming = false) {
   delete task.liveCheck;
 }
 
-// A final block can replace its deltas. Keep the preview from just before it, not
-// the whole stream: the saved history stops growing but live thinking need not.
+// Activity and the rail read the opening, while the rolling preview needs the end.
+// For an oversized block, drop a chunk from the middle so later deltas can append.
+function liveBlockText(text) {
+  if (text.length <= REASONING_CAP) return text;
+  const start = text.slice(0, 1000);
+  const tail = text.slice(-REASONING_CAP / 2);
+  const boundary = tail.slice(0, 1000).search(/\s/);
+  return start + "\n\n… " + tail.slice(boundary + 1);
+}
+
+// A final block can replace its deltas. Keep the preview from just before it.
 function previewThought(task, id, text, delta) {
   const previous = task.thinkingBlock;
   const sameSpeaker = previous?.botId === task.speaker;
@@ -36,12 +45,11 @@ function previewThought(task, id, text, delta) {
     task.thinkingBlock = { id, botId: task.speaker, before: sameSpeaker ? task.thinking : "", started: Date.now(), text: "" };
   }
   const block = task.thinkingBlock;
-  block.text = reasoningPreview([{ text: delta ? block.text + text : text }]);
+  block.text = liveBlockText(delta ? block.text + text : text);
   task.thinking = reasoningPreview([{ text: block.before }, block]);
 }
 
-// Both clients draw the newest structured block when available. Project just the
-// live tail there too, without replacing the saved start of a long thought.
+// Project the current block without changing the saved history.
 export function liveReasoning(run, task) {
   const block = task.thinkingBlock;
   if (!block?.overflow || !task.thinking || block.botId !== task.speaker) return run.reasoning;

@@ -10,6 +10,19 @@ import { Credentials } from "../desktop/link/credentials.mjs";
 import { Failure } from "../desktop/link/tools.mjs";
 import { LOCKED, NOT_READY, SavedCredentials, holdsReference, trialToolDirs } from "../desktop/savedcredentials.mjs";
 import { drivers } from "../desktop/link/managers.mjs";
+import { splitWallet } from "../src/shared/wallet.ts";
+
+test("Wallet keeps existing and newly saved vault cards distinct even with matching last four", () => {
+  const first = { id: "a", source: "vault", kind: "payment-card", card: { last4: "0000" } };
+  const added = { ...first, id: "b" };
+  const linked = { ...first, source: "onepassword", id: "c" };
+  const other = { id: "d", source: "vault", kind: "id-card" };
+  const before = [first, linked, other];
+  assert.deepEqual(splitWallet(before).cards, [first]);
+  const { cards, remaining } = splitWallet([...before, added]);
+  assert.deepEqual(cards, [first, added]);
+  assert.deepEqual(remaining, [linked, other]);
+});
 
 /** Points a test's store at stand-in tools in `toolPath` (none when it is empty), as a trial run's link is. */
 function trialManagers(store, toolPath) {
@@ -210,6 +223,8 @@ test("errors arrive as one plain sentence; what a store adds beyond labels is dr
 });
 
 test("payment-card and id-card entries save multi-field secrets encrypted, expose only safe metadata, and resolve per-field references", async (t) => {
+  // Keep the short test values out of timestamps on disk, in lists and in search results.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
   const { dir, store, saved } = real(t);
   const PAN = "4111222233334444";
   const CVV = "842";
@@ -257,8 +272,7 @@ test("payment-card and id-card entries save multi-field secrets encrypted, expos
   );
 
   // Neither PAN, CVV, PIN, DL number, nor audit number appear in disk JSON or list().
-  // Strip numeric timestamps so a 3-digit CVV like "842" never collides with Date.now() (e.g. 1796842...).
-  const rawDisk = readFileSync(join(dir, "credentials.json"), "utf8").replace(/"(?:createdAt|updatedAt|lastUsedAt)":\s*\d+/g, "");
+  const rawDisk = readFileSync(join(dir, "credentials.json"), "utf8");
   for (const secret of [PAN, CVV, PIN, DL_NUM, DOC_NUM]) {
     assert.ok(!rawDisk.includes(secret), "credentials.json must not contain plaintext " + secret);
   }

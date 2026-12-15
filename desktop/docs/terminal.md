@@ -5,6 +5,7 @@ The terminal host runs Botkins as a service. You install, configure and operate 
 It runs on Linux (x64 and ARM64, with systemd) and on macOS. A small virtual machine with 1 vCPU and 1 GB of memory is sufficient.
 
 - [Install](#install)
+- [Connect an external agent](#connect-an-external-agent)
 - [Sign a model provider in](#sign-a-model-provider-in)
 - [Make a bot and talk to it](#make-a-bot-and-talk-to-it)
 - [Use an optional profile](#use-an-optional-profile)
@@ -178,6 +179,8 @@ To sign a provider out, run `botkins providers logout <provider>`. It removes th
 A paired phone does all of this too, from the provider's page in Settings › Models. It shows the code with a button that copies it and opens the page on the phone, asks for a code when the tool waits for one, takes a pasted token, and signs a provider out. When a provider's tool is missing, **Install on your computer** runs the install command that the provider names (for example `npm install -g @openai/codex`, which goes to `~/.npm-global` of the `botkins` user, so it needs no root). Only the owner's phone can do this. A sign-in started on the phone and one started in a terminal are the same kind, so a second one for the same provider waits until the first ends.
 
 ## Make a bot and talk to it
+
+Set `chatDisplay.realtimeReactions` to `off` to deliver emoji reactions with your next message. The default is `on`.
 
 ```sh
 botkins bots add "Nova" --role "Research partner" --instructions "Find sources. Say what is evidence and what is a guess."
@@ -401,6 +404,8 @@ botkins templates use inbox-sorter@botkins --name Sorter
 
 When the bot asks for an approval in `botkins chat`, the command shows the request on standard error and asks at a terminal. With no terminal it refuses the request: no flag approves one. A person approves a request at a terminal, in the app's window or on a phone. The service's call `chat.respond` refuses a yes (`approve`, `remember`) without the mark `{ "agreed": true }`. A no, a cancel and an answer to a question need none. A bot must never answer a request that waits in a chat: the person does.
 
+For a response group, `botkins chat` collects decisions before it asks whether to send them together. Only that final confirmation submits `submitGroup` with the agreement mark. Without a terminal or for a nested questionnaire, the group stays pending. Open it in the app to respond. A single approval cannot answer a group.
+
 Botkins, Pi and Copilot show the target of a file read or write. An edit preview shows the proposed removals and additions when the harness supplies them. In **Read** mode, a direct MCP call counts as a read only when the harness supplies trusted read-only metadata. Signing in to a server or naming a tool `read` does not make it read-only.
 
 An approval can be remembered only for the scope shown on the card, such as an absolute file path or an exact MCP server and tool. Pi's built-in MCP registry can report the server and read-only hint without reporting the original tool name. In that case Botkins does not offer to remember the approval. Managed requests still require a person's answer. **Assisted** review is provided by the Copilot runtime; Botkins and Pi still ask when Botkins' existing rules do not settle the call.
@@ -436,6 +441,7 @@ botkins chats delete "Fork of Plan" --yes
 - **`chats fork --at <number>` counts messages from 0.** Without it, the new chat holds the whole conversation. A group chat cannot be forked.
 - **A group chat has 2 to 6 bots**, each named once. Talk in it with `botkins chat <bot> --chat <id>`.
 - **A waiting message is named by its number or its id.** `botkins chats queue <chat>` lists the messages that wait for the chat to be free. `chats unqueue` takes one out of the line. `chats send-now` moves one to the front and sends it.
+- **Stop an external task.** Run `botkins chats stop <chat>` with the task's linked chat ID. On desktop or phone, choose **Stop task** in the task details or linked chat. The host cancels the active Inbox request and moves the task to Blocked. The CLI stops a concurrent local turn first. Use the Task Board to target the external request directly. `botkins service stop` shuts down the host instead.
 - **One helper or background command can be stopped alone.** `botkins chats stop-helper <chat>` lists the helpers and background commands of the chat's turn that work now, and `botkins chats stop-helper <chat> <id>` stops one of them: the turn goes on. Only Claude Code and GitHub Copilot can do it (the list says which items can); with the other model providers, only the whole turn stops (Ctrl-C in `botkins chat`). A helper's id is the id of the step that started it. A helper stopped so ends as Stopped, and the log has the chat's id.
 - **The sections are yours.** They are kept by the phone link, and a paired phone shows the same ones. They change nothing about a chat. `chats sections order` puts the named sections first, in that order. If the link is not ready (it is still opening), the commands say so: try again in a moment.
 - **The log names a chat by its id**, never by its title. A new section is in the log by its name. The line of `chats.project` has the mode that the chat has now after the id, for example `chats.project <id> (yolo)`.
@@ -550,6 +556,8 @@ botkins files find <chat> header --in /Users/me/Code
 ```
 
 - Use `botkins tasks list --status later` to find parked handoffs. If a linked turn or pipeline operation is still running, `botkins workers list` counts it until it ends. Only the linked turn can be stopped through the handoff.
+- **Project Inbox.** In a private project chat, the owner can ask a bot to list today's outstanding decisions. `task_inbox` completes an assignment, approves a task or sends it back. `workflow_inbox` approves or rejects a workflow step. Each decision uses a key from the current turn and records the bot. Other reviewers still vote. These tools cannot grant permissions, approve worktree setup or authorize purchases. Background runs cannot use them.
+- **Autonomous reviews.** Software (Autonomous) uses the selected reviewers. Without an explicit choice it prefers the task or Epic orchestrator, then the project coordinator. If Verify omits its verdict, a configured bot reviewer receives the result for review. Explicit human gates still go to the named people.
 - Use `botkins projects folder <project> <add|remove|default> <path>` to manage the ordered list. `botkins projects clone <owner/repo> [--parent <path>] [--project <project>]` clones on this host, creating a project when none is given. The default parent is the host user's home directory.
 - Save a project's mode with `projects edit <project> --mode plan` (or `default` or `yolo`). `projects chat` and `chats project` accept `--folder <path>`. A moved chat carries its transcript to the next session. `projects changes`, `diff` and `commit` also accept `--folder`.
 - **A project's folder is a path on this computer.** It must be one that the window's folder chooser can show a paired phone: in the home folder of the user that runs Botkins, or on a plugged-in disk (`botkins folders` lists what you can choose). `projects add <folder>`, `projects edit --folder` use the app's own check and its own refusal; there is no second rule. A folder that has a project is not added twice. `projects edit --no-folder` takes the folder away.
@@ -647,12 +655,15 @@ botkins mac-tools set mail read --yes
 - **Choose what helps.** Set `--rules <text>` or `--rules-file <path>` (`-` reads standard input) and `--deliver chat|feed`. On a wake, the bot considers preparation, connections, guidance, opportunities and alerts. Each suggestion needs current evidence, a reason and a concrete next step. Private conversations and goals are scoped to the bot and recipient. Bot-wide memory and connected accounts are owner sources. A shared Feed falls back to private chat. Team members whose role manages the bot can set up their own agent from their phone or window.
 - **Give feedback where the suggestion arrived.** Use 👍 or 👎 in chat, or the Feed card's up or down action. The command line offers `chats react` and `cards act`. Ratings teach the agent which interests and procedures to favor. A background check can finish quietly. Opening a message or leaving it unanswered supplies no training label.
 - **Interrupted checks.** A failed decision leaves the signal available for the next scheduled check. If verification is unavailable, the bot holds the alert without using the daily allowance. Connected accounts still follow your look-around schedule.
-- **Local checks and connected accounts.** If a local check finds nothing to suggest, the next look around can revisit items that are still open. It does not run early or repeat a reminder you already received.
+- **Discovery.** Look around sets the schedule for research. The bot can use authorized web search tools without waiting for an alert. With Personal context on, it can also search Feed headlines locally. Publishers do not receive your interests from that search. The list has a size limit, but no age cutoff. The bot can explain why an older item matters now. Set Look around to zero to disable connected lookups.
+- **Follow-up.** A bot can revisit an open question on the first eligible check after a time it chooses. It saves a lookup goal and source pointers instead of the original results. Access is checked again when it looks up the current state. Changed facts can prompt a new decision. Fixing a citation cannot change whether you get an alert.
+- **Improve on request.** In a private owner chat, ask the bot to hill climb toward a measurable goal. It compares one reversible change with a baseline, keeps or undoes the change, and tries again until it meets the goal or explains the blocker. Proactivity and automatic self-improvement can stay off on both the computer and the bot. In that case the bot measures the experiment directly and can log the result without collecting new turn history or scheduling a review.
+- **Choose a model.** Settings > Models > Default upkeep model applies to proactive discovery, verification, exclusions and Feed selection. Without an explicit choice, discovery uses the routine's model and verification uses the bot's low-cost model.
 - **Personal goals.** If only one of your bots watches personal context, new goals in your Goals space default to that bot. An explicit bot choice takes precedence. Checks consider the four most recently updated open goals for that bot, including deadlines and progress counts. Progress notes stay out of the check.
-- **Verify alerts.** Botkins uses the upkeep model you selected in Settings or, by default, the bot's low-cost model. It checks each claim against the cited records, including the source's notes. A saved goal can explain why an alert matters or guide an offer to help. It cannot confirm the event or its deadline. The model uses your proactive preferences, Feed Brief and feedback to rank up to four suggestions. Botkins delivers at most one per check. It checks the full set of cited records and signals for repeats, even if another bot listed them in a different order. If no model is available, the upkeep budget runs out or the verdict is unreadable, Botkins holds the alert with `verifier_unavailable`. See the bot's Proactive settings for recent holds.
+- **How the bot decides.** The bot weighs individual claims in context. A message can contain a direct request and a secondhand report. Your bot can act on the distinction by suggesting a reply without presenting the report as fact. It can also wait or stay quiet. Look in Proactive settings for the decision. If the model or budget is unavailable, Botkins records `verifier_unavailable`.
 - **Investigate a hold.** `botkins bots traces <bot> --run <runId>` shows the reason. Botkins may ask the model once to correct a record path or quote. Both calls count toward the same daily limit. With Proactive active, learning pauses after spending half the limit so verification can continue. Use `botkins bots learning <bot>` to see today's spend or add `--upkeep-limit <usd|default>` to change the limit.
-- **Choose source trust.** `botkins tools record-types <target> auto` lets the upkeep model judge the connection. Use `none` for leads only or a comma-separated list such as `calendar,task` to trust primary records of those types. For a Mac source or connected toolkit, add `--kind mac` or `--kind composio`. Trust does not grant access, allow writes or waive the evidence check.
-- **Inspect the result.** `botkins bots proactive <bot>` shows the rated count, preferred and retired approaches, and a planned follow-up when one exists. `--json` also includes recent decisions, their scores and the latest held-out evaluation. Two more positive than negative ratings promote a reusable combination of method, sources and steps. A two-vote deficit retires it. With at least six ratings, Botkins learns preferences from the older two thirds and checks them against the newest third. The history holds the last 80 delivered suggestions. `--reset` forgets the proactive settings, learned policy, skill history and scheduled follow-up for that bot.
+- **Guide source use.** `botkins tools record-types <target> auto` clears your guidance. Use `none` for caution or give comma-separated hints about what you trust the source for. Add `--kind mac` or `--kind composio` for those connections. Hints do not change access or restrict topics.
+- **Inspect the result.** `botkins bots proactive <bot>` shows ratings, approaches you found more or less helpful and a planned follow-up when one exists. `--json` includes recent decisions and the latest held-out evaluation. Ratings guide future choices. Only explicit exclusions silence a topic. `--reset` forgets the bot's proactive settings, feedback and scheduled follow-up.
 - The log has `preferences.set` with the key, `cache.clear`, `browser.clearProfile`, and `macTools.set` with the tool. Some lines also say the new value, because it says how many questions bots ask or how much room they have: `preferences.set approval to all`, `preferences.set access.allBots to on`, `preferences.set teamwork to on`, `preferences.set proactive.enabled to on`, and `macTools.set mail to read`. No other line has a value.
 
 ### Credentials, the vault, password managers and the rest of a provider
@@ -820,6 +831,8 @@ botkins team chat invite "Launch plan" Sam
 - **The socket's own call needs the mark.** `team.saveRole`, `team.saveGroup`, `team.moveMember`, `team.removeGroup` (when the move gives more), `team.approve`, `team.deny`, `team.revokeInvite`, `team.removeRole`, `team.removeMember` and `team.inviteToChat` refuse unless they carry `agreed: true`, which the commands give after the yes.
 - **The people in a chat.** `team chat list <chat>` shows who started a chat and who was invited. `team chat invite` and `team chat remove` change it. An invite makes the whole chat visible to one more person, so it shows who and which chat and asks (`--yes` with no terminal), and `team.inviteToChat` needs `agreed: true`. A person whose role cannot use the chat's bot cannot be invited: the link says so. The log names the chat's id and the person's id.
 - **The log has ids, never names.** A member's name is what a person typed when they asked to join, so a log line has the member's, role's, group's, invite's or request's id.
+- **External agents.** Use `botkins team external show` for IDs. Under `team external`, `invite --out <path>`, `credential-issue <agent> --out <path>` and `credential-rotate <id> --out <path>` write the one-time value to a new private file. Keep the file outside the project. Use `detail`, `role`, `access`, `setup` and `audit` to inspect or change access. Use `roles-save` to save a template. `roles-delete`, `invite-revoke`, `credential-revoke` and `revoke` require confirmation (`--yes` without a terminal).
+- **External tasks.** Use `--assignee external:<id>` or `--reviewer external:<id>` with `botkins tasks add` or `edit`. The agent needs task read and write access, plus project read access for project tasks. An external reviewer cannot review its own assignment. For a workflow agent step, set `config.actor` to `{ "kind": "external", "id": "<id>" }` and grant workflow read and run access. Saved credentials are unavailable to this step.
 
 ## Use an optional profile
 
@@ -1014,7 +1027,7 @@ botkins config edit
 | `link.port` | `47610` | The port of the phone link. Needs a restart. |
 | `link.announce` | `true` | Announce the host on the local network. Needs a restart. |
 | `link.addresses` | `[]` | More names or addresses, without a port, to offer phones in a pairing code. Needs a restart. |
-| `relay.enabled` | `false` | Away from home, through the relay. |
+| `relay.enabled` | `true` on new installs | Allows relay connections while phone access is on. Upgrades keep the saved setting. Older hosts without a relay choice stay off. `botkins relay off` keeps pairings and switches the default push service to generic alerts. |
 | `relay.url` | `https://relay.botkins.app` | The address of the relay. |
 | `relay.own` | `false` | The relay at `relay.url` runs on this server, and phones can reach the server only through it. A phone can then turn on screen access through the relay. Use it only for a server like that. Needs a restart. |
 | `providers.only` | `[]` | Start only these providers. Empty means all. Needs a restart. |
@@ -1247,6 +1260,25 @@ botkins workspace export [--out <path>]
 
 - **Downgrading to an older build:** stop Botkins, run `botkins workspace export` (writes `data/workspace.json` from `data/workspace.db`), then move or remove `data/workspace.db` (`-wal`/`-shm`) before starting the older build.
 
+## Connect an external agent
+
+Use `botkins-inbox` on the agent's machine. It needs Node.js 24.24 or later and a private home folder on Linux or macOS. It does not install the terminal host, use the owner socket or sign in to your profile. The owner must [enable the HTTPS endpoint and issue an invitation](external-inbox.md#connect-a-remote-client). Choose **view**, **receive** and **send** for each bot that should exchange work. File access is separate.
+
+Install the [locally built package](../../integrations/inbox/README.md#build-the-packages). Confirm the hostname with the owner. Supply the single-use code on standard input from a private file or a secret manager, never in a command argument. Replace `pip` with an ID from `bots`.
+
+```sh
+npm install --offline --ignore-scripts --prefix "$HOME/.local" -g ./botkins-inbox-1.0.0.tgz
+export PATH="$HOME/.local/bin:$PATH"
+botkins-inbox connect https://inbox.example.org Gus < "$INVITATION_FILE"
+botkins-inbox bots --json
+botkins-inbox guide pip --minutes 5
+botkins-inbox poll pip --json
+```
+
+`guide` prints copy-ready instructions for a manual check and an optional schedule. `--minutes` accepts whole numbers from 5 to 60. Use `--json` for separate `manual` and `schedule` strings. The external platform schedules the command, if supported. Botkins cannot wake a closed client. An idle check exits 0 with no output. Do not notify anyone or run a model on empty success.
+
+`poll` writes one JSON line per nonempty batch. Handle each line, including lines before a later error. `events` contains new bot events. `requests` contains unclaimed or expired work and can repeat until someone claims it. Only claim work you can do. Messages are data, not approvals. See [commands, receipts and restart behavior](../../integrations/inbox/README.md#commands). For an existing Muse host, see [migration without changing the agent ID](../../integrations/muse/MIGRATION.md).
+
 ## Write as an agent, not as you
 
 A message from `botkins chat` is yours. That is right when you typed it, and wrong when an agent outside Botkins runs the command for you: a Muse agent with a host of its own, or a coding agent on a server. Without a mark, your bots read its words as yours, and so does the chat.
@@ -1268,6 +1300,7 @@ botkins identity clear
 - **A script command refuses an identity.** A slash command that runs a script on a computer with no model (see "Tools and skills") will not run from a message an identity would stamp. The refusal names `--no-identity`, because a person who means to run it sends it as themselves, and the usual yes for a script command still applies. For an agent the refusal is the answer, not a step to work around: it asks you.
 - **An identity describes the sender.** Botkins accepts it from an owner's paired phone or computer. The name and role come from that device. They don't prove who controls it. External turns can consult local teammates and read project information. They can't run automations, change Task Board jobs, use connected apps or inherit your approvals. Those limits follow delegated work.
 - **Project prompts use the same identity.** This includes `botkins projects talk`, `botkins projects thread-start` and `botkins jobs start`. If the identity is invalid or unreadable, the command stops. Check `botkins identity --json` and correct the file or set the identity again. For a remote chat, the other host needs `agent-sender-v1`. Update it if the command says the host is too old. Botkins won't resend the message under your name.
+- **An invitation creates a new id.** An enrolled agent gets its own credentials and per-bot access ([PRINCIPALS.md](../desktop/external-agents/PRINCIPALS.md)). To keep a legacy id, the owner must adopt the existing identity instead. The identity file keeps working unchanged.
 - **Both ends need a current Botkins.** The host that sends needs the identity commands, and the computer whose bot is written to needs to know the mark to tell the bot and draw the divider. Check one message after setting it: `botkins chats messages <chat> --json` shows a `from` with `"kind": "agent"` and `"via": "external"` on the message, and the bot can say who it understands is writing.
 
 ## Scripts and JSON
@@ -1382,6 +1415,7 @@ This does not protect against a person who is root on the computer while it runs
 The terminal host runs the workspace without an Electron window. These features depend on the host and its display.
 
 - Viewing and controlling the screen from a phone, unless the service has an X11 display. See [A screen without Docker](#a-screen-without-docker).
+- Only the owner's desktop app or paired phone can read or change Wallet contact details and addresses. Neither `botkins payments` nor the control socket gives agents or terminal users access to the profile.
 - Unlocking a password manager, choosing one of its items, linking a saved credential to a field of it, attaching saved credentials to a workflow step (`workflowCredentialChoices` / `config.credentials`), and using a saved credential by reference. The owner agreed to this on 2026-11-21: "nothing that reaches a saved secret runs from the command line, so unlocking a password manager and using a saved credential by reference stay in the window and on the phone." These need a person at the app, because the terminal host's socket cannot know that a person is there.
 - The app window draws side panes, HTML apps and the website viewer. A phone draws its own side panes. On a Linux host with Chromium and an X11 display, the bot can fill an approved credential into the browser on that screen.
 - File and folder dialogs, opening a file or a link on the computer, and the clipboard. A phone uses the calls that need no dialog.
@@ -1453,5 +1487,7 @@ Botkins supports [Agentic Commerce Protocol checkout](https://github.com/agentic
 Direct purchase requires a `ready_for_payment` checkout with selected fulfillment and one compatible Stripe `dev.acp.tokenized.card` handler. The seller must supply its Stripe business profile and accept a Shared Payment Token directly. A browser Link Pay Token or an `acct_` ID cannot substitute for it. When the seller needs more buyer details, requires a separate delegation service or uses another handler, use the merchant's checkout page if available. A quote alone never places an order.
 
 Use `botkins payments acp-disconnect <hostname>` to remove the key. `merchant_discover` prefers a connected ACP merchant. Specify `protocol: "ucp"` to use Shopify UCP instead.
+
+For [cross-store Shopify discovery](purchase-flows.md#find-a-seller-across-shopify-stores), allow Shopping in a private owner chat. `merchant_global_search` and `merchant_global_product` need no payment connection or separate MCP setup. Use `merchant_search` for a single known store.
 
 WebMCP is separate from ACP. On a supported Link checkout, Botkins looks for `get_link_pay_token_merchant` and `set_link_pay_token` in the verified document. The browser must expose these tools. Botkins does not expose arbitrary page tools to the model. Payment review and Link approval still apply.

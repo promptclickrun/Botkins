@@ -923,6 +923,12 @@ export function ChatDisplaySettings({
         onChange={syncTools}
       />
       <SwitchRow
+        label="Real-time emoji reactions"
+        help="When off, your bot sees reactions with your next message."
+        checked={settings.chatDisplay?.realtimeReactions !== false}
+        onChange={(realtimeReactions) => void change({ chatDisplay: { realtimeReactions } }).catch(fail)}
+      />
+      <SwitchRow
         label="Show routine chats"
         help="List chats that routines start."
         checked={!!settings.showRoutineChats}
@@ -1000,7 +1006,7 @@ export function ChatDisplaySettings({
           {projects.map(p => <option key={p.id} value={projectRef(windowState, p)}>{p.name}{p.hostName && ` · ${p.hostName}`}</option>)}
         </select>}
       </Row>
-      <Row label="Pinned bots in Inbox">
+      <Row label="Chats in Inbox">
         {id => <select id={id} value={settings.inboxPinView ?? "half"} onChange={e => {
           saveChatDisplay({ inboxPinView: e.target.value === "full" ? "full" : "half" });
         }}>

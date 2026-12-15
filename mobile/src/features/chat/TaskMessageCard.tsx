@@ -3,7 +3,9 @@ import { StyleSheet, View } from "react-native";
 import type { useMessageLinks } from "@/features/artifacts/data";
 import { messageParts } from "@/features/artifacts/logic";
 import { clockTime } from "@/state/time";
-import { Markdown, radius, space, T, Tap, useTheme } from "@/ui";
+import { Markdown, space, T, Tap, useTheme } from "@/ui";
+import { taskSurface } from "../../../../desktop/src/shared/messageSurfaces";
+import { A2uiSurface } from "./A2uiSurface";
 import type { TaskChatCard } from "../../../../desktop/src/shared/taskChatCard";
 import { useFeedLook } from "./feedLook";
 import { type FoldHold, useAnchoredFold } from "./FoldRow";
@@ -52,21 +54,9 @@ function TaskSection({ id, section, links, hold }: ContentProps & { section: Tas
 }
 
 export function TaskMessageCard({ id, card, recipient, time, links, hold }: ContentProps & { card: TaskChatCard; recipient?: string; time?: number }) {
-  const { colors } = useTheme();
-  const people = recipient && recipient !== card.sender ? (card.sender ? `${card.sender} → ${recipient}` : `To ${recipient}`) : card.sender;
-  const meta = [people, time && clockTime(time)].filter(Boolean).join(" · ");
   return (
-    <View style={{ backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, borderCurve: "continuous", padding: space.lg, paddingBottom: card.sections.length ? space.xs : space.lg }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "baseline", columnGap: space.sm, rowGap: space.xs }}>
-        <T variant="subhead" weight="700" color={card.warning ? "warning" : "muted"}>{card.label}</T>
-        {!!meta && (
-          <T variant="footnote" color="muted" accessibilityLabel={meta.replace(" → ", " to ")} style={{ flexShrink: 1, fontVariant: ["tabular-nums"] }}>
-            {meta}
-          </T>
-        )}
-      </View>
-      <T variant="title3" accessibilityRole="header" style={{ marginTop: space.sm }}>{card.title}</T>
-      {!!card.stage && <T variant="footnote" color="muted" style={{ marginTop: space.xs }}>{card.stage}</T>}
+    <View>
+      <A2uiSurface rich chatId="" surface={taskSurface(id, card, recipient, time ? clockTime(time) : undefined)} />
       {!!card.body && (
         <View style={{ marginTop: space.sm }}>
           <TaskText id={id + ":task"} text={card.body} links={links} />

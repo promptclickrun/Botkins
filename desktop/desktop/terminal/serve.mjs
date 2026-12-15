@@ -102,7 +102,7 @@ export async function startService({ paths, version, trial = false, reach = !tri
       // For a container, whose own address no phone can reach: BOTKINS_PAIR_ADDRESS adds the
       // server's address for this start, and BOTKINS_LINK_PORT sets the port, which has to be the
       // one the container publishes (a phone uses the link's own port at every address).
-      link: { port: /^\d{1,5}$/.test(env.BOTKINS_LINK_PORT ?? "") ? Number(env.BOTKINS_LINK_PORT) : config.link.port, extraHosts: [...config.link.addresses, ...(env.BOTKINS_PAIR_ADDRESS ? [env.BOTKINS_PAIR_ADDRESS.replace(/:\d+$/, "")] : [])], announce: trial ? false : config.link.announce, relayOwn: config.relay.own },
+      link: { deferStart: true, port: /^\d{1,5}$/.test(env.BOTKINS_LINK_PORT ?? "") ? Number(env.BOTKINS_LINK_PORT) : config.link.port, extraHosts: [...config.link.addresses, ...(env.BOTKINS_PAIR_ADDRESS ? [env.BOTKINS_PAIR_ADDRESS.replace(/:\d+$/, "")] : [])], announce: trial ? false : config.link.announce, relayOwn: config.relay.own },
     });
     remote = new RemoteHosts({
       file: `${paths.dataDir}/remote-hosts.json`,
@@ -209,9 +209,11 @@ export async function startService({ paths, version, trial = false, reach = !tri
       if (profile.token()) void profile.bindAll().catch((error) => log.error("Profile bind: " + error.message));
       bump();
     });
-    // The link's own start comes first: two starts at once would both try to take the port.
-    await runtime.listening;
+    // Apply offline config changes before opening any socket with a stale relay choice.
     await apply(config);
+    runtime.link.on("relaySetting", (enabled) => {
+      if (enabled !== config.relay.enabled) config = saveConfig(paths.config, { ...config, relay: { ...config.relay, enabled } });
+    });
     if (profile.token()) void profile.ensureLocalHost({ existing: !!runtime.workspace.state.bots.length || !!runtime.workspace.state.chats.length || !!runtime.workspace.nodeHost?.enabled }).catch((error) => log.error("Profile local host: " + error.message));
     if (profile.token()) void profile.bindAll().catch((error) => log.error("Profile bind: " + error.message));
     service.stop = stop;

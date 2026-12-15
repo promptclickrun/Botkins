@@ -1,6 +1,6 @@
 // The image generation item in a chat (src/shared/imageGen.ts), shared with the phone: which state
 // shows what, the item's aspect ratio and grid, several images, reduced motion and a generation that
-// was cut off. The phone runs these same cases (mobile/tests/image-gen-view.test.ts imports this file).
+// was cut off. The phone runs these same cases (mobile/tests/desktop-shared.test.ts imports this file).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { IMAGE_ASPECTS, IMAGE_GEN_CAPABILITY, MAX_IMAGES, aspectOf, imageGenLayout, imageGenView, shortPrompt } from "../src/shared/imageGen.ts";

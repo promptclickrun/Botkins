@@ -3,7 +3,7 @@
 // working ones first, then newest), each row's one-line progress preview, the words at its right
 // ("Running · 45s", "Finished 3m ago"), and a worker's history read as a conversation (its task,
 // then its steps, thinking and messages in time order, then its reply or how it ended).
-// The phone runs these same cases (mobile/tests/child-work-tree.test.ts imports this file).
+// The phone runs these same cases (mobile/tests/desktop-shared.test.ts imports this file).
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

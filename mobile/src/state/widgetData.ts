@@ -3,8 +3,11 @@
 // widgets again; nothing in it leaves the phone. Each paired computer keeps its own part, so a widget
 // for a Botkin on another computer still shows it. No React Native imports: tests/widgets.test.ts runs it.
 import type { Bot, ChatSummary, ModelInfo, PanelBlock, PanelView, ProviderUsage, RunSummary, SpaceSummary } from "@/link/types";
+import { currentRequest } from "../../../desktop/src/shared/inboxDecisions";
+import { inboxDay } from "../../../desktop/src/shared/inboxUpdates";
 import { activityLabel, type AvatarState, botActivity, chatActivity } from "./sessionActivity";
 import type { QuietLive } from "./store";
+import type { HomeWidget } from "../../../desktop/src/shared/homeWidgets";
 
 /** A Botkin as a widget draws it. `state` is the avatar's state (sessionActivity.ts); `label` its words, else the role. */
 export type WidgetBot = {
@@ -24,6 +27,8 @@ export type WidgetBot = {
   chat?: { id: string; title: string; startedAt?: number };
   /** What the Botkin asks the person, when it does. */
   ask?: string;
+  /** The live non-node request id to open directly when tapped. */
+  requestId?: string;
 };
 /** One of a Botkin's newest chats. Times are Unix seconds. */
 export type WidgetChat = { id: string; title: string; provider?: string; state: "working" | "needs-you" | "done" | "failed" | "idle"; label: string; startedAt?: number; finishedAt?: number };
@@ -47,6 +52,7 @@ export type WidgetPanel = {
 };
 export type WidgetComputer = {
   name: string;
+  widgets?: HomeWidget[];
   /** When this part was written, in Unix seconds. */
   at: number;
   bots: WidgetBot[];
@@ -59,7 +65,7 @@ export type WidgetComputer = {
   /** The panels of the person's spaces, pinned spaces first. A space the phone has not read since it started keeps the panels it had. */
   panels?: WidgetPanel[];
 };
-export type WidgetSnapshot = { v: 1; at: number; inUse?: string; computers: Record<string, WidgetComputer> };
+export type WidgetSnapshot = { v: 1; at: number; inUse?: string; computers: Record<string, WidgetComputer>; mission?: import("./mission").Mission };
 
 const secs = (ms: number) => Math.floor(ms / 1000);
 const WORKING = new Set<AvatarState>(["thinking", "planning", "browsing", "coding", "working", "talking", "listening", "retrying"]);
@@ -87,6 +93,7 @@ type Input = {
   now: number;
   /** The panels a widget can show (`panelParts`). */
   panels?: WidgetPanel[];
+  widgets?: HomeWidget[];
 };
 
 // ── A panel as a widget shows it ────────────────────────────────────────────────────────────────
@@ -231,15 +238,16 @@ export function ownChats(chats: ChatSummary[], botIds: string[]): Map<string, Ch
 }
 
 /** One computer's part of the snapshot. */
-export function computerPart({ name, bots, chats, runs, live, defaultProvider, models, usage, look, now, panels }: Input): WidgetComputer {
+export function computerPart({ name, bots, chats, runs, live, defaultProvider, models, usage, look, now, panels, widgets }: Input): WidgetComputer {
   const latest = latestRuns(runs);
   const chatParts: Record<string, WidgetChat[]> = {};
   const shown = bots.filter((bot) => !bot.hidden);
   // Pinned first, then the computer's own order (shared with the desktop app).
   const ordered = [...shown.filter((bot) => bot.pinned), ...shown.filter((bot) => !bot.pinned)];
   const own = ownChats(chats, ordered.map((bot) => bot.id));
+  const day = inboxDay(now);
   const out: WidgetBot[] = ordered.map((bot) => {
-    const state = botActivity(live, chats, bot.id);
+    const state = botActivity(live, chats, bot.id, day);
     // All of the bot's chats: the widget previews three, but the chat at work may be further down.
     const mine = own.get(bot.id)!;
     chatParts[bot.id] = mine.slice(0, 3).map((chat) => {
@@ -259,7 +267,8 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
         ...(run?.finished && run.status !== "Working" && { finishedAt: secs(run.finished) }),
       };
     });
-    const request = live?.requests.find((item) => item.botId === bot.id);
+    const request = live?.requests.find((item) => item.botId === bot.id && currentRequest(item, day));
+    const ask = request ? (request.kind === "secure" ? "Open Botkins for secure input." : request.title) : undefined;
     const busy = request ? chats.find((chat) => chat.id === request.chatId) : mine.find((chat) => live?.active.includes(chat.id));
     const busyRun = busy ? latest.get(busy.id) : undefined;
     const lookNow = look(bot);
@@ -278,7 +287,8 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
       label: activityLabel(state) || bot.role,
       ...(bot.pinned && { pinned: true as const }),
       ...(busy && (request || state !== "idle") && { chat: { id: busy.id, title: busy.title || "New chat", ...(busyRun?.status === "Working" && { startedAt: secs(busyRun.time) }) } }),
-      ...(request && { ask: request.title }),
+      ...(ask && { ask }),
+      ...(request && !request.nodeJob && { requestId: request.id }),
     };
   });
   const names: Record<string, string> = {};
@@ -291,6 +301,7 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
     ...(usage?.items && { usage: usage.items, ...(usage.fetchedAt && { usageAt: secs(usage.fetchedAt) }) }),
     models: names,
     ...(panels?.length && { panels }),
+    ...(widgets?.length && { widgets }),
   };
 }
 
@@ -323,7 +334,7 @@ export function withComputer(
 export const sameSnapshot = (a: WidgetSnapshot | undefined, b: WidgetSnapshot) => !!a && changedKinds(widgetPrints(a), widgetPrints(b)).length === 0;
 
 /** The widget kinds the app reloads when what they show changes (targets/widgets). */
-export const WIDGET_KINDS = ["BotkinsBot", "BotkinsCrew", "BotkinsUsage", "BotkinsPanel"] as const;
+export const WIDGET_KINDS = ["BotkinsBot", "BotkinsCrew", "BotkinsUsage", "BotkinsPanel", "BotkinsCustom", "BotkinsMission"] as const;
 export type WidgetKind = (typeof WIDGET_KINDS)[number];
 /** What each widget kind reads from a snapshot, as one string per kind, without the times it was written. */
 export type WidgetPrints = Record<WidgetKind, string>;
@@ -338,6 +349,7 @@ export function widgetPrints(snapshot: WidgetSnapshot): WidgetPrints {
   let crew = head;
   let usage = head;
   let panel = head;
+  let custom = "";
   for (const id of Object.keys(snapshot.computers).sort()) {
     const c = snapshot.computers[id]!;
     const name = id + ":" + JSON.stringify(c.name);
@@ -348,8 +360,12 @@ export function widgetPrints(snapshot: WidgetSnapshot): WidgetPrints {
     crew += name + bots + ";";
     usage += name + used + ";";
     panel += name + JSON.stringify(c.panels ?? null) + ";";
+    if (c.widgets?.length) custom += name + JSON.stringify(c.widgets) + ";";
   }
-  return { BotkinsBot: bot, BotkinsCrew: crew, BotkinsUsage: usage, BotkinsPanel: panel };
+  // Renew unchanged live data at most once per ten-minute window.
+  const m = snapshot.mission;
+  const mission = m ? JSON.stringify({ ...m, at: Math.floor(m.at / 600) }) : "";
+  return { BotkinsBot: bot, BotkinsCrew: crew, BotkinsUsage: usage, BotkinsPanel: panel, BotkinsCustom: custom, BotkinsMission: mission };
 }
 
 /** The widget kinds whose data differs between two sets of prints (all of them when there was none before). */

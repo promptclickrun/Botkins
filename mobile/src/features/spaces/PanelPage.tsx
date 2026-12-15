@@ -7,10 +7,12 @@ import { useEffect } from "react";
 import { Alert, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openChat } from "@/features/chat/navigate";
+import { onBar } from "@/features/all/open";
+import { useApp } from "@/state/store";
 import type { PanelView, SpaceSummary } from "@/link/types";
-import { useCan } from "@/state/hooks";
+import { useCan, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Blocks, EmptyState, Glass, Loading, Page, slopFor, space as gap, T, Tap, useTheme } from "@/ui";
+import { Blocks, EmptyState, Glass, Loading, slopFor, space as gap, T, Tap, useTheme } from "@/ui";
 import { markItemSeen, openVersions, panelState, setPanelPinned, sharePanelSnapshot, usePanelPinned, usePanelSqliteSupported, useSpace, useSpaceContent } from "./data";
 import { isApp, noteBadge, panelLayout } from "./logic";
 
@@ -53,7 +55,7 @@ function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: Spa
   const remove = () =>
     Alert.alert("Remove " + panel.title + "?", undefined, [
       { text: "Cancel", style: "cancel" },
-      { text: "Remove panel", style: "destructive", onPress: () => void attempt(api.changePanel(panel.id, "delete").then(() => true), "Panel removed").then((done) => done && router.canGoBack() && router.back()) },
+      { text: "Remove panel", style: "destructive", onPress: () => void attempt(api.changePanel(panel.id, "delete").then(() => true), "Panel removed").then((done) => done && goBack()) },
     ]);
   return (
     <MenuView
@@ -99,19 +101,15 @@ function NotesButton({ count, onPress }: { count: number; onPress: () => void })
   );
 }
 
-/** Floating glass controls pinned at the top corners: back on the left; notes, pin, menu on the right. */
-function FloatingControls({ panel, space, first, last, notes, top }: { panel: PanelView; space: SpaceSummary; first: boolean; last: boolean; notes: boolean; top: number }) {
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace(onBar("spaces") ? "/spaces" : "/place/spaces");
+}
+
+function PanelBack({ top }: { top: number }) {
   const { colors } = useTheme();
-  const pinned = usePanelPinned(space.id, panel.id);
-  const goBack = () => {
-    if (router.canGoBack()) router.back();
-    else router.replace("/(tabs)/spaces" as Href);
-  };
   return (
-    <View
-      pointerEvents="box-none"
-      style={{ position: "absolute", top, left: gap.md, right: gap.md, zIndex: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
-    >
+    <View style={{ position: "absolute", top, left: gap.md, zIndex: 10 }}>
       <Tap onPress={goBack} sink={0.92} hitSlop={slopFor(GLASS_SIZE)} accessibilityLabel="Back" accessibilityRole="button">
         <View pointerEvents="none">
           <Glass interactive style={{ width: GLASS_SIZE, height: GLASS_SIZE, borderRadius: GLASS_SIZE / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
@@ -119,6 +117,15 @@ function FloatingControls({ panel, space, first, last, notes, top }: { panel: Pa
           </Glass>
         </View>
       </Tap>
+    </View>
+  );
+}
+
+function FloatingControls({ panel, space, first, last, notes, top }: { panel: PanelView; space: SpaceSummary; first: boolean; last: boolean; notes: boolean; top: number }) {
+  const { colors } = useTheme();
+  const pinned = usePanelPinned(space.id, panel.id);
+  return (
+    <View style={{ position: "absolute", top, right: gap.md, zIndex: 10 }}>
       <Glass interactive style={{ height: GLASS_SIZE, borderRadius: GLASS_SIZE / 2, flexDirection: "row", alignItems: "center", paddingHorizontal: 4, overflow: "hidden" }}>
         {notes && <NotesButton count={panel.notes?.length ?? 0} onPress={() => openNotes(space.id, panel.id)} />}
         <Tap
@@ -142,7 +149,9 @@ export default function PanelPage() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const space = useSpace(spaceId);
-  const { content, loading } = useSpaceContent(spaceId);
+  const { content, loading, error, retry } = useSpaceContent(spaceId);
+  const synced = useApp(state => state.synced);
+  const online = useOnline();
   const canUse = useCan("today", "use");
   const panelSqlite = usePanelSqliteSupported();
   const panels = content?.panels ?? [];
@@ -153,21 +162,26 @@ export default function PanelPage() {
   useEffect(() => {
     if (spaceId && id && updatedAt !== undefined && updatedAt > seenBefore) markItemSeen(spaceId, id, updatedAt);
   }, [spaceId, id, updatedAt, seenBefore]);
+  const controlsTop = insets.top + gap.xs;
+  const contentTop = controlsTop + GLASS_SIZE + gap.sm;
   if (!space || !panel) {
     return (
-      <Page title="Panel">
-        <Stack.Screen options={{ headerShown: true }} />
-        {loading && space ? <Loading /> : <EmptyState title="This panel no longer exists." />}
-      </Page>
+      <View onAccessibilityEscape={goBack} style={{ flex: 1, backgroundColor: colors.canvas }}>
+        <PanelBack top={controlsTop} />
+        <ScrollView contentContainerStyle={{ paddingTop: contentTop, paddingHorizontal: gap.xl, paddingBottom: insets.bottom }}>
+          {!online ? <EmptyState title="This computer is offline" />
+            : error ? <EmptyState title="Couldn't load this panel" text={error} action="Try again" onAction={retry} />
+            : !synced || (loading && space) ? <Loading /> : <EmptyState title="This panel no longer exists." />}
+        </ScrollView>
+      </View>
     );
   }
   const index = panels.indexOf(panel);
   const acts = space.can === "own" || space.can === "edit";
   const layout = panelLayout(panel, acts);
-  const controlsTop = insets.top + gap.xs;
-  const contentTop = controlsTop + GLASS_SIZE + gap.sm;
   return (
-    <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+    <View onAccessibilityEscape={goBack} style={{ flex: 1, backgroundColor: colors.canvas }}>
+      <PanelBack top={controlsTop} />
       <Stack.Screen options={{ headerShown: false }} />
       {layout.fill ? (
         // Edge-to-edge full-screen HTML app: background extends under the status bar and floating glass controls.

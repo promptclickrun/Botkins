@@ -1,7 +1,7 @@
 // A turn's work as story lines (src/shared/workStory.ts), shared with the phone: one line for each
 // stretch of work between two thoughts, a failed step as a line of its own, the folded line under a
 // reply and what a screen reader hears, and Settings › Chat › Work in chat read from the old pair of
-// choices (Steps and Thinking). The phone runs these same cases (mobile/tests/work-story.test.ts).
+// choices (Steps and Thinking). The phone runs these same cases (mobile/tests/desktop-shared.test.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { activeThoughtParagraph, errorExcerpt, latestThoughtParagraph, pairOfWork, plainNote, settleWorkSwitches, spokenTime, storyLines, syncedSwitches, syncedWork, workFromPair, workLine, workTime } from "../src/shared/workStory.ts";

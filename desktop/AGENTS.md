@@ -28,6 +28,8 @@ Owners on a trusted phone or remote computer need the same controls as in the lo
 
 Keep `src/shared/` self-contained. The phone builds the same TypeScript. Do not import from outside that directory or use React, Electron, DOM or native APIs there. Check affected tests in `test/` and `../mobile/tests/`.
 
+For shared timers, polling and Link updates, check the [energy cost on the phone](../ENERGY.md). Compare how requests, bytes or renders scale with the number of chats and paired devices.
+
 ## The rail over the message box and the Agents panel
 
 Register each new segment from its own module with `registerRailSegment(key, hook)` at load time. Keep order, visibility and wording in `src/shared/contextRail.ts`. Read the chat through `usePublishRailChat`.

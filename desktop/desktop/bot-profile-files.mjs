@@ -59,9 +59,11 @@ export function readProfile(ws, botId, file) {
   }
 }
 
-export function writeProfile(ws, botId, { file, previous, text }) {
+export function writeProfile(ws, botId, { file, text, expectedText }) {
   if (typeof text !== "string" || Buffer.byteLength(text) > maxBytes) throw new Error("Use Markdown text up to 64 KiB.");
-  if (readProfile(ws, botId, file) !== previous) throw new Error("The profile file changed. Read it again before saving.");
+  // Even unconditional writes must reject links, non-regular files and oversized targets.
+  const current = readProfile(ws, botId, file);
+  if (expectedText !== undefined && current !== expectedText) throw new Error(PROFILE_CONFLICT);
   const path = profilePath(ws, botId, file, true);
   const tmp = path + "." + randomUUID() + ".tmp";
   try {
@@ -105,8 +107,7 @@ export function botProfileView(ws, botId) {
 export function setBotProfileFile(ws, botId, file, previous, text) {
   if (typeof previous !== "string") throw new Error("Give the text the file had when you opened it.");
   if (!profileFiles.includes(file)) throw new Error("Choose a bot profile file: " + profileFiles.join(", "));
-  if (readProfile(ws, botId, file) !== previous) throw new Error(PROFILE_CONFLICT);
-  writeProfile(ws, botId, { file, previous, text });
+  writeProfile(ws, botId, { file, text, expectedText: previous });
   ws.save?.();
   return { file, text: readProfile(ws, botId, file) };
 }

@@ -1,7 +1,10 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { dropRecipe } from "./recipeStudio";
-import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote } from "lucide-react";
+import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Wrench, PencilLine } from "lucide-react";
+import type { DraftAttachment } from "./draftStore";
+import { useAsk, useMenu } from "./Pages";
+import { SketchDialog } from "./SketchDialog";
 import { Glass } from "glisse";
 import {
   MAX_MENTIONS,
@@ -18,7 +21,7 @@ import {
 import type { Attachment, Bot, BotLook, BotVoice, Capability, MentionInput } from "./types";
 import { addRef, MAX_RAIL_REFS, refLabel, type RailRef } from "./shared/composerRail";
 import { promptSegments, referenceLabels, tagDeletion, tagLabels } from "./shared/promptTags";
-import { catalogWithOptions, insertTag, slashMenu } from "./shared/composerSlash";
+import { catalogWithOptions, insertTag, slashArgumentHint, slashMenu } from "./shared/composerSlash";
 import {
   filterSlashOptions,
   sharedCatalogCache,
@@ -48,6 +51,8 @@ const NO_MENTIONS: DraftMention[] = [];
 const NO_REFS: RailRef[] = [];
 
 type Props = {
+  /** Shared by the two workspace composers when switching views. */
+  attachments?: [DraftAttachment[], (next: DraftAttachment[] | ((current: DraftAttachment[]) => DraftAttachment[])) => void];
   botId: string;
   chatId?: string;
   /** The window's view generation (state.remote.selection), for the voice buttons: an action is bound to the view it was made in. */
@@ -137,6 +142,7 @@ export default function Composer({
   startChat,
   agent,
   noVoice,
+  attachments,
   textOnly,
 }: Props) {
   const [focused, focus] = useState(false);
@@ -151,6 +157,10 @@ export default function Composer({
   const [choices, setChoices] = useState<Capability[]>(() => sharedCatalogCache.peek(botId, chatId, sourceKey)?.choices ?? []);
   // Remember picked capabilities locally so inline tags & nested subcommands stay highlighted even while the catalog refreshes.
   const [pickedCaps, setPickedCaps] = useState<Capability[]>([]);
+  // Picks belong to this draft, even when a command clears it without starting a turn.
+  useEffect(() => {
+    if (!draft && pickedCaps.length) setPickedCaps([]);
+  }, [draft, pickedCaps.length]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
@@ -199,7 +209,12 @@ export default function Composer({
   const hasSlashText = /(?:^|[\s(\[{])\//.test(draft);
   const show = showCatalog;
   const side = isSideCommand(draft);
-  const [files, setFiles] = useState<Attachment[]>([]);
+  const localFiles = useState<DraftAttachment[]>([]);
+  const menu = useMenu();
+  const dialogs = useAsk();
+  const [sketch, setSketch] = useState(false);
+  useEffect(() => setSketch(false), [selection, chatId]);
+  const [files, setFiles] = attachments ?? localFiles;
   const [attachError, setAttachError] = useState("");
   const [dragging, setDragging] = useState(false);
   const reply = useContext(QuoteContext);
@@ -208,7 +223,9 @@ export default function Composer({
   const triggerOpen = focused && !dismissed && !!trigger;
   const found = useMentionables(triggerOpen || /(?:^|[\s([{])#/.test(draft), chatId, botId);
   const pulls = useProjectPulls(listPulls && triggerOpen && trigger?.sigil === "#" ? chatId : undefined, trigger?.query ?? "");
-  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, found.data, members, pulls.value?.items, people, teammates) : [];
+  const records = found.data?.externalNames && trigger && draft.slice(0, trigger.start).trim()
+    ? { ...found.data, externalNames: undefined } : found.data;
+  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, records, members, pulls.value?.items, people, teammates) : [];
   // Spaces are allowed while the text still matches something.
   const mentioning = triggerOpen && (!/\s/.test(trigger!.query) || mentionChoices.length > 0 || pulls.loading);
   const mentionAt = Math.min(index, Math.max(0, mentionChoices.length - 1));
@@ -272,10 +289,9 @@ export default function Composer({
     return () => clearTimeout(t);
   }, [stopPhase]);
   // Enter guides an active reply. Queue explicitly saves a separate turn.
-  const hasContent = !!draft.trim() || mentions.some(m => m.kind === "board");
-  const ready = hasContent || files.length > 0;
+  const ready = !!draft.trim() || mentions.some(m => m.kind === "board") || files.length > 0;
   const noFiles = noFilesWhy({ textOnly, group: !!members?.length });
-  function addFiles(list: Attachment[]) {
+  function addFiles(list: DraftAttachment[]) {
     if (!canUpload) return;
     if (noFiles) {
       setAttachError(noFiles);
@@ -380,11 +396,16 @@ export default function Composer({
     stopTyping();
     setAttachError("");
     const submittedFiles = files;
+    if (files.length && (!canUpload || noFiles || files.length > PASTE_MAX_FILES)) {
+      setAttachError(noFiles || (!canUpload ? "Your team role doesn’t allow uploads." : `Attach up to ${PASTE_MAX_FILES} files at a time.`));
+      return;
+    }
+    const uploads = submittedFiles.map(({ preview, ...file }) => file);
     let dispatched = false;
     try {
       const sent = await send({
         delivery: override ?? busyDelivery,
-        ...(submittedFiles.length && { attachments: submittedFiles }),
+        ...(uploads.length && { attachments: uploads }),
         ...(quote && { quote }),
         ...(activeMentions.length && { mentions: activeMentions.map(toInput) }),
         ...(labels.length && { promptTags: labels }),
@@ -457,6 +478,7 @@ export default function Composer({
   }, [needCatalog, botId, chatId, sourceKey]);
   const knownCaps = useMemo(() => catalogWithOptions(choices, pickedCaps), [choices, pickedCaps]);
   const slash = slashMenu(parsed, knownCaps);
+  const argument = showCatalog && slashArgumentHint(parsed, knownCaps);
   const segments = useMemo(() => promptSegments(draft, knownCaps, referenceLabels(
     refs.map(refLabel), mentions, [...(people ?? []), ...(members?.length ? [...members, { name: "everyone" }] : teammates ?? [])], found.data,
   )), [draft, knownCaps, refs, mentions, people, members, teammates, found.data]);
@@ -487,7 +509,7 @@ export default function Composer({
       : choices;
   const matches = slash?.mode === "subcommand" ? options : filterSlashOptions(options, query, busy, false, atStart);
   const visible =
-    showCatalog && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length));
+    showCatalog && !argument && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length));
   const selected = Math.min(index, Math.max(0, matches.length - 1));
   useEffect(() => {
     document
@@ -541,6 +563,15 @@ export default function Composer({
       }}
     >
       {voice.strip}
+      {dialogs.node}
+      {canUpload && !noFiles && <>
+        {menu.node}
+        {sketch && <SketchDialog close={() => setSketch(false)} add={file => {
+          addFiles([file]);
+          setSketch(false);
+          input.current?.focus();
+        }} />}
+      </>}
       {(quote || mentions.some(m => m.kind === "board") || attachError) && (
         <div className="composer-extras">
           {quote && (
@@ -577,13 +608,19 @@ export default function Composer({
           <ul className="composer-tiles" aria-label="Attachments">
             {files.map((f) => (
               <li key={f.path} className="composer-tile" title={f.path}>
-                {f.kind === "directory" ? <Folder size={18} aria-hidden="true" /> : <File size={18} aria-hidden="true" />}
-                <span className="composer-tile-name">{f.name}</span>
+                {f.preview ? <img src={f.preview} alt="Sketch" /> : <>
+                  {f.kind === "directory" ? <Folder size={18} aria-hidden="true" /> : <File size={18} aria-hidden="true" />}
+                  <span className="composer-tile-name">{f.name}</span>
+                </>}
                 <button
                   type="button"
                   className="composer-tile-remove"
                   aria-label={"Remove " + f.name}
-                  onClick={() => setFiles((prev) => prev.filter((p) => p.path !== f.path))}
+                  onClick={async () => {
+                    if (await dialogs.ask({ title: `Remove ${f.name} from this message?`, confirm: "Remove", danger: true })) {
+                      setFiles(prev => prev.filter(p => p !== f));
+                    }
+                  }}
                 >
                   <X size={14} strokeWidth={2.4} aria-hidden="true" />
                 </button>
@@ -596,10 +633,10 @@ export default function Composer({
             <div className="composer-highlights" ref={backdrop} aria-hidden="true">
               {segments.map((seg, i) =>
                 seg.kind === "text" ? (
-                  <Fragment key={i}>{seg.text}</Fragment>
+                  <Fragment key={i}>{seg.text.split(/([/@#])/).map((part, j) => j % 2 ? <span className="plain-sigil" key={j}>{part}</span> : part)}</Fragment>
                 ) : (
                   <mark key={i} className="prompt-tag">
-                    <b>{seg.text[0]}</b>{seg.text.slice(1)}
+                    <span>{seg.text[0]}</span>{seg.text.slice(1)}
                   </mark>
                 ),
               )}
@@ -658,7 +695,7 @@ export default function Composer({
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             // ArrowUp from an empty box (no text and no chips) goes to the request waiting over it, to answer it from the keyboard (shared/composerStack.ts).
-            const request = e.currentTarget.closest(".composewrap")?.querySelector<HTMLElement>(".request-panel button:not([disabled])");
+            const request = e.currentTarget.closest(".composewrap")?.querySelector<HTMLElement>(".request-panel button:not(:disabled, [data-off-page], [data-off-page] *)");
             if (focusRequestOnArrowUp({ key: e.key, empty: !draft.trim() && !mentions.length && !refs.length, menuOpen: !!(show || mentioning || visible), request: !!request, modifiers: e.shiftKey || e.altKey || e.metaKey || e.ctrlKey })) {
               e.preventDefault();
               request!.focus();
@@ -729,7 +766,7 @@ export default function Composer({
             }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (!sending && (busy ? hasContent : ready) && !(visible && loading))
+              if (!sending && ready && !(visible && loading))
                 void submit();
             }
           }}
@@ -744,13 +781,13 @@ export default function Composer({
               type="button"
               className="composer-icon-button composer-attach"
               aria-label="Attach files"
-              title="Attach files"
-              onClick={() =>
-                void window.botkins
-                  .chooseFiles()
-                  .then(addFiles)
-                  .catch((e) => setAttachError(String(e.message || e)))
-              }
+              title="Attachments"
+              aria-haspopup="menu"
+              aria-expanded={!!menu.node}
+              onClick={event => menu.show(event, "Attachments", [
+                { label: "Choose files", icon: Folder, run: () => void window.botkins.chooseFiles().then(addFiles).catch(e => setAttachError(String(e.message || e))) },
+                { label: "Draw a sketch", icon: PencilLine, disabled: files.length >= PASTE_MAX_FILES, run: () => setSketch(true) },
+              ])}
             >
               <Paperclip size={16} strokeWidth={2.2} aria-hidden="true" />
             </button>
@@ -784,7 +821,7 @@ export default function Composer({
             {busy && stop && !side && (
               <button
                 type="button"
-                className={"composer-stop" + (hasContent ? " quiet" : "")}
+                className={"composer-stop" + (ready ? " quiet" : "")}
                 aria-label={stopDisabled(stopPhase) ? "Stopping" : "Stop reply"}
                 title={stopDisabled(stopPhase) ? "Stopping…" : "Stop reply"}
                 disabled={stopDisabled(stopPhase)}
@@ -813,7 +850,7 @@ export default function Composer({
               </button>
             )}
             {!busy && !side && !ready && canVoice && voice.live}
-            {(side || (busy ? hasContent : ready)) && (
+            {(side || ready) && (
               <button
                 type="submit"
                 className="composer-send"
@@ -850,6 +887,11 @@ export default function Composer({
           pick={pickMention}
         />
       )}
+      {argument && (
+        <div className="slash-menu" role="status" onMouseDown={e => e.preventDefault()}>
+          <div className="argument-help"><SquareTerminal size={20} aria-hidden="true" />{argument}<em>Argument</em></div>
+        </div>
+      )}
       {visible && (
         <div
           className="slash-menu"
@@ -858,13 +900,6 @@ export default function Composer({
           aria-label="Commands, skills and tools"
           onMouseDown={(e) => e.preventDefault()}
         >
-          <div className="slash-heading">
-            {slash?.mode === "subcommand" && parent
-              ? "/" + [parent.name, ...slash.path].join(" ") + " options"
-              : atStart
-                ? "Commands, skills and tools"
-                : "Skills and tools"}
-          </div>
           {loading ? (
             <p>Reading this bot’s capabilities…</p>
           ) : error ? (
@@ -883,24 +918,14 @@ export default function Composer({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => select(i, true)}
               >
-                <span>
-                  <strong>
-                    {slash?.mode === "subcommand" ? c.name.split(" ").at(-1) : "/" + c.name}
-                    {!!c.aliases?.length && (
-                      <span className="aliases">
-                        {" "}
-                        {c.aliases.map((a) => "/" + a).join(" · ")}
-                      </span>
-                    )}
-                    {!!c.hint && c.kind !== "Tool" && <span className={slash?.mode === "subcommand" ? "option-hint" : "aliases"}> {c.hint}</span>}
-                  </strong>
-                  <small>{c.description}</small>
+                <span className="mention-icon" aria-hidden="true">
+                  {c.kind === "Skill" ? <Sparkles size={20} /> : c.kind === "Tool" ? <Wrench size={20} /> : <SquareTerminal size={20} />}
                 </span>
-                {slash?.mode !== "subcommand" && <em>
-                  {c.kind === "Skill" && c.source === "plugin"
-                    ? "Plugin skill"
-                    : c.kind}
-                </em>}
+                <span>
+                  <strong>{slash?.mode === "subcommand" ? c.name.split(" ").at(-1) : c.name}</strong>
+                  <small>{c.description || c.hint}</small>
+                </span>
+                <em>{slash?.mode === "subcommand" ? "Option" : c.source === "Script" ? "Script" : c.source === "plugin" ? "Plugin" : c.kind}</em>
               </button>
             ))
           )}

@@ -3457,6 +3457,7 @@ export async function undoConversion(ws, { snapshotId, peers } = {}) {
   delete restored.hostDispatch;
   delete restored.pendingMessages;
   delete restored.detachedQuestions;
+  delete restored.interactionGroups;
   delete restored.outgoingDispatches;
 
   ws.state = restored;
@@ -3555,6 +3556,7 @@ export async function removeBotForConversion(ws, botId) {
 
   const chatIds = new Set(chats.map((c) => c.id));
   ws.mcpApps?.removeChats?.([...chatIds]);
+  ws.inbox?.removeChats([...chatIds]);
   ws.state.bots = ws.state.bots.filter((b) => b.id !== botId);
   ws.state.chats = ws.state.chats.filter((c) => !chatIds.has(c.id));
   ws.state.runs = ws.state.runs.filter((r) => !chatIds.has(r.chatId));
@@ -3584,6 +3586,7 @@ export async function removeBotForConversion(ws, botId) {
   if (ws.state.bots[0]) ws.state.bots[0].hidden = false;
   ws.clearCatalogs?.();
   ws.save();
+  ws.inbox?.recheckAccess?.();
   if (typeof ws.agents?.deleteSessions === "function") {
     await ws.agents.deleteSessions(chats, memberSessions).catch(() => {});
   }

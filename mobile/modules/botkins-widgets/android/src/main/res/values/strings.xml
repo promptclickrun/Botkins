@@ -1,0 +1,30 @@
+<resources>
+  <string name="bw_name">Botkins</string>
+  <string name="bw_description">Show a widget you saved in a thread.</string>
+  <string name="bw_choose">Choose a saved widget</string>
+  <string name="bw_no_saved">Save a widget in a Botkins thread first.</string>
+  <string name="bw_no_items">No items</string>
+  <string name="bw_no_events">No upcoming events</string>
+  <string name="bw_unavailable">Widget unavailable. Tap to choose another.</string>
+  <string name="bw_stale">Out of date</string>
+  <string name="bw_updated">Updated %1$s</string>
+  <string name="bw_refresh">Open Botkins to refresh</string>
+  <string name="bw_no_score">Score unavailable</string>
+  <string name="bw_no_data">No data yet</string>
+  <string name="bw_join">Join</string>
+  <string name="bw_join_event">Join %1$s</string>
+  <string name="bw_join_unavailable">Meeting link unavailable. Open the thread to check.</string>
+  <string name="bw_open_failed">Could not open the link.</string>
+  <string name="bw_point">%1$s, %2$s. Add a point</string>
+  <string name="bw_add_groceries">Add groceries</string>
+  <string name="bw_grocery_hint">Oats, bananas, feta</string>
+  <string name="bw_grocery_help">Separate items with commas or new lines. Added items stay on this phone.</string>
+  <string name="bw_grocery_invalid">Use up to 120 characters per item.</string>
+  <string name="bw_grocery_full">This list holds up to 100 local items. Try a shorter list.</string>
+  <string name="bw_grocery_duplicate">These items are already on the list.</string>
+  <string name="bw_grocery_failed">Could not save the groceries. Try again.</string>
+  <plurals name="bw_grocery_count">
+    <item quantity="one">Add %1$d item</item>
+    <item quantity="other">Add %1$d items</item>
+  </plurals>
+</resources>

@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { ChevronDown, ChevronRight, CircleDashed } from "lucide-react-native";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Step, StepDetail, TeamAsk } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useBots, useChat, useChatActivity, useModels, useWatchedChat } from "@/state/hooks";
@@ -344,6 +345,7 @@ function FailedTail({ step }: { step: Step }) {
 
 export default function RunActivity() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   // Open the step the person tapped in the canvas or its fold.
   const { chatId, runId: requested, stepId } = useLocalSearchParams<{ chatId: string; runId?: string; stepId?: string }>();
   const chat = useWatchedChat(chatId);
@@ -433,9 +435,14 @@ export default function RunActivity() {
   );
 
   return (
-    <Sheet title="Activity" scroll={false} contentStyle={{ gap: space.md }}>
+    <Sheet title="Activity" scroll={false} contentStyle={{ paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, gap: 0 }}>
       {live && (
-        <ScrollView style={{ flexGrow: 0, flexShrink: 0, maxHeight: "61%", borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line }} alwaysBounceVertical={false} scrollsToTop={false}>
+        <ScrollView
+          style={{ flexGrow: 0, flexShrink: 0, maxHeight: "61%", borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}
+          contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: space.sm }}
+          alwaysBounceVertical={false}
+          scrollsToTop={false}
+        >
           <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", gap: space.sm }}>
             <Label style={{ marginRight: "auto", marginBottom: 0 }}>Working now</Label>
             <LiveTime started={run.time} />
@@ -469,7 +476,11 @@ export default function RunActivity() {
         </ScrollView>
       )}
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: space.xl }}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: live ? space.md : space.sm, paddingBottom: insets.bottom + space.xxl, gap: space.xl }}
+        scrollIndicatorInsets={{ bottom: insets.bottom }}
+      >
         {!live && summary}
         {recent.length > 0 && (
           <View>

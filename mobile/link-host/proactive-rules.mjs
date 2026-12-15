@@ -16,6 +16,16 @@
 // Nobody is told of another person's alerts: an entry has no field for that, and the app refuses one.
 
 export const OWNER = "owner";
+
+// Keep old clients' null (automatic), [] (caution) and lists, without a topic vocabulary.
+export function normalizeRecordTypes(value) {
+  if (value == null || value === "auto") return undefined;
+  if (!Array.isArray(value) || value.length > 64 || value.some(item =>
+    typeof item !== "string" || !item.trim() || item.length > 200 || /[\u0000-\u001f]/.test(item))) {
+    throw new Error("Use up to 64 source hints of 1 to 200 characters each.");
+  }
+  return [...new Set(value.map(item => item.trim()))];
+}
 /** What a bot's people share, as a patch may name it. */
 export const SHARED_FIELDS = ["enabled", "setUp", "every", "sweepHours", "maxPerDay", "deliver", "watch", "instructions"];
 

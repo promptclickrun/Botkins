@@ -47,6 +47,10 @@ test("Studio tab pages through projects and opens the new-project form without c
 test("A pending plan row opens its exact review chat without ticking the to-do; the synced plan stays bounded and fits a narrow screen", async (t) => {
   const calls: unknown[] = [];
   const { StudioPlan } = phoneModule("../src/features/projects/StudioPlan", {
+    "@/features/home/NeedsYou": phoneModule("../src/features/home/NeedsYou", {
+      ...imports, "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
+      "expo-router": { router: { push: (route: unknown) => calls.push(route) } },
+    }),
     ...imports, "./StudioPages": phoneModule("../src/features/projects/StudioPages", imports),
     "@/features/work/bits": { STATUS_LABEL: { working: "Working" } },
     "expo-router": { router: { push: (route: unknown) => calls.push(route) } },
@@ -62,13 +66,13 @@ test("A pending plan row opens its exact review chat without ticking the to-do; 
   const checks = () => root.findAllByProps({ accessibilityRole: "checkbox" });
   assert.ok(checks().length > 0 && checks().length < todos.length);
   assert.match(checks()[0].props.accessibilityLabel, /B · Working/);
-  const decision = root.findByProps({ accessibilityHint: "Opens this request" });
+  const decision = root.findByProps({ title: "Respond" });
   assert.match(decision.props.accessibilityLabel, /Choose a finish/);
   decision.props.onPress();
   assert.deepEqual(calls, [{ pathname: "/chat/request", params: { id: "r", chatId: "review" } }]);
   for (const width of [240, 360, 600]) assert.deepEqual(await findSpills(screen.root.toJSON(), width), []);
   await act(async () => screen.root.update(el(StudioPlan, { ...props, waiting: [] })));
-  assert.equal(root.findAllByProps({ accessibilityHint: "Opens the chat" }).length, 0);
+  assert.equal(root.findAllByProps({ title: "Respond" }).length, 0);
   checks()[0].props.onPress();
   assert.deepEqual(calls[1], ["p", "0", { done: true }]);
 });
@@ -89,7 +93,7 @@ test("Project detail keeps its chat dock across local views and scopes activity 
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 30 }) },
     "@/features/chat/navigate": { openChat: (id: string) => opened.push(id) },
     "@/state/link": { attempt: (call) => call, api: { projectChat: async () => "own-chat" } },
-    "@/ui": { ...ui, Glass: "Glass", IconTile: "Tile", Page: ({ children, footer }) => el("Page", null, children, footer) },
+    "@/ui": { ...ui, Glass: "Glass", IconTile: "Tile", Page: ({ children, pinned, footer }) => el("Page", null, el("Pinned", null, pinned), children, footer) },
     "./StudioPages": phoneModule("../src/features/projects/StudioPages", imports), "./StudioCover": { StudioCover: "Cover" },
   };
   const { ProjectIndex } = phoneModule("../src/features/projects/ProjectPage", {
@@ -102,7 +106,7 @@ test("Project detail keeps its chat dock across local views and scopes activity 
   t.after(screen.unmount);
   const root = screen.root.root;
   assert.deepEqual(root.findByType("Plan").props.waiting.map(item => item.request.id), ["live"]);
-  assert.equal(root.findAllByProps({ accessibilityRole: "tab" }).length, 5);
+  assert.equal(root.findByType("Pinned").findAllByProps({ accessibilityRole: "tab" }).length, 5);
   await act(async () => root.findByProps({ accessibilityLabel: "Activity" }).props.onPress());
   assert.equal(root.findAllByType("Plan").length, 0);
   assert.equal(root.findAllByProps({ title: "Outside" }).length, 0);

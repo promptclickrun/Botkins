@@ -284,8 +284,8 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                   )}
                   {canBgSync && (
                     <small className="int-note">
-                      {"Proactive source trust: " + trustSummary(s.recordTypes)}
-                      <button type="button" className="set-link int-more" aria-label={"Change source trust for " + s.name} onClick={() => setEditing({ server: s })}>
+                      {"Proactive source guidance: " + trustSummary(s.recordTypes)}
+                      <button type="button" className="set-link int-more" aria-label={"Change source guidance for " + s.name} onClick={() => setEditing({ server: s })}>
                         Change
                       </button>
                     </small>
@@ -511,7 +511,7 @@ export function CredentialsSettings({ state, mcp }: { state: State; mcp?: () => 
         </div>
       </Group>
       {/* Password managers and the credentials phones share (src/SavedCredentials.tsx). */}
-      <SavedCredentials key={state.remote?.using?.id ?? "local"} remote={state.remote?.using ? { id: state.remote.using.id, name: state.remote.using.name } : undefined} />
+      <SavedCredentials key={state.remote?.using?.id ?? "local"} remote={state.remote?.using ?? undefined} owner={!(state.team && "me" in state.team)} />
       {vault?.locked && (
         <div className="cred-lost" role="alert">
           <TriangleAlert size={15} aria-hidden="true" />

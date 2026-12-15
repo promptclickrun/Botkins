@@ -85,7 +85,7 @@ test("the marks shown while a bot works step and rest, with no frame loop or spi
   const uses: Record<string, RegExp | null> = {
     "features/chat/LiveSegment.tsx": null,
     "features/chat/AgentMessageRail.tsx": /<BreathDot /,
-    "features/chat/RequestPanel.tsx": /<BreathDot /,
+    "features/chat/RequestPanel.tsx": null,
     "features/chat/TodoList.tsx": /<TurningRing /,
     "features/chat/ActivityWidgets.tsx": /<Shimmer /,
   };

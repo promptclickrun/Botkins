@@ -1,3 +1,4 @@
+import { PendingSends } from "../desktop/link/pending-sends.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatDisplayEntries, filterRunEvents, isVoiceTranscriptInterim, latestActiveInterimKey, orderedRunEvents } from "../src/chatTimeline.ts";
@@ -16,6 +17,23 @@ const run = {
     { id: "helper-step", name: "helper", label: "Helper", status: "Done", started: 145, agentId: "helper-1" },
   ],
 };
+
+test("a standalone command stays before the next prompt and reply, with no pending copy below them", async () => {
+  for (const text of ["/reload-tools", "/cost", "/cost turns"]) {
+    const box = new PendingSends();
+    await box.send(run.chatId, { role: "user", text, clientMessageId: "cmd" }, async () => {});
+    const messages = [{ role: "command", plain: true, text: "result", time: 99 }];
+    box.observe(run.chatId, 0, messages, []);
+    const prompt = { role: "user", text: "next", clientMessageId: "next", time: 100, runId: run.id };
+    await box.send(run.chatId, prompt, async () => {});
+    messages.push(prompt, { role: "assistant", text: "reply", time: 101, runId: run.id });
+    box.observe(run.chatId, 0, messages, []);
+    const entries = chatDisplayEntries(messages, new Map([[run.id, run]]));
+    const rows = entries.flatMap(entry => entry.kind === "message" ? [entry.message] :
+      orderedRunEvents(entry.run, messages, { includeReplies: true }).filter(e => e.kind === "reply").map(e => e.value));
+    assert.deepEqual([...rows, ...box.rows(run.chatId)].map(m => m.text), ["result", "next", "reply"], text);
+  }
+});
 
 test("saved silent replies are omitted without moving later message indices", () => {
   const messages = [

@@ -61,7 +61,7 @@ export function BotAvatar({ size }) {
 }
 
 function css() {
-  return ["tokens.css", "a2uiSurface.css", "a2uiEditorial.css", "a2uiQuestionCard.css"]
+  return ["tokens.css", "a2uiSurface.css", "a2uiEditorial.css", "a2uiQuestionCard.css", "decisionPages.css"]
     .map((f) => readFileSync(join(srcDir, f), "utf8"))
     .join("\n");
 }

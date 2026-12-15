@@ -32,6 +32,7 @@ function loadMobileSurface(opts: { width?: number; onPatch?: (...args: unknown[]
   );
   const width = opts.width ?? 375;
   return phoneModule("../src/features/chat/A2uiSurface", {
+    "./WalletPanel": { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": { BlurView: "BlurView" },
     "expo-clipboard": { setStringAsync: async () => true },

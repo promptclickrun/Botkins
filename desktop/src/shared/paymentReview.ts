@@ -1,4 +1,36 @@
 // An A2UI event can request a review, never provide the destination or grant consent.
+export type WalletReview = {
+  scheduled?: boolean;
+  review: string;
+  agent: string;
+  merchant: string;
+  origin: string;
+  delivery: string;
+  disclosures?: string[];
+  total: string;
+  items: { label: string; detail: string; amount: string }[];
+  costs: { label: string; amount: string }[];
+  cards: { key: string; brand: string; last4: string; nickname?: string; unavailable?: string }[];
+};
+
+export type WalletSheet = { view: WalletReview; decide: (card: string | null) => void };
+
+export function initialWalletCard(view: WalletReview) {
+  return view.cards.length === 1 && !view.cards[0].unavailable ? view.cards[0].key : null;
+}
+
+export async function reviewWallet(
+  send: (context: Record<string, unknown>) => Promise<{ route: string; walletReview?: WalletReview } | null>,
+  show: (sheet: WalletSheet | null) => void,
+) {
+  const result = await send({ openWallet: true });
+  const view = result?.walletReview;
+  if (result?.route !== "payment" || !view?.review || !view.cards.length) throw new Error("Reopen this order in Wallet.");
+  const card = await new Promise<string | null>(decide => show({ view, decide }));
+  show(null);
+  await send(card ? { review: view.review, decision: "approve", card } : { review: view.review, decision: "deny" });
+}
+
 export function isLinkReview(id: string, component: string, name: string) {
   return id.startsWith("payment_approval_") && component === "payment_review" && name === "payment_review";
 }

@@ -1,0 +1,255 @@
+package app.botkins.widgets
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.net.Uri
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.format.DateUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.util.TypedValue
+import android.view.View
+import android.widget.RemoteViews
+import android.widget.RemoteViewsService
+import java.text.NumberFormat
+import kotlin.math.abs
+
+// Match desktop/src/shared/widgetPreview.ts, including the four saved style names.
+internal class Palette(bg: String, fg: String, action: String) {
+  val background = artColor(bg)
+  val text = artColor(fg)
+  val accent = artColor(action)
+}
+
+private val coast = Palette("#152a46", "#ffffff", "#ffda91")
+// Custom art brings its own text colors; the saved style stays for builds without art.
+private fun paletteOf(widget: SavedWidget) = widget.art?.palette?.let { (bg, fg, accent) -> runCatching { Palette(bg, fg, accent) }.getOrNull() } ?: colors[widget.style] ?: coast
+private val colors = mapOf(
+  "coast" to coast,
+  "ink" to Palette("#191919", "#ffffff", "#d9d9d9"),
+  "meadow" to Palette("#e1f1cf", "#193317", "#325225"),
+  "lilac" to Palette("#eee6fd", "#2f2047", "#604280")
+)
+
+private fun RemoteViews.visible(view: Int, show: Boolean) = setViewVisibility(view, if (show) View.VISIBLE else View.GONE)
+private fun RemoteViews.text(view: Int, value: CharSequence?, color: Int) {
+  visible(view, !value.isNullOrBlank())
+  setTextViewText(view, value)
+  setTextColor(view, color)
+}
+
+private fun stamp(context: Context, start: Long, end: Long = start) = DateUtils.formatDateRange(
+  context, start, end, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME
+)
+
+private fun headline(value: String, label: String, scale: Float, color: Int) = SpannableString("$value\n$label").apply {
+  setSpan(RelativeSizeSpan(scale), 0, value.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+  setSpan(ForegroundColorSpan(color), 0, value.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+}
+
+private fun trend(widget: SavedWidget, small: Boolean, color: Int): Bitmap? {
+  val values = widget.items.drop(1).mapNotNull { it.value?.toDouble()?.let(::abs) }.takeLast(if (small) 7 else 14)
+  val peak = values.maxOrNull()?.takeIf { it > 0 } ?: return null
+  val bitmap = Bitmap.createBitmap(values.size * 20, 48, Bitmap.Config.ARGB_8888)
+  val canvas = Canvas(bitmap)
+  val paint = Paint().apply { this.color = color }
+  values.forEachIndexed { index, value ->
+    val left = index * 20f
+    canvas.drawRect(left, 48f * (1 - value / peak).toFloat(), left + 16f, 48f, paint)
+  }
+  return bitmap
+}
+
+// Draws the art into the surface at the widget's current size and keeps text off its reserved side.
+// A failure (an odd launcher size, low memory) leaves the stock surface.
+private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widget: SavedWidget, options: android.os.Bundle, stock: Int): Boolean = try {
+  val density = context.resources.displayMetrics.density
+  val wDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH).takeIf { it > 0 } ?: if (widget.size == "small") 170 else 360
+  val hDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 } ?: if (widget.size == "large") 360 else 170
+  // The bitmap crosses Binder inside the RemoteViews: keep it near 200k pixels (about 800 KB).
+  val px = minOf(density, 2f, kotlin.math.sqrt(MAX_ART_PIXELS / (wDp.toFloat() * hDp)))
+  val w = (wDp * px).toInt().coerceIn(1, 1200)
+  val h = (hDp * px).toInt().coerceIn(1, 1200)
+  views.setImageViewBitmap(R.id.bw_surface, art.render(w, h, 24 * px, widget.items.firstOrNull()?.value?.toDouble(), stock))
+  views.setInt(R.id.bw_surface, "setColorFilter", Color.TRANSPARENT)
+  val pad = art.reserve((wDp * density).toInt(), (hDp * density).toInt())
+  val base = (14 * density).toInt()
+  views.setViewPadding(R.id.bw_body, base + pad[0], pad[1], base + pad[2], (8 * density).toInt() + pad[3])
+  true
+} catch (_: Exception) {
+  false
+} catch (_: OutOfMemoryError) {
+  false
+}
+
+private const val MAX_ART_PIXELS = 200_000f
+
+internal object WidgetViews {
+  @Suppress("DEPRECATION") // RemoteViewsService keeps scrollable, variable-size rows on pre-31 launchers.
+  fun render(context: Context, manager: AppWidgetManager, id: Int, widget: SavedWidget?, now: Long, withArt: Boolean = true) {
+    if (widget == null) {
+      val views = RemoteViews(context.packageName, R.layout.botkins_widget_empty)
+      val choose = Intent(context, WidgetConfigureActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+      views.setOnClickPendingIntent(R.id.bw_root, PendingIntent.getActivity(context, id, choose, PendingIntent.FLAG_IMMUTABLE))
+      views.setTextViewText(R.id.bw_message, context.getString(R.string.bw_unavailable))
+      manager.updateAppWidget(id, views)
+      return
+    }
+
+    val palette = paletteOf(widget)
+    val options = manager.getAppWidgetOptions(id)
+    val small = widget.size == "small" || options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) < 210
+    val large = !small && widget.size == "large" && options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) >= 210
+    val views = RemoteViews(context.packageName, R.layout.botkins_widget)
+    val target = Uri.parse("botkins-widget://instance/$id/${widget.token}")
+    val open = Intent(context, WidgetOpenActivity::class.java).setData(target)
+    views.setOnClickPendingIntent(R.id.bw_root, PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_IMMUTABLE))
+    val art = widget.art.takeIf { withArt }
+    val drawn = art?.let { paintArt(context, views, it, widget, options, (colors[widget.style] ?: coast).background) } == true
+    if (!drawn) views.setInt(R.id.bw_surface, "setColorFilter", palette.background)
+    views.visible(R.id.bw_coast, !drawn && widget.kind == "agenda" && palette == coast && !small)
+    views.text(R.id.bw_title, widget.title, palette.text)
+    views.visible(R.id.bw_add, widget.kind == "groceries")
+    if (widget.kind == "groceries") {
+      val add = Intent(context, GroceryEntryActivity::class.java).setData(target)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      views.text(R.id.bw_add, if (small) "+" else context.getString(R.string.bw_add_groceries), palette.accent)
+      views.setOnClickPendingIntent(R.id.bw_add, PendingIntent.getActivity(context, id, add, PendingIntent.FLAG_IMMUTABLE))
+    }
+    views.setTextViewTextSize(R.id.bw_title, TypedValue.COMPLEX_UNIT_SP, if (large) 21f else if (small) 15f else 17f)
+    val status = listOfNotNull(
+      context.getString(R.string.bw_stale).takeIf { widget.stale(now) },
+      widget.updatedAt.takeIf { it > 0 && widget.kind != "score" }?.let { context.getString(R.string.bw_updated, stamp(context, it)) },
+      widget.source?.takeUnless { small }
+    ).joinToString(" \u00b7 ")
+    views.text(R.id.bw_stamp, status.takeUnless { widget.kind == "score" }, palette.accent)
+    val bars = if (widget.kind == "metric") trend(widget, small, palette.accent) else null
+    views.visible(R.id.bw_trend, bars != null)
+    if (bars != null) views.setImageViewBitmap(R.id.bw_trend, bars)
+
+    val collection = widget.kind in listOf("agenda", "list", "groceries")
+    val score = widget.validScore
+    views.visible(R.id.bw_scores, score)
+    views.visible(R.id.bw_list, collection)
+    views.visible(R.id.bw_message, !collection && !score)
+    when {
+      collection -> {
+        val adapter = Intent(context, WidgetRowsService::class.java).setData(target)
+        views.setRemoteAdapter(R.id.bw_list, adapter)
+        val template = PendingIntent.getActivity(context, id, Intent(open).setAction("app.botkins.widgets.ROW"), mutableFlag())
+        views.setPendingIntentTemplate(R.id.bw_list, template)
+        val empty = when {
+          widget.kind != "agenda" -> R.string.bw_no_items
+          widget.stale(now) -> R.string.bw_refresh
+          else -> R.string.bw_no_events
+        }
+        views.setTextViewText(R.id.bw_message, context.getString(empty))
+        views.setTextColor(R.id.bw_message, palette.text)
+        views.setEmptyView(R.id.bw_list, R.id.bw_message)
+      }
+      score -> {
+        listOf(R.id.bw_left, R.id.bw_right).forEachIndexed { side, view ->
+          val item = widget.items[side]
+          val value = NumberFormat.getInstance().format(widget.score(side))
+          val scale = if (large) 2.8f else if (small) 1.35f else 1.8f
+          views.text(view, headline("$value +", item.label, scale, palette.accent), palette.text)
+          views.setContentDescription(view, context.getString(R.string.bw_point, item.label, value))
+          val point = Intent(context, BotkinsWidgetProvider::class.java).setAction(POINT).setData(target)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).putExtra("side", side).putExtra("updatedAt", widget.updatedAt)
+          views.setOnClickPendingIntent(view, PendingIntent.getBroadcast(context, side, point,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
+      }
+      else -> {
+        val item = widget.items.firstOrNull()
+        val label = listOfNotNull(item?.label?.takeUnless { it == widget.title && item.value != null }, item?.detail).joinToString("\n")
+        val value = item?.value?.let { NumberFormat.getInstance().format(it) }
+        val message = when {
+          widget.kind == "score" -> context.getString(R.string.bw_no_score)
+          item == null -> context.getString(R.string.bw_no_data)
+          value == null -> label
+          else -> headline(value, label, if (large) 2.5f else 1.6f, palette.accent)
+        }
+        views.text(R.id.bw_message, message, palette.text)
+      }
+    }
+    try {
+      manager.updateAppWidget(id, views)
+    } catch (e: RuntimeException) {
+      // A launcher can still refuse the art bitmap (TransactionTooLarge). Show the stock widget instead.
+      if (!drawn) throw e
+      return render(context, manager, id, widget, now, withArt = false)
+    }
+    if (collection) manager.notifyAppWidgetViewDataChanged(id, R.id.bw_list)
+  }
+}
+
+private data class Row(val label: String, val detail: String?, val heading: String? = null, val event: Int? = null)
+
+class WidgetRowsService : RemoteViewsService() {
+  override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Rows(applicationContext, intent.data)
+
+  private class Rows(private val context: Context, private val target: Uri?) : RemoteViewsFactory {
+    private var rows = emptyList<Row>()
+    private var palette = coast
+    private var updatedAt = 0L
+
+    override fun onCreate() = Unit
+    override fun onDestroy() { rows = emptyList() }
+    override fun getCount() = rows.size
+    override fun getLoadingView(): RemoteViews? = null
+    override fun getViewTypeCount() = 1
+    override fun getItemId(position: Int) = position.toLong()
+    override fun hasStableIds() = false
+
+    override fun onDataSetChanged() {
+      rows = emptyList()
+      val id = target?.pathSegments?.firstOrNull()?.toIntOrNull() ?: return
+      val widget = WidgetStore.load(context).bound(id)?.takeIf { it.token == target.lastPathSegment } ?: return
+      palette = paletteOf(widget)
+      updatedAt = widget.updatedAt
+      val now = System.currentTimeMillis()
+      rows = when (widget.kind) {
+        "agenda" -> widget.agenda(now).map { index ->
+          val item = widget.items[index]
+          val at = requireNotNull(item.at)
+          Row(item.label, item.detail, stamp(context, at, item.until ?: at), index.takeIf { widget.join(it, now) != null })
+        }
+        "groceries" -> {
+          val sorted = Groceries(widget).sorted()
+          sorted.mapIndexed { index, item ->
+            Row(item.label, item.detail, item.aisle.takeIf { it != sorted.getOrNull(index - 1)?.aisle })
+          }
+        }
+        "list" -> widget.items.map { item ->
+          val value = item.value?.let { NumberFormat.getInstance().format(it) }
+          Row(listOfNotNull(item.label, value).joinToString(" \u00b7 "), item.detail)
+        }
+        else -> emptyList()
+      }
+    }
+
+    override fun getViewAt(position: Int): RemoteViews? {
+      val row = rows.getOrNull(position) ?: return null
+      return RemoteViews(context.packageName, R.layout.botkins_widget_row).apply {
+        text(R.id.bw_when, row.heading, palette.accent)
+        text(R.id.bw_label, row.label, palette.text)
+        text(R.id.bw_detail, row.detail, palette.text)
+        setOnClickFillInIntent(R.id.bw_content, Intent())
+        visible(R.id.bw_join, row.event != null)
+        if (row.event != null) {
+          setTextColor(R.id.bw_join, palette.accent)
+          setContentDescription(R.id.bw_join, context.getString(R.string.bw_join_event, row.label))
+          setOnClickFillInIntent(R.id.bw_join, Intent().putExtra("event", row.event).putExtra("updatedAt", updatedAt))
+        }
+      }
+    }
+  }
+}

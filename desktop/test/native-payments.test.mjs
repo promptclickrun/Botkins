@@ -3,6 +3,8 @@ import http from "node:http";
 import { describe, it } from "node:test";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
+import { BrowserRouter } from "../desktop/browser/router.mjs";
+import { NativePayments } from '../desktop/browser/native-payments.mjs';
 
 const executable = findChromiumExecutable();
 const card = () => ({ number: "0000000000000000", expMonth: 3, expYear: 2032, cvc: "000" });
@@ -17,7 +19,7 @@ const total = `<h1 data-testid="merchant-name">Fixture Store</h1>
   <span id="total" data-testid="order-total" data-currency="USD">Order total: $12.34</span>`;
 const pay = `<button type="button" onclick="window.clicks++">Pay</button>`;
 const terms = { credentialType: "card", currency: "usd", expectedAmount: 1234 };
-const refused = /Refused protected checkout/;
+const refused = error => Boolean(error.code && !error.message.includes(error.code) && error.message.length > 15);
 
 function reviewed(args, inspected) {
   assert.equal(inspected.supported, true);
@@ -32,9 +34,24 @@ function reviewed(args, inspected) {
   return { ...args, expectedOrder: inspected.checkout };
 }
 
-async function fixture(t, html, { plain = false } = {}) {
+function worker(res) {
+  res.writeHead(200, { 'content-type': 'application/javascript' });
+  res.end('self.addEventListener("activate", event => event.waitUntil(clients.claim()))');
+}
+
+async function registerWorker(engine, tabId) {
+  const { value } = await engine.call('browser_eval', { tabId, expression: `(async () => {
+    await caches.open('fixture');
+    await navigator.serviceWorker.register('/worker.js');
+    return !!(await navigator.serviceWorker.ready).active;
+  })()` });
+  assert.equal(value, true);
+}
+
+async function fixture(t, html, { plain = false, path = '/checkout' } = {}) {
   const engine = new NativeBrowserEngine({ executable, persist: false, displayMode: "headless", allowPrivate: true });
   const server = http.createServer((req, res) => {
+    if (req.url === '/worker.js') return worker(res);
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     res.end(`<!doctype html><title>Fixture</title><script>
       window.clicks = window.inputs = 0;
@@ -47,7 +64,7 @@ async function fixture(t, html, { plain = false } = {}) {
     await new Promise(resolve => server.close(resolve));
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const open = async () => (await engine.call("browser_open", { url: `${origin}/checkout` })).id;
+  const open = async () => (await engine.call("browser_open", { url: `${origin}${path}` })).id;
   const tabId = await open();
   // Test harness only: observe fixture counters and booleans, never return input values.
   async function observe(expression) {
@@ -61,6 +78,228 @@ async function fixture(t, html, { plain = false } = {}) {
 }
 
 describe("Protected native checkout in isolated Chromium", { skip: !executable }, () => {
+  for (const requirement of ['required', 'aria-required="true"', '']) it(`checks missing security code before writing: ${requirement || 'optional'}`, async t => {
+    const inputs = fields.replace('autocomplete="cc-csc"', `autocomplete="cc-csc" ${requirement}`);
+    const { engine, args, observe } = await fixture(t, `<form>${total}${inputs}${pay}</form>`);
+    const inspection = await engine.paymentInspect({ ...args, phase: 'review' });
+    const request = reviewed(args, inspection);
+    const result = await engine.paymentCardFill({ ...request, card: { ...card(), cvc: undefined }, submit: true });
+    assert.deepEqual(await observe('[inputs, clicks]'), requirement ? [0, 0] : [2, 1]);
+    assert.equal(result.submitted, !requirement);
+    assert.deepEqual(inspection.requiredCardFields, requirement ? ['cvc'] : []);
+  });
+  it('clears legacy interception on the checkout session and rechecks a late script before filling', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    const { tabId } = args;
+    const send = engine.cdp.send.bind(engine.cdp);
+    const patterns = [];
+    // Current Chromium removed this CDP method. Emulate only its acknowledgement.
+    engine.cdp.send = async (method, params, options) => {
+      if (method !== 'Network.setRequestInterception') return send(method, params, options);
+      assert.equal(options.sessionId, engine.tabsById.get(tabId).sessionId);
+      patterns.push(params.patterns);
+      return {};
+    };
+    await engine.call('browser_cdp', { tabId, method: 'Network.setRequestInterception', params: { patterns: [{ urlPattern: '*' }] } });
+    await engine.call('browser_eval', { tabId, expression: 'window.beforeFill = true' });
+    assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
+    assert.deepEqual(patterns, [[{ urlPattern: '*' }], []]);
+    assert.deepEqual(await observe('[!!window.beforeFill, inputs]'), [false, 3]);
+  });
+  it('does not carry approval through a same-price order change before cleanup', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    await engine.call('browser_eval', { tabId: args.tabId, expression: `document.querySelector('.item-name').textContent = 'Bowl'` });
+    await assert.rejects(engine.paymentCardFill({ ...request, card: card() }), { code: 'order_mismatch' });
+    assert.equal(await observe('inputs'), 0);
+  });
+  it('removes a scripted worker and cache before checkout review and fill', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    await registerWorker(engine, args.tabId);
+    const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    assert.deepEqual(await observe(`Promise.all([navigator.serviceWorker.getRegistrations().then(r => r.length),
+      caches.has('fixture'), !!navigator.serviceWorker.controller, inputs])`), [0, false, false, 0]);
+    assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
+  });
+  it('closes a popup holding the checkout handle and replaces the checkout', async t => {
+    const { engine, args } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const pipe = engine.cdp;
+    await engine.call('browser_eval', { tabId: args.tabId, expression: '1' });
+    const { result } = await pipe.send('Runtime.evaluate', { userGesture: true, awaitPromise: true,
+      expression: `new Promise(resolve => { const w = open('/fields'); w.onload = () => resolve(w.opener === window) })` },
+      { sessionId: engine.tabsById.get(args.tabId).sessionId });
+    assert.equal(result.value, true);
+    const pages = async () => (await pipe.send('Target.getTargets')).targetInfos.filter(p => p.type === 'page' && p.url.startsWith(args.origin));
+    const before = await pages();
+    assert.equal(before.length, 2);
+    const review = await engine.paymentInspect({ ...args, phase: 'review' });
+    const request = reviewed({ ...args, tabId: review.tabId }, review);
+    assert.notEqual(review.tabId, args.tabId);
+    assert.deepEqual((await pages()).map(p => p.targetId), [engine.tabsById.get(review.tabId).targetId]);
+    assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
+    assert.equal(engine.cdp, pipe);
+  });
+  it('continues cleanup when a sibling closes during enumeration', async t => {
+    const { engine, args, open } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const sibling = await open();
+    const id = engine.tabsById.get(sibling).targetId;
+    await engine.call('browser_eval', { tabId: sibling, expression: '1' });
+    const send = engine.cdp.send.bind(engine.cdp);
+    engine.cdp.send = async (method, params, options) => {
+      if (method === 'Target.closeTarget' && params.targetId === id) {
+        const destroyed = new Promise(resolve => {
+          const off = engine.cdp.onEvent((event, data) => {
+            if (event === 'Target.targetDestroyed' && data.targetId === id) { off(); resolve(); }
+          });
+        });
+        await send(method, params, options);
+        await destroyed;
+      }
+      return send(method, params, options);
+    };
+    reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    assert.equal(engine.tabsById.has(sibling), false);
+  });
+  it('refuses the fill when clearing storage fails', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}${pay}</form>`);
+    const request = reviewed(args, await engine.paymentInspect({ ...args, phase: 'review' }));
+    await engine.call('browser_eval', { tabId: args.tabId, expression: '1' });
+    const send = engine.cdp.send.bind(engine.cdp);
+    engine.cdp.send = async (method, ...rest) => {
+      if (method === 'Storage.clearDataForOrigin') throw new Error('fixture');
+      return send(method, ...rest);
+    };
+    await assert.rejects(engine.paymentCardFill({ ...request, card: card() }), { code: 'checkout_changed' });
+    assert.equal(await observe('inputs'), 0);
+  });
+  for (const fallback of [false, true]) it(`cleans persistent hooks and fills after ${fallback ? 'tab replacement' : 'reload'}`, async t => {
+    const path = '/checkout?cart=fixture#payment';
+    const { engine, args } = await fixture(t, `<form>${total}${fields}${pay}</form>`, { path });
+    const pipe = engine.cdp;
+    const other = [...engine.tabsById.values()].find(tab => tab.id !== args.tabId);
+    const read = async (tab, expression) => (await pipe.send('Runtime.evaluate', { expression, returnByValue: true }, { sessionId: tab.sessionId })).result.value;
+    await read(other, `document.body.appendChild(document.createElement('textarea')).value = 'unsaved'`);
+    const cdp = (method, params) => engine.call('browser_cdp', { tabId: args.tabId, method, params });
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'window.fixtureHook = true' });
+    await cdp('Runtime.addBinding', { name: 'fixtureBinding' });
+    await assert.rejects(cdp('Fetch.enable', {}), /blocked/);
+    const send = pipe.send.bind(pipe);
+    const calls = [];
+    pipe.send = async (method, params, options) => {
+      calls.push(method);
+      if (fallback && method === 'Page.removeScriptToEvaluateOnNewDocument') throw new Error('fixture');
+      return send(method, params, options);
+    };
+    const review = await engine.paymentInspect({ ...args, phase: 'review' });
+    const tabId = review.tabId ?? args.tabId;
+    const tab = engine.tabsById.get(tabId);
+    assert.equal(tabId !== args.tabId, fallback);
+    assert.equal(engine.tabsById.has(args.tabId), !fallback);
+    assert.equal(await read(tab, 'location.href'), args.origin + path);
+    assert.equal(await read(tab, `!window.fixtureHook && !window.fixtureBinding`), true);
+    if (!fallback) for (const method of ['Page.removeScriptToEvaluateOnNewDocument','Runtime.removeBinding']) {
+      assert.ok(calls.includes(method) && calls.indexOf(method) < calls.indexOf('Page.reload'));
+    }
+    const request = reviewed({ ...args, tabId }, review);
+    assert.equal((await engine.paymentCardFill({ ...request, card: card() })).filled, true);
+    assert.equal(await read(tab, 'inputs'), 3);
+    assert.equal(engine.cdp, pipe);
+    assert.equal(await read(other, `document.querySelector('textarea').value`), 'unsaved');
+  });
+  it('uses the summary on a token checkout and checks any price on the button (#978)', async t => {
+    const { engine, args, observe } = await fixture(t, `<main><form method="post">${fields}
+      <button>Pay now</button></form>
+      <section role="table"><div role="row">Mug 1 $12.34</div>
+        <div role="row">Subtotal $12.34</div>
+        <div role="row"><div role="rowheader">Total</div><div role="cell">USD
+          <span aria-label="$12.34"><span>$12</span><span>.34</span></span></div></div>
+      </section></main>`, { plain: true, path: '/checkouts/cn/fixture-token/en-us' });
+    const claimedOrder = { merchantName: 'Fixture', lineItems: [{ name: 'Mug', quantity: 1, unitAmount: 1234 }] };
+    const review = () => engine.paymentInspect({ ...args, phase: 'review', claimedOrder });
+    const button = label => observe(`document.querySelector('button').textContent = ${JSON.stringify(label)}`);
+    for (const label of ['Pay now', 'Place order', 'Pay now $12.34']) {
+      await button(label);
+      const result = await review();
+      assert.equal(result.supported, true, JSON.stringify(result));
+      assert.equal(result.checkout.amount, 1234);
+      assert.equal(result.checkout.merchantName, 'Fixture');
+      assert.equal((await engine.paymentInspect({ ...args, phase: 'submit', expectedOrder: result.checkout })).supported, true);
+    }
+    await button('Pay now $15.00');
+    assert.equal((await review()).supported, false);
+    await button('Place order');
+    await observe(`document.querySelector('section').insertAdjacentHTML('beforeend', '<div>Grand total $15.00</div>')`);
+    assert.equal((await review()).supported, false);
+    await observe(`document.querySelector('section').lastElementChild.remove(); document.querySelector('[role=rowheader]').parentElement.remove()`);
+    assert.equal((await review()).supported, false);
+    await button('Pay now $12.34');
+    assert.equal((await review()).supported, false);
+    assert.equal(await observe('inputs'), 0);
+  });
+  for (const saved of [false, true]) it(`one-page checkout with a separate PCI origin (${saved ? 'saved' : 'virtual'} card)`, async t => {
+    const pci = http.createServer((req, res) => {
+      if (req.url === '/worker.js') return worker(res);
+      res.setHeader('Content-Type','text/html');
+      res.end(`<!doctype html><form>${fields}</form><script>document.addEventListener('input', () => parent.postMessage('field', '*'))</script>`);
+    });
+    await new Promise(resolve => pci.listen(0, '127.0.0.1', resolve));
+    t.after(() => pci.close());
+    const processor = `http://127.0.0.1:${pci.address().port}`;
+    const { engine, args, observe } = await fixture(t, `<form>${total}
+      <label>Contact<input type=email></label><label>Delivery<input autocomplete="shipping street-address"></label>
+      <label>Shipping method<select><option>Standard</option></select></label>
+      <input autocomplete="billing postal-code">
+      <div style="position:absolute;left:-9999px"><input id="autofill_firstName"><input id="autofill_address1">
+        <input id="autofill_postalCode" autocomplete="postal-code"></div>
+      <input tabindex="-1" style="position:absolute;clip:rect(0,0,0,0)" autocomplete="cc-number">
+      <input style="width:0;height:0;border:0;padding:0" autocomplete="cc-exp"><div inert>${fields}</div>
+      <iframe src="${processor}/card"></iframe><button type="button">Pay now</button></form>
+      <script>window.eventsSeen=0;onmessage=e=>{if(e.origin==='${processor}'&&e.data==='field')eventsSeen++}</script>`);
+    engine.payments = new NativePayments(engine, processor);
+    const bound = await engine.bindTab(args.tabId, args.origin, { allowLocalHttp: true });
+    let sibling;
+    if (saved) {
+      sibling = (await engine.call('browser_open', { url: `${processor}/card` })).id;
+      await registerWorker(engine, sibling);
+      await engine.call('browser_eval', { tabId: args.tabId, expression: 'window.beforeReview = true' });
+    }
+    const review = await engine.paymentInspect({ ...args, phase: 'review', ...(saved && { savedCardReview: true, docToken: bound.docToken }) });
+    const request = reviewed(args, review);
+    if (saved) {
+      assert.equal(review.processor, processor);
+      assert.equal(engine.tabsById.has(sibling), false);
+      const session = { sessionId: engine.tabsById.get(args.tabId).sessionId };
+      const { frameTree } = await engine.cdp.send('Page.getFrameTree', {}, session);
+      const { executionContextId } = await engine.cdp.send('Page.createIsolatedWorld', {
+        frameId: frameTree.childFrames[0].frame.id,
+      }, session);
+      const { result } = await engine.cdp.send('Runtime.evaluate', {
+        contextId: executionContextId, awaitPromise: true, returnByValue: true,
+        expression: `Promise.all([location.origin, navigator.serviceWorker.getRegistrations().then(r => r.length), caches.has('fixture')])`,
+      }, session);
+      assert.deepEqual(result.value, [processor, 0, false]);
+      assert.ok(review.docToken && review.docToken !== bound.docToken);
+      assert.equal(await observe('!!window.beforeReview'), false);
+      Object.assign(request, { processor, savedCardReview: review.savedCardReview, docToken: review.docToken });
+      await assert.rejects(engine.paymentCardFill({ ...request, docToken: bound.docToken, card: card() }), refused);
+      await assert.rejects(engine.paymentCardFill({ ...request, processor: args.origin, card: card() }), refused);
+    }
+    const result = await engine.paymentCardFill({ ...request, submit: false, card: card() });
+    assert.equal(result.filled, true);
+    assert.deepEqual(result.filledFields.sort(), ['cvc','expiry','number']);
+    assert.deepEqual(await observe('[eventsSeen,inputs,clicks]'), [3,0,0]);
+  });
+  it('excludes autofill mirrors but rejects a second active card field', async t => {
+    const { engine, args, observe } = await fixture(t, `<form>${total}${fields}
+      <input type="hidden" autocomplete="cc-number"><div aria-hidden="TRUE"><input id="autofill_cvv" autocomplete="cc-csc"></div>
+      <input autocomplete="shipping postal-code"><input autocomplete="billing postal-code">${pay}</form>`);
+    const review = () => engine.paymentInspect({ ...args, phase: 'review' });
+    reviewed(args, await review());
+    await observe(`document.querySelector('[aria-hidden]').removeAttribute('aria-hidden')`);
+    assert.equal((await review()).refusalCode, 'duplicate_fields');
+    assert.equal(await observe('inputs'), 0);
+  });
   it("pins mirrored submitters and fills only the open card sheet", async t => {
     const place = '<button type="submit">Place order</button>';
     const { engine, args, observe } = await fixture(t, `<form method="post" onsubmit="event.preventDefault(); clicks++">
@@ -88,6 +327,59 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     assert.equal(await reason(), 'multiple_submit_buttons');
     assert.deepEqual(await observe('[inputs,clicks]'), [0,0]);
   });
+  it('distinguishes split payment from mirrored default order buttons', async t => {
+    const place = '<button>Place order</button>';
+    const { engine, args, observe } = await fixture(t, `
+      <button role="button" aria-label="Pay with two cards">Pay with two cards</button>
+      ${place}${total}<input id="cvv">
+      <div role="dialog" aria-label="Add card"><input id="number"><input id="expirationDate"><input id="cvv"></div>${place}
+      <script>window.actions = []; document.addEventListener('click', e => actions.push(e.target.innerText))</script>`, { plain: true });
+    const review = () => engine.paymentInspect({ ...args, phase: 'review' });
+    const inspected = await review();
+    assert.equal(inspected.supported, true, inspected.refusalCode);
+    for (const caption of ['Pay later', 'PayPal', 'Pay now', 'Pay $12.34']) {
+      await observe(`document.querySelector('button').textContent = '${caption}'`);
+      const next = await review();
+      if (caption === 'Pay later' || caption === 'PayPal') assert.equal(next.supported, true);
+      else assert.equal(next.refusalCode, 'multiple_submit_buttons');
+    }
+    await observe(`document.querySelector('button').textContent = 'Pay with two cards'`);
+    for (const [attr, value] of [['type','button'],['type','reset'],['formmethod','post'],['formenctype','text/plain']]) {
+      await observe(`document.querySelectorAll('button')[2].setAttribute('${attr}','${value}')`);
+      assert.equal((await review()).refusalCode, 'multiple_submit_buttons');
+      await observe(`document.querySelectorAll('button')[2].removeAttribute('${attr}')`);
+    }
+    const result = await engine.paymentCardFill({ ...args, expectedOrder: inspected.checkout, card: card(), submit: true });
+    assert.equal(result.submitted, true);
+    assert.deepEqual(await observe(`[inputs, actions, document.querySelector('#app-shell > input').value === '',
+      [...document.querySelectorAll('[role=dialog] input')].every(el => !!el.value)]`), [3, ['Place order'], true, true]);
+  });
+
+  it("recognizes a bare number with generic autocomplete only inside a complete card sheet", async t => {
+    const place = '<button type="submit">Place order</button>';
+    const { engine, args, observe } = await fixture(t, `${place}${total}<input id="cvv">${place}
+      <div role="dialog">
+        <input id="number" name="number" type="text" autocomplete="on">
+        <input id="expirationDate" name="expirationDate" autocomplete="on">
+        <input id="cvv" name="cvv" type="tel" autocomplete="on">
+      </div><script>document.addEventListener('click', () => clicks++)</script>`, { plain: true });
+    const inspect = () => engine.paymentInspect({ ...args, phase: 'review' });
+    const setHint = hint => observe(`document.querySelector('#number').autocomplete = '${hint}'`);
+    const inspected = await inspect();
+    assert.equal(inspected.supported, true, inspected.refusalCode);
+    await setHint('tel');
+    assert.equal((await inspect()).refusalCode, 'no_card_fields');
+    for (const hint of ['', 'off']) {
+      await setHint(hint);
+      assert.equal((await inspect()).supported, true, `autocomplete="${hint}"`);
+    }
+    await setHint('on');
+    const result = await engine.paymentCardFill({ ...args, expectedOrder: inspected.checkout, card: card(), submit: false });
+    assert.equal(result.submitted, false);
+    assert.deepEqual(await observe(`[inputs, clicks, document.querySelector('#app-shell > input').value === '',
+      [...document.querySelectorAll('[role=dialog] input')].every(el => !!el.value)]`), [3, 0, true, true]);
+  });
+
   it("fills a formless card sheet and clicks only the pinned submitter", async t => {
     const place = '<button type="submit">Place order</button>';
     const { engine, args, observe } = await fixture(t, `${place}${total}<input id="cvv">${place}
@@ -194,10 +486,15 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
   });
 
   it("binds Link to the inspected account and clears the synthetic token", async t => {
-    const { engine, args, observe } = await fixture(t, `<form data-stripe-merchant-account="acct_fixture">
+    const { engine, args, observe, open } = await fixture(t, `<form data-stripe-merchant-account="acct_fixture">
       ${total}<input type="hidden" name="link_pay_token">${pay}</form>`);
+    const sibling = await open();
+    await engine.call('browser_cdp', { tabId: sibling, method: 'Page.addScriptToEvaluateOnNewDocument', params: { source: 'window.fixtureHook = true' } });
+    await observe('window.beforeReview = true');
     const link = { ...args, credentialType: "link_pay_token" };
     const inspected = await engine.paymentInspect({ ...link, phase: "review" });
+    assert.equal(await observe('!!window.beforeReview'), false);
+    assert.equal(engine.tabsById.has(sibling), false);
     assert.equal(inspected.method, "stripe_dom");
     assert.equal(inspected.merchantAccountId, "acct_fixture");
     const payload = { ...reviewed(link, inspected), token: "fixture-only", merchantAccountId: "acct_other" };
@@ -272,9 +569,12 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
   });
 
   it("rejects stale listings, wrong origins, restricted callers and replaced frame documents", async t => {
-    const { engine, args, observe } = await fixture(t, `${total}<iframe src="/fields"></iframe>${pay}`);
+    const { engine, args, observe, open } = await fixture(t, `${total}<iframe src="/fields"></iframe>${pay}`);
     const review = { ...args, phase: "review" };
+    const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: true });
     for (const options of [{ member: true }, { unattended: true }]) {
+      assert.ok(!router.tools(options).some(tool => tool.name === 'browser_restart'));
+      await assert.rejects(router.restartNative(options, async () => true));
       await assert.rejects(engine.paymentInspect(review, options), refused);
     }
     await assert.rejects(engine.paymentInspect({ ...review, origin: "http://127.0.0.1:1" }), refused);
@@ -296,7 +596,16 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     await assert.rejects(engine.paymentCardFill({ ...pinned, card: card() }), refused);
     assert.equal(await observe("frames[0].inputs"), 0);
     await engine.call("browser_eval", { tabId: args.tabId, expression: "1" });
-    await assert.rejects(engine.paymentInspect(review), /Restart built-in Chromium/);
+    assert.equal((await engine.paymentInspect(review)).supported, true);
+    assert.ok(router.tools().some(tool => tool.name === 'browser_restart'));
+    const pipe = engine.cdp;
+    const tab = engine.tabsById.get(args.tabId);
+    assert.equal(await engine.hasPendingEdits(tab), true); // embedded editor, unknown state
+    await assert.rejects(router.restartNative({}, async () => false));
+    assert.equal(engine.cdp, pipe);
+    await router.restartNative({}, async () => true);
+    assert.notEqual(engine.cdp, pipe);
+    assert.equal((await engine.paymentInspect({ ...review, tabId: await open() })).supported, true);
   });
 
   it("requires review and rejects changed merchants or items at the same price before writing", async t => {
@@ -350,6 +659,105 @@ describe("Protected native checkout in isolated Chromium", { skip: !executable }
     assert.equal((await engine.paymentInspect(review)).supported, false);
     await assert.rejects(fill(), refused);
     assert.deepEqual(await observe("[inputs, clicks]"), [0, 0]);
+  });
+
+  describe("marker-free checkout (no checkout, item, total or currency markers)", () => {
+    // Shape seen on a large US retailer's single-page checkout: two formless default-submit
+    // "Place order" buttons, a split-payment option captioned "Pay with ...", a saved-card
+    // CVV outside an Add card sheet, and totals that exist only as visible text.
+    const shape = `<header><a href="/">Fixture</a></header>
+      <section><div>Fixture Cable</div><div>$23.98</div><div>Qty: 2</div>
+        <div><span>Subtotal</span><span>$23.98</span></div><div><span>Estimated tax</span><span>$2.33</span></div>
+        <div class="sum">Total: $26.31</div><div><span>Total</span><span class="amt">$26.31</span></div></section>
+      <button data-track="a" class="go" aria-busy="false">Place order</button>
+      <button type="button" role="button" aria-label="Pay with two cards">Pay with two cards</button>
+      <label>Saved card CVV <input id="cvv"></label>
+      <div role="dialog"><input id="number"><input id="expirationDate"><input id="cvv"></div>
+      <button data-track="a" class="go" aria-busy="false">Place order</button>
+      <script>document.querySelectorAll('button').forEach((b,i) => b.addEventListener('click', () => clicks += i + 1))</script>`;
+    const claimedOrder = { merchantName: "Fixture", currency: "usd",
+      lineItems: [{ name: "Fixture Cable", quantity: 2, unitAmount: 1199 }],
+      totals: [{ type: "tax", displayText: "Estimated tax", amount: 233 }] };
+    const setup = async t => {
+      const f = await fixture(t, shape, { plain: true });
+      f.args.expectedAmount = 2631;
+      f.review = (extra = {}) => f.engine.paymentInspect({ ...f.args, phase: "review", claimedOrder, ...extra });
+      return f;
+    };
+
+    it("fills the Add card sheet, clicks one Place order and confirms the receipt", async t => {
+      const { engine, args, observe, review } = await setup(t);
+      const inspected = await review();
+      assert.equal(inspected.supported, true, inspected.refusalCode);
+      assert.match(inspected.checkout.checkoutId, /^dom_[a-p]{64}$/);
+      assert.deepEqual({ ...inspected.checkout, checkoutId: undefined }, { checkoutId: undefined, origin: args.origin,
+        merchantName: "Fixture", amount: 2631, currency: "usd", expressCheckout: false,
+        lineItems: [{ name: "Fixture Cable", variant: null, quantity: 2, unitAmount: 1199 }],
+        totals: [{ type: "tax", displayText: "Estimated tax", amount: 233 }], delivery: "Shown on the merchant checkout page" });
+      const pinned = { ...args, expectedOrder: inspected.checkout };
+      assert.deepEqual(await engine.paymentInspect({ ...pinned, phase: "submit" }), inspected);
+      const result = await engine.paymentCardFill({ ...pinned, card: card(), submit: true });
+      assert.equal(result.submitted, true);
+      assert.deepEqual(result.filledFields.toSorted(), ["cvc", "expiry", "number"]);
+      assert.deepEqual(await observe(`[inputs, clicks, document.querySelector('label > #cvv').value === '',
+        [...document.querySelectorAll('[role=dialog] input')].every(el => !!el.value)]`), [3, 1, true, true]);
+      const receipt = () => engine.paymentInspect({ ...args, phase: "receipt", checkoutId: inspected.checkout.checkoutId });
+      await observe(`document.querySelectorAll('button,[role=dialog]').forEach(b => b.remove());
+        document.querySelector('#app-shell').insertAdjacentHTML('afterbegin', '<h1>Thank you for your order</h1><p id="no">Order placed</p>')`);
+      assert.equal((await receipt()).supported, false, "a heading without an order number is not a receipt");
+      await observe(`document.querySelector('#no').textContent = 'Order number: BBY01-806512'`);
+      assert.equal((await receipt()).receipt?.orderId, "BBY01-806512");
+    });
+
+    it("refuses before any write when the page changes after review", async t => {
+      const { engine, args, observe, review } = await setup(t);
+      const pinned = { ...args, expectedOrder: (await review()).checkout };
+      await observe(`document.querySelector('section').insertAdjacentHTML('beforeend', '<div>Gift card applied</div>')`);
+      assert.equal((await engine.paymentCardFill({ ...pinned, card: card(), submit: true })).submitRefused, "order_mismatch");
+      assert.deepEqual(await observe("[inputs, clicks]"), [0, 0]);
+    });
+
+    it("refuses a total that differs from the approved amount", async t => {
+      const { review } = await setup(t);
+      assert.equal((await review({ expectedAmount: 2632 })).refusalCode, "order_mismatch");
+    });
+
+    it("refuses two different total amounts", async t => {
+      const { observe, review } = await setup(t);
+      await observe(`document.querySelector('.amt').textContent = '$26.32'`);
+      assert.equal((await review()).refusalCode, "order_mismatch");
+      await observe(`document.querySelector('.amt').textContent = '$26.31'; document.querySelector('.sum').textContent = 'Total: $26.30'`);
+      assert.equal((await review()).refusalCode, "order_mismatch");
+    });
+
+    it("refuses stated items that do not add up to the page total or are not on the page", async t => {
+      const { review } = await setup(t);
+      assert.equal((await review({ claimedOrder: { ...claimedOrder, totals: [] } })).refusalCode, "order_mismatch");
+      assert.equal((await review({ claimedOrder: { ...claimedOrder,
+        lineItems: [{ name: "Other Cable", quantity: 2, unitAmount: 1199 }] } })).refusalCode, "order_mismatch");
+      assert.equal((await review({ claimedOrder: undefined })).refusalCode, "order_mismatch");
+    });
+
+    it("refuses a subscription in the checkout scope", async t => {
+      const { observe, review } = await setup(t);
+      await observe(`document.querySelector('section').insertAdjacentHTML('beforeend', '<p>Renews monthly until canceled</p>')`);
+      assert.equal((await review()).refusalCode, "order_mismatch");
+    });
+
+    it("refuses a different currency shown next to an amount", async t => {
+      const { observe, review } = await setup(t);
+      await observe(`document.querySelector('section').insertAdjacentHTML('beforeend', '<p>Approx. CA$35.90</p>')`);
+      assert.equal((await review()).refusalCode, "order_mismatch");
+    });
+
+    it("refuses differently-captioned or non-mirrored submitters", async t => {
+      const { observe, review } = await setup(t);
+      await observe(`document.querySelectorAll('button')[2].textContent = 'Pay now'`);
+      assert.equal((await review()).refusalCode, "multiple_submit_buttons");
+      await observe(`document.querySelectorAll('button')[2].textContent = 'Place order'; document.querySelectorAll('button')[2].type = 'button'`);
+      assert.equal((await review()).refusalCode, "multiple_submit_buttons");
+      assert.deepEqual(await observe("[inputs, clicks]"), [0, 0]);
+    });
   });
 
   it("keeps a partial fill locked if the total changes during input", async t => {

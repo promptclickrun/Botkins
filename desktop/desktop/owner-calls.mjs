@@ -100,6 +100,10 @@ const SHARED = {
 
 /** Window calls the other computer answers under the window's own name, owner only (link/methods.mjs OWNER_REMOTE_METHODS). */
 const SAME_NAME = {
+  walletProfile: "wallet-profile-v1",
+  walletSaveProfile: "wallet-profile-v1",
+  shopWalletStatus: "shop-wallet-v1",
+  shopWalletAction: "shop-wallet-v1",
   resetVault: "node-remote-v1",
   nodeStatus: "node-remote-v1",
   nodeSetup: "node-remote-v1",
@@ -119,6 +123,20 @@ const SAME_NAME = {
   nodeConvertStatus: "node-remote-v1",
   nodeConvertUndo: "node-remote-v1",
   consumeProviderResetCredit: "chatgpt-banked-resets-v1",
+  externalAgentsOverview: "external-agents-v1",
+  externalAgentDetail: "external-agents-v1",
+  externalAgentCreateInvitation: "external-agents-v1",
+  externalAgentRevokeInvitation: "external-agents-v1",
+  externalAgentSetRole: "external-agents-v1",
+  externalAgentSetOverrides: "external-agents-v1",
+  externalAgentSetSetup: "external-agents-v1",
+  externalAgentRevoke: "external-agents-v1",
+  externalAgentSaveRole: "external-agents-v1",
+  externalAgentDeleteRole: "external-agents-v1",
+  externalAgentIssueCredential: "external-agents-v1",
+  externalAgentRotateCredential: "external-agents-v1",
+  externalAgentRevokeCredential: "external-agents-v1",
+  externalAgentAudit: "external-agents-v1",
 };
 
 /**

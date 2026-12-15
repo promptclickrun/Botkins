@@ -1023,14 +1023,20 @@ if (native) {
       const releaseHold = holdBackgroundLink("push");
       try {
         const beforeChats = useApp.getState().chats;
+        const { flushWidgets, widgetWriteCount } = await import("./widgets");
+        const beforeWidgets = widgetWriteCount();
         await syncForPush(20_000);
+        const widgetsChanged = await flushWidgets(beforeWidgets).catch(() => {
+          console.warn("Could not save the refreshed widget snapshot.");
+          return false;
+        });
         // The same wake brings a chat's card up to date (a turn ended while the app was closed) and
         // tells the computer the card's address, so it can change the card itself from then on.
         await syncActivities().catch(() => {});
         await sendAnswers();
         const answered = await answerPendingAsks().catch(() => 0);
         const refreshed = useApp.getState().chats !== beforeChats;
-        return answered > 0 || refreshed
+        return answered > 0 || refreshed || widgetsChanged
           ? native.Notifications.BackgroundNotificationTaskResult.NewData
           : native.Notifications.BackgroundNotificationTaskResult.NoData;
       } finally {

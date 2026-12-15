@@ -138,12 +138,6 @@
 .task-actions .primary {
   margin-left: auto;
 }
-.work-needs-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
 .task-reviewer-badge {
   display: inline-flex;
   align-items: center;
@@ -1858,8 +1852,12 @@
   border: 1px solid var(--line);
   background: var(--surface);
 }
+.task-updates-card .task-drawer-card-head {
+  flex-wrap: wrap;
+}
 .task-update-kind-group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }

@@ -1,27 +1,7 @@
 /* "@" and "#" mentions: the record menu and chips. Uses Botkins' tokens from style.css only;
    the menu itself is the "/" menu's .slash-menu. */
 
-.record-menu [role="group"] + [role="group"] {
-  margin-top: 2px;
-  padding-top: 2px;
-  border-top: 1px solid var(--line);
-}
-.record-menu button {
-  align-items: center;
-  gap: 12px;
-}
-.record-menu .mention-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.record-menu .mention-name strong {
-  min-width: 0;
-  font-weight: 600;
-}
-.record-menu .mention-icon {
+.slash-menu .mention-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -30,20 +10,10 @@
   height: 22px;
   color: var(--muted);
 }
-.record-menu .mention-name em {
-  flex: none;
-  font-size: calc(12px * var(--text-scale));
-  font-style: normal;
-  color: var(--muted);
-  padding: 1px 7px;
-  background: var(--sunken);
-  border-radius: 999px;
-}
-.record-menu button > small {
-  flex: 0 1 auto;
-  max-width: 45%;
-  color: var(--muted);
-  text-align: right;
+@font-face {
+  font-family: BotkinsTags;
+  src: url("./shared/BotkinsTags.ttf?no-inline") format("truetype");
+  unicode-range: U+0023, U+002F, U+0040;
 }
 
 /* The editable layer owns selection and the caret. Only the highlights paint glyphs. */
@@ -79,6 +49,7 @@
   color: var(--ink);
 }
 .composer-body > .composer-editor.has-inline-tags > textarea {
+  font-family: BotkinsTags, var(--font-body);
   color: transparent;
   -webkit-text-fill-color: transparent;
   caret-color: var(--ink);
@@ -89,26 +60,18 @@
   color: transparent;
 }
 .prompt-tag {
-  background: var(--accent-soft);
-  color: var(--ink);
-  border-radius: 5px;
-  box-shadow: 1px 0 0 1px var(--accent-soft);
-  box-decoration-break: clone;
+  background: transparent;
+  color: var(--tag-ink, var(--accent-text));
 }
-.prompt-tag > b {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-radius: 4px 0 0 4px;
-  box-shadow: -1px 0 0 1px var(--accent);
+.prompt-tag > span {
+  font-family: BotkinsTags, var(--font-body);
+  font-weight: normal;
 }
-/* Keep the textarea and mirror advances identical, including with proportional fonts. */
-.composer-highlights .prompt-tag > b {
-  font-weight: inherit;
-  -webkit-text-stroke: 0.45px currentColor;
-}
-.md .prompt-tag {
-  padding: 0 0.22em 0 0;
-  font-weight: 500;
+/* Untagged punctuation keeps its shape and the hidden textarea's glyph advance. */
+.composer-highlights .plain-sigil {
+  display: inline-block;
+  width: 1.1em;
+  text-align: center;
 }
 .md .prompt-link {
   display: inline;
@@ -116,14 +79,6 @@
   font: inherit;
   vertical-align: baseline;
   text-align: inherit;
-}
-.md .prompt-tag > b {
-  margin-right: 0.2em;
-  padding-inline: 0.22em;
-}
-.slash-menu .option-hint {
-  color: var(--accent-text);
-  font-weight: 400;
 }
 .mention-chip > svg {
   flex: none;

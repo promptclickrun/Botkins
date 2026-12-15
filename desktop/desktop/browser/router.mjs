@@ -163,6 +163,16 @@ export class BrowserRouter {
     return ext.paymentInspect(deviceId, payload, options);
   }
 
+  async paymentProfileFill(deviceId, payload, options) {
+    if (deviceId !== 'native') throw new Error('Checkout profile fill requires the native browser.');
+    return this._nativePayment('paymentProfileFill', payload, options);
+  }
+
+  async paymentShopCheckout(deviceId, payload, options) {
+    if (deviceId !== "native") throw new Error("Shop checkout requires the native browser.");
+    return this._nativePayment("paymentShopCheckout", payload, options);
+  }
+
   paymentLptFill(deviceId, payload, options) {
     if (deviceId === "native") return this._nativePayment("paymentLptFill", payload, options);
     const ext = this._extensionBridge();
@@ -194,7 +204,8 @@ export class BrowserRouter {
     const hasNative = !unattended && this._isNativeOn();
     if (!hasExt && !hasNative) return [];
 
-    return BROWSER_TOOLS
+    const restart = { name: 'browser_restart', description: 'Restart built-in Chromium after owner confirmation. Closes all built-in tabs and loses unsaved work.', parameters: { type: 'object', properties: {}, additionalProperties: false } };
+    return (hasNative ? [...BROWSER_TOOLS, restart] : BROWSER_TOOLS)
       .filter((tool) => !(unattended && UNATTENDED_BLOCKED_TOOLS.has(tool.name)))
       .map((tool) => ({
         name: tool.name,
@@ -203,6 +214,28 @@ export class BrowserRouter {
         readOnly: tool.readOnly === true,
         source: "browser",
       }));
+  }
+
+  async restartNative({ member, unattended, signal }, confirm) {
+    const engine = this.nativeEngine;
+    const idle = () => !member && !unattended && !signal?.aborted && this._isNativeOn() && this.nativeEngine === engine &&
+      !engine.inFlight && !engine.starting && !engine.closing && !engine.payments.locked && !engine.payments.busy;
+    const ready = () => idle() && ![...engine.tabsById.values()].some(tab => tab.secretLock);
+    if (idle()) {
+      for (const tab of engine.tabsById.values()) {
+        if (tab.secretLock) await engine._refreshSecretLock(tab, signal);
+      }
+    }
+    if (!ready()) throw new Error('Finish the active browser task before restarting Chromium.');
+    const previous = engine.cdp;
+    const fingerprint = () => JSON.stringify([...engine.tabsById.values()].map(t => [t.id, t.navigationVersion]));
+    const before = fingerprint();
+    if (await confirm(engine.tabsById.size) !== true || !ready() || engine.cdp !== previous || before !== fingerprint()) throw new Error('Browser restart cancelled.');
+    await engine.close();
+    for (const [key, pin] of this.pins) if (pin.browser === 'native') this.pins.delete(key);
+    await engine.ensureStarted(signal);
+    if (!engine.cdp || engine.cdp === previous || engine.cdp.closed) throw new Error('Browser restart failed.');
+    return { browser: 'native', restarted: true };
   }
 
   async _listBrowsers({ unattended = false } = {}) {

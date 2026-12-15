@@ -27,8 +27,6 @@ export type ChatPrefs = {
   showThinking: boolean;
   /** Tool calls and code steps in the chat. */
   tools: boolean;
-  /** Cards, charts, tables and suggested replies a bot attaches. Off keeps only a card's title. */
-  richCards: boolean;
   /** Off shows replies as plain text. */
   markdown: boolean;
   /** Colors in code blocks. */
@@ -37,6 +35,7 @@ export type ChatPrefs = {
   wrapCode: boolean;
   /** A small time under each message. */
   timestamps: boolean;
+  realtimeReactions: boolean;
   /** A faint line of the turn's tokens (and cost) under each finished reply. Never sent to the model, never in exports. */
   usageLine: boolean;
   /** What that line shows: tokens, or tokens and cost. */
@@ -47,7 +46,7 @@ export type ChatPrefs = {
   botTap: BotTap;
   /** A host-qualified project on this phone only, never a raw project ID. */
   defaultProject: string | null;
-  /** Opening size only. Inbox pins always open Main chat. */
+  /** Opening size for all Inbox chats. Keep the original key for existing devices. */
   inboxPinView: "half" | "full";
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
   busyDelivery: "steer" | "queue" | "interrupt";
@@ -86,11 +85,11 @@ export const chatPrefDefaults: ChatPrefs = {
   updates: true,
   showThinking: true,
   tools: true,
-  richCards: true,
   markdown: true,
   highlight: true,
   wrapCode: false,
   timestamps: false,
+  realtimeReactions: true,
   usageLine: false,
   usageLineShows: "cost",
   completionPosition: "latest",
@@ -118,7 +117,7 @@ export function loadChatPrefs(): Promise<void> {
       if (saved) {
         const read = JSON.parse(saved) as Partial<ChatPrefs> & Record<string, unknown>;
         // The old pair (and Fold finished steps) became Work in chat: read once, then saved no more.
-        const { steps: _steps, stepsPicked: _stepsPicked, thinking: _thinking, thinkingPicked: _thinkingPicked, foldFinishedSteps: _fold, ...rest } = read;
+        const { steps: _steps, stepsPicked: _stepsPicked, thinking: _thinking, thinkingPicked: _thinkingPicked, foldFinishedSteps: _fold, richCards: _rich, ...rest } = read;
         const switches = settleWorkSwitches({
           work: isWorkInChat(read.work) ? read.work : undefined,
           showThinking: read.showThinking,

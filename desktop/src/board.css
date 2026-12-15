@@ -543,11 +543,15 @@
 }
 .goal-ws {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 14px;
   margin-top: 8px;
 }
 .goal-ws-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -740,6 +744,7 @@
 }
 .goal-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding-top: 4px;
   border-top: 1px solid var(--line);
@@ -854,6 +859,7 @@
 }
 .goal-inline-form input {
   flex: 1;
+  width: 0;
   min-width: 0;
   padding: 6px 10px;
   border-radius: var(--radius-sm);

@@ -9,7 +9,7 @@ import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, LinkError, type LinkState, pair, type Pairing } from "../src/link/client";
 import { parsePairingUrl } from "../src/link/pairing";
-import type { ChatDetail, ChatSummary, Live, Run } from "../src/link/types";
+import type { ChatDetail, ChatSummary, Live, Run, ShopWalletAction, ShopWalletStatus, WalletProfile } from "../src/link/types";
 import { PROTON_CAPABILITY, sendProtonPassword, supportsProtonSetup } from "../src/link/proton-pass";
 
 import { VoiceHistoryWriter } from "../src/features/voice/live/history";
@@ -45,6 +45,48 @@ test("a cold background link makes no request until it is explicitly woken", asy
   await synced.promise;
   assert.ok(requests > 0);
   client.rest();
+});
+
+test("a demo Wallet save makes the new address the default without publishing it in sync", async (t) => {
+  const { link, backend } = await host();
+  t.after(() => link.stop());
+  assert.ok(link.meta().capabilities.includes("wallet-profile-v1"));
+  const paired = await pair(fetcher, { hosts: [loopback(link)], code: link.startPairing().code }, device);
+  const client = new LinkClient(paired, { fetch: fetcher });
+  t.after(() => client.stop());
+  const initial = await client.call<WalletProfile>("walletProfile");
+  const address = { id: "", label: "Home", name: "Example", line1: "123 Demo Lane", line2: "", city: "Example", region: "CA", postalCode: "90210", country: "US" };
+  const first = await client.call<WalletProfile>("walletSaveProfile", { ...initial, addresses: [address] });
+  const second = await client.call<WalletProfile>("walletSaveProfile", { ...first, addresses: [...first.addresses, { ...address, label: "Work" }], defaultAddressId: "" });
+  assert.equal(second.defaultAddressId, second.addresses[1].id);
+  await assert.rejects(client.call("walletSaveProfile", first), /changed/i);
+  assert.ok(!JSON.stringify(backend.snapshot()).includes(address.line1));
+  backend.capabilities = backend.capabilities.filter((capability: string) => capability !== "wallet-profile-v1");
+  assert.ok(!link.meta().capabilities.includes("wallet-profile-v1"));
+});
+
+test("the demo shop wallet connects, grants and revokes for an owner phone and refuses bad input and other callers", async (t) => {
+  const { link, backend } = await host();
+  t.after(() => link.stop());
+  assert.ok(link.meta().capabilities.includes("shop-wallet-v1"));
+  const paired = await pair(fetcher, { hosts: [loopback(link)], code: link.startPairing().code }, device);
+  const client = new LinkClient(paired, { fetch: fetcher });
+  t.after(() => client.stop());
+  assert.equal((await client.call<ShopWalletStatus>("shopWalletStatus")).canConnect, true);
+  const grant: ShopWalletAction = { action: "grant", shop: "example.com", currency: "usd", limit: 5000, perOrder: 2500, period: "month" };
+  await assert.rejects(client.call("shopWalletAction", grant), /Connect/);
+  await client.call<ShopWalletStatus>("shopWalletAction", { action: "connect" });
+  const granted = await client.call<ShopWalletStatus>("shopWalletAction", grant);
+  assert.equal(granted.canPay, true);
+  assert.deepEqual(granted.permissions.map(({ shop, currency, remaining, active }) => ({ shop, currency, remaining, active })),
+    [{ shop: "example.com", currency: "USD", remaining: 5000, active: true }]);
+  await assert.rejects(client.call("shopWalletAction", { ...grant, limit: 10.5 }), /shop action/);
+  await assert.rejects(client.call("shopWalletAction", { action: "pay" }), /shop action/);
+  const revoked = await client.call<ShopWalletStatus>("shopWalletAction", { action: "revoke", id: granted.permissions[0].id });
+  assert.equal(revoked.permissions[0].active, false);
+  assert.equal(revoked.canPay, false);
+  await assert.rejects(backend.call("shopWalletStatus", [], { principal: { kind: "member", memberId: "m" } }), /owner/);
+  await assert.rejects(backend.call("shopWalletStatus", [], { principal: { kind: "owner" }, gadget: true }), /owner/);
 });
 
 test("Proton Pass setup is negotiated, and the demo can install and share a selected vault", async (t) => {
@@ -149,6 +191,28 @@ test("closing a screen read after its HTTP headers aborts the frame body", async
     body.resolve(new ArrayBuffer(0));
     await assert.rejects(frame);
   }
+});
+
+test("a lost final upload acknowledgement resumes on a fresh session without duplicating bytes", async (t) => {
+  const { link } = await host();
+  t.after(() => link.stop());
+  const paired = await pair(fetcher, { hosts: [loopback(link)], code: link.startPairing().code }, device);
+  let calls = 0;
+  const client = new LinkClient(paired, {
+    async fetch(url, init) {
+      const reply = await fetcher(url, init);
+      if (url.endsWith("/rpc") && ++calls === 2) {
+        await reply.arrayBuffer();
+        throw new TypeError("Lost acknowledgement");
+      }
+      return reply;
+    }, onState() {}, onParts() {},
+  });
+  t.after(() => client.stop());
+  const first = await client.call<{ id: string; size: number }>("link.upload", { uploadId: crypto.randomUUID(), name: "a.txt", data: "YWJj", last: false });
+  const file = await client.call<{ path: string }>("link.upload", { id: first.id, offset: first.size, data: "ZGVm", last: true });
+  assert.equal(calls, 3);
+  assert.equal(readFileSync(file.path, "utf8"), "abcdef");
 });
 
 test("losing a write reply leaves exactly one chat and clears the session", async (t) => {

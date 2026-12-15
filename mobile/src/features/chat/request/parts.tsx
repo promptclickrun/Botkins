@@ -4,14 +4,14 @@
 // side only when neither label would be cut.
 import * as WebBrowser from "expo-web-browser";
 import { Check, ChevronDown, ChevronRight, Globe, Lock, X } from "lucide-react-native";
-import { createContext, type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
+import { Children, createContext, type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, type TextInputInstance, useWindowDimensions, View, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, { useAnimatedProps, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
 import type { CredentialRef } from "@/link/types";
-import { Button, haptic, radius, space, T, Tap, useTheme } from "@/ui";
-import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf } from "./logic";
+import { Button, FullTextScale, haptic, radius, ReviewSheet, space, T, Tap, useTheme } from "@/ui";
+import { type ChoiceParts, choiceLabel, emFor, fitsSideBySide, hostOf, reviewAtEnd } from "./logic";
 
 export type Picked = { ref: CredentialRef; name: string };
 
@@ -31,12 +31,18 @@ export function useReveal() {
   return { ref, onFocus: () => revealer.focus(ref.current), onBlur: () => revealer.blur(ref.current) };
 }
 
-/**
- * A card's body, which scrolls inside the card when it is taller than the room, and under it the
- * buttons, which stay put. When even the buttons would take most of the room (the largest text
- * with the keyboard up), they go at the end of what scrolls, so the body is never squeezed away.
- */
-export function Frame({ children, actions, room }: { children: ReactNode; actions?: ReactNode; room: number }) {
+// Put the modal below ordinary draft state but above native fields and measurements.
+export const RequestRow = createContext<string | undefined>(undefined);
+type FrameProps = { children: ReactNode; actions?: ReactNode; room: number; review?: boolean; deny?: () => void; preview?: ReactNode; choices?: string[] };
+
+export function Frame(props: FrameProps) {
+  const title = useContext(RequestRow);
+  const body = <ScrollFrame {...props} />;
+  return title ? <ReviewSheet framed title={title} preview={props.preview} choices={props.choices}>{body}</ReviewSheet> : body;
+}
+
+/** One scroll position for the entire draft. Never mount consent actions before review. */
+function ScrollFrame({ children, actions, room, review = false, deny }: FrameProps) {
   const { colors } = useTheme();
   const scroll = useRef<ScrollViewInstance>(null);
   const content = useRef<ViewInstance>(null);
@@ -46,17 +52,10 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
   const contentHeight = useRef(0);
   const flashed = useRef(false);
   const [overflow, setOverflow] = useState(false);
-  const [actionsHeight, setActionsHeight] = useState(0);
-  // The room at which the buttons last went into the scroll. Moving them remounts them, and a Pair
-  // remounts side by side until it measures, which is shorter: without this latch a card on the
-  // edge moved its buttons in and out on every layout, flickering too fast to press.
-  const [tightAt, setTightAt] = useState<number>();
-  const over = actionsHeight > room * 0.45;
-  const tight = over || tightAt === room;
-  useEffect(() => {
-    if (over) setTightAt(room);
-  }, [over, room]);
-
+  const [atEnd, setAtEnd] = useState(false);
+  // Unlock once per content height. The taller action bar can shrink the viewport
+  // after unlocking; measuring it must not switch the footer back and forth.
+  const reviewedHeight = useRef(0);
   const reveal = () => {
     const target = focused.current;
     const inner = content.current;
@@ -82,6 +81,11 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
   const measure = () => {
     const over = contentHeight.current > viewport.current + 1;
     setOverflow(over);
+    if (review) {
+      const height = contentHeight.current;
+      if (reviewAtEnd(height, viewport.current, offset.current)) reviewedHeight.current = height;
+      setAtEnd(height > 0 && height === reviewedHeight.current);
+    }
     // Not while the card is folded (no height): the flash would be missed.
     if (over && viewport.current > 0 && !flashed.current) {
       // Says once that there is more below.
@@ -90,17 +94,18 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
     }
   };
 
-  const buttons = actions ? <View onLayout={(event) => setActionsHeight(Math.ceil(event.nativeEvent.layout.height))}>{actions}</View> : null;
+  const locked = review && !atEnd;
   return (
     <RevealContext.Provider value={revealer}>
       <ScrollView
         ref={scroll}
-        style={{ flexShrink: 1 }}
+        style={{ flexShrink: 1, flexGrow: 0 }}
         keyboardShouldPersistTaps="handled"
         alwaysBounceVertical={false}
         scrollEventThrottle={32}
         onScroll={(event) => {
           offset.current = event.nativeEvent.contentOffset.y;
+          if (review) measure();
         }}
         onLayout={(event) => {
           viewport.current = event.nativeEvent.layout.height;
@@ -113,17 +118,32 @@ export function Frame({ children, actions, room }: { children: ReactNode; action
           reveal();
         }}
       >
-        <View ref={content} style={{ paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: tight ? space.lg : space.md, gap: space.md }}>
+        <View ref={content} style={{ paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: space.md, gap: space.md }}>
           {children}
-          {tight && buttons}
         </View>
       </ScrollView>
-      {!tight && !!buttons && <View style={{ paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: overflow ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.line }}>{buttons}</View>}
+      {!!actions && <ScrollView style={{ maxHeight: Math.max(72, room * 0.45), flexGrow: 0, flexShrink: 0,
+        borderTopWidth: overflow ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.lineStrong }}
+        keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, paddingVertical: space.md }}>
+        {locked ? <View style={{ gap: space.sm }}>
+          <T variant="footnote" color="ink2" center accessibilityLiveRegion="polite">Scroll to the end to review everything.</T>
+          {deny && <Button title="Deny" variant="secondary" wide onPress={deny} />}
+        </View> : actions}
+      </ScrollView>}
     </RevealContext.Provider>
   );
 }
 
 // --- Choices --------------------------------------------------------------------------------
+
+export function ChoiceGroup({ children, multiple, label }: { children: ReactNode; multiple?: boolean; label?: string }) {
+  const { colors } = useTheme();
+  return (
+    <View accessibilityRole={multiple ? undefined : "radiogroup"} accessibilityLabel={label}>
+      {Children.map(children, item => <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>{item}</View>)}
+    </View>
+  );
+}
 
 /** One choice: a full-width row, its label and description wrapping as far as they need, checked when chosen. */
 export function ChoiceRow({ parts, selected, onPress, disabled, badges, multiple }: { parts: ChoiceParts; selected: boolean; onPress: () => void; disabled?: boolean; badges?: ReactNode; multiple?: boolean }) {
@@ -140,17 +160,13 @@ export function ChoiceRow({ parts, selected, onPress, disabled, badges, multiple
       accessibilityLabel={choiceLabel(parts)}
       accessibilityState={{ checked: selected, disabled: !!disabled }}
       style={({ pressed }) => ({
-        minHeight: Math.max(44, control.field),
+        minHeight: Math.max(54, control.field),
         flexDirection: "row",
         alignItems: "center",
         gap: space.md,
         paddingVertical: space.sm + 2,
-        paddingLeft: space.md + 2,
-        paddingRight: space.md,
-        borderRadius: radius.md,
-        borderWidth: 1.5,
-        borderColor: selected ? colors.accent : pressed ? colors.lineStrong : colors.line,
-        backgroundColor: selected ? colors.accentSoft : pressed ? colors.sunken : "transparent",
+        paddingHorizontal: space.xs,
+        backgroundColor: pressed ? colors.accentSoft : "transparent",
         opacity: disabled && !selected ? 0.5 : 1,
       })}
     >
@@ -198,6 +214,7 @@ export function AnswerField({ text, onChangeText, inputRef, label, disabled }: {
     <View ref={ref}>
       <TextInput
         ref={inputRef}
+        defaultValue={text}
         multiline
         onChangeText={onChangeText}
         onFocus={onFocus}
@@ -291,7 +308,7 @@ export function Code({ children, danger }: { children: string; danger?: boolean 
   const { colors, type } = useTheme();
   return (
     <View style={{ backgroundColor: danger ? colors.dangerSoft : colors.sunken, borderRadius: radius.md, borderWidth: danger ? 1 : 0, borderColor: colors.danger, paddingHorizontal: space.md, paddingVertical: space.sm + 2 }}>
-      <Text selectable maxFontSizeMultiplier={1.3} style={[type.mono, { color: colors.ink }]}>
+      <Text selectable maxFontSizeMultiplier={0} style={[type.mono, { color: colors.ink }]}>
         {children}
       </Text>
     </View>
@@ -434,13 +451,13 @@ export function Pair({ quiet, main }: { quiet: PairButton; main: PairButton }) {
   const { type } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  // A button's label is drawn with the phone's text size on top, up to 1.35 times (T).
-  const size = type.headline.fontSize * Math.min(Math.max(fontScale, 1), 1.35);
+  const full = useContext(FullTextScale);
+  const size = type.headline.fontSize * Math.max(1, full ? fontScale : Math.min(fontScale, 1.35));
   const side = fitsSideBySide(width, [quiet, main], size, emFor(type.headline.fontFamily), space.sm);
   return (
     <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ flexDirection: side ? "row" : "column", gap: space.sm }}>
-      {side ? quiet.render({ flex: 1 }) : main.render({ alignSelf: "stretch" })}
-      {side ? main.render({ flex: 1 }) : quiet.render({ alignSelf: "stretch" })}
+      {side ? quiet.render({ flex: 1, borderRadius: radius.pill, minHeight: 48 }) : main.render({ alignSelf: "stretch", borderRadius: radius.pill, minHeight: 48 })}
+      {side ? main.render({ flex: 1, borderRadius: radius.pill, minHeight: 48 }) : quiet.render({ alignSelf: "stretch", borderRadius: radius.pill, minHeight: 48 })}
     </View>
   );
 }

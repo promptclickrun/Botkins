@@ -8,6 +8,7 @@
 // The sections are a person's own way to group chats. The phone link keeps them (desktop/link/chat-sections.mjs),
 // and the app's calls for them are `link.chats.*` (desktop/chat-sections-ipc.mjs). They are read from the
 // window's snapshot, which holds the list and the section of each chat.
+import { randomUUID } from "node:crypto";
 import { ControlError } from "./socket.mjs";
 import { isRoutineChat } from "../link/routine-chat.mjs";
 import { isSilentMessage } from "../link/silent-reply.mjs";
@@ -48,6 +49,8 @@ function pick(list, ref, { what, see, name = (entry) => entry.name }) {
  * @param remote     Remote host view helper (desktop/terminal/control-remote.mjs).
  */
 export function chatsApi({ workspace, handlers, bot, remote }) {
+  const reactionSession = randomUUID();
+  let reactionSequence = 0;
   const state = () => workspace.state;
   const isUnified = () => remote?.isUnified?.() === true;
   const focusedHost = () => remote?.focusedHost?.() ?? null;
@@ -480,6 +483,7 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
       return { removed: resolved.chat.id, id: resolved.chat.id, title: resolved.chat.title };
     },
     async "chats.react"([ref, index, emoji], { signal } = {}) {
+      const writeId = `${reactionSession}:${++reactionSequence}`;
       const resolved = await resolveChat(ref, signal);
       if (resolved.kind === "remote") {
         let messageTime = null;
@@ -493,10 +497,10 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
             messageTime = page.messages[0]?.time ?? null;
           }
         }
-        await callRemote(resolved.host.id, "reactToMessage", [resolved.rawId, index, messageTime, emoji]);
+        await callRemote(resolved.host.id, "reactToMessage", [resolved.rawId, index, messageTime, emoji, writeId]);
         return { id: resolved.id, index, emoji };
       }
-      await handlers.reactToMessage(resolved.chat.id, index, resolved.chat.messages[index]?.time ?? null, emoji);
+      await handlers.reactToMessage(resolved.chat.id, index, resolved.chat.messages[index]?.time ?? null, emoji, writeId);
       return { id: resolved.chat.id, index, emoji };
     },
     async "chats.card"([ref, target, action], { signal } = {}) {
@@ -804,12 +808,13 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
     async "chats.stop"([ref], { signal } = {}) {
       const resolved = await resolveChat(ref, signal);
       if (resolved.kind === "remote") {
+        const request = resolved.chat.externalTaskRequestId;
         const working = isRemoteChatWorking(resolved.snapshot, resolved.rawId);
-        if (working) await callRemote(resolved.host.id, "stop", [resolved.rawId]);
-        return { id: resolved.id, title: resolved.chat.title, stopped: working };
+        if (working || request) await callRemote(resolved.host.id, "stop", working ? [resolved.rawId] : [resolved.rawId, request]);
+        return { id: resolved.id, title: resolved.chat.title, stopped: working || !!request };
       }
       const found = resolved.chat;
-      const working = workspace.active.has(found.id);
+      const working = workspace.active.has(found.id) || workspace.tasks.activeExternalTasks().has(found.id);
       if (working) await handlers.stop(found.id);
       return { id: found.id, title: found.title, stopped: working };
     },

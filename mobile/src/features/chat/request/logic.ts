@@ -30,6 +30,11 @@ export function hostOf(url: string): string | null {
 
 export type ChoiceParts = { label: string; description?: string };
 
+/** Wait for both native measurements. Allow subpixel rounding at the bottom. */
+export function reviewAtEnd(content: number, viewport: number, offset: number) {
+  return content > 0 && viewport > 0 && offset >= 0 && offset + viewport >= content - 1;
+}
+
 /** Past this a dash or a line break does not start a description: the first part is a sentence. */
 const LABEL_MAX = 80;
 /** A colon ends a label only after a few words ("Production: what people use"). */

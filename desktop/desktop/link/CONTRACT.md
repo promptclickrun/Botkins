@@ -4,6 +4,18 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+## Private Wallet profile
+
+Only the owner's phone or desktop can call `walletProfile()` and `walletSaveProfile(profile)` on the selected Settings computer. Require `wallet-profile-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` covers Stripe Link and does not imply profile support. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.
+
+Both calls return `WalletProfile` from `desktop/src/shared/walletProfile.ts`: `revision`, `contact`, `addresses`, and `defaultAddressId`. Save the complete profile with the revision you read. If the revision is stale, reload before saving again. Send these details only in the sealed call and reply. Keep them out of sync parts, logs, chat, agent tools, and the terminal control socket.
+
+## Shop wallet
+
+Only the owner's phone or desktop can call `shopWalletStatus()` and `shopWalletAction(input)` on the selected Settings computer. Require `shop-wallet-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` and `wallet-profile-v1` do not imply it. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.
+
+Both calls return `ShopWalletStatus` from `desktop/src/shared/shopWallet.ts`. `input` is one `ShopWalletAction`: `action` is `connect`, `disconnect`, `refresh`, `grant`, `revoke`, or `verify`, with `id`, `shop`, `currency`, `limit`, `perOrder`, `period`, and `intent` as that action needs. Amounts are positive integers in minor units. Open `approvalUrl` only on the owner's tapping device, and never copy it to chat, surfaces, or the model. Tokens never leave the host. Keep both calls out of agent tools and the terminal control socket.
+
 ## Words
 
 - **Host**: the computer whose Botkins app holds the bots, chats and settings. It runs `LinkHost`.
@@ -19,6 +31,7 @@ A host serves many clients at once. Each client has its own credential. Pairing 
 | `client.ts` | `pair()`, `findHost()`, `LinkClient` (session, calls, sync), `LinkError`, `Pairing`. |
 | `crypto.ts` | X25519, HKDF-SHA256, ChaCha20-Poly1305 (the `@noble` packages). |
 | `relay.ts` | `relayFetch()`: the same sealed requests over the relay's socket. |
+| `peer.ts` | Optional WebRTC DataChannel peer transport (`peer-v1`) with chunked E2E Link framing and ICE policy. |
 | `pairing.ts` | `parsePairingUrl()` (the QR code's link), `normalizeHost()`, `formatCode()`. |
 | `types.ts` | Every part and every call, typed (`Parts`, `Calls`). |
 
@@ -53,6 +66,8 @@ Errors are `LinkError` with a `code`: `"code"` (wrong code), `"closed"` (the cod
 - The host keeps at most 20 paired devices.
 
 ## Sessions and calls
+
+Staged `link.upload` transfers can resume when the session advertises `uploadOffsets` and a partial receipt returns `acceptsOffset`. Include the acknowledged byte count in `offset`. Only identical numbered continuations may be retried after a lost reply.
 
 ```ts
 const client = new LinkClient(pairing, {
@@ -188,11 +203,11 @@ A working run's reasoning travels in a separate `reasoning:<chatId>` part for ea
 
 When the live thinking preview exactly matches the latest 4,000 characters of that reasoning, `text:<chatId>` carries `preview: {run, botId?}` with an empty thinking body. The phone rebuilds the preview from the indicated run and speaker and acknowledges the empty wire body. A provider-specific preview still travels as text. Sliding a reasoning preview leaves the reply cursor intact.
 
-A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 250 ms. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
+A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 125 ms when healthy, slowing smoothly under transport or bulk transfer pressure. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
 
 A host with `text-streaming-off-v1` accepts `text: false`. It sends boolean live indicators and clears any held text cursor once. Text growth alone leaves the long poll open. The finished reply arrives whole in the chat page.
 
-A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first reply text can go immediately. Later appends normally travel every 250 ms directly or 650 ms through the relay, even when other parts change. Each update includes all available reply text except a trailing high surrogate. The phone advances its cursor only by the suffix it received. Thinking chunks use sentence or line boundaries and a two-second interval. Unfinished thinking can go after six seconds or 1200 UTF-16 units. Older hosts may wait for word boundaries or use different intervals. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
+A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first reply text can go immediately. Later appends adapt to route and transport pressure: 125 ms on a healthy direct link (100-150 ms) and 200 ms on a healthy relay link (150-250 ms), stretching smoothly up to 600 ms direct or 900 ms relay when socket buffers, RTT or concurrent bulk transfers create pressure, even when other parts change. Each update includes all available reply text except a trailing high surrogate. The phone advances its cursor only by the suffix it received. Thinking chunks use sentence or line boundaries and a two-second interval. Unfinished thinking can go after six seconds or 1200 UTF-16 units. Older hosts may wait for word boundaries or use different intervals. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
 
 ### What a client may call
 
@@ -504,7 +519,7 @@ type AppUpdate = {
 
 Held log entries and trace candidates can include a host-defined `detailCode`. For a budget hold (`budgetReached: true` or `detailCode: "budget_reached"`), owners with `self-improvement-v1` and `upkeep-v1` can open the bot's Daily upkeep limit. `botLearning` reports `upkeepLearningPaused: true` when learning has spent its share but verification can still run. Older hosts may omit these fields. Treat unknown codes as generic holds. Never show raw provider text.
 
-`setSourceRecordTypes(kind, target, types)` is owner-only. Use `mcp` with a server ID, `composio` with a toolkit slug or `mac` with a Mac source when `settings.sourceRecordTypes.mac` is present. `null` lets the upkeep model decide. An empty array permits leads only. A nonempty array selects primary record types. This does not enable background reads. A held check with `reason: "verifier_unavailable"` means the upkeep model could not return a usable verdict. The log entry includes `budgetReached: true` when the bot has reached its daily upkeep limit. The Link never sends its private evidence packet.
+`setSourceRecordTypes(kind, target, types)` is owner-only. Use `mcp` with a server ID, `composio` with a toolkit slug or `mac` with a Mac source. `null` clears guidance, `[]` asks for caution and strings describe what the owner finds useful about the source. Existing lists remain readable. These hints neither grant access nor decide what can surface. Older hosts may reject unfamiliar labels. A held check with `reason: "verifier_unavailable"` means the upkeep model could not return a usable verdict. The Link never sends its private evidence packet.
 
 Experimental. Each proactive bot has its own recipient, managed routine and gate. A clock tick checks for relevant changes and due work without using a model. Hosts with `proactive-learning-v1` also ground suggestions in personal context and learn from ratings.
 
@@ -514,9 +529,9 @@ Experimental. Each proactive bot has its own recipient, managed routine and gate
 - **A member is sent** the switch, the whole entry of each bot their role manages whose agent is theirs (without `person`, and with `mine: true`), and for a bot whose agent is another person's only `{ enabled, taken: true }`. Never the owner's or another member's settings, rules or log.
 - **Whose agent it is.** A member's agent hears only of runs and questions in chats that member is part of, for bots their role sees. It never hears of the owner's tasks or of approvals and secure inputs (only the owner answers those), and it never looks around the computer's own tools and accounts (`sweepHours` stays 0, `tasks` is not watched). Its routine and chat are the member's (`createdBy`), and its alerts are a message in that member's chat with the bot (`deliver: "chat"`) or a card in that member's own Feed (`deliver: "feed"`, with `today` view). It pauses while the member's role stops managing the bot. The owner's agent hears of the owner's own chats and of what only the owner can answer.
 
-With `proactive-learning-v1`, `watch` also accepts `context`. This enables wakes on changes to personal context and a one-shot review of evidence at a later time. A review runs on the first eligible tick after the requested instant. A check can use the bot's recent private conversations with its recipient and their open goals with that bot. Only the owner's agent receives the bot's saved memory, USER.md preferences and enabled read connectors. Existing saved watches retain their selections.
+With `proactive-learning-v1`, `watch` also accepts `context`. This enables wakes on changes to personal context. A one-shot follow-up can also revisit a watched signal or an authorized lookup without `context`. It runs on the first eligible tick after the requested instant. The lookup plan stays on the host. Only the owner's agent receives the bot's saved memory, USER.md preferences and enabled read connectors. Existing saved watches retain their selections.
 
-The bot returns up to four proposals with evidence references. The host chooses the highest-scoring eligible suggestion, withholds repeats, and can stay quiet. Each entry may include `nextReviewAt`, `learning: { rated, preferred, retired, evaluation? }` and `log[].score` (0–100). Additional wake reasons are `context` and `review`. `evaluation` gives the training and held-out sample counts (`trained`, `tested`), the mean squared errors of the default, incumbent and challenger (`baseline`, `previous`, `challenger`) and whether the challenger was `promoted`. The host keeps raw evidence and individual training examples out of this part.
+The bot chooses topics and sources and orders suggestions by usefulness. The host checks access, silence rules, freshness and delivery receipts. `log[].decision` can explain a quiet check. Ignore historical `score` values. `nextReviewAt` is a planned follow-up. `learning: { rated, preferred, retired, evaluation? }` summarizes feedback. The legacy `retired` field means less helpful, not forbidden. Raw evidence and training examples stay on the host.
 
 Existing `reactToMessage` and `boardAct` calls handle feedback at the delivery site. The host links the delivery to its run and uses only the intended recipient's thumbs. A changed rating replaces the previous label. A neutral chat reaction or a removed Feed vote clears it. A shared Feed receives personal suggestions through a private chat instead. Forgetting the bot's proactive settings clears its learning state.
 
@@ -563,7 +578,9 @@ A gadget is a small device with a microphone, a speaker and maybe a screen that 
 
 ## The relay
 
-Away from the host's network a client goes through the relay (`relay.botkins.app`). The host lists it as one more address, `relay!<room>@<host>`, and `relayFetch` carries the same sealed requests over a socket. The relay sees sizes and timing, never contents. A room takes 16 client sockets at once (8 from one address). The relay is off until the person turns it on on the host.
+When allowed, the host lists the relay as one more address, `relay!<room>@<host>`, and `relayFetch` carries the same sealed requests over a socket. The relay sees sizes and timing, never contents. A room takes 16 client sockets at once (8 from one address). New hosts allow the relay while Link is enabled. Existing hosts need a saved opt-in. Opting out removes the advertised route and closes the relay sockets without changing the pairing or notification registrations.
+
+An authenticated `hosts` array replaces the saved relay entries, even when empty. An older host that omits `hosts` leaves the saved routes alone. Local discovery cannot add a relay. Direct discovery and authentication get a combined 250 ms head start. A foreground sync on a silent direct session starts relay authentication after the same delay. Only a verified session can replace the current path. Keep outstanding calls on their original session; never replay an uncertain write. A route change preserves acknowledged sync versions within the same epoch.
 
 ### Following through the relay (`sync-push-v1`)
 
@@ -579,7 +596,17 @@ A new follow or sync replaces the session's follow. On rest, stop or departure f
 
 ### Direct follow stream (`sync-stream-v1`)
 
-A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates are paced at 250 ms across direct and relay routes. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll.
+A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates adapt from 125 ms direct and 200 ms relay when healthy, slowing under backpressure or concurrent bulk transfers. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll. Relay traffic keeps the existing wire format while scheduling outbound frames by priority (`interactive` > `stream` > `screen` > `bulk`) without dropping commands, using adaptive transfer chunks over the relay and keeping only the latest screen frame per viewer.
+
+### Peer-to-peer WebRTC transport (`peer-v1`)
+
+Away from the host's network, a client on the relay route may optionally upgrade its existing paired Link session to a WebRTC DataChannel when the host advertises `peer-v1` in `meta.capabilities` and both ends have peer transport enabled with a WebRTC backend (`react-native-webrtc` on the phone, pure-JS `werift` on Node desktop and host). Direct LAN or tailnet connections are always preferred: a direct session never negotiates peer, and a peer session continues probing direct addresses and switches back to direct LAN as soon as one opens. Older hosts without `peer-v1` never receive `link.peer.*` calls and stay on the relay.
+
+**Authenticated encrypted signaling only.** Every signaling call (`link.peer.config`, `link.peer.offer`, `link.peer.candidate`, `link.peer.close`) runs as a sealed RPC inside an existing paired Link session over the base transport (refused for gadgets and browser extensions). Each host peer connection (`peerId`) is bound to `(session.id, session.deviceId)`.
+
+**ICE, STUN and TURN policy.** A sealed `link.peer.config` round trip over the candidate channel must succeed before handoff. The host keeps credentialed TURN entries local. Configure authenticated TURN independently on each endpoint. Only the default enabled Botkins relay uses `stun:stun.cloudflare.com:3478` by default. A custom host uses no public STUN service unless explicitly configured. Disabling the relay prevents new relay-based negotiations.
+
+**Preserved E2E Link and grant isolation.** The ordered DataChannel (`"botkins-link"`) carries the exact same ChaCha20-Poly1305 sealed Link RPC requests, answers, and `link.follow` push parts (`0x07`), chunked into <= 16 KiB SCTP frames. Host DataChannel calls dispatch with `via: "peer"`, which `grant.mjs` never treats as LAN (`"http"`). Client `route` remains `"relay"` while `transport` reports `"peer"`. Drops fall back to the relay on the same session; `rest()` and `stop()` close peer immediately.
 
 ## Upgrades
 
@@ -751,3 +778,27 @@ Settings › Chat › Work in chat replaced the pair Steps and Thinking on both 
 
 - **Owner time zones (`timezones-v1`).** `settings.timezones` holds `{ home, work }` as validated IANA time zone strings (up to 64 characters, checked via `Intl.DateTimeFormat`) or `null`. Setting `timezones` via `setPreferences` is owner-only (`MEMBER_PREFERENCE_FIELDS` excludes it), and `filterParts` strips it for team members. Clients attach their current IANA time zone as `options.tz` on owner `send` calls; the host validates it and stores `Message.tz` on owner human messages in owner-only chats (`filterParts` strips `Message.tz` for team members). Precedence on turns and default routines is `Message.tz`, then `settings.timezones.home`, then the computer's local time zone. The terminal sets them with `botkins preferences set timezones.home <IANA|clear>` and `botkins preferences set timezones.work <IANA|clear>`.
 - **Opt-in phone geofences (`geofences-v1`).** Named places, coordinates, and radii stay strictly local on the paired phone (never synced to the computer, boot cache, Watch, widgets, or telemetry). When the owner opts in and grants OS background location permission, the phone uses low-power OS region monitoring and reports transitions via the owner-only, non-gadget call `link.device.geofence({ label, event: "enter" | "exit", at })`. Any unknown field (such as coordinates, radius, or street address) is refused on the wire. The computer deduplicates transitions and routes them to matching owner routines, workflow `geofence` triggers, and owner-only proactive signals honoring quiet hours and proactive preferences.
+
+## External agents (`external-agents-v1`)
+
+Owner-device-only management for external principals (`workspace.inbox.principals`, Settings › Team › External agents). Members, gadgets and browser extensions are refused every call. Invitation codes (`bkinv1_…`) and credential tokens (`bkx1.…`) are returned once from creation, issuance or rotation inside the sealed session and are never returned in overview, detail or audit responses.
+
+| Call | Answer |
+| --- | --- |
+| `externalAgentsOverview()` | `{ listener, roles, principals, invitations, resources }` |
+| `externalAgentDetail(principalId)` | `{ principal, credentials, audit, webhooks }` |
+| `externalAgentCreateInvitation({ roleId?, overrides?, note?, ttlMs?, setup? })` | `{ invitation, code, setup }` (`code` returned once) |
+| `externalAgentRevokeInvitation(invitationId)` | Updated `ExternalAgentsOverview` |
+| `externalAgentSetRole(principalId, roleId)` | Updated `ExternalAgentDetail` |
+| `externalAgentSetOverrides(principalId, overrides)` | Updated `ExternalAgentDetail` |
+| `externalAgentSetSetup(principalId, setup)` | Updated `ExternalAgentDetail` |
+| `externalAgentRevoke(principalId)` | Updated `ExternalAgentsOverview` (confirm before calling) |
+| `externalAgentSaveRole({ id?, name, policy })` | `{ role, roles }` |
+| `externalAgentDeleteRole(roleId)` | `{ roles }` (confirm before calling) |
+| `externalAgentIssueCredential(principalId)` | `{ principalId, credentialId, token }` (`token` returned once) |
+| `externalAgentRotateCredential(credentialId)` | `{ principalId, credentialId, token }` (`token` returned once) |
+| `externalAgentRevokeCredential(credentialId)` | Updated `ExternalAgentDetail` (confirm before calling) |
+| `externalAgentAudit({ principalId?, before?, limit? }?)` | `ExternalAuditEvent[]` |
+
+- `setup` holds client guide preferences only. CLI and SDK support manual or externally scheduled checks (`intervalMinutes` is an integer from 5 through 60). MCP and A2A are on demand. Offer `json` live pickup only when `listener.stream` is true. `delivery.observed` is `offline`, `unverified`, `live` or `disconnected`. Only a positive `delivery.streams` count confirms a live Inbox subscription. A registered webhook, a preference or a legacy response without a stream count cannot confirm delivery.
+- On a computer without `external-agents-v1`, clients show an update notice (`Update <host> to manage external agents from here.`) instead of calling these methods.

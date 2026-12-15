@@ -3,11 +3,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { prepareDocumentLink } from "./link-webmcp.mjs";
 import { orderProof } from "./order-proof.mjs";
+import { checkoutHelp } from './checkout-help.mjs';
+import { settlePage } from './ax.mjs';
 import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin } from "./policy.mjs";
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const PROCESSOR = new RegExp(`^(?:checkoutshopper-${LABEL}\\.adyen\\.com|(?:${LABEL}\\.)+squarecdn\\.com)$`);
-const CARD_HOSTS = new Set(["js.stripe.com", "assets.braintreegateway.com", "checkout.shopifycs.com"]);
+const CARD_HOSTS = new Set(["js.stripe.com", "assets.braintreegateway.com", "checkout.shopifycs.com", "checkout.pci.shopifyinc.com"]);
 const ACCOUNT = /^acct_[A-Za-z0-9_]{1,120}$/;
 const REFUSALS = new Set(["order_mismatch", "amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button"]);
 
@@ -24,8 +26,10 @@ function allowedProcessor(url, card, local) {
 function mirrored(buttons) {
   const [first] = buttons;
   const caption = el => el.innerText.trim().replace(/\s+/g, ' ');
+  // A <button> without a type attribute is a default submitter (el.type === 'submit').
+  // An explicit type=button/reset fails el.type; any other explicit type must say submit.
   if (!buttons.every(el => el.tagName === 'BUTTON' && el.type === 'submit' &&
-    (first.form || (el.getAttribute('type') === 'submit' && !el.hasAttribute('form') && !el.closest('form'))) &&
+    (first.form || (el.matches(':not([type]),[type="submit" i]') && !el.hasAttribute('form') && !el.closest('form'))) &&
     el.form === first.form && caption(el) === caption(first) &&
     !el.matches('[onclick],:disabled,[aria-disabled="true"],[name],[formnovalidate]') &&
     ['formaction','formmethod','formtarget','formenctype','value'].every(a => el.getAttribute(a) === first.getAttribute(a)))) return null;
@@ -37,11 +41,34 @@ function mirrored(buttons) {
   return null;
 }
 
+// Choose the order submitters among caption-matched candidates by structure only.
+// One mirrored set wins over single, differently-captioned candidates such as a
+// "Pay with two cards" option. No caption lists or site selectors are involved.
+// Returns null when the choice is ambiguous.
+function submitGroup(buttons, equivalent) {
+  if (buttons.length < 2) return { buttons, shared: null };
+  // Payment options ("Pay with two cards", "Pay later") are already excluded by
+  // orderAction. Any remaining distinct action is a second submitter: refuse.
+  const whole = equivalent(buttons);
+  return whole ? { buttons, shared: whole } : null;
+}
+
 class CheckoutRefusal extends Error {}
+
+// Serialized into both inspection and order proof. A payment option may have
+// the same native type as a submitter. Only complete actions enter the group
+// whose form, common container and order evidence are checked below.
+function orderAction(el, currency) {
+  const label = (el.tagName === 'INPUT' ? el.value : el.innerText || '').trim().replace(/\s+/g, ' ');
+  const action = label.match(/^(?:pay(?: now)?|place order|complete order|subscribe|checkout|submit payment)(?: (.+))?$/i);
+  if (!action || !action[1]) return !!action;
+  const price = action[1].match(/^([A-Z]{3}|(?:US|CA|AU)?\$|€|£|¥)?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*([A-Z]{3})?$/i);
+  return !!price && [price[1], price[2]].every(code => !code || !/^[a-z]{3}$/i.test(code) || code.toLowerCase() === currency.toLowerCase());
+}
 
 // Serialized into a fresh isolated world. The remote object retains the inspected
 // nodes, not their values. A navigation destroys the object, even on a same-URL reload.
-function checkoutDocument({ href, origin, top, card, stripe, currency, decimals }, proof, equivalent) {
+function checkoutDocument({ href, origin, top, card, stripe, currency, decimals }, proof, equivalent, isAction, pick) {
   const doc = document;
   const live = () => document === doc && location.href === href && globalThis.origin === origin &&
     (window === window.top) === top && doc.readyState === "complete" && !doc.prerendering;
@@ -52,21 +79,38 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
     return el.isConnected && rect.width > 0 && rect.height > 0 &&
       el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest("[inert], [hidden]");
   };
+  // Below the fold is still usable. Reject only controls outside the scrollable
+  // document or clipped away, including visually hidden autofill copies.
+  const usable = el => {
+    if (!visible(el) || el.closest('[aria-hidden="true" i]')) return false;
+    const r = el.getBoundingClientRect();
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0 ||
+        r.left + scrollX >= doc.documentElement.scrollWidth || r.top + scrollY >= doc.documentElement.scrollHeight) return false;
+    for (let node = el; node; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      if (css.position === 'fixed' && (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)) return false;
+      if (el.tabIndex < 0 && (css.clip !== 'auto' || css.clipPath !== 'none')) return false;
+      if (node === el) continue;
+      const box = node.getBoundingClientRect();
+      if (['hidden','clip'].includes(css.overflowX) && (box.width === 0 || r.left >= box.right || r.right <= box.left)) return false;
+      if (['hidden','clip'].includes(css.overflowY) && (box.height === 0 || r.top >= box.bottom || r.bottom <= box.top)) return false;
+    }
+    return true;
+  };
   const label = (el) => (el.tagName === "INPUT" ? el.value : el.innerText || "").trim().replace(/\s+/g, " ");
   const buttons = () => all("button,input[type=submit],[role=button]").filter((el) => visible(el) &&
-    (/^(pay|place order|complete order|subscribe|checkout|submit payment)\b/i.test(label(el)) ||
-      el.matches('[data-testid="hosted-payment-submit-button"],[data-testid="pay-button"]')));
+    (isAction(el, currency) || el.matches('[data-testid="hosted-payment-submit-button"],[data-testid="pay-button"]')));
   const formOf = (el) => el?.form || el?.closest("form") || null;
-  const submitters = buttons();
-  const [button] = submitters;
   const reject = refusalCode => ({ inspect: () => ({ refusalCode }) });
-  const shared = submitters.length > 1 ? equivalent(submitters) : null;
-  if (submitters.length > 1 && !shared) return reject('multiple_submit_buttons');
+  const picked = pick(buttons(), equivalent);
+  if (!picked) return reject('multiple_submit_buttons');
+  const { buttons: submitters, shared } = picked;
+  const [button] = submitters;
   const sheetSelector = 'dialog[open],[role="dialog"],[aria-modal="true"]';
   const cardSheets = () => {
     if (!card) return [];
     const candidates = all(sheetSelector).filter(el => visible(el) &&
-      all('iframe,input[autocomplete*="cc-"],input[id="number"],input[name="number"],input[id*="card" i],input[name*="card" i]', el).some(visible));
+      all('iframe,input[autocomplete*="cc-"],input[id="number"],input[name="number"],input[id*="card" i],input[name*="card" i]', el).some(usable));
     return candidates.filter(el => !candidates.some(child => child !== el && el.contains(child)));
   };
   const sheets = cardSheets();
@@ -101,7 +145,9 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
       if (sheet && !sheet.contains(el)) continue;
       if (!sheet && group && (!group.contains(el) || formOf(el))) continue;
       if (!sheet && button?.form && formOf(el) !== button.form) continue;
-      if (!visible(el) || el.matches(":disabled") || el.readOnly || !/^(text|tel|password|number|month|select-one)$/.test(el.type)) continue;
+      if (!usable(el) || el.matches(":disabled") || el.readOnly || !/^(text|tel|password|number|month|select-one)$/.test(el.type)) continue;
+      // Shipping and billing may both advertise postal-code. Never fill shipping from a card.
+      if (el.matches('[autocomplete~="shipping" i]')) continue;
       const keys = new Set();
       for (const attr of ["autocomplete", "data-elements-stable-field-name", "data-fieldtype", "data-braintree-name", "data-testid", "name", "id", "aria-label", "placeholder"]) {
         let name = el.getAttribute(attr)?.toLowerCase().trim();
@@ -113,7 +159,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
         if (!top && normalized === "number" && attr === "name") keys.add("number");
       }
       if (keys.size > 1) throw 'duplicate_fields';
-      if (top && sheet && !keys.size && el.tagName === "INPUT" && !el.autocomplete &&
+      if (top && sheet && !keys.size && el.tagName === "INPUT" && ["", "on", "off"].includes(el.autocomplete) &&
           [el.name, el.id].some(name => name.toLowerCase() === "number")) plainNumbers.push(el);
       for (const key of keys) {
         if (el.tagName === "SELECT" && !["expMonth", "expYear"].includes(key)) throw new Error();
@@ -131,14 +177,16 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   try { controls = fields(); } catch (err) {
     return reject(err === 'duplicate_fields' ? err : 'invalid_fields');
   }
-  const hosted = sheet && all('iframe', sheet).some(visible);
+  const hosted = sheet && all('iframe', sheet).some(usable);
   if (sheet && !hosted && (!controls.has('number') || !controls.has('cvc') ||
       !(controls.has('expiry') || (controls.has('expMonth') && controls.has('expYear'))))) return reject('no_card_fields');
   const form = formOf(button || controls.values().next().value);
+  const required = el => el.required || el.getAttribute("aria-required")?.trim().toLowerCase() === "true";
+  const requiredFields = [...controls.keys()].filter(key => card && required(controls.get(key)));
   if (sheet && [...controls.values()].some(el => formOf(el) !== form)) return reject('ambiguous_scope');
   const container = '[data-testid*="checkout" i],[class*="checkout" i],[id*="checkout" i],[class*="payment" i],[id*="payment" i]';
   const scope = group || (form || button || controls.values().next().value)?.closest(container) || form || doc;
-  const children = all("iframe").filter(visible);
+  const children = all("iframe").filter(usable);
   const sources = children.map(el => (!sheet || sheet.contains(el)) && scope.contains(el) && formOf(el) === form ? el.src : "");
   const merchant = () => {
     if (card) return null;
@@ -200,21 +248,43 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
         amounts.add(Number(amount));
       }
     }
+    // Marker-free structural checkout: the same rule as orderProof. Read only
+    // amounts whose label is exactly a total label, inside the mirrored scope.
+    if (!amounts.size && shared && currency === "USD") {
+      const own = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(" ").trim().replace(/\s+/g, " ");
+      const isTotal = s => /^(?:(?:order|grand) )?total(?: due)?:?$|^amount due:?$/i.test(s.trim());
+      for (const el of all("*", scope)) {
+        const t = own(el);
+        const m = t && visible(el) && t.match(/^(.*?)[\s:]*(?:US)?\$\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?$/);
+        if (!m) continue;
+        const prev = el.previousElementSibling;
+        const labelled = m[1] ? isTotal(m[1]) : (prev && visible(prev) && isTotal(label(prev))) || (el.parentElement && isTotal(own(el.parentElement)));
+        if (!labelled) continue;
+        if ((m[3] || "").length > decimals) return -1;
+        amounts.add(Number(m[2].replaceAll(",", "") + (m[3] || "").padEnd(decimals, "0")));
+      }
+    }
     const value = amounts.values().next().value;
     return amounts.size === 0 ? null : amounts.size === 1 && Number.isSafeInteger(value) ? value : -1;
   };
-  const check = (expected) => {
+  const check = (expected, submitting = false) => {
     if (!live() || merchant() !== account) throw new Error();
     const now = fields();
-    const pay = buttons();
+    const current = pick(buttons(), equivalent);
+    const pay = current?.buttons || [];
     const currentSheets = cardSheets();
-    if ((group && !group.contains(button)) || (shared && sheet && !shared.contains(sheet)) ||
+    if (!current || (group && !group.contains(button)) || (shared && sheet && !shared.contains(sheet)) ||
         currentSheets.length !== sheets.length || currentSheets[0] !== sheet ||
         pay.length !== submitters.length || pay.some((el, i) => el !== submitters[i]) ||
-        (pay.length > 1 && equivalent(pay) !== shared) || controls.size !== now.size ||
+        current.shared !== shared || controls.size !== now.size ||
         (button && formOf(button) !== form) || children.some((el, i) => sources[i] &&
-          (!visible(el) || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
-    for (const [key, el] of controls) if (el !== now.get(key) || formOf(el) !== form) throw new Error();
+          (!usable(el) || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
+    for (const [key, el] of controls) {
+      if (el !== now.get(key) || formOf(el) !== form) throw new Error();
+      if (card && (requiredFields.includes(key) !== required(el) || (submitting && required(el) && !el.value.trim()))) {
+        return { refused: "order_mismatch" };
+      }
+    }
     if (!destinationOK() || actionKey() !== action) return { refused: "cross_site_action" };
     // The shared order proof reads the merchant total. Independently check
     // processor totals, if present, without treating a line price as the total.
@@ -231,7 +301,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   });
   return {
     inspect() {
-      return { ...check(), identity, action, account, fields: [...controls.keys()], pay: Boolean(button),
+      return { ...check(), identity, action, account, fields: [...controls.keys()], requiredFields, pay: Boolean(button),
         children: sources };
     },
     child(i) { return children[i]; },
@@ -267,7 +337,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
       }
     },
     submit(expected, order) {
-      const result = check(expected);
+      const result = check(expected, true);
       if (result.refused) return result;
       if (!button || button.matches(':disabled,[aria-disabled="true"]')) return { refused: "no_submit_button" };
       // Never put payment fields in a GET URL, even on the approved origin.
@@ -328,8 +398,8 @@ function cardValues(fields, card) {
 const frameKey = f => [f.id, f.parentId, f.loaderId, f.securityOrigin, f.url, f.urlFragment].join("\n");
 // Only fixed source is serialized. All values travel as separate CDP arguments.
 const protectedMerchant = `function(href, origin) { return (${linkMerchant}).call(this, href, origin, ${prepareDocumentLink}); }`;
-const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}); }`;
-const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${nativeProof}, ${mirrored}); }`;
+const nativeProof = `function(options, target) { return (${orderProof})(options, target, ${mirrored}, ${orderAction}, ${submitGroup}); }`;
+const protectedDocument = `function(options) { return (${checkoutDocument})(options, ${nativeProof}, ${mirrored}, ${orderAction}, ${submitGroup}); }`;
 
 class Checkout {
   constructor(engine, tab, args, card, signal) {
@@ -341,9 +411,16 @@ class Checkout {
     this.group = randomUUID();
     this.origin = args.origin;
     this.proof = { origin: args.origin, tabId: tab.id, expectedOrder: args.expectedOrder,
-      expectedAmount: args.expectedAmount, currency: args.currency };
+      expectedAmount: args.expectedAmount, currency: args.currency,
+      // Review only: the stated order, used solely when the page has no item markers.
+      ...(args.phase === "review" && args.claimedOrder && { claimedOrder: JSON.parse(JSON.stringify(args.claimedOrder)) }) };
     this.card = card;
     this.local = engine.allowPrivate && new URL(args.origin).protocol === "http:" ? args.origin : "";
+    // Loopback integration tests may host the processor on a second port.
+    // This is constructor-only, never taken from a tool payload or a page.
+    if (this.local && /^http:\/\/127\.0\.0\.1:\d+$/.test(this.local) && /^http:\/\/127\.0\.0\.1:\d+$/.test(engine.payments.fixtureOrigin)) {
+      this.local = engine.payments.fixtureOrigin;
+    }
     this.currency = (args.currency || "usd").toUpperCase();
     if (!Intl.supportedValuesOf("currency").includes(this.currency)) throw new Error();
     this.decimals = new Intl.NumberFormat("en", { style: "currency", currency: this.currency }).resolvedOptions().maximumFractionDigits;
@@ -407,9 +484,15 @@ class Checkout {
     this.submitter = buttons[0];
     this.id = createHash("sha256").update(JSON.stringify([
       this.tab.id, this.version, this.method, this.account,
-      this.frames.map(f => [f.key, f.info.identity, f.info.action, f.info.fields]),
+      this.frames.map(f => [f.key, f.info.identity, f.info.action, f.info.fields, f.info.requiredFields]),
     ])).digest("hex");
     return true;
+  }
+
+  // Compare destinations across a host-initiated reload, where DOM and loader IDs must change.
+  destinations() {
+    return JSON.stringify([this.method, this.account, this.frames.map(({ frame, info }) =>
+      [frame.url, frame.urlFragment, info.action, info.fields, info.requiredFields, info.pay])]);
   }
 
   async visit(sessionId, tree, origin, depth) {
@@ -471,7 +554,7 @@ class Checkout {
     }
   }
 
-  async verify(amount) {
+  async verify(amount, submitting = false) {
     const keys = new Set();
     const collect = tree => {
       keys.add(frameKey(tree.frame));
@@ -481,7 +564,7 @@ class Checkout {
     if (this.frames.some(f => !keys.has(f.key))) throw new Error();
     for (const f of this.relevant) {
       const needsAmount = f.info.value != null;
-      const check = await f.run(function(expected) { return this.check(expected); }, needsAmount ? amount : null);
+      const check = await f.run(function(expected, submitting) { return this.check(expected, submitting); }, needsAmount ? amount : null, submitting);
       if (check.refused) return check;
       if (check.value != null && check.value !== amount) return { refused: "amount_mismatch", value: check.value };
     }
@@ -503,6 +586,11 @@ class Checkout {
     };
     const before = await this.verify(amount);
     if (before.refused) return outcome(before);
+    // Check every processor frame before writing even the first field.
+    if (this.card && args.submit && this.recipients.some(({ info }) => info.requiredFields.some(key =>
+      key === "expiry" ? !args.card.expMonth || !args.card.expYear : !String(args.card[key] ?? "").trim()))) {
+      return outcome({ refused: "order_mismatch" });
+    }
     const guards = [];
     for (const [sessionId, guard] of this.sessions) {
       const frame = this.frames.find(f => f.sessionId === sessionId);
@@ -538,7 +626,7 @@ class Checkout {
     for (const recipient of this.recipients) {
       if (recipient.webAccount && await recipient.merchant() !== this.account) throw new Error();
     }
-    const last = await this.verify(amount);
+    const last = await this.verify(amount, args.submit === true);
     if (last.refused) return outcome(last);
     if (!guarded()) return outcome({ refused: "cross_site_action" });
     if (args.submit !== true) return outcome();
@@ -578,17 +666,143 @@ class Checkout {
 // cannot cover opener references, popups, cross-target CDP or history restores.
 // Keep the whole pipe protected until Chromium exits, including on partial fills.
 export class NativePayments {
-  constructor(engine) {
+  constructor(engine, fixtureOrigin = null) {
+    this.fixtureOrigin = fixtureOrigin;
     this.engine = engine;
     this.locks = new WeakMap();
-    this.scripted = new WeakSet();
+    this.scriptEpoch = new WeakMap();
+    this.cleaned = new WeakMap();
+    this.hooks = new WeakMap();
     this.inspections = new WeakMap();
     this.busy = false;
   }
 
   get locked() { return this.locks.get(this.engine.cdp)?.active === true; }
 
-  markScripted() { this.scripted.add(this.engine.cdp); }
+  markScripted(tab) {
+    this.scriptEpoch.set(this.engine.cdp, Symbol());
+    if (!this.hooks.has(tab)) this.hooks.set(tab, { scripts: new Map(), bindings: new Set() });
+    return this.hooks.get(tab);
+  }
+
+  async removeHooks(signal) {
+    const { cdp, tabsById } = this.engine;
+    let complete = true;
+    for (const owner of [...tabsById.values()]) {
+      const hooks = this.hooks.get(owner);
+      if (!hooks) continue;
+      const remove = (method, params) => cdp.send(method, params, { sessionId: owner.sessionId, signal, timeoutMs: 3000 });
+      try {
+        for (const [identifier, method] of hooks.scripts) await remove(method, { identifier });
+        for (const name of hooks.bindings) await remove('Runtime.removeBinding', { name });
+        if (hooks.interception) await remove('Network.setRequestInterception', { patterns: [] });
+        if (hooks.unknown) complete = false;
+        else this.hooks.delete(owner);
+      } catch (error) {
+        if (signal?.aborted || cdp.closed) throw error;
+        complete = false;
+      }
+    }
+    return complete;
+  }
+
+  async closeRelatedTabs(tab, origins, signal) {
+    const { cdp } = this.engine;
+    const send = (method, params = {}) => cdp.send(method, params, { signal, timeoutMs: 3000 });
+    const pages = async () => (await send('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
+    const related = new Set([tab.targetId]);
+    const closing = new Set();
+    let replace = false;
+    const deadline = Date.now() + 3000;
+    while (true) {
+      const targets = await pages();
+      for (const { targetId, url, openerId } of targets) {
+        if (URL.canParse(url) && origins.has(new URL(url).origin)) related.add(targetId);
+        if (openerId === tab.targetId || (targetId === tab.targetId && openerId)) replace = true;
+      }
+      // Keep opener links even if an intermediate popup disappears during cleanup.
+      let size;
+      do {
+        size = related.size;
+        for (const { targetId, openerId } of targets) {
+          if (openerId && (related.has(targetId) || related.has(openerId))) {
+            related.add(targetId);
+            related.add(openerId);
+          }
+        }
+      } while (related.size !== size);
+      const siblings = targets.filter(t => t.targetId !== tab.targetId && related.has(t.targetId));
+      if (!siblings.length) return replace;
+      if (Date.now() >= deadline) throw new Error();
+      for (const { targetId } of siblings) {
+        if (closing.has(targetId)) continue;
+        closing.add(targetId);
+        try {
+          await send('Target.closeTarget', { targetId });
+        } catch (error) {
+          if (signal?.aborted || cdp.closed || (await pages()).some(t => t.targetId === targetId)) throw error;
+        }
+      }
+      // closeTarget acknowledges the request before the renderer has exited.
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  }
+
+  async cleanCheckout(tab, origin, origins, signal) {
+    const { engine } = this;
+    const { cdp } = engine;
+    const version = tab.navigationVersion;
+    const current = (target, expected) => {
+      engine.checkWorkingStep?.();
+      if (signal?.aborted || engine.cdp !== cdp || cdp.closed || engine.tabsById.get(target.id) !== target ||
+          engine.tabIdByTarget.get(target.targetId) !== target.id || target.navigationVersion !== expected ||
+          target.paymentNavigating || target.pendingDialog || target.secretLock) throw new Error();
+    };
+    current(tab, version);
+    const send = (method, params = {}) => cdp.send(method, params, { sessionId: tab.sessionId, signal, timeoutMs: 3000 });
+    const { frameTree: { frame } } = await send('Page.getFrameTree');
+    const url = new URL(frame.url + (frame.urlFragment || ''));
+    if (!frame.loaderId || frame.id !== tab.targetId || url.origin !== origin || url.username || url.password) throw new Error();
+    const oldToken = tab.docToken;
+    let replace = !await this.removeHooks(signal);
+    if (await this.closeRelatedTabs(tab, origins, signal)) replace = true;
+    for (const site of origins) {
+      current(tab, version);
+      await send('Storage.clearDataForOrigin', { origin: site, storageTypes: 'service_workers,cache_storage' });
+    }
+    current(tab, version);
+    let target = tab;
+    if (!replace) {
+      try {
+        await send('Page.reload', { loaderId: frame.loaderId, ignoreCache: true });
+        await settlePage(cdp, tab.sessionId, { signal });
+        const fresh = (await send('Page.getFrameTree')).frameTree.frame;
+        replace = !fresh.loaderId || fresh.loaderId === frame.loaderId;
+      } catch {
+        replace = true;
+      }
+    }
+    if (replace) {
+      current(tab, version);
+      const opened = await engine._open({ url: url.href, active: engine.activeTabId === tab.id }, signal);
+      current(tab, version);
+      target = engine.tabsById.get(opened.tabId);
+      if (!target || target === tab || opened.url !== url.href) throw new Error();
+    }
+    const expected = replace ? target.navigationVersion : version + 1;
+    current(target, expected);
+    const bound = await engine._bindTab(target.id, origin, { signal, allowLocalHttp: engine.allowPrivate });
+    current(target, expected);
+    if (!bound.docToken || bound.docToken === oldToken || bound.url !== url.href) throw new Error();
+    if (replace) {
+      current(tab, version);
+      await engine._closeTab({ tabId: tab.id }, signal);
+      current(target, expected);
+    }
+    this.cleaned.set(target, { epoch: this.scriptEpoch.get(cdp), origins, version: expected });
+    target.paymentListedVersion = expected;
+    return target;
+  }
 
   redactedTabs() {
     const { tabId, origin } = this.locks.get(this.engine.cdp);
@@ -611,7 +825,7 @@ export class NativePayments {
     const inspect = action === "inspect";
     const receipt = inspect && args?.phase === "receipt";
     const card = action === "card" || (inspect && args?.credentialType === "card");
-    const tab = engine.tabsById.get(args?.tabId);
+    let tab = engine.tabsById.get(args?.tabId);
     const cdp = engine.cdp;
     let lock = this.locks.get(cdp);
     let checkout;
@@ -619,7 +833,7 @@ export class NativePayments {
     try {
       if (options.member || options.unattended || options.signal?.aborted || !cdp || cdp.closed ||
           !Number.isSafeInteger(args?.tabId) || args.tabId < 1 || !tab || tab.id !== args.tabId ||
-          engine.tabIdByTarget.get(tab.targetId) !== tab.id || this.busy || engine.inFlight || this.scripted.has(cdp)) throw new Error();
+          engine.tabIdByTarget.get(tab.targetId) !== tab.id || this.busy || engine.inFlight) throw new Error();
       if (typeof args.origin !== "string" || !isApprovedSubmitOrigin(args.origin, args.origin, { allowLocalHttp: engine.allowPrivate })) throw new Error();
       // AgentPayments lists tabs before fetching a credential from Link. Reject a
       // reload during that await, even when it returns to the same merchant URL.
@@ -639,6 +853,40 @@ export class NativePayments {
       this.busy = acquired = true;
       engine.inFlight++;
       engine._touch();
+      const previous = this.cleaned.get(tab);
+      const dirty = this.scriptEpoch.get(cdp) !== previous?.epoch || (!!previous && previous.version !== tab.navigationVersion);
+      const pin = this.inspections.get(tab);
+      let destinations;
+      let reviewedOrder;
+      let docToken = args.docToken;
+      if (dirty && !receipt) {
+        if (args.savedCardReview && (!docToken || docToken !== tab.docToken)) throw new Error();
+        const origins = new Set([args.origin]);
+        const recheck = !inspect || args.phase !== 'review';
+        if (card || recheck) {
+          // Use the same verified frame traversal as fill, including out-of-process frames.
+          checkout = new Checkout(engine, tab, args, card, options.signal);
+          const supported = await checkout.open();
+          for (const frame of checkout.frames) origins.add(frame.origin);
+          if (recheck) {
+            // Scripting between review and fill cannot excuse a stale approval.
+            if (pin?.card !== card || !supported || pin.id !== checkout.id) throw new CheckoutRefusal('checkout_changed');
+            destinations = checkout.destinations();
+            reviewedOrder = (await checkout.readProof('recheck'))?.checkout;
+            if (!reviewedOrder) throw new CheckoutRefusal('order_mismatch');
+          }
+          await checkout.close();
+          const version = checkout.version;
+          checkout = null;
+          if (version !== tab.navigationVersion) throw new CheckoutRefusal('checkout_changed');
+        }
+        try {
+          tab = await this.cleanCheckout(tab, args.origin, origins, options.signal);
+        } catch {
+          throw new CheckoutRefusal('checkout_changed');
+        }
+        docToken = tab.docToken;
+      }
       checkout = new Checkout(engine, tab, args, card, options.signal);
       if (receipt) {
         checkout.proof.expectedOrder = lock.order;
@@ -648,31 +896,58 @@ export class NativePayments {
         return result?.receipt ? result : { supported: false };
       }
       const supported = await checkout.open();
-      const pin = this.inspections.get(tab);
+      const cleaned = this.cleaned.get(tab);
+      if (card && cleaned && checkout.frames.some(f => !cleaned.origins.has(f.origin))) {
+        this.cleaned.delete(tab);
+        throw new CheckoutRefusal('checkout_changed');
+      }
+      if (destinations && (!supported || destinations !== checkout.destinations())) throw new CheckoutRefusal('checkout_changed');
+      if (reviewedOrder) {
+        // The isolated world's order pin is document-local. Rebuild it from the refreshed page.
+        checkout.proof.claimedOrder = reviewedOrder;
+        const fresh = await checkout.readProof('quote');
+        if (JSON.stringify(fresh?.checkout) !== JSON.stringify(reviewedOrder)) throw new CheckoutRefusal('order_mismatch');
+      }
+      const reviewedId = destinations ? pin.id : checkout.id;
+      // A saved card has a separate, one-use authorization. Never broaden it to
+      // merchant fields or another checkout reviewed while the prompt was open.
+      if (args.savedCardReview) {
+        const targets = checkout.recipients?.filter(f => f.info.fields.some(k => ['number','expiry','expMonth','expYear','cvc'].includes(k))) || [];
+        const keys = new Set(targets.flatMap(f => f.info.fields));
+        const processor = targets[0]?.origin;
+        if (!card || !supported || args.submit || !docToken || docToken !== tab.docToken ||
+            targets.some(f => f.top || f.origin !== processor) || processor === args.origin ||
+            !keys.has('number') || !keys.has('cvc') || !(keys.has('expiry') || (keys.has('expMonth') && keys.has('expYear'))) ||
+            (!inspect && (args.savedCardReview !== reviewedId || processor !== args.processor))) throw new Error();
+        checkout.processor = processor;
+      }
       if (inspect) {
         if (!supported) return { supported: false, refusalCode: card ? 'no_card_fields' : 'no_token_target' };
         if (!checkout.submitter?.top) return { supported: false, refusalCode: 'no_submit_button' };
         if (!["review", "fill", "submit"].includes(args.phase) ||
-            (args.phase !== "review" && pin?.id !== checkout.id)) return { supported: false, refusalCode: 'checkout_changed' };
+            (args.phase !== "review" && pin?.id !== reviewedId)) return { supported: false, refusalCode: 'checkout_changed' };
         const proof = await checkout.readProof(args.phase === "review" ? "quote" : "recheck");
         if (!proof?.checkout) return { supported: false, refusalCode: 'order_mismatch' };
         const check = await checkout.verify(proof.checkout.amount);
         if (check.refused || !check.value) return { supported: false, refusalCode: REFUSALS.has(check.refused) ? check.refused : 'total_unreadable' };
         this.inspections.set(tab, { id: checkout.id, card });
         return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
+          ...(card && { requiredCardFields: checkout.recipients.flatMap(f => f.info.requiredFields) }),
+          ...(dirty && { tabId: tab.id, ...(args.savedCardReview && { docToken: tab.docToken }) }),
+          ...(checkout.processor && { processor: checkout.processor, savedCardReview: checkout.id }),
           ...(!card && { merchantAccountId: checkout.account }) };
       }
       if (!supported || !checkout.submitter?.top || !args.expectedOrder || (!card && checkout.account !== args.merchantAccountId) ||
-          pin?.card !== card || checkout.id !== pin.id) throw new Error();
+          pin?.card !== card || reviewedId !== pin.id) throw new Error();
       lock = { tabId: tab.id, origin: args.origin, action, active: false };
       this.locks.set(cdp, lock);
-      return await checkout.fill(args, lock);
+      const result = await checkout.fill(args, lock);
+      return tab.id === args.tabId ? result : { ...result, tabId: tab.id };
     } catch (cause) {
       // CDP, document and WebMCP exceptions may include values. Never propagate them.
-      const code = this.scripted.has(cdp) ? 'scripted_browser' : cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
+      const code = cause instanceof CheckoutRefusal ? cause.message : 'checkout_unverified';
       if (inspect && !receipt && cause instanceof CheckoutRefusal && code !== 'frame_origin') return { supported: false, refusalCode: code };
-      const error = new Error(this.scripted.has(cdp) ? "Restart built-in Chromium before checkout after using browser_eval or browser_cdp." :
-        `Refused protected checkout. (${code}) Verify the exact tab, payment frame, merchant and current checkout terms.`);
+      const error = new Error(checkoutHelp(code));
       error.code = code;
       if (this.locked) error.secretTabProtected = true;
       throw error;

@@ -1084,7 +1084,8 @@ export class Wiki {
           "A page you use must be a project's own page, or link to one, for a project you have access to.",
       );
     };
-    const shared = (path) => turnGrants(this.ws, chat, task).page(path);
+    const shared = (path) => turnGrants(this.ws, chat, task).page(path) && (!run?.inbox ||
+      (path !== INDEX && path !== LOG && this.ws.inbox.allows(run, task, "wiki.read", path)));
     const whole = () => this.open(bots);
     /** The page at a path when this bot may use it. */
     const usable = (path) => {

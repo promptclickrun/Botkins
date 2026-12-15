@@ -10,11 +10,12 @@ const labels = {
     mainChat: "Start screen", nameTag: "Name tag", agentMessages: "Agent messages", agentBubbleColor: "Bubble color", threadsMenuMode: "Threads menu",
   } satisfies Partial<Record<keyof Prefs, string>>,
   chat: {
+    realtimeReactions: "Real-time emoji reactions",
     work: "Work in chat", updates: "Updates", showThinking: "Thinking", tools: "Tool calls", textStreaming: "Text streaming",
-    richCards: "Rich cards", timestamps: "Timestamps", usageLine: "Show usage", usageLineShows: "Usage details", botTap: "Selecting a bot",
+    timestamps: "Timestamps", usageLine: "Show usage", usageLineShows: "Usage details", botTap: "Selecting a bot",
     completionPosition: "Scrolling", markdown: "Markdown", highlight: "Color code", wrapCode: "Wrap code", composerStyle: "Composer style",
     busyDelivery: "Send during a reply", enterSends: "Return sends", keepKeyboardOpenAfterSend: "Keep keyboard open",
-    readAloud: "Read replies aloud", readAloudPicked: "Read replies aloud", defaultProject: "Default project", inboxPinView: "Pinned bots in Inbox",
+    readAloud: "Read replies aloud", readAloudPicked: "Read replies aloud", defaultProject: "Default project", inboxPinView: "Chats in Inbox",
   } satisfies Partial<Record<keyof ChatPrefs, string>>,
 };
 

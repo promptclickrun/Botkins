@@ -31,6 +31,17 @@ function setup(t) {
 }
 const call = (tools, name, args) => JSON.parse(tools.get(name).handler(args));
 
+test("hidden Main chat messages stay searchable at their original indices", async t => {
+  const { ws, say, turn } = setup(t);
+  const id = ws.mainChat("pip");
+  say(id, ["user", "Maple Loop trail"]);
+  await ws.changeMainFork(id, "clear");
+  const tools = turn(ws.createChat("pip"), "pip");
+  const [hit] = call(tools, "session_search", { query: "Maple Loop" }).results;
+  assert.equal(hit.chatId, id);
+  assert.equal(hit.index, 0);
+});
+
 test("terms keep quoted phrases whole and drop repeats", () => {
   assert.deepEqual(terms('Browser "relay cost" browser'), ["browser", "relay cost"]);
   assert.throws(() => terms("   "), /Give some words/);
@@ -251,4 +262,3 @@ test("400-chat / 20,000-message session_search and session_read perform 0 LinkHo
   assert.ok(searchMs < 500, `expected fast FTS5 session_search (<500ms), got ${searchMs.toFixed(2)}ms`);
   assert.ok(readMs < 100, `expected O(1) session_read (<100ms), got ${readMs.toFixed(2)}ms`);
 });
-

@@ -5,6 +5,11 @@
 //   and Retry from failed step (using the node's current settings).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { FrostCard } from "./FrostSheet";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
+import { externalActors, workflowTarget } from "./shared/externalActors";
+import { useExternalActors } from "./useExternalActors";
 import {
   AlertTriangle,
   Check,
@@ -39,6 +44,7 @@ import type {
   Bot,
   Chat,
   ModelInfo,
+  State,
   Workflow,
   WorkflowConditionRule,
   WorkflowFieldDef,
@@ -1316,6 +1322,7 @@ function GithubOutputSettings({
 }
 
 interface Props {
+  host?: NonNullable<State["remote"]>["using"];
   workflow: Workflow;
   node: WorkflowNode | null;
   analysis?: NodeFieldAnalysis;
@@ -1336,7 +1343,7 @@ interface Props {
   onSelectRun: (runId: string | null) => void;
   onChangeNode: (nodeId: string, updater: (prev: WorkflowNode) => WorkflowNode) => void;
   onRetryRun: (runId: string, nodeId?: string | null, options?: { allowUncertainRetry?: boolean }) => Promise<void>;
-  onRespondApproval: (runId: string, nodeId: string, decision: "approved" | "rejected", note: string) => Promise<void>;
+  onRespondApproval: (runId: string, nodeId: string, decision: "approved" | "rejected", note: string) => Promise<boolean>;
   onCancelRun: (runId: string) => Promise<void>;
   onReplayLastGithubEvent?: (nodeId: string) => Promise<void>;
   webhookPort?: number | null;
@@ -1458,6 +1465,7 @@ function OutputFieldsEditor({
 }
 
 export function WorkflowInspector({
+  host,
   workflow,
   node,
   analysis,
@@ -1493,6 +1501,13 @@ export function WorkflowInspector({
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const selectedRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
+  const pending = selectedRun?.status === "waiting_approval" ? selectedRun.pendingApproval : undefined;
+  const approvalSummary = pending && selectedRun && <A2uiSurface chatId="" readOnly surface={statusSurface({
+    id: `workflow-${selectedRun.id}-${pending.nodeId}`, title: pending.label, caption: selectedRun.workflowName, summary: pending.message,
+  })} />;
+  const directory = useExternalActors(host, isOwner && node?.kind === "agent" ? workflow.id : undefined);
+  const targets = externalActors(directory.agents, bots, "workflows", workflow.id, workflow.projectId);
+  const externalId = node?.config?.actor?.kind === "external" ? node.config.actor.id : undefined;
   const selectedRunUncertain = useMemo(
     () => resolveGithubUncertainDetails(selectedRun, workflow.nodes),
     [selectedRun, workflow.nodes],
@@ -2110,9 +2125,13 @@ export function WorkflowInspector({
               {node.kind === "agent" && (
                 <>
                   <div className="wf-field-group">
-                    <label className="wf-label">Bot</label>
-                    <select value={node.config.botId || ""} onChange={(e) => setConfig({ botId: e.target.value || undefined })}>
+                    <label className="wf-label" htmlFor="wf-agent-target">Teammate</label>
+                    <select id="wf-agent-target" value={externalId ? `external:${externalId}` : node.config.botId || ""} onChange={(e) => setConfig(workflowTarget(e.target.value, targets))}>
                       <option value="">Primary bot</option>
+                      {externalId && !targets.some(a => a.id === externalId) && <option disabled value={`external:${externalId}`}>External agent unavailable</option>}
+                      {targets.length > 0 && <optgroup label="External agents" disabled={!!node.config.credentials?.length}>
+                        {targets.map(agent => <option key={agent.id} value={`external:${agent.id}`}>{agent.name}</option>)}
+                      </optgroup>}
                       {bots.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.name}
@@ -2127,7 +2146,8 @@ export function WorkflowInspector({
                     analysis={analysis}
                     placeholder="What should the bot do? Type {{ to insert trigger or upstream fields…"
                   />
-                  <WorkflowCredentialsSection
+                  {directory.error && <p role="alert">{directory.error}</p>}
+                  {!externalId && <WorkflowCredentialsSection
                     workflow={workflow}
                     nodeId={node.id}
                     credentials={Array.isArray(node.config.credentials) ? node.config.credentials : []}
@@ -2136,7 +2156,7 @@ export function WorkflowInspector({
                     autoOpen={autoOpenCredentialsNodeId === node.id}
                     onAutoOpenHandled={onAutoOpenCredentialsHandled}
                     onChange={(patch) => setConfig(patch)}
-                  />
+                  />}
                   <div className="wf-field-group">
                     <label className="wf-label">Reply field name</label>
                     <input
@@ -2830,13 +2850,10 @@ export function WorkflowInspector({
                   </div>
 
                   {/* Pending approval box */}
-                  {selectedRun.status === "waiting_approval" && selectedRun.pendingApproval && (
+                  {pending && (canApprove ? (
+                    <FrostCard title={pending.label} key={`${selectedRun.id}:${pending.nodeId}`}>
                     <div className="wf-approval-card">
-                      <div className="wf-approval-title">
-                        <ShieldCheck size={15} /> {selectedRun.pendingApproval.label}
-                      </div>
-                      <p className="wf-approval-msg">{selectedRun.pendingApproval.message}</p>
-                      {canApprove && <>
+                      {approvalSummary}
                       <input
                         type="text"
                         placeholder="Optional note…"
@@ -2847,12 +2864,11 @@ export function WorkflowInspector({
                         <button
                           type="button"
                           className="btn primary small"
-                          disabled={busyAction === "approve"}
+                          disabled={busyAction !== null}
                           onClick={async () => {
                             setBusyAction("approve");
                             try {
-                              await onRespondApproval(selectedRun.id, selectedRun.pendingApproval!.nodeId, "approved", approvalNote);
-                              setApprovalNote("");
+                              if (await onRespondApproval(selectedRun.id, pending.nodeId, "approved", approvalNote)) setApprovalNote("");
                             } finally {
                               setBusyAction(null);
                             }
@@ -2863,12 +2879,11 @@ export function WorkflowInspector({
                         <button
                           type="button"
                           className="btn soft small"
-                          disabled={busyAction === "reject"}
+                          disabled={busyAction !== null}
                           onClick={async () => {
                             setBusyAction("reject");
                             try {
-                              await onRespondApproval(selectedRun.id, selectedRun.pendingApproval!.nodeId, "rejected", approvalNote);
-                              setApprovalNote("");
+                              if (await onRespondApproval(selectedRun.id, pending.nodeId, "rejected", approvalNote)) setApprovalNote("");
                             } finally {
                               setBusyAction(null);
                             }
@@ -2877,9 +2892,9 @@ export function WorkflowInspector({
                           <X size={13} aria-hidden="true" /> Reject
                         </button>
                       </div>
-                      </>}
                     </div>
-                  )}
+                    </FrostCard>
+                  ) : approvalSummary)}
 
                   {selectedRunUncertain && (
                     <div className="wf-uncertain-box" role="alert">

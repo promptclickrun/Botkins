@@ -35,6 +35,13 @@ export const weatherCredit = (weather: InboxWeather | null) => weather?.provider
 type Coordinates = { latitude: number; longitude: number };
 type Station = { id: string; lat: number; lon: number; zone: string };
 const MINUTE = 60_000;
+const publicRequest = {
+  method: "GET",
+  credentials: "omit",
+  referrerPolicy: "no-referrer",
+  redirect: "error",
+  cache: "no-store",
+} as const;
 const MAX_AGE = 90 * MINUTE;
 const RAD = Math.PI / 180;
 
@@ -70,13 +77,7 @@ export function weatherRequest({ latitude, longitude }: Coordinates, now = Date.
   return {
     station, us, fallback,
     url: us ? `https://api.weather.gov/points/${us.point}` : fallback!,
-    options: {
-      method: "GET",
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-      redirect: "error",
-      cache: "no-store",
-    },
+    options: publicRequest,
   } as const;
 }
 
@@ -119,6 +120,8 @@ export function readWeather(value: unknown, now: number, { station }: Request): 
 export type WeatherAccess = "idle" | "granted" | "denied" | "unavailable";
 type View = {
   weather: InboxWeather | null; alerts: readonly InboxAlert[];
+  refreshing?: boolean;
+  refreshLimited?: boolean;
   status: Exclude<WeatherAccess, "granted"> | "loading" | "ready" | "stale";
 };
 type Request = NonNullable<ReturnType<typeof weatherRequest>>;
@@ -158,18 +161,21 @@ function firstFix(device: Device, signal: AbortSignal) {
 }
 
 const idle: View = { weather: null, alerts: [], status: "idle" };
-export const inactiveWeather = { subscribe: () => () => {}, getSnapshot: () => idle, enable: () => {} };
+export const inactiveWeather = { observe: () => () => {}, getSnapshot: () => idle, enable: () => {}, refresh: () => {} };
 
 /** One foreground source per viewing app. Never cache a device fix between visits. */
 export function createInboxWeather(device: Device) {
   const listeners = new Set<() => void>();
+  const watchers = new Set<symbol>();
   let unlisten: Stop | undefined;
   let view = idle;
   let cached: InboxWeather | null = null;
   let retryAt = 0;
   let alertsAt = Infinity;
   let zonesAt = 0;
-  let readWarnings = createWarningReader();
+  let warnings = createWarningReader();
+  let region: { point: string; areas: string[]; until: number } | undefined;
+  let feedRetryAt = 0;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let manualAt = 0;
   let disabled = false;
@@ -185,7 +191,7 @@ export function createInboxWeather(device: Device) {
     for (const notify of listeners) notify();
   }
 
-  const visible = () => listeners.size > 0 && device.visible();
+  const visible = () => watchers.size > 0 && device.visible();
   function showAlerts(alerts: readonly InboxAlert[], staleAt = alertsAt + 30_000) {
     clearTimeout(expiry);
     const now = Date.now();
@@ -208,20 +214,26 @@ export function createInboxWeather(device: Device) {
     cached = null;
     mapping = undefined;
     alertsAt = Infinity;
-    readWarnings = createWarningReader();
+    region = undefined;
+    warnings = createWarningReader();
+    feedRetryAt = 0;
     retryAt = manualAt = failures = zonesAt = 0;
     publish({ ...idle, status });
   }
 
-  function showWeather() {
+  function showWeather(loading = false) {
     const now = Date.now();
     if (cached && now - cached.observedAt >= MAX_AGE) cached = null;
     const age = cached ? now - cached.observedAt : 0;
     const stale = failures > 0 || age >= 60 * MINUTE;
     const expires = cached ? (stale ? MAX_AGE : 60 * MINUTE) - age : Infinity;
-    const status = cached ? (stale ? "stale" : "ready") : "unavailable";
-    if (view.weather !== cached || view.status !== status) publish({ weather: cached, alerts: view.alerts, status });
-    return Math.min(Math.min(retryAt, alertsAt) - now, expires);
+    const status = cached ? (stale ? "stale" : "ready") : loading ? "loading" : "unavailable";
+    const refreshing = !!cached && loading;
+    const refreshLimited = !!cached && manualAt > now;
+    if (view.weather !== cached || view.status !== status || !!view.refreshing !== refreshing || !!view.refreshLimited !== refreshLimited) {
+      publish({ weather: cached, alerts: view.alerts, status, ...(cached && { refreshing, refreshLimited }) });
+    }
+    return Math.min(Math.min(retryAt, alertsAt, refreshLimited ? manualAt : Infinity) - now, expires);
   }
 
   function schedule() {
@@ -258,7 +270,7 @@ export function createInboxWeather(device: Device) {
     return readWeather(raw, Date.now(), request);
   }
 
-  async function refresh(ask: boolean) {
+  async function refresh(ask: boolean, manual = false) {
     const { signal } = run = device.controller();
     const live = () => !signal.aborted && visible();
     let needForecast = false;
@@ -288,25 +300,6 @@ export function createInboxWeather(device: Device) {
       }
       timer = setTimeout(() => blocked("unavailable"), 10_000);
       if (!await allowed()) return;
-      needForecast = Date.now() >= retryAt;
-      const resume = view.status === 'idle' && alertsAt !== Infinity;
-      if (!needForecast && !resume && Date.now() < alertsAt) return schedule();
-      if (needForecast) {
-        if (cached && Date.now() - cached.observedAt >= MAX_AGE) cached = null;
-        publish({ weather: cached, alerts: view.alerts, status: cached ? "stale" : "loading" });
-      } else showWeather();
-      if (!live()) return;
-      clearTimeout(timer);
-      timer = setTimeout(failed, 12_000);
-      const fix = await firstFix(device, signal);
-      if (!live()) return;
-      if (fix === "denied") return blocked("denied");
-      if (!await allowed()) return;
-      if (!fix) return failed();
-      const request = weatherRequest(fix);
-      if (!request) return failed();
-      clearTimeout(timer);
-      timer = setTimeout(failed, request.us ? 23_000 : 12_000);
       let throttled = false;
       let expires = 0;
       const load = async (url: string, timeout: number, kind: 'forecast' | 'feed' | 'zone' = 'forecast') => {
@@ -321,10 +314,10 @@ export function createInboxWeather(device: Device) {
         try {
           deadline = setTimeout(cancel, timeout);
           const read = async () => {
-            const response = await device.fetch(url, { ...request.options, signal: child.signal });
+            const response = await device.fetch(url, { ...publicRequest, signal: child.signal });
             if (!live() || child.signal.aborted) return null;
             if (response.status === 429) {
-              if (kind === 'feed') alertsAt = Date.now() + 5 * MINUTE;
+              if (kind === 'feed') alertsAt = feedRetryAt = Date.now() + 5 * MINUTE;
               else if (kind === 'zone') zonesAt = Date.now() + 5 * MINUTE;
               else throttled = true;
             }
@@ -338,6 +331,50 @@ export function createInboxWeather(device: Device) {
         } catch { return null; }
         finally { clearTimeout(deadline); signal.removeEventListener('abort', cancel); }
       };
+      needForecast = manual || Date.now() >= retryAt;
+      const rematch = !!region && warnings.hasCandidates();
+      if (!needForecast && !rematch && Date.now() < alertsAt) return schedule();
+      showWeather(needForecast);
+      if (!live()) return;
+
+      const readZone = async (url: string) => {
+        if (Date.now() < zonesAt || !await allowed()) return undefined;
+        return load(url, 2500, 'zone');
+      };
+      const refreshFeed = async (areas: string[]) => {
+        if (Date.now() < feedRetryAt) {
+          alertsAt = feedRetryAt;
+          return;
+        }
+        alertsAt = Date.now() + MINUTE;
+        await warnings.refresh(areas, url => load(url, 5000, 'feed'), signal);
+      };
+      // Check for new warnings every minute using only the public station's region.
+      // Recheck the station at least every 15 minutes, even during forecast backoff.
+      let checkedFeed = false;
+      if (!needForecast && region && Date.now() < region.until && !rematch) {
+        clearTimeout(timer);
+        timer = setTimeout(failed, 10_000);
+        await refreshFeed(region.areas);
+        if (!await allowed()) return;
+        if (!warnings.hasCandidates()) {
+          showAlerts([]);
+          return schedule();
+        }
+        checkedFeed = true;
+      }
+      clearTimeout(timer);
+      timer = setTimeout(failed, 12_000);
+      const fix = await firstFix(device, signal);
+      if (!live()) return;
+      if (fix === "denied") return blocked("denied");
+      if (!await allowed()) return;
+      if (!fix) return failed();
+      const request = weatherRequest(fix);
+      if (!request) return failed();
+      if (region && region.point !== request.us?.point && !failures) needForecast = true;
+      clearTimeout(timer);
+      timer = setTimeout(failed, request.us ? 23_000 : 12_000);
       // A warning can arrive while the forecast is loading or backing off.
       const updateWeather = async () => {
         if (!needForecast) return;
@@ -348,22 +385,29 @@ export function createInboxWeather(device: Device) {
         if (!result) backoff(throttled);
         else {
           cached = result;
-          manualAt = failures = 0;
+          failures = 0;
+          manualAt = throttled ? Date.now() + 5 * MINUTE : 0;
           retryAt = Math.max(Date.now() + 15 * MINUTE, Math.min(result.observedAt + HOUR, expires));
         }
-        showWeather();
+        showWeather(manual && !!result);
       };
       const updateWarnings = async () => {
-        if (!request.us) { alertsAt = Infinity; return showAlerts([]); }
-        const due = alertsAt === Infinity || Date.now() >= alertsAt;
-        if (due) alertsAt = Date.now() + MINUTE;
-        const read = async (url: string, zone: boolean) => {
-          if ((zone && Date.now() < zonesAt) || !await allowed()) return null;
-          return zone ? load(url, 2500, 'zone') : load(url, 5000, 'feed');
-        };
-        await readWarnings(alertAreas(request.us), fix, due ? read : null,
+        if (!request.us) {
+          region = undefined;
+          alertsAt = Infinity;
+          return showAlerts([]);
+        }
+        const { point } = request.us;
+        const areas = alertAreas(request.us);
+        const changed = region?.areas.join(',') !== areas.join(',');
+        region = { point, areas, until: Date.now() + 15 * MINUTE };
+        const due = changed || manual || Date.now() >= alertsAt;
+        // A simultaneous station lookup can lose permission before this request.
+        if (due && await allowed()) await refreshFeed(areas);
+        if (!live()) return;
+        await warnings.match(areas, fix, due || checkedFeed ? readZone : null,
           async alerts => { if (await allowed() && live()) showAlerts(alerts); },
-          () => mapping && mapping.point === request.us?.point ? mapping.zones : []);
+          () => mapping?.point === point ? mapping.zones : [], signal);
       };
       await Promise.all([updateWeather(), updateWarnings()]);
       if (live()) schedule();
@@ -385,18 +429,38 @@ export function createInboxWeather(device: Device) {
     else publish(idle);
   }
 
-  function subscribe(notify: () => void) {
+  // A scrolled-away header can keep displaying the same public forecast without
+  // keeping timers, location or HTTP alive. Revocation still clears its snapshot.
+  function observe(notify: () => void) {
     listeners.add(notify);
-    if (listeners.size === 1) {
+    return () => {
+      listeners.delete(notify);
+      if (!listeners.size) view = idle;
+    };
+  }
+
+  function start() {
+    const watcher = Symbol();
+    watchers.add(watcher);
+    if (watchers.size === 1) {
       unlisten = device.listen(wake);
       wake();
     }
     return () => {
-      if (!listeners.delete(notify) || listeners.size) return;
+      if (!watchers.delete(watcher) || watchers.size) return;
       unlisten?.();
       stop();
       clearTimeout(expiry);
-      view = idle;
+      if (view.alerts.length || view.refreshing) publish({ ...view, refreshing: false, alerts: [] });
+    };
+  }
+
+  function subscribe(notify: () => void) {
+    const unsubscribe = observe(() => notify());
+    const pause = start();
+    return () => {
+      unsubscribe();
+      pause();
     };
   }
 
@@ -412,6 +476,14 @@ export function createInboxWeather(device: Device) {
     void refresh(true);
   }
 
+  function refreshNow() {
+    // Refresh is never a permission request. A forecast already in progress covers the tap.
+    if (disabled || !visible() || !view.weather || view.refreshing || prompt || Date.now() < manualAt) return;
+    stop();
+    publish({ ...view, refreshing: true });
+    void refresh(false, true);
+  }
+
   function disable() {
     disabled = true;
     blocked("idle");
@@ -422,5 +494,5 @@ export function createInboxWeather(device: Device) {
     if (!granted) blocked('idle');
     else if (!prompt) wake();
   }
-  return { subscribe, getSnapshot: () => view, enable, disable, permissionChanged };
+  return { subscribe, observe, start, getSnapshot: () => view, enable, refresh: refreshNow, disable, permissionChanged };
 }

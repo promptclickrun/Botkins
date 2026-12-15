@@ -121,7 +121,9 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
 
   func openOnPhone() {
     guard let chat = snapshot.chat else { return }
-    send(["command": "openOnPhone", "chatId": chat.id])
+    var message = ["command": "openOnPhone", "chatId": chat.id]
+    if let requestId = chat.requestId { message["requestId"] = requestId }
+    send(message)
   }
 
   /// `chatId`: talk in a session picked on the Watch. Neither: a new chat with the primary Botkin.

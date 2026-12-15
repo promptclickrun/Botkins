@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import { ArtifactRow } from "@/features/artifacts/ArtifactBits";
 import { openChat } from "@/features/chat/navigate";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import type { Artifact, BotTask, Project } from "@/link/types";
 import { useBots, useCan, useChats, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Button, EmptyState, Field, Group, IconButton, Label, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
+import { Button, EmptyState, Field, Group, IconButton, Label, Page, ReviewSheet, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 
 export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
   const { projectId, taskId } = useLocalSearchParams<{ projectId?: string; taskId?: string }>();
@@ -73,8 +75,20 @@ function Checklist({ project }: { project: Project }) {
   );
 }
 
+function SharedReview({ task, online }: { task: BotTask; online: boolean }) {
+  const [note, setNote] = useState("");
+  const text = task.result || task.body;
+  const result = text && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(text, "body")} />;
+  return <ReviewSheet title={task.title} preview={result} choices={["Return to Later", "Approve"]} actions={<>
+    <Button variant="secondary" title="Return to Later" disabled={!online || !note.trim()} onPress={() => void attempt(api.moveTask(task.id, "later", { note: note.trim() }))} />
+    <Button title="Approve" disabled={!online} onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} />
+  </>}>
+    {result}
+    <Field label="What needs to change?" value={note} onChangeText={setNote} area />
+  </ReviewSheet>;
+}
+
 function SharedTasks({ project, selected }: { project: Project; selected?: string }) {
-  const prompt = useTextPrompt();
   const bots = useBots();
   const tasks = (usePart("tasks") ?? []).filter((task) => task.projectId === project.id && task.status !== "archived")
     .sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
@@ -91,10 +105,6 @@ function SharedTasks({ project, selected }: { project: Project; selected?: strin
     if (id) setTitle("");
     setBusy(false);
   };
-  const sendBack = (task: BotTask) => prompt.ask({
-    title: "What needs to change?", value: "",
-    onSubmit: (note) => void attempt(api.moveTask(task.id, "later", { note })),
-  });
   return (
     <>
       {propose && <View style={{ gap: space.sm }}>
@@ -120,13 +130,9 @@ function SharedTasks({ project, selected }: { project: Project; selected?: strin
             {!!task.result && <T variant="callout">{task.result}</T>}
           </View>}
           {task.chatId && <Row title="Open chat" chevron onPress={() => openChat(task.chatId!)} />}
-          {review && task.status === "review" && task.sharedReview === true && <View style={{ flexDirection: "row", gap: space.sm, padding: space.lg }}>
-            <Button variant="secondary" title="Return to Later" disabled={!online} onPress={() => sendBack(task)} />
-            <Button title="Approve" disabled={!online} onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} />
-          </View>}
+          {review && task.status === "review" && task.sharedReview === true && <SharedReview task={task} online={online} />}
         </Group>
       ))}
-      {prompt.node}
     </>
   );
 }

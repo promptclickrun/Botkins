@@ -21,12 +21,13 @@ const { output } = await build({
     import "./ui.css";
     import "./sidebar.css";
     import "./redo.css";
+    import "./desk/desktop.css";
     let root = createRoot(document.querySelector("main"));
     window.remount = () => { root.unmount(); root = createRoot(document.querySelector("main")); };
     window.draw = state => {
       window.current = state;
       window.count = inboxCount(state);
-      root.render(<Inbox state={state} openTask={t => window.events.push(t.id)} openChat={(id, at) => window.events.push(at == null ? id : [id, at])}
+      root.render(<Inbox state={state} sheetOpen={state.sheetOpen} openTask={t => window.events.push(t.id)} openChat={(id, at) => window.events.push(at == null ? id : [id, at])}
         openMain={b => window.events.push(b.id)} newChat={() => window.events.push("chat")} newGroup={() => window.events.push("group")}
         newTodo={() => window.events.push("todo")}
         openProject={id => window.events.push(id)} fail={e => { throw e }} back={() => {}} openActivity={() => {}} />);
@@ -103,7 +104,7 @@ try {
   await category(/Approvals/).press("ArrowDown");
   await expect(category(/Questions/)).toBeFocused();
   await category(/Questions/).press("Enter");
-  await expect(page.getByText("1 of 1", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog").getByText(question.title, { exact: true })).toBeVisible();
   await button("Skip for now").click();
   await expect(category(/Questions/)).toBeFocused();
   await button("New").click();
@@ -118,7 +119,14 @@ try {
   assert.equal(await page.evaluate(() => window.count), 3);
   await button("Review 3").click();
   await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
-  await expect(needs.getByText(chat.title, { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog").getByText(chat.title, { exact: true })).toBeVisible();
+  const material = await page.getByRole("dialog").evaluate(el => {
+    const style = getComputedStyle(el);
+    return { tint: style.backgroundColor, blur: style.backdropFilter, bottom: innerHeight - el.getBoundingClientRect().bottom };
+  });
+  assert.match(material.tint, /[ /]0\.52\)/);
+  assert.match(material.blur, /blur\(17px\)/);
+  assert.ok(material.bottom >= 0 && material.bottom <= 12);
   await page.getByRole("radio", { name: /Morning/ }).click();
   await shot("question");
   await input.pressSequentially("jk");
@@ -180,7 +188,7 @@ try {
   await category(/Tasks/).press("ArrowRight");
   await expect(page.getByText(review.result)).toBeVisible();
   await shot("small");
-  await button("Done").click();
+  await button("Close review").click();
   await expect(category(/Tasks/)).toBeFocused();
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
   await button("Show decisions only").click();
@@ -287,7 +295,7 @@ try {
   await category(/Chat cards/).click();
   await button("Open request").click();
   assert.deepEqual(await page.evaluate(() => window.events.at(-1)), [chat.id, 0]);
-  await button("Done").click();
+  await button("Close review").click();
   await suggestions.click();
   await button(/^Complete a form/).click();
   await button("Open request").click();
@@ -300,10 +308,18 @@ try {
   await button(/^Clear Complete a form/).click();
   await button("Back to Optional").click();
   await category(/Questions/).click();
+  // Optional items stay inert while a modal review owns the draft.
+  await expect(page.getByRole("radio", { name: /Morning/ })).toBeVisible();
   await input.fill("Unsent draft");
+  assert.equal(await input.evaluate(el => !!el.closest("dialog:modal")), true);
+  await draw({ ...withCards(card, other), sheetOpen: true });
+  await expect(page.locator("dialog:modal")).toHaveCount(0);
+  await draw(withCards(card, other));
+  await expect(input).toBeVisible();
+  await expect(input).toHaveValue("Unsent draft");
+  await button("Close review").click();
   await button("Clear all 2").click();
   await expect(optional).toHaveCount(0);
-  await expect(input).toHaveValue("Unsent draft");
   await draw(withCards(card, other, { ...other, key: "new" }));
   await expect(button("Clear all 1")).toBeVisible();
   await button("Undo").click();

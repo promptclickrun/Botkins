@@ -1,23 +1,20 @@
 // Replay a recorded judgment with the opaque IDs of this particular wake.
 export function verdictFor(candidate, evidence, {
-  domain = "other", role, record = [], quote, quotes = {}, unsupported, priority = 78, notify = true,
+  record = [], quote, quotes = {}, unsupported, notify = true,
 } = {}) {
-  const sources = candidate.refs.map((id) => {
-    const fact = evidence.find((e) => e.id === id);
-    return { id, role: role ?? (fact.kind === "signal" || fact.kind === "live" ? "primary" : "neither"), record };
-  });
-  const evidenceId = candidate.evidenceId ?? candidate.refs[0];
-  const result = evidence.find((e) => e.id === evidenceId).result;
+  const sources = candidate.refs.map((id) => ({ id, record }));
+  const evidenceId = candidate.evidenceId ?? candidate.refs[0] ?? "";
+  const result = evidence.find((e) => e.id === evidenceId)?.result ?? "";
   const claims = Object.entries(candidate.fields).map(([field, text]) => ({
     field, text, evidenceId, quote: quotes[field] ?? quote ?? result,
-    verdict: unsupported === field ? "unsupported" : field === "next" ? "derived" : "supported",
+    verdict: unsupported === field ? "unsupported" : !evidenceId ? "suggestion" : field === "next" ? "derived" : "supported",
   }));
-  return { id: candidate.id, domain, notify, priority, sources, claims };
+  return { id: candidate.id, notify, sources, claims };
 }
 
-export function stubVerifier(ws, decide = (candidate) => ({ notify: candidate.recipe !== "retired" })) {
+export function stubVerifier(ws, decide = () => ({})) {
   const calls = [];
-  ws.state.settings.upkeepModel = { provider: "fixture", model: "little-owl" };
+  ws.state.settings.upkeepModel = { provider: "copilot", model: "little-owl" };
   ws.upkeep.runPassModel = async (ctx, { prompt, instructions }) => {
     const packet = JSON.parse(prompt);
     calls.push({ ctx, instructions, packet });

@@ -1,11 +1,12 @@
 // Mobile tests for A2UI Catalog v3 QuestionCard primitive & botkins/question-card Marketplace recipe:
-// - interactive step navigation (Q1 -> Q2 -> Back preserving Q1 answer -> Skip -> 1 skipped -> Send)
-// - zero-LLM chatA2uiPatchData persistence for stepIndex & answersPath in live mode
+// - a single scrolling form with explicit skips, required answers and draft restoration
+// - chatA2uiPatchData persistence for answersPath in live mode
 // - strict preview mode isolation (zero host actions or patches, local submitted summary, Start over reset)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
+import { decisionKit } from "./decision-kit";
 import {
   A2UI_BOTKINS_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_VERSION,
@@ -37,7 +38,7 @@ function loadMobileSurface(opts: {
   const width = opts.width ?? 375;
   const useTheme = () => {
     const { theme, mode } = opts.appearance ?? { theme: themeById("ink"), mode: "light" };
-    return { dark: mode === "dark", mono: theme.mono, colors: theme[mode], type: { footnote: {}, caption: {}, subhead: {} } };
+    return { dark: mode === "dark", mono: theme.mono, colors: theme[mode], type: { footnote: {}, caption: {}, subhead: {}, title2: {}, callout: {} } };
   };
   const haptic = { tap() {}, select() {}, success() {}, warn() {} };
   const { T } = phoneModule("../src/ui/Text", { "react-native": { Text: "Text" }, "./theme": { useTheme } });
@@ -54,6 +55,7 @@ function loadMobileSurface(opts: {
     },
   });
   return phoneModule("../src/features/chat/A2uiSurface", {
+    "./WalletPanel": { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": { BlurView: "BlurView" },
     "expo-clipboard": { setStringAsync: async () => true },
@@ -101,6 +103,7 @@ function loadMobileSurface(opts: {
     },
     "@/ui/LinkHold": { openLink: () => {} },
     "@/ui": {
+      ...decisionKit(),
       Badge: "Badge",
       BotAvatar: "BotAvatar",
       Button: "Button",
@@ -158,6 +161,26 @@ function findTapByText(root: any, label: string) {
   });
 }
 
+test("all choices are available together without sending until Submit", async () => {
+  const surfaceId = "long-list";
+  const options = Array.from({ length: 9 }, (_, i) => ({ id: `album${i}`, label: `Album ${i}` }));
+  const { surfaces } = applyA2uiMessages([], [{ version: "1.0", createSurface: {
+    surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID, components: [{
+      id: "root", component: "QuestionCard", questions: [{ id: "album", prompt: "Which album?", options }],
+    }],
+  } }]);
+  const actions: A2uiActionPayload[] = [];
+  const { A2uiSurface } = loadMobileSurface({ onAction: (_, payload) => actions.push(payload) });
+  const { root, unmount } = await mount(el(A2uiSurface as never, { surface: surfaces.get(surfaceId), chatId: "album", rich: true }));
+  assert.ok(options.every(option => findTapByText(root, option.label)));
+  await act(async () => findTapByText(root, "Album 8").props.onPress());
+  assert.equal(findTapByText(root, "Album 8").props.accessibilityState.checked, true);
+  assert.equal(actions.length, 0);
+  await act(async () => findTapByText(root, "Send").props.onPress());
+  assert.deepEqual(actions[0].context?.answers, { album: { optionId: "album8" } });
+  await unmount();
+});
+
 test("unbound answers survive remounts, and only a successful Send closes the question", async () => {
   const surfaceId = "review";
   const { surfaces } = applyA2uiMessages([], [{ version: "1.0", createSurface: {
@@ -186,7 +209,7 @@ test("unbound answers survive remounts, and only a successful Send closes the qu
   let screen = await open();
   const press = (label: string) => act(async () => findTapByText(screen.root, label).props.onPress());
   await press("Saturday");
-  await press("Continue");
+  assert.equal(findTapByText(screen.root, "Send").props.disabled, true);
   await screen.unmount();
   screen = await open();
   assert.match(collectText(screen.root.toJSON()), /Where\?/);
@@ -260,7 +283,7 @@ test("QuestionCard keeps the selected check and submit label visible and sends t
   }
 });
 
-test("mobile QuestionCard navigates steps, preserves Q1 answer on Back, tracks skipped, and submits live action", async () => {
+test("mobile QuestionCard keeps all questions together and submits only after explicit choices or skips", async () => {
   assert.equal(A2UI_BOTKINS_CATALOG_VERSION, 3);
   const actions: unknown[][] = [];
   const patches: unknown[][] = [];
@@ -271,9 +294,14 @@ test("mobile QuestionCard navigates steps, preserves Q1 answer on Back, tracks s
   });
 
   const surface = buildQuestionCardSurface();
-  const mounted = await mount(el(A2uiSurface as never, { surface, chatId: "c-qc-live", rich: true }));
+  const mounted = await mount(el(A2uiSurface as never, { surface, chatId: "c-qc-live", rich: true, inChat: true }));
+  const open = () => act(async () => mounted.root.root.findByType("Tap" as never).props.onPress());
+  const inline = collectText(mounted.root.toJSON());
+  assert.ok(inline.includes("Which channel should receive this update first?"));
+  assert.ok(inline.includes("Canary testers") && inline.includes("Short summary card"));
+  assert.ok(!findTapByText(mounted.root, "Send"), "the opener must not present itself as Submit");
+  await open();
 
-  // Step 1 renders Q1 and 1/2 count, no Back button yet.
   let text = collectText(mounted.root.toJSON());
   assert.ok(text.includes("Which channel should receive this update first?"));
   assert.ok(text.includes("1/2"), `expected 1/2 in: ${text}`);
@@ -287,29 +315,15 @@ test("mobile QuestionCard navigates steps, preserves Q1 answer on Back, tracks s
   });
   assert.equal(actions.length, 0);
   assert.ok(patches.some((p) => (p[1] as { path?: string })?.path === "/answers"));
+  await act(async () => mounted.root.root.findByType("Modal" as never).props.onRequestClose());
+  await open();
 
-  // Tap Continue -> advances to Q2 (2/2).
-  const continueBtn = findTapByText(mounted.root, "Continue");
-  assert.ok(continueBtn, "expected Continue button");
-  await act(async () => {
-    continueBtn.props.onPress();
-  });
-  text = collectText(mounted.root.toJSON());
+  assert.equal(findTapByText(mounted.root, "Send").props.disabled, true);
   assert.ok(text.includes("How should I report back once the run finishes?"));
   assert.ok(text.includes("2/2"), `expected 2/2 in: ${text}`);
   assert.ok(findTapByText(mounted.root, "Send"), "last step should show Send");
 
-  // Tap Back -> returns to Q1 with Canary testers still selected.
-  const backBtn = findTapByText(mounted.root, "Back");
-  assert.ok(backBtn, "expected Back button on Q2");
-  await act(async () => {
-    backBtn.props.onPress();
-  });
-  const canaryAfterBack = findTapByText(mounted.root, "Canary testers");
-  assert.ok(canaryAfterBack);
-  assert.equal(canaryAfterBack.props.accessibilityState?.selected, true, "Back must preserve Q1 answer");
-
-  // Skip Q1 -> advances to Q2 and shows "1 skipped" badge on last step.
+  assert.equal(findTapByText(mounted.root, "Canary testers").props.accessibilityState.selected, true);
   const skipBtn = findTapByText(mounted.root, "Skip");
   assert.ok(skipBtn);
   await act(async () => {
@@ -352,12 +366,8 @@ test("mobile QuestionCard preview mode stays completely local with zero host RPC
     el(A2uiSurface as never, { surface, chatId: "preview", rich: true, preview: true, previewResetKey: 1 }),
   );
 
-  // Answer Q1 -> Continue -> Answer Q2 -> Send in preview mode.
   await act(async () => {
     findTapByText(mounted.root, "Beta track")!.props.onPress();
-  });
-  await act(async () => {
-    findTapByText(mounted.root, "Continue")!.props.onPress();
   });
   await act(async () => {
     findTapByText(mounted.root, "Only if something fails")!.props.onPress();

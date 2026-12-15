@@ -5,7 +5,7 @@ import { CircleDashed, MessageCircle, Plus, Search } from "lucide-react-native";
 import { memo, type ReactNode, useMemo } from "react";
 import { View } from "react-native";
 import { openPlace } from "@/features/all/open";
-import { openChat } from "@/features/chat/navigate";
+import { openInboxChat } from "@/features/chat/open";
 import { runningChatIds } from "@/features/chat/sections";
 import { StudioCover } from "@/features/projects/StudioCover";
 import { openProject, openTask, useNeeds } from "@/features/work/Work";
@@ -22,7 +22,7 @@ import { type InboxUpdate, inboxChatChoices, progressText } from "./inbox";
 import { InboxBots } from "./InboxBots";
 import { InboxAlarms } from "./InboxAlarms";
 import { InboxUpdates, NeedsYou } from "./InboxUpdates";
-import { openSearch } from "./Search";
+import { openInboxSearch } from "./Search";
 
 export type BriefProps = {
   renderHeader?: (actions: ReactNode) => ReactNode;
@@ -107,7 +107,7 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
   const live = useFrozenWhenHidden(useMemo(() => ({ active, streams, speakers, requests }), [active, streams, speakers, requests]));
   const shown = useMemo(() => allBots.filter((bot) => access(bot.id)?.view), [allBots, access]);
   const bots = useMemo(() => new Map(shown.map((bot) => [bot.id, bot])), [shown]);
-  const needs = useNeeds(tasks, bots, access);
+  const needs = useNeeds(tasks, bots, access, openInboxChat);
   const day = useInboxDay(!!live.requests?.length);
   const { progress, resume } = useMemo(() => {
     const running = runningChatIds(live);
@@ -125,7 +125,7 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
         } />
       )}
       <NeedsYou key={primary} needs={needs} />
-      <InboxUpdates chats={chats} tasks={tasks} access={access} bots={bots} renderUpdateArt={renderUpdateArt} />
+      <InboxUpdates chats={chats} tasks={tasks} access={access} bots={bots} renderUpdateArt={renderUpdateArt} openThread={openInboxChat} />
       <InboxAlarms />
       {todos}
       {progress.length > 0 && (
@@ -142,7 +142,7 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
                   task={task} bot={bot} chatId={task ? tasks?.find(item => item.id === row.id)?.chatId : row.id}
                   title={row.title}
                   caption={[bot?.name, project?.name ?? (task ? "Task" : "Chat")].filter(Boolean).join(" · ")}
-                  onPress={() => task ? openTask(row.id) : openChat(row.id, { sheet: "1" })}
+                  onPress={() => task ? openTask(row.id) : openInboxChat(row.id)}
                 />
               );
             })}
@@ -154,7 +154,7 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
           <Heading title="Resume" label="See all chats" onPress={() => openPlace("chats")} />
           <Group flat>
             <Row leading={resumeBot ? <BotAvatar bot={resumeBot} still size={44} /> : <IconTile icon={MessageCircle} size={44} />}
-              title={resume.title} subtitle={[resumeBot?.name, ago(resume.time)].filter(Boolean).join(" · ")} chevron onPress={() => openChat(resume.id, { sheet: "1" })} />
+              title={resume.title} subtitle={[resumeBot?.name, ago(resume.time)].filter(Boolean).join(" · ")} chevron onPress={() => openInboxChat(resume.id)} />
           </Group>
         </View>
       )}
@@ -180,7 +180,7 @@ export default function Brief({ renderHeader, onViewportChange, todos, onNewTodo
   const data = useFrozenWhenHidden({ allBots, chats, tasks, projects, access });
   const actions = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-      {data.allBots.some(bot => data.access(bot.id)?.view) && <IconButton icon={Search} label="Search" size={44} variant="glass" onPress={openSearch} />}
+      {data.allBots.some(bot => data.access(bot.id)?.view) && <IconButton icon={Search} label="Search" size={44} variant="glass" onPress={openInboxSearch} />}
       <NewMenu bots={data.allBots} access={data.access} canCreateBot={botHosts.length > 0} onNewTodo={onNewTodo} />
     </View>
   );

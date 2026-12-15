@@ -7,6 +7,7 @@
 // native side how it went: the card shows "Sent", or gets its buttons back.
 import { Activities, type QueuedAnswer } from "../../modules/botkins-activity";
 import { answerCall } from "./answerCall";
+import { mustBeRead } from "../features/open/review";
 import { api, freshSync, holdBackgroundLink, restIfAway, switchComputer } from "./link";
 import { useApp } from "./store";
 import { idForHost } from "./unified";
@@ -31,8 +32,21 @@ async function send(answer: QueuedAnswer) {
     // Woken in the background, the link may be at rest: follow until the computer has answered once.
     if (!(await freshSync(15_000)) || useApp.getState().hostedDemo) return; // Keep personal answers queued across a switch to a demo.
     const primaryId = useApp.getState().pairing?.serverId ?? null;
+    if (answer.host && !inUnifiedPool && answer.host !== primaryId) {
+      await Activities.answered(answer.id, false);
+      return;
+    }
     const scope = (id: string) => (inUnifiedPool && answer.host ? idForHost(answer.host, id, primaryId) : id);
     const call = answerCall(answer, (cid) => latestRun(scope(cid)));
+    if (call?.method === "respond") {
+      const requests = useApp.getState().parts.live?.requests;
+      const id = scope(call.requestId);
+      const pending = requests?.find((item) => item.id === id);
+      if (!pending || (answer.chat && pending.chatId !== scope(answer.chat)) || (pending.expiresAt != null && pending.expiresAt <= Date.now()) || mustBeRead(requests, id)) {
+        await Activities.answered(answer.id, false);
+        return;
+      }
+    }
     if (!call) {
       await Activities.answered(answer.id, false);
       return;

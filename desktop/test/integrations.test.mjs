@@ -425,6 +425,31 @@ test("each bot keeps a MEMORY.md that it reads in every conversation and changes
   assert.ok(!existsSync(join(dir, "data", "memory", "pip")));
 });
 
+test("profile_write creates and replaces a file with profile_read switched off, even with a partial prompt copy", async (t) => {
+  const file = "TOOLS.md";
+  const initial = "- Speaker: Kitchen\n" + "- Device notes.\n".repeat(160) + "- End of device notes.\n";
+  const { ws } = setup(t, async (_id, { prompt }, session) => {
+    assert.ok(!session.toolNames().includes("profile_read"));
+    const { parameters } = session.config().tools.definitions.find((tool) => tool.name === "profile_write");
+    assert.deepEqual(parameters.required, ["file", "text"]);
+    assert.equal(parameters.properties.previous.type, "string");
+    if (prompt === "Replace the notes") {
+      const context = session.config().systemMessage.content;
+      assert.match(context, /Speaker: Kitchen/);
+      assert.doesNotMatch(context, /End of device notes/);
+    }
+    const text = prompt === "Create the notes" ? initial : "- Speaker: Pantry\n";
+    assert.deepEqual(JSON.parse(await session.tool("profile_write", { file, text })), { saved: file });
+    assert.equal(readFileSync(join(ws.dir, "files", "pip", file), "utf8"), text);
+    return { data: { content: "Ready" } };
+  });
+  ws.setBotToolPolicy("pip", "profile_read", "off", { scope: "tool" });
+  for (const prompt of ["Create the notes", "Replace the notes"]) {
+    await ws.send(ws.createChat("pip"), prompt);
+    assert.equal(ws.state.runs[0].status, "Completed", ws.state.runs[0].detail);
+  }
+});
+
 test("a bot updates its own profile and resumes with the user's instructions ahead of Botkins defaults", async (t) => {
   const docs = { "AGENTS.md": "Prefer charts.", "USER.md": "The user grows basil.", "IDENTITY.md": "A garden planner." };
   const { ws, dir, log, open } = setup(t, async (_id, { prompt }, session) => {
@@ -433,12 +458,20 @@ test("a bot updates its own profile and resumes with the user's instructions ahe
         const before = JSON.parse(await session.tool("profile_read", { file }));
         await session.tool("profile_write", { file, previous: before.text, text });
       }
-      await assert.rejects(async () => session.tool("profile_write", { file: "AGENTS.md", previous: "", text: "Stale" }), /changed/);
+      const file = "AGENTS.md";
+      const { text: previous } = JSON.parse(await session.tool("profile_read", { file }));
+      assert.equal(previous, docs[file]);
+      const path = join(ws.dir, "files", "pip", file);
+      writeFileSync(path, "An intervening edit.");
+      await session.tool("profile_write", { file, previous, text: "Prefer tables." });
+      assert.equal(readFileSync(path, "utf8"), "Prefer tables.");
+      await session.tool("profile_write", { file, previous: "", text: docs[file] });
       await assert.rejects(async () => session.tool("profile_read", { file: "../scout/USER.md" }), /profile file/);
     }
     return { data: { content: "Ready" } };
   });
   ws.updateBot("pip", { instructions: "Give plain text answers." });
+  writeProfile(ws, "pip", { file: "AGENTS.md", text: "Prefer lists." });
   const chat = ws.createChat("pip");
   const project = join(dir, "garden");
   mkdirSync(project);
@@ -470,7 +503,7 @@ test("profile files stay in the bot folder and never follow a link into a projec
   mkdirSync(profile, { recursive: true });
   symlinkSync(join(project, "AGENTS.md"), join(profile, "AGENTS.md"));
   assert.throws(() => readProfile(ws, "pip", "AGENTS.md"), /regular profile file/);
-  assert.throws(() => writeProfile(ws, "pip", { file: "AGENTS.md", previous: "", text: "Bot notes" }));
+  assert.throws(() => writeProfile(ws, "pip", { file: "AGENTS.md", text: "Bot notes" }), /regular profile file/);
   symlinkSync(project, join(ws.dir, "files", "scout"), "dir");
   assert.throws(() => readProfile(ws, "scout", "AGENTS.md"), /own workspace/);
   assert.equal(readFileSync(join(project, "AGENTS.md"), "utf8"), "Project rules");

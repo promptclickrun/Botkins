@@ -18,7 +18,7 @@ import { decide, firstLine, inQuietHours } from "../desktop/notify.mjs";
 import { usageCsv, usageReport } from "../desktop/usage.mjs";
 import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
 
-function setup(t) {
+function setup(t, respond) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-routines-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const prompts = [];
@@ -31,6 +31,7 @@ function setup(t) {
     abort: async () => {},
     send: async ({ prompt }) => {
       prompts.push(prompt);
+      if (respond) await respond(options.at(-1).tools.definitions);
       const messageId = "message:" + prompts.length;
       session.emit({ type: "user.message", id: messageId, data: { messageId } });
       const content = "Done: " + prompt + "\nmore";
@@ -55,6 +56,78 @@ function setup(t) {
 }
 const NY = "America/New_York";
 const T0 = Date.UTC(2026, 10, 17, 12); // Tue 2026-11-17 07:00 in New York
+
+test("a widget refresh uses its connected read only and keeps the last snapshot on failure or removal", async t => {
+  let attempt = 0;
+  let received;
+  const { ws, open } = setup(t, async tools => {
+    received = tools.map(tool => tool.name).sort();
+    const publish = tools.find(t => t.name === "render_widget");
+    const events = tools.find(t => t.name === "LocalHub__list_events");
+    if (attempt === 1) {
+      await events.handler({});
+      await publish.handler({ items: [{ label: "Cover review" }] });
+    } else if (attempt === 2) {
+      await publish.handler({ items: [] });
+    } else if (attempt === 3) {
+      await events.handler({});
+      await publish.handler({ items: [] });
+    } else {
+      await events.handler({});
+      ws.panels.widgets.save(chat.id, card.id, { remove: true, revision: card.widget.revision }, "owner");
+      await publish.handler({ items: [{ label: "Late" }] });
+    }
+  });
+  const host = ws.integrations.saveServer({ name: "LocalHub", type: "http", url: "https://hub.internal.example/mcp", enabled: true });
+  const server = ws.integrations.servers.find(s => s.id === host);
+  const catalog = ["list.events", "change_event"].map(name => ({ name, annotations: { readOnlyHint: name === "list.events" }, inputSchema: { type: "object", properties: {} } }));
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), catalog);
+  ws.mcpApps.connected = async () => ({ list: catalog, call: async () => ({
+    content: [{ type: "text", text: "Cover review" }],
+    ...(attempt === 3 && { structuredContent: { ok: false, error: "Account unavailable" } }),
+  }) });
+  const chat = ws.chat(ws.createChat("pip"));
+  const run = { id: "draft", status: "Completed", steps: [], botId: "pip", chatId: chat.id, time: Date.now() };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  ws.state.runs.unshift(run);
+  const tool = ws.panels.tools(ws.bot("pip"), chat, run, task).find(t => t.name === "render_widget");
+  const draft = { kind: "list", title: "Calendar", source: "Office", refresh: "Read event titles.", items: [{ label: "First draft" }] };
+  await tool.handler({ ...draft, readTool: "mcp__LocalHub__list.events" });
+  await tool.handler({ ...draft, readTool: "botkins_LocalHub__list_events" });
+  assert.equal(run.cards[0].widget.readTool, run.cards[1].widget.readTool);
+  ws.active.delete(chat.id);
+  const card = run.cards[0];
+  const routines = ws.panels.routines;
+  assert.equal(routines.list().length, 0);
+  ws.panels.widgets.save(chat.id, card.id, { title: "Agenda", style: "ink", size: "large", showNotes: false, showJoin: false, revision: 0, everyMinutes: 60 }, "owner");
+  const [{ chat: refresh, entry }] = routines.list();
+  assert.equal(entry.notify, false);
+  attempt++;
+  await routines.run(refresh.id);
+  assert.deepEqual(received, ["LocalHub__list_events", "render_widget"], ws.state.runs[0].detail);
+  const [saved] = ws.snapshot().homeWidgets;
+  assert.deepEqual(saved.items, [{ label: "Cover review" }], ws.state.runs[0].detail);
+  assert.equal(saved.refresh, undefined);
+  assert.equal(ws.state.runs[0].noOutput, true);
+  assert.deepEqual(open().snapshot().homeWidgets[0].items, saved.items);
+  attempt++;
+  await routines.run(refresh.id);
+  assert.deepEqual(ws.snapshot().homeWidgets[0], { ...saved, stale: true });
+  attempt++;
+  await routines.run(refresh.id);
+  assert.equal(ws.state.runs[0].status, "Needs you");
+  assert.deepEqual(ws.snapshot().homeWidgets[0], { ...saved, stale: true });
+  routines.setEnabled(refresh.id, null, false);
+  assert.equal(card.widget.everyMinutes, 0);
+  routines.setEnabled(refresh.id, null, true);
+  assert.equal(card.widget.everyMinutes, 60);
+  attempt++;
+  await routines.run(refresh.id);
+  assert.equal(entry.enabled, false);
+  assert.deepEqual(ws.snapshot().homeWidgets, []);
+  assert.equal(card.widget.items[0].label, "Cover review");
+});
 
 test("cadences compile to cron or a one-time instant in the routine's time zone", () => {
   assert.equal(compileCadence({ kind: "daily", time: "9:05" }, NY, T0).cron, "5 9 * * *");
@@ -518,7 +591,7 @@ test("notification decisions follow the toggles, focus, quiet hours and run kind
   assert.ok(decide({ ...panel, run: { ...panel.run, status: "Needs you", detail: "x" } }, ctx()));
 
   const request = { type: "request", bot, request: { id: "q", chatId: "c1", botId: "pip", kind: "permission", title: "Run git status" } };
-  assert.deepEqual(decide(request, ctx()), { title: "Pip needs your approval", body: "Run git status", chatId: "c1" });
+  assert.deepEqual(decide(request, ctx()), { title: "Pip needs your approval", body: "Run git status", chatId: "c1", requestId: "q" });
   assert.equal(decide(request, ctx({ focused: true })), null);
   assert.equal(decide({ ...request, request: { ...request.request, kind: "question" } }, ctx()).title, "Pip has a question");
 

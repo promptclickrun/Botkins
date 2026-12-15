@@ -2,7 +2,7 @@ import { memberCanAccessTask } from "./link/task-roles.mjs";
 // A call from a paired device, on its way to the app's handlers: the link backend's `call`.
 // LinkHost passes only names in REMOTE_METHODS, and has already checked what the caller may do.
 import { deviceArgs } from "./folders.mjs";
-import { checkedAgentFrom, deviceSendOptions, projectPromptOptions, RECIPE_DRAFT_METHODS } from "./link/methods.mjs";
+import { checkedAgentFrom, deviceSendOptions, EXTERNAL_AGENT_METHODS, projectPromptOptions, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
 import { authorize, bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
 
 /**
@@ -28,10 +28,11 @@ const FOR_A_PERSON = {
   goalCreate: 1, goalRead: 2, goalProgressAdd: 2, goalDocSave: 2, goalNoteSave: 3, goalLetterRead: 3, goalLeads: 2, goalLeadRespond: 4,
   // A bot's Proactive agent is changed, and its alerts are acted on, as the person who calls.
   mainChat: 1, changeMainFork: 4, addBot: 1, duplicateBot: 1, importAgents: 1, setProactiveChatMode: 1,
-  setBotProactive: 2, proactiveAct: 3, reactToMessage: 4, "chat.a2uiAction": 2, "chat.a2uiFunction": 2, "chat.a2uiPatchData": 2,
+  setBotProactive: 2, proactiveAct: 3, reactToMessage: 5, "chat.a2uiAction": 2, "chat.a2uiFunction": 2, "chat.a2uiPatchData": 2,
   "market.recipePreview": 2, "market.recipeInstall": 2, "market.recipeUninstall": 1,
   "market.recipeDraftPreview": 1, "market.recipeDraftInstall": 2, "market.recipeDraftExport": 1,
   "chat.confirmRecipeWorkflow": 3,
+  "chat.saveWidget": 3,
   // A chat's transcript is the caller's view of it: a member only of a chat they are in.
   exportChatText: 2,
   // Task moves, review decisions, and interjects stamp the calling person ("owner" or member id).
@@ -80,6 +81,19 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
+    if (name === "chat.saveWidget" && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can save a widget from a phone or computer.");
+    }
+    if ((WALLET_PROFILE_METHODS.includes(name) || SHOP_WALLET_METHODS.includes(name)) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can manage Wallet details from a phone or computer.");
+    }
+    if (name === "chat.a2uiAction" && checked[1]?.name?.trim() === "payment_wallet" &&
+        (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can review Wallet purchases from a phone or computer.");
+    }
+    if (EXTERNAL_AGENT_METHODS.includes(name) && (principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can manage external agents from a phone or computer.");
+    }
     if ((RECIPE_DRAFT_METHODS.includes(name) || name === "chat.confirmRecipeWorkflow" ||
         (name === "market.recipeUninstall" && checked[0]?.startsWith?.("local/"))) &&
         (principal?.kind !== "owner" || context.gadget || context.browser)) {

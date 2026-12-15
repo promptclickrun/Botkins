@@ -44,6 +44,35 @@ test('Studio targets the selected computer and scopes only the saved bot selecti
   assert.equal(route([]).hostId,settingsHost);
 });
 
+test("Wallet profile calls stay on the Settings host regardless of address text and never fall back", () => {
+  const settingsHost = "cloud";
+  const options = { settingsHost, availableHostIds: [settingsHost, "other"] };
+  const profile = { contact: { name: scopeId("other", "example") }, addresses: [{ id: "addr" }] };
+  for (const name of ["walletProfile", "walletSaveProfile"]) {
+    const args = name === "walletProfile" ? [] : [profile];
+    assert.deepEqual(routeUnifiedCall(name, args, options), { kind: "remote", hostId: settingsHost, name, args });
+    assert.deepEqual(routeUnifiedCall(name, args), { kind: "local", args });
+    assert.equal(routeUnifiedCall(name, args, { settingsHost, availableHostIds: ["other"] }).kind, "unavailable");
+    assert.deepEqual(rescopeResult(name, settingsHost, profile), profile);
+  }
+  const args = [{ ...profile, hostId: "other" }];
+  assert.deepEqual(routeUnifiedCall("walletSaveProfile", args, options), { kind: "remote", hostId: settingsHost, name: "walletSaveProfile", args });
+});
+
+test("Shop wallet calls stay on the Settings host whatever the shop or id says, and never fall back", () => {
+  const settingsHost = "cloud";
+  const options = { settingsHost, availableHostIds: [settingsHost, "other"] };
+  const input = { action: "revoke", id: scopeId("other", "perm-1"), shop: scopeId("other", "example.com") };
+  const status = { connected: true, permissions: [{ id: "perm-1" }], orders: [{ id: "o1" }] };
+  for (const name of ["shopWalletStatus", "shopWalletAction"]) {
+    const args = name === "shopWalletStatus" ? [] : [input];
+    assert.deepEqual(routeUnifiedCall(name, args, options), { kind: "remote", hostId: settingsHost, name, args });
+    assert.deepEqual(routeUnifiedCall(name, args), { kind: "local", args });
+    assert.equal(routeUnifiedCall(name, args, { settingsHost, availableHostIds: ["other"] }).kind, "unavailable");
+    assert.deepEqual(rescopeResult(name, settingsHost, status), status);
+  }
+});
+
 const makeLocalSnap = () => ({
   bots: [{ id: "bot-local", name: "Nova", role: "Coder" }],
   chats: [{ id: "chat-local", botId: "bot-local", title: "Local work", messages: [{ role: "user", text: "hi" }] }],

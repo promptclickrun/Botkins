@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudRain, CloudSnow, CloudLightning, Cloud, CloudSun, CloudFog, Moon, Sun, MapPin, TriangleAlert, X } from 'lucide-react';
+import { CloudRain, CloudSnow, CloudLightning, Cloud, CloudSun, CloudFog, Moon, Sun, MapPin, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import { memberTeam } from './teamAccess';
 import type { State } from './types';
 import { observeVisibleAnimation } from './visibleAnimation';
@@ -34,7 +34,9 @@ function ForecastDays({ days }: Pick<NonNullable<ReturnType<typeof weekView>>, '
   </ol>;
 }
 
-export function InboxDaybreak({ state, children }: { state: State; children?: ReactNode }) {
+export function InboxDaybreak({ state, children, navigation, summary, composer }: {
+  state: State; children?: ReactNode; navigation?: ReactNode; summary?: string; composer?: ReactNode;
+}) {
   const el = useRef<HTMLElement>(null);
   const sheet = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState<'forecast' | 'alerts' | null>(null);
@@ -58,7 +60,7 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
     const id = window.setInterval(tick, 30000);
     return () => window.clearInterval(id);
   }, [showing]);
-  const { status, weather, alerts, enable, disable } = useInboxWeather();
+  const { status, weather, alerts, enable, disable, refresh, refreshing = false, refreshLimited = false } = useInboxWeather();
   const week = useMemo(() => open === 'forecast' ? weekView(weather, now) : null, [open, now, weather]);
   const credit = weatherCredit(weather);
   const name = memberTeam(state)?.me.name || state.profile?.profile?.name;
@@ -67,19 +69,31 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
   const { frame } = view;
   const Icon = !weather ? MapPin : frame.storm ? CloudLightning : frame.snow ? CloudSnow : frame.rain ? CloudRain :
     frame.cloud > 0.5 || frame.fog ? Cloud : frame.daylight < 0.5 ? Moon : Sun;
-  return <section className="daybreak" ref={el} aria-label="Today">
+  return <section className="daybreak" ref={el} aria-label="Today" data-briefing={!!navigation}
+    data-night={frame.daylight < 0.33} data-cloudy={frame.cloud > 0.5 || frame.fog > 0}>
     <div className="daybreak-art" aria-hidden="true">
       <InboxCoast frame={frame} active={!open && moving && state.settings?.appearance?.avatarAnimations !== false} />
     </div>
+    {navigation}
     <div className="daybreak-actions">{children}</div>
-    <div className="daybreak-date">{view.date}</div>
-    <h1>{view.title}</h1>
-    <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => show('forecast')}>
-      <Icon size={18} aria-hidden="true" />{view.description}
-    </button>
+    <div className="brief-greeting">
+      <div className="daybreak-date">{view.date}</div>
+      <h1>{view.title}</h1>
+      {summary && <p>{summary}</p>}
+    </div>
+    <div className="daybreak-conditions">
+      <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => show('forecast')} aria-label={view.description} title={view.description}>
+        <Icon size={18} aria-hidden="true" />{navigation && weather && status === 'ready' ? view.description.split('  ·  ')[0] : view.description}
+      </button>
+      {weather && <button type="button" className="daybreak-refresh" disabled={refreshing || refreshLimited} aria-busy={refreshing}
+        onClick={refresh} aria-label="Refresh weather" title={refreshLimited ? 'Weather service busy. Try again later.' : refreshing ? 'Refreshing weather…' : 'Refresh weather'}>
+        <RefreshCw size={16} aria-hidden="true" />
+      </button>}
+    </div>
     {view.warning && <button type="button" className="daybreak-weather daybreak-warning" aria-haspopup="dialog" onClick={() => show('alerts')}>
       <TriangleAlert size={18} aria-hidden="true" />{view.warning}
     </button>}
+    {composer && <div className="brief-composer">{composer}</div>}
     <dialog ref={sheet} className="daybreak-sheet" aria-label={title} onClose={() => setOpen(null)}>
       <div className="weather-heading">
         <h2>{title}</h2>

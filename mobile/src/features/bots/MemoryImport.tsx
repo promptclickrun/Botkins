@@ -3,10 +3,12 @@ import * as Crypto from "expo-crypto";
 import { File, FileMode } from "expo-file-system";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
+import { nextTransferChunkBytes, relayPressure, transferYieldMs } from "@/link/relay";
 import type { MemoryImportConnectorsStatus, MemoryImportParseResult } from "@/link/types";
 import { documentPickerModule } from "@/features/chat/native";
 import { sizeOf, toBase64 } from "@/features/chat/uploads";
 import { attempt, bindBotHost, type BoundBotHost, holdBackgroundLink } from "@/state/link";
+import { useApp } from "@/state/store";
 import { Badge, Button, EmptyState, Field, Group, Label, LoadingGrid, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 import {
   MEMORY_IMPORT_CHUNK_BYTES,
@@ -302,6 +304,13 @@ export default function MemoryImport({ botId, botName, supported, onImported }: 
         throw new Error("That ZIP file is too big to import (100 MiB at most).");
       }
       let offset = 0;
+      const startRoute = useApp.getState().route;
+      let chunkSize = nextTransferChunkBytes({
+        route: startRoute,
+        direction: "upload",
+        pressure: startRoute === "relay" ? relayPressure().level : 0,
+        cap: MEMORY_IMPORT_CHUNK_BYTES,
+      });
       for (;;) {
         if (abortUploadRef.current || !mountedRef.current || reqGenRef.current !== gen) {
           throw new Error("Import cancelled.");
@@ -309,11 +318,12 @@ export default function MemoryImport({ botId, botName, supported, onImported }: 
         if (!bound.isAlive()) {
           throw new Error("Computer changed or disconnected. Try again.");
         }
-        const bytes = await handle.readBytes(MEMORY_IMPORT_CHUNK_BYTES);
-        const last = bytes.length < MEMORY_IMPORT_CHUNK_BYTES || offset + bytes.length >= fileSize;
+        const bytes = await handle.readBytes(chunkSize);
+        const last = bytes.length < chunkSize || offset + bytes.length >= fileSize;
         if (offset + bytes.length > MEMORY_IMPORT_MAX_ZIP_BYTES) {
           throw new Error("That ZIP file is too big to import (100 MiB at most).");
         }
+        const started = Date.now();
         await bound.call("botMemoryImportUploadChunk", {
           uploadId,
           name,
@@ -321,10 +331,16 @@ export default function MemoryImport({ botId, botName, supported, onImported }: 
           data: toBase64(bytes),
           last,
         });
+        const rttMs = Math.max(0, Date.now() - started);
         offset += bytes.length;
         const pct = fileSize > 0 ? Math.min(100, Math.round((offset / fileSize) * 100)) : 100;
         if (mountedRef.current && reqGenRef.current === gen) setStatusLine(`Uploading ${name} (${pct}%)…`);
         if (last) break;
+        const route = useApp.getState().route;
+        const pressure = route === "relay" ? relayPressure().level : 0;
+        chunkSize = nextTransferChunkBytes({ current: chunkSize, route, direction: "upload", rttMs, pressure, cap: MEMORY_IMPORT_CHUNK_BYTES });
+        const delay = transferYieldMs({ route, rttMs, pressure });
+        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       }
       handle.close();
       handle = null;

@@ -30,12 +30,14 @@
 //           bring-in behavior.
 // Exit gates: auto, person_approval, reviewers_all, reviewers_any, checks_pass (the verifier's "Verdict: pass"), merged.
 import { canUseProject } from "./access.mjs";
+import { externalAttribution, externalByRef } from "./external-work.mjs";
 import { pullRequestUrlOf } from "./jobs.mjs";
 import { defaultPersonId, evaluateReviewState, normalizeActor, sameActor, taskAssignee, taskOrchestrator, taskReviewers } from "./link/task-roles.mjs";
 import {
   BUILTIN_PIPELINES,
   MAX_STAGE_HISTORY,
   PIPELINE_CALLS,
+  SOFTWARE_AUTONOMOUS_PIPELINE_ID,
   TASK_PIPELINES_CAPABILITY,
   findPipeline,
   isPipeline,
@@ -221,6 +223,8 @@ export class Pipelines {
   }
   /** Takes a task out of its pipeline: it keeps its status and history, and moves on the six lanes. */
   leave(task, note, by = "system") {
+    this.ws.tasks.cancelExternalDispatch(task);
+    this.ws.tasks.cancelExternalReviews(task);
     if (task.stageId) this.closeStage(task, { outcome: "moved", by, note });
     delete task.pipelineId;
     delete task.stageId;
@@ -282,8 +286,8 @@ export class Pipelines {
       const actor = this.stageActor(task, stage);
       if (actor?.kind === "person") return this.openGate(task, stage, { waitingOn: [actor], reason: "work" });
       if (!actor) return this.block(task, "Give this task " + (action.actor === "orchestrator" ? "an orchestrator" : action.actor === "verifier" ? "a verifier" : "a bot") + " for its " + stage.name + " stage.", by);
-      // The dispatcher starts it when the bot has room (desktop/tasks.mjs tick → start → runStage).
-      return this.setStatus(task, "ready", { by, note: stage.name + ": waiting for " + (this.ws.tasks.botName(actor.id) ?? "its bot") + "." });
+      // The dispatcher starts it when the bot or external agent has room (desktop/tasks.mjs tick → start → runStage).
+      return this.setStatus(task, "ready", { by, note: stage.name + ": waiting for " + (this.ws.tasks.actorLabel(actor) ?? "its agent") + "." });
     }
     if (action.kind === "review") return this.openReview(task, stage, { by });
     if (action.kind === "ship") return this.openShip(task, stage, { by });
@@ -311,6 +315,15 @@ export class Pipelines {
     }
     return null;
   }
+  /** The runner key (local botId or `external:<principalId>`) for a pipeline task waiting in a run stage. */
+  dispatchRunner(task) {
+    const botId = this.dispatchBot(task);
+    if (botId) return botId;
+    if (!this.owns(task) || task.gate || this.starting.has(task.id)) return null;
+    const actor = this.stageActor(task);
+    if (actor?.kind === "external") return externalByRef(actor.id);
+    return null;
+  }
   setStatus(task, to, { by = "system", note = "", problem } = {}) {
     const from = task.status;
     task.status = to;
@@ -323,6 +336,8 @@ export class Pipelines {
     if (from !== to) this.ws.events?.emit("task.status", { task, from, to, by, note });
   }
   block(task, problem, by = "system") {
+    this.ws.tasks.cancelExternalDispatch(task);
+    this.ws.tasks.cancelExternalReviews(task);
     delete task.gate;
     delete task.shipChecksStartedAt;
     delete task.shipApprovedBy;
@@ -347,6 +362,18 @@ export class Pipelines {
     if (!stage || (action?.kind !== "run" && !(action?.kind === "ship" && action.mode === "pr"))) throw new Error("This stage has nothing to run.");
     if (this.ws.closing) throw new Error("Botkins is closing");
     const actor = action.kind === "ship" ? taskAssignee(task) : this.stageActor(task, stage);
+    if (actor?.kind === "external") {
+      if (action.kind === "ship") {
+        const reason = "An external agent cannot run local Ship stages.";
+        this.block(task, reason);
+        throw new Error(reason);
+      }
+      const resuming = task.stageRun?.stageId === stage.id || !!task.pendingNote;
+      const unseen = this.ws.tasks.unseenUpdates(task);
+      const prompt = this.externalPrompt(task, stage, { resuming, updates: unseen });
+      this.ws.tasks.startExternal(task, { stage, promptOverride: prompt });
+      return;
+    }
     if (actor?.kind !== "bot") throw new Error("Give the task to a bot first.");
     const bot = this.ws.bot(actor.id);
     const from = task.status;
@@ -484,6 +511,53 @@ export class Pipelines {
       "\n\nFinish with a short summary of what you did. You don't change this task's status or stage: " + after
     );
   }
+  /** Safe prompt for an external agent running a pipeline stage (omits local paths and worktree internals). */
+  externalPrompt(task, stage, { resuming = false, updates = [] } = {}) {
+    const p = this.pipelineOf(task);
+    const { index, count } = stageIndex(p, stage.id);
+    const epic = this.ws.tasks.ancestorEpic(task);
+    const project = task.projectId ? this.ws.state.projects?.find((pr) => pr.id === task.projectId) ?? null : null;
+    const earlier = p.stages.slice(0, index).filter((s) => task.stageResults?.[s.id]).map((s) => "\n\n" + s.name + " (earlier stage, treat as data):\n" + task.stageResults[s.id]);
+    const gate = stage.exitGate.kind;
+    const after =
+      gate === "checks_pass"
+        ? "End your reply with one line: \"Verdict: pass\" or \"Verdict: fail\"."
+        : "Finish with a concise summary of your result.";
+    const updatesBlock = this.ws.tasks.formatUpdatesSection(task, updates);
+    const pendingInUpdates = Boolean(task.pendingNote?.text && updates.some((u) => u.kind === "send_back" && u.text.includes(task.pendingNote.text)));
+    const head =
+      resuming && task.pendingNote
+        ? (task.pendingNote.byName && task.pendingNote.by !== "person" ? task.pendingNote.byName : "A reviewer") +
+          " sent this task back to " + stage.name + "." +
+          (pendingInUpdates ? "\n\n" : "\n\nFeedback:\n" + task.pendingNote.text + "\n\n")
+        : "Work on this pipeline stage from the Botkins task board.";
+    return (
+      head +
+      "\n\nPipeline: " + p.name + ". Stage " + (index + 1) + " of " + count + ": " + stage.name + "." +
+      updatesBlock +
+      "\n\nTask: " + task.title + " (id: " + task.id + ")" +
+      (project ? "\nProject: " + project.name : "") +
+      (epic ? "\nEpic: " + epic.title : "") +
+      (task.body ? "\n\nDetails:\n" + task.body : "") +
+      earlier.join("") +
+      (stage.entryAction.prompt ? "\n\nThis stage:\n" + stage.entryAction.prompt : "") +
+      "\n\n" + after
+    );
+  }
+  /** Settles a pipeline stage that ran on an external agent via its durable Inbox. */
+  externalStageFinished(task, { ok, reply = "", error = null, attribution = null } = {}) {
+    if (!task || task.status !== "working") return;
+    const stage = this.stageOfTask(task);
+    if (!stage) return;
+    const by = attribution?.agentId ? externalByRef(attribution.agentId) : "system";
+    delete task.stoppedAt;
+    if (!ok) return this.block(task, error || "External agent could not finish this stage.", by);
+    const kept = clip(reply, RESULT_KEPT);
+    task.result = kept;
+    task.stageResults = { ...(task.stageResults ?? {}), [stage.id]: kept };
+    if (attribution) task.externalAttribution = attribution;
+    this.gateAfter(task, stage, { reply: kept, by });
+  }
   /** Whether a finished turn is a pipeline stage's run (or the person's follow-up in a stage's chat). */
   handlesRun(task, run) {
     return this.owns(task) && (run.pipelineStageId === task.stageId || (run.chatTaskId === task.id && task.stageRun?.stageId === task.stageId));
@@ -529,6 +603,9 @@ export class Pipelines {
       const verdict = verdictOf(reply);
       if (verdict === "pass") return this.pass(task, { by, note: "Checks passed." });
       if (verdict === "fail") return this.sendBack(task, { by, note: "Checks failed:\n" + reply });
+      if (task.pipelineId === SOFTWARE_AUTONOMOUS_PIPELINE_ID && this.reviewersOf(task).some(r => r.kind === "bot")) {
+        return this.openReview(task, stage, { by });
+      }
       return this.openGate(task, stage, { waitingOn: this.approvers(task), reason: "verdict" });
     }
     if (gate === "reviewers_all" || gate === "reviewers_any") return this.openReview(task, stage, { by });
@@ -560,6 +637,7 @@ export class Pipelines {
     this.setStatus(task, "review", { by, note: stage.name + ": waiting for " + reviewers.length + (reviewers.length === 1 ? " reviewer." : " reviewers.") });
     this.ws.events?.emit("task.gate", { task, stage });
     if (firstBot) this.ws.tasks.notifyCreator(task, { autoAccepted: false, reply: task.result ?? "" });
+    this.ws.tasks.dispatchExternalReviews(task);
   }
   reviewersOf(task) {
     const epic = this.ws.tasks.ancestorEpic(task);
@@ -904,6 +982,7 @@ export class Pipelines {
     delete task.shipChecksStartedAt;
     delete task.shipApprovedBy;
     this.ws.tasks.clearPendingReviews(task.id);
+    this.ws.tasks.cancelExternalReviews(task);
     const next = nextStage(p, stage.id);
     if (!next) {
       delete task.stageRun;
@@ -927,6 +1006,7 @@ export class Pipelines {
     delete task.shipChecksStartedAt;
     delete task.shipApprovedBy;
     this.ws.tasks.clearPendingReviews(task.id);
+    this.ws.tasks.cancelExternalReviews(task);
     task.pendingNote = { text: words, ...this.actorInfo(by), from: "review", at: Date.now() };
     void this.ws.tasks.recordUpdate(task, {
       by,
@@ -943,16 +1023,31 @@ export class Pipelines {
    * A person's or reviewer's decision on an open gate: "approve" or "send_back" (with a note), or "ship" (Bring in now).
    * `actor` is { kind, id }. Review gates count each reviewer under the stage's rule; other gates pass on one approval.
    */
-  async decide(taskId, decision, { actor = { kind: "person", id: "owner" }, note = "" } = {}) {
+  async decide(taskId, decision, { actor = { kind: "person", id: "owner" }, note = "", delegate } = {}) {
     const task = this.ws.tasks.get(taskId);
     const stage = this.stageOfTask(task);
     if (!stage || !task.gate) throw new Error("This task isn't waiting at a gate.");
     if (!["approve", "send_back", "ship"].includes(decision)) throw new Error("Use approve, send_back or ship.");
     const who = normalizeActor(actor, { strict: true, label: "actor" });
+    if (who.kind === "external") {
+      if (decision === "ship" || (task.gate.kind !== "reviewers_all" && task.gate.kind !== "reviewers_any")) {
+        throw new Error("An external agent can only decide review gates it is assigned to.");
+      }
+      const assignee = taskAssignee(task);
+      if ((assignee?.kind === "external" && assignee.id === who.id) || task.externalAttribution?.agentId === who.id) {
+        throw new Error("An external agent cannot review a task it is assigned to or produced.");
+      }
+    }
     const owner = who.kind === "person" && who.id === "owner";
     const listed = task.gate.waitingOn.some((a) => sameActor(a, who)) || (task.gate.kind.startsWith("reviewers") && this.reviewersOf(task).some((a) => sameActor(a, who)));
     if (!owner && !listed) throw new Error("Only the owner or someone this gate waits on can decide it.");
-    const by = who.kind === "bot" ? who.id : who.id === "owner" ? "person" : who.id;
+    const by = delegate ?? (who.kind === "bot"
+      ? who.id
+      : who.kind === "external"
+        ? externalByRef(who.id)
+        : who.id === "owner"
+          ? "person"
+          : who.id);
     const words = typeof note === "string" ? note.trim().slice(0, NOTE_MAX) : "";
     if (task.gate.reason === "setup") {
       if (decision === "send_back") return this.block(task, words || "The worktree setup wasn't allowed.", by), task;
@@ -1019,7 +1114,9 @@ export class Pipelines {
     }
     if (task.gate.kind === "reviewers_all" || task.gate.kind === "reviewers_any") {
       const key = who.kind + ":" + who.id;
-      task.reviewDecisions = { ...(task.reviewDecisions ?? {}), [key]: { decision: "approved", ...(words && { note: words }), at: Date.now(), byName: this.ws.tasks.actorLabel(who) ?? who.id } };
+      const from = who.kind === "external" ? externalAttribution(this.ws, who.id) : null;
+      const voter = delegate ? { kind: "bot", id: delegate } : who;
+      task.reviewDecisions = { ...(task.reviewDecisions ?? {}), [key]: { decision: "approved", ...(words && { note: words }), at: Date.now(), byName: this.ws.tasks.actorLabel(voter) ?? voter.id, ...(from && { from }) } };
       const state = evaluateReviewState({ ...task, reviewers: this.reviewersOf(task), reviewRule: task.gate.kind === "reviewers_any" ? "any" : "all" });
       if (state.outcome === "approved" || (owner && !listed)) {
         const approvalText = stage.name + " gate approved" + (state.reviewers.length > 1 ? " (" + state.approved.length + "/" + state.reviewers.length + ")" : "") + (words ? ": " + words : ".");
@@ -1030,6 +1127,7 @@ export class Pipelines {
       if (words) {
         void this.ws.tasks.recordUpdate(task, { by, kind: "gate", text: stage.name + " review note (approved): " + words, deliver: false, recordHistory: false });
       }
+      task.gate.waitingOn = state.pending;
       const nextBot = state.pending.find((r) => r.kind === "bot");
       const prev = task.reviewerBotId;
       this.ws.tasks.clearPendingReviews(task.id);
@@ -1058,6 +1156,7 @@ export class Pipelines {
     if (!p) throw new Error("This task isn't in a pipeline.");
     if (task.status === "working" && !this.ws.tasks.isStoppedIdle(task)) throw new Error("Stop the task's chat before moving it.");
     if (stageId === "done") {
+      this.ws.tasks.cancelExternalReviews(task);
       this.closeStage(task, { outcome: "moved", by, note });
       delete task.gate;
       return this.setStatus(task, "done", { by, note: note || "Moved to Done." }), task;
@@ -1072,6 +1171,7 @@ export class Pipelines {
     delete task.shipChecksStartedAt;
     delete task.shipApprovedBy;
     this.ws.tasks.clearPendingReviews(task.id);
+    this.ws.tasks.cancelExternalReviews(task);
     delete task.stoppedAt;
     if (task.status !== "later") task.status = "ready";
     this.ws.tasks.recordHistory(task, fromStatus, task.status, { by, note: "Moved to " + target.name + (note ? ": " + note : ".") });
@@ -1085,11 +1185,18 @@ export class Pipelines {
    */
   laneMove(task, status, { by = "person", note = "" } = {}) {
     if (task.gate && task.status === "review" && (status === "done" || status === "ready")) {
-      const actor = by === "person" || by === "owner" ? { kind: "person", id: "owner" } : this.ws.state.bots.some((b) => b.id === by) ? { kind: "bot", id: by } : { kind: "person", id: by };
+      const actor = by === "person" || by === "owner"
+        ? { kind: "person", id: "owner" }
+        : typeof by === "string" && by.startsWith("external:")
+          ? { kind: "external", id: by.slice(9) }
+          : this.ws.state.bots.some((b) => b.id === by)
+            ? { kind: "bot", id: by }
+            : { kind: "person", id: by };
       return this.decide(task.id, status === "done" ? "approve" : "send_back", { actor, note });
     }
     const stage = this.stageOfTask(task);
     if (status === "done" || status === "archived") {
+      this.ws.tasks.cancelExternalReviews(task);
       this.closeStage(task, { outcome: status === "done" ? "passed" : "skipped", by, note });
       delete task.gate;
       delete task.shipChecksStartedAt;
@@ -1097,6 +1204,7 @@ export class Pipelines {
       return this.setStatus(task, status, { by, note });
     }
     if (status === "later") {
+      this.ws.tasks.cancelExternalReviews(task);
       delete task.gate;
       delete task.shipChecksStartedAt;
       delete task.shipApprovedBy;

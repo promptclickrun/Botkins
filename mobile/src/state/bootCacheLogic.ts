@@ -7,7 +7,7 @@
 // settings, spaces, sections, projects and open tasks, plus the Home chat's newest messages.
 // Never `live` (streams, thinking, requests, typing: a cached spinner or approval would be a lie),
 // `asks`, `credentials`, text streams, the owner's team (invites), or anything else.
-import type { Pairing } from "@/link/client";
+import type { LinkResumeState, Pairing } from "@/link/client";
 import type { BotTask, ChatSummary, Parts, TeamPart } from "@/link/types";
 import { homeBots, homeChat, pickHomeBot } from "@/features/home/homeBot";
 import type { ChatView, PhoneParts, QuietLive } from "./store";
@@ -40,8 +40,34 @@ export const CACHED_KEYS = ["bots", "chats", "meta", "settings", "spaces", "sect
 export type CachedKey = (typeof CACHED_KEYS)[number];
 export type CachedParts = Partial<Pick<Parts, CachedKey>>;
 
+/**
+ * Subset of `CACHED_KEYS` whose cached value can match the host verbatim for incremental cold resume.
+ * Never includes `meta` (re-establishes live capabilities and principal), `tasks` (trimmed/stripped),
+ * `team` (stripped/omitted), `live`, `runs`, `asks`, `credentials`, or trimmed `chat:*` pages.
+ */
+export const RESUME_KEYS = ["bots", "chats", "settings", "spaces", "sections", "chatSections", "projects"] as const;
+export type ResumeKey = (typeof RESUME_KEYS)[number];
+
+/** Persisted per-host cold-resume checkpoint bound to one paired device and one host epoch. */
+export type HostResumeCheckpoint = {
+  epoch: string;
+  deviceId: string;
+  member?: true;
+  /** True when `chats` came from a `chat-summary-deltas-v1` session (lean rows without `context`). */
+  chatSummaryDeltas?: true;
+  have: Partial<Record<ResumeKey, number>>;
+};
+
+export type HostResumeInput = {
+  epoch: string;
+  deviceId: string;
+  member?: boolean;
+  chatSummaryDeltas: boolean;
+  versions: Record<string, number>;
+};
+
 /** One computer's slice. In unified mode its ids are already scoped for `primaryId`. */
-export type CachedHost = { serverId: string; savedAt: number; parts: CachedParts };
+export type CachedHost = { serverId: string; savedAt: number; parts: CachedParts; resume?: HostResumeCheckpoint };
 export type BootCache = {
   v: typeof BOOT_CACHE_VERSION;
   savedAt: number;
@@ -109,6 +135,115 @@ function tasksForCache(tasks: BotTask[] | undefined): BotTask[] | undefined {
   const done = tasks.filter((task) => task.status === "done").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, DONE_TASKS);
   // History and notes are for a task's own page, which waits for the link.
   return [...open, ...done].map(({ history: _history, pendingNote: _note, ...task }) => task);
+}
+
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
+function validToken(value: unknown, maxLen: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maxLen && !CONTROL_RE.test(value);
+}
+
+function validResumePart(key: ResumeKey, value: unknown): boolean {
+  if (key === "settings") return !!value && typeof value === "object" && !Array.isArray(value);
+  if (!Array.isArray(value)) return false;
+  if (key === "chats") {
+    return value.every((row) => !!row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string" && (row as { id: string }).id.length > 0);
+  }
+  return true;
+}
+
+function cleanResumeCheckpoint(raw: unknown, parts: CachedParts): HostResumeCheckpoint | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const data = raw as Partial<HostResumeCheckpoint>;
+  if (!validToken(data.epoch, 64) || !validToken(data.deviceId, 128)) return undefined;
+  if (!data.have || typeof data.have !== "object" || Array.isArray(data.have)) return undefined;
+  const have: Partial<Record<ResumeKey, number>> = {};
+  for (const key of RESUME_KEYS) {
+    const version = (data.have as Record<string, unknown>)[key];
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version <= 0) continue;
+    if (!validResumePart(key, parts[key])) continue;
+    have[key] = version;
+  }
+  if (!Object.keys(have).length) return undefined;
+  return {
+    epoch: data.epoch,
+    deviceId: data.deviceId,
+    ...(data.member === true && { member: true }),
+    ...(data.chatSummaryDeltas === true && { chatSummaryDeltas: true }),
+    have,
+  };
+}
+
+function resumeForCache(
+  input: HostResumeInput | null | undefined,
+  parts: CachedParts,
+  chatsModified: boolean,
+): HostResumeCheckpoint | undefined {
+  if (!input || !validToken(input.epoch, 64) || !validToken(input.deviceId, 128)) return undefined;
+  if (!input.versions || typeof input.versions !== "object") return undefined;
+  const have: Partial<Record<ResumeKey, number>> = {};
+  for (const key of RESUME_KEYS) {
+    if (key === "chats" && chatsModified) continue;
+    const version = input.versions[key];
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version <= 0) continue;
+    if (!validResumePart(key, parts[key])) continue;
+    have[key] = version;
+  }
+  if (!Object.keys(have).length) return undefined;
+  return {
+    epoch: input.epoch,
+    deviceId: input.deviceId,
+    ...(input.member === true && { member: true }),
+    ...(input.chatSummaryDeltas && { chatSummaryDeltas: true }),
+    have,
+  };
+}
+
+/** Whether a cached host slice belongs to this pairing's device identity and member/owner role. */
+export function hostMatchesPairing(host: CachedHost, pairing: Pairing): boolean {
+  if (host.serverId !== pairing.serverId) return false;
+  if (!host.resume) return true;
+  return Boolean(pairing.deviceId) && host.resume.deviceId === pairing.deviceId && Boolean(host.resume.member) === Boolean(pairing.member);
+}
+
+/**
+ * Extracts a safe `LinkClient` cold-resume baseline from a cached host slice, or null when the
+ * pairing identity/role does not match or no resumable part fits the requested projection.
+ */
+export function resumeStateOf(
+  host: CachedHost | undefined,
+  pairing: Pairing,
+  options: { unified: boolean; primaryId: string | null; chatSummaryDeltas: boolean },
+): LinkResumeState | null {
+  const resume = host?.resume;
+  if (!host || !resume || !hostMatchesPairing(host, pairing)) return null;
+  const have: Record<string, number> = {};
+  let chatRows: ChatSummary[] | undefined;
+  for (const key of RESUME_KEYS) {
+    const version = resume.have[key];
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version <= 0) continue;
+    if (!validResumePart(key, host.parts[key])) continue;
+    if (key === "chats") {
+      if (Boolean(resume.chatSummaryDeltas) !== options.chatSummaryDeltas) continue;
+      const rows = host.parts.chats!;
+      if (options.chatSummaryDeltas) {
+        if (options.unified) {
+          // Primary unified host rows only add `hostId`/`hostName`; non-primary rows carry scoped IDs.
+          if (pairing.serverId !== options.primaryId) continue;
+          chatRows = rows.map(({ hostId: _hid, hostName: _hname, ...raw }) => raw);
+        } else {
+          chatRows = rows;
+        }
+      }
+    }
+    have[key] = version;
+  }
+  if (!Object.keys(have).length) return null;
+  return {
+    epoch: resume.epoch,
+    have,
+    ...(have.chats !== undefined && options.chatSummaryDeltas && { chatSummaryDeltas: true, chatRows }),
+  };
 }
 
 /** What of a computer's parts is kept: the allowed keys only, never `live`, `asks` or credentials. */
@@ -238,7 +373,18 @@ export function serializeBootCache(cache: BootCache, maxBytes = BOOT_CACHE_MAX_B
         const chats = host.parts.chats;
         const tasks = host.parts.tasks?.filter((task) => task.status !== "done");
         const kept = chats && chats.length > limit / cache.hosts.length ? newestChats(chats, Math.max(10, Math.floor(limit / cache.hosts.length))) : chats;
-        return { ...host, parts: { ...host.parts, ...(kept && { chats: kept }), ...(tasks && { tasks }) } };
+        const truncatedChats = !!chats && !!kept && kept.length < chats.length;
+        let resume = host.resume;
+        if (truncatedChats && resume?.have.chats !== undefined) {
+          const { chats: _dropped, ...restHave } = resume.have;
+          resume = Object.keys(restHave).length ? { ...resume, have: restHave } : undefined;
+        }
+        const { resume: _prev, ...restHost } = host;
+        return {
+          ...restHost,
+          ...(resume && { resume }),
+          parts: { ...host.parts, ...(kept && { chats: kept }), ...(tasks && { tasks }) },
+        };
       }),
     );
   };
@@ -299,7 +445,11 @@ export function parseBootCache(text: string | null | undefined, topology: string
         !!host && typeof host === "object" && typeof host.serverId === "string" && allowed.has(host.serverId) &&
         typeof host.savedAt === "number" && now - host.savedAt < BOOT_CACHE_MAX_AGE_MS &&
         !!host.parts && typeof host.parts === "object" && (host.parts.bots === undefined || Array.isArray(host.parts.bots)),
-    ).map((host) => ({ ...host, parts: partsForCache(host.parts) }));
+    ).map((host) => {
+      const parts = partsForCache(host.parts);
+      const resume = cleanResumeCheckpoint(host.resume, parts);
+      return { serverId: host.serverId, savedAt: host.savedAt, parts, ...(resume && { resume }) };
+    });
     if (!hosts.length) return null;
     const knownChats = knownChatIdsOf(hosts);
     const chat = data.activeChat;
@@ -332,7 +482,7 @@ export function buildBootCache(input: {
   topology: string;
   primaryId: string | null;
   now: number;
-  live: { serverId: string; parts: Partial<Parts> | Record<string, unknown> }[];
+  live: { serverId: string; parts: Partial<Parts> | Record<string, unknown>; resume?: HostResumeInput | null }[];
   previous?: BootCache | null;
   activeChat?: CachedChat | null;
   recentChats?: readonly CachedChat[] | null;
@@ -341,8 +491,13 @@ export function buildBootCache(input: {
   const hosts: CachedHost[] = [];
   for (const id of ids) {
     const fresh = input.live.find((host) => host.serverId === id);
-    if (fresh) hosts.push({ serverId: id, savedAt: input.now, parts: partsForCache(fresh.parts) });
-    else {
+    if (fresh) {
+      const rawChats = (fresh.parts as Partial<Parts>).chats;
+      const chatsModified = Array.isArray(rawChats) && rawChats.some((chat) => !!chat && typeof chat === "object" && chat.inboxActions !== undefined);
+      const parts = partsForCache(fresh.parts);
+      const resume = resumeForCache(fresh.resume, parts, chatsModified);
+      hosts.push({ serverId: id, savedAt: input.now, parts, ...(resume && { resume }) });
+    } else {
       const old = input.previous?.primaryId === input.primaryId ? input.previous?.hosts.find((host) => host.serverId === id) : undefined;
       if (old) hosts.push(old);
     }
@@ -455,7 +610,8 @@ export function hydrationOf(
 ): Hydration | null {
   const hosts = cache.hosts.flatMap((host) => {
     const pairing = context.pairings.find((item) => item.serverId === host.serverId);
-    return pairing ? [{ pairing, host }] : [];
+    if (!pairing || !hostMatchesPairing(host, pairing)) return [];
+    return [{ pairing, host }];
   });
   if (!hosts.length) return null;
   const knownChats = knownChatIdsOf(hosts.map((entry) => entry.host));

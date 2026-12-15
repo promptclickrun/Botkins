@@ -1,6 +1,6 @@
-// The Threads tab: one list that scrolls as a whole. Its header is the title and its actions, the
-// link banner, search, and chips for every chat, the unread ones, the running ones or one of the
-// person's sections; then the pinned chats as rows of faces, pinned messages, the rest newest first
+// The Threads tab: the title and its actions stay at the top; under them one list that scrolls as a
+// whole. Its header is the link banner, search, and chips for every chat, the unread ones, the running
+// ones or one of the person's sections; then the pinned chats as rows of faces, pinned messages, the rest newest first
 // under "Recent", and the archived ones under a row at the end. This file is the screen: what it
 // asks the store for, the work over the whole chat array (which runs only when its inputs change),
 // and the two panes. The list, its gestures and the drag are ChatBoard.tsx; the items are
@@ -20,7 +20,7 @@ import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { type AppState, useApp } from "@/state/store";
 import { isTablet } from "@/ui/shape";
-import { BackdropLayer, Chip, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { BackdropLayer, Chip, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
 import { ChatPane } from "./ChatScreen";
 import { workersByChat } from "./childWork";
@@ -119,18 +119,10 @@ function MoreMenu({ unread, filing, section, showRoutines, onToggleRoutines }: {
   );
 }
 
-/** The list's header: "Threads" and its actions, the link banner, then search and the chips (or what stands in for the list while there is none). */
-function ThreadsHeader({ frame, actions, children }: { frame: ChatBoardFrame; actions?: ReactNode; children: ReactNode }) {
+/** The list's header, which scrolls with the rows: the link banner, then search and the chips (or what stands in for the list while there is none). */
+function ThreadsHeader({ frame, children }: { frame: ChatBoardFrame; children: ReactNode }) {
   return (
     <View style={{ paddingLeft: frame.left, paddingRight: frame.right, paddingBottom: space.sm, gap: space.xl }}>
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md, marginBottom: space.xs }}>
-        <View style={{ flex: 1 }}>
-          <T variant="display" accessibilityRole="header" numberOfLines={2}>
-            Threads
-          </T>
-        </View>
-        {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: 3 }}>{actions}</View>}
-      </View>
       <LinkBanner />
       {children}
     </View>
@@ -212,7 +204,8 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const { height } = useWindowDimensions();
   const frame = useMemo<ChatBoardFrame>(
     () => ({
-      top: insets.top + space.md,
+      // The title bar above the list takes the status bar's room.
+      top: space.xs,
       bottom: shape.tabRoom + insets.bottom + space.xxl,
       left: space.xl + shape.left,
       right: inner ? space.lg : space.xl + shape.right,
@@ -322,9 +315,12 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const items = waiting || nothing ? NO_ITEMS : built;
   const routineChip = online && canView && (hasRoutineChats || showRoutineChats);
 
-  const header = (
-    <ThreadsHeader
-      frame={frame}
+  const bar = (
+    <CompactHeader
+      title="Threads"
+      top={insets.top}
+      left={frame.left}
+      right={frame.right}
       actions={
         <>
           <MoreMenu
@@ -338,7 +334,10 @@ const ChatListSidebar = memo(function ChatListSidebar({
           {onCollapse && <IconButton icon={PanelLeftClose} label="Collapse threads menu" size={44} onPress={onCollapse} />}
         </>
       }
-    >
+    />
+  );
+  const header = (
+    <ThreadsHeader frame={frame}>
       {waiting ? (
         <Loading />
       ) : nothing ? (
@@ -368,7 +367,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   return (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <ChatBoard items={items} header={header} sections={sections} bots={allBots} frame={frame} onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
+      <ChatBoard items={items} bar={bar} header={header} sections={sections} bots={allBots} frame={frame} onDrop={onDrop} onToggleArchived={onToggleArchived} onOpenPin={openPin} onUnpinMessage={onUnpinMessage} />
     </View>
   );
 });

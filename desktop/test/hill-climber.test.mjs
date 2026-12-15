@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { classify, crossFileDuplicate, errorClass, judge, learnedSkillText, patternKey, scrub, unattendedWrite } from "../desktop/hill-climber.mjs";
 
@@ -32,6 +33,156 @@ function turn(ws, { bot = "pip", chat: chatId = "chat-1", text = "hello", steps 
   return run;
 }
 const signals = (hc, bot = "pip") => hc.signals(bot);
+
+test("new and returning bots can run the owner's measured loop with Proactivity off", async t => {
+  const { ws, hc } = setup(t);
+  t.after(() => ws.stop());
+  ws.setPreferences({ proactive: { enabled: false } });
+  const added = ws.addBot({ name: "Wren", role: "Helper", instructions: "Help." });
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  for (const id of ["pip", added]) {
+    const bot = ws.bot(id);
+    for (const name of ["hill-climb-retro", "hill-climb-curate"]) {
+      const skill = ws.integrations.skills().find(s => s.name === name);
+      assert.equal(skill?.origin, "built-in");
+      assert.ok(!ws.integrations.skillsFor(bot).disabled.includes(name));
+    }
+    const chat = ws.chat(ws.createChat(id));
+    const sample = (failed = false) => turn(ws, { bot: id, chat: chat.id, text: failed ? "No, I told you to use metric units." : "Convert the units." });
+    const task = { stopped: false };
+    ws.active.set(chat.id, task);
+    const tools = new Map(ws.sessionTools(bot, chat, sample(true), task).map(tool => [tool.name, tool]));
+    const call = async (name, args = {}) => JSON.parse(await tools.get(name).handler(args));
+    assert.equal((await call("hill_settings")).id, id);
+    assert.ok((await call("hill_pending")).patterns.length);
+    assert.match(JSON.stringify(await call("hill_digest", { chatId: chat.id })), /metric/);
+    for (let i = 1; i < 30; i++) sample();
+    const file = "AGENTS.md";
+    const original = readProfile(ws, id, file);
+    for (const [index, expected] of ["revert", "keep"].entries()) {
+      t.mock.timers.tick(DAY);
+      const rule = index ? "Convert lengths to metres before rounding." : "Label length units.";
+      const text = original + "\n" + rule;
+      writeProfile(ws, id, { file, previous: original, text });
+      const change = await call("hill_log", { target: file, change: rule, why: "Unit corrections", watch: "metric", undo: "Remove the added rule" });
+      assert.equal((await call("hill_score")).changes[0].verdict, "wait");
+      t.mock.timers.tick(DAY);
+      for (let i = 0; i < 30; i++) sample(!index && i < 4);
+      t.mock.timers.tick(DAY);
+      const [score] = (await call("hill_score")).changes;
+      assert.equal(score.verdict, expected, JSON.stringify(score));
+      if (score.verdict === "revert") writeProfile(ws, id, { file, previous: text, text: original });
+      assert.equal(readProfile(ws, id, file), index ? text : original);
+      await call("hill_verdict", { id: change.id, verdict: index ? "kept" : "reverted" });
+    }
+    await call("hill_reviewed");
+    assert.deepEqual((await call("hill_score")).changes, []);
+    assert.equal(ws.state.settings.proactive.enabled, false);
+    ws.active.delete(chat.id);
+  }
+});
+
+for (const [disabled, hostOn, on] of [["computer", false, true], ["bot", true, false], ["both", false, false]]) {
+  test(`private owner tools and skills remain usable with Proactivity off and automatic learning off for ${disabled}`, async (t) => {
+    const { ws, hc } = setup(t);
+    t.after(() => ws.stop());
+    // An existing rule would wake the gate if the manual tools re-enabled it.
+    turn(ws, { text: "From now on, always give times in Central." });
+    assert.equal(hc.gate("pip")?.mode, "quick");
+    ws.setPreferences({ proactive: { enabled: false }, selfImprovement: hostOn });
+    const added = ws.addBot({ name: "Wren", role: "Helper", instructions: "Help." });
+    const schedule = t.mock.method(hc, "schedule");
+    for (const id of ["pip", added]) {
+      if (!on) hc.set(id, { on: false });
+      const bot = ws.bot(id);
+      for (const name of ["hill-climb-retro", "hill-climb-curate"]) {
+        assert.equal(ws.integrations.skills().find(s => s.name === name)?.origin, "built-in");
+        assert.ok(!ws.integrations.skillsFor(bot).disabled.includes(name) && readSkill(ws, id, name), name);
+      }
+      const chat = ws.chat(ws.createChat(id));
+      const task = { stopped: false };
+      ws.active.set(chat.id, task);
+      const before = signals(hc, id);
+      const turns = hc.state(id).turns;
+      const profile = readProfile(ws, id, "AGENTS.md");
+      const run = turn(ws, { bot: id, chat: chat.id, text: "No, use metric units.",
+        steps: [{ name: "convert", status: "Failed", output: "Missing unit" }] });
+      const hill = ws.sessionTools(bot, chat, run, task).filter(tool => tool.name.startsWith("hill_"));
+      assert.equal(hill.length, 7, id);
+      const tools = new Map(hill.map(tool => [tool.name, tool]));
+      const call = async (name, args = {}) => JSON.parse(await tools.get(name).handler(args));
+      const settings = await call("hill_settings");
+      assert.deepEqual([settings.id, settings.hostOn, settings.on], [id, hostOn, on]);
+      assert.equal((await call("hill_pending")).patterns.length, id === "pip" ? 1 : 0);
+      assert.match((await call("hill_digest", { chatId: chat.id })).digest, /metric units/);
+      const change = await call("hill_log", { target: "AGENTS.md", change: "Label the units", why: "Manual review" });
+      assert.equal((await call("hill_score")).changes[0].id, change.id);
+      await call("hill_verdict", { id: change.id, verdict: "reverted" });
+      assert.deepEqual((await call("hill_score")).changes, []);
+      assert.equal(hc.gate(id), null);
+      await call("hill_reviewed");
+      assert.deepEqual((await call("hill_pending")).patterns, []);
+      assert.deepEqual(await call("hill_settings"), settings);
+      ws.active.delete(chat.id);
+      turn(ws, { bot: id, chat: chat.id, text: "From now on, always use metric units." });
+      assert.deepEqual(signals(hc, id), before);
+      assert.deepEqual(hc.state(id).turns, turns);
+      assert.equal(ws.state.settings.proactive.enabled, false);
+      assert.equal(readProfile(ws, id, "AGENTS.md"), profile);
+      assert.deepEqual(ws.board.list(id, "feed"), []);
+    }
+    assert.equal(schedule.mock.callCount(), 0);
+  });
+}
+
+test("a private on-demand trial measures and restores a bad edit before keeping a better one without passive learning", async t => {
+  const { ws, hc } = setup(t);
+  t.after(() => ws.stop());
+  ws.setPreferences({ selfImprovement: false, proactive: { enabled: false } });
+  hc.set("pip", { on: false });
+  const chat = ws.chat(ws.createChat("pip"));
+  const task = { stopped: false };
+  ws.active.set(chat.id, task);
+  const run = turn(ws, { chat: chat.id, text: "Shorten the unit rules to 25 bytes, keeping both units." });
+  for (const unattended of [{ proactive: true }, { scheduleId: "job" }, { taskId: "test" }, { upkeep: true }]) {
+    assert.deepEqual(hc.tools(ws.bot("pip"), chat, { ...run, ...unattended }, task), []);
+  }
+  assert.deepEqual(hc.tools(ws.bot("pip"), chat, run, { ...task, author: { memberId: "member" } }), []);
+  assert.deepEqual(hc.tools(ws.bot("pip"), chat, run, task, { retro: { job: {} }, live: () => true }), []);
+  const tools = new Map(ws.sessionTools(ws.bot("pip"), chat, run, task).map(tool => [tool.name, tool]));
+  const call = async (name, args) => JSON.parse(await tools.get(name).handler(args));
+  const file = "AGENTS.md";
+  const read = () => readProfile(ws, "pip", file);
+  const edit = text => writeProfile(ws, "pip", { file, previous: read(), text });
+  const measure = () => ({ bytes: Buffer.byteLength(read()), units: ["kg", "cm"].filter(unit => read().includes(unit)).length });
+  edit("Use kg for mass. Always use cm for length.");
+  const original = read();
+  const baseline = measure();
+  assert.ok(baseline.bytes > 25);
+  for (const text of ["Use kg.", "Use kg and cm."]) {
+    assert.equal(read(), original);
+    edit(text);
+    const { id } = await call("hill_log", { target: file, change: text, why: JSON.stringify(baseline), undo: original });
+    const [score] = (await call("hill_score")).changes;
+    assert.equal(score.verdict, "wait");
+    const result = measure();
+    const keep = result.bytes <= 25 && result.units === baseline.units;
+    if (!keep) edit(original);
+    await call("hill_verdict", { id, verdict: keep ? "kept" : "reverted", note: JSON.stringify({ baseline, result }) });
+    if (keep) break;
+  }
+  assert.deepEqual(hc.ledger("pip").map(c => c.verdict), ["reverted", "kept"]);
+  assert.deepEqual(measure(), { bytes: 14, units: 2 });
+  assert.equal(await hc.retro("pip", { mode: "full", reasons: ["queued before switch-off"] }), null);
+  assert.equal(hc.state("pip").lastRetro, undefined);
+  assert.equal(hc.timers.size, 0);
+  assert.equal(hc.enabled("pip"), false);
+  assert.deepEqual(signals(hc), []);
+  assert.deepEqual(ws.state.board, []);
+  ws.active.delete(chat.id);
+  await assert.rejects(call("hill_pending"), /no longer active/);
+});
 
 test("a claude-harness turn records the owner's correction and a failed tool, scrubbed, with pattern keys", (t) => {
   const { ws, hc } = setup(t);
@@ -214,7 +365,7 @@ test("a retro has ordinary unattended tools alongside its learning tools, adds n
   const fake = fakeClient(async (id, options, live) => {
     if (!id.startsWith("hill-")) return { data: { content: "ok" } };
     session = id;
-    await live.tool("profile_write", { file: "AGENTS.md", previous: "", text: "- Give times in Central\n" });
+    await live.tool("profile_write", { file: "AGENTS.md", text: "- Give times in Central\n" });
     await live.tool("hill_log", { target: "AGENTS.md", change: "Give times in Central", why: "said twice", watch: "central", undo: "remove the line" });
     await live.tool("hill_reviewed", {});
     return { data: { content: "Added one line." } };
@@ -494,7 +645,27 @@ test("unattended retros refuse cross-file duplicates across memory, AGENTS.md an
   });
 });
 
-test("quick-capture and full-retro prompts define each file's role, read existing files first, and forbid watched-target spillover", async (t) => {
+test("a retro checks the current file for protected lines, not a previous profile_read", async (t) => {
+  const { ws, hc } = setup(t);
+  const file = "AGENTS.md";
+  const dir = join(ws.dir, "files", "pip");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, file);
+  const text = "- Keep existing notes.\n- Check dates.\n- Use Central time.\n";
+  writeFileSync(path, "- Keep existing notes.\n");
+  await withRetro(hc, ws, "pip", (call, _job, tools) => {
+    assert.deepEqual(tools.profile_write.parameters.required, ["file", "text"]);
+    assert.equal(tools.profile_write.parameters.properties.previous.type, "string");
+    const { text: previous } = call("profile_read", { file });
+    writeFileSync(path, previous + "- Check dates.\n");
+    assert.throws(() => call("profile_write", { file, previous, text: previous + "- Use Central time.\n" }), /did not add/);
+    call("profile_write", { file, previous, text });
+    assert.equal(call("profile_read", { file }).text, text);
+  });
+  assert.equal(readFileSync(path, "utf8"), text);
+});
+
+test("quick-capture and full-retro prompts define file roles, leave profile reads optional and forbid watched-target spillover", async (t) => {
   const prompts = [];
   const configs = [];
   const fake = fakeClient(async (id, options, live) => {
@@ -509,13 +680,10 @@ test("quick-capture and full-retro prompts define each file's role, read existin
   await ws.hillClimber.retro("pip", { mode: "full", reasons: ["recurring"], through: now });
   for (const [id, cfg] of fake.log.configs) if (id.startsWith("hill-")) configs.push(cfg);
   assert.equal(prompts.length, 2);
-  // Quick capture reads score, memory and the profile files before writing, skips duplicates, and forbids spillover.
-  assert.match(prompts[0], /hill_score, memory_read, and profile_read for AGENTS\.md, USER\.md, TOOLS\.md and PROACTIVE_PREFERENCES\.md/);
-  assert.match(prompts[0], /already covered in any of them, make no edit/);
+  for (const prompt of prompts) assert.match(prompt, /Use profile_read as needed/);
+  assert.match(prompts[0], /already covered.*make no edit/);
   assert.match(prompts[0], /do not spill it into a different file/);
   assert.match(prompts[0], /memory for durable facts and standing decisions/);
-  // Full retro also reminds to read existing files and avoid cross-file duplicates or spillover.
-  assert.match(prompts[1], /memory_read, and profile_read for AGENTS\.md, USER\.md, TOOLS\.md and PROACTIVE_PREFERENCES\.md/);
   assert.match(prompts[1], /Never duplicate a rule across memory and your profile files/);
   assert.match(prompts[1], /never spill a change into another file/);
   // System instructions (including embedded skills) state clear boundaries for all files.
@@ -573,5 +741,3 @@ test("Hill Climber retro captures read-time baseHash and commits no ledger, revi
   assert.match(ws.memory.read("pip"), /Concurrent owner edit/, "concurrent owner edit preserved");
   assert.doesNotMatch(ws.memory.read("pip"), /Retro line that should fail promote/);
 });
-
-

@@ -637,6 +637,17 @@ test("an upload gets a safe name, comes in parts, and stays inside its phone's f
   assert.equal(last.path, first.path);
   assert.equal(last.size, 9);
   assert.equal(readFileSync(last.path, "utf8"), "AAABBBCCC");
+  const staged = await call("link.upload", { uploadId: "4b8c4ed8-0cd6-4a30-90c9-5d84760f254f", name: "resume.bin", data: b64("AAA"), last: false });
+  assert.equal(staged.acceptsOffset, true);
+  const middle = { id: staged.id, offset: staged.size, data: b64("BBB"), last: false };
+  const ack = await call("link.upload", middle);
+  assert.deepEqual(await call("link.upload", middle), ack);
+  await assert.rejects(call("link.upload", { ...middle, data: b64("XXX") }), /doesn't match/);
+  await assert.rejects(call("link.upload", { ...middle, offset: 7 }), /doesn't match/);
+  const end = { ...middle, offset: ack.size, last: true, data: b64("CCC") };
+  const [completedFile, retry] = await Promise.all([call("link.upload", end), call("link.upload", end)]);
+  assert.deepEqual(retry, completedFile);
+  assert.equal(readFileSync(completedFile.path, "utf8"), "AAABBBCCC");
   await assert.rejects(call("link.upload", { id: first.id, name: "big.bin", data: b64("D") }), /isn't open any more/);
   await assert.rejects(call("link.upload", { id: "unknown-id", name: "x", data: b64("D") }), /isn't open any more/);
   await assert.rejects(call("link.upload", { name: "x", data: "not base64 !!" }), /4 MB/);

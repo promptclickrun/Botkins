@@ -213,11 +213,11 @@ export class Coordinator {
    * The model a coordinator answers with when the person picked none: its setting, with its thinking level. A thinking
    * level alone applies to the bot's own model (else the computer's default); with neither set there is nothing to apply.
    */
-  defaultModel(project, botId) {
+  defaultModel(project, botId, inheritedModel) {
     const c = project?.coordinator;
     if (!c || c.botId !== botId || (!c.model && !c.thinking)) return undefined;
     const bot = this.ws.state.bots.find((b) => b.id === botId);
-    const base = c.model ?? bot?.model ?? this.ws.state.settings?.model;
+    const base = c.model ?? inheritedModel ?? bot?.model ?? this.ws.state.settings?.model;
     if (!base?.model) return undefined;
     return { ...base, ...(c.thinking && { reasoningEffort: c.thinking }) };
   }
@@ -412,7 +412,7 @@ export class Coordinator {
       summary: clip((to === "blocked" ? task.problem : task.result) || "", RESULT_SHOWN),
       // A task in a pipeline says which stage it reached, and a gate that waits on a person says so ("task-pipelines-v1").
       ...(this.ws.pipelines?.stageName(task) && { stage: this.ws.pipelines.stageName(task) }),
-      ...(task.gate?.waitingOn?.some((a) => a.kind === "person") && to === "review" && { needsYou: true }),
+      ...(task.gate?.waitingOn?.some((a) => a.kind === "person" && a.id === "owner") && to === "review" && { needsYou: true }),
     };
     const agentOrigin = agentOriginOf(task);
     if (!this.postCard(project, card, agentOrigin)) return;

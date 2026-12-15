@@ -10,6 +10,7 @@ export type NotificationRouteTarget =
   | "/today"
   | { pathname: "/today/goal"; params: { id: string } }
   | { pathname: "/chat/[id]"; params: { id: string } }
+  | { pathname: "/chat/request"; params: { id: string; chatId: string; host?: string } }
   | { pathname: "/task/[id]"; params: { id: string } }
   | ReturnType<typeof spaceRoute>;
 
@@ -63,7 +64,7 @@ export function routeForPendingRequest(request: { id: string; chatId: string; no
       },
     };
   }
-  return { pathname: "/chat/[id]", params: { id: request.chatId } };
+  return { pathname: "/chat/request", params: { id: request.id, chatId: request.chatId, ...(host && { host }) } };
 }
 
 /**
@@ -75,6 +76,7 @@ export function routeForNotification(input: NotificationTapInput): NotificationR
   const { chatId, requestId, host, kind, nodeJob, actionIdentifier, spaceId, panelId, taskId, goalId, activeHostId, pairedHostIds, chatOnScreen } = input;
   const switchHost = host && host !== activeHostId && pairedHostIds.includes(host) ? host : undefined;
 
+  if (requestId && host && host !== activeHostId && !switchHost) return { route: null };
   if (isNodeJobRequest({ chatId, nodeJob })) {
     return {
       switchHost,
@@ -98,6 +100,9 @@ export function routeForNotification(input: NotificationTapInput): NotificationR
     return { route: null };
   }
 
+  if (requestId && chatId && (!kind || kind === "request")) {
+    return { switchHost, route: routeForPendingRequest({ id: requestId, chatId }, host) };
+  }
   if (kind === "task" && taskId) {
     return { switchHost, route: { pathname: "/task/[id]", params: { id: taskId } } };
   }

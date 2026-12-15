@@ -528,7 +528,7 @@ test("Payment tools are strictly withheld in routines, tasks, workflows, helpers
   const offered = payments.tools(bot, privateChat, {}, privateTask);
   assert.deepEqual(
     offered.map((t) => t.name).sort(),
-    ["payment_cancel", "payment_fill", "payment_request", "payment_status"],
+    ["payment_cancel", "payment_fill", "payment_profile", "payment_request", "payment_status"],
   );
 
   // Withheld contexts
@@ -669,7 +669,8 @@ test("End-to-end LPT flow: fake Link API + WebMCP checkout, final-submit total m
   const inspect = fakeBrowserBridge.paymentInspect;
   for (const [refusalCode, expected] of [["duplicate_fields", "duplicate_fields"], ["untrusted-value", "checkout_unverified"]]) {
     fakeBrowserBridge.paymentInspect = async () => ({ supported: false, refusalCode });
-    await assert.rejects(requestPurchase(), err => err.code === expected && !err.message.includes("untrusted-value"));
+    await assert.rejects(requestPurchase(), err => err.code === expected && !err.message.includes("untrusted-value") &&
+      !err.message.includes(expected) && (expected !== 'duplicate_fields' || err.message.includes('Close the extra payment form')));
     const rows = wallet.listAudit({ limit: 50 });
     assert.ok(rows.some(row => row.action === `refused_${expected}`));
     assert.ok(!JSON.stringify(rows).includes("untrusted-value"));
@@ -2650,3 +2651,188 @@ test("Real Link test-mode SpendRequest fixture (no test/livemode fields) passes 
   assert.equal(fillAudit.mode, "unconfirmed_test");
 });
 
+
+// A changed order before dispatch replaces the pending Link approval.
+function supersedeFixture(t, { status = "pending_approval" } = {}) {
+  const dir = makeTempDir(t);
+  const origin = "https://shop.example";
+  const cart = { checkoutId: "cart-9", merchantName: "Bookshop", amount: 3500, currency: "usd", delivery: "Standard",
+    lineItems: [{ name: "Book", quantity: 1, unitAmount: 3500, variant: null }] };
+  const bot = { id: "bot-sup", name: "Gordie" };
+  const make = (id) => {
+    const chat = { id, messages: [] };
+    const run = { chatId: id, a2uiSurfaces: [] };
+    return { chat, run, task: { run } };
+  };
+  const one = make("chat-sup"), two = make("chat-sup-2");
+  const ws = {
+    dir, closing: false, active: new Map([[one.chat.id, one.task], [two.chat.id, two.task]]), state: { runs: [one.run, two.run] },
+    save() {}, chat: (id) => [one.chat, two.chat].find((c) => c.id === id), accessForTurn: () => ({ member: false }),
+    peopleOf: () => ({ invited: [] }), openExternal() {}, secureInputs: { rememberSecrets() {}, scrubRecent: (s) => String(s) },
+  };
+  const seen = { created: [], cancels: [], credentials: 0, fills: 0, audit: [] };
+  const requests = new Map();
+  let seq = 0;
+  const wallet = {
+    dir, cancelFails: false,
+    isConnected: () => true,
+    recordAudit: (entry) => seen.audit.push(entry),
+    createSpendRequest: async (input) => {
+      seen.created.push(input);
+      const id = `lsrq_sup${++seq}`;
+      const req = { id, status, approval_url: `https://app.link.com/approve/${id}`, amount: input.amount, currency: input.currency,
+        merchant_name: input.merchantName, merchant_url: input.merchantUrl, credential_type: input.credentialType };
+      requests.set(id, req);
+      return { request: { ...req }, fundingSource: { brand: "visa", last4: "1234" } };
+    },
+    pollSpendRequest: async (id) => ({ request: { ...requests.get(id) } }),
+    retrieveSpendRequest: async (id, { include } = {}) => {
+      if (include) seen.credentials++;
+      return { ...requests.get(id), ...(include && { card: { brand: "visa", number: "4242424242429876", cvc: "847", exp_month: 12, exp_year: 2030 } }) };
+    },
+    cancelSpendRequest: async (id) => {
+      seen.cancels.push(id);
+      if (wallet.cancelFails) throw new Error("Link is down");
+      requests.get(id).status = "canceled";
+      return { ...requests.get(id) };
+    },
+  };
+  const bridge = {
+    devices: () => [{ id: "native", kind: "native", connected: true, enabled: true }],
+    call: async () => ({ tabs: [{ id: 7, url: `${origin}/checkout` }, { id: 8, url: `${origin}/checkout` }] }),
+    paymentInspect: async () => ({ supportsOrderGuard: true, checkout: structuredClone(cart) }),
+    paymentCardFill: async (_, payload) => { seen.fills++; return { filled: true, submitted: payload.submit, secretTabProtected: true, pageTotal: cart.amount }; },
+  };
+  const payments = new AgentPayments(ws, { linkWallet: wallet, browserTools: bridge, pollIntervalMs: 1, pollTimeoutMs: 1000 });
+  const toolsFor = ({ chat, run, task }) => Object.fromEntries(payments.tools(bot, chat, run, task).map((tool) => [tool.name, tool.handler]));
+  const tools = toolsFor(one);
+  const args = (amount, extra = {}) => ({
+    intent: "fill", credentialType: "card", merchantName: "Bookshop", merchantUrl: origin, amount, tabId: 7, browser: "native",
+    waitForApproval: false, context: LONG_CONTEXT, ...extra,
+  });
+  const setCart = (amount, quantity = 1) => Object.assign(cart, { amount, lineItems: [{ name: "Book", quantity, unitAmount: amount / quantity, variant: null }] });
+  return { one, two, ws, wallet, bridge, payments, tools, toolsFor, args, setCart, seen };
+}
+
+const surfaceText = (run, i) => JSON.stringify(run.a2uiSurfaces[i]);
+
+test('payment_request recovers once before review and pins the replacement tab', async t => {
+  const f = supersedeFixture(t, { status: 'approved' });
+  const inspect = f.bridge.paymentInspect;
+  const phases = [];
+  f.bridge.paymentInspect = async (_, args) => {
+    phases.push([args.phase, args.tabId]);
+    return { ...await inspect(), tabId: 8 };
+  };
+  const request = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  assert.equal(f.seen.created.length, 1);
+  assert.equal(f.one.run.a2uiSurfaces.length, 1);
+  assert.deepEqual(phases, [['review', 7]]);
+  await reviewPurchase(f.payments, f.one.chat, f.one.run);
+  await f.tools.payment_fill({ handle: request.handle, tabId: 8 });
+  assert.equal(f.seen.fills, 1);
+});
+
+test("changed order before approval supersedes the pending Link request", async (t) => {
+  const f = supersedeFixture(t);
+  const first = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  assert.equal(f.one.run.a2uiSurfaces.length, 1);
+  f.setCart(7000, 2);
+  const second = JSON.parse(await f.tools.payment_request(f.args(7000)));
+  assert.notEqual(second.handle, first.handle);
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.amount, 7000);
+  assert.deepEqual(f.seen.cancels, [first.id]);
+  assert.equal(f.seen.created.length, 2);
+  assert.equal(f.seen.created[1].amount, 7000);
+  assert.notEqual(f.seen.created[1].idempotencyKey, f.seen.created[0].idempotencyKey);
+  // Old card reads as replaced at the new total and cannot be approved or canceled.
+  assert.equal(f.one.run.a2uiSurfaces.length, 2);
+  const old = f.one.run.a2uiSurfaces.find((s) => s.surfaceId !== f.one.run.a2uiSurfaces.at(-1).surfaceId);
+  const oldText = JSON.stringify(old);
+  assert.match(oldText, /Replaced/);
+  assert.match(oldText, /\$70\.00/);
+  assert.doesNotMatch(oldText, /payment_review|payment_cancel/);
+  assert.match(surfaceText(f.one.run, 1), /payment_review/);
+  assert.throws(() => f.payments.reviewAction(f.one.chat, old, { name: "payment_review", sourceComponentId: "payment_review" }), /no longer available/);
+  assert.ok(f.seen.audit.some((e) => e.action === "superseded" && e.spendRequestId === first.id));
+  const status = JSON.parse(await f.tools.payment_status({ handle: first.handle }));
+  assert.equal(status.status, "superseded");
+  assert.equal(status.supersededBy, second.handle);
+  const cancel = JSON.parse(await f.tools.payment_cancel({ handle: first.handle }));
+  assert.equal(cancel.status, "superseded");
+  assert.equal(f.seen.cancels.length, 1);
+  // Returning to the original cart is a fresh request, never the canceled one's key.
+  f.setCart(3500);
+  const third = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  assert.equal(third.amount, 3500);
+  assert.notEqual(f.seen.created[2].idempotencyKey, f.seen.created[0].idempotencyKey);
+  assert.equal(JSON.parse(await f.tools.payment_status({ handle: first.handle })).latestHandle, third.handle);
+});
+
+test("changed order after Link approval but before fill voids the approval first", async (t) => {
+  const f = supersedeFixture(t, { status: "approved" });
+  const first = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  assert.equal(first.status, "approved");
+  f.setCart(4200);
+  const second = JSON.parse(await f.tools.payment_request(f.args(4200)));
+  assert.deepEqual(f.seen.cancels, [first.id]);
+  assert.equal(f.seen.created[1].amount, 4200);
+  assert.equal(second.amount, 4200);
+  assert.equal(f.seen.credentials, 0);
+  assert.equal(f.seen.fills, 0);
+  await assert.rejects(() => f.tools.payment_fill({ handle: first.handle, tabId: 7 }), /Unknown or expired/);
+  assert.equal(f.seen.credentials, 0);
+});
+
+test("changed order after dispatch is refused, never re-requested", async (t) => {
+  const f = supersedeFixture(t, { status: "approved" });
+  const first = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  await reviewPurchase(f.payments, f.one.chat, f.one.run);
+  const filled = JSON.parse(await f.tools.payment_fill({ handle: first.handle, tabId: 7 }));
+  assert.equal(filled.status, "filled");
+  assert.equal(f.seen.fills, 1);
+  f.setCart(4200);
+  await assert.rejects(() => f.tools.payment_request(f.args(4200)), /already attempted.*Do not order again/);
+  assert.equal(f.seen.created.length, 1);
+  assert.equal(f.seen.cancels.length, 0);
+});
+
+test("changed order from another chat or tab keeps the existing review", async (t) => {
+  const f = supersedeFixture(t);
+  const first = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  f.setCart(4200);
+  await assert.rejects(() => f.tools.payment_request(f.args(4200, { tabId: 8 })), /already has a review/);
+  await assert.rejects(() => f.toolsFor(f.two).payment_request(f.args(4200)), /already has a review/);
+  assert.equal(f.seen.created.length, 1);
+  assert.equal(f.seen.cancels.length, 0);
+  assert.equal(JSON.parse(await f.tools.payment_status({ handle: first.handle })).status, "pending_approval");
+});
+
+test("identical terms resent while active return the existing review", async (t) => {
+  const f = supersedeFixture(t);
+  const first = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  const again = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  assert.equal(again.handle, first.handle);
+  assert.equal(f.seen.created.length, 1);
+  assert.equal(f.seen.cancels.length, 0);
+});
+
+test("a failed Link cancel refuses the change without a second spend request", async (t) => {
+  const f = supersedeFixture(t, { status: "approved" });
+  const first = JSON.parse(await f.tools.payment_request(f.args(3500)));
+  f.wallet.cancelFails = true;
+  f.setCart(4200);
+  await assert.rejects(() => f.tools.payment_request(f.args(4200)), /Could not cancel the earlier Link approval/);
+  assert.equal(f.seen.created.length, 1);
+  assert.deepEqual(f.seen.cancels, [first.id]);
+  assert.match(surfaceText(f.one.run, 0), /Do not approve it/);
+  await assert.rejects(() => f.tools.payment_fill({ handle: first.handle, tabId: 7 }), /no longer active/);
+  assert.equal(f.seen.credentials, 0);
+  // Once Link answers, the retry cancels the old request and then creates the new one.
+  f.wallet.cancelFails = false;
+  const second = JSON.parse(await f.tools.payment_request(f.args(4200)));
+  assert.deepEqual(f.seen.cancels, [first.id, first.id]);
+  assert.equal(second.amount, 4200);
+  assert.equal(f.seen.created.length, 2);
+});

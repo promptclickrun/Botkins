@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { act, createElement as el, useState } from "react";
 import { useApp } from "../src/state/store";
 import { scopeId } from "../src/state/unified";
+import { rowTop } from "../src/features/home/strip";
 import { mount, phoneModule } from "./render-phone";
 
 for (const inboxPinView of ["half", "full"]) test(`Inbox ${inboxPinView} chat resolves only this viewer’s Main and does not create offline`, async t => {
@@ -70,9 +71,10 @@ test("an open Inbox sheet never follows a raw chat ID into another computer or v
   assert.ok(tree.findByType("Unavailable"));
 });
 
-async function mountedSheet(t, initiallyExpanded = false) {
+async function mountedSheet(t, initiallyExpanded = false, inset = 44) {
   const events = [];
-  const ui = { space: {}, radius: { xl: 28 }, Glass: "Glass", Tap: "Tap", IconButton: "IconButton", useTheme: () => ({ colors: {} }) };
+  let insets = { top: inset, left: 0, right: 0, bottom: 20 };
+  const ui = { space: { xs: 4, sm: 8 }, radius: { xl: 28 }, Glass: "Glass", Tap: "Tap", IconButton: "IconButton", useTheme: () => ({ colors: {} }) };
   let keyboard = false;
   // Keep shared values across React renders. Sample a timing animation before it reaches
   // its destination, using the actual worklet style, not a copy of the layout math.
@@ -92,6 +94,7 @@ async function mountedSheet(t, initiallyExpanded = false) {
   }
   const { InboxChatSheet } = phoneModule("../src/features/chat/InboxChatSheet", {
     "@/ui": ui,
+    "@/features/home/strip": { rowTop },
     "expo-router": { router: { back: () => events.push("back"), canGoBack: () => true }, useIsFocused: () => true },
     "lucide-react-native": { X: "X", Maximize2: "Maximize2" },
     "react-native": { View: "View", StyleSheet: {}, useWindowDimensions: () => ({ height: 800 }), Keyboard: { dismiss: () => events.push("dismiss") } },
@@ -99,7 +102,7 @@ async function mountedSheet(t, initiallyExpanded = false) {
     "react-native-reanimated": { View: "AnimatedView", useSharedValue, withTiming: to => ({ to }), useAnimatedStyle: fn => fn, useReducedMotion: () => false },
     "react-native-worklets": { scheduleOnRN: fn => fn() },
     "react-native-keyboard-controller": { useKeyboardState: selector => selector({ isVisible: keyboard }) },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 44, bottom: 20 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
   });
   let mounts = 0;
   function Chat({ header }) {
@@ -132,8 +135,38 @@ async function mountedSheet(t, initiallyExpanded = false) {
   };
   const setKeyboard = visible => act(async () => { keyboard = visible; screen.root.update(render()); });
   const expand = () => tree.findAllByProps({ label: "Expand chat" });
-  return { events, expand, drag, state, frame, move, setKeyboard };
+  const setInsets = next => act(async () => { insets = next; screen.root.update(render()); });
+  const headerInsets = () => {
+    const style = tree.findByType("AnimatedView").props.style.at(-1)();
+    const header = tree.findByType("Detector").findByType("View");
+    assert.deepEqual(header.children.map(child => child.type), ["Glass"], "no grabber or spacer above the draggable bar");
+    assert.equal(header.findByProps({ label: "Close chat" }).props.size, 44);
+    const { paddingTop = 0, paddingLeft, paddingRight } = header.props.style;
+    return [style.marginTop + style.paddingTop + paddingTop, paddingLeft, paddingRight];
+  };
+  return { events, expand, drag, state, frame, move, setKeyboard, setInsets, headerInsets };
 }
+
+test("the chat header clears the Dynamic Island throughout expansion without a handle row", async t => {
+  const { headerInsets, move, drag, frame } = await mountedSheet(t, false, 62);
+  assert.deepEqual(headerInsets(), [244, 8, 8]);
+  move(-210);
+  assert.deepEqual(headerInsets(), [64, 8, 8]);
+  await drag(-210);
+  frame(1);
+  assert.deepEqual(headerInsets(), [64, 8, 8]);
+});
+
+test("full chat follows the cutout as the phone rotates without remounting", async t => {
+  const { headerInsets, setInsets, state } = await mountedSheet(t, true);
+  const chat = state();
+  assert.deepEqual(headerInsets(), [46, 8, 8]);
+  await setInsets({ top: 0, left: 44, right: 0, bottom: 20 });
+  assert.deepEqual(headerInsets(), [4, 52, 8]);
+  await setInsets({ top: 0, left: 0, right: 44, bottom: 20 });
+  assert.deepEqual(headerInsets(), [4, 8, 52]);
+  assert.equal(state(), chat);
+});
 
 test("Full chat starts expanded on the first frame, stays full after typing and closes once", async t => {
   const { events, frame, expand, setKeyboard, drag, state } = await mountedSheet(t, true);
@@ -163,17 +196,18 @@ test("sheet drags stay on the same mounted chat, preserve reading state, and dis
   assert.deepEqual(events, ["dismiss", "back"]);
 });
 
-for (const trigger of ["handle", "button", "keyboard"]) {
+for (const trigger of ["header", "button", "keyboard"]) {
   test(`sheet bottom stays anchored during ${trigger} expansion and a canceled drag`, async t => {
     const { drag, move, expand, frame, setKeyboard, state, events } = await mountedSheet(t);
     assert.deepEqual(frame(1), [240, 800]);
     await drag(-60, 0, true);
     assert.deepEqual(frame(0.5), [210, 800]);
     assert.deepEqual(frame(1), [240, 800]);
-    if (trigger === "handle") await drag(-120);
+    if (trigger === "header") await drag(-120);
     if (trigger === "button") await act(async () => expand()[0].props.onPress());
     if (trigger === "keyboard") await setKeyboard(true);
-    assert.deepEqual(frame(0.5), [trigger === "handle" ? 60 : 120, 800]);
+    assert.equal(expand().length, 0);
+    assert.deepEqual(frame(0.5), [trigger === "header" ? 60 : 120, 800]);
     assert.deepEqual(frame(1), [0, 800]);
     move(42);
     assert.deepEqual(frame(1), [0, 842]);
@@ -181,6 +215,7 @@ for (const trigger of ["handle", "button", "keyboard"]) {
     assert.deepEqual(frame(1), [0, 800]);
     if (trigger === "keyboard") {
       await setKeyboard(false);
+      assert.equal(expand().length, 1);
       assert.deepEqual(frame(0.5), [120, 800]);
       assert.deepEqual(frame(1), [240, 800]);
     }

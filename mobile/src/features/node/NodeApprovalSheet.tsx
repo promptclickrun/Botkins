@@ -4,16 +4,16 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { ShieldAlert, ShieldCheck } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { looksDangerous, wordsFor } from "@/features/chat/request/logic";
-import { Code, Disclosure, HOLD_EXTRA, HoldToAllow, Pair } from "@/features/chat/request/parts";
+import { Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, Pair } from "@/features/chat/request/parts";
 import { switchToHost, whenSynced } from "@/features/open/opening";
 import type { AgentRequest, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { isNodeJobRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
-import { Button, Loading, radius, space, T, useTheme } from "@/ui";
+import { Button, DecisionModal, Loading, radius, space, T, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
 
 function findNodeRequest(
@@ -22,14 +22,8 @@ function findNodeRequest(
   chatId?: string,
 ): AgentRequest | undefined {
   if (!requests?.length) return undefined;
-  if (requestId) {
-    const byId = requests.find((item) => item.id === requestId);
-    if (byId) return byId;
-  }
-  if (chatId) {
-    const byChat = requests.find((item) => item.chatId === chatId);
-    if (byChat) return byChat;
-  }
+  if (requestId) return requests.find(item => item.id === requestId && isNodeJobRequest(item));
+  if (chatId) return requests.find(item => item.chatId === chatId && isNodeJobRequest(item));
   return requests.find((item) => isNodeJobRequest(item));
 }
 
@@ -41,6 +35,7 @@ export default function NodeApprovalSheet() {
   }>();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const [ready, setReady] = useState(!host);
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -68,7 +63,7 @@ export default function NodeApprovalSheet() {
   };
 
   const respond = async (answer: RequestAnswer, which: string) => {
-    if (!request || busy) return;
+    if (!request || !synced || busy) return;
     setBusy(which);
     const shownWhole = request.review && ["approve", "today", "remember"].includes(answer.action);
     const ok = await attempt(
@@ -81,7 +76,7 @@ export default function NodeApprovalSheet() {
     }
   };
 
-  if (!ready || (!synced && !request)) {
+  if (!ready || !synced) {
     return <Loading />;
   }
 
@@ -113,16 +108,8 @@ export default function NodeApprovalSheet() {
     `Target: ${request.targetHostName || hostName}`,
   ].filter(Boolean);
 
-  return (
-    <View style={{ flex: 1, paddingBottom: Math.max(insets.bottom, space.lg) }}>
-      <ScrollView
-        contentContainerStyle={{
-          paddingHorizontal: space.xl,
-          paddingTop: space.xl,
-          paddingBottom: space.lg,
-          gap: space.md,
-        }}
-      >
+  const missing = request.review && !request.detail?.trim();
+  const header = (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <View
             style={{
@@ -140,45 +127,15 @@ export default function NodeApprovalSheet() {
             <T variant="footnote" color="muted">
               Node host approval
             </T>
-            <T variant="subhead" weight="600" numberOfLines={2}>
+            <T variant="subhead" weight="600">
               {shownText(subtitleParts.join(" · "))}
             </T>
           </View>
         </View>
 
-        <T variant="headline" selectable>
-          {shownText(request.title)}
-        </T>
-
-        {!!request.label && (
-          <T variant="subhead" color="muted" selectable>
-            {shownText(request.label, { lines: true })}
-          </T>
-        )}
-
-        {!!request.preview && (
-          <Code danger={danger}>{shownText(request.preview, { lines: true })}</Code>
-        )}
-
-        {!!request.detail &&
-          (request.preview && !request.review ? (
-            <Disclosure title="Full request">
-              <Code>{shownText(request.detail, { lines: true })}</Code>
-            </Disclosure>
-          ) : (
-            <Code danger={danger}>{shownText(request.detail, { lines: true })}</Code>
-          ))}
-      </ScrollView>
-
-      <View
-        style={{
-          paddingHorizontal: space.xl,
-          paddingTop: space.md,
-          borderTopWidth: 1,
-          borderTopColor: colors.line,
-          gap: space.xs,
-        }}
-      >
+  );
+  const actions = missing ? <Button title="Deny" disabled={!!busy} onPress={() => void respond({ action: "deny" }, "deny")} /> : (
+      <View style={{ gap: space.xs }}>
         <Pair
           quiet={{
             label: words.quiet,
@@ -250,6 +207,19 @@ export default function NodeApprovalSheet() {
           />
         )}
       </View>
-    </View>
+  );
+  return (
+    <DecisionModal title="Node host approval" framed close={close}>
+          <Frame key={request.id + request.detail} review={!missing} deny={() => void respond({ action: "deny" }, "deny")} room={Math.max(100, height - insets.top - insets.bottom - 72)} actions={actions}>
+            {header}
+            <T variant="title2" selectable>{shownText(request.title)}</T>
+            {!!request.label && <T variant="subhead" color="muted" selectable>{shownText(request.label, { lines: true })}</T>}
+            {!!request.preview && <Code danger={danger}>{shownText(request.preview, { lines: true })}</Code>}
+            {missing && <T color="danger">The full request is missing. You can’t approve it.</T>}
+            {!!request.detail && (request.preview && !request.review ? (
+              <Disclosure title="Full request"><Code>{shownText(request.detail, { lines: true })}</Code></Disclosure>
+            ) : <Code danger={danger}>{shownText(request.detail, { lines: true })}</Code>)}
+          </Frame>
+    </DecisionModal>
   );
 }

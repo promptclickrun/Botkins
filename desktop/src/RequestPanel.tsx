@@ -1,5 +1,9 @@
 import { useId, useState } from "react";
-import { MessageCircleQuestion, ShieldCheck } from "lucide-react";
+import { DecisionCode, DecisionPages, RequestDetails } from "./DecisionPages";
+import { FrostCard } from "./FrostSheet";
+import A2uiSurface from "./A2uiSurface";
+import { groupSurface, requestSurface, type Group } from "./shared/interactionGroup";
+import { statusSurface } from "./shared/statusSurface";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
 import type { AgentRequest, FormField, SavedCredential, SecureFieldKind } from "./types";
@@ -43,8 +47,7 @@ function secureInputAttrs(kind: SecureFieldKind): {
       return { type: "password", autoComplete: "off" };
   }
 }
-import { HostChip } from "./RemoteHosts";
-import { ApprovalCard, QuestionCard } from "./AskCards";
+import { RequestHeader, useGroupDecision } from "./AskCards";
 import type { Bot } from "./types";
 
 function SchemaInput({
@@ -143,26 +146,52 @@ function SchemaInput({
 /** Whether a request takes the question or approval card (src/AskCards.tsx). The ones with their own words and rules keep this panel. */
 function richCard(req: AgentRequest): "question" | "approval" | null {
   if (req.kind === "question" && !looksSecret(req.title, req.label)) return "question";
-  if (req.kind === "permission" && !req.dispatch && !req.credentialGrant && !req.artifactGrant && !req.review && !req.nodeJob) return "approval";
+  if (req.kind === "permission" && !req.dispatch && !req.credentialGrant && !req.artifactGrant && !req.otpGrant && !req.recipientGrant && !req.review && !req.nodeJob) return "approval";
   return null;
 }
 
-export default function RequestPanel({ req, count, bot, botInfo }: { req: AgentRequest; count: number; bot: string; botInfo?: Bot }) {
+export default function RequestPanel({ req, count, bot, botInfo, embedded, autoOpen }: { req: AgentRequest; count: number; bot: string; botInfo?: Bot; embedded?: boolean; autoOpen?: boolean }) {
+  if (!embedded) {
+    const privateFields = req.kind === "secure" || (req.kind === "question" && looksSecret(req.title, req.label)) ||
+      (req.kind === "form" && Object.entries(req.schema?.properties ?? {}).some(([name, field]) => isSecretField(name, field)));
+    return <FrostCard key={req.id} liveId={`request:${req.id}`} title={`${bot} · ${privateFields ? "Secure input" : decisionText(req.title)}`} autoOpen={autoOpen} keepDraft={!privateFields}>
+      <RequestPanel embedded req={req} count={count} bot={bot} botInfo={botInfo} />
+    </FrostCard>;
+  }
+  if (req.group) return <GroupCard key={req.id} req={req} group={req.group} bot={botInfo} botName={bot} />;
   const card = richCard(req);
-  if (card === "question") return <QuestionCard req={req} bot={botInfo} botName={bot} count={count} />;
-  if (card === "approval") return <ApprovalCard req={req} bot={botInfo} botName={bot} count={count} />;
-  return <PlainRequestPanel req={req} count={count} bot={bot} />;
+  if (card) return <A2uiSurface key={req.id} chatId={req.chatId} surface={requestSurface({ ...req, kind: card === "approval" ? "permission" : "question" })}
+    decision={{ mode: "direct", req, bot: botInfo, botName: bot, count }} />;
+  return <ProtectedRequest key={req.review ? JSON.stringify([req.id, req.detail, req.preview]) : req.id} req={req} count={count} bot={bot} botInfo={botInfo} />;
 }
 
-function PlainRequestPanel({
+function GroupCard({ req, group, bot, botName }: { req: AgentRequest; group: Group; bot?: Bot; botName: string }) {
+  const { binding, progress, error, send } = useGroupDecision(req, group);
+  return <section className="request-panel decision-sheet" aria-label={req.title}>
+    <RequestHeader bot={bot} title={`${botName} asks for ${group.items.length} responses`} count={1} expiresAt={req.expiresAt} />
+    <div className="group-scroll">
+      <A2uiSurface chatId={req.chatId} surface={groupSurface(group)} decision={binding} />
+    </div>
+    {error && <small role="alert">{error}</small>}
+    <div className="request-controls"><span role="status">{progress.label}</span>
+      <button className="primary" type="button" disabled={binding.busy || !progress.complete} onClick={send}>Send</button>
+    </div>
+  </section>;
+}
+
+function ProtectedRequest({
   req,
   count,
   bot,
+  botInfo,
 }: {
   req: AgentRequest;
   count: number;
   bot: string;
+  botInfo?: Bot;
 }) {
+  const [lastPage, setLastPage] = useState(false);
+  const canAllow = lastPage && (!req.review || !!req.detail);
   const [value, setValue] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -208,7 +237,7 @@ function PlainRequestPanel({
     if (busy) return;
     setBusy(true);
     try {
-      // A request that holds a script is shown whole below (its full request is open): this panel says so, and only it does.
+      // Only this panel presents the full script and checks that its end is visible.
       await window.botkins.respond(req.id, req.review && ["approve", "today", "remember"].includes(payload.action) ? { ...payload, reviewed: true } : payload);
     } catch (e) {
       setError(secure ? "Couldn't send that. Check the fields and try again." : String(e));
@@ -217,29 +246,13 @@ function PlainRequestPanel({
   }
   return (
     <section
-      className="request-panel"
+      className="request-panel decision-sheet"
       role="region"
       aria-label={
         secure ? "Secure input request" : req.kind === "permission" ? "Approval request" : "Clarifying question"
       }
     >
-      <div className="request-heading">
-        {secure || req.kind === "permission" ? (
-          <ShieldCheck size={17} />
-        ) : (
-          <MessageCircleQuestion size={17} />
-        )}
-        <strong>
-          {bot}{" "}
-          {req.hostName && (
-            <>
-              <HostChip name={req.hostName} local={req.hostId === "local"} />{" "}
-            </>
-          )}
-          {secure ? "requests secure input" : req.kind === "permission" ? "needs approval" : "has a question"}
-        </strong>
-        {count > 1 && <small>1 of {count}</small>}
-      </div>
+      <RequestHeader bot={botInfo} title={`${bot} · ${secure ? "Secure input" : req.kind === "permission" ? "Approval" : "Question"}`} expiresAt={req.expiresAt} count={count} hostName={req.hostName} hostId={req.hostId} />
       {req.askedBy && <small className="request-member">Asked by {req.askedBy.name}'s turn</small>}
       {req.detached && <small className="request-member">{DETACHED_LINE}</small>}
       <form
@@ -298,17 +311,13 @@ function PlainRequestPanel({
           }
         }}
       >
-        <div
-          className="request-scroll"
-          tabIndex={0}
-          aria-label="Request details"
-        >
+        <DecisionPages className="request-scroll" review={req.review} onLastPage={setLastPage}>
           {/* An approval is a decision: what it shows goes through the rule for such text, so a
               command or a plugin's own message cannot look like another one (src/pluginStarts.ts). */}
-          <p className="request-title">{shown(req.title)}</p>
-          {req.label && <small className="request-label">{shown(req.label)}</small>}
+          <A2uiSurface chatId={req.chatId} readOnly surface={statusSurface({ id: `request-${req.id}`,
+            title: shown(req.title), caption: req.label && shown(req.label) })} />
           {req.credentialGrant && (
-            <dl className="scred-approval-meta" aria-label="Credential request details">
+            <dl data-page-group="" className="scred-approval-meta" aria-label="Credential request details">
               <div>
                 <dt>Bot</dt>
                 <dd>{shown(req.sourceBotName || bot)}</dd>
@@ -345,7 +354,7 @@ function PlainRequestPanel({
             </small>
           )}
           {req.otpGrant && (
-            <dl className="scred-grant-meta">
+            <dl data-page-group="" className="scred-grant-meta">
               {req.otpOrigin && (
                 <div>
                   <dt>Pinned site</dt>
@@ -374,7 +383,7 @@ function PlainRequestPanel({
             </small>
           )}
           {req.recipientGrant && (
-            <dl className="scred-grant-meta">
+            <dl data-page-group="" className="scred-grant-meta">
               <div>
                 <dt>Channel</dt>
                 <dd>{shown(req.channel === "imessage" ? "iMessage" : "Email")}</dd>
@@ -393,16 +402,14 @@ function PlainRequestPanel({
               )}
             </dl>
           )}
-          {req.preview && !req.credentialGrant && !req.otpGrant && <pre>{shown(req.preview)}</pre>}
+          {req.preview && !req.credentialGrant && !req.otpGrant && <DecisionCode text={shown(req.preview)} />}
           {secure && <p className="secure-destination">{req.detail}</p>}
-          {req.detail && !secure && (
-            <details
-              className="request-raw"
-              open={req.preview && !req.dispatch && !req.review ? undefined : req.credentialGrant ? undefined : true}
-            >
-              <summary>Full request</summary>
-              <pre>{shown(req.detail)}</pre>
-            </details>
+          {req.review && (req.detail ? <>
+            <strong>Full request</strong>
+            <DecisionCode text={shown(req.detail)} />
+          </> : <p role="alert">The full request is missing. You can’t approve it.</p>)}
+          {req.detail && !secure && !req.review && (
+            <RequestDetails text={shown(req.detail)} expanded={(!req.preview || !!req.dispatch) && !req.credentialGrant} />
           )}
           {req.remember && !req.dispatch && !req.otpGrant && (
             <small>
@@ -416,7 +423,7 @@ function PlainRequestPanel({
           {req.kind === "question" && (
             <>
               {!!req.choices?.length && (
-                <div className="answer-options">
+                <div data-page-group="" className="answer-options">
                   {req.choices.map((c, i) => (
                     <button
                       key={i}
@@ -554,7 +561,7 @@ function PlainRequestPanel({
               )}
             </>
           )}
-        </div>
+        </DecisionPages>
         <div className="request-controls">
           <button
             type="button"
@@ -577,14 +584,14 @@ function PlainRequestPanel({
                 </button>
               )}
               {req.dispatch && (
-                <button type="button" disabled={busy} onClick={() => reply({ action: "today" })}>
+                <button type="button" disabled={busy || !canAllow} onClick={() => reply({ action: "today" })}>
                   Allow for today
                 </button>
               )}
               {(req.dispatch || (req.remember && !req.otpGrant)) && (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !canAllow}
                   title={req.dispatch || req.artifactGrant || req.recipientGrant ? undefined : "Remember for " + req.remember}
                   onClick={() => reply({ action: "remember" })}
                 >
@@ -602,7 +609,7 @@ function PlainRequestPanel({
               <button
                 className="primary"
                 type="button"
-                disabled={busy}
+                disabled={busy || !canAllow}
                 onClick={() => reply({ action: "approve" })}
               >
                 {req.otpGrant ? (req.otpSubmit ? "Fill and submit code" : "Fill code") : req.dispatch ? "Allow this time" : req.artifactGrant ? "Allow for this chat" : "Allow once"}

@@ -1,11 +1,10 @@
-// Host provenance, connection overrides and model-confirmed coverage in proactive sweeps.
+// Host provenance and permission boundaries in proactive sweeps.
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import test from "node:test";
 import { Workspace } from "./starter.mjs";
 import { tempDir } from "./fake-copilot.mjs";
 import { dispatch } from "../desktop/routines.mjs";
-import { COVERAGE_GAP_MESSAGES } from "../desktop/source-record-types.mjs";
 import { eligibleRead } from "../desktop/proactive-verifier.mjs";
 import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
 import { authorize, filterParts } from "../desktop/link/team.mjs";
@@ -220,7 +219,6 @@ test("an explicit routine read scope excludes writes while the verifier judges t
   const pub = ws.integrations.publicServers().find((s) => s.id === srvId);
   assert.equal(pub.inferredRecordTypes, undefined);
 
-  // self-hosted server, while search_events cannot verify.
   ws.mcpApps.connected = async () => ({
     list: serverTools,
     call: async (toolName) => {
@@ -242,9 +240,9 @@ test("an explicit routine read scope excludes writes while the verifier judges t
 
   let phase = 0;
   const cases = [
-    { domain: "calendar", record: ["events", 0], quote: "Dentist checkup" },
-    { domain: "task", record: ["tasks", 0], quote: "Renew vehicle tags" },
-    { domain: "calendar", record: ["events", 0], role: "neither", quote: "Budget review" },
+    { record: ["events", 0], quote: "Dentist checkup" },
+    { record: ["tasks", 0], quote: "Renew vehicle tags" },
+    { record: ["events", 0], unsupported: "title", quote: "Budget review" },
   ];
   const calls = stubVerifier(ws, () => cases[phase - 1]);
   let capturedPrompt = "";
@@ -291,8 +289,8 @@ test("an explicit routine read scope excludes writes while the verifier judges t
     return JSON.stringify({
       candidates: [{
         method: "alert",
-        title: "Budget review was cancelled",
-        why: "Search showed Budget review was cancelled.",
+        title: "Budget review is confirmed",
+        why: "Search showed Budget review was confirmed.",
         next: "Check your schedule.",
         refs: [ref],
         timeSensitive: true,
@@ -333,12 +331,12 @@ test("an explicit routine read scope excludes writes while the verifier judges t
   assert.equal(alerts().length, 2, "task candidate verified from self-hosted MCP server");
   assert.match(alerts()[1].text, /Renew vehicle tags.*overdue/i);
 
-  // Phase 3: same server's search_events tool cannot verify a factual claim.
+  // The same server returned a cancelled event, not the claimed confirmation.
   resetGate();
   await tick(ws, "pip");
-  assert.equal(alerts().length, 2, "search_events on same server cannot verify a factual claim");
+  assert.equal(alerts().length, 2, "an unsupported claim is held even on a previously useful server");
   assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].outcome, "held");
-  assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].candidates[0].reason, "mismatched_primary_evidence");
+  assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].candidates[0].detailCode, "unsupported_claim");
   ws.setRoutineToolScope(chat.id, "mcp", "off");
   const tools = await ws.proactive.sourceTools(ws.bot("pip"), chat, { proactive: true }, {}, { person: "owner", sweep: true });
   assert.ok(!tools.some((tool) => tool.name.startsWith("LocalHub__")));
@@ -469,7 +467,7 @@ test("per-connection record types support owner overrides stored per connection 
         bots: {
           pip: {
             enabled: true,
-            coverageGaps: [{ domain: "calendar", message: COVERAGE_GAP_MESSAGES.calendar, firstSeenAt: 1, lastSeenAt: 1, count: 1 }],
+            coverageGaps: [{ domain: "calendar", message: "Legacy gap", firstSeenAt: 1, lastSeenAt: 1, count: 1 }],
             people: { owner: { on: true, notify: true }, m_avery: { on: true, notify: true } },
           },
         },
@@ -484,24 +482,11 @@ test("per-connection record types support owner overrides stored per connection 
   assert.equal("coverageGaps" in (filtered.proactive?.bots?.pip ?? {}), false, "proactive coverageGaps redacted for team members");
 });
 
-test("sweep with no source that can verify a domain records a coverage gap once and clears it once a source is configured", async (t) => {
+test("an unsupported personal recollection does not establish a missing connection", async (t) => {
   const { ws, seen } = setup(t);
   enableProactive(ws, "pip");
   ws.memory.save("pip", "- Dentist appointment is at 2:00 PM on Thursday.");
-  stubVerifier(ws, () => ({ domain: "calendar", unsupported: "title" }));
-
-  // No primary calendar source is configured on this host.
-  seen.reply = async () =>
-    JSON.stringify({
-      candidates: [{
-        method: "alert",
-        title: "Dentist appointment starts at 2:00 PM on Thursday",
-        why: "Your memory mentions a dentist appointment at 2:00 PM on Thursday.",
-        next: "Check your calendar.",
-        refs: [ws.proactive.view("pip") ? "memory-placeholder" : ""],
-        timeSensitive: true,
-      }],
-    });
+  stubVerifier(ws, () => ({ unsupported: "title" }));
 
   // Wire actual memory evidence ID from the prompt.
   seen.reply = async (prompt) => {
@@ -522,39 +507,47 @@ test("sweep with no source that can verify a domain records a coverage gap once 
   };
 
   await tick(ws, "pip");
-  const view1 = ws.proactive.view("pip");
-  assert.equal(view1.coverageGaps?.length, 1, "records a coverage gap instead of a silent hold");
-  assert.equal(view1.coverageGaps[0].domain, "calendar");
-  assert.equal(view1.coverageGaps[0].message, "No calendar source that can confirm alerts");
-  assert.equal(view1.coverageGaps[0].count, 1);
-  assert.ok(
-    ws.proactiveTraces("pip", { limit: 1 })[0].filters.some((f) => f.name === "coverage" && f.reason === "no_primary_source"),
-    "trace records the coverage gap filter",
-  );
+  assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].outcome, "held");
+  assert.equal(ws.proactive.view("pip").coverageGaps, undefined);
+});
 
-  // A second sweep with the same missing domain updates count in place (still shown once, no duplicates).
-  const gate = ws.proactive.gate("pip");
-  gate.lastSweepAt = 0;
-  gate.seen = {};
-  await tick(ws, "pip");
-  const view2 = ws.proactive.view("pip");
-  assert.equal(view2.coverageGaps?.length, 1, "coverage gap is deduplicated to one entry per domain");
-  assert.equal(view2.coverageGaps[0].count, 2);
-
-  // Once the owner connects a primary-eligible calendar source, the coverage gap clears automatically.
-  const calId = ws.integrations.saveServer({
-    name: "CalServer",
-    type: "http",
-    url: "https://cal.internal.example/mcp",
-    enabled: true,
-  });
-  const calSrv = ws.integrations.servers.find((s) => s.id === calId);
-  ws.mcpApps.catalog.replace(ws.mcpApps.identity(calSrv), [
-    { name: "list_events", annotations: { readOnlyHint: true }, inputSchema: {}, outputSchema: CALENDAR_OUTPUT_SCHEMA },
-  ]);
-  assert.equal(ws.proactive.view("pip").coverageGaps[0].domain, "calendar", "a name alone cannot clear a gap");
-  ws.setSourceRecordTypes("mcp", calId, ["calendar"]);
-  assert.equal(ws.proactive.view("pip").coverageGaps, undefined, "an explicit owner trust decision clears the gap");
+test("manual sweep can discover every rule source through deferred tools even just after a sweep", async (t) => {
+  const { ws, seen } = setup(t);
+  ws.setPreferences({ toolLoading: "deferred" });
+  const instructions = "Check GMAIL_FETCH_EMAILS and GOOGLECALENDAR_EVENTS_LIST via composio for calendars A and B. Read Ledger balances.";
+  enableProactive(ws, "pip", { instructions });
+  const sources = [
+    ["composio", "https://connect.composio.dev/mcp", ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"]],
+    ["Ledger", "https://ledger.invalid/mcp", ["balances"]],
+  ];
+  for (const [name, url, names] of sources) {
+    const id = ws.integrations.saveServer({ name, type: "http", url, enabled: true });
+    const server = ws.integrations.servers.find((s) => s.id === id);
+    ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), names.map((name) => ({ name, inputSchema: {} })));
+  }
+  ws.proactive.gate("pip", "owner").lastSweepAt = Date.now();
+  const { chat, entry } = ws.proactive.routine("pip", "owner");
+  const found = [];
+  seen.reply = async (prompt, options) => {
+    if (seen.prompts.length > 1) return "[SILENT]";
+    const tools = new Map(options.tools.definitions.map((t) => [t.name, t]));
+    for (const [server, , names] of sources) {
+      for (const name of names) {
+        const full = server + "__" + name;
+        const result = await tools.get("tool_search")?.handler({ query: full });
+        if (JSON.stringify(result ?? {}).includes(full)) found.push(full);
+      }
+    }
+    if (process.env.DEBUG_SWEEP_FIXTURE) t.diagnostic(JSON.stringify({ offered: [...tools.keys()], found, prompt }));
+    return '{"candidates":[]}';
+  };
+  await dispatch(ws, chat, entry, "manual");
+  assert.deepEqual(found, sources.flatMap(([server, , names]) => names.map((name) => server + "__" + name)));
+  assert.ok(seen.prompts[0].includes(instructions));
+  assert.match(seen.prompts[0], /each source/);
+  assert.match(seen.prompts[0], /tool_search/);
+  assert.equal(seen.prompts.length, 2, "discovery alone gets one chance to read the actual sources");
+  assert.match(seen.prompts[1], /no current source reads/);
 });
 
 test("scheduled sweep cites individual batch results with their actual source scopes and ordinary approvals", async (t) => {
@@ -573,7 +566,6 @@ test("scheduled sweep cites individual batch results with their actual source sc
     { name: "COMPOSIO_MANAGE_CONNECTIONS", annotations: { readOnlyHint: false, destructiveHint: true }, inputSchema: {} },
   ];
   ws.mcpApps.catalog.replace(ws.mcpApps.identity(compSrv), compTools);
-  ws.setSourceRecordTypes("composio", "googlecalendar", ["calendar"]);
   const slugs = ["GMAIL_FETCH_EMAILS", "GOOGLECALENDAR_EVENTS_LIST", "GMAIL_GET_MESSAGE"];
   const batch = { tools: slugs.map((tool_slug) => ({ tool_slug, arguments: {} })), sync_response_to_workbench: false };
   const approvals = [];
@@ -595,8 +587,8 @@ test("scheduled sweep cites individual batch results with their actual source sc
     return { content: [{ type: "text", text: JSON.stringify({ successful: true, data }) }] };
   }, close: async () => {} };
   ws.mcpApps.connected = async () => { ws.mcpApps.upstreams.set(compId, upstream); return upstream; };
-  const calls = stubVerifier(ws, (c, i) => i ? { domain: "calendar", record: ["data", "events", 0], quote: "Costume fitting", priority: 91 }
-    : { domain: "other", record: ["data", "messages", 0], quote: "New pattern" });
+  const calls = stubVerifier(ws, (c, i) => i ? { record: ["data", "events", 0], quote: "Costume fitting" }
+    : { record: ["data", "messages", 0], quote: "New pattern", notify: false });
   seen.reply = async (_, options) => {
     const tools = new Map(options.tools.definitions.map((t) => [t.name, t]));
     for (const { name } of compTools) assert.ok(tools.has("composio__" + name), name);
@@ -615,7 +607,7 @@ test("scheduled sweep cites individual batch results with their actual source sc
   assert.deepEqual(requests, [], "a sweep inherits Everything from the same person's Main chat");
   assert.equal(calls.length, 1, ws.state.runs[0].detail);
   const [mail, event] = calls[0].packet.evidence;
-  assert.deepEqual([mail.primaryFor, event.primaryFor], [null, ["calendar"]]);
+  assert.ok(!("primaryFor" in mail) && !("primaryFor" in event));
   assert.deepEqual([mail.operation, event.operation], slugs.slice(0, 2));
   assert.deepEqual(event.annotations, compTools[1].annotations);
   const trace = ws.proactiveTraces("pip", { limit: 1 })[0];

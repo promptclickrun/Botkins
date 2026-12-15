@@ -19,6 +19,8 @@ import { attachPipeClient } from "./cdp-pipe.mjs";
 import { inspectTarget, pause, runSequence, untilReady, validateCondition } from "./execution.mjs";
 export { validateBatchSteps } from "./execution.mjs";
 import { NativePayments } from "./native-payments.mjs";
+import { fillCheckoutProfile } from './profile-fill.mjs';
+import { runShopCheckout } from "./shop-webmcp.mjs";
 import {
   buildChromiumArgs,
   parseExtraChromiumArgs,
@@ -435,6 +437,12 @@ export class NativeBrowserEngine {
 
       await Promise.all([
         this.cdp.send("Page.enable", {}, { sessionId, signal }),
+        this.cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+          worldName: SECURE_WORLD_NAME,
+          source: `globalThis.__botkinsEdited = false;
+            for (const type of ['input','change']) addEventListener(type, () => { globalThis.__botkinsEdited = true; }, true);
+            addEventListener('reset', () => { globalThis.__botkinsEdited = false; }, true);`,
+        }, { sessionId, signal }).catch(() => {}),
         this.cdp.send("DOM.enable", {}, { sessionId, signal }),
         this.cdp.send("Runtime.enable", {}, { sessionId, signal }),
         this.cdp.send("Network.enable", {}, { sessionId, signal }),
@@ -665,6 +673,23 @@ export class NativeBrowserEngine {
     }
   }
 
+  async hasPendingEdits(tab, signal) {
+    // Only a boolean leaves the isolated world. Treat inaccessible editors and
+    // child frames conservatively; never read a password or card input.
+    try {
+      const { executionContextId } = await this._getIsolatedWorld(tab, signal);
+      const { result } = await this.cdp.send('Runtime.callFunctionOn', {
+        executionContextId, returnByValue: true,
+        functionDeclaration: function () {
+          if (document.querySelector('iframe')) return true;
+          return globalThis.__botkinsEdited !== false && (globalThis.__botkinsEdited === true ||
+            !!document.querySelector('input,textarea,select,[contenteditable],[role=textbox]'));
+        }.toString(),
+      }, { sessionId: tab.sessionId, signal, timeoutMs: 1500 });
+      return result?.value !== false;
+    } catch { return true; }
+  }
+
   async _tabs(signal) {
     await this.ensureStarted(signal);
     const tabs = [];
@@ -743,8 +768,30 @@ export class NativeBrowserEngine {
 
   async _closeTab(args, signal) {
     const tab = await this._resolveTab(args?.tabId, signal);
-    await this.cdp.send("Target.closeTarget", { targetId: tab.targetId }, { signal });
-    this._dropTab(tab.id);
+    const cdp = this.cdp;
+    await cdp.send("Target.closeTarget", { targetId: tab.targetId }, { signal });
+    // Acknowledgment can precede destruction. Discovery drops the exact tab on
+    // targetDestroyed, sometimes before the command reply reaches us.
+    if (this.tabsById.get(tab.id) === tab) {
+      const timeout = AbortSignal.timeout(5000);
+      const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      await new Promise((resolve, reject) => {
+        const finish = (error) => {
+          stop.removeEventListener("abort", aborted);
+          offEvent();
+          offClose();
+          if (error) reject(error);
+          else resolve();
+        };
+        const aborted = () => finish(timeout.aborted ? new Error("Chromium did not finish closing the tab.") : stop.reason);
+        const offEvent = cdp.onEvent((method, params) => {
+          if (method === "Target.targetDestroyed" && params?.targetId === tab.targetId) finish();
+        });
+        const offClose = cdp.onClose(finish);
+        stop.addEventListener("abort", aborted, { once: true });
+        if (stop.aborted) aborted();
+      });
+    }
     return { closed: true, tabId: tab.id };
   }
 
@@ -762,6 +809,7 @@ export class NativeBrowserEngine {
 
   async _refreshSecretLock(tab, signal) {
     if (!tab?.secretLock) return null;
+    const lock = tab.secretLock;
     try {
       const liveOrigin = new URL(tab.url || "").origin;
       if (liveOrigin && liveOrigin !== "null" && liveOrigin !== tab.secretLock.origin) {
@@ -782,7 +830,7 @@ export class NativeBrowserEngine {
         { sessionId: tab.sessionId, signal, timeoutMs: 2500 },
       );
       const status = res?.result?.value;
-      if (status?.ok === true) {
+      if (status?.ok === true && tab.secretLock === lock) {
         if (!status.sameDoc || status.active === false || (status.origin && status.origin !== tab.secretLock.origin)) {
           tab.secretLock = null;
           return null;
@@ -842,6 +890,8 @@ export class NativeBrowserEngine {
   }
 
   paymentInspect(payload, options) { return this.payments.run("inspect", payload, options); }
+  paymentProfileFill(payload, options) { return fillCheckoutProfile(this, payload, options); }
+  paymentShopCheckout(payload, options) { return runShopCheckout(this, payload, options); }
   paymentLptFill(payload, options) { return this.payments.run("link_pay_token", payload, options); }
   paymentCardFill(payload, options) { return this.payments.run("card", payload, options); }
 
@@ -972,6 +1022,7 @@ export class NativeBrowserEngine {
           ),
           mainFrameId: frameId,
           secrets: extractSecretNeedles(rawFields),
+          cardFillOnly: !wantsSubmit && rawFields.some(field => field.kind === 'card-number'),
         });
         allowFormlessSubmit = Boolean(wantsSubmit && tab.navGuard.isSubmitGuardArmed?.());
       }
@@ -1072,12 +1123,16 @@ export class NativeBrowserEngine {
         filled: Array.isArray(out.filled) ? out.filled : [],
         missing: Array.isArray(out.missing) ? out.missing : [],
         submitted: Boolean(out.submitted),
+        ...(submitGuard?.backgroundRequestBlocked && { backgroundRequestBlocked: true }),
         ...(out.submitRefused && { submitRefused: out.submitRefused }),
         ...(out.stepHint && { stepHint: out.stepHint }),
         docToken: out.docToken,
         tabId: tab.id,
         origin: out.origin || expectedOrigin,
       };
+    } catch (error) {
+      if (tab.secretLock) await this._refreshSecretLock(tab, signal);
+      throw error;
     } finally {
       if (submitGuard && !keepGuardArmed) {
         submitGuard.disarm();
@@ -1543,7 +1598,7 @@ export class NativeBrowserEngine {
     }
     const expression = String(args?.expression || "");
     if (!expression.trim()) throw new Error("browser_eval requires a JavaScript `expression`.");
-    this.payments.markScripted();
+    this.payments.markScripted(tab);
     const res = await this.cdp.send(
       "Runtime.evaluate",
       {
@@ -1574,8 +1629,29 @@ export class NativeBrowserEngine {
     if (method === "Page.navigate" && params.url) {
       await assertSafeNavigationUrl(params.url, { lookup: this.lookup, allowPrivate: this.allowPrivate });
     }
-    this.payments.markScripted();
-    const result = await this.cdp.send(method, params, { sessionId: tab.sessionId, signal });
+    const hooks = this.payments.markScripted(tab);
+    let result;
+    try {
+      result = await this.cdp.send(method, params, { sessionId: tab.sessionId, signal });
+    } catch (error) {
+      // A lost response can leave a registration without a removal handle.
+      if (error.code !== -32601) hooks.unknown = true;
+      throw error;
+    }
+    switch (method) {
+      case 'Page.addScriptToEvaluateOnNewDocument':
+      case 'Page.addScriptToEvaluateOnLoad':
+        if (result?.identifier) hooks.scripts.set(result.identifier, method.replace('Page.add', 'Page.remove'));
+        else hooks.unknown = true;
+        break;
+      case 'Page.removeScriptToEvaluateOnNewDocument':
+      case 'Page.removeScriptToEvaluateOnLoad': hooks.scripts.delete(params.identifier); break;
+      case 'Runtime.addBinding': hooks.bindings.add(params.name); break;
+      case 'Runtime.removeBinding': hooks.bindings.delete(params.name); break;
+      case 'Network.setRequestInterception': hooks.interception = params.patterns?.length !== 0; break;
+      // Fetch is reserved for installNavigationGuard. Never disable that guard.
+      case 'Fetch.enable': hooks.unknown = true; break;
+    }
     return { tabId: tab.id, method, result };
   }
 

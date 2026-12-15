@@ -426,10 +426,11 @@ describe("iMessage via Mac node host — capabilities, grants, forwarding, and A
     }
   });
 
-  it("forwards inbound iMessages from a Mac node, sends replies back, and surfaces Automation permission waits", async () => {
+  it("forwards inbound iMessages from a Mac node, sends replies back, and surfaces Automation permission waits", { timeout: 5000 }, async () => {
     let pushFromMac = null;
     let blockNextSend = false;
     const sentOnMac = [];
+    const sent = Promise.withResolvers();
 
     const nodeWs = makeFakeWorkspaceForNode("Studio Mac", {
       startWatch: ({ onEvent }) => {
@@ -445,6 +446,7 @@ describe("iMessage via Mac node host — capabilities, grants, forwarding, and A
           };
         }
         sentOnMac.push({ chatId, text });
+        sent.resolve();
         return { ok: true };
       },
     });
@@ -532,16 +534,18 @@ describe("iMessage via Mac node host — capabilities, grants, forwarding, and A
         }),
       );
 
-      // Wait for poll -> bot turn -> send on Mac node
-      const deadline = Date.now() + 2000;
-      while (sentOnMac.length === 0 && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
+      await sent.promise;
       assert.equal(sentOnMac.length, 1);
       assert.equal(sentOnMac[0].chatId, "55");
       assert.equal(sentOnMac[0].text, "Reply from bot host!");
 
-      // Now simulate macOS Automation blocking Messages control on the Mac node
+      // Observe the same notification as the UI. The next successful watch
+      // poll reports connected again and a timer can miss the send status.
+      const permission = Promise.withResolvers();
+      botHostWs.notify = () => {
+        const status = manager.list().find(c => c.id === conn.id)?.status;
+        if (status?.state === "waiting_permission") permission.resolve(status);
+      };
       blockNextSend = true;
       pushFromMac(
         normalizeImsgEvent({
@@ -553,13 +557,7 @@ describe("iMessage via Mac node host — capabilities, grants, forwarding, and A
         }),
       );
 
-      const waitDeadline = Date.now() + 2000;
-      let status = null;
-      while (Date.now() < waitDeadline) {
-        status = manager.list().find((c) => c.id === conn.id)?.status;
-        if (status?.state === "waiting_permission") break;
-        await new Promise((r) => setTimeout(r, 25));
-      }
+      const status = await permission.promise;
       assert.equal(status?.state, "waiting_permission");
       assert.equal(status?.detail, "waiting for macOS permission on Studio Mac");
     } finally {

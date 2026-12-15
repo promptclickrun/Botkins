@@ -62,6 +62,13 @@ async function openInbox(unified, clock = false) {
         return id;
       },
       mainChat: async id => { events.push(["main", id]); return state.chats.find(c => c.main && c.botId === id)?.id; },
+      changeMainFork: async (id, action) => {
+        const chat = state.chats.find(c => c.id === id);
+        events.push(["canvas", id, action]);
+        chat.canvasClear = action === "clear" ? { before: chat.messages.length, at: Date.now() } : null;
+        notify();
+        return id;
+      },
       createChat: async id => { events.push(["new", id]); return "recent"; },
       createGroupChat: async ids => { events.push(["group", ...ids]); return "recent"; },
       viewing: async id => events.push(["view", id]),
@@ -79,6 +86,42 @@ async function openInbox(unified, clock = false) {
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === "main")), [], "opening Inbox should not create a chat");
   await page.evaluate(() => { window.fixture.settings.botTap = "new"; window.publish(); });
   return page;
+}
+
+async function afterCommand() {
+  const page = await openInbox(false);
+  await page.evaluate(() => {
+    const command = { name: "reload-tools", command: "reload-tools", kind: "Command", source: "Botkins", description: "Reconnect tools" };
+    window.botkins.catalog = async () => ({ choices: [command], servers: [], plugins: [] });
+    window.botkins.send = async (id, text) => {
+      if (text !== "/reload-tools") throw new Error(`Unexpected send: ${text}`);
+      window.fixture.chats.find(c => c.id === id).messages.push({ role: "command", plain: true, text: "Tools reloaded", time: Date.now() });
+      window.publish();
+    };
+  });
+  await page.getByRole("button", { name: "Scout, Main chat", exact: true }).click();
+  const input = page.getByRole("combobox", { name: "Message", exact: true });
+  const ink = await input.evaluate(el => getComputedStyle(el).color);
+  await input.fill("/rel");
+  await page.getByRole("option", { name: /reload-tools/ }).click();
+  await expect(page.locator(".composer-editor .prompt-tag")).toHaveText("/reload-tools");
+  await input.press("Enter");
+  await expect(page.getByText("Tools reloaded", { exact: true })).toBeVisible();
+  await expect(page.locator('article[aria-label="Sending message"]')).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  await input.pressSequentially("Ordinary text");
+  await expect(input).toHaveValue("Ordinary text");
+  await expect(page.locator(".composer-highlights, .composer-editor.has-inline-tags")).toHaveCount(0);
+  await expect(input).toHaveCSS("color", ink);
+  // A pick must not outlive its draft if the refreshed catalog no longer lists it.
+  await page.evaluate(() => {
+    window.botkins.catalog = async () => ({ choices: [], servers: [], plugins: [] });
+    window.fixture.mcpServers = [];
+    window.publish();
+  });
+  await input.fill("/reload-tools ");
+  await expect(page.locator(".composer-editor .prompt-tag")).toHaveCount(0);
+  await page.close();
 }
 
 async function exercise(mode) {
@@ -103,6 +146,21 @@ async function exercise(mode) {
   const sheet = page.getByRole("dialog", { name: "Main chat" });
   await expect(sheet).toContainText(mode === "remote" ? "Studio Main" : "In Main");
   await expect(sheet).not.toContainText("Not Main");
+  await button("Chat options").click();
+  const options = page.getByRole("menu", { name: "Chat options" });
+  await expect(options.getByRole("menuitem").last()).toHaveAccessibleName("Reset context");
+  await expect(options.getByRole("menuitem").first()).toBeFocused();
+  assert.ok(await options.getByRole("menuitem").evaluateAll(rows => rows.every(row => row.getBoundingClientRect().height >= 44)));
+  await shot("options");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".ask-dialog")).toContainText("You can’t undo this.");
+  await page.keyboard.press("Escape");
+  for (const label of ["Clear chat", "Archive"]) {
+    await button("Chat options").click();
+    await options.getByRole("menuitem", { name: label, exact: true }).click();
+    await page.locator(".ask-dialog").getByRole("button", { name: "Cancel" }).click();
+  }
   const grip = await button("Expand Main chat").boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
@@ -137,6 +195,25 @@ async function exercise(mode) {
   assert.equal(await before.evaluate(el => el.isConnected), true, "expanding must not remount the composer");
   await expect(page.locator(".conversation")).toHaveCount(1);
   await expect(page.locator(".conversation")).toContainText("Live answer continues");
+  if (mode === "regular") {
+    await button("Open Studio").click();
+    await button("Clear chat").click();
+    await page.locator(".ask-dialog").getByRole("button", { name: "Clear chat" }).click();
+    const messages = page.locator(".conversation .messages");
+    await expect(messages).toContainText("Cleared ·");
+    await expect(messages).not.toContainText("In Main");
+    await expect(messages).toContainText("Live answer continues");
+    await page.keyboard.press("Control+f");
+    const find = page.getByRole("searchbox", { name: "Find in chat" });
+    await find.fill("In Main");
+    await expect(messages).toContainText("In Main");
+    await find.press("Escape");
+    await expect(messages).not.toContainText("In Main");
+    await button("Show earlier messages").click();
+    await expect(messages).toContainText("In Main");
+    await expect(composer).toHaveValue("Next draft");
+    await button("Hide Studio").click();
+  }
   await page.locator(".team-inbox").click();
   await page.setViewportSize({ width: 760, height: 560 });
   await pin.click();
@@ -154,6 +231,8 @@ async function exercise(mode) {
   await page.locator(".team-inbox").click();
   await pin.click();
   await button("Chat options").click();
+  await expect(options.getByRole("menuitem", { name: "Reset context" })).toBeDisabled();
+  await options.getByRole("menuitem", { name: "More" }).click();
   await page.getByText("Bot settings", { exact: true }).click();
   await expect(sheet).toHaveCount(0);
   const profile = page.locator(".bot-profile");
@@ -323,7 +402,7 @@ async function pinnedView() {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.getByRole("tab", { name: "Chat", exact: true }).click();
-    const picker = settings.getByLabel("Pinned bots in Inbox", { exact: true });
+    const picker = settings.getByLabel("Chats in Inbox", { exact: true });
     await expect(picker.getByRole("option")).toHaveText(["Half chat", "Full chat"]);
     await expect(picker).toHaveValue(before);
     await picker.selectOption(after);
@@ -334,18 +413,92 @@ async function pinnedView() {
     }
     await settings.getByRole("button", { name: "Close dialog" }).click();
   };
+  const recent = page.locator(".inbox-resume").filter({ hasText: "Other chat" });
+  const other = page.getByRole("dialog", { name: "Other chat" });
+  const back = page.getByRole("button", { name: "Back to Inbox", exact: true });
+  const inbox = await page.locator(".inbox").elementHandle();
+  await page.evaluate(() => {
+    const chat = window.fixture.chats.find(c => c.id === "recent");
+    chat.loaded = { from: 12, total: 14 };
+    chat.messages.push({ role: "assistant", text: "Exact anchor", time: 21 });
+    window.publish();
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (options?.block === "center") window.centered = this.id;
+      return scroll.call(this, options);
+    };
+  });
+  const search = async query => {
+    await page.getByRole("button", { name: "Search Inbox" }).click();
+    await page.locator(".palette input").fill(query);
+    await page.locator(".palette").getByText(query, { exact: true }).first().click();
+  };
+  await page.evaluate(() => { window.fixture.settings.botTap = "main"; window.publish(); });
+  await search("Scout");
+  await expect(sheet).toContainText("In Main");
+  await sheet.getByRole("button", { name: "Close Main chat" }).click();
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").fill("Other chat");
+  await page.locator(".palette").getByText("Other chat", { exact: true }).first().click();
+  await expect(other).toContainText("Not Main");
+  await other.getByRole("button", { name: "Chat options" }).click();
+  const menu = other.getByRole("menu", { name: "Chat options" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: /Clear chat|Reset context/ })).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: "Find in chat" }).click();
+  await expect(other.getByRole("searchbox", { name: "Find in chat" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await other.getByRole("button", { name: "Close chat" }).click();
+  await recent.click();
+  await expect(other).toContainText("Not Main");
+  await other.getByRole("button", { name: "Close chat" }).click();
+  await expect(recent).toBeFocused();
+  await search("Exact anchor");
+  await expect(other).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.centered)).toBe("message-recent-13");
+  await other.getByRole("button", { name: "Close chat" }).click();
   await choose("half", "full");
+  await recent.click();
+  await expect(page.locator(".conversation")).toContainText("Not Main");
+  await expect(page.locator(".inbox")).toBeHidden();
+  await back.click();
+  assert.ok(await inbox.evaluate(el => el.isConnected));
+  await page.evaluate(() => { window.centered = null; });
+  await search("Exact anchor");
+  await expect.poll(() => page.evaluate(() => window.centered)).toBe("message-recent-13");
+  await expect(page.locator(".inbox")).toBeHidden();
+  await back.click();
   await page.reload();
   await pin.click();
   await expect(page.locator(".conversation")).toContainText("Studio Main");
   await expect(sheet).toHaveCount(0);
-  await expect(page.locator(".inbox")).toHaveCount(0);
-  await page.locator(".team-inbox").click();
+  await expect(page.locator(".inbox")).toBeHidden();
+  await back.click();
   await expect(pin).toBeVisible();
   await choose("full", "half");
+  await recent.click();
+  await expect(other).toContainText("Not Main");
+  const composer = other.getByRole("combobox", { name: "Message", exact: true });
+  await composer.fill("Keep the thread draft");
+  const held = await composer.elementHandle();
+  await other.getByRole("button", { name: "Expand chat" }).click();
+  await expect(other).toHaveCount(0);
+  await expect(page.locator(".conversation")).toContainText("Not Main");
+  assert.equal(await held.evaluate(el => el.isConnected && el.value), "Keep the thread draft");
+  await back.click();
   await pin.click();
   await expect(sheet).toContainText("Studio Main");
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([what]) => what === "main" || what === "new")), []);
+  await sheet.getByRole("button", { name: "Close Main chat" }).click();
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").fill("Threads");
+  await page.locator(".palette").getByText("Threads", { exact: true }).first().click();
+  await expect(page.locator(".inbox")).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").fill("Other chat");
+  await page.locator(".palette").getByText("Other chat", { exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "Back to threads" })).toBeVisible();
+  await expect(other).toHaveCount(0);
   await page.close();
 }
 
@@ -409,6 +562,7 @@ async function directory() {
 }
 
 try {
+  await afterCommand();
   await defaultProject();
   await pinnedView();
   await directory();

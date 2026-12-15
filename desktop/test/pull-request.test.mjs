@@ -1,5 +1,5 @@
 // Pull request presentation (src/shared/pullRequest.ts), shared with the phone, which runs these
-// same cases from ../mobile/tests/pull-request-view.test.ts: states and their tones, the checks
+// same cases from ../mobile/tests/desktop-shared.test.ts: states and their tones, the checks
 // roll-up, review decisions, words, the timeline's order, the links a chat's card reads, and the
 // bounded word diff inside a changed pair of lines.
 import test from "node:test";

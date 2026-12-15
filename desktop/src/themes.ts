@@ -4,6 +4,7 @@
 // the design kit's own palette, "ink" (what the app wears until a person picks a theme) is black on
 // white and white on black, and the others are named after the kit's bot palettes.
 import catalog from "../desktop/themes.json";
+import { tagInk } from "./shared/promptTags";
 import type { Appearance, BackdropId } from "./types";
 
 export type { BackdropId };
@@ -94,7 +95,7 @@ const RENAMED: Record<string, string> = { shadow: "--shadow-color" };
 const cssName = (key: string) => RENAMED[key] ?? "--" + key.replace(/[A-Z0-9]+/g, (upper) => "-" + upper.toLowerCase());
 /** A theme's colors as CSS custom properties: canvas → --canvas, lineStrong → --line-strong, ink2 → --ink-2, accentText → --accent-text. */
 export function themeVars(colors: ThemeColors): Record<string, string> {
-  return Object.fromEntries(Object.entries(colors).map(([key, value]) => [cssName(key), value]));
+  return { ...Object.fromEntries(Object.entries(colors).map(([key, value]) => [cssName(key), value])), "--tag-ink": tagInk(colors) };
 }
 
 /** Black or white, whichever reads better on a color the person picked. */

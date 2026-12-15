@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
 import { inboxCount, inboxRows, inboxAvailability } from "../../desktop/src/inboxQueue";
+import { canAnswer, decisionAccess } from "../../desktop/src/shared/inboxDecisions";
 import { composeUnifiedDesktopState, routeUnifiedCall } from "../../desktop/desktop/unified-hosts.mjs";
 import { withInboxActions } from "../../desktop/desktop/inbox-actions.mjs";
 import { applyBotA2uiMessages, attachRunA2uiSurfaces, handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
@@ -25,6 +26,14 @@ const approval = { id: "run", workflowId: "flow", status: "waiting_approval", pe
 const task = { id: "review", status: "review", reviewers: [owner, bot], updatedAt: today + 1 };
 const chat = { id: "c", botId: "b", title: "Thread", messages: [] };
 const empty = { chats: [chat], bots: [{ id: "b" }], requests: [], tasks: [], workflowRuns: [], runs: [] };
+
+test("a member can answer the ordinary question but not its owner-only recovery prompt", () => {
+  const member = decisionAccess("host", true, { memberId: "m", perms: { agents: ["chat"] } });
+  const recovery = { ...question, ownerOnly: true, title: "Recheck requests" };
+  assert.ok(canAnswer(question, member));
+  assert.equal(canAnswer(recovery, member), false);
+  assert.ok(canAnswer(recovery, decisionAccess("host", true)));
+});
 
 test("only the target selects a computer; an answer, form value or review note stays verbatim", () => {
   const phone = { primaryId: "one", poolIds: ["one", "two"], settingsHostId: "two" };
@@ -180,6 +189,8 @@ test("Work, Inbox and badges exclude stale, detached and acknowledgment-only ite
   const original = structuredClone(state);
   check(state, 0);
   assert.deepEqual(state, original);
+  check({ ...empty, requests: [{ ...question, freeform: true, choices: ["OK"] }] }, 1);
+  check({ ...empty, requests: [{ ...question, questions: [{ options: [{ label: "OK" }], allowCustom: true }] }] }, 1);
   check({ ...empty, requests: [{ ...question, choices: ["OK", "Make changes"] }, { ...question, id: "secure", kind: "permission", choices: ["OK"] }],
     tasks: [{ ...task, history: [{ to: "review", at: old }, { from: "working", to: "review", at: today }] }] }, 3);
 });

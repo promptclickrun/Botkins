@@ -1,7 +1,7 @@
 // A picture a bot made, as a row of the open chat's list (imageRow.ts, turn.ts): it sits where it
 // was made, live and after (folded or not, in a group chat too), keeps one key from working to done
 // or failed, is the same object while nothing it shows changed (so a turn's next step never draws
-// it again), and has a row type of its own. The item's own rules are tests/image-gen-view.test.ts.
+// it again), and has a row type of its own. The item's own rules are desktop/test/image-gen-view.test.mjs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { feedItemType, holdsCard } from "../src/features/chat/feedModel";

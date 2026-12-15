@@ -105,7 +105,7 @@ try {
     await expect(page.locator("article.assistant").filter({ hasText: text }).first()).toBeVisible({ timeout: 30000 });
   };
   const rail = page.getByRole("toolbar", { name: "Attached to this chat" });
-  const pane = page.getByRole("complementary", { name: "Side pane" });
+  const pane = page.getByRole("complementary", { name: "Studio" });
   const pulls = (name) => rail.getByRole("button", { name });
   const card = page.getByRole("region", { name: "Pull requests in this chat" });
 
