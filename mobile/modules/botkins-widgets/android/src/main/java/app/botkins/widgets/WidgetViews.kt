@@ -69,15 +69,15 @@ private fun trend(widget: SavedWidget, small: Boolean, color: Int): Bitmap? {
 
 // Draws the art into the surface at the widget's current size and keeps text off its reserved side.
 // A failure (an odd launcher size, low memory) leaves the stock surface.
-private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widget: SavedWidget, options: android.os.Bundle): Boolean = try {
+private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widget: SavedWidget, options: android.os.Bundle, stock: Int): Boolean = try {
   val density = context.resources.displayMetrics.density
   val wDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH).takeIf { it > 0 } ?: if (widget.size == "small") 170 else 360
   val hDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 } ?: if (widget.size == "large") 360 else 170
-  // Two pixels per dp at most keeps the bitmap well under RemoteViews' memory limit.
-  val px = minOf(density, 2f)
+  // The bitmap crosses Binder inside the RemoteViews: keep it near 200k pixels (about 800 KB).
+  val px = minOf(density, 2f, kotlin.math.sqrt(MAX_ART_PIXELS / (wDp.toFloat() * hDp)))
   val w = (wDp * px).toInt().coerceIn(1, 1200)
   val h = (hDp * px).toInt().coerceIn(1, 1200)
-  views.setImageViewBitmap(R.id.bw_surface, art.render(w, h, 24 * px, widget.items.firstOrNull()?.value?.toDouble()))
+  views.setImageViewBitmap(R.id.bw_surface, art.render(w, h, 24 * px, widget.items.firstOrNull()?.value?.toDouble(), stock))
   views.setInt(R.id.bw_surface, "setColorFilter", Color.TRANSPARENT)
   val pad = art.reserve((wDp * density).toInt(), (hDp * density).toInt())
   val base = (14 * density).toInt()
@@ -89,9 +89,11 @@ private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widge
   false
 }
 
+private const val MAX_ART_PIXELS = 200_000f
+
 internal object WidgetViews {
   @Suppress("DEPRECATION") // RemoteViewsService keeps scrollable, variable-size rows on pre-31 launchers.
-  fun render(context: Context, manager: AppWidgetManager, id: Int, widget: SavedWidget?, now: Long) {
+  fun render(context: Context, manager: AppWidgetManager, id: Int, widget: SavedWidget?, now: Long, withArt: Boolean = true) {
     if (widget == null) {
       val views = RemoteViews(context.packageName, R.layout.botkins_widget_empty)
       val choose = Intent(context, WidgetConfigureActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
@@ -109,8 +111,8 @@ internal object WidgetViews {
     val target = Uri.parse("botkins-widget://instance/$id/${widget.token}")
     val open = Intent(context, WidgetOpenActivity::class.java).setData(target)
     views.setOnClickPendingIntent(R.id.bw_root, PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_IMMUTABLE))
-    val art = widget.art
-    val drawn = art?.let { paintArt(context, views, it, widget, options) } == true
+    val art = widget.art.takeIf { withArt }
+    val drawn = art?.let { paintArt(context, views, it, widget, options, (colors[widget.style] ?: coast).background) } == true
     if (!drawn) views.setInt(R.id.bw_surface, "setColorFilter", palette.background)
     views.visible(R.id.bw_coast, !drawn && widget.kind == "agenda" && palette == coast && !small)
     views.text(R.id.bw_title, widget.title, palette.text)
@@ -178,7 +180,13 @@ internal object WidgetViews {
         views.text(R.id.bw_message, message, palette.text)
       }
     }
-    manager.updateAppWidget(id, views)
+    try {
+      manager.updateAppWidget(id, views)
+    } catch (e: RuntimeException) {
+      // A launcher can still refuse the art bitmap (TransactionTooLarge). Show the stock widget instead.
+      if (!drawn) throw e
+      return render(context, manager, id, widget, now, withArt = false)
+    }
     if (collection) manager.notifyAppWidgetViewDataChanged(id, R.id.bw_list)
   }
 }

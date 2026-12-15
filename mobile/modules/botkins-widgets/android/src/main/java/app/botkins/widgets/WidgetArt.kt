@@ -30,7 +30,10 @@ internal fun artColor(hex: String): Int {
 }
 
 internal class WidgetArt private constructor(private val art: JSONObject) {
-  val palette = art.optJSONObject("palette")?.let { Triple(it.getString("bg"), it.getString("fg"), it.getString("accent")) }
+  /** Text colors, only when all three parse; otherwise the widget keeps its stock palette. */
+  val palette = art.optJSONObject("palette")?.let { p ->
+    runCatching { Triple(p.getString("bg"), p.getString("fg"), p.getString("accent")).also { (a, b, c) -> artColor(a); artColor(b); artColor(c) } }.getOrNull()
+  }
   private val box = art.optJSONArray("box")
   private val bw = box?.optDouble(0, 340.0)?.toFloat() ?: 340f
   private val bh = box?.optDouble(1, 160.0)?.toFloat() ?: 160f
@@ -49,13 +52,14 @@ internal class WidgetArt private constructor(private val art: JSONObject) {
   }
 
   /** The scene in a w×h bitmap with rounded corners of radius `corner`, all in pixels. */
-  fun render(w: Int, h: Int, corner: Float, first: Double?): Bitmap {
+  fun render(w: Int, h: Int, corner: Float, first: Double?, stock: Int): Bitmap {
     val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val clip = Path().apply { addRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), corner, corner, Path.Direction.CW) }
     canvas.clipPath(clip)
     val background = art.opt("background").takeUnless { it == JSONObject.NULL } ?: palette?.first
-    if (background != null) canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), fill(background, RectF(0f, 0f, w.toFloat(), h.toFloat())))
+    val full = RectF(0f, 0f, w.toFloat(), h.toFloat())
+    if (background != null) canvas.drawRect(full, fill(background, full)) else canvas.drawColor(stock)
     val scale = if (art.optString("fit") == "contain") min(w / bw, h / bh) else max(w / bw, h / bh)
     val sw = bw * scale
     val sh = bh * scale
@@ -92,7 +96,8 @@ internal class WidgetArt private constructor(private val art: JSONObject) {
     val width = layer.f("width", 1.0)
     fun Paint.finish(): Paint = apply {
       alpha = (alpha * opacity).toInt()
-      if (blur > 0) maskFilter = BlurMaskFilter(blur * scale, BlurMaskFilter.Blur.NORMAL)
+      // The canvas is already scaled, and the mask follows it. Never past 40 dp-ish on screen.
+      if (blur > 0) maskFilter = BlurMaskFilter(min(blur, 80f / scale), BlurMaskFilter.Blur.NORMAL)
       if (style == Paint.Style.STROKE) { strokeWidth = width; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     }
     fun shape(path: Path) {

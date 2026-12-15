@@ -65,9 +65,16 @@ export function artReserve(art: WidgetArt | undefined, w: number, h: number) {
   return pad;
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+// artSvg re-checks every value it writes, so even unchecked art can't inject markup into the document.
+const esc = (s: string) => s.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]|[\ufffe\uffff]/g, "")
+  .replace(/[&<>"']/g, (c: string) => `&#${c.charCodeAt(0)};`);
+const COLOR = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const D = /^[MLCQZ0-9 .eE+-]*$/;
+const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? +n.toFixed(4) : 0);
+const hex = (c: unknown) => (typeof c === "string" && COLOR.test(c) ? c : "#000000");
 // A #rrggbbaa color as SVG attributes, so every renderer reads it the same way.
-function solid(color: string, prefix: string) {
+function solid(raw: string, prefix: string) {
+  const color = hex(raw);
   const alpha = prefix === "stop-color" ? "stop-opacity" : `${prefix}-opacity`;
   return color.length === 9 ? `${prefix}="${color.slice(0, 7)}" ${alpha}="${(parseInt(color.slice(7), 16) / 255).toFixed(3)}"` : `${prefix}="${color}"`;
 }
@@ -84,38 +91,39 @@ export function artSvg(art: WidgetArt, w: number, h: number, first?: number) {
     if (value == null) return `${prefix}="none"`;
     if (typeof value === "string") return solid(value, prefix);
     const id = `g${n++}`;
-    const { x1, y1, x2, y2 } = gradientEnds(value.angle);
+    const { x1, y1, x2, y2 } = gradientEnds(num(value.angle));
     const stops = value.colors.map((c, i) => `<stop offset="${i / (value.colors.length - 1)}" ${solid(c, "stop-color")}/>`).join("");
     defs.push(`<linearGradient id="${id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${stops}</linearGradient>`);
     return `${prefix}="url(#${id})"`;
   };
   const extra = (l: ArtLayer) => {
     let out = "";
-    if (l.opacity != null) out += ` opacity="${l.opacity}"`;
+    if (l.opacity != null) out += ` opacity="${num(l.opacity)}"`;
     if (l.blur) {
       const id = `b${n++}`;
-      defs.push(`<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${l.blur}"/></filter>`);
+      defs.push(`<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${num(l.blur)}"/></filter>`);
       out += ` filter="url(#${id})"`;
     }
     return out;
   };
-  const stroke = (l: ArtLayer) => l.stroke != null ? ` ${paint(l.stroke, "stroke")} stroke-width="${l.width ?? 1}" stroke-linecap="round" stroke-linejoin="round"` : "";
+  const stroke = (l: ArtLayer) => l.stroke != null ? ` ${paint(l.stroke, "stroke")} stroke-width="${num(l.width ?? 1)}" stroke-linecap="round" stroke-linejoin="round"` : "";
   const shapes = art.layers.map(l => {
     switch (l.type) {
-      case "rect": return `<rect x="${l.x}" y="${l.y}" width="${l.w}" height="${l.h}" rx="${l.r ?? 0}" ${paint(l.fill, "fill")}${stroke(l)}${extra(l)}/>`;
-      case "circle": return `<circle cx="${l.cx}" cy="${l.cy}" r="${l.r}" ${paint(l.fill, "fill")}${stroke(l)}${extra(l)}/>`;
-      case "path": return `<path d="${l.d}" ${paint(l.fill, "fill")}${stroke(l)}${extra(l)}/>`;
-      case "text": return `<text x="${l.x}" y="${l.y}" font-size="${l.size}" font-weight="${l.weight === "bold" ? 700 : 400}" text-anchor="middle" dominant-baseline="central" font-family="-apple-system, system-ui, sans-serif" ${solid(typeof l.fill === "string" ? l.fill : art.palette?.fg ?? "#ffffff", "fill")}${extra(l)}>${esc(l.text)}</text>`;
+      case "rect": return `<rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" rx="${num(l.r ?? 0)}" ${paint(l.fill, "fill")}${stroke(l)}${extra(l)}/>`;
+      case "circle": return `<circle cx="${num(l.cx)}" cy="${num(l.cy)}" r="${num(l.r)}" ${paint(l.fill, "fill")}${stroke(l)}${extra(l)}/>`;
+      case "path": return D.test(l.d) ? `<path d="${l.d}" ${paint(l.fill, "fill")}${stroke(l)}${extra(l)}/>` : "";
+      case "text": return `<text x="${num(l.x)}" y="${num(l.y)}" font-size="${num(l.size)}" font-weight="${l.weight === "bold" ? 700 : 400}" text-anchor="middle" dominant-baseline="central" font-family="-apple-system, system-ui, sans-serif" ${solid(typeof l.fill === "string" ? l.fill : art.palette?.fg ?? "#ffffff", "fill")}${extra(l)}>${esc(l.text)}</text>`;
       case "ring": {
-        const arc = ringArc(l.cx, l.cy, l.r, ringShare(l, first));
-        const width = l.width ?? 1;
-        return `<g${extra(l)}>${l.track ? `<circle cx="${l.cx}" cy="${l.cy}" r="${l.r}" fill="none" ${solid(l.track, "stroke")} stroke-width="${width}"/>` : ""}` +
+        const [cx, cy, r] = [num(l.cx), num(l.cy), num(l.r)];
+        const arc = ringArc(cx, cy, r, ringShare(l, first));
+        const width = num(l.width ?? 1);
+        return `<g${extra(l)}>${l.track ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" ${solid(l.track, "stroke")} stroke-width="${width}"/>` : ""}` +
           (arc ? `<path d="${arc}" fill="none" ${paint(l.stroke ?? l.fill, "stroke")} stroke-width="${width}" stroke-linecap="round"/>` : "") + "</g>";
       }
     }
   }).join("");
   const background = art.background ?? art.palette?.bg;
-  const bg = background == null ? "" : `<rect width="${w}" height="${h}" ${paint(background, "fill")}/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
-    `<defs>${defs.join("")}</defs>${bg}<g transform="translate(${+x.toFixed(2)} ${+y.toFixed(2)}) scale(${+scale.toFixed(4)})">${shapes}</g></svg>`;
+  const bg = background == null ? "" : `<rect width="${num(w)}" height="${num(h)}" ${paint(background, "fill")}/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${num(w)}" height="${num(h)}" viewBox="0 0 ${num(w)} ${num(h)}">` +
+    `<defs>${defs.join("")}</defs>${bg}<g transform="translate(${num(x)} ${num(y)}) scale(${num(scale)})">${shapes}</g></svg>`;
 }

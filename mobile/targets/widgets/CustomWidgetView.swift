@@ -82,6 +82,7 @@ struct CustomWidgetView: View {
     }
     .containerBackground(for: .widget) {
       if let art {
+        colors.paper
         WidgetArtView(art: art, first: entry.saved?.widget.items?.first?.value)
       } else {
         colors.paper

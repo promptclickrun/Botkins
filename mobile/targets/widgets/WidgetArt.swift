@@ -125,7 +125,7 @@ struct WidgetArtView: View {
       let (scale, x, y) = art.layout(size)
       context.translateBy(x: x, y: y)
       context.scaleBy(x: scale, y: scale)
-      for layer in art.layers { draw(layer, in: context) }
+      for layer in art.layers { draw(layer, in: context, scale: scale) }
     }
     .accessibilityHidden(true)
   }
@@ -141,10 +141,11 @@ struct WidgetArtView: View {
     }
   }
 
-  private func draw(_ layer: Snapshot.HomeWidget.Art.Layer, in parent: GraphicsContext) {
+  private func draw(_ layer: Snapshot.HomeWidget.Art.Layer, in parent: GraphicsContext, scale: CGFloat) {
     var context = parent
     if let opacity = layer.opacity { context.opacity = opacity }
-    if let blur = layer.blur, blur > 0 { context.addFilter(.blur(radius: CGFloat(blur))) }
+    // The blur is in layer units and scales with them; never past 40 points on screen.
+    if let blur = layer.blur, blur > 0 { context.addFilter(.blur(radius: min(CGFloat(blur), 40 / max(scale, 0.01)))) }
     let width = CGFloat(layer.width ?? 1)
     let style = StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
     func paint(_ path: Path) {

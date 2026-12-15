@@ -55,6 +55,11 @@ function rows(ws, kind, items) {
   const result = items.map((raw) => {
     const row = { label: text(ws, raw?.label, 120, "label") };
     if (raw.detail != null) row.detail = text(ws, raw.detail, 220, "detail");
+    // A list may carry a number too (drawn as "label × n"; a bound ring follows the first).
+    if (kind === "list" && raw.value != null) {
+      if (!Number.isFinite(raw.value) || Math.abs(raw.value) > Number.MAX_SAFE_INTEGER) throw new Error("Use a number for a list row's value.");
+      row.value = raw.value;
+    }
     if (kind === "score" || kind === "metric") {
       const value = raw.value ?? (kind === "score" ? 0 : undefined);
       if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER || kind === "score" && (!Number.isInteger(value) || value < 0 || value > 9999))

@@ -30,6 +30,11 @@ test("path data of every SVG command becomes absolute M, L, C, Q and Z", () => {
     assert.throws(() => normalizePath(bad), /Widget art/, bad);
   }
   assert.throws(() => normalizePath("M0 0" + " L1 1".repeat(ART_LIMITS.pathSegments + 1)), /segments/);
+  assert.equal(normalizePath("M0 0 a5 5 0 0110 0").d, normalizePath("M0 0 a5 5 0 0 1 10 0").d, "compact arc flags");
+  for (const d of ["M0 0 A1e308 1e308 0 1 1 10 0", "M0 0 A0.0001 0.0001 0 1 1 3000 0", "M0 0 A5 5 400 0 0 1e-300 0"]) {
+    // Either a clean path or a clean refusal, never NaN in stored art.
+    try { assert.doesNotMatch(normalizePath(d).d, /NaN|Infinity/, d); } catch (e) { assert.match(e.message, /out of range/, d); }
+  }
 });
 
 test("art takes only checked shapes and colors, and readable text colors", () => {
@@ -46,6 +51,12 @@ test("art takes only checked shapes and colors, and readable text colors", () =>
     [{ layers: [{ type: "rect", x: 0, y: 0, w: 1, h: 1 }] }, /fill or a stroke/],
     [{ layers: [{ type: "text", text: "nine char", x: 0, y: 0, size: 9 }] }, /characters/],
     [{ layers: [{ type: "text", text: "\u202eabc", x: 0, y: 0, size: 9 }] }, /characters/],
+    [{ layers: [{ type: "text", text: "\ud800", x: 0, y: 0, size: 9 }] }, /characters/],
+    [{ layers: [{ type: "text", text: "\ufffe", x: 0, y: 0, size: 9 }] }, /characters/],
+    [{ box: [1, 1], layers: [{ type: "circle", cx: 0, cy: 0, r: 1, fill: "#ffffff" }] }, /box/],
+    [{ layers: [{ type: "circle", cx: 0, cy: 0, r: 1, fill: "#ffffff", blur: 60 }] }, /blur/],
+    [{ layers: Array(9).fill({ type: "circle", cx: 0, cy: 0, r: 1, fill: "#ffffff", blur: 2 }) }, /blur at most/],
+    [{ layers: [{ type: "ring", cx: 0, cy: 0, r: 4, value: 1, max: 0.001, stroke: "#ffffff" }] }, /max/],
     [{ layers: [{ type: "ring", cx: 0, cy: 0, r: 4, stroke: "#ffffff" }] }, /value or bind/],
     [{ palette: { bg: "#ffffff", fg: "#eeeeee" } }, /contrast/],
     [{ palette: { bg: "#000000cc", fg: "#ffffff" } }, /#rrggbb/],
@@ -76,6 +87,10 @@ test("the preview SVG holds only drawing elements and follows the widget's own n
   assert.equal(artLayout({ ...art, fit: "contain", anchor: "center" }, 170, 170).scale, 0.5);
   const text = artSvg(normalizeArt({ layers: [{ type: "text", text: "<script>", x: 0, y: 0, size: 9 }] }, "list"), 10, 10);
   assert.match(text, />&#60;script&#62;</, "glyph text is escaped, never markup");
+  // Even unchecked art can't break out of an attribute.
+  const hostile = artSvg({ box: [340, 160], fit: "cover", anchor: "center", palette: { bg: "#000000", fg: "\"/><script>", accent: "#fff" },
+    layers: [{ type: "path", d: "M0 0\"/><script>x</script>", fill: "red\" onload=\"x" }, { type: "rect", x: "1\"/><b>", y: 0, w: 1, h: 1, fill: "#ffffff" }] }, 10, 10);
+  assert.doesNotMatch(hostile, /<script|<b>|onload/);
 });
 
 test("render_widget saves checked art and sends it to the phone", async t => {
@@ -99,6 +114,9 @@ test("render_widget saves checked art and sends it to the phone", async t => {
   assert.equal(sample.coast, false);
   assert.ok(sample.art.svg.startsWith("<svg"));
   assert.equal(sample.art.reserve.right, Math.round(0.42 * 170), "a metric starts small");
+  await render.handler({ title: "Tasks", kind: "list", items: [{ label: "Done", value: 7 }],
+    art: { layers: [{ type: "ring", cx: 270, cy: 80, r: 40, max: 10, bind: "first", stroke: "#ffcf7a" }] } });
+  assert.equal(run.cards.at(-1).widget.items[0].value, 7, "a list keeps the number a bound ring follows");
   ws.panels.widgets.save(chat.id, card.id, { ...widgetOptions(card.widget) }, "owner");
   const [saved] = ws.snapshot().homeWidgets;
   assert.deepEqual(saved.art, card.widget.art, "the phone gets the art");
