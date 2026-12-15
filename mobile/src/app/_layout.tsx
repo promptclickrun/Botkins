@@ -218,6 +218,7 @@ export default function RootLayout() {
               <Stack.Screen name="open/chat/[id]" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/answer" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/usage" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
+              <Stack.Screen name="open/mission" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/panel" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Protected guard={!demo} redirectTo="/">
                 <Stack.Screen name="open/share" options={tall} />

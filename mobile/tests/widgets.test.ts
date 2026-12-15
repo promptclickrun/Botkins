@@ -2,9 +2,89 @@
 // newest chats, plans and limits, and one part for each paired computer.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computerPart, PANEL_WIDGET, panelHeadline, panelParts, sameSnapshot, withComputer } from "../src/state/widgetData";
+import { missionSnapshot, offlineMission } from "../src/state/mission";
+import { missionRoute } from "../src/features/open/missionRoute";
+import { scopeId } from "../src/state/unified";
+import { changedKinds, computerPart, PANEL_WIDGET, panelHeadline, panelParts, sameSnapshot, widgetPrints, withComputer } from "../src/state/widgetData";
 
 const NOW = 1_795_200_000_000;
+
+function source(host: string, overrides: Record<string, unknown> = {}) {
+  const parts = input({ meta: { serverId: host, name: host, capabilities: [] }, live: live(), ...overrides });
+  return { host, member: false, parts };
+}
+
+test("Mission ranks a private Main chat outside the previews over recent tasks, and decisions over that chat", () => {
+  const { chats } = input();
+  const main = { ...chats[0], main: true, id: "main", time: NOW - 50_000 };
+  const task = { id: "t", title: chats[1].title, botId: main.botId, status: "done", updatedAt: NOW - 3000, result: "not for the widget" };
+  const first = source("a", { chats: [...chats, { ...main, id: "other", time: NOW }, main], tasks: [task], live: live({ streams: { main: false } }) });
+  const active = missionSnapshot([first], 1, NOW)!;
+  assert.equal(active.state, "working");
+  assert.equal(active.focus?.target.id, main.id);
+  assert.equal(active.focus?.bot, first.parts.bots[0].name);
+  assert.equal(active.outcome?.target.id, task.id);
+  const history = offlineMission(active, new Set(['a']));
+  assert.equal(history?.at, active.at);
+  assert.equal(history?.state, 'offline');
+  assert.equal(history?.focus, undefined);
+  assert.equal(history?.outcome?.target.id, task.id);
+  assert.equal(history?.working, 0);
+  assert.equal(offlineMission(history, new Set()), undefined);
+  assert.deepEqual(offlineMission(history, new Set(['a'])), history);
+  assert.ok(!JSON.stringify(active).includes(task.result));
+  const second = source("b", { live: input().live });
+  const pending = missionSnapshot([first, second], 2, NOW)!;
+  assert.equal(pending.state, "needs-you");
+  assert.equal(pending.waiting, 1);
+  assert.equal(pending.focus?.host, "b");
+  assert.equal(pending.focus?.target.id, "q");
+  assert.deepEqual(missionRoute({ host: "b", ...pending.focus!.target, at: undefined }, "b", false, second.parts), { kind: "request", id: "q", chatId: "week" });
+  assert.ok(!JSON.stringify(pending).includes(second.parts.live.requests[0].title));
+  first.parts.live = live();
+  assert.equal(missionSnapshot([first], 1, NOW)?.state, "completed");
+  assert.equal(missionSnapshot([first], 1, NOW + 86_400_000)?.state, "idle");
+});
+
+test("Mission refuses unresolved membership and mismatched hosts, marks partial coverage, and skips optional cards", () => {
+  const a = source("a");
+  assert.equal(missionSnapshot([{ ...a, member: true }], 1, NOW), undefined);
+  assert.equal(missionSnapshot([{ ...a, host: "b" }], 1, NOW), undefined);
+  const action = { kind: "question", optional: true, time: NOW, at: 0, key: "k" };
+  a.parts.chats[0].inboxActions = [action];
+  const quiet = missionSnapshot([a], 2, NOW)!;
+  assert.equal(quiet.partial, true);
+  assert.equal(quiet.state, "idle");
+  action.optional = false;
+  const focus = missionSnapshot([a], 1, NOW)!.focus!;
+  assert.equal(focus.target.at, 0);
+  assert.deepEqual(missionRoute({ host: a.host, kind: "chat", id: focus.target.id, at: "0" }, "a", false, a.parts), { kind: "chat", id: focus.target.id, at: "0" });
+});
+
+test("Mission routes local IDs only within their original host and never answers a request", () => {
+  const key = scopeId("b", "x");
+  const parts = { tasks: [{ id: "x" }, { id: key }], live: live({ requests: [{ id: key, nodeJob: true }] }), workflowRuns: [{ id: key, workflowId: "wf" }] } as any;
+  const tap = { host: "b", kind: "task", id: "x" };
+  assert.equal(missionRoute(tap, "a", false, parts), undefined);
+  assert.equal(missionRoute({ ...tap, id: key }, "a", true, parts), undefined);
+  assert.deepEqual(missionRoute(tap, "a", true, parts), { kind: "task", id: key });
+  assert.deepEqual(missionRoute({ ...tap, kind: "request" }, "a", true, parts), { kind: "node", id: key });
+  assert.deepEqual(missionRoute({ ...tap, kind: "workflow" }, "a", true, parts), { kind: "workflow", id: "wf", runId: key });
+  assert.equal(missionRoute({ ...tap, kind: "chat" }, "a", true, parts), undefined);
+});
+
+test("Only Mission reloads when task outcomes change or a quiet snapshot needs renewal", () => {
+  const base = withComputer(undefined, "a", computerPart(input()), ["a"], NOW);
+  const mission = missionSnapshot([source("a")], 1, NOW)!;
+  const before = widgetPrints({ ...base, mission });
+  const change = (at: number) => changedKinds(before, widgetPrints({ ...base, mission: { ...mission, at } }));
+  assert.deepEqual(change(mission.at + 1), []);
+  assert.deepEqual(change(mission.at + 600), ["BotkinsMission"]);
+  const tasks = [{ id: "t", title: "t", status: "done", updatedAt: NOW }];
+  const done = missionSnapshot([source("a", { tasks })], 1, NOW);
+  assert.deepEqual(changedKinds(before, widgetPrints({ ...base, mission: done })), ["BotkinsMission"]);
+  assert.deepEqual(changedKinds(before, widgetPrints(base)), ["BotkinsMission"]);
+});
 const look = () => ({ head: "tinker", palette: "original", eyes: "oval" });
 const live = (over: Record<string, unknown> = {}) => ({ streams: {}, thinking: {}, intents: {}, speakers: {}, queued: {}, requests: [], active: [], ...over }) as any;
 

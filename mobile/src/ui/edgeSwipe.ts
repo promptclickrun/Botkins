@@ -312,6 +312,7 @@ export const FULL_SCREEN_SWIPE_EXCLUDED: ReadonlySet<string> = new Set([
   "open/chat/[id]",
   "open/answer",
   "open/usage",
+  "open/mission",
   "open/panel",
 ]);
 
@@ -323,6 +324,7 @@ export const GESTURE_DISABLED_ROUTES: ReadonlySet<string> = new Set([
   "open/chat/[id]",
   "open/answer",
   "open/usage",
+  "open/mission",
   "open/panel",
 ]);
 

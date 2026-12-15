@@ -61,7 +61,7 @@ export type WidgetComputer = {
   /** The panels of the person's spaces, pinned spaces first. A space the phone has not read since it started keeps the panels it had. */
   panels?: WidgetPanel[];
 };
-export type WidgetSnapshot = { v: 1; at: number; inUse?: string; computers: Record<string, WidgetComputer> };
+export type WidgetSnapshot = { v: 1; at: number; inUse?: string; computers: Record<string, WidgetComputer>; mission?: import("./mission").Mission };
 
 const secs = (ms: number) => Math.floor(ms / 1000);
 const WORKING = new Set<AvatarState>(["thinking", "planning", "browsing", "coding", "working", "talking", "listening", "retrying"]);
@@ -327,7 +327,7 @@ export function withComputer(
 export const sameSnapshot = (a: WidgetSnapshot | undefined, b: WidgetSnapshot) => !!a && changedKinds(widgetPrints(a), widgetPrints(b)).length === 0;
 
 /** The widget kinds the app reloads when what they show changes (targets/widgets). */
-export const WIDGET_KINDS = ["BotkinsBot", "BotkinsCrew", "BotkinsUsage", "BotkinsPanel", "BotkinsCustom"] as const;
+export const WIDGET_KINDS = ["BotkinsBot", "BotkinsCrew", "BotkinsUsage", "BotkinsPanel", "BotkinsCustom", "BotkinsMission"] as const;
 export type WidgetKind = (typeof WIDGET_KINDS)[number];
 /** What each widget kind reads from a snapshot, as one string per kind, without the times it was written. */
 export type WidgetPrints = Record<WidgetKind, string>;
@@ -355,7 +355,10 @@ export function widgetPrints(snapshot: WidgetSnapshot): WidgetPrints {
     panel += name + JSON.stringify(c.panels ?? null) + ";";
     if (c.widgets?.length) custom += name + JSON.stringify(c.widgets) + ";";
   }
-  return { BotkinsBot: bot, BotkinsCrew: crew, BotkinsUsage: usage, BotkinsPanel: panel, BotkinsCustom: custom };
+  // Renew unchanged live data at most once per ten-minute window.
+  const m = snapshot.mission;
+  const mission = m ? JSON.stringify({ ...m, at: Math.floor(m.at / 600) }) : "";
+  return { BotkinsBot: bot, BotkinsCrew: crew, BotkinsUsage: usage, BotkinsPanel: panel, BotkinsCustom: custom, BotkinsMission: mission };
 }
 
 /** The widget kinds whose data differs between two sets of prints (all of them when there was none before). */

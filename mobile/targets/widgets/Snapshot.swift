@@ -8,6 +8,23 @@ struct Snapshot: Decodable {
   let at: Double
   let inUse: String?
   let computers: [String: Computer]
+  let mission: Mission?
+
+  struct Mission: Decodable {
+    let at: Double
+    let state: String
+    let waiting, working: Int
+    let partial: Bool
+    let computer: String
+    let focus, outcome: Signal?
+
+    struct Signal: Decodable {
+      struct Target: Decodable { let kind, id: String; let at: Int? }
+      let host, computer, context, label: String
+      let bot: String?
+      let target: Target
+    }
+  }
 
   struct Computer: Decodable {
     let name: String
@@ -210,6 +227,10 @@ enum Links {
   static func chat(_ id: String, host: String?) -> URL { url("/chat/" + id, ["host": host]) }
   static func answer(request: String, chat: String, host: String?) -> URL { url("/answer", ["request": request, "chat": chat, "host": host]) }
   static func usage(host: String?) -> URL { url("/usage", ["host": host]) }
+  static func mission(_ signal: Snapshot.Mission.Signal?) -> URL {
+    guard let signal else { return URL(string: "botkins://")! }
+    return url("/mission", ["host": signal.host, "kind": signal.target.kind, "id": signal.target.id, "at": signal.target.at.map(String.init)])
+  }
   static func panel(_ id: String, space: String, host: String?) -> URL { url("/panel", ["id": id, "space": space, "host": host]) }
 }
 

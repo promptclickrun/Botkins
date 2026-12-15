@@ -525,8 +525,14 @@ test("widgets.ts pins snapshot.inUse to the active host in unified mode", async 
       },
       {
         pairing: hostB,
+        link: "online",
         synced: true,
-        parts: { meta: { name: "Secondary Box", capabilities: ["home-widgets-v1"] }, homeWidgets: [{ id: "custom", chatId: "raw" }], bots: [{ ...BOT, id: "rh~host-b~gordie", name: "Gordie" }], chats: [], runs: [], live: emptyLive },
+        parts: {
+          meta: { serverId: hostB.serverId, name: "Secondary Box", capabilities: ["home-widgets-v1"] },
+          homeWidgets: [{ id: "custom", chatId: "raw" }], bots: [{ ...BOT, id: "rh~host-b~gordie", name: "Gordie" }],
+          chats: [{ id: "rh~host-b~raw", botId: "rh~host-b~gordie", title: "raw", main: true, time: Date.now() }], runs: [],
+          live: { ...emptyLive, streams: { "rh~host-b~raw": "" } },
+        },
       },
     ],
   });
@@ -567,5 +573,10 @@ test("widgets.ts pins snapshot.inUse to the active host in unified mode", async 
   assert.equal(snapshot.computers["host-b"]!.bots[0]!.id, "gordie");
   assert.equal(snapshot.computers["host-b"]!.bots[0]!.name, "Gordie");
   assert.deepEqual(JSON.parse(written.at(-1)!).computers["host-b"].widgets, [{ id: "custom", chatId: "raw" }]);
+  const mission = JSON.parse(written.at(-1)!).mission;
+  assert.equal(mission.state, "working");
+  assert.equal(mission.focus.host, hostB.serverId);
+  assert.equal(mission.focus.target.id, "raw");
+  assert.equal(mission.focus.bot, snapshot.computers["host-b"]!.bots[0]!.name);
   t.mock.timers.reset();
 });
