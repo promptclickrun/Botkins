@@ -23,6 +23,9 @@ for (const android of [false, true]) test(`decision keyboard, insets and escape 
   assert.equal(footer.props.style.maxHeight, "42%");
   assert.ok(footer.findByType("Send"));
   const close = tree.findByProps({ accessibilityRole: "button", accessibilityLabel: "Close review" });
+  const scrim = tree.findByProps({ importantForAccessibility: "no", focusable: false });
+  assert.equal(scrim.props.accessible, false);
+  assert.equal(typeof scrim.props.onPress, "function");
   assert.ok(close.props.style.padding * 2 + close.findByType("X").props.size >= 44);
   modal.onAccessibilityEscape();
   tree.findByType("Modal").props.onRequestClose();

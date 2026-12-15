@@ -487,6 +487,7 @@ export function ComposerWithDraft({ draft, onSend, ...props }: DraftProps) {
 
 export function Composer({
   chatId,
+  coveredByDecision = false,
   botId,
   group,
   members,
@@ -512,6 +513,7 @@ export function Composer({
   keyboardProgress,
 }: {
   chatId: string;
+  coveredByDecision?: boolean;
   botId?: string;
   group: boolean;
   /** A group chat's members, in answer order. */
@@ -1129,6 +1131,9 @@ export function Composer({
                 <TextInput
                   ref={inputRef}
                   testID="composer-input"
+                  editable={!coveredByDecision}
+                  focusable={!coveredByDecision}
+                  showSoftInputOnFocus={!coveredByDecision}
                   onChangeText={(text) => {
                     if (isSendEcho?.(text)) return;
                     const { start, end } = selection.current;

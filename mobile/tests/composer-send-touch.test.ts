@@ -728,6 +728,31 @@ test("the iOS field ignores width-only text measurements until they change its l
   assert.equal(field().props.scrollEnabled, false);
 });
 
+test("an open decision stops the covered composer accepting keyboard focus without losing its draft", async t => {
+  const { ComposerMod } = loadComposer();
+  const ref = createRef();
+  function Chat({ covered }: { covered: boolean }) {
+    const { store } = ComposerMod.useComposerDraft("covered");
+    return el(ComposerMod.ComposerWithDraft, {
+      draft: store, chatId: "covered", botId: "test", working: true, bots: new Map(),
+      model: { name: "Model", provider: "copilot" }, inputRef: ref, keyboardProgress: { value: 1 },
+      coveredByDecision: covered, onSend: async () => true,
+    });
+  }
+  const screen = await mount(el(Chat, {covered:false}));
+  t.after(screen.unmount);
+  const field = () => screen.root.root.findByProps({testID:"composer-input"});
+  const original = field();
+  await act(async () => original.props.onChangeText("Keep this draft"));
+  for (const covered of [true, false]) {
+    await act(async () => screen.root.update(el(Chat,{covered})));
+    assert.equal(field(), original);
+    assert.equal(field().props.editable, !covered);
+    assert.equal(field().props.focusable, !covered);
+    assert.equal(field().props.showSoftInputOnFocus, !covered);
+  }
+});
+
 test("ordinary typing stays inside the field and sends the freshest draft even during a reply", async t => {
   const { ComposerMod } = loadComposer();
   const typing: boolean[] = [];

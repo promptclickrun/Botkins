@@ -123,7 +123,7 @@ export function DecisionModal({ title, children, actions, framed, close, closeLa
     <InsideDecision.Provider value>
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", paddingTop: safe.top + space.sm, backgroundColor: colors.scrim }}>
-      <Tap style={StyleSheet.absoluteFill} accessibilityLabel={closeLabel} onPress={close} />
+      <Tap style={StyleSheet.absoluteFill} accessible={false} focusable={false} importantForAccessibility="no" onPress={close} />
       <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ width: "100%", maxWidth: 560, maxHeight: "96%", flexShrink: 1,
         borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong,
         paddingBottom: Math.max(space.md, safe.bottom), paddingLeft: safe.left, paddingRight: safe.right }}>

@@ -32,6 +32,34 @@ function requestViews(respond: (...args: unknown[]) => Promise<unknown>) {
   return { RequestPanel, RequestOverlay };
 }
 
+test("ordinary answers follow a live request from chat to Questions across a real unmount", async t => {
+  const replies: unknown[] = [];
+  const { RequestOverlay } = requestViews(async (_,answer) => { replies.push(answer); });
+  const steps = ['design','opening'].map(id=>({id,prompt:id,options:[{label:'Both'},{label:'Neither'}],allowCustom:true}));
+  const base = {id:'live',hostId:'first',chatId:'c',time:42,kind:'question',title:'Card preferences',questions:steps};
+  const draw = (request=base) => el(RequestOverlay,{request,folded:false,count:1,onFold(){},topInset:24,fallbackHeight:640});
+  const screen=await mount(draw());t.after(screen.unmount);
+  const nodes=(type:string)=>screen.root.root.findAllByType(type as never);
+  const radios=()=>nodes('Pressable').filter(p=>p.props.accessibilityRole==='radio');
+  const send=()=>nodes('Button').find(n=>n.props.title.startsWith('Send'))!.props;
+  await act(async()=>radios()[0].props.onPress());
+  await act(async()=>nodes('TextInput')[1].props.onChangeText('Only on request'));
+  const reopen=async(request=base)=>{
+    await act(async()=>screen.root.update(el('View')));
+    await act(async()=>screen.root.update(draw(structuredClone(request))));
+  };
+  await reopen({...base,hostId:'second'});assert.ok(send().disabled);
+  await reopen({...base,time:43});assert.ok(send().disabled);
+  await reopen();assert.equal(radios()[0].props.accessibilityState.checked,true);
+  assert.equal(nodes('TextInput')[1].props.defaultValue,'Only on request');
+  assert.equal(send().disabled,false);
+  const scrim=nodes('Pressable').find(p=>!p.props.accessibilityRole)!;
+  assert.equal(scrim.props.focusable,false);assert.equal(scrim.props.accessible,false);
+  await act(async()=>send().onPress());
+  assert.deepEqual(replies,[{action:'answer',answers:{design:'Both',opening:'Only on request'}}]);
+  await reopen();assert.ok(send().disabled);
+});
+
 test("Inbox script renders intact and every affirmative route waits for the bottom of this revision", async t => {
   const calls: unknown[] = [];
   const { RequestPanel } = requestViews(async (...args) => { calls.push(args); });
