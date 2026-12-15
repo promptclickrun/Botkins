@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
+import { reactionWrite } from "../src/shared/reactionWrites.ts";
+
+test("a late response cannot overwrite a newer choice on the same loaded page", () => {
+  const uuid = () => "1f3c7484-426e-461b-a893-ca7c6a19c6e0";
+  const first = reactionWrite("chat", 1, 123, uuid);
+  const other = reactionWrite("chat", 2, 124, uuid);
+  const last = reactionWrite("chat", 1, 123, uuid);
+  assert.notEqual(first.id, last.id);
+  assert.equal(last.finish(), true);
+  assert.equal(other.finish(), true);
+  assert.equal(first.finish(), false);
+});
 
 test("a bot can acknowledge the current message with just a reaction", async (t) => {
   const dir = tempDir(t);

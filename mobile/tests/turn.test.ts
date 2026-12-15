@@ -734,6 +734,11 @@ test("the demo computer: 'show me the screen' opens a screen tab, and 'long ques
     const message = detail().messages[0];
     await d.client.call("reactToMessage", chatId, detail().from, message.time ?? null, "🌻");
     await d.until(() => detail().messages[0]?.reactions?.[0]?.emoji === "🌻", "reaction synced to the chat");
+    const react = (emoji: string, seq: number) => d.client.call("reactToMessage", chatId, detail().from, message.time ?? null, emoji, `97b12964-a1fc-4136-868f-f01198bb8207:${seq}`);
+    await react("😂", 1);
+    await react("", 2);
+    assert.deepEqual(await react("😂", 1), []);
+    assert.equal((await react("😂", 3))[0]?.emoji, "😂");
     const view = mergeChat(undefined, detail());
     const items = chatTimeline({ messages: view.messages, from: view.from, runs: view.runs, running: null, live: {}, timeline: true, group: false, screens: [screen], prefs: SHOW });
     assert.ok(items.some((item) => item.kind === "screen" && item.panel.id === screen.id), "the chat draws it");

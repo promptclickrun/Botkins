@@ -28,7 +28,7 @@ const FOR_A_PERSON = {
   goalCreate: 1, goalRead: 2, goalProgressAdd: 2, goalDocSave: 2, goalNoteSave: 3, goalLetterRead: 3, goalLeads: 2, goalLeadRespond: 4,
   // A bot's Proactive agent is changed, and its alerts are acted on, as the person who calls.
   mainChat: 1, changeMainFork: 4, addBot: 1, duplicateBot: 1, importAgents: 1, setProactiveChatMode: 1,
-  setBotProactive: 2, proactiveAct: 3, reactToMessage: 4, "chat.a2uiAction": 2, "chat.a2uiFunction": 2, "chat.a2uiPatchData": 2,
+  setBotProactive: 2, proactiveAct: 3, reactToMessage: 5, "chat.a2uiAction": 2, "chat.a2uiFunction": 2, "chat.a2uiPatchData": 2,
   "market.recipePreview": 2, "market.recipeInstall": 2, "market.recipeUninstall": 1,
   "market.recipeDraftPreview": 1, "market.recipeDraftInstall": 2, "market.recipeDraftExport": 1,
   "chat.confirmRecipeWorkflow": 3,

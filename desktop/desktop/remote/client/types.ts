@@ -1981,7 +1981,7 @@ export type Calls = {
   /** Generates and saves a title from the chat's messages ("chat-title-regeneration-v1"). */
   regenerateChatTitle(id: string): string;
   deleteChat(id: string): void;
-  reactToMessage(chatId: string, index: number, time: number | null, emoji: string): NonNullable<Message["reactions"]>;
+  reactToMessage(chatId: string, index: number, time: number | null, emoji: string, writeId?: string): NonNullable<Message["reactions"]>;
   "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): ChatCardActionResult;
   "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): ChatA2uiActionResult;
   "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): { started: boolean };

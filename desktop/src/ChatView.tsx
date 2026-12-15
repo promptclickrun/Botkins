@@ -1,4 +1,5 @@
 import { routedLabel } from "./shared/projectCoordinator";
+import { reactionWrite } from "./shared/reactionWrites";
 import { dropRecipe } from "./recipeStudio";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
@@ -1388,15 +1389,18 @@ function ChatViewBody({
   const selfDestructOn = !state.remote?.using || state.remote.using.capabilities.includes("routine-self-destruct-v1");
   const me = state.team && "me" in state.team ? "member:" + state.team.me.memberId : "owner";
   const reactNow = async (index: number, time: number | null, emoji: string) => {
+    const write = reactionWrite(chat.id, index, time, () => crypto.randomUUID());
     try {
-      const reactions = await window.botkins.reactToMessage(chat.id, index, time, emoji);
+      const reactions = await window.botkins.reactToMessage(chat.id, index, time, emoji, write.id);
+      if (!write.finish()) return;
       setEarlier(page => {
-        if (!page || !page.messages[index - page.from]) return page;
+        if (!page || !page.messages[index - page.from] || (page.messages[index - page.from].time ?? null) !== time) return page;
         const messages = page.messages.slice();
         messages[index - page.from] = { ...messages[index - page.from], reactions };
         return { ...page, messages };
       });
     } catch (error) {
+      write.finish();
       setNotice(error instanceof Error ? error.message : String(error));
     }
   };

@@ -9,6 +9,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
 import { renderKitStub } from "./render-kit-stub.mjs";
+import { visibleActivity } from "../desktop/activity.mjs";
 import { parseCss } from "../scripts/gates/css.mjs";
 
 globalThis.window ??= { botkins: {} };
@@ -67,6 +68,14 @@ test("the turn's line puts itself and its rail in the left group and the reply's
   assert.match(row[1], /class="rail"/);
   assert.doesNotMatch(row[1], /msg-actions/, "the actions are not in the left group");
   assert.doesNotMatch(html, /work-story-list/, "folded: no list");
+});
+
+test("expanded work counts only the unrelated command in a mixed reaction turn", () => {
+  const mixed = visibleActivity({ ...run, steps: [...run.steps, { id: "s2", name: "react", label: "React", status: "Done", output: "Reaction saved." }] });
+  const html = line({ run: mixed, byDefault: true });
+  assert.match(html, /1 step/);
+  assert.match(html, /Ran a command/);
+  assert.doesNotMatch(html, /Reaction saved|>React</);
 });
 
 test("Work in chat Full opens the line: the list on its hairline, and Log", () => {
@@ -167,4 +176,6 @@ test("WorkStory hides only thoughts or tool calls when their switch is off, and 
   assert.match(settingsHtml, />Updates</);
   assert.match(settingsHtml, />Thinking</);
   assert.match(settingsHtml, />Tool calls</);
+  assert.match(settingsHtml, /Real-time emoji reactions/);
+  assert.match(settingsHtml, /When off, your bot sees reactions with your next message/);
 });

@@ -4494,12 +4494,12 @@ export class MockBackend {
       recordVoiceLine(this.chat(chatId), id, text, final, author, options);
     },
     // A new chat with the messages up to and including `messageIndex`.
-    reactToMessage(chatId, index, time, emoji) {
+    reactToMessage(chatId, index, time, emoji, writeId) {
       const message = this.chat(chatId).messages[index];
       if (!Number.isSafeInteger(index) || !message || (message.time ?? null) !== time)
         throw new Error("The message changed. Choose it again.");
-      setReaction(message, emoji, this.caller.id === "owner" ? "owner" : "member:" + this.caller.id);
-      return message.reactions;
+      setReaction(message, emoji, this.caller.id === "owner" ? "owner" : "member:" + this.caller.id, writeId);
+      return message.reactions ?? [];
     },
     "chat.cardAction"(chatId, target, action) {
       const chat = this.chat(chatId);

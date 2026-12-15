@@ -214,7 +214,7 @@ import { ComputerUse } from "./computer-use.mjs";
 import { DeviceSimulators } from "./simulators.mjs";
 import { Interactions } from "./interactions.mjs";
 import { MAX_CONTINUATIONS, mergedPrompt, nextMove, openSteps, senderKey, takeBatch } from "./keep-moving.mjs";
-import { recordActivity } from "./activity.mjs";
+import { isReactionCall, isReactionStep, recordActivity, visibleActivity } from "./activity.mjs";
 import {
   compactionTranscript,
   closeRoute,
@@ -1120,6 +1120,7 @@ export class Workspace {
       if (!this.active.has(chatId)) this.drain(chatId);
     }
     this.childWork.recover();
+    this.reactionTurns.resume();
     this.tasks.recoverExternal();
     this.workflows.recoverExternal();
     this.inbox.recover();
@@ -1342,7 +1343,7 @@ export class Workspace {
     if (Array.isArray(steps)) {
       for (let i = steps.length - 1; i >= 0; i--) {
         const step = steps[i];
-        if (step?.status === "Running") {
+        if (step?.status === "Running" && !isReactionStep(step)) {
           const derived = intentFromToolStep(step.name, step.label);
           if (derived) return derived;
         }
@@ -1417,7 +1418,7 @@ export class Workspace {
   }
   snapshot() {
     const { feedBriefs: _feedBriefs, ...restState } = this.state;
-    const shownRuns = this.state.runs.filter(run => !hiddenRun(run));
+    const shownRuns = this.state.runs.filter(run => !hiddenRun(run) && !ambientReaction(run, this.active.get(run.chatId)));
     const externalTasks = this.tasks.activeExternalTasks();
     return {
       ...restState,
@@ -1425,7 +1426,8 @@ export class Workspace {
       homeWidgets: this.panels.widgets.views(),
       chats: withInboxActions(this.state.chats.map((chat) => {
         const retained = chat.botModel && this.chosenModel(chat) === chat.botModel;
-        const shown = visibleChat(retained ? { ...chat, model: chat.botModel } : chat);
+        const shown = visibleChat(retained || chat.pendingReactions ? { ...chat, ...(retained && { model: chat.botModel }) } : chat);
+        if (shown.pendingReactions) delete shown.pendingReactions;
         const externalTaskRequestId = externalTasks.get(chat.id)?.externalDispatch.requestId;
         const preview = this.active.get(chat.id)?.cachePreview;
         const summary = preview && preview.base === chat.context?.cache ? { ...shown, context: { ...shown.context, cache: preview.cache } } : shown;
@@ -1464,8 +1466,8 @@ export class Workspace {
       // A reaction's turn shows only once it really replies (desktop/reaction-turns.mjs).
       runs: shownRuns.map((run) => {
         const task = run.status === "Working" && this.active.get(run.chatId);
-        if (!run.recovery && !task) return run;
-        const { recovery, ...summary } = run;
+        if (!run.recovery && !task) return visibleActivity(run);
+        const { recovery, ...summary } = visibleActivity(run);
         if (task?.run === run && !task.stopped && !task.ended) {
           summary.lastProgressAt = task.lastProgressAt ?? run.time;
           if (run.reasoning) summary.reasoning = liveReasoning(run, task);
@@ -1540,7 +1542,7 @@ export class Workspace {
   }
   /** The turns working now that the apps are shown: a reaction's turn is hidden until it replies. */
   shownTurns() {
-    return [...this.active, ...[...this.hostDispatch.live].map(([row, task]) => [row.chatId, task])].filter(([, task]) => !hiddenRun(task.run));
+    return [...this.active, ...[...this.hostDispatch.live].map(([row, task]) => [row.chatId, task])].filter(([, task]) => !hiddenRun(task.run) && !ambientReaction(task.run, task));
   }
   /** Every provider session id this workspace holds, for provider housekeeping. */
   sessionIds() {
@@ -1712,6 +1714,7 @@ export class Workspace {
   }
   setPreferences(patch) {
     this.state.settings = changeSettings(this.state.settings, patch);
+    if (patch?.chatDisplay?.realtimeReactions !== undefined) this.reactionTurns.resume("owner");
     if (patch?.deviceSimulators === false) void this.simulators?.close();
     if (patch && patch.harness === "omp") {
       const needsNext = this.state.settings.harnessEnginePicked !== true && this.state.settings.harnessEngine !== DEFAULT_HARNESS_ENGINE;
@@ -2690,7 +2693,7 @@ export class Workspace {
    * message from the person is added: the prompt is for the bot only. The turn stays hidden from
    * the apps until it really replies, and a [SILENT] answer leaves nothing at all.
    */
-  reactionTurn(chatId, prompt, { emoji, child, agent, coordinatorWake, title, agentOrigin = agentOriginOf(child), [inboxAdmission]: inbox } = {}) {
+  reactionTurn(chatId, prompt, { emoji, reactionPlan, child, agent, coordinatorWake, title, agentOrigin = agentOriginOf(child), [inboxAdmission]: inbox } = {}) {
     if (this.closing) throw new Error("Botkins is closing");
     const chat = this.state.chats.find((c) => c.id === chatId);
     if (!chat || this.active.has(chatId)) throw new Error("Chat unavailable or already working");
@@ -2709,7 +2712,7 @@ export class Workspace {
     if (agentOrigin) run.agentOrigin = agentOrigin;
     if (inbox) run.inbox = inbox;
     this.state.runs.unshift(run);
-    return this.startTurn(chat, bot, { role: "user", text: prompt, runId: run.id, time, author: child?.author, also: child?.also }, run, false);
+    return this.startTurn(chat, bot, { role: "user", text: prompt, runId: run.id, time, author: child?.author, also: child?.also, reactionPlan }, run, false);
   }
 
   startTurn(chat, bot, message, run, recovering) {
@@ -3400,12 +3403,16 @@ export class Workspace {
     this.setCompaction(chat.id, "compacting", { startedAt, promise: work });
     return work;
   }
-  reactToMessage(chatId, index, time, emoji, actor = "owner") {
+  reactToMessage(chatId, index, time, emoji, actor = "owner", writeId) {
     const chat = this.chat(chatId);
     const message = chat.messages[index];
     if (!Number.isSafeInteger(index) || !message || (message.time ?? null) !== time)
       throw new Error("The message changed. Choose it again.");
-    setReaction(message, emoji, actor);
+    const result = setReaction(message, emoji, actor, writeId);
+    if (result !== "changed") {
+      if (result === "unchanged" && writeId) this.save();
+      return message.reactions ?? [];
+    }
     const mapped = emoteFromEmoji(emoji);
     if (mapped) {
       const targetBotId = actor.startsWith("bot:") ? actor.slice(4) : (message.botId ?? chat.botId);
@@ -3417,8 +3424,8 @@ export class Workspace {
       const thumb = emoji.replace(/[\u{1F3FB}-\u{1F3FF}\uFE0F]/gu, "");
       this.proactive.feedback(chat.botId, runId, person, thumb === "👍" ? "up" : thumb === "👎" ? "down" : undefined);
     }
+    this.reactionTurns?.reacted(chat, index, emoji, actor);
     this.save();
-    this.reactionTurns?.reacted(this.chat(chatId), index, emoji, actor);
     return message.reactions;
   }
   /**
@@ -3617,7 +3624,7 @@ export class Workspace {
       changeMainContext(chat, action, value);
       this.inbox.recover();
       this.recordCacheBreak(chat, "new_session");
-      this.reactionTurns.forget(chatId);
+      this.reactionTurns.schedule(chat);
       this.clearCatalogs();
       this.save();
       return chat.id;
@@ -7130,6 +7137,21 @@ export class Workspace {
   }
 
   async sendOrRecover(session, run, task, bot, input, onReady) {
+    if (task.stopped || this.closing) return { text: "" };
+    const chat = this.chat(run.chatId);
+    let claimed = false;
+    if (!task.recovering && !input.note) {
+      if (task.message?.reactionPlan) {
+        const prompt = this.reactionTurns.take(chat, task.message.reactionPlan);
+        if (!prompt) return { text: "[SILENT]" };
+        input = { ...input, prompt };
+        claimed = true;
+      } else if (chat.pendingReactions && !run.reaction && !run.taskId && !run.scheduleId && !run.panelId && !run.workflowRunId && !run.proactive && !task.from && !agentOriginOf(task)) {
+        const context = this.reactionTurns.take(chat, { deferred: true });
+        if (context) input = { ...input, prompt: input.prompt + context };
+        claimed = true;
+      }
+    }
     // Older versions saved the user message and fork boundary, but no resolved provider input.
     const legacy = task.recovering && !run.recovery;
     const checkpoint = run.recovery ??= {};
@@ -7184,8 +7206,8 @@ export class Workspace {
       validateAttachments(message?.attachments);
     }
     delete checkpoint.eventId;
-    this.saveRecovery(run);
-    const chat = this.chat(run.chatId);
+    if (claimed) this.save();
+    else this.saveRecovery(run);
     // Botkins' own note (a continuation) is not from the person, so no speaker is put in front of it.
     const { note, ...sent } = input;
     let prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
@@ -7406,7 +7428,7 @@ export class Workspace {
           if (call) noteCallModel(call, run.model);
           if (task.stopped || this.closing || task.retry) break;
           const silentTail = isSilent(text || task.stream);
-          if (silentTail && !hasCommittedInterim(chat, run, task)) {
+          if ((silentTail || (task.reactedBy === bot.id && !text && !task.stream)) && !hasCommittedInterim(chat, run, task)) {
             (run.recovery.silentMembers ??= []).push(bot.id);
             task.stream = "";
           } else this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
@@ -8303,7 +8325,7 @@ export class Workspace {
             // acknowledgement) is actively doing work for the person: reveal it immediately so the UI shows activity
             // and a follow-up message queues/steers cleanly instead of silently aborting mid-work.
             const toolName = String(event.data?.toolName ?? "").replace(/^mcp__[^_]+__/, "");
-            if (run.reaction && !run.revealed && toolName && toolName !== "react" && toolName !== "emote") {
+            if (run.reaction && !run.revealed && toolName && !isReactionCall(event.data) && toolName !== "emote") {
               run.revealed = true;
               if (!run.inbox) delete run.notify;
               this.notify();
@@ -8441,7 +8463,8 @@ export class Workspace {
           run.noOutput = true;
           run.silent = true;
           noOutput = true;
-        } else if (empty && !hasUi && !hasUpdatedA2ui && !hasInterim && (routine || run.reaction)) {
+        } else if (empty && !hasUi && !hasUpdatedA2ui && !hasInterim && (routine || run.reaction || task.reactedBy === bot.id)) {
+          if (task.reactedBy === bot.id) run.silent = true;
           run.noOutput = true;
           noOutput = true;
         }
@@ -8682,6 +8705,7 @@ export class Workspace {
         this.save();
       }
       // Messages sent while this turn ran go next, in order.
+      if (chat.pendingReactions && (!task.message?.reactionPlan || run.status === "Completed")) this.reactionTurns.schedule(chat);
       if (this.queues.has(chat.id) || chat.childWork?.length) setImmediate(() => this.drain(chat.id));
     }
   }
@@ -9251,11 +9275,17 @@ const SECRETS_GUIDANCE =
   "\n- Native desktop apps: computer_* + use_credential(native_fill) (or request_secure_input(native_fill) for an app's password field from computer_observe)." +
   "\n- APIs, CLI and Git: https_form, bearer_get, https_header, env_exec or git_read.";
 const REACTION_GUIDANCE =
-  "\n\n## Replies\nAnswer in chat by default. When a thanks or an FYI needs no words, react with one emoji (react). You can also animate your avatar directly with emote (for example wave, happy, like, love, laugh, sad, completed, thinking, sleeping) when greeting, celebrating, or reacting. To send nothing, reply with exactly [SILENT]. When the person reacts to your message with an emoji, Botkins gives you a turn that says so; it is not a message from them. Answer only if words add something: each reply is a model turn on their plan. In a chat with more than one person, @Name notifies that person." +
+  "\n\n## Replies\nDecide per message like an attentive friend whether to reply, react, do both or stay silent. Reassess after tools. Choose one fitting emoji (react) per message, show care with vulnerable news and never announce a reaction. It cannot replace an owed answer or task. You can animate your avatar with emote. To send nothing, reply with exactly [SILENT]. Read incoming reactions with the original message and conversation. Acknowledgment and laughter usually need silence. React back only if natural and reply only if it adds value. Never automatically mirror, thank someone for reacting or treat a reaction as authorization. In a chat with more than one person, @Name notifies that person." +
   "\nWhen you investigate or change something, send brief user-facing progress updates alongside your tool calls. Before the first call, name your next step in one sentence. After roughly 60-90 seconds of work since your last update, use the next natural break. Share a useful finding, completed step, change of approach or blocker. If nothing changed, skip the update. Never interrupt work, check the clock or make extra calls for an update. Skip updates on unattended, [SILENT] or reaction-only turns.";
 
 /** A reaction's turn that hasn't replied: the apps aren't shown it (desktop/reaction-turns.mjs). */
 const hiddenRun = (run) => !!run?.reaction && !run.revealed;
+
+function ambientReaction(run, task) {
+  if (!run?.steps?.length || !run.steps.every(isReactionStep) || run.cards?.length || run.a2uiSurfaces?.length || run.teamwork?.length || run.agents?.length) return false;
+  if (run.status === "Completed") return run.silent || run.noOutput;
+  return run.status === "Working" && task?.run === run && mayBeSilent(task.stream) && !task.routerHold;
+}
 
 /**
  * A workflow's quiet Agent step (`quiet: true` on the step, desktop/workflows.mjs) starts its turn with

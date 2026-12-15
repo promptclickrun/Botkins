@@ -6,7 +6,7 @@ import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { router } from "expo-router";
 import { Activity, AlignLeft, Bell, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, ExternalLink, FileCode2, FileText, GitFork, ImageDown, Link, type LucideIcon, MailPlus, MessageSquare, Pin, PinOff, Reply, Share, SmilePlus, Square, TextCursor, Volume2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Platform, ScrollView, TextInput, View, type ViewProps } from "react-native";
+import { Alert, Platform, ScrollView, TextInput, View, type ViewProps } from "react-native";
 import { Button, Group, haptic, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { dateToDay, dateToTime, dayLabel, dayToDate, InlinePicker, openAndroidPicker, timeToDate } from "@/features/work/bits";
 import { COPY_FORMATS, type CopyFormat } from "./messageExport";
@@ -126,7 +126,12 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
   const send = (emoji: string) => {
     if (!react) return;
     haptic.tap();
-    run(() => react(emoji));
+    if (target.mine === emoji) {
+      Alert.alert("Remove your reaction?", undefined, [
+        { text: "Cancel", style: "cancel" },
+        { text: "Remove", style: "destructive", onPress: () => run(() => react("")) },
+      ]);
+    } else run(() => react(emoji));
   };
   const take = (text: string) => {
     setTyped(text);

@@ -14,6 +14,7 @@ export type SyncedChatDisplay = {
   highlight: boolean;
   wrapCode: boolean;
   timestamps: boolean;
+  realtimeReactions: boolean;
   usageLine: boolean;
   usageLineShows: "tokens" | "cost";
   /** Settings › Chat › Work in chat ("work-in-chat-v1"); absent when only the old pair was ever saved. */

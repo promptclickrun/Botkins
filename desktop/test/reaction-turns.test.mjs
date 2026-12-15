@@ -41,7 +41,7 @@ function setup(t) {
   let ws;
   ws = new Workspace(dir, client, () => ws && seen.push(ws.snapshot()), () => ({ kind: "reject" }));
   ws.reactionTurns.debounceMs = 5;
-  return { ws, script, seen };
+  return { ws, script, seen, restart: () => new Workspace(dir, client, () => {}) };
 }
 
 /** A chat where the bot has said hello, and the index of its message. */
@@ -98,6 +98,151 @@ test("a reaction answered with [SILENT] leaves nothing: no message, typing, unre
   const prompt = script.prompts.at(-1);
   assert.match(prompt, /reacted 👍 to your latest message: “Hello there!”/);
   assert.match(prompt, /reply with exactly \[SILENT\] and nothing else/);
+});
+
+test("off persists only current reactions across restart and delivers once", async (t) => {
+  const { ws, script, restart } = setup(t);
+  const { chat, index, time } = await greeted(ws);
+  ws.setPreferences({ chatDisplay: { realtimeReactions: false } });
+  ws.reactToMessage(chat, index, time, "👍");
+  ws.reactToMessage(chat, index, time, "❤️");
+  ws.reactToMessage(chat, index, time, "👏", "member:a");
+  ws.reactToMessage(chat, index, time, "", "member:a");
+  assert.deepEqual(ws.chat(chat).messages[index].reactions, [{ actor: "owner", emoji: "❤️" }]);
+  await wait(25);
+  assert.equal(script.prompts.length, 1);
+  const next = restart();
+  assert.equal(next.state.settings.chatDisplay.realtimeReactions, false);
+  await next.send(chat, "Next");
+  assert.match(script.prompts.at(-1), /reacted ❤️ .*Hello there!/);
+  assert.doesNotMatch(script.prompts.at(-1), /👍|👏/);
+  next.reactToMessage(chat, index, time, "❤️");
+  await next.send(chat, "Again");
+  assert.doesNotMatch(script.prompts.at(-1), /reacted ❤️/);
+});
+
+test("busy reactions wait for idle, recheck preferences and do not repeat", async (t) => {
+  const { ws, script } = setup(t);
+  const { chat, index, time } = await greeted(ws);
+  let release;
+  script.act = () => new Promise(resolve => { release = resolve; });
+  const active = ws.send(chat, "Do work");
+  for (let i = 0; i < 200 && !release; i++) await wait(5);
+  assert.ok(release);
+  ws.reactToMessage(chat, index, time, "👍");
+  await wait(25);
+  assert.equal(script.prompts.length, 2);
+  script.act = null;
+  release();
+  await active;
+  assert.ok(await reactionRun(ws, chat));
+  assert.match(script.prompts.at(-1), /reacted 👍/);
+  ws.reactToMessage(chat, index, time, "👍");
+  await wait(25);
+  assert.equal(script.prompts.length, 3);
+  ws.reactToMessage(chat, index, time, "😂");
+  ws.setPreferences({ chatDisplay: { realtimeReactions: false } });
+  await wait(25);
+  assert.equal(script.prompts.length, 3);
+  await ws.send(chat, "Next");
+  assert.match(script.prompts.at(-1), /reacted 😂/);
+  assert.doesNotMatch(script.prompts.at(-1), /reacted 👍/);
+});
+
+test("retried writes cannot restore a replaced or removed reaction across restart", async t => {
+  const { ws, script, restart } = setup(t);
+  const { chat, index, time } = await greeted(ws);
+  ws.setPreferences({ chatDisplay: { realtimeReactions: false } });
+  const write = (host, emoji, seq) => host.reactToMessage(chat, index, time, emoji, "owner", `c8dcb19d-1a6d-48c8-b0ba-f6278da8da91:${seq}`);
+  write(ws, "👍", 1);
+  write(ws, "😂", 2);
+  assert.deepEqual(write(ws, "👍", 1), [{ actor: "owner", emoji: "😂" }]);
+  await ws.send(chat, "First");
+  assert.match(script.prompts.at(-1), /reacted 😂/);
+  assert.doesNotMatch(script.prompts.at(-1), /reacted 👍/);
+  write(ws, "", 4);
+  const next = restart();
+  assert.deepEqual(write(next, "😂", 2), []);
+  assert.deepEqual(write(next, "👍", 3), []);
+  await next.send(chat, "Second");
+  assert.doesNotMatch(script.prompts.at(-1), /reacted/);
+  assert.deepEqual(write(next, "👍", 5), [{ actor: "owner", emoji: "👍" }]);
+  assert.deepEqual(write(next, "", 4), [{ actor: "owner", emoji: "👍" }]);
+});
+
+test("a member's deferred reaction does not join the owner's quiet turn", async (t) => {
+  const { ws, script } = setup(t);
+  const { chat, index, time } = await greeted(ws);
+  ws.reactionTurns.memberPreference = id => id !== "a";
+  ws.reactToMessage(chat, index, time, "😂", "member:a");
+  ws.reactToMessage(chat, index, time, "👏");
+  assert.ok(await reactionRun(ws, chat));
+  assert.match(script.prompts.at(-1), /reacted 👏/);
+  assert.doesNotMatch(script.prompts.at(-1), /reacted 😂/);
+  await ws.send(chat, "What next?");
+  assert.match(script.prompts.at(-1), /reacted 😂/);
+  assert.doesNotMatch(script.prompts.at(-1), /reacted 👏/);
+});
+
+test("a setting change cancels an in-flight usage lookup and re-enabling sends only the replacement", async (t) => {
+  const { ws, script } = setup(t);
+  const { chat, index, time } = await greeted(ws);
+  let finish;
+  ws.reactionTurns.usage = () => new Promise(resolve => { finish = resolve; });
+  ws.reactToMessage(chat, index, time, "👍");
+  for (let i = 0; i < 100 && !finish; i++) await wait(5);
+  assert.ok(finish);
+  ws.setPreferences({ chatDisplay: { realtimeReactions: false } });
+  ws.reactToMessage(chat, index, time, "😂");
+  finish(null);
+  await wait(20);
+  assert.equal(script.prompts.length, 1);
+  ws.reactionTurns.usage = null;
+  ws.setPreferences({ chatDisplay: { realtimeReactions: true } });
+  assert.ok(await reactionRun(ws, chat));
+  assert.match(script.prompts.at(-1), /reacted 😂/);
+  assert.doesNotMatch(script.prompts.at(-1), /reacted 👍/);
+});
+
+test("a react-only acknowledgment is ambient even with tool progress and no final text", async (t) => {
+  const { ws, script, restart } = setup(t);
+  const chat = ws.createChat("pip");
+  ws.setPreferences({ chatDisplay: { realtimeReactions: false } });
+  script.act = async (tool, emit) => {
+    emit({ type: "tool.execution_start", data: { toolCallId: "t1", toolName: "mcp__botkins__react" } });
+    emit({ type: "tool.execution_progress", data: { toolCallId: "t1", progressMessage: "Reacting" } });
+    assert.equal(shows(ws.snapshot(), chat, ws.state.runs[0].id), false);
+    await tool("react", { emoji: "👍" });
+    await tool("react", { emoji: "👏" });
+    emit({ type: "tool.execution_complete", data: { toolCallId: "t1", success: true } });
+  };
+  script.reply = [];
+  await ws.send(chat, "Thanks");
+  const run = ws.state.runs[0];
+  assert.equal(run.status, "Completed", run.detail);
+  assert.equal(ws.chat(chat).messages.length, 1);
+  assert.deepEqual(ws.chat(chat).messages[0].reactions, [{ actor: "bot:pip", emoji: "👍" }]);
+  assert.ok(!ws.chat(chat).unread);
+  assert.equal(decide({ type: "turn", bot: ws.bot("pip"), chat: ws.chat(chat), run }, { settings: ws.state.settings, focused: false }), null);
+  assert.equal(shows(restart().snapshot(), chat, run.id), false);
+});
+
+test("react events stay diagnostic only in live, mixed and reloaded runs", async (t) => {
+  const { ws, script, seen, restart } = setup(t);
+  const chat = ws.createChat("pip");
+  script.act = async (tool, emit) => {
+    emit({ type: "tool.execution_start", data: { toolCallId: "t1", toolName: "botkins_react" } });
+    await tool("react", { emoji: "👍" });
+    emit({ type: "tool.execution_complete", data: { toolCallId: "t1", success: true, result: { content: "Reaction saved." } } });
+    emit({ type: "tool.execution_start", data: { toolCallId: "t2", toolName: "read" } });
+    emit({ type: "tool.execution_complete", data: { toolCallId: "t2", success: true } });
+  };
+  await ws.send(chat, "Check");
+  assert.equal(ws.state.runs[0].steps.length, 2);
+  for (const snapshot of [...seen, restart().snapshot()]) {
+    for (const run of snapshot.runs) assert.ok(!run.steps?.some(s => s.id === "t1"));
+  }
+  assert.deepEqual(ws.snapshot().runs[0].steps.map(s => s.name), ["read"]);
 });
 
 test("a reaction the bot answers is shown and kept as a reply", async (t) => {
@@ -169,6 +314,8 @@ test("reactions made together are one turn, and a message from the person replac
   ws.reactToMessage(chat, index, time, "🎉", "owner");
   script.reply = ["Sure."];
   await ws.send(chat, "Also, one more thing");
+  assert.match(script.prompts.at(-1), /reacted 🎉/);
+  assert.doesNotMatch(script.prompts.at(-1), /reacted ❤️/);
   await wait(250);
   assert.equal(ws.state.runs.filter((r) => r.reaction).length, 1, "no second reaction turn");
 });
@@ -223,7 +370,9 @@ test("bots are told about reactions and about confirming a routine's notificatio
   const { ws } = setup(t);
   const chat = ws.chat(ws.createChat("pip"));
   const text = ws.instructionsFor(chat, ws.bot("pip"), { id: "r" });
-  assert.match(text, /When the person reacts to your message with an emoji, Botkins gives you a turn that says so; it is not a message from them/);
+  assert.match(text, /Read incoming reactions with the original message and conversation/);
+  assert.match(text, /never announce a reaction/);
+  assert.match(text, /Never .*treat a reaction as authorization/);
   // The bot judges a reaction by what it means in the conversation: no emoji is named as one to answer or not.
   const guidance = text.match(/\n## Replies\n[^\n]*/)[0];
   assert.doesNotMatch(guidance, /\p{Extended_Pictographic}/u);

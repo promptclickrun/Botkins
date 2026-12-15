@@ -9,7 +9,7 @@ const fields = {
     textSize: "Text size", backdrop: "Backdrop", thinkingStyle: "Thinking style",
     avatarAnimations: "Avatar animations", agentMessages: "Bot replies", bubble: "Message color", agentBubble: "Bot message color",
   },
-  chatDisplay: { usageLine: "Usage under replies", usageLineShows: "Usage details" },
+  chatDisplay: { realtimeReactions: "Real-time emoji reactions", usageLine: "Usage under replies", usageLineShows: "Usage details" },
   notifications: { replies: "Finished replies", routines: "Routine results", requests: "Questions & approvals", reminders: "Reminders", goalLetters: "Goal letters" },
   quietHours: { enabled: "Quiet hours", from: "Quiet hours start", to: "Quiet hours end" },
   general: { readAloud: "Read replies aloud", showRoutineChats: "Show routine chats" },

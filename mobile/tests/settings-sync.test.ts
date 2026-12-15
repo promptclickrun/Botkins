@@ -72,6 +72,7 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
     allHidden: [] as string[],
   }));
   const chatStore = create(() => ({
+    realtimeReactions: true,
     work: "full" as "off" | "lines" | "full",
     updates: true,
     completionPosition: "latest" as "latest" | "beginning",
@@ -158,6 +159,7 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
           collapsed: true,
         },
         chatDisplay: {
+          realtimeReactions: false,
           steps: "folded",
           thinking: "hidden",
           updates: false,
@@ -190,15 +192,16 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(chatStore.getState().updates, false);
   assert.equal(chatStore.getState().botTap, "new");
   assert.equal(chatStore.getState().timestamps, true);
+  assert.equal(chatStore.getState().realtimeReactions, false);
 
   // User changes on mobile push back to the host.
   chatStub.setChatPrefs({ defaultProject: "rh~work~p" });
   assert.equal(pushed.length, 0, "the default project stays on this phone");
   prefsStub.setPrefs({ mode: "light", backdrop: "grid", thinkingStyle: "current", avatarAnimations: false });
-  chatStub.setChatPrefs({ work: "off", updates: true });
+  chatStub.setChatPrefs({ work: "off", updates: true, realtimeReactions: true });
   assert.equal(pushed.length, 2);
   assert.deepEqual(pushed[0], { appearance: { theme: "light", backdrop: "grid", thinkingStyle: "current" } }, "the phone's Animations switch is not sent");
-  assert.deepEqual(pushed[1], { chatDisplay: { steps: "folded", thinking: "hidden", updates: true }, showUpdates: true }, "a computer from before Work in chat gets the old pair");
+  assert.deepEqual(pushed[1], { chatDisplay: { steps: "folded", thinking: "hidden", updates: true, realtimeReactions: true }, showUpdates: true }, "a computer from before Work in chat gets the old pair");
 
   // That computer sends the pair back: Off has no pair of its own, and the phone keeps it.
   const settings = (useApp.getState().parts as { settings: Record<string, unknown> }).settings;
@@ -375,7 +378,7 @@ test("end-to-end LinkHost syncs appearance, sidebar, chatDisplay, and carouselOr
   await phone.call("setPreferences", {
     appearance: { theme: "dark", colorTheme: "fern", backdrop: "mesh", thinkingStyle: "current" },
     sidebar: { order: ["Home", "Market", "Work", "Chats", "Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Activity", "Usage"], hidden: ["Today", "Chats", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Activity", "Usage"] },
-    chatDisplay: { steps: "folded", thinking: "hidden", botTap: "latest", timestamps: true },
+    chatDisplay: { steps: "folded", thinking: "hidden", botTap: "latest", timestamps: true, realtimeReactions: false },
     carouselOrder: [canonicalBotRef("srv1", "scout"), canonicalBotRef("srv1", "pip")],
   });
 
@@ -388,6 +391,7 @@ test("end-to-end LinkHost syncs appearance, sidebar, chatDisplay, and carouselOr
       s?.sidebar?.order?.[1] === "Market" &&
       s?.chatDisplay?.steps === "folded" &&
       s?.chatDisplay?.botTap === "latest" &&
+      s?.chatDisplay?.realtimeReactions === false &&
       s?.carouselOrder?.[0] === "srv1::scout"
     );
   });

@@ -10,8 +10,8 @@ export function reactionTool(ws, bot, chat, run, task) {
     defineTool("react", {
       family: "reactions",
       description: run?.reaction
-        ? "React with one emoji to the person's latest message in this chat, as your answer to their reaction. Repeating replaces your reaction. You may then finish with [SILENT]."
-        : "Acknowledge the most recent person message in this turn with one emoji. Repeating replaces your reaction. You may finish without a text reply.",
+          ? "Optionally react once to the person's latest message if natural. Never mirror automatically. You may then finish with [SILENT]."
+          : "React once to the most recent person message in this turn. Choose after other tools. Never announce it or replace an owed answer or task.",
       parameters: { type: "object", properties: { emoji: { type: "string" } }, required: ["emoji"], additionalProperties: false },
       skipPermission: true,
       defer: "never",
@@ -23,6 +23,10 @@ export function reactionTool(ws, bot, chat, run, task) {
           ? chat.messages.findLastIndex(m => m.role === "user")
           : chat.messages.findLastIndex(m => m.role === "user" && (m.runId === run.id || m.steeredRunId === run.id));
         if (index < 0) throw new Error("There is no person message to acknowledge in this turn.");
+        if (chat.messages[index].reactions?.some(r => r.actor === "bot:" + bot.id)) {
+          task.reactedBy = bot.id;
+          return "Already reacted to this message.";
+        }
         ws.reactToMessage(chat.id, index, chat.messages[index].time ?? null, emoji, "bot:" + bot.id);
         task.reactedBy = bot.id;
         return "Reaction saved.";
