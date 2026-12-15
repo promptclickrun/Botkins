@@ -419,7 +419,7 @@ export type Message = TaskMessageFields & {
   interim?: boolean;
   steeredRunId?: string;
   receipt?: boolean;
-  answer?: { runId: string; requestId: string; kind: string; title: string };
+  answer?: { runId: string; requestId: string; kind: string; title: string; grouped?: true };
   /** A proactive alert the bot sent on its own: the run that made it, and its actions ("proactive-team-v1"). */
   proactiveRunId?: string;
   alert?: ProactiveAlert;
@@ -4705,7 +4705,7 @@ export type FormField = {
 /** A cross-host or credential permission is scoped to the bot, credential and destination shown on the card. */
 export type DispatchAction = "approve" | "today" | "remember" | "deny" | "deny_always";
 export type RequestAnswer = {
-  action: DispatchAction | "cancel" | "answer" | "accept";
+  action: DispatchAction | "cancel" | "answer" | "accept" | "submitGroup" | "draftGroup";
   /** A saved credential's reference instead of text: the computer puts the value in. */
   value?: string | CredentialRef;
   content?: Record<string, unknown>;
@@ -4715,6 +4715,7 @@ export type RequestAnswer = {
   reviewed?: true;
 };
 export type AgentRequest = {
+  group?: import("./shared/interactionGroup").Group;
   dispatch?: true;
   /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */
   credentialGrant?: true;

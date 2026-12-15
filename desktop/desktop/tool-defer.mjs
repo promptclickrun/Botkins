@@ -6,7 +6,9 @@
 // bridge tools (`tool_search`, `tool_get`, `tool_call`). A turn never offers both native deferral
 // and the bridge for the same tools.
 import { randomUUID } from "node:crypto";
-import { defineTool } from "./providers/provider.mjs";
+import { defineTool, PREPARE_INTERACTION } from "./providers/provider.mjs";
+import { turnLive } from "./child-work.mjs";
+import { privateQuestion, questionView } from "./ask.mjs";
 import {
   familyForTool as familyFor,
   isMcpServerFamily,
@@ -558,7 +560,7 @@ export function createDeferralBridge({
     signal?.throwIfAborted();
     if (task?.stopped) throw new Error("Stopped by the user.");
   };
-  const invokeOne = async (name, args, signal) => {
+  const invokeOne = async (name, args, signal, prepared) => {
     checkActive(signal);
     if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) {
       throw new Error(`Arguments for "${name}" must be a JSON object.`);
@@ -577,7 +579,7 @@ export function createDeferralBridge({
       },
     });
     try {
-      const result = await auth.tool.handler(innerArgs, { toolCallId: innerCallId, signal });
+      const result = prepared ? await prepared.finish(prepared.decision) : await auth.tool.handler(innerArgs, { toolCallId: innerCallId, signal });
       onInnerEvent?.({
         type: "tool.execution_complete",
         data: {
@@ -655,13 +657,49 @@ export function createDeferralBridge({
 
   const parallelRead = entry => parallelReadTool(turnMap.get(offeredName(entry?.name)));
 
-  const invokeBatch = async (calls, signal) => {
+  // Stop at a second write on one connector, a read, or a tool that cannot separate
+  // preparation from execution. Only host-registered handlers can join the stage.
+  const prepareStage = async (calls, signal, stageId) => {
+    if (!task?.run || task.run !== run || task.author || task.childId || chat.helper || chat.channel || !ws.interactions?.stage) return [];
+    const scopes = new Set();
+    const entries = [];
+    for (const call of calls) {
+      const tool = turnMap.get(offeredName(call?.name));
+      const scope = tool?.[PREPARE_INTERACTION];
+      const args = call?.args ?? {};
+      if (!scope || scopes.has(scope) || typeof args !== "object" || Array.isArray(args)) break;
+      if (scope === "question" && privateQuestion(questionView(args))) break;
+      if (scope !== "question") scopes.add(scope);
+      entries.push({ tool, args });
+    }
+    if (entries.length < 2) return [];
+    const check = () => {
+      checkActive(signal);
+      if (!turnLive(ws, chat, task) || task.ended || ws.closing) throw new Error("This turn has ended.");
+      for (const { tool } of entries) {
+        const auth = authorize(tool.name);
+        if (!auth.ok || auth.tool !== tool) throw new Error("This tool is no longer available. Request the group again.");
+      }
+    };
+    check();
+    const prepared = await Promise.all(entries.map(({ tool, args }) => tool.handler(structuredClone(args), { [PREPARE_INTERACTION]: true, signal })));
+    const validate = () => { check(); for (const item of prepared) item.validate?.(); };
+    validate();
+    const decisions = await ws.interactions.stage(chat, task, prepared, { signal, validate, stageId });
+    validate();
+    return prepared.map((item, i) => ({ finish: item.finish, decision: decisions[i] }));
+  };
+
+  const invokeBatch = async (calls, signal, toolCallId) => {
     const results = new Array(calls.length);
     let next = 0;
     while (next < calls.length) {
+      const start = next;
+      const prepared = await prepareStage(calls.slice(start), signal, toolCallId ? `${toolCallId}:${start}` : undefined);
       // Each write or unknown tool runs alone, after all earlier reads finish.
       let end = next + 1;
-      if (parallelRead(calls[next])) {
+      if (prepared.length) end = start + prepared.length;
+      else if (parallelRead(calls[next])) {
         while (end < calls.length && parallelRead(calls[end])) end++;
       }
       const worker = async () => {
@@ -671,7 +709,7 @@ export function createDeferralBridge({
           const name = typeof entry?.name === "string" ? entry.name.trim() : "";
           try {
             // Authorize when a slot opens, never when planning the batch.
-            const result = await invokeOne(name, entry?.args, signal);
+            const result = await invokeOne(name, entry?.args, signal, prepared[i - start]);
             results[i] = { name, ok: true, result };
           } catch (error) {
             checkActive(signal);
@@ -679,7 +717,7 @@ export function createDeferralBridge({
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(end - next, MAX_PARALLEL_READS) }, worker));
+      await Promise.all(Array.from({ length: prepared.length ? 1 : Math.min(end - next, MAX_PARALLEL_READS) }, worker));
     }
     return { results };
   };
@@ -710,13 +748,13 @@ export function createDeferralBridge({
         },
       },
     },
-    handler: async ({ name, args, calls } = {}, { signal } = {}) => {
+    handler: async ({ name, args, calls } = {}, { signal, toolCallId } = {}) => {
       if (Array.isArray(calls)) {
         if (!calls.length) throw new Error("calls must contain at least one tool call.");
         if (calls.length > MAX_BATCH_CALLS) {
           throw new Error(`At most ${MAX_BATCH_CALLS} tool calls are allowed in one batch.`);
         }
-        return invokeBatch(calls, signal);
+        return invokeBatch(calls, signal, toolCallId);
       }
       if (!name || typeof name !== "string") {
         throw new Error("Provide either { name, args } or { calls: [{ name, args }] }.");

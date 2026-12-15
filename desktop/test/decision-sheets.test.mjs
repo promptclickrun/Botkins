@@ -9,8 +9,19 @@ test("desktop decision sheets", async (t) => {
   const executablePath = findChromiumExecutable();
   if (!executablePath) return t.skip("Chromium not installed");
   const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 480, height: 680 } });
+  const viewport = { width: 480, height: 680 };
+  const dir = process.env.BOTKINS_QA_DIR;
+  const page = await browser.newPage({ viewport, ...(dir && { recordVideo: { dir, size: viewport } }) });
+  t.after(async () => {
+    try {
+      if (dir) {
+        const video = page.video();
+        await page.close();
+        await video.saveAs(`${dir}/desktop-transitions.webm`);
+        await video.delete();
+      }
+    } finally { await browser.close(); }
+  });
   page.setDefaultTimeout(2500);
   const { outputFiles } = await build({
     stdin: { resolveDir: `${import.meta.dirname}/../src`, loader: "tsx", contents: `
@@ -23,7 +34,17 @@ test("desktop decision sheets", async (t) => {
       import {TaskReviewCard} from './TaskReview';
       import './chat.css';
       import {WalletPanel} from './WalletPanel';
-      import {useState} from 'react';
+      import {useState, useRef} from 'react';
+      import {useLiveResponses} from './FrostSheet';
+      import {groupReceipt} from './shared/interactionGroup';
+      function Chat({req, surface, online}) {
+        const main = useRef(null);
+        useLiveResponses(main, 'chat', online, [...(req ? ['request:'+req.id] : []), ...(surface ? ['surface:'+surface.surfaceId] : [])]);
+        return <div className="chat-main" ref={main}><input aria-label="Composer" />
+          {req && <RequestPanel key={req.id} req={req} count={1} bot="Alfie" />}
+          {surface && <A2uiSurface inChat chatId="demo" surface={surface} />}
+        </div>;
+      }
       function Quiz() {
         const [answers, change] = useState({});
         const options = Array.from({length:10}, (_,i) => ({id:String(i), label:'Album '+i}));
@@ -31,6 +52,8 @@ test("desktop decision sheets", async (t) => {
           answers={answers} onAnswersChange={change} onSubmit={value => window.answer=value} />;
       }
       const root = createRoot(document.querySelector('main'));
+      window.receipt = text => root.render(<A2uiSurface chatId="demo" surface={groupReceipt("mixed", text)} />);
+      window.live = (req, surface, online = true) => root.render(<Chat req={req} surface={surface} online={online} />);
       window.quiz = () => root.render(<Quiz />);
       window.review = () => root.render(<TaskReviewCard task={{ id:'photos', title:'Prints', status:'review', reviewRule:'all', reviewers:[{kind:'person',id:'owner'},{kind:'bot',id:'scout'}] }} fail={e => {throw e}} />);
       window.wallet = view => root.render(<WalletPanel view={view} decide={card => window.choice = card} />);
@@ -43,13 +66,79 @@ test("desktop decision sheets", async (t) => {
       b.onLoad({ filter: /\/(Avatar|RemoteHosts)\.tsx$/ }, () => ({ contents: "export const BotAvatar = () => null, HostChip = () => null;" }));
     } }],
   });
-  await page.setContent('<main class="composewrap"></main>');
+  await page.route("https://app.test/", route => route.fulfill({ contentType: "text/html", body: '<main class="composewrap"></main>' }));
+  await page.goto("https://app.test/");
+  page.on("pageerror", error => t.diagnostic(error.message));
   await page.evaluate(() => { window.botkins = { respond: (_, answer) => { window.answer = answer; } }; });
   for (const file of outputFiles) {
     if (file.path.endsWith(".css")) await page.addStyleTag({ content: file.text });
     if (file.path.endsWith(".js")) await page.addScriptTag({ content: file.text });
   }
   const button = name => page.getByRole("button", { name, exact: true });
+  await t.test("an active chat presents a mixed group once, holds Send at four and queues checkout without authorizing", async t => {
+    t.after(() => page.evaluate(() => { window.botkins.respond = (_, answer) => { window.answer = answer; }; }));
+    const [creation, update] = buildPaymentApprovalA2uiMessages({ surfaceId: "payment_approval_live", merchant: "Field Press", amount: 4820, currency: "usd", status: "created", canReview: true, canCancel: true, order: { lineItems: [{ name: "Lake print", quantity: 1, unitAmount: 4820 }] } });
+    const purchase = { ...creation.createSurface, ...update.updateComponents, dataModel: {} };
+    const req = { id: "mixed", chatId: "demo", kind: "permission", title: "Five requests", group: { groupId: "mixed", revision: 1, draft: {}, items: [
+      ...["Calendar", "Files", "Notes"].map(id => ({ id, title: `Update ${id}?`, kind: "permission" })),
+      { id: "style", title: "Print size?", kind: "question", choices: ["Small", "Large"], freeform: false },
+      { id: "text", title: "Caption?", kind: "question", choices: [], freeform: true },
+    ] } };
+    await page.evaluate(req => {
+      window.live();
+      window.pending = req;
+      window.sent = [];
+      window.botkins["chat.a2uiAction"] = async (_, payload) => window.sent.push(payload);
+      window.botkins.respond = async (_, change) => {
+        if (change.action !== "draftGroup") { window.sent.push(change); return; }
+        const group = window.pending.group;
+        const key = JSON.stringify([change.requestId, change.stepId]);
+        window.pending = { ...window.pending, group: { ...group, revision: group.revision + 1, draft: { ...group.draft, [key]: change } } };
+        window.live(window.pending);
+      };
+    }, req);
+    await page.getByLabel("Composer").fill("Unsent draft");
+    await page.evaluate(() => window.live(window.pending));
+    const dialog = page.locator("dialog:modal");
+    await dialog.waitFor();
+    assert.equal(await dialog.locator(":focus").getAttribute("aria-label"), "Close review");
+    await button("Allow once").first().click();
+    await button("Decline").nth(1).click();
+    await button("Allow once").last().click();
+    await button("Small").click();
+    await button("Large").click();
+    await page.getByText("4 of 5 answered").waitFor();
+    assert.ok(await button("Send").isDisabled());
+    if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/incomplete.png` });
+    await page.getByLabel("Your answer").fill("Summer");
+    assert.deepEqual(await page.evaluate(() => window.sent), []);
+    if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/group.png` });
+    await page.evaluate(purchase => window.live(window.pending, purchase), purchase);
+    await page.keyboard.press("Escape");
+    await dialog.getByText(/Lake print/).first().waitFor();
+    assert.deepEqual(await page.evaluate(() => window.sent), []);
+    if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/checkout-live.png` });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.evaluate(purchase => window.live(window.pending, purchase), purchase);
+    if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/respond.png` });
+    assert.equal(await page.getByLabel("Composer").inputValue(), "Unsent draft");
+    await button("Respond").first().click();
+    assert.equal(await page.getByLabel("Your answer").inputValue(), "Summer");
+    await button("Send").click();
+    const sent = await page.evaluate(() => window.sent);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].responses.map(item => item.value ?? item.action), ["approve", "deny", "approve", "Large", "Summer"]);
+    await page.evaluate(() => { window.live(undefined, undefined, false); window.botkins.respond = (_, answer) => { window.answer = answer; }; });
+    await dialog.waitFor({ state: "hidden" });
+    await page.evaluate(purchase => window.live(undefined, purchase), purchase);
+    await button("Respond").waitFor();
+    assert.equal(await dialog.count(), 0);
+    await page.evaluate(() => window.receipt("Accepted 5 responses\nCalendar: Approved\nFiles: Declined\nNotes: Approved\nPrint size: Answered\nCaption: Answered"));
+    await page.getByText("Accepted 5 responses").click();
+    await page.getByText(/Files: Declined/).waitFor();
+    if (dir) await page.screenshot({ path: `${dir}/receipt.png` });
+  });
   await t.test("task feedback survives minimizing; approval closes even while another reviewer is pending", async () => {
     await page.evaluate(() => {
       window.botkins.reviewTask = async (...args) => { window.reviewed = args; };

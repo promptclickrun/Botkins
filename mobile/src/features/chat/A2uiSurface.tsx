@@ -59,7 +59,7 @@ import {
   X,
 } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Image, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
@@ -256,6 +256,8 @@ type AccessibleSpace = {
 };
 
 type Props = {
+  stagedDecision?: (id: string) => ReactNode;
+  closePurchaseReview?: () => void;
   chatId: string;
   surface: A2uiSurfaceData;
   rich: boolean;
@@ -664,7 +666,27 @@ export function A2uiSurface(props: Props) {
   return walletCard ? <FullTextScale.Provider value>{card}</FullTextScale.Provider> : card;
 }
 
-function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+export const LiveCard = createContext<{ id: string; close: () => void } | null>(null);
+
+export function pendingDecision(surface: A2uiSurfaceData) {
+  if (surface.deleted || (surface.state && surface.state !== "open")) return false;
+  const ctx = { scopePath: "" };
+  return surface.components.some(c => {
+    if (c.component === "QuestionCard") return resolveQuestionCardState(surface, c, surface.dataModel, ctx).status === "pending";
+    if (c.component === "ApprovalCard") return !!(c.approveAction || c.rejectAction) && resolveDecisionStatus(surface, c, surface.dataModel, ctx) === "pending";
+    if (c.component === "ActionRow") return Array.isArray(c.actions) && c.actions.length > 0 && resolveDecisionStatus(surface, c, surface.dataModel, ctx) === "pending";
+    return false;
+  });
+}
+
+export function pendingPurchase(surface: A2uiSurfaceData) {
+  return surface.surfaceId.startsWith("payment_approval_") && !surface.deleted && (!surface.state || surface.state === "open") &&
+    surface.components.some(c => c.component === "Button" && (c.id === "payment_review" || c.id === "payment_wallet") && c.action);
+}
+
+function LiveA2uiSurface({ stagedDecision, closePurchaseReview, chatId, surface, rich, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+  const liveCard = useContext(LiveCard);
+  const autoClose = liveCard?.id === surface.surfaceId && inChat && !preview ? liveCard.close : closePurchaseReview;
   const { colors, dark, type } = useTheme();
   const hairline = colors.lineStrong;
   const accentPrimaryBg = colors.accent;
@@ -705,6 +727,9 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
   const panel = wallet && walletCard && <WalletPanel {...wallet} />;
   const walletBusy = useRef(false);
   const [walletDone, setWalletDone] = useState(false);
+  useEffect(() => {
+    if (walletDone && !wallet) closePurchaseReview?.();
+  }, [walletDone, wallet, closePurchaseReview]);
   const confirmButtons = walletCard ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
@@ -1278,7 +1303,13 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
   // hides Wallet on iOS and can leave the checkout promise waiting forever.
   if (panel) return panel;
   const chatCard = inChat && !preview && surface.state !== "dismissed" && surface.state !== "dispatched";
-  const review = (title: string, body: ReactNode, actions?: ReactNode, previewContent?: ReactNode, choices?: string[], bodyHasTitle = true) => (
+  if (closePurchaseReview && (!chatCard || walletDone || !pendingPurchase(surface))) return null;
+  const review = (title: string, body: ReactNode, actions?: ReactNode, previewContent?: ReactNode, choices?: string[], bodyHasTitle = true) => autoClose ? (
+    <DecisionModal title={bodyHasTitle ? "" : title} actions={actions} close={autoClose}>
+      {body}
+      {!!error && <T variant="footnote" color="danger">{error}</T>}
+    </DecisionModal>
+  ) : (
     <ReviewSheet title={title} actions={actions} preview={previewContent} choices={choices} bodyHasTitle={bodyHasTitle}>
       {body}
       {!!error && <T variant="footnote" color="danger">{error}</T>}
@@ -1473,6 +1504,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
   };
 
   const renderBotkinsComponent = (comp: A2uiComponent, ctx: RenderCtx, depth: number, flexStyle: any, a11yLabel?: string): ReactNode => {
+    if (stagedDecision && (comp.component === "ApprovalCard" || comp.component === "QuestionCard")) return stagedDecision(comp.id);
     switch (comp.component) {
       case "BotAvatar": {
         const botId = comp.botId !== undefined ? resolveDynamicString(comp.botId, dataModel, ctx).trim() : "";
@@ -6591,7 +6623,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
       const controls = actions.filter(id => ids.includes(id));
       const buttons = renderChildren(controls, ctx, startDepth);
       return chatCard && controls.length && !walletDone ? review(labelOfChild("title", ctx) || "Checkout", body, buttons,
-        renderChildren(ids.filter(id => ["site", "status"].includes(id) || details.includes(id)), ctx, startDepth)) : <>{body}{buttons}</>;
+        renderChildren(ids.filter(id => ["site", "status", "amount_metric"].includes(id) || details.includes(id)), ctx, startDepth)) : <>{body}{buttons}</>;
     }
     return renderNode(effectiveRootId, { scopePath: "", isRoot: true }, startDepth);
   };

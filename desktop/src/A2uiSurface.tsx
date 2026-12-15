@@ -308,6 +308,7 @@ type AccessibleSpace = {
 };
 
 type Props = {
+  stagedDecision?: (id: string) => ReactNode;
   inChat?: boolean;
   chatId: string;
   surface: A2uiSurfaceData;
@@ -444,6 +445,7 @@ function InlineMediaPlayer({
 }
 
 export default function A2uiSurface({
+  stagedDecision,
   inChat = false,
   chatId,
   surface,
@@ -1176,6 +1178,7 @@ export default function A2uiSurface({
   }
 
   function renderBotkinsComponent(comp: A2uiComponent, ctx: RenderCtx, depth: number, weightStyle: CSSProperties, a11yLabel?: string): ReactNode {
+    if (stagedDecision && (comp.component === "ApprovalCard" || comp.component === "QuestionCard")) return stagedDecision(comp.id);
     const tone = typeof comp.tone === "string" ? comp.tone : "neutral";
     switch (comp.component) {
       case "BotAvatar": {
@@ -4581,17 +4584,19 @@ export default function A2uiSurface({
       case "QuestionCard": return resolveQuestionCardState(surface, comp, dataModel, ctx).status === "pending";
       case "ApprovalCard": return resolveDecisionStatus(surface, comp, dataModel, ctx) === "pending" &&
         optimisticApprovals[comp.id]?.syncing !== false && Boolean(comp.approveAction || comp.rejectAction);
-      case "Button": return !a2uiActionReceipt(surface, comp.id, comp.action, ctx);
+      case "Button": return !!comp.action && typeof comp.action === "object" && "event" in comp.action && !a2uiActionReceipt(surface, comp.id, comp.action, ctx);
+      case "Checklist": return !!comp.action || (Array.isArray(comp.items) && comp.items.some(item => item?.action));
+      case "ScheduleStrip": return !!comp.action;
       case "TextField": case "CheckBox": case "ChoicePicker": case "DateTimeInput": case "Slider":
-      case "Modal": case "ControlGrid": case "Checklist": case "CardDeck": case "OptionList":
-      case "CompareCards": case "SlotGrid": case "TriageList": case "ScheduleStrip": return true;
+      case "Modal": case "ControlGrid": case "CardDeck": case "OptionList":
+      case "CompareCards": case "SlotGrid": case "TriageList": return true;
       case "ActionRow": return resolveDecisionStatus(surface, comp, dataModel, ctx) === "pending" && !localRowStatus[scopedId(comp.id, "")];
       default: return Boolean(comp.action);
     }
   });
-  if (!interactive && !checkout) return withWallet(content);
+  if (!interactive) return withWallet(content);
   const title = rootA11yLabel || summarizeA2uiSurface({ ...surface, dataModel }).lines[0] || (checkout ? "Checkout" : "Interactive card");
-  return withWallet(<FrostCard title={title} key={surface.surfaceId} onMinimize={() => {
+  return withWallet(<FrostCard title={title} liveId={`surface:${surface.surfaceId}`} key={surface.surfaceId} onMinimize={() => {
     setOpenModalId(null);
     setOpenOptionSheetId(null);
     setArmedConfirm({});

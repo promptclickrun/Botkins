@@ -205,6 +205,16 @@
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));
 }
+.group-scroll {
+  overflow-y: auto;
+  max-height: min(58dvh, calc(100dvh - 230px));
+  padding-block: 12px 24px;
+  scroll-padding-block: 16px;
+}
+.group-scroll .ask-custom { display: grid; gap: 6px; margin-top: 10px; }
+.group-scroll textarea { box-sizing: border-box; width: 100%; min-height: 70px; font: inherit; color: var(--ink); }
+.group-scroll .ask-option { align-items: center; min-height: 46px; }
+.group-scroll .ask-question + .ask-question { margin-top: 14px; }
 .ask-sent {
   margin: 0;
   padding: 4px 16px 14px;

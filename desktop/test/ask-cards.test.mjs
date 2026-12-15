@@ -11,6 +11,100 @@ import { answerReceipt } from "../desktop/transcript.mjs";
 import { askOf } from "../desktop/link/cards.mjs";
 import { isDeniedByTurn } from "../desktop/tool-policy.mjs";
 
+test("one sealed stage holds five independent operations until one durable decision", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const { chat, events, ws, interactions } = setup();
+  const task = { run: { id: "r1" } };
+  let wakes = 0, executions = 0, notifications = 0, saved;
+  ws.save = () => { saved = structuredClone(interactions.groupState()); };
+  events.on("request", () => notifications++);
+  const pending = interactions.stage(chat, task, [
+    ...["A", "B", "C"].map(title => ({ kind: "permission", request: { title, kind: "write" } })),
+    { kind: "question", request: { question: "Which?", choices: ["One", "Two"], allowFreeform: false } },
+    { kind: "question", request: { question: "Name?" } },
+  ]).then(results => {
+    wakes++;
+    executions += results.filter(result => result.allow).length;
+    return results;
+  });
+  const [view] = interactions.snapshot();
+  assert.equal(notifications, 1);
+  assert.equal(askOf(view), "open");
+  assert.equal(saved.interactionGroups.pending.length, 1);
+  t.mock.timers.tick(601000);
+  assert.equal(interactions.snapshot().length, 1);
+  const { groupId, revision, items } = view.group;
+  const responses = items.map(({ id }, i) => ({ requestId: id, action: ["approve", "deny", "approve", "answer", "answer"][i], ...(i >= 3 && { value: i === 3 ? "Two" : "custom" }) }));
+  const submit = { action: "submitGroup", groupId, revision, submissionId: "send-1", responses };
+  assert.throws(() => interactions.respond(groupId, { action: "approve" }), /together/);
+  assert.throws(() => interactions.respond(groupId, submit, true, "member"), /owner/);
+  for (const invalid of [{ revision: 0 }, { responses: responses.slice(1) }, { responses: [...responses.slice(0, 4), responses[0]] },
+    { responses: responses.map((r, i) => i === 3 ? { ...r, value: "Other" } : r) }]) {
+    assert.throws(() => interactions.respond(groupId, { ...submit, ...invalid }));
+  }
+  const save = ws.save;
+  ws.save = () => { throw new Error("Disk full"); };
+  assert.throws(() => interactions.respond(groupId, submit), /Disk full/);
+  ws.save = save;
+  await Promise.resolve();
+  assert.deepEqual([executions, wakes, chat.messages.length], [0, 0, 0]);
+  const receipt = interactions.respond(groupId, submit);
+  assert.deepEqual(interactions.respond(groupId, submit), receipt);
+  assert.throws(() => interactions.respond(groupId, { ...submit, submissionId: "other" }), /closed/);
+  const restored = new Interactions(ws);
+  restored.restoreGroups(saved.interactionGroups);
+  assert.deepEqual(restored.respond(groupId, submit), receipt);
+  const results = await pending;
+  assert.deepEqual(results.map(r => r.allow ?? r.answer), [true, false, true, "Two", "custom"]);
+  assert.deepEqual([executions, wakes, chat.messages.length, interactions.snapshot().length], [2, 1, 1, 0]);
+  assert.doesNotMatch(JSON.stringify([saved, chat.messages]), /custom/);
+});
+
+test("a restarted provider must rebind exactly the same stage, and cannot replay it", async () => {
+  const { ws, chat, interactions } = setup();
+  const task = { run: { id: "restore" } };
+  const stage = { stageId: "provider-call" };
+  const items = ["One", "Two"].map(title => ({ kind: "permission", request: { title, preview: "private-operation-preview" } }));
+  const original = interactions.stage(chat, task, items, stage);
+  const [{ group }] = interactions.snapshot();
+  const id = group.groupId;
+  interactions.respond(id, { action: "draftGroup", groupId: id, revision: 1, requestId: group.items[0].id, stepId: "", indices: [1], skipped: false });
+  ws.closing = true;
+  interactions.cancel(undefined, { keep: true, detached: true });
+  assert.deepEqual(await original, [{ allow: false }, { allow: false }]);
+  const checkpoint = JSON.stringify(interactions.groupState());
+  assert.doesNotMatch(checkpoint, /private-operation-preview/);
+  ws.closing = false;
+  const restored = new Interactions(ws);
+  restored.restoreGroups(JSON.parse(checkpoint).interactionGroups);
+  assert.equal(restored.snapshot().length, 0);
+  await assert.rejects(restored.stage(chat, task, items.toReversed(), stage), /changed/);
+  const pending = restored.stage(chat, task, items, stage);
+  const [current] = restored.snapshot();
+  assert.equal(current.id, id);
+  assert.deepEqual(current.group.items, group.items);
+  assert.deepEqual(Object.values(current.group.draft), [{ indices: [1], skipped: false }]);
+  const submit = { action: "submitGroup", groupId: id, revision: 2, submissionId: "test", responses: group.items.map(item => ({ requestId: item.id, action: "deny" })) };
+  assert.throws(() => restored.respond(id, submit), /Review/);
+  restored.respond(id, { ...submit, revision: 3 });
+  assert.deepEqual(await pending, [{ allow: false }, { allow: false }]);
+  await assert.rejects(restored.stage(chat, task, items, stage), /already/);
+});
+
+test("stopped and expired groups cannot release approvals", async () => {
+  for (const expired of [false, true]) {
+    const { chat, interactions } = setup();
+    const task = { run: { id: "r1" } };
+    const pending = interactions.stage(chat, task, ["A", "B"].map(title => ({ kind: "permission", request: { title, ...(expired && { expiresAt: Date.now() - 1000 }) } })));
+    const [{ group: { groupId, revision, items } }] = interactions.snapshot();
+    task.stopped = !expired;
+    assert.throws(() => interactions.respond(groupId, { action: "submitGroup", groupId, revision, submissionId: "send", responses: items.map(item => ({ requestId: item.id, action: "approve" })) }), /closed/);
+    interactions.cancel(chat.id);
+    assert.deepEqual(await pending, [{ allow: false }, { allow: false }]);
+    assert.equal(chat.messages.length, 0);
+  }
+});
+
 function setup() {
   const events = new EventEmitter();
   const chat = { id: "c1", botId: "b1", messages: [] };

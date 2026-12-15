@@ -2,6 +2,43 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act, createElement as el, useState } from "react";
 import { mount, phoneModule } from "./render-phone";
+import { decisionKit } from "./decision-kit";
+
+test("only fresh foreground requests open; a sheet holds the queue and stale requests drop out", async t => {
+  const { useLiveDecisions, ChatDecisionDepth, DecisionModal } = decisionKit();
+  function Chat({ ids, visible, busy, focused }) {
+    const pending = ids.map(id => ({ id, expiresAt: id === "expired" ? 1 : undefined }));
+    const { active, show, setDepth } = useLiveDecisions("chat", visible, pending, focused);
+    return el(ChatDecisionDepth.Provider, { value: setDepth }, el("Queue", { active, show }),
+      busy && el(DecisionModal, { title: "Already responding", close() {} }));
+  }
+  const draw = (ids: string[], visible = true, busy = false, focused = true) => el(Chat, { ids, visible, busy, focused });
+  const screen = await mount(draw(["history"]));
+  t.after(screen.unmount);
+  const queue = () => screen.root.root.findByType("Queue").props;
+  const update = (...args: Parameters<typeof draw>) => act(async () => screen.root.update(draw(...args)));
+  assert.equal(queue().active, undefined);
+  await update(["history", "background"], false);
+  await update(["background", "reconnect"]);
+  assert.equal(queue().active, undefined);
+  await update([], true, true);
+  await update(["one", "cancelled", "expired", "two"], true, true, false);
+  await update(["two", "expired", "one"], true, false, false);
+  assert.equal(queue().active, undefined);
+  await update(["two", "expired", "one"]);
+  assert.equal(queue().active, "one");
+  await update(["one", "two", "three"]);
+  assert.equal(queue().active, "one");
+  await act(async () => queue().show(undefined));
+  assert.equal(queue().active, "two");
+  await update(["one", "three"]);
+  assert.equal(queue().active, "three");
+  await act(async () => queue().show(undefined));
+  await update(["one", "three", "history", "background", "reconnect"]);
+  assert.equal(queue().active, undefined);
+  await act(async () => queue().show("one"));
+  assert.equal(queue().active, "one");
+});
 
 test("only the visible request measures keyboard movement, and minimizing preserves an unsent answer", async t => {
   const { RequestOverlay } = phoneModule("../src/features/chat/RequestOverlay", {

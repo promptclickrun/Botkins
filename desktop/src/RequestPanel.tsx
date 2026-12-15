@@ -1,6 +1,8 @@
 import { useId, useState } from "react";
 import { DecisionCode, DecisionPages, RequestDetails } from "./DecisionPages";
 import { FrostCard } from "./FrostSheet";
+import A2uiSurface from "./A2uiSurface";
+import { requestSurface } from "./shared/interactionGroup";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
 import type { AgentRequest, FormField, SavedCredential, SecureFieldKind } from "./types";
@@ -44,7 +46,7 @@ function secureInputAttrs(kind: SecureFieldKind): {
       return { type: "password", autoComplete: "off" };
   }
 }
-import { ApprovalCard, QuestionCard, RequestHeader } from "./AskCards";
+import { ApprovalCard, QuestionCard, RequestHeader, GroupCard } from "./AskCards";
 import type { Bot } from "./types";
 
 function SchemaInput({
@@ -151,13 +153,16 @@ export default function RequestPanel({ req, count, bot, botInfo, embedded, autoO
   if (!embedded) {
     const privateFields = req.kind === "secure" || (req.kind === "question" && looksSecret(req.title, req.label)) ||
       (req.kind === "form" && Object.entries(req.schema?.properties ?? {}).some(([name, field]) => isSecretField(name, field)));
-    return <FrostCard key={req.id} title={`${bot} · ${privateFields ? "Secure input" : decisionText(req.title)}`} autoOpen={autoOpen} keepDraft={!privateFields}>
+    return <FrostCard key={req.id} liveId={`request:${req.id}`} title={`${bot} · ${privateFields ? "Secure input" : decisionText(req.title)}`} autoOpen={autoOpen} keepDraft={!privateFields}>
       <RequestPanel embedded req={req} count={count} bot={bot} botInfo={botInfo} />
     </FrostCard>;
   }
+  if (req.group) return <GroupCard key={req.id} req={req} group={req.group} bot={botInfo} botName={bot} />;
   const card = richCard(req);
-  if (card === "question") return <QuestionCard key={req.id} req={req} bot={botInfo} botName={bot} count={count} />;
-  if (card === "approval") return <ApprovalCard key={req.id} req={req} bot={botInfo} botName={bot} count={count} />;
+  if (card) return <A2uiSurface key={req.id} chatId={req.chatId} surface={requestSurface({ ...req, kind: card === "approval" ? "permission" : "question" })}
+    stagedDecision={() => card === "question"
+      ? <QuestionCard req={req} bot={botInfo} botName={bot} count={count} />
+      : <ApprovalCard req={req} bot={botInfo} botName={bot} count={count} />} />;
   return <PlainRequestPanel key={req.review ? JSON.stringify([req.id, req.detail, req.preview]) : req.id} req={req} count={count} bot={bot} botInfo={botInfo} />;
 }
 

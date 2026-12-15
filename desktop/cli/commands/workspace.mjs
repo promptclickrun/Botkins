@@ -1,6 +1,7 @@
 // The workspace from a terminal: bots, model providers, models, a chat, routines and plugins.
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
 import { CliError, EXIT, table, usage } from "../output.mjs";
 import { shownText } from "../../desktop/shown-text.mjs";
 import { ask, confirm, edit, secret } from "./input.mjs";
@@ -93,6 +94,7 @@ const VOICE_OPTIONS = {
 };
 
 export async function approvalAction(context, request) {
+  if (request.group) throw new CliError("Open the complete group in Botkins to respond.");
   context.stderr.write("The bot asks for your approval to:\n  " + shownText(request.title) + "\n");
   // A request that holds what the person must read (a Teamwork request's words, a script command's whole script) shows it first.
   if (request.dispatch || request.detail) {
@@ -176,6 +178,26 @@ async function turn(context, chatId, message, { live, typed = false }) {
       if (live && printed && !printed.endsWith("\n")) stdout.write("\n");
       printed = "";
       let answer;
+      if (request.group) {
+        const { groupId, revision, items } = request.group;
+        const pending = { reply: "", status: "Needs you", requestId: request.id, detail: "Open the complete group in Botkins to respond." };
+        if (!context.stdin.isTTY || context.json || external || request.external || items.some(item => item.questions || item.review)) return pending;
+        const responses = [];
+        for (const item of items) {
+          const requestId = item.id;
+          if (item.kind === "permission") {
+            const detail = [item.preview, item.detail, item.cwd, item.reason, item.changes].filter(Boolean).join("\n");
+            responses.push({ requestId, action: await approvalAction(context, { ...item, detail }) });
+          } else {
+            const value = (await ask(context, [item.title, item.summary, ...item.choices].filter(Boolean).map(text => shownText(text)).join("\n") + "\n> ")).trim();
+            if (!value || (!item.freeform && !item.choices.includes(value))) return pending;
+            responses.push({ requestId, action: "answer", value });
+          }
+        }
+        if (!/^y(es)?$/i.test((await ask(context, `Send all ${responses.length} responses? [y/N] `)).trim())) return pending;
+        await client.call("chat.respond", request.id, { action: "submitGroup", groupId, revision, submissionId: randomUUID(), responses }, { agreed: true });
+        continue;
+      }
       if (request.kind === "permission") {
         // Never approve or deny on an agent's behalf, including when a different turn is ahead in the queue.
         if (external || request.external) {

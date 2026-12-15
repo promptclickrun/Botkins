@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { todoLabel } from "../desktop/link/session-todos";
 import A2uiSurface from "./A2uiSurface";
-import { FrostCard } from "./FrostSheet";
+import { FrostCard, FrostSheet } from "./FrostSheet";
 import type { ChatFiles } from "./ChatFileLink";
 import { toolKind } from "../desktop/tool-kind.mjs";
 import "./apps.css";
@@ -62,8 +62,9 @@ import {
   uniqueKinds,
   visibleSteps,
 } from "./activityModel";
-import { Block } from "./Today";
-import type { Run, Step, Subagent, Todo } from "./types";
+import HtmlFrame from "./HtmlFrame";
+import { legacyCard, quickReplies, type LegacyFrame } from "./shared/legacyCard";
+import type { Card, Run, Step, Subagent, Todo } from "./types";
 
 import { duration } from "./island";
 
@@ -1139,6 +1140,18 @@ export function HelperChip({ running, total, onOpen }: { running: number; total:
   );
 }
 
+function HistoryCard({ card, chatId, prefill }: { card: Card; chatId: string; prefill: (text: string) => void }) {
+  const [frame, setFrame] = useState<LegacyFrame>();
+  return <>
+    <A2uiSurface chatId={chatId} {...legacyCard(card, prefill, setFrame)} />
+    {frame && <FrostSheet title={card.title || "Chat card"} close={() => setFrame(undefined)}>
+      <section className="chat-card chat-card-html-only" data-frameless="true" data-card-capture="true" data-card-title={card.title || "Card"}>
+        <HtmlFrame frame={frame.frame} height={frame.height} title={card.title} />
+      </section>
+    </FrostSheet>}
+  </>;
+}
+
 export function RunCards({
   run,
   prefill,
@@ -1201,44 +1214,10 @@ export function RunCards({
       ))}
       {run.cards?.map((card) => {
         if (card.widget) return <WidgetPreview key={card.id} chatId={run.chatId} cardId={card.id} widget={card.widget} />;
-        const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
-        const content = (close?: () => void) => (
-          <section
-            className={`chat-card${singleHtml ? " chat-card-html-only" : ""}`}
-            key={card.id}
-            data-card-capture="true"
-            data-card-title={card.title || "Card"}
-            data-frameless={singleHtml ? "true" : undefined}
-            aria-label={card.title || "Card"}
-          >
-            {!singleHtml && !!card.title && <h3>{card.title}</h3>}
-            <div className="panel-blocks">
-              {card.blocks.map((b, i) => (
-                <Block key={b.type === "html" ? b.frame : i} block={b} title={card.title} />
-              ))}
-            </div>
-            {!!card.replies.length && (
-              <div className="actionrow">
-                {card.replies.map((r, i) => (
-                  <button key={i} onClick={() => { close?.(); prefill(r); }}>
-                    {r}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-        );
-        return card.replies.length || card.blocks.some(block => block.type === "html")
-          ? <FrostCard key={card.id} title={card.title || "Interactive card"}>{content}</FrostCard> : content();
+        return <HistoryCard key={card.id} card={card} chatId={run.chatId} prefill={prefill} />;
       })}
       {!!run.options?.length && (
-        <div className="actionrow">
-          {run.options.map((o) => (
-            <button key={o.prompt} title={o.description} onClick={() => prefill(o.prompt + " ")}>
-              {o.label}
-            </button>
-          ))}
-        </div>
+        <A2uiSurface chatId={run.chatId} {...quickReplies(run.id, run.options, prompt => prefill(prompt + " "))} />
       )}
       {run.openModel && pickModel && (
         <button className="secondary" onClick={pickModel}>

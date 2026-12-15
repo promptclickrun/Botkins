@@ -7,7 +7,7 @@
 :root :is(dialog.frost-sheet, dialog.studio-review, .task-message-card, .chat-card:not(.chat-card-html-only),
   .a2ui-surface:not(.is-frameless, .a2ui-surface-preview), .wf-action-card, .project-result-card,
   .incoming-call, .link-preview, .side-answer, .tasks-inbox-card, .task-updates-card, .task-card, .task-tile,
-  .screen-card, .frost-trigger, .a2ui-modal-dialog, .a2ui-option-sheet-panel) {
+  .screen-card, .frost-launcher, .a2ui-modal-dialog, .a2ui-option-sheet-panel) {
   background: color-mix(in srgb, var(--frost-tint) 52%, transparent);
   backdrop-filter: blur(17px) saturate(135%);
   border: 1px solid var(--frost-rim);
@@ -66,9 +66,10 @@ dialog.frost-sheet .frost-close {
   min-height: 36px;
 }
 .frost-sheet .ask-head-dot { background: var(--accent); }
-:root .frost-trigger {
+:root .frost-launcher {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  box-sizing: border-box;
   width: 100%;
   text-align: start;
   gap: 14px;
@@ -76,8 +77,7 @@ dialog.frost-sheet .frost-close {
   margin-block: 6px;
   font: 500 calc(14px * var(--text-scale))/1.4 var(--font-body);
 }
-.frost-trigger span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.frost-trigger strong { margin-inline-start: auto; color: var(--accent-text); }
+.frost-launcher .frost-trigger.primary { min-height: 44px; width: 100%; background: var(--accent); color: var(--on-accent); border-radius: 24px; }
 :root .frost-sheet :is(.inbox-entry, .inbox-reader, .decision-sheet, .a2ui-surface, .a2ui-botkins-card, .wf-action-card, .chat-card) {
   border: 0;
   background: transparent;
@@ -146,7 +146,7 @@ dialog.frost-sheet .frost-close {
   :root body :is(dialog.frost-sheet, dialog.studio-review, .task-message-card, .chat-card:not(.chat-card-html-only),
     .a2ui-surface:not(.is-frameless, .a2ui-surface-preview), .wf-action-card, .project-result-card,
     .incoming-call, .link-preview, .side-answer, .tasks-inbox-card, .task-updates-card, .task-card, .task-tile,
-    .screen-card, .frost-trigger, .a2ui-modal-dialog, .a2ui-option-sheet-panel) {
+    .screen-card, .frost-launcher, .a2ui-modal-dialog, .a2ui-option-sheet-panel) {
     background: var(--raised);
     backdrop-filter: none;
   }

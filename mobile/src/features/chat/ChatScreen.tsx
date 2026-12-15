@@ -11,7 +11,7 @@ import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "ex
 import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { AccessibilityInfo, AppState, findNodeHandle, Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { BlurTargetView } from "expo-blur";
 import { shownText } from "@/ui/shownText";
 import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCanvas";
@@ -36,6 +36,8 @@ import { AgentChip } from "@/features/projects/AgentChip";
 import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
+import { useAppActive } from "@/state/useAppActive";
+import { ChatDecisionDepth, useLiveDecisions } from "@/ui/Decision";
 import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
@@ -102,6 +104,7 @@ import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
 import { usePane } from "../pane/usePane";
 import { ScreenCard } from "../pane/ScreenCard";
 import { RequestOverlay } from "./RequestOverlay";
+import { A2uiSurface, LiveCard, pendingDecision, pendingPurchase } from "./A2uiSurface";
 import { readAloudText } from "./readAloudText";
 import { helloLine, starterPrompts } from "./starterPrompts";
 import { useFilesMenu } from "@/features/files/menu"; // Files mount
@@ -814,7 +817,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const visibleChatHeight = Math.max(240, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 120);
-  const [openRequest, setOpenRequest] = useState<string>();
+  const returnToRequest = useRef<string | undefined>(undefined);
   const requestSource = useRef<ComponentRef<typeof View>>(null);
   const ledgerMaxHeight = Math.max(88, Math.min(280, Math.round(visibleChatHeight * 0.42)));
   const chat = useChat(chatId);
@@ -856,6 +859,26 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const group = !!chat?.botIds && chat.botIds.length > 1;
   const defaultChat = useCan("agents", "chat");
   const canChat = sheet?.chat ?? defaultChat;
+  const online = useApp(state => state.synced && (state.unified && chat?.hostId
+    ? state.unifiedHosts.some(host => host.id === chat.hostId && host.included && host.state === "online")
+    : state.link === "online"));
+  const shown = useOnShow();
+  const foreground = useAppActive(focused && shown && (sheet?.live ?? true));
+  const [windowFocused, setWindowFocused] = useState(true);
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const blur = AppState.addEventListener("blur", () => setWindowFocused(false));
+    const focus = AppState.addEventListener("focus", () => setWindowFocused(true));
+    return () => { blur.remove(); focus.remove(); };
+  }, []);
+  // Only the working run can introduce a checkout. History and recycled transcript rows cannot.
+  const purchases = useMemo(() => turnRun?.a2uiSurfaces?.filter(pendingPurchase) ?? [], [turnRun?.a2uiSurfaces]);
+  const decisions = useMemo(() => [...requests, ...purchases.map(surface => ({ id: `purchase:${surface.surfaceId}` })),
+    ...(turnRun?.a2uiSurfaces ?? []).filter(surface => !pendingPurchase(surface) && pendingDecision(surface)).map(surface => ({ id: `surface:${surface.surfaceId}` }))], [requests, purchases, turnRun?.a2uiSurfaces]);
+  const { active: openRequest, show: setOpenRequest, setDepth } = useLiveDecisions(chatId,
+    foreground && online && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
+  const purchase = purchases.find(surface => `purchase:${surface.surfaceId}` === openRequest);
+  const liveCard = useMemo(() => openRequest?.startsWith("surface:") ? { id: openRequest.slice(8), close: () => setOpenRequest(undefined) } : null, [openRequest, setOpenRequest]);
   const canControl = useCan("chats", "control");
   const canVoice = useCan("chats", "voice");
   const canFork = useCan("chats", "create");
@@ -1374,10 +1397,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? todoHeight + space.sm : 0;
-  const request = canChat ? requests[0] : undefined;
-  const folded = request && openRequest !== request.id;
-  const foldRequest = () => {
-    Keyboard.dismiss();
+  const folded = canChat && !requests.some(request => request.id === openRequest) && requests.length > 0;
+  const foldRequest = (id: string) => {
+    returnToRequest.current = id;
+    if (!input.current?.isFocused()) Keyboard.dismiss();
     setOpenRequest(undefined);
   };
   const slotCounts = { requests: folded ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
@@ -1427,6 +1450,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             <Loading />
           </View>
         ) : (
+          <ChatDecisionDepth.Provider value={setDepth}>
+          <LiveCard.Provider value={liveCard}>
           <ChatPeopleLook chat={chat} bots={bots}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
@@ -1439,6 +1464,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               )}
             />
           </ChatPeopleLook>
+          </LiveCard.Provider>
+          </ChatDecisionDepth.Provider>
         )}
         {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It adapts tightly to the pill when the row tucks away. */}
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
@@ -1478,12 +1505,28 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 counts={slotCounts}
                 parts={{
                   request: folded ? (
-                    <View style={{ paddingHorizontal: space.md }}>
-                      <Tap accessibilityRole="button" onPress={() => setOpenRequest(request.id)} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, paddingHorizontal: space.md, backgroundColor: colors.raised, borderRadius: radius.lg }}>
-                        <T variant="subhead" weight="600" numberOfLines={2} style={{ flex: 1 }}>{request.kind === "secure" ? "Secure input" : shownText(request.title)}</T>
-                        <T variant="subhead" color="accentText" weight="600">{requests.length > 1 ? `Review (${requests.length})` : "Review"}</T>
-                      </Tap>
-                    </View>
+                    <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: ledgerMaxHeight }} contentContainerStyle={{ paddingHorizontal: space.md, gap: space.sm }}>
+                      {requests.length > 1 && <T variant="footnote" color="ink2">{requests.length} requests</T>}
+                      {requests.map(request => {
+                        const title = request.kind === "secure" ? "Secure input" : shownText(request.title);
+                        return <View key={request.id} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, backgroundColor: colors.raised, borderRadius: radius.lg }}>
+                          <View style={{ flex: 1 }}>
+                            <T variant="footnote" color="ink2">{(bots.get(request.botId) ?? bot)?.name}</T>
+                            <T variant="subhead" weight="600" numberOfLines={2}>{title}</T>
+                          </View>
+                          <Tap accessibilityRole="button" accessibilityLabel={`Respond: ${title}`} onPress={() => setOpenRequest(request.id)}
+                            onLayout={event => {
+                              if (returnToRequest.current !== request.id) return;
+                              returnToRequest.current = undefined;
+                              const node = findNodeHandle(event.currentTarget);
+                              if (node) AccessibilityInfo.setAccessibilityFocus(node);
+                            }}
+                            style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: space.md, backgroundColor: colors.accent, borderRadius: radius.lg }}>
+                            <T variant="subhead" color={colors.onAccent} weight="600">Respond</T>
+                          </Tap>
+                        </View>;
+                      })}
+                    </ScrollView>
                   ) : undefined,
                   side: side ? (
                     <View style={{ paddingHorizontal: space.md }}>
@@ -1545,11 +1588,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           </View>
         </View>
         </BlurTargetView>
-        {request && (
+        {canChat && requests.map(request => (
           <RequestOverlay key={request.id} request={request} bot={bots.get(request.botId) ?? bot} count={requests.length}
-            source={requestSource} folded={!!folded} onFold={foldRequest} onReveal={() => setOpenRequest(request.id)}
+            source={requestSource} folded={openRequest !== request.id} onFold={() => foldRequest(request.id)} onReveal={() => setOpenRequest(request.id)}
             fallbackHeight={visibleChatHeight} topInset={insets.top} />
-        )}
+        ))}
+        {canChat && purchase && <A2uiSurface inChat rich chatId={chatId} surface={purchase} closePurchaseReview={() => setOpenRequest(undefined)} />}
       </View>
       <Animated.View style={spacer} />
     </View>

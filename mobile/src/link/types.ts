@@ -487,7 +487,7 @@ export type Message = TaskMessageFields & {
   /** True when the message is a system receipt for a request answer (rendered as a muted line, not a person bubble). */
   receipt?: boolean;
   /** What the person answered to a request in a turn ("turn-timeline-v1"): `text` is the answer in words, never a secret. */
-  answer?: { runId: string; requestId: string; kind: AgentRequest["kind"]; title: string };
+  answer?: { runId: string; requestId: string; kind: AgentRequest["kind"]; title: string; grouped?: true };
   /** Metadata when this message was posted by a Workflow Output step. */
   fromWorkflow?: { workflowId: string; workflowName: string; runId: string };
   /** Interactive action card attached by a Workflow Output step (dispatch/dismiss + needs-you badge). */
@@ -1368,7 +1368,7 @@ export type SecureField = {
 /** A cross-host or credential permission is scoped to the bot, credential and destination shown on the card. */
 export type DispatchAction = "approve" | "today" | "remember" | "deny" | "deny_always";
 export type RequestAnswer = {
-  action: DispatchAction | "cancel" | "answer" | "accept";
+  action: DispatchAction | "cancel" | "answer" | "accept" | "submitGroup" | "draftGroup";
   /** A saved credential's reference instead of text: the computer puts the value in. */
   value?: string | CredentialRef;
   content?: Record<string, unknown>;
@@ -1465,6 +1465,7 @@ export type CredentialAuditEntry = {
   reason?: string;
 };
 export type AgentRequest = {
+  group?: import("../../../desktop/src/shared/interactionGroup").Group;
   dispatch?: true;
   /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */
   credentialGrant?: true;

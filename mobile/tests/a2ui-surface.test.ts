@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
+import { groupSurface } from "../../desktop/src/shared/interactionGroup";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
@@ -161,7 +162,10 @@ function loadSurface(
       openSpace: (spaceId: string, panelKey?: string) => calls.openedSpaces.push({ spaceId, panelKey }),
     },
   }) as {
+    pendingPurchase: (surface: A2uiSurfaceData) => boolean;
     A2uiSurface: (props: {
+      stagedDecision?: (id: string) => React.ReactNode;
+      closePurchaseReview?: () => void;
       chatId: string;
       surface: A2uiSurfaceData;
       rich: boolean;
@@ -172,6 +176,46 @@ function loadSurface(
     }) => ReturnType<typeof el>;
   };
 }
+
+test("a mixed group routes the ordered catalog cards to staged controls without A2UI actions", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface = groupSurface({ groupId: "g", revision: 2, items: [
+    { id: "permission", kind: "permission", title: "Send file?" },
+    { id: "question", kind: "question", title: "Which file?", choices: ["One", "Two"] },
+  ] });
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, stagedDecision: id => el("Staged", { id }) }));
+  t.after(screen.unmount);
+  assert.deepEqual(screen.root.root.findAllByType("Staged" as never).map(node => node.props.id), ["permission", "question"]);
+  assert.deepEqual(calls.actions, []);
+});
+
+test("a live checkout opens on order detail without triggering the payment or acting on dismissal", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, pendingPurchase } = loadSurface(calls);
+  const surface = makeSurface({ surfaceId: "payment_approval_test", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "Card", child: "body" },
+    { id: "body", component: "Column", children: ["title", "item_0", "amount_metric", "payment_review"] },
+    { id: "title", component: "Text", text: "Test store" },
+    { id: "item_0", component: "Text", text: "2 test items" },
+    { id: "amount_metric", component: "Metric", label: "Total", value: "$5 USD" },
+    { id: "payment_review", component: "Button", labelTemplate: "Review in Link", action: { event: { name: "payment_review" } } },
+  ] });
+  assert.ok(pendingPurchase(surface));
+  assert.ok(!pendingPurchase({ ...surface, state: "dismissed" }));
+  assert.ok(!pendingPurchase({ ...surface, surfaceId: "ordinary" }));
+  assert.ok(!pendingPurchase({ ...surface, components: surface.components.slice(0, -1) }));
+  let closed = 0;
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, inChat: true, closePurchaseReview: () => closed++ }));
+  t.after(screen.unmount);
+  const modal = screen.root.root.findByType("Modal" as never);
+  const labels = modal.findAllByType("T" as never).map(node => node.props.children);
+  for (const text of ["Test store", "2 test items", "$5 USD"]) assert.ok(labels.includes(text), text);
+  await act(async () => { modal.props.onRequestClose(); });
+  assert.equal(closed, 1);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.openedLinks, []);
+});
 
 test("Wallet chat and sheet use full-size controls and send only one explicit decision", async t => {
   const calls = makeCalls();
@@ -326,7 +370,7 @@ test("chat shows the complete review before opening, with one sheet title and on
   assert.equal(tree.findByType("Badge" as never).props.tone, "accent");
   assert.equal(tree.findAllByType("TextInput" as never).length, 0);
   assert.equal(tree.findAllByType("Button" as never).length, 0);
-  await act(async () => tree.findByProps({ accessibilityLabel: `Review: ${title}` }).props.onPress());
+  await act(async () => tree.findByProps({ accessibilityLabel: `Respond: ${title}` }).props.onPress());
   const modal = tree.findByType("Modal" as never);
   const [body, footer] = modal.findAllByType("ScrollView" as never);
   assert.equal(body.findAllByType("T" as never).filter(node => node.props.children === title).length, 1);

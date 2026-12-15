@@ -7,6 +7,7 @@ import * as sharedExternalAgents from "../../desktop/src/shared/externalAgents";
 import * as sharedExternalActors from "../../desktop/src/shared/externalActors";
 import * as sharedTaskViews from "../../desktop/src/shared/taskViews";
 import { mount, phoneModule } from "./render-phone";
+import { stagedSurface } from "./decision-kit";
 
 const icons = new Proxy({}, { get: (_, key) => String(key) });
 
@@ -14,6 +15,7 @@ test("phone question panel sends only the selected external decision to the orig
   const sent: unknown[] = [];
   const { "react-native": native, "@/ui": ui } = makeBaseImports();
   const { RequestPanel } = phoneModule("../src/features/chat/RequestPanel.tsx", {
+    "expo-crypto": {}, "./A2uiSurface": { A2uiSurface: stagedSurface },
     "react-native": { ...native, AccessibilityInfo: { announceForAccessibility() {} } },
     "react-native-reanimated": { default: { View: "View" }, __esModule: true, FadeInDown: { duration() {} } },
     "lucide-react-native": icons,

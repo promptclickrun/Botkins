@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
-import { cardTagTone } from "./shared/cardTone";
+import A2uiSurface from "./A2uiSurface";
+import { panelSurface } from "./shared/legacyCard";
 import {
   ArrowRight,
   CalendarClock,
@@ -31,141 +32,9 @@ const stamp = (n: number) =>
     minute: "2-digit",
   });
 export function Block({ block, title, store }: { block: PanelBlock; title?: string; /** The panel's saved state, for its custom views. */ store?: FrameStore }) {
-  switch (block.type) {
-    case "html":
-      return <HtmlFrame frame={block.frame} height={block.height} title={title} store={store} />;
-    case "markdown":
-      return (
-        <div className="panel-prose">
-          <RichText text={block.text} />
-        </div>
-      );
-    case "metric":
-      return (
-        <div className="metric">
-          <small>{block.label}</small>
-          <strong>{block.value}</strong>
-          {block.note && <small>{block.note}</small>}
-        </div>
-      );
-    case "list":
-      return (
-        <ul>
-          {block.items.map((s, i) => (
-            <li key={i}>{s}</li>
-          ))}
-        </ul>
-      );
-    case "table":
-      return (
-        <div className="panel-table">
-          <table>
-            <thead>
-              <tr>
-                {block.columns.map((s, i) => (
-                  <th key={i} scope="col">
-                    {s}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, i) => (
-                <tr key={i}>
-                  {row.map((s, j) => (
-                    <td key={j}>{s}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-    case "bars": {
-      const max = Math.max(1, ...block.items.map((b) => b.value));
-      return (
-        <figure className="bars">
-          <figcaption>{block.label}</figcaption>
-          {block.items.map((b, i) => (
-            <div key={i}>
-              <span>{b.label}</span>
-              <i>
-                <i style={{ width: (b.value / max) * 100 + "%" }} />
-              </i>
-              <b>{b.value.toLocaleString()}</b>
-            </div>
-          ))}
-        </figure>
-      );
-    }
-    case "progress":
-      return (
-        <div className="block-progress">
-          <span>
-            <small>{block.label}</small>
-            <b>{Math.round((block.value / block.max) * 100)}%</b>
-          </span>
-          <i role="progressbar" aria-label={block.label} aria-valuenow={block.value} aria-valuemin={0} aria-valuemax={block.max}>
-            <i style={{ width: (block.value / block.max) * 100 + "%" }} />
-          </i>
-          {block.note && <small>{block.note}</small>}
-        </div>
-      );
-    case "badges":
-      return (
-        <div className="block-badges">
-          {block.items.map((b, i) => (
-            <span key={i} className={"badge tone-" + cardTagTone(b.tone)}>
-              {b.label}
-            </span>
-          ))}
-        </div>
-      );
-    case "line":
-      return <LineChart block={block} />;
-  }
-}
-// Line colors follow the theme: the action color first, then the status colors.
-const seriesColors = ["var(--accent)", "var(--info)", "var(--success)", "var(--warning)", "var(--danger)", "var(--muted)"];
-function LineChart({ block }: { block: Extract<PanelBlock, { type: "line" }> }) {
-  const all = block.series.flatMap((s) => s.values);
-  const lo = Math.min(0, ...all), hi = Math.max(1, ...all);
-  const w = 320, h = 120, n = Math.max(1, block.labels.length - 1);
-  const x = (i: number) => (i / n) * w;
-  const y = (v: number) => h - ((v - lo) / (hi - lo || 1)) * h;
-  return (
-    <figure className="block-line">
-      <figcaption>{block.label}</figcaption>
-      <svg viewBox={`-4 -6 ${w + 8} ${h + 12}`} role="img" aria-label={block.label + ": " + block.series.map((s) => s.name).join(", ")}>
-        <line x1={0} x2={w} y1={y(lo)} y2={y(lo)} className="axis" />
-        {block.series.map((s, k) => (
-          <polyline
-            key={k}
-            fill="none"
-            stroke={seriesColors[k % seriesColors.length]}
-            strokeWidth={2.5}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            points={s.values.map((v, i) => x(i) + "," + y(v)).join(" ")}
-          />
-        ))}
-      </svg>
-      <div className="line-axis">
-        <small>{block.labels[0]}</small>
-        <small>{block.labels.at(-1)}</small>
-      </div>
-      {block.series.length > 1 && (
-        <div className="line-legend">
-          {block.series.map((s, k) => (
-            <small key={k}>
-              <i style={{ background: seriesColors[k % seriesColors.length] }} />
-              {s.name}
-            </small>
-          ))}
-        </div>
-      )}
-    </figure>
-  );
+  if (block.type === "html") return <HtmlFrame frame={block.frame} height={block.height} title={title} store={store} />;
+  if (block.type === "markdown") return <div className="panel-prose"><RichText text={block.text} /></div>;
+  return <A2uiSurface chatId="" surface={panelSurface(block)} />;
 }
 function RoutineForm({ panel, done }: { panel: ShownPanel; done: () => void }) {
   const [cadence, setCadence] = useState<Cadence>(() =>

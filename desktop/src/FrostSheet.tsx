@@ -1,7 +1,64 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import "./frost.css";
+
+const launchers = new WeakMap<Element, () => void>();
+
+/** Only additions to a continuously visible live chat may present. History never supplies IDs. */
+export function useLiveResponses(main: RefObject<HTMLElement | null>, target: string, online: boolean, liveIds: string[]) {
+  const tracking = useRef({ target: "", online: false, known: new Set<string>(), queue: [] as string[] });
+  const ids = JSON.stringify(liveIds);
+  useLayoutEffect(() => {
+    const root = main.current;
+    if (!root) return;
+    const state = tracking.current;
+    const visible = () => online && document.visibilityState === "visible" && document.hasFocus() && root.isConnected &&
+      root.checkVisibility({ visibilityProperty: true }) && !root.closest('[inert], [aria-hidden="true"]') &&
+      (!document.activeElement?.closest(".chat-main") || root.contains(document.activeElement));
+    const next = new Set<string>(JSON.parse(ids));
+    if (state.target !== target) state.known.clear();
+    if (state.target !== target || !state.online || !visible()) state.queue = [];
+    else {
+      state.queue = state.queue.filter(id => next.has(id));
+      for (const id of next) if (!state.known.has(id)) state.queue.push(id);
+    }
+    for (const id of next) state.known.add(id);
+    state.target = target;
+    state.online = online;
+    if (!state.queue.length) return;
+    const observer = new MutationObserver(() => present());
+    const clear = () => {
+      state.queue = [];
+      observer.disconnect();
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("visibilitychange", clear);
+    };
+    const present = () => {
+      if (!visible()) return clear();
+      if (document.querySelector('dialog[open], [role="alertdialog"], [aria-modal="true"]')) return;
+      const buttons = Array.from(root.querySelectorAll<HTMLElement>("[data-response-id]"));
+      while (state.queue.length) {
+        const id = state.queue.shift();
+        const button = buttons.find(el => el.dataset.responseId === id);
+        if (!button || !button.checkVisibility() || button.getAttribute("aria-expanded") === "true") continue;
+        const open = launchers.get(button);
+        if (open) { open(); break; }
+      }
+      if (!state.queue.length) clear();
+    };
+    present();
+    if (!state.queue.length) return;
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "aria-modal"] });
+    window.addEventListener("blur", clear);
+    document.addEventListener("visibilitychange", clear);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("visibilitychange", clear);
+    };
+  }, [main, target, online, ids]);
+}
 
 export function FrostSheet({ title, close, children, open = true }: { title: string; close: () => void; children: ReactNode; open?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -22,15 +79,28 @@ export function FrostSheet({ title, close, children, open = true }: { title: str
   );
 }
 
-export function FrostCard({ title, children, autoOpen = false, action = "Review", keepDraft = false, onMinimize }: {
+export function FrostCard({ title, children, autoOpen = false, action = "Respond", keepDraft = false, onMinimize, liveId }: {
+  liveId?: string;
   title: string; children: ReactNode | ((close: () => void) => ReactNode); autoOpen?: boolean; action?: string; keepDraft?: boolean; onMinimize?: () => void;
 }) {
   const [open, setOpen] = useState(autoOpen);
-  const close = () => { setOpen(false); onMinimize?.(); };
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    if (!button || !liveId) return;
+    launchers.set(button, () => setOpen(true));
+    return () => { launchers.delete(button); };
+  }, [liveId]);
+  const close = () => {
+    setOpen(false);
+    onMinimize?.();
+    requestAnimationFrame(() => { if (!document.querySelector("dialog[open]")) trigger.current?.focus({ preventScroll: true }); });
+  };
   return <>
-    <button type="button" className="frost-trigger" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <span>{title}</span><strong>{action}</strong>
-    </button>
+    <div className="frost-launcher">
+      <span>{title}</span>
+      <button ref={trigger} type="button" className="frost-trigger primary" data-response-id={liveId} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{action}</button>
+    </div>
     {(open || keepDraft) && <FrostSheet title={title} open={open} close={close}>
       {typeof children === "function" ? children(close) : children}
     </FrostSheet>}

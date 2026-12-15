@@ -31,7 +31,7 @@ import { writeAtomic } from "./atomic-write.mjs";
 import { join } from "node:path";
 import { Client, SSEClientTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { defineTool } from "./providers/provider.mjs";
+import { defineTool, PREPARE_INTERACTION } from "./providers/provider.mjs";
 import { displayValue } from "./display.mjs";
 import { searchPath } from "./providers/cli.mjs";
 import { composioServer, connectionResults, payloadOf } from "./composio.mjs";
@@ -1559,6 +1559,7 @@ export class McpApps {
           if (why) throw new Error(server.name + " / " + tool.name + " " + why + ", so it wasn't run.");
         };
         const defined = defineTool(name, {
+          interactionScope: !isComposio && tool.annotations?.readOnlyHint !== true && !background ? `mcp:${server.id}` : undefined,
           family: isComposio ? "composio" : ident.family,
           ...(!isComposio && { mcpServer: server.name }),
           ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
@@ -1567,11 +1568,11 @@ export class McpApps {
           parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
           // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
           skipPermission: true,
-          handler: async (args = {}) => {
+          handler: async (args = {}, invocation) => {
             // Asked again after every wait in `invoke`, right before the call goes out.
             alive();
             // The connection is found when the tool is called: a server closed since (idle) or never opened connects now.
-            return this.invoke({ bot, chat, run, task, alive }, server, tool, args);
+            return this.invoke({ bot, chat, run, task, alive, prepare: invocation?.[PREPARE_INTERACTION] === true }, server, tool, args);
           },
         });
         if (run?.proactive || run?.widgetId) {
@@ -1818,7 +1819,7 @@ export class McpApps {
    * change something asks first, as the harness asked for the server's tools before: by the chat's
    * approvals, with the same "Always allow" (desktop/interactions.mjs).
    */
-  async invoke({ bot, chat, run, task, alive = () => {}, onResult = null }, server, stored, args) {
+  async invoke({ bot, chat, run, task, alive = () => {}, onResult = null, prepare = false }, server, stored, args) {
     if (agentOriginOf(task) || agentOriginOf(run)) throw new Error("External agent requests cannot use connected apps.");
     const ident = this.identity(server);
     const background = isBackgroundTurn(chat, run);
@@ -1908,6 +1909,36 @@ export class McpApps {
     const liveRawServer = liveAllServers.find((item) => item.id === server.id) ?? server;
     const trustedComposio = this.isTrustedComposioGrantServer(liveRawServer);
     this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
+    if (prepare && (isComposio || trustedComposio || tool.annotations?.readOnlyHint === true || !chat || !task))
+      throw new Error("This tool changed. Request it separately.");
+    const validate = () => {
+      alive();
+      this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
+      if (!commit() || upstream.closed || this.upstreams.get(server.id) !== upstream || upstream.list !== live || this.relisting.get(slot))
+        throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run. Try it again.");
+    };
+    const finish = async decision => {
+      if (tool.annotations?.readOnlyHint !== true) {
+        if (!decision?.allow) throw new Error("The person didn't allow " + server.name + " / " + tool.name + ".");
+        validate();
+      }
+      checkComposioBackground();
+      let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
+      if (background && isComposio && String(tool.name || "").toUpperCase() === "COMPOSIO_SEARCH_TOOLS" && !result?.isError) {
+        result = filterComposioSearchResult(this.ws.state?.settings, result);
+      }
+      upstream = this.upstreams.get(server.id) ?? upstream;
+      if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive && !run.noViews) {
+        const told = await this.connectCards(bot, chat, run, result);
+        if (told) return told;
+      }
+      const text = resultText(result);
+      const uri = viewOf(tool);
+      if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, server, upstream, tool, uri, args, result, text }).catch(() => {});
+      if (result?.isError) throw new Error(text || "The tool failed.");
+      onResult?.(result, tool);
+      return text || "Done.";
+    };
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       let handledByRecipientGrant = false;
@@ -1969,33 +2000,12 @@ export class McpApps {
         }
       }
       if (!handledByRecipientGrant) {
-        const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
-        if (!decision.allow) throw new Error("The person didn't allow " + label + ".");
+        const request = { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false };
+        if (prepare) return { kind: "permission", request, validate, finish };
+        return finish(chat && task ? await this.ws.interactions.permission(chat, task, request) : { allow: false });
       }
-      // What was approved goes only where it was approved for, and only while the turn still runs.
-      alive();
-      // Re-verify argument-aware policy after approval wait in case scopes changed while waiting.
-      this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
-      // Nothing about the tool may have moved while the person was asked: the settings, the connection, and its list.
-      if (!commit() || upstream.closed || this.upstreams.get(server.id) !== upstream || upstream.list !== live || this.relisting.get(slot))
-        throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run. Try it again.");
     }
-    checkComposioBackground();
-    let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
-    if (background && isComposio && String(tool.name || "").toUpperCase() === "COMPOSIO_SEARCH_TOOLS" && !result?.isError) {
-      result = filterComposioSearchResult(this.ws.state?.settings, result);
-    }
-    upstream = this.upstreams.get(server.id) ?? upstream;
-    if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive && !run.noViews) {
-      const told = await this.connectCards(bot, chat, run, result);
-      if (told) return told;
-    }
-    const text = resultText(result);
-    const uri = viewOf(tool);
-    if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, server, upstream, tool, uri, args, result, text }).catch(() => {});
-    if (result?.isError) throw new Error(text || "The tool failed.");
-    onResult?.(result, tool);
-    return text || "Done.";
+    return finish({ allow: true });
   }
 
   /**

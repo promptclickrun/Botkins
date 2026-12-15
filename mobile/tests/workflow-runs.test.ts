@@ -151,7 +151,7 @@ test("RunsView renders realistic completed, failed, and waiting_approval runs wi
 
   // Waiting-approval card can submit an approval with a note.
   assert.equal(tree.findAllByType("Field" as never).length, 0);
-  await act(async () => tree.findByProps({ accessibilityLabel: "Review: Approve release" }).props.onPress());
+  await act(async () => tree.findByProps({ accessibilityLabel: "Respond: Approve release" }).props.onPress());
   const field = tree.findByType("Field" as never);
   await act(async () => field.props.onChangeText("looks good"));
   const approveButton = tree.findAllByType("Button" as never).find((b) => b.props.title === "Approve");
@@ -202,7 +202,7 @@ test("an approval opens only the requested run, even past the recent cut, and ne
   const approve = () => screen.root.root.findAllByType("Button" as never).filter((b) => b.props.title === "Approve");
   assert.equal(approve().length, 0);
   assert.ok(screen.root.root.findAllByType("Tap" as never)[0].props.accessibilityState.expanded);
-  await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Review: target" }).props.onPress());
+  await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Respond: target" }).props.onPress());
   assert.equal(approve().length, 1);
   assert.deepEqual(apiCalls.approve, []);
   await act(async () => approve()[0].props.onPress());

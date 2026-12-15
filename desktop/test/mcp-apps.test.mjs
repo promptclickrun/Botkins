@@ -10,6 +10,7 @@ import { Workspace } from "./starter.mjs";
 import { FIRST_LIST_MS, McpApps, proxyName, resultText, serverKey, Upstream, viewCsp } from "../desktop/mcp-apps.mjs";
 import { linkCapabilities } from "../desktop/runtime.mjs";
 import { MCP_URL } from "../desktop/composio.mjs";
+import { once } from "node:events";
 
 const SERVER = fileURLToPath(new URL("./fixtures/mcp-app-server.mjs", import.meta.url));
 
@@ -73,6 +74,43 @@ function setup(t, env = {}) {
   };
   return { ws, dir, bot, configs, requests, calls, turn, discovered };
 }
+
+test("the live bridge seals three connector approvals and two ask_person calls before any tool runs", { timeout: 15000 }, async t => {
+  const { ws, bot, calls, turn, discovered } = setup(t);
+  for (const name of ["second", "third"]) ws.state.mcpServers.push({ ...ws.state.mcpServers[0], name, id: name + "-id" });
+  await discovered();
+  const { chatId, run, task, tools } = await turn();
+  task.run = run;
+  const chat = ws.chat(chatId);
+  chat.approval = "ask";
+  const prepared = ws.prepareTurnTools(bot, chat, run, task, { provider: { id: "botkins" }, model: { model: "gpt-5.4", source: "chatgpt" }, mcpTools: ws.wrapToolsForUsage(bot, Object.values(tools)) });
+  const bridge = prepared.exposed.find(tool => tool.name === "tool_call");
+  const event = once(ws.events, "request", { signal: AbortSignal.timeout(6000) });
+  let continued = 0;
+  const result = bridge.handler({ calls: [
+    ...["clock", "second", "third"].map(name => ({ name: name + "__echo", args: { text: name } })),
+    { name: "ask_person", args: { question: "Which?", options: [{ label: "One" }, { label: "Two" }], allowCustom: false } },
+    { name: "ask_person", args: { question: "Caption?" } },
+  ] }).then(value => { continued++; return value; });
+  await Promise.race([event, result]);
+  const [view] = ws.interactions.snapshot();
+  assert.equal(view.group.items.length, 5);
+  const { groupId, items } = view.group;
+  const edit = { action: "draftGroup", groupId, revision: 1, requestId: items[1].id, stepId: "", indices: [0], skipped: false };
+  ws.interactions.respond(groupId, edit);
+  assert.throws(() => ws.interactions.respond(groupId, edit), /changed/);
+  ws.interactions.respond(groupId, { ...edit, revision: 2, indices: [1] });
+  assert.equal(ws.interactions.snapshot()[0].group.revision, 3);
+  assert.deepEqual([calls(), continued, chat.messages.filter(m => m.receipt).length], [0, 0, 0]);
+  const submit = { action: "submitGroup", groupId, revision: 3, submissionId: "first", responses: items.map((item, i) => ({ requestId: item.id, action: ["approve", "deny", "approve", "answer", "answer"][i], value: i === 3 ? "Two" : "A caption" })) };
+  const receipt = ws.interactions.respond(groupId, submit);
+  assert.equal(ws.interactions.respond(groupId, submit), receipt);
+  const { results } = await result;
+  assert.deepEqual(results.map(r => r.ok ? r.result : false), ["clock", false, "third", "Two", "A caption"]);
+  assert.match(results[1].error, /didn't allow/);
+  assert.deepEqual([calls(), continued, chat.messages.filter(m => m.receipt).length], [2, 1, 1]);
+  ws.active.delete(chatId);
+});
 
 test("a server is looked at once, then run by Botkins: the harness doesn't get it, the bot gets its tools for the model", async (t) => {
   const { ws, bot, configs, requests, turn, discovered } = setup(t);
