@@ -38,6 +38,10 @@ const openedChats: string[] = [];
 const heldOrder = phoneModule("../src/features/home/useHeldOrder", { "@/state/link": {} });
 const pool = [];
 const Home = phoneModule("../src/features/home/Home", {
+  "./NeedsYou": phoneModule("../src/features/home/NeedsYou", {
+    "@/ui": ui, "react-native": native, "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
+    "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
+  }),
   "@/features/all/usePlaces": places, "@/features/all/open": { openPlace: (id: string) => pushed.push(id) },
   "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
   "./useHeldOrder": heldOrder,
@@ -143,8 +147,9 @@ test("Home opens the exact request sheet and routes node jobs to node approval",
     await screen.unmount();
     useApp.setState(previous);
   });
-  const [chat, node] = screen.root.root.findAllByType("Row");
-  assert.equal(node.props.subtitle, "Alfie on Studio needs approval");
+  const [chat, node] = screen.root.root.findAllByProps({ title: "Respond" });
+  const panels = screen.root.root.findAllByType("A2uiSurface");
+  assert.ok(panels[1].props.surface.components.some(c => c.text === "Alfie on Studio needs approval"));
   chat.props.onPress();
   node.props.onPress();
   assert.deepEqual(openedChats, []);

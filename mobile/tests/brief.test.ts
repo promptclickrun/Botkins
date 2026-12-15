@@ -257,12 +257,12 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   const press = (label: string) => tree.findAllByType("Button").find(node => node.props.title === label)!.props.onPress();
   const row = (title: string) => tree.findAllByType("Row").find((node) => node.props.title === title);
   const headings = () => tree.findAllByType("T").filter(node => node.props.accessibilityRole === "header").map(node => node.props.children);
-  assert.deepEqual(headings().slice(0, 2), ["Your bots", "Needs you"]);
+  assert.deepEqual(headings().slice(0, 2), ["Your bots", "Needs you · 5"]);
   assert.equal(row("Questions")?.props.value, "3");
   assert.equal(row("Approvals")?.props.value, "2");
   assert.ok(tree.findAllByType("BotAvatar").every((node) => node.props.bot.id === "pip" && node.props.still));
   await tap("Pip, Main chat, Needs you");
-  await tap("Review 5");
+  await act(async () => press("Respond"));
   assert.equal(tree.findByType("RequestPanel").props.request.id, "ask");
   const arrived = { ...request, id: "new", time: today + 100 };
   const sync = requests => act(async () => useApp.setState({ parts: { ...data, live: { ...data.live, requests } } }));
@@ -274,7 +274,7 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   assert.equal(typeof panel.props.close, "function", "open the decision immediately without another Review button");
   await act(async () => panel.props.skip());
   assert.equal(tree.findAllByType("RequestPanel").length, 0);
-  press("Open secure input");
+  press("Respond");
   await tap("Done");
   assert.equal(row("Questions")?.props.value, "3");
   await act(async () => row("Approvals").props.onPress());
@@ -544,7 +544,7 @@ test("clear all hides only optional cards and updates across Work and Inbox; Und
   const tap = label => act(async () => tree.findByProps({ accessibilityLabel: label }).props.onPress());
   await tap("Clear all 406");
   assert.equal(inbox.root.root.findAllByProps({ title: "While you were away" }).length, 0);
-  assert.equal(inbox.root.root.findAllByProps({ accessibilityLabel: "Review 2" }).length > 0, true);
+  assert.ok(inbox.root.root.findAllByProps({ title: "Respond", variant: "accent" }).length);
   assert.equal(usePrefs.getState().inboxCleared.length, 407);
   await act(async () => useApp.setState({ parts: { ...parts, board: [...board, { ...feed, id: "new" }] } }));
   assert.equal(tree.findByProps({ title: "While you were away" }).props.value, "1");

@@ -64,10 +64,24 @@ test("duplicate quick reply labels still route to the correct local prompt", asy
 });
 
 test("Studio, boards and persistent panels cannot bypass the catalog for tables or prose", () => {
-  for (const file of ["../src/Board.tsx", "../src/SidePane.tsx", "../src/Today.tsx", "../../mobile/src/features/today/Today.tsx", "../../mobile/src/ui/Blocks.tsx"]) {
+  for (const file of ["../src/Board.tsx", "../src/SidePane.tsx", "../src/Today.tsx", "../src/GoalWorkspace.tsx", "../../mobile/src/features/today/GoalWorkspace.tsx", "../../mobile/src/features/today/Today.tsx", "../../mobile/src/ui/Blocks.tsx"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.match(source, /surface=\{panel(?:Surface|Text)\(/, file);
-    assert.doesNotMatch(source, /<table\b|<(?:Markdown|RichText) text=\{(?:item\.body|block\.text)\}/, file);
+    assert.doesNotMatch(source, /<table\b|<(?:Markdown|RichText) text=\{(?:item\.body|goal\.body|block\.text)\}/, file);
+  }
+});
+
+test("non-chat decision routes keep the exact request panel and do not reintroduce Review counters", () => {
+  for (const file of ["Pages", "Tasks", "WorkBar", "Inbox"]) {
+    const source = readFileSync(new URL(`../src/${file}.tsx`, import.meta.url), "utf8");
+    assert.match(source, /<RequestPanel\b/, file);
+    assert.doesNotMatch(source, /`Review \$\{(?:needs|decisions|requests|rows)\.length\}/, file);
+  }
+  for (const file of ["../src/desk/StudioReview", "../src/TaskDrawer", "../src/WorkflowInspector",
+    ...["work/TasksPage", "work/TaskEditor", "work/TeamWork", "home/NeedsYou", "home/InboxUpdates"].map(name => `../../mobile/src/features/${name}`)]) {
+    const source = readFileSync(new URL(`${file}.tsx`, import.meta.url), "utf8");
+    assert.match(source, /<A2uiSurface\b/, file);
+    assert.doesNotMatch(source, /<dialog\b[^>]*studio-review|`Review \$\{needs\.length\}/, file);
   }
 });
 

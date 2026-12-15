@@ -43,6 +43,11 @@ test("only fresh foreground requests open; a sheet holds the queue and stale req
   assert.equal(queue().active, undefined);
   await update(["one", "queued"]);
   assert.equal(queue().active, undefined, "neither interrupted nor queued requests may reopen on reconnect");
+  await update([], false);
+  await update(["purchase:wake"]);
+  assert.equal(queue().active, undefined, "the first synchronized wake snapshot is not a live arrival");
+  await update(["purchase:wake", "purchase:fresh"]);
+  assert.equal(queue().active, "purchase:fresh");
 });
 
 test("only the visible request measures keyboard movement, and minimizing preserves an unsent answer", async t => {
