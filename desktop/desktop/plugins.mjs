@@ -17,6 +17,7 @@ export const PLUGINS = "plugins-v1";
 export const PLUGIN_STARTS = "plugin-starts-v1";
 function limitsFor(preview) {
   const limits = [
+    "The Botkins harness (Latest) loads skills, slash commands and subagent profiles. Both Botkins engines and Pi support plugin hooks and MCP servers.",
     "Copilot loads skills, agents and commands and can run command hooks and MCP servers.",
     "Direct Claude, Codex, OpenCode and ACP sessions use plugin skills only.",
   ];
@@ -791,7 +792,7 @@ export class Plugins {
       return !!row && typeof held.revision === "string" && held.revision === (row.revision ?? basename(row.folder)) && scoped(row, botId) && this.intact(row) && this.public(row).status === "ready";
     });
   }
-  async session(bot, chat, { skillsOnly = false, liveOAuth = false } = {}) {
+  async session(bot, chat, { skillsOnly = false, liveOAuth = false, collectPrompts = false } = {}) {
     // A copy that is no longer the reviewed bytes is not used, and the app shows why.
     const scopedRows = this.records.filter((r) => scoped(r, bot.id));
     const before = scopedRows.map((r) => this.checked.get(r.folder)?.ok);
@@ -800,7 +801,7 @@ export class Plugins {
     const rows = sound.filter((r) => this.public(r).status === "ready");
     if (!rows.length) return { directories: [], mcpServers: {}, hooks: undefined };
     const plugins = rows.map((row) => (skillsOnly ? { id: row.preview.id, folder: row.folder } : this.runtimeRecord(row)));
-    const spec = pluginSession(plugins, { dir: this.ws.dir, botId: bot.id, chatId: chat.id, skillsOnly, coreHillClimber: !!this.ws.hillClimber?.enabled(bot.id), note: (line) => this.ws.pluginNote?.(chat.id, line), stops: this.stopsFor(chat.id) });
+    const spec = pluginSession(plugins, { dir: this.ws.dir, botId: bot.id, chatId: chat.id, skillsOnly, collectPrompts, coreHillClimber: !!this.ws.hillClimber?.enabled(bot.id), note: (line) => this.ws.pluginNote?.(chat.id, line), stops: this.stopsFor(chat.id) });
     if (liveOAuth && !skillsOnly) {
       for (const row of rows) {
         for (const credential of this.knownOAuthServers(row)) {
