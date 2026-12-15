@@ -280,6 +280,25 @@ try {
         r.order = await p.locator(".chat-main").innerText();
         assert.ok(r.order.indexOf("New sample") > r.order.indexOf("Intervening reply"));
         await shot("promoted");
+        const report = { surfaceId: "status", version: "1.0", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, components: [
+          { id: "root", component: "Card", child: "summary" },
+          { id: "summary", component: "Column", children: ["title", "state", "links"] },
+          { id: "title", component: "Text", variant: "h3", text: "Card outcomes and native follow-up" },
+          { id: "state", component: "Badge", label: "Native follow-up in progress" },
+          { id: "links", component: "Row", children: ["ack", "open"] },
+          { id: "ack", component: "Button", labelTemplate: "Got it", action: { event: { name: "dismiss" } } },
+          { id: "open", component: "Button", variant: "borderless", labelTemplate: "Open mobile follow-up", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org/" } } } },
+        ] };
+        chat.messages.push({ role: "assistant", text: "New report", time: Date.now(), a2uiSurfaces: [report] });
+        await p.evaluate(data => window.update(data), snap());
+        const link = p.getByRole("button", { name: "Open mobile follow-up" });
+        await expect(link).toBeVisible();
+        await expect(p.getByRole("button", { name: "Got it", exact: true })).toBeVisible();
+        await expect(p.locator('[data-response-id="surface:status"], dialog[open]')).toHaveCount(0);
+        await link.scrollIntoViewIfNeeded();
+        r.noticeLink = await measure(link);
+        assert.ok(r.noticeLink.hit);
+        await shot("notice");
       }
       if (kind === "group") assert.deepEqual(r.answer, [{ answer: "No", wasFreeform: false }, { allow: false }]);
       if (kind === "review") assert.ok(r.review, "not a protected request");

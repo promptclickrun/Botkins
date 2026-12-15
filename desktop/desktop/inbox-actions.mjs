@@ -1,116 +1,22 @@
 // An unopened chat has no transcript on Link. Project only an opaque identity, the kind of
 // decision and where to open it. Actions still go through the original chat controls and ACLs.
 import { createHash } from "node:crypto";
-import { a2uiActionReceipt, getDataAtPointer, isCardDeckStepResolved, resolveDynamicString, resolveDynamicValue, resolveQuestionCardState } from "./link/a2ui.mjs";
+import { pendingA2uiDecisions } from "./link/a2ui.mjs";
 import { a2uiPromptKind } from "./link/a2ui-prompt.mjs";
 
 const keyOf = (...ids) => createHash("sha256").update(JSON.stringify(ids)).digest("base64url").slice(0, 22);
-const inputs = new Set(["TextField", "CheckBox", "ChoicePicker", "DateTimeInput", "Slider"]);
-const acknowledgement = value => /^(?:ok(?:ay)?|got it|understood|noted|thanks|thank you|ack|acknowledged?|dismiss|close|sounds good|👍)[.!\s]*$/i.test(value.trim());
-
-function stepResolved(step, completed, model, ctx) {
-  const status = resolveDynamicString(step.status, model, ctx).trim();
-  // A bound status can reopen a step. A static "pending" yields to the saved completion.
-  if (status && typeof step.status?.["@path"] === "string") return isCardDeckStepResolved(status);
-  if (isCardDeckStepResolved(status)) return true;
-  if (Array.isArray(completed)) return completed.includes(step.id);
-  const saved = completed?.[step.id];
-  return saved === true || isCardDeckStepResolved(saved);
-}
 
 function surfaceActions(surface, at, time, rows, superseded, historical) {
-  // A workflow's resume card is another way to answer the same pendingApproval, even after
-  // the run changes state. A deleted or replaced component can remain in the flat catalog.
-  if (surface.deleted || surface.state === "dismissed" || surface.state === "dispatched" || surface.workflow?.onAction === "resume") return;
-  const components = new Map(surface.components?.map(c => [c.id, c]));
-  // Both renderers send <surface>:<source component>:<event>:<item index>. Match the
-  // recorded receipt, even for static statuses. A tap elsewhere must not retire this item.
-  const pending = (ctx, kind, id, choices) => {
-    let actionable = false;
-    let shared = false;
-    let dispatch = false;
-    for (const [source, action] of choices) {
-      const name = action?.event?.name?.trim();
-      if (!name || name === "noop") continue;
-      if (a2uiActionReceipt(surface, source, action, ctx)) return;
-      if (name === "dismiss") continue;
-      if (name === "dispatch" && !surface.dispatch?.prompt && !action.event.context?.prompt) continue;
-      if (name === "dispatch") dispatch = true;
-      actionable = true;
-      if (name !== "dispatch" && surface.allowMembers === true) shared = true;
-    }
-    if (!actionable) return;
+  // Workflow resumes already have a pendingApproval. Only the host can issue a checkout.
+  if (surface.workflow?.onAction === "resume" || (surface.surfaceId.startsWith("payment_approval_") && !surface.hostPayment)) return;
+  for (const { kind, id, scopePath, shared, dispatch } of pendingA2uiDecisions(surface)) {
     // Only retire conversational prompts from the queue, never approve, submit or close a card.
     const personal = kind !== "approval" && !dispatch && !surface.workflow && !shared;
-    if (superseded && personal) return;
-    const key = keyOf(kind, surface.surfaceId, surface.createdAt, ctx.scopePath ? [id, ctx.scopePath] : id);
+    if (superseded && personal) continue;
+    const key = keyOf(kind, surface.surfaceId, surface.createdAt, scopePath ? [id, scopePath] : id);
     rows.push({ key, kind, time: surface.createdAt ?? time, at,
       ...(historical && personal && { optional: true, revision: surface.promptAt ?? surface.createdAt ?? time }),
       ...(shared && { members: surface.workflow?.onAction ? "workflow" : "chat" }) });
-  };
-
-  // A template reuses the same component IDs in every row. Keep references and form
-  // controls together only within their rendered scope, never across sibling rows.
-  const scopes = new Map();
-  function visit(id, ctx, depth) {
-    const c = components.get(id);
-    if (!c || depth > 24) return;
-    let scope = scopes.get(ctx.scopePath);
-    if (!scope) {
-      scope = { ctx, seen: new Set(), buttons: [], form: false };
-      scopes.set(ctx.scopePath, scope);
-    }
-    if (scope.seen.has(id)) return;
-    scope.seen.add(id);
-    const child = childId => visit(childId, ctx, depth + 1);
-    if (c.component === "CardDeck" && c.steps?.length) {
-      const completed = getDataAtPointer(surface.dataModel, c.completedPath, ctx.scopePath);
-      const open = c.steps.filter(step => !stepResolved(step, completed, surface.dataModel, ctx));
-      for (const step of open) child(step.child);
-      if (!open.length) pending(ctx, "form", id, [[`${id}:complete`, c.completeAction]]);
-      return;
-    }
-    child(c.child);
-    child(c.trigger);
-    child(c.content);
-    for (const tab of c.tabs ?? []) child(tab.child);
-    if (Array.isArray(c.children)) c.children.forEach(child);
-    else if (c.children?.componentId) {
-      const { componentId, path } = c.children;
-      const items = getDataAtPointer(surface.dataModel, path, ctx.scopePath);
-      if (Array.isArray(items)) {
-        const base = path.startsWith("/") ? path.replace(/\/$/, "") : `${ctx.scopePath}/${path}`;
-        // Match the renderChildren limit on both clients. Hidden rows have no control to tap.
-        for (let i = 0; i < Math.min(items.length, 50); i++) {
-          visit(componentId, { scopePath: `${base}/${i}`, itemIndex: i }, depth + 1);
-        }
-      }
-    }
-    const status = c.component === "QuestionCard" ? resolveQuestionCardState(surface, c, surface.dataModel, ctx).status : resolveDynamicValue(c.status, surface.dataModel, ctx);
-    if (status && status !== "pending" && status !== "open") return;
-    if (inputs.has(c.component)) scope.form = true;
-    if (c.component === "Button") scope.buttons.push([id, c.action]);
-    if (c.component === "ApprovalCard") pending(ctx, "approval", id, [[`${id}:approve`, c.approveAction], [`${id}:reject`, c.rejectAction]]);
-    const label = value => resolveDynamicString(value, surface.dataModel, ctx);
-    const questions = c.component === "QuestionCard" && resolveDynamicValue(c.questions, surface.dataModel, ctx);
-    if (Array.isArray(questions) && questions.length) {
-      if (!surface.workflow && !surface.dispatch && !c.confirm && questions.every(q => Array.isArray(q?.options) &&
-          q.options.length && q.options.every(option => acknowledgement(label(option?.label))))) return;
-      pending(ctx, "question", id, [[id, c.submitAction ?? { event: { name: "question_card.submit" } }], [id, c.dismissAction]]);
-    }
-    if (c.component === "ActionRow" && Array.isArray(c.actions)) {
-      if (!surface.workflow && !surface.dispatch && c.actions.every(a => !a.confirm && a.action?.event?.name !== "dispatch" &&
-          acknowledgement(label(a.label ?? a.labelTemplate) || label(a.action?.event?.name)))) return;
-      pending(ctx, "action", id, c.actions.map((a, i) => [`${id}:${a.id ?? i}`, a.action]));
-    }
-  }
-  visit("root", { scopePath: "" }, 0);
-  for (const { ctx, form, buttons } of scopes.values()) {
-    if (form) pending(ctx, "form", "root", buttons);
-    else if (surface.hostPayment) {
-      const pay = buttons.filter(([, action]) => ["payment_wallet", "payment_review"].includes(action?.event?.name?.trim()));
-      if (pay.length) pending(ctx, "approval", "root", pay);
-    }
   }
 }
 

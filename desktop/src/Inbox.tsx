@@ -407,7 +407,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
                   <button type="button" className="inbox-item inbox-category" onClick={() => start([item])}>
                     <Face row={item} size={52} />
                     <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small>{line}</small></span>
-                    <span className="brief-act">{!item.request && item.task?.status === "review" ? "Review task" : "Respond"}<ChevronRight size={15} /></span>
+                    <span className="brief-act">{item.action ? "Review" : !item.request && item.task?.status === "review" ? "Review task" : "Respond"}<ChevronRight size={15} /></span>
                   </button>
                   {panel && item.chat && openStudio && <button type="button" className="brief-panel"
                     title={panel.title} onClick={() => openStudio(item.chat!.id, panel.id)}>Studio <ArrowUpRight size={14} /></button>}

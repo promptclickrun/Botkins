@@ -32,6 +32,19 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
    - Attach inline catalog definitions (`$schema`, `$id`, `catalogId`, `components`, `functions`) via `render_ui({ messages, inlineCatalogs })`.
    - Unknown catalogs or components automatically fall back to a safe plain-text summary + clickable action buttons and never crash.
 
+## When a card needs a response
+
+Use a status card for a notification. Add a link if there is somewhere useful to go. Omit the button row when there is nothing to do. A `dismiss` button is optional and stays on the card. Do not send a one-option `QuestionCard` to acknowledge a report.
+
+| Card intent | Chat | Inbox |
+| --- | --- | --- |
+| Status, receipt, link or acknowledgment | Inline. A single acknowledgment question shows the message without a submission form. | No decision or badge. |
+| Optional tool, picker, tracker, preference or shortcut | Use the control directly. Its own confirmation still applies. | No decision just for having controls. |
+| Unanswered question, approval, checkout review, explicit choice or form with a submit action | A response sheet collects the decision. Opening a link does not submit it. | The host projects an outstanding action for eligible people. Opening the request takes you to its original controls. |
+| Completed, dismissed or dispatched card | History, with the available receipt or destination. | No pending action. |
+
+Prefer `ApprovalCard` or `QuestionCard` for a decision. Use `ActionRow` for explicit alternatives and a named submit event for forms. The host evaluates the rendered tree, dynamic status and row-specific receipts. Clearing a suggestion never submits it. Protected checkout requires its own explicit approval.
+
 ## In-Place Mutation Loop
 
 When a user clicks an action button on a surface or background progress advances, bots update the existing card by reusing its `surfaceId` with `updateDataModel` or `updateComponents` instead of calling `createSurface` to emit a duplicate card.

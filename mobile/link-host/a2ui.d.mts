@@ -119,6 +119,14 @@ type AnswerSurface = Pick<A2uiSurfaceState, "surfaceId" | "acted">;
 export function a2uiAnswerField(comp: Record<string, unknown>, field: "selected" | "value" | "status" | "answers" | "activeIndex", data: unknown, ctx: AnswerContext): { path: string; value: unknown };
 export function a2uiActionReceipt(surface: AnswerSurface, source: string, action: unknown, ctx: AnswerContext): Record<string, unknown> | undefined;
 export function resolveDecisionStatus(surface: AnswerSurface, comp: Record<string, unknown>, data: unknown, ctx: AnswerContext): string;
+export function isA2uiAcknowledgement(surface: A2uiSurfaceState, card: Record<string, unknown>, data: unknown, ctx: AnswerContext): boolean;
+export function pendingA2uiDecisions(surface: A2uiSurfaceState, data?: Record<string, unknown>): Array<{
+  kind: "approval" | "question" | "form" | "action";
+  id: string;
+  scopePath: string;
+  shared: boolean;
+  dispatch: boolean;
+}>;
 export function resolveQuestionCardState(surface: AnswerSurface, comp: Record<string, unknown>, data: unknown, ctx: AnswerContext): {
   stepPath: string; answersPath: string; statusPath: string;
   activeIndex: number; status: string; hasAnswers: boolean;

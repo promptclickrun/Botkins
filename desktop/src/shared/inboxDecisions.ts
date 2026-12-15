@@ -57,7 +57,7 @@ export function decisionAccess(hostId: string | undefined, live: boolean, member
 type Viewer = ReturnType<typeof decisionAccess>;
 type Source = { id: string; hostId?: string; hostMember?: boolean };
 type Request = Source & { kind: string; chatId: string; ownerOnly?: boolean; nodeJob?: boolean; time?: number; detached?: boolean; expiresAt?: number;
-  choices?: string[]; options?: { label: string }[]; questions?: { options: { label: string }[] }[] };
+  freeform?: boolean; choices?: string[]; options?: { label: string }[]; questions?: { allowCustom?: boolean; options: { label: string }[] }[] };
 type Task = TaskViewTask & Source & { sharedReview?: boolean; runId?: string };
 type Workflow = Source & { status: string; workflowId: string; startedAt?: number; pendingApproval?: { nodeId: string; label: string; requestedAt?: number } | null };
 type Thread = Source & { inboxActions?: InboxAction[] };
@@ -83,7 +83,8 @@ export function currentRequest(request: Request, day = inboxDay(Date.now())) {
   if (request.expiresAt !== undefined && request.expiresAt <= Date.now()) return false;
   if (request.kind !== "question" || request.nodeJob) return true;
   const ack = (value: string) => typeof value === "string" && /^(?:ok(?:ay)?|got it|understood|noted|thanks|thank you|ack|acknowledged?|dismiss|close|sounds good|👍)[.!\s]*$/i.test(value.trim());
-  if (request.questions?.length) return !request.questions.every(q => q.options?.length && q.options.every(o => ack(o.label)));
+  if (request.questions?.length) return !request.questions.every(q => !q.allowCustom && q.options?.length && q.options.every(o => ack(o.label)));
+  if (request.freeform) return true;
   const choices = request.options?.length ? request.options.map(o => o.label) : request.choices;
   return !choices?.length || !choices.every(ack);
 }

@@ -3,6 +3,7 @@ import { chromium } from "@playwright/test";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, globSync } from "node:fs";
 import { applyA2uiMessages } from "../desktop/link/a2ui.mjs";
 import { expandRecipeToA2uiMessages } from "../desktop/link/a2ui-recipe.mjs";
+import { withInboxActions } from "../desktop/inbox-actions.mjs";
 import { overflowCases, LONG, WORD, NUM, LINK, META } from "./fixtures/a2ui-overflow-cases.mjs";
 import assert from "node:assert/strict";
 const out = process.env.OUT || "../../delta-output";
@@ -83,6 +84,14 @@ const snap = () =>
   });
 await p.evaluate(() => (window.botkins.openLink = async (url) => window.opened.push(url)));
 const report = [];
+// Fixture expectations are independent of the renderer and host classifier. In particular,
+// purchase-complete and package-tracker have optional switches, not an outstanding form.
+const reviews = new Set([
+  "QuestionCard", "ActionRow", "ApprovalCard", "01-daily-brief-desktop.json", "02-daily-brief-mobile-deck.json",
+  "03-pr-release-control.json", "08-budget-subscriptions.json", "09-bot-team-orchestrator.json",
+  "market-botkins/question-card", "market-botkins/subscription-review", "market-botkins/purchase-confirmation",
+  "market-botkins/approval-request",
+]);
 async function verify(r, s) {
   const { name: n, before: b } = r;
   const m = s.dataModel;
@@ -475,6 +484,12 @@ try {
       const r = { name, w, before: await snap(), actions: [] };
       report.push(r);
       try {
+        const [thread] = withInboxActions([{ id: "c", messages: [] }], [{ chatId: "c", status: "Working", a2uiSurfaces: [surface] }]);
+        r.review = await p.locator("dialog[open]").count();
+        r.inbox = (thread.inboxActions ?? []).map(item => item.kind);
+        assert.equal(r.review, Number(reviews.has(name)), `unexpected live presentation: ${name}`);
+        assert.equal(r.inbox.length > 0, reviews.has(name), `unexpected Inbox decision: ${name}`);
+        if (!reviews.has(name)) assert.equal(await p.locator("[data-response-id]").count(), 0);
         await verify(r, surface);
         r.pass = true;
       } catch (e) {

@@ -2,6 +2,7 @@ import { build } from "vite";
 import { chromium, expect } from "@playwright/test";
 import { defaultSettings } from "../desktop/preferences.mjs";
 import { Interactions } from "../desktop/interactions.mjs";
+import { withInboxActions } from "../desktop/inbox-actions.mjs";
 import { EventEmitter, once } from "node:events";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -1311,6 +1312,45 @@ try {
       await dialog.waitFor({ state: "hidden" });
       await expect(revCard).toHaveCount(0);
       await p.getByText(/Inbox is clear/).waitFor();
+      r.cleared = true;
+    },
+  );
+
+  await runCase(
+    () => createFullAppSession({ id: "inbox-notice", hostName: "Inbox.tsx (notice and approval)" }),
+    async ({ p, r, state, chats, shot, pushState }) => {
+      const notice = { surfaceId: "report", createdAt: Date.now(), dataModel: {}, components: [
+        { id: "root", component: "ActionRow", title: "Report ready", actions: [
+          { id: "open", label: "Open report", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org/" } } } },
+          { id: "ack", label: "Got it", action: { event: { name: "ack" } } },
+        ] },
+      ] };
+      const approval = { ...notice, surfaceId: "review", components: [
+        { id: "root", component: "ApprovalCard", title: "Publish?", approveAction: { event: { name: "publish" } } },
+      ] };
+      const deliver = async (...surfaces) => {
+        state.chats = withInboxActions(chats, [{ id: "run", chatId: chats[0].id, status: "Working", a2uiSurfaces: surfaces }]);
+        await pushState();
+      };
+      await p.goto("http://localhost/index.html");
+      const inbox = p.getByRole("region", { name: "Inbox", exact: true });
+      await inbox.waitFor();
+      const queue = inbox.locator('section[aria-label="Needs you"]');
+      const respond = inbox.getByRole("button", { name: "Respond", exact: true });
+      await deliver(notice);
+      await expect(queue).toHaveCount(0);
+      await expect(respond).toHaveCount(0);
+      await deliver(notice, approval);
+      await expect(respond).toBeVisible();
+      await expect(queue).toContainText("Approvals");
+      await expect(queue.locator(".brief-act")).toHaveText("Review");
+      await expect(queue).not.toContainText("Chat cards");
+      await shot("approval");
+      await deliver(notice, { ...approval, acted: { "review:root:approve:publish:0": {} } });
+      await expect(queue).toHaveCount(0);
+      await expect(respond).toHaveCount(0);
+      await shot("notice-only");
+      assert.equal(r.wakes, 0);
       r.cleared = true;
     },
   );

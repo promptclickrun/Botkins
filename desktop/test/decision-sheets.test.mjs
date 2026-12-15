@@ -235,18 +235,84 @@ test("desktop decision sheets", async (t) => {
     await trigger.click();
     assert.ok(await button("Request changes").isEnabled());
   });
-  await t.test("closing a nested picker returns to its parent review", async () => {
+  await t.test("an update with a link and dismissal stays inline through live arrival, history and fallback", async () => {
+    const notice = { surfaceId: "outcomes", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, components: [
+      { id: "root", component: "Card", child: "body" },
+      { id: "body", component: "Column", children: ["title", "state", "actions"] },
+      { id: "title", component: "Text", variant: "h3", text: "Card outcomes" },
+      { id: "state", component: "Badge", label: "Native retest remains" },
+      { id: "actions", component: "Row", children: ["ack", "more"] },
+      { id: "ack", component: "Button", labelTemplate: "Got it", action: { event: { name: "dismiss" } } },
+      { id: "more", component: "Button", variant: "borderless", labelTemplate: "Open mobile follow-up", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org/" } } } },
+    ] };
+    await page.evaluate(() => { window.live(); window.sent = []; window.botkins["chat.a2uiAction"] = async (_, data) => window.sent.push(data.name); });
+    await page.getByLabel("Composer").fill("Unsent note");
+    await page.evaluate(card => window.live(undefined, card), notice);
+    await page.getByText("Card outcomes", { exact: true }).first().waitFor();
+    assert.equal(await page.locator(".frost-trigger, dialog[open]").count(), 0);
+    assert.equal(await page.getByLabel("Composer").inputValue(), "Unsent note");
+    assert.ok(await button("Open mobile follow-up").isVisible());
+    await button("Got it").click();
+    await page.waitForFunction(() => window.sent.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.sent), ["dismiss"]);
+    await page.evaluate(card => window.pay({ ...card, components: [...card.components, { id: "future", component: "Unrecognized" }] }), notice);
+    await page.locator(".a2ui-fallback").waitFor();
+    assert.ok(await button("Open mobile follow-up").isVisible());
+    assert.equal(await button("Respond").count(), 0);
+  });
+  await t.test("a standalone picker opens directly and escapes back to chat", async () => {
     await page.evaluate(() => window.pay({ surfaceId: "picker", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, components: [
       { id: "root", component: "OptionList", title: "Delivery", triggerLabel: "Choose time", presentation: "sheet", options: [{ id: "a", title: "Morning" }, { id: "b", title: "Evening" }] },
     ] }));
-    await page.locator(".frost-trigger").click();
     await button("Choose time").click();
     await page.getByRole("radio", { name: /Evening/ }).waitFor();
     await page.keyboard.press("Escape");
     await button("Choose time").waitFor();
-    assert.equal(await page.locator("dialog:modal").count(), 1);
-    await page.keyboard.press("Escape");
+    assert.equal(await button("Respond").count(), 0);
     await page.locator("dialog:modal").waitFor({ state: "detached" });
+  });
+  await t.test("a reference leaves the choice live, and approving a row leaves its sibling live", async () => {
+    const card = { surfaceId: "batch", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: { jobs: [{}, {}] }, components: [
+      { id: "root", component: "Column", children: ["controls", "jobs"] },
+      { id: "controls", component: "ActionRow", title: "Confirm plan", actions: [
+        { id: "help", label: "Open report", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org/" } } } },
+        { id: "accept", label: "Accept plan", action: { event: { name: "accept" } } },
+      ] },
+      { id: "jobs", component: "List", children: { componentId: "vote", path: "/jobs" } },
+      { id: "vote", component: "ApprovalCard", title: "Publish?", approveAction: { event: { name: "publish" } } },
+    ] };
+    await page.evaluate(s => {
+      window.sent = [];
+      window.botkins.openUrl = window.botkins.openLink = window.open = () => window.sent.push("link");
+      window.botkins["chat.a2uiAction"] = async (_, data) => window.sent.push(data.actionId);
+      window.pay(s);
+    }, card);
+    await button("Respond").click();
+    await button("Open report").click();
+    await page.waitForFunction(() => window.sent.length === 1);
+    await button("Accept plan").click();
+    await button("Approve").first().click();
+    await page.waitForFunction(() => window.sent.length === 3);
+    assert.equal(await button("Approve").count(), 1);
+    await button("Approve").click();
+    await page.locator("dialog:modal").waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(() => window.sent), ["link", "batch:controls:accept:accept:0", "batch:vote:approve:publish:0", "batch:vote:approve:publish:1"]);
+  });
+  await t.test("a one-option acknowledgment reads as text; an actual question on the same surface gets its sheet", async () => {
+    const card = { surfaceId: "progress", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, components: [
+      { id: "root", component: "QuestionCard", questions: [{ id: "q", prompt: "Upload finished", description: "All files are available", options: [{ id: "ok", label: "OK" }] }] },
+    ] };
+    await page.evaluate(s => window.pay(s), card);
+    await page.getByText("All files are available").waitFor();
+    assert.equal(await page.locator("main button, dialog[open]").count(), 0);
+    card.components[0].questions[0].options.push({ id: "edit", label: "Make changes" });
+    await page.evaluate(s => window.pay(s), card);
+    await button("Respond").click();
+    await page.getByRole("radio", { name: /Make changes/ }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.evaluate(s => window.pay({ ...s, acted: { "progress:root:question_card.submit:0": {} } }), card);
+    await page.getByText("Answers sent").waitFor();
+    assert.equal(await page.locator(".frost-trigger, dialog[open]").count(), 0);
   });
   await t.test("task feedback stays inline with the previous result available on demand", async () => {
     await page.evaluate(() => window.notice());

@@ -46,7 +46,7 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
     const skip = () => setPass({ ...pass, skipped: [...pass.skipped, need.key] });
     if (embedded) return <RequestPanel key={need.key} request={request} bot={need.bot} maxHeight={Math.max(240, height - 88)}
       close={() => setPass(undefined)} skip={step.total > 1 ? skip : undefined} />;
-    const action = "task" in need.item && need.item.task.status === "review" ? "Review" : "Respond";
+    const action = "action" in need.item ? "Open request" : "task" in need.item && need.item.task.status === "review" ? "Review" : "Respond";
     const title = request?.kind === "secure" ? "Secure input" : request ? shownText(need.title) : need.title;
     return <View style={{ gap: space.sm }}>
       <QueueHeading title={`${action} ${step.position} of ${step.total}`} action="Done" onPress={() => setPass(undefined)} />

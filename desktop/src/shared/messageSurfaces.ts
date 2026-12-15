@@ -34,11 +34,13 @@ type WorkflowOptions = {
 
 export function workflowSurface(card: WorkflowCard, options: WorkflowOptions) {
   const writable = card.state === "open" && !options.readOnly;
-  const decision = writable && card.needsYou;
+  const dispatch = card.dispatch?.prompt?.trim();
+  const needsYou = card.needsYou && !!dispatch;
+  const decision = writable && needsYou;
   const blocks: WorkflowCard["blocks"] = [];
   if (card.state === "open") {
-    const label = card.needsYou ? "Needs your direction" : "No input needed";
-    blocks.push({ type: "badges", items: [{ label, tone: card.needsYou ? "accent" : "positive" }] });
+    const label = needsYou ? "Needs your direction" : "No input needed";
+    blocks.push({ type: "badges", items: [{ label, tone: needsYou ? "accent" : "positive" }] });
   }
   if (card.subtitle) blocks.push({ type: "markdown", text: card.subtitle });
   blocks.push(...card.blocks);
@@ -56,7 +58,6 @@ export function workflowSurface(card: WorkflowCard, options: WorkflowOptions) {
     children.push(id);
   };
   if (card.link?.url) button("link", card.link.label || "View comment", "borderless", { functionCall: { "@call": "openUrl", args: { url: card.link.url } } });
-  const dispatch = card.dispatch?.prompt?.trim();
   const dispatchLabel = card.dispatch?.label?.trim() || (card.dispatch?.botName ? `Dispatch to ${card.dispatch.botName}` : "Dispatch");
   if (decision) {
     surface.components[0] = {

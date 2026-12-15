@@ -5,6 +5,9 @@ test("a new route cannot pass on a refreshed inventory or sibling evidence", () 
   const source = "desktop/src/Other.tsx";
   assert.ok(affected(source, "+ return <A2uiSurface surface={extra} />;"));
   assert.ok(affected("mobile/src/features/chat/ApprovalCard.tsx", ""));
+  assert.ok(affected("mobile/src/features/home/InboxUpdates.tsx", ""));
+  assert.ok(affected("desktop/desktop/inbox-actions.mjs", ""));
+  assert.ok(affected("desktop/src/shared/inboxDecisions.ts", ""));
   const row = {
     source,
     route: "Other / new entry",

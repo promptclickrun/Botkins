@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { inboxRows, inboxCount } from "../src/inboxQueue.ts";
+import { withInboxActions } from "../desktop/inbox-actions.mjs";
 
 const now = new Date(2026, 2, 8, 16).getTime();
 mock.timers.enable({ apis: ["Date"], now });
@@ -12,6 +13,27 @@ const state = {
   bots: [{ id: "bot", name: "Scout" }], chats: [chat], projects: [{ id: "p", name: "Coast" }],
   requests: [question], tasks: [review], runs: [run], streams: {}, intents: {},
 };
+
+test("a live notice contributes no Inbox action or badge, before or after a real decision", () => {
+  const notice = { surfaceId: "notice", createdAt: now, dataModel: {}, components: [
+    { id: "root", component: "ActionRow", title: "Ready", actions: [
+      { id: "ack", label: "Got it", action: { event: { name: "ack" } } },
+      { id: "open", label: "Open follow-up", action: { functionCall: { "@call": "openUrl" } } },
+    ] },
+  ] };
+  const approval = { ...notice, surfaceId: "decision", components: [
+    { id: "root", component: "ApprovalCard", title: "Publish?", approveAction: { event: { name: "publish" } } },
+  ] };
+  function check(cards, expected) {
+    const runs = [{ ...run, a2uiSurfaces: cards }];
+    const snapshot = { ...state, requests: [], tasks: [], runs, chats: withInboxActions([chat], runs) };
+    assert.equal(inboxCount(snapshot), expected.length);
+    assert.deepEqual(inboxRows(snapshot, now).filter(row => row.action).map(row => row.action.kind), expected);
+  }
+  check([notice], []);
+  check([notice, approval], ["approval"]);
+  check([notice, { ...approval, acted: { "decision:root:approve:publish:0": {} } }], []);
+});
 
 test("shared review conversations never link an unrelated child task", () => {
   const first = { ...review, id: "first", reviewChatId: chat.id, status: "done" };
