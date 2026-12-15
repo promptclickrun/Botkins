@@ -216,7 +216,9 @@ export default function Composer({
   const triggerOpen = focused && !dismissed && !!trigger;
   const found = useMentionables(triggerOpen || /(?:^|[\s([{])#/.test(draft), chatId, botId);
   const pulls = useProjectPulls(listPulls && triggerOpen && trigger?.sigil === "#" ? chatId : undefined, trigger?.query ?? "");
-  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, found.data, members, pulls.value?.items, people, teammates) : [];
+  const records = found.data?.externalNames && trigger && draft.slice(0, trigger.start).trim()
+    ? { ...found.data, externalNames: undefined } : found.data;
+  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, records, members, pulls.value?.items, people, teammates) : [];
   // Spaces are allowed while the text still matches something.
   const mentioning = triggerOpen && (!/\s/.test(trigger!.query) || mentionChoices.length > 0 || pulls.loading);
   const mentionAt = Math.min(index, Math.max(0, mentionChoices.length - 1));

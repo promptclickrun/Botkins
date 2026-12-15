@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createElement as el, useState } from "react";
 import {
   archiveChatFromMenu,
   chatArchiveMenuAction,
@@ -14,14 +14,47 @@ import { mount, phoneModule } from "./render-phone";
 import { makeChat, threadsScreen } from "./threads-screen";
 import { findSpills } from "./yoga-layout";
 
-test("chat options group reversible actions above reset and wait for confirmation", async (t) => {
-  const { ChatOptions } = phoneModule("../src/features/chat/ChatOptions", {
+function chatOptions() {
+  return phoneModule("../src/features/chat/ChatOptions", {
     "react-native": { Modal: "Modal", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", StyleSheet: {} },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
-    "@react-native-menu/menu": { MenuView: "MenuView" },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "@/ui": { Glass: "Glass", T: "T", Row: "Row", Button: "Button", radius: {}, space: {}, tint: () => "", useTheme: () => ({ colors: {} }) },
-  });
+  }).ChatOptions;
+}
+
+test("More replaces chat options, backs up one level and dismisses the entire sheet on an outside tap", async (t) => {
+  const ChatOptions = chatOptions();
+  const picked: string[] = [];
+  const actions = [
+    { id: "changes", title: "", displayInline: true, subactions: [{ id: "changes:added", title: "+3" }] },
+    { id: "project", title: "Project", subactions: [
+      { id: "project:p", title: "Private", attributes: { disabled: true } },
+      { id: "project:", title: "No project" },
+    ] },
+  ];
+  function Menu() {
+    const [open, setOpen] = useState(true);
+    return open ? el(ChatOptions, { actions, started: false, onClose: () => setOpen(false), onPick: (id: string) => picked.push(id) }) : null;
+  }
+  const { root, unmount } = await mount(el(Menu));
+  t.after(unmount);
+  const rows = () => root.root.findAllByType("Row").map(r => r.props);
+  const press = async (title: string) => act(async () => { rows().find(r => r.title === title).onPress(); });
+  await press("More");
+  assert.deepEqual(rows().map(r => r.title), ["Back", "+3", "Project"]);
+  await press("Project");
+  assert.equal(rows().find(r => r.title === "Private").disabled, true);
+  await act(async () => root.root.findByType("Modal").props.onRequestClose());
+  await press("Back");
+  await press("More");
+  await act(async () => root.root.findByProps({ accessibilityLabel: "Dismiss chat options" }).props.onPress());
+  assert.equal(root.toJSON(), null);
+  assert.deepEqual(picked, []);
+});
+
+test("chat options group reversible actions above reset and wait for confirmation", async (t) => {
+  const ChatOptions = chatOptions();
   const picked: string[] = [];
   const options = (main: boolean, started = true, working = false) => {
     const chat = { ...makeChat({ id: "c", botId: "b", title: "Chat", main }), canvasClear: null };
@@ -33,7 +66,6 @@ test("chat options group reversible actions above reset and wait for confirmatio
   const titles = () => rows().map(r => r.title);
   assert.deepEqual(titles(), ["Find in chat", "Threads", "Clear chat", "Archive", "Details and model", "Compact context", "More", "Reset context"]);
   assert.equal(rows().at(-1).tone, "danger");
-  assert.deepEqual(root.root.findByType("MenuView").props.actions.map(a => a.id), ["pin"]);
   const press = async (title: string) => act(async () => { rows().find(r => r.title === title).onPress(); });
   const button = (title: string) => root.root.findAllByType("Button").find(b => b.props.title === title)!.props;
   for (const [title, subtitle, message] of [
@@ -63,6 +95,9 @@ test("chat options group reversible actions above reset and wait for confirmatio
   await press("Clear chat");
   await act(async () => { button("Clear chat").onPress(); });
   assert.deepEqual(picked, ["reset", "archive", "clearCanvas"]);
+  await press("More");
+  await press("Pin");
+  assert.equal(picked.at(-1), "pin");
 });
 
 const regen = { id: "regen", title: "Regenerate title", image: "sparkles" };

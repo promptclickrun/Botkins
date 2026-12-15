@@ -2359,7 +2359,7 @@ export class Workspace {
       const present = isGroup(chat) ? chat.botIds?.includes(recipeBotId) : chat.botId === recipeBotId;
       if (!present || !this.coordinator.authorCanUseBot(author, recipeBotId)) throw new Error("This card's bot is no longer available here.");
     }
-    const directExternal = /^@external:/i.test(prompt) && !agentSent && !from;
+    const directExternal = !agentSent && !from && this.teamwork.externalAddress(chat, prompt, options);
     if (directExternal) {
       if (!isOwnerOnlyChat(this, chat) || author?.memberId || also.length || context.scheduleId != null || context.panelId ||
           context.taskId || context.workflowRunId || context.recipeEvent || context.reaction || proactiveCheck || chat.workflowId || chat.taskId) {
@@ -2802,7 +2802,7 @@ export class Workspace {
     }
     const { delivery, ...messageOptions } = options;
     if (!this.active.has(chat.id) && !this.isCompacting(chat.id)) return this.send(chat.id, text, messageOptions);
-    if (!agentSent && !options.from && /^@external:/i.test(String(text).trimStart())) throw new Error("Wait for this turn to finish before addressing an external teammate directly.");
+    if (!agentSent && !options.from && this.teamwork.externalAddress(chat, String(text).trimStart(), options)) throw new Error("Wait for this turn to finish before addressing an external teammate directly.");
     if (isGroup(chat) && !chat.projectChat && options.attachments?.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     const defaultDelivery = this.state.settings.chatDisplay?.busyDelivery ?? "steer";

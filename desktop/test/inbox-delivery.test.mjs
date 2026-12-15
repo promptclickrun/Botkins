@@ -28,6 +28,43 @@ const cmd = (type, fields) => ({ version: 1, idempotencyKey: randomUUID(), type,
 const request = (text, extra) => cmd("request", { text, ...extra });
 const forbidden = { code: "FORBIDDEN" };
 
+test("a leading @name opens one Inbox conversation per chat and replies return there", async t => {
+  const fake = fakeClient();
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  const a = enroll(ws.inbox.principals);
+  const api = ws.inbox.service.external;
+  const id = ws.createChat("pip");
+  assert.deepEqual(ws.mentions.candidates(id).externalNames, ["Gus"]);
+  await ws.submit(id, "@Gus check this");
+  await ws.submit(id, "@gus, one more");
+  await ws.submit(ws.createChat("pip"), "@Gus another chat");
+  assert.equal(fake.log.sent.length, 0);
+  const jobs = api.available(a, "pip");
+  assert.equal(jobs.length, 3);
+  const first = jobs.find(j => j.message.text === "@Gus check this");
+  assert.equal(jobs.find(j => j.message.text === "@gus, one more").conversationId, first.conversationId);
+  assert.notEqual(jobs.find(j => j.message.text === "@Gus another chat").conversationId, first.conversationId);
+  answer(api, a, first);
+  await until(() => ws.state.runs.some(r => r.inbox && r.chatId === id && r.status === "Completed"));
+});
+
+test("ordinary mentions and local names stay local; ambiguous recipients are not offered or sent", async t => {
+  const fake = fakeClient();
+  const ws = new Workspace(tempDir(t), fake.client, () => {});
+  t.after(() => ws.close());
+  const id = ws.createChat("pip");
+  const a = enroll(ws.inbox.principals);
+  enroll(ws.inbox.principals, "Pip");
+  await ws.submit(id, "@Pip ask about @Gus");
+  await ws.submit(id, "@Gustav is not Gus");
+  assert.equal(fake.log.sent.length, 2);
+  enroll(ws.inbox.principals);
+  assert.equal(ws.mentions.candidates(id).externalNames, undefined);
+  assert.throws(() => ws.submit(id, "@Gus check"), /Choose one external teammate/);
+  assert.deepEqual(ws.inbox.service.external.available(a, "pip"), []);
+});
+
 test("an explicit external mention sends just the owner's text without waking a local model", async t => {
   const fake = fakeClient();
   const ws = new Workspace(tempDir(t), fake.client, () => {});
@@ -45,6 +82,22 @@ test("an explicit external mention sends just the owner's text without waking a 
   await until(() => ws.state.runs.some(r => r.inbox && r.status === "Completed"));
   assert.equal(fake.log.sent.length, 1);
   assert.equal(ws.state.runs[0].agentOrigin.name, "Gus");
+});
+
+test("a group @name checks the chat grant and sends once through its primary bot", async t => {
+  const ws = new Workspace(tempDir(t), fakeClient().client, () => {});
+  t.after(() => ws.close());
+  const a = enroll(ws.inbox.principals);
+  const id = ws.createGroupChat(["pip", "scout"]);
+  assert.equal(ws.mentions.candidates(id).externalNames, undefined);
+  const resources = { chats: { mode: "selected", ids: [id], actions: ["read", "write"] } };
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, { ...grants, resources }, owner);
+  assert.deepEqual(ws.mentions.candidates(id).externalNames, ["Gus"]);
+  await ws.submit(id, "@Gus join us");
+  assert.equal(ws.inbox.service.external.available(a, "pip").length, 1);
+  assert.deepEqual(ws.inbox.service.external.available(a, "scout"), []);
+  ws.inbox.principals.setPrincipalOverrides(a.principalId, grants, owner);
+  assert.throws(() => ws.submit(id, "@Gus again"), /Choose one external teammate/);
 });
 
 test("group asks reach a granted external teammate once and only the sender handles the result", async t => {

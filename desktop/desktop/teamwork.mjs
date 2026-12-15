@@ -19,6 +19,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
 import { externalTeammates, inboxOrigin } from "./external-inbox/tools.mjs";
 import { mentioned } from "./external-inbox/service.mjs";
+import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
 import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters } from "./computer-sequence.mjs";
@@ -476,6 +477,25 @@ export class Teamwork {
     (run.teamwork ??= []).push(entry);
     return receipt;
   }
+  localAddress(text) {
+    return /^@(everyone|all)\b/i.test(text) || this.ws.state.bots.some(b => mentioned(text, b.name));
+  }
+  privateChat(chat) {
+    return !chat.taskId && !chat.workflowId && isOwnerOnlyChat(this.ws, chat);
+  }
+  externalAddress(chat, text, options) {
+    if (/^@external:/i.test(text)) return true;
+    if (!text.startsWith("@") || options.author?.memberId || options.recipeEvent || options.proactiveCheck ||
+        options.reaction || options.scheduleId != null || options.workflowRunId || options.taskId || options.panelId ||
+        !this.privateChat(chat) || this.localAddress(text) || !this.ws.inbox.enabled) return false;
+    return this.ws.inbox.principals.listPrincipals().some(p => mentioned(text, p.profile.name));
+  }
+  externalNames(chat, bots) {
+    if (!this.enabled || !this.ws.inbox.enabled || !this.privateChat(chat)) return [];
+    const names = this.ws.inbox.principals.listPrincipals().filter(p => !this.localAddress("@" + p.profile.name) &&
+      bots.some(b => b.teamwork !== false && this.ws.inbox.service.host.canRequest(p.id, b.id, chat.id))).map(p => p.profile.name);
+    return names.filter(name => names.filter(other => mentioned("@" + name, other)).length === 1);
+  }
   mention(chat, bots, prompt) {
     const candidates = (Array.isArray(bots) ? bots : [bots]).filter(b => b && b.teamwork !== false);
     const text = this.ws.scrubOutput(prompt.replace(/^@external:/i, "@"));
@@ -487,8 +507,13 @@ export class Teamwork {
         if (this.ws.inbox.service.host.canRequest(target.id, bot.id, chat.id)) pairs.push({ bot, target });
       }
     }
-    if (pairs.length !== 1) throw new Error("Choose one external teammate who can answer in this chat.");
-    const [{ bot, target }] = pairs;
+    let route = pairs.length === 1 ? pairs[0] : undefined;
+    // A group can reach the same agent through multiple bots. Use its primary bot only for the short form.
+    if (pairs.length > 1 && !/^@external:/i.test(prompt) && pairs.every(pair => pair.target.id === pairs[0].target.id)) {
+      route = pairs.find(pair => pair.bot.id === chat.botId);
+    }
+    if (!route) throw new Error("Choose one external teammate who can answer in this chat.");
+    const { bot, target } = route;
     const time = Date.now();
     const run = { id: randomUUID(), chatId: chat.id, ...(chat.main && { forkId: chat.activeFork }), time, finished: time,
       title: text.slice(0, 100), status: "Completed", detail: "", notify: false };

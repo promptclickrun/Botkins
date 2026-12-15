@@ -168,7 +168,9 @@ export class Mentions {
         };
       });
     const files = this.roots(chat).flatMap((root) => listFiles(root.path, root.where));
+    const externalNames = this.ws.teamwork.externalNames(chat, bots);
     return {
+      ...(externalNames.length && { externalNames }),
       projects,
       tasks: taskList,
       // Wiki pages every bot in the chat may use (desktop/wiki.mjs).

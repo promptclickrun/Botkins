@@ -3824,6 +3824,7 @@ export type InstalledPlugin = PluginListing & {
 };
 export type PluginConfigValue = string | CredentialRef | null;
 export type Mentionables = {
+  externalNames?: string[];
   projects: { id: string; name: string; hint: string; current?: boolean }[];
   /** Epics and tasks from the Task Board. */
   tasks?: { id: string; title: string; kind: TaskKind; status: TaskStatus | "archived"; priority: TaskPriority; projectId?: string; hint: string }[];

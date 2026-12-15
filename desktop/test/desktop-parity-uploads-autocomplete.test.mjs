@@ -299,6 +299,8 @@ test("@ mention autocomplete matches mobile parity: teammates in one-bot chats, 
 
   // # picker surfaces Epics and Tasks with kind: "task" mentions
   const hashTasks = buildMentionOptions({ sigil: "#", query: "billing", data });
+  const external = buildMentionOptions({ sigil: "@", query: "gu", data: { ...data, externalNames: ["Gus", "Pat"] } });
+  assert.deepEqual(external.map(item => [item.token, item.hint, item.mention]), [["@Gus", "External agent", undefined]]);
   assert.equal(hashTasks.length, 1);
   assert.equal(hashTasks[0].group, "Epics");
   assert.deepEqual(hashTasks[0].mention, { kind: "task", id: "e1", label: "Billing Overhaul", taskKind: "epic", status: "later" });

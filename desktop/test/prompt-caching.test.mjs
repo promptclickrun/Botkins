@@ -369,12 +369,19 @@ test("a turn nobody watches is told once which tools it hasn't; a new tool is to
   await ws.send(chatId, "With the person");
   const taskId = ws.tasks.save({ title: "A task in this chat", botId: "pip" });
   await ws.send(chatId, "As a task", { taskId });
+  const names = ws.sessionPrompts.get("copilot:" + (ws.chat(chatId).sessionId ?? chatId)).missing;
+  const write = log.tools.get(chatId).find(tool => tool.name === "wiki_write");
+  await assert.rejects(async () => write.handler({ path: "check.md", content: "# Check\n", note: "Check access" }), /wiki_write isn't available in this turn/);
   await ws.send(chatId, "With the person again");
   await ws.send(chatId, "As a task again", { taskId });
   const sent = () => log.sent.filter(([id]) => id === chatId).map(([, prompt]) => prompt);
   const away = /\[Botkins: your tools changed\]\nNot in this turn \(still listed, but they answer that they aren't available\): ([^\n]+)\.$/.exec(sent()[1]);
   assert.ok(away, sent()[1]);
-  const names = away[1].split(", ");
+  // The prompt abbreviates long lists. Check its prefix and count against the full session record.
+  const [, shown, remaining] = /^(.*?)(?: and (\d+) more)?$/.exec(away[1]);
+  const visible = shown.split(", ");
+  assert.deepEqual(visible, names.slice(0, visible.length));
+  assert.equal(visible.length + Number(remaining ?? 0), names.length);
   for (const name of ["memory_save", "memory_forget", "wiki_write"]) assert.ok(names.includes(name), name + " is for a turn with the person there");
   for (const name of ["note_add", "note_list", "note_resolve", "memory_read", "wiki_read"]) assert.equal(names.includes(name), false, name + " works with nobody watching");
   assert.doesNotMatch(sent()[2], /your tools changed/, "the person's turn has them back, and needs no telling");

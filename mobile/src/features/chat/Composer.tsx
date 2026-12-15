@@ -650,7 +650,8 @@ export function Composer({
     note = catalog.error || undefined;
   } else if (sigil === "@") {
     // People in this chat first, then bots, then records.
-    options = [...personOptions(query, chatPeople, colors.muted), ...botOptions(query, roster, group, colors.muted), ...recordOptions(query, records.data, colors.muted)];
+    const externalNames = value.slice(0, trigger?.start).trim() ? undefined : records.data?.externalNames;
+    options = [...personOptions(query, chatPeople, colors.muted), ...botOptions(query, roster, group, colors.muted, externalNames), ...recordOptions(query, records.data, colors.muted)];
     loading = records.loading;
     note = records.error || undefined;
   } else if (sigil === "#") {
@@ -742,7 +743,7 @@ export function Composer({
       }
       setRefs(list);
     }
-    const token = option.ref ? refLabel(option.ref) : mention ? "#" + mention.label : null;
+    const token = option.externalName ? "@" + option.externalName : option.ref ? refLabel(option.ref) : mention ? "#" + mention.label : null;
     if (!token) return;
     const next = insertTag(value, trigger.start, trigger.end, token);
     replace(next.text, next.caret);

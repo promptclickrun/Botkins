@@ -23,6 +23,7 @@ export type Option = {
   leading: ReactNode;
   /** A person, bot or pull request behind an inline label. */
   ref?: RailRef;
+  externalName?: string;
   /** A record sent as a mention that the computer turns into context. */
   mention?: DraftMention;
   /** The slash command, skill, tool, or subcommand path to insert inline as a highlighted tag (without leading "/"). */
@@ -178,7 +179,7 @@ export function personOptions(query: string, people: { id: string; name: string;
 }
 
 /** The bots "@" can address: a group chat's members and "everyone", or a one-bot chat's teammates. */
-export function botOptions(query: string, roster: Bot[], group: boolean, iconColor: string): Option[] {
+export function botOptions(query: string, roster: Bot[], group: boolean, iconColor: string, externalNames: string[] = []): Option[] {
   const q = query.toLowerCase();
   const heading = group ? "Bots" : "Teammates";
   const out: Option[] = ranked(
@@ -189,6 +190,10 @@ export function botOptions(query: string, roster: Bot[], group: boolean, iconCol
   // The desktop asks every member for "@everyone" (desktop/groups.mjs, `responders`).
   if (group && roster.length > 1 && has(q, "everyone", "all"))
     out.push({ key: "bot:everyone", group: heading, title: "everyone", subtitle: "Every member answers", leading: <Users size={16} color={iconColor} strokeWidth={2.2} />, ref: { kind: "everyone" } });
+  for (const name of externalNames) {
+    if (has(q, name)) out.push({ key: "external:" + name, group: "Teammates", title: name, subtitle: "External agent",
+      leading: <Users size={16} color={iconColor} strokeWidth={2.2} />, externalName: name });
+  }
   return out;
 }
 
