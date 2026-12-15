@@ -679,7 +679,7 @@ export type Capability = { name: string; kind: "Skill" | "Tool" | "Command"; ali
 export type Catalog = { choices: Capability[]; servers: { name: string; status: string }[]; plugins: { name: string; enabled: boolean }[] };
 /** A file the phone uploaded to the computer for a message. */
 /** `uploadId` comes back from a host that keeps files by the phone's own id (a retry returns the same file). */
-export type UploadedFile = { id: string; uploadId?: string; name: string; path: string; size: number };
+export type UploadedFile = { id: string; uploadId?: string; name: string; path: string; size: number; acceptsOffset?: boolean };
 /** A pull request of the repository a chat's project works in. */
 /** "pr-panel-v2" adds the optional fields of `PullRequestMore` and a check's `url`, times and workflow (desktop/src/shared/pullRequest.ts). */
 export type PullRequestDetail = PullRequest & PullRequestMore & {
@@ -4461,7 +4461,7 @@ export type Calls = {
   "link.frame.page"(frame: string): { html: string; data: unknown };
   /** The chat a custom view's answer goes to, for a view in a Today panel. */
   "link.frame.chat"(frame: string): { chatId: string | null };
-  "link.upload"(file: { id?: string; uploadId?: string; name: string; data: string; last?: boolean; type?: string }): UploadedFile;
+  "link.upload"(file: { id?: string; uploadId?: string; offset?: number; name: string; data: string; last?: boolean; type?: string }): UploadedFile;
   /** Pull requests of the repository behind a chat's project. `available: false` says why there are none to offer. */
   "link.pullRequest"(input: { url: string }): PullAnswer<{ pull: PullRequestDetail }>;
   "link.pullRequestDiff"(input: { url: string; path: string }): PullAnswer<{ text: string }>;
@@ -4637,6 +4637,11 @@ export type Calls = {
   "link.push.test"(): void;
   /** Returns a sealed `{ probe: 1 }` card blob plus the 4-byte SHA-256 push-key fingerprint (never the raw key). */
   "link.push.sealTest"(): { sealed: string; fingerprint: string; aad: string; deviceId: string; serverId: string | null };
+  // ---- Peer-to-peer WebRTC transport signaling ("peer-v1")
+  "link.peer.config"(): { enabled: boolean; iceServers: { urls: string[]; username?: string; credential?: string }[]; iceTransportPolicy?: "all" | "relay"; maxChunkBytes: number; protocol: number };
+  "link.peer.offer"(input: { type: "offer"; sdp: string; candidates?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[] }): { peerId: string; answer: { type: "answer"; sdp: string }; candidates: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done: boolean };
+  "link.peer.candidate"(input: { peerId: string; candidates?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done?: boolean }): { candidates: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done: boolean };
+  "link.peer.close"(input: { peerId: string }): { closed: boolean };
   /** A bug report or feature request becomes an issue on the Botkins repo ("feedback-v1"). */
   /** With `diagnostics` (default true) the issue lists app, version, platform, Object ID and Device ID; false sends none of them. */
   "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string; diagnostics?: boolean; objectId?: string; deviceId?: string }): { number: number; url: string };

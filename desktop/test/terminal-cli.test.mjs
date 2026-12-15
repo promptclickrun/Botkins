@@ -382,7 +382,7 @@ test("doctor checks the computer with the service stopped, and more with it runn
   const reachable = async () => ({ status: 200 });
   const stopped = await examine({ paths, client: fakeService({ running: false }).client, env: {}, fetcher: reachable, freePort: async () => true, node: "24.1.0" });
   const names = (report) => Object.fromEntries(report.checks.map((entry) => [entry.name, entry.ok]));
-  assert.deepEqual(names(stopped), { "Node.js": true, "Data folder": null, Config: true, Service: null, "Phone link port": true, Relay: null });
+  assert.deepEqual(names(stopped), { "Node.js": true, "Data folder": null, Config: true, Service: null, "Phone link port": true, Relay: true });
   assert.equal(stopped.ok, true);
   // A port another program holds is worth knowing, with the way round it, and is no failure of this computer.
   const asked = [];

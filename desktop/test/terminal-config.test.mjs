@@ -1,7 +1,7 @@
 // The terminal host's settings (desktop/terminal/config.mjs) and its log (desktop/terminal/logs.mjs).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changed, defaults, loadConfig, parseValue, read, saveConfig, SETTINGS, validate, withSetting } from "../desktop/terminal/config.mjs";
@@ -22,13 +22,13 @@ test("every setting has a default that is valid, and a line that says what it is
     assert.ok(setting.about.length > 10, key);
   }
   assert.equal(config.link.enabled, true, "a terminal host is there to be reached by phones");
-  assert.equal(config.relay.enabled, false, "the relay is off until the person turns it on");
+  assert.equal(config.relay.enabled, true);
   assert.equal(config.secrets.source, "auto");
   assert.deepEqual(config.updates, { check: true, auto: false }, "a host looks for updates, and installs one only when asked, unless told otherwise");
 });
 
 test("a config names only what it changes, and anything wrong is said one line each", () => {
-  assert.deepEqual(validate({ name: "Studio", link: { port: 5000 } }).config, { ...defaults(), name: "Studio", link: { ...defaults().link, port: 5000 } });
+  assert.deepEqual(validate({ name: "Studio", link: { port: 5000 } }).config, { ...defaults(), name: "Studio", link: { ...defaults().link, port: 5000 }, relay: { ...defaults().relay, enabled: false } });
   const { problems } = validate({ name: 5, link: { port: 70000, bogus: true }, relay: { url: "http://example.com" }, extra: {}, secrets: { source: "tpm" }, providers: { only: ["Claude!"] } });
   assert.deepEqual(problems.sort(), [
     "extra is not a setting. Run `botkins config get` to see them all.",
@@ -58,12 +58,31 @@ test("a value typed on a command line becomes the setting's kind", () => {
   assert.equal(parseValue("secrets.keyFile", "/etc/botkins/host.key"), "/etc/botkins/host.key");
   assert.equal(parseValue("name", "true"), "true", "a name is text, whatever it looks like");
   assert.throws(() => parseValue("nope", "1"), /nope is not a setting/);
-  const next = withSetting(defaults(), "relay.enabled", true);
-  assert.equal(next.relay.enabled, true);
+  const next = withSetting(defaults(), "relay.enabled", false);
+  assert.equal(next.relay.enabled, false);
   assert.deepEqual(changed(defaults(), next), ["relay.enabled"]);
   assert.throws(() => withSetting(defaults(), "link.port", "abc"), /link\.port must be a whole number/);
   assert.throws(() => withSetting(defaults(), "link.addresses", ["not an address!"]), /link\.addresses must be a list/);
   assert.equal(read(next, "link.port"), SETTINGS["link.port"].default);
+});
+
+test("a missing terminal config uses the existing Link choice before new install defaults", (t) => {
+  const paths = terminalPaths({ root: tempDir(t), env: {} });
+  assert.equal(loadConfig(paths.config).relay.enabled, true);
+  const dir = join(paths.dataDir, "link");
+  mkdirSync(dir, { recursive: true });
+  for (const enabled of [false, true, undefined]) {
+    const url = "https://self.test";
+    writeFileSync(join(dir, "link.json"), JSON.stringify({ enabled: false, relay: { enabled, url } }));
+    const config = loadConfig(paths.config);
+    assert.equal(config.link.enabled, false);
+    assert.equal(config.relay.enabled, enabled === true);
+    assert.equal(config.relay.url, url);
+  }
+  writeFileSync(join(dir, "link.json"), JSON.stringify({ enabled: true, relay: { enabled: true, url: "invalid" } }));
+  assert.equal(loadConfig(paths.config).relay.enabled, false, "an invalid custom URL must not switch to the public relay");
+  writeFileSync(paths.config, JSON.stringify({ relay: { enabled: false, url: "https://configured.test" } }));
+  assert.equal(loadConfig(paths.config).relay.url, "https://configured.test");
 });
 
 test("the config file is the service's own, and a broken one is refused whole", (t) => {

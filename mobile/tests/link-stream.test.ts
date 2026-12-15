@@ -261,8 +261,8 @@ test("a turn keeps streaming when the phone moves from direct to relay and back"
   assert.equal(useApp.getState().texts[mine.id]?.stream, "one two three");
 });
 
-for (const [name, relay, stream] of [["direct, polled", false, false], ["direct, streamed", false, true], ["relay", true, true]] as const) {
-  test(`streamed text reaches a ${name} phone no more often than it paints (250 ms)`, async (t) => {
+for (const [name, relay, stream, low, high] of [["direct, polled", false, false, 60, 85], ["direct, streamed", false, true, 60, 85], ["relay", true, true, 40, 67]] as const) {
+  test(`streamed text reaches a ${name} phone on its healthy adaptive cadence`, async (t) => {
     const { backend, additions, client, start, advance, mine } = await setup(t, relay, { textStreaming: () => "live" }, { stream });
     client.watch([mine.id]);
     await start();
@@ -276,7 +276,7 @@ for (const [name, relay, stream] of [["direct, polled", false, false], ["direct,
     }
     const sent = additions.length - before;
     t.diagnostic(`${sent} text deliveries in 10 s`);
-    assert.ok(sent <= 41 && sent >= 30, `${sent} deliveries`);
+    assert.ok(sent >= low && sent <= high, `${sent} deliveries`);
   });
 }
 

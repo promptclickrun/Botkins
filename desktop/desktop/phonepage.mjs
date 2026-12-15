@@ -5,10 +5,8 @@
 // whether this computer can be reached from away. desktop/main.mjs gives each one a handler of
 // the same name for the app's own window.
 //
-// "Away from home": with it on, the computer keeps one outgoing connection to the Botkins relay,
-// and a phone that isn't on this network goes through it (desktop/link/relay.mjs). Messages are
-// sealed between the phone and the computer, so the relay can't read them. It is off until the
-// person turns it on, and it only runs while phone access is on.
+// New hosts allow the relay while phone access is on. Keep saved choices on upgrade.
+// The relay carries sealed messages until a direct path is available.
 import { screenStatus } from "./screenshare.mjs";
 
 /**

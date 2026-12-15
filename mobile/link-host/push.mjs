@@ -38,7 +38,7 @@ import { b64u, hkdf, random, seal } from "./crypto.mjs";
 import { proactiveSees } from "./proactive-rules.mjs";
 import { resolveRoutineTargets } from "./notify-targets.mjs";
 import { inboxWaits, waitTitle } from "./task-factory.mjs";
-import { signWithRelayKey } from "./relay.mjs";
+import { DEFAULT_RELAY_URL, signWithRelayKey } from "./relay.mjs";
 import { Failure } from "./tools.mjs";
 
 export const PUSH_INFO = "botkins/push/v1";
@@ -210,16 +210,38 @@ export function activityState(state, chatId, run, previews) {
   return { ...base, phase: "thinking", label: "Thinking" };
 }
 
+// Keep ActivityKit's required fields and routing IDs. Rebuild the state rather than
+// trying to enumerate every place a newer card might put preview text.
+function genericActivity(item) {
+  const aps = item.payload.aps;
+  const { phase, steps, startedAt, finishedAt, v, chats, more, working, asking, botkins, stopped } = aps["content-state"];
+  const label = ({ thinking: "Thinking", waiting: "Waiting", "needs-you": "Needs you", done: "Done", failed: "Stopped" })[phase] ?? "Working";
+  const state = {
+    phase, steps, startedAt, finishedAt, label, previewsOff: true,
+    v, more, working, asking, botkins, stopped,
+    chats: chats?.map(({ id, bot, phase, steps, startedAt, finishedAt }) => ({ id, bot, phase, steps, startedAt, finishedAt })),
+  };
+  const next = { ...aps, "content-state": state };
+  if (aps.attributes) {
+    const { chatId, botId, card } = aps.attributes;
+    next.attributes = { chatId, botId, card, botName: "Botkins", head: "", palette: "original", eyes: "oval", colors: [] };
+  }
+  if (aps.alert) next.alert = { title: "Botkins", body: label, sound: aps.alert.sound };
+  return { ...item, payload: { aps: next } };
+}
+
 export class Push {
   /**
    * @param store      the LinkStore (keeps each phone's tokens and choices, and the relay key)
    * @param deviceKey  (deviceId) => the phone's pairing key, or null when the phone is gone
    * @param relayUrl   () => the relay's address
+   * @param relayEnabled () => whether conversation traffic may use the relay now
    * @param snapshot   () => the app's state
    * @param attention  optional () => { focused, chatId? }: the person is looking at the computer's own window
    */
-  constructor({ store, deviceKey, relayUrl, snapshot, attention, people, changed = () => {}, fetch = globalThis.fetch, log = () => {}, now = Date.now }) {
-    Object.assign(this, { store, deviceKey, relayUrl, snapshot, attention, people, changed, fetch, log, now });
+  constructor({ store, deviceKey, relayUrl, relayEnabled = () => store.data.relay?.enabled === true, snapshot, attention, people, changed = () => {}, fetch = globalThis.fetch, log = () => {}, now = Date.now }) {
+    Object.assign(this, { store, deviceKey, relayUrl, relayEnabled, snapshot, attention, people, changed, fetch, log, now });
+    this.alertRoutes = new WeakMap(); // Local only. A queued alert may need a new seal after opt-out.
     this.seen = new Map(); // device id → when it last made a call
     this.front = new Map(); // device id → { active, chatId }
     this.lingering = new Map(); // "device:chat" → the timer that ends a finished turn's card
@@ -838,7 +860,7 @@ export class Push {
     // Include content-available on chat reply/routine/mention alerts so iOS can opportunistically
     // wake the app to pull compact chat page deltas before the person opens the thread.
     const wakeChat = !!content.c && (content.k === "reply" || content.k === "routine" || content.k === "mention");
-    return {
+    const item = {
       token: record.token,
       env: record.env,
       type: "alert",
@@ -857,6 +879,9 @@ export class Push {
         b: this.seal(deviceId, content),
       },
     };
+    const { k, c, r, nj, ti, s, p, g, d, a } = content;
+    this.alertRoutes.set(item, { deviceId, route: { k, c, r, nj, ti, s, p, g, d, ...(a && { a: { b: a.b, r: a.r } }) } });
+    return item;
   }
 
   /**
@@ -1222,14 +1247,27 @@ export class Push {
     return all;
   }
 
+  genericItem(item) {
+    if (item.type === "liveactivity") return genericActivity(item);
+    if (item.type !== "alert") return item;
+    const { aps } = item.payload;
+    const target = this.alertRoutes.get(item);
+    const b = target && this.seal(target.deviceId, { t: aps.alert.title, m: aps.alert.body, ...target.route });
+    return { ...item, payload: { aps, b } };
+  }
+
   async post(batch) {
     const key = this.store.relayKey();
     const time = Math.floor(this.now() / 1000);
-    const sends = JSON.stringify(batch);
+    // Check each batch immediately before signing. Consent can change during an earlier POST.
+    const base = String(this.relayUrl()).replace(/\/+$/, "");
+    if (!URL.canParse(base)) throw new Failure("The notification service address isn't valid.");
+    const generic = new URL(base).hostname.replace(/\.$/, "") === new URL(DEFAULT_RELAY_URL).hostname && !this.relayEnabled();
+    const sends = JSON.stringify(generic ? batch.map((item) => this.genericItem(item)) : batch);
     const body = JSON.stringify({ v: 1, key: key.publicKey, time, sig: signWithRelayKey(key, "botkins-push-v1:" + time + ":" + sends), sends });
     let response;
     try {
-      response = await this.fetch(String(this.relayUrl()).replace(/\/+$/, "") + "/v1/push", { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
+      response = await this.fetch(base + "/v1/push", { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
     } catch {
       throw new Failure("The notification service can't be reached.");
     }

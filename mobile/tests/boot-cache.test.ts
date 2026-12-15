@@ -20,6 +20,8 @@ import {
   isReady,
   parseBootCache,
   partsForCache,
+  RESUME_KEYS,
+  resumeStateOf,
   serializeBootCache,
   staleBackgroundChats,
   topologyKey,
@@ -379,5 +381,138 @@ test("staleBackgroundChats picks only changed priority and unread chats up to li
     limit: 2,
   });
   assert.deepEqual(stale, ["c-open", "c-unread-new"]);
+});
+
+const devicePairing = (serverId: string, deviceId: string, member = false): Pairing =>
+  ({ serverId, name: serverId, deviceId, ...(member && { member: true }), hosts: [], serverKey: "k", clientKey: "c", secretKey: "s" }) as unknown as Pairing;
+
+test("resume checkpoints round-trip only complete unmodified parts and respect device, role, projection and truncation", () => {
+  const versions = {
+    meta: 1, live: 2, runs: 3, asks: 4, credentials: 5, tasks: 6, team: 7, "chat:chat-a": 8,
+    bots: 10, chats: 11, settings: 12, spaces: 13, sections: 14, chatSections: 15, projects: 16,
+  };
+  const parts = hostParts("a", { chatSections: [] });
+  const cache = buildBootCache({
+    topology: "single:a",
+    primaryId: null,
+    now: NOW,
+    live: [{ serverId: "a", parts, resume: { epoch: "ep-1", deviceId: "dev-1", chatSummaryDeltas: true, versions } }],
+  })!;
+  const parsed = parseBootCache(serializeBootCache(cache)!, "single:a", NOW + 1000)!;
+  const cp = parsed.hosts[0]!.resume!;
+  assert.equal(cp.epoch, "ep-1");
+  assert.equal(cp.deviceId, "dev-1");
+  assert.equal(cp.chatSummaryDeltas, true);
+  assert.deepEqual(Object.keys(cp.have).sort(), [...RESUME_KEYS].sort());
+  for (const forbidden of ["meta", "live", "runs", "asks", "credentials", "tasks", "team", "chat:chat-a"]) {
+    assert.ok(!(forbidden in cp.have), forbidden + " must never enter resume.have");
+  }
+
+  // Exact device + role + projection matches and provides raw chatRows.
+  const ok = resumeStateOf(parsed.hosts[0], devicePairing("a", "dev-1"), { unified: false, primaryId: null, chatSummaryDeltas: true })!;
+  assert.equal(ok.epoch, "ep-1");
+  assert.equal(ok.have.chats, 11);
+  assert.equal(ok.chatSummaryDeltas, true);
+  assert.deepEqual(ok.chatRows, parsed.hosts[0]!.parts.chats);
+
+  // Wrong deviceId or member/owner role mismatch is rejected for both resume and hydration.
+  assert.equal(resumeStateOf(parsed.hosts[0], devicePairing("a", "dev-2"), { unified: false, primaryId: null, chatSummaryDeltas: true }), null);
+  assert.equal(resumeStateOf(parsed.hosts[0], devicePairing("a", "dev-1", true), { unified: false, primaryId: null, chatSummaryDeltas: true }), null);
+  assert.equal(hydrationOf(parsed, { pairings: [devicePairing("a", "dev-2")], primaryId: null, settingsHost: null, excluded: [] }), null);
+  assert.equal(hydrationOf(parsed, { pairings: [devicePairing("a", "dev-1", true)], primaryId: null, settingsHost: null, excluded: [] }), null);
+
+  // Projection mismatch omits `chats` while keeping other whole parts.
+  const legacy = resumeStateOf(parsed.hosts[0], devicePairing("a", "dev-1"), { unified: false, primaryId: null, chatSummaryDeltas: false })!;
+  assert.equal(legacy.have.chats, undefined);
+  assert.equal(legacy.have.bots, 10);
+
+  // Stripping `inboxActions` makes `chats` partial: never acknowledged in `resume.have`.
+  const withInbox = buildBootCache({
+    topology: "single:a",
+    primaryId: null,
+    now: NOW,
+    live: [{
+      serverId: "a",
+      parts: hostParts("a", { chats: [{ id: "chat-a", botId: "bot-a", title: "C", time: 100, count: 1, main: true, inboxActions: [{ id: "act-1" } as never] }] }),
+      resume: { epoch: "ep-1", deviceId: "dev-1", chatSummaryDeltas: true, versions },
+    }],
+  })!;
+  assert.equal(withInbox.hosts[0]!.resume?.have.chats, undefined);
+  assert.equal(withInbox.hosts[0]!.resume?.have.bots, 10);
+
+  // Truncating a large chat list in `serializeBootCache` drops `chats` from `resume.have` while keeping `bots`.
+  const big = "x".repeat(2000);
+  const manyChats = Array.from({ length: 600 }, (_, i) => ({ id: "c" + i, botId: "bot-a", title: big, time: i, count: 1 }));
+  const oversized = buildBootCache({
+    topology: "single:a",
+    primaryId: null,
+    now: NOW,
+    live: [{ serverId: "a", parts: hostParts("a", { chats: manyChats }), resume: { epoch: "ep-1", deviceId: "dev-1", chatSummaryDeltas: true, versions } }],
+  })!;
+  assert.equal(oversized.hosts[0]!.resume?.have.chats, 11, "untruncated cache keeps chats version");
+  const shrunk = parseBootCache(serializeBootCache(oversized, 512 * 1024)!, "single:a", NOW)!;
+  assert.equal(shrunk.hosts[0]!.resume?.have.chats, undefined, "truncated cache drops chats from resume.have");
+  assert.equal(shrunk.hosts[0]!.resume?.have.bots, 10, "untrimmed parts keep their resume versions");
+
+  // Tampered checkpoints (forbidden keys, missing part, invalid versions, bad epoch) are sanitized or dropped.
+  const tampered = JSON.parse(serializeBootCache(cache)!);
+  tampered.hosts[0].resume.have.meta = 1;
+  tampered.hosts[0].resume.have.live = 2;
+  tampered.hosts[0].resume.have.bots = -5;
+  tampered.hosts[0].resume.have.projects = "16";
+  delete tampered.hosts[0].parts.spaces;
+  const cleaned = parseBootCache(JSON.stringify(tampered), "single:a", NOW)!;
+  assert.equal("meta" in cleaned.hosts[0]!.resume!.have, false);
+  assert.equal("live" in cleaned.hosts[0]!.resume!.have, false);
+  assert.equal(cleaned.hosts[0]!.resume!.have.bots, undefined);
+  assert.equal(cleaned.hosts[0]!.resume!.have.projects, undefined);
+  assert.equal(cleaned.hosts[0]!.resume!.have.spaces, undefined, "version for missing part is dropped");
+  assert.equal(cleaned.hosts[0]!.resume!.have.settings, 12);
+
+  tampered.hosts[0].resume.epoch = "";
+  assert.equal(parseBootCache(JSON.stringify(tampered), "single:a", NOW)!.hosts[0]!.resume, undefined);
+});
+
+test("unified resumeStateOf unwraps primary chatRows and skips non-primary delta chats", () => {
+  const versions = { bots: 10, chats: 11, settings: 12, spaces: 13 };
+  const cache = buildBootCache({
+    topology: topologyKey({ unified: true, serverIds: ["cloud", "mac"] }),
+    primaryId: "cloud",
+    now: NOW,
+    live: [
+      { serverId: "cloud", parts: scoped("cloud", "cloud", hostParts("cloud")), resume: { epoch: "ep-c", deviceId: "d-c", chatSummaryDeltas: true, versions } },
+      { serverId: "mac", parts: scoped("mac", "cloud", hostParts("mac")), resume: { epoch: "ep-m", deviceId: "d-m", chatSummaryDeltas: true, versions } },
+    ],
+  })!;
+  const cloudResume = resumeStateOf(cache.hosts.find((h) => h.serverId === "cloud"), devicePairing("cloud", "d-c"), { unified: true, primaryId: "cloud", chatSummaryDeltas: true })!;
+  assert.equal(cloudResume.have.chats, 11);
+  assert.equal("hostId" in cloudResume.chatRows![0]!, false, "primary raw chatRows drop unified host tags");
+  assert.equal(cloudResume.chatRows![0]!.id, "chat-cloud");
+
+  const macResume = resumeStateOf(cache.hosts.find((h) => h.serverId === "mac"), devicePairing("mac", "d-m"), { unified: true, primaryId: "cloud", chatSummaryDeltas: true })!;
+  assert.equal(macResume.have.chats, undefined, "non-primary scoped chats skip delta resume");
+  assert.equal(macResume.have.bots, 10);
+  assert.equal(macResume.have.settings, 12);
+});
+
+test("applyParts with keep retains verified resumed parts, drops withdrawn ones, and evicts unlisted chats on 0-byte chats resume", async () => {
+  const { applyParts, useApp } = await import("../src/state/store");
+  const patch = hydrationOf(singleCache(), { pairings: [pairing("a")], primaryId: null, settingsHost: null, excluded: [] })!;
+  useApp.setState({ ...patch, chats: { ...patch.chats, "orphan-chat": view(2, "orphan-chat") }, synced: false, link: "connecting" });
+  const cachedBots = useApp.getState().parts.bots;
+  const cachedChats = useApp.getState().parts.chats;
+
+  // First live sync omitted unchanged `bots` and `chats` (verified in `keep`), and `spaces` was withdrawn (absent from `keep`).
+  const { meta, live } = hostParts("a");
+  applyParts({ meta, live } as Record<string, unknown>, { live: true, keep: new Set(["bots", "chats", "settings"]) });
+
+  const state = useApp.getState();
+  assert.equal(state.synced, true);
+  assert.strictEqual(state.parts.bots, cachedBots, "verified unchanged bots kept");
+  assert.strictEqual(state.parts.chats, cachedChats, "verified unchanged chats kept");
+  assert.equal(state.parts.spaces, undefined, "withdrawn part removed");
+  assert.ok(state.chats["chat-a"], "listed chat stays");
+  assert.equal(state.chats["orphan-chat"], undefined, "unlisted chat evicted even on 0-byte chats resume");
+  useApp.setState({ synced: false, hydrated: false, parts: {}, chats: {} });
 });
 

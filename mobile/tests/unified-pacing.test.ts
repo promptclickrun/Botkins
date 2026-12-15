@@ -1,4 +1,4 @@
-// Unified mode (two or more computers) keeps the same 250 ms text pacing as one computer, and a
+// Unified mode (two or more computers) keeps the same 100 ms text pacing as one computer, and a
 // structural change still reaches the store at once. Runs the real link.ts, batcher and store with
 // stand-ins for the native modules and the link clients.
 import assert from "node:assert/strict";
@@ -83,15 +83,14 @@ test("unified text ticks pace like one computer; a message, approval or run stat
 
   let commits = 0;
   const stop = useApp.subscribe(() => commits++);
-  // 30 text ticks over 3 s on the first computer, as unified-pacing-bench.ts sends them.
+  // Two incoming updates per paint interval should still yield one paint.
   for (let i = 1; i <= 30; i++) {
     h1.onParts({ "text:c1": { stream: "w".repeat(i), thinking: "" } });
-    t.mock.timers.tick(100);
+    t.mock.timers.tick(50);
   }
   t.mock.timers.tick(1000);
   if (process.env.PACING_COUNT) console.log("unified store commits:", commits);
-  assert.ok(commits <= 13, `30 text ticks made ${commits} store commits; one computer makes 13`);
-  assert.ok(commits >= 10, `the words still arrive every 250 ms or so (${commits} commits)`);
+  assert.ok(commits >= 14 && commits <= 16, `30 text ticks over 1.5 seconds made ${commits} store commits`);
   assert.equal(useApp.getState().texts.c1?.stream, "w".repeat(30), "the newest words reach the store");
 
   // A new message commits at once, with the words held before it.

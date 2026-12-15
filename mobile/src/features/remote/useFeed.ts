@@ -2,6 +2,7 @@
 // changed after it. One loop at a time. Each picture goes into the image slot that is not on
 // screen and takes the front only once it has been drawn, so the screen never flickers.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { relayPressure } from "@/link/relay";
 import type { ScreenBotActivity, ScreenFrame } from "@/link/types";
 import { AppState } from "react-native";
 import { readScreenFrame } from "@/state/link";
@@ -87,6 +88,7 @@ export function useFeed({ enabled, display, maxWidth, quality, gapMs = 0, once =
     void runScreenFeed({
       signal, once, gapMs, draw: present,
       read: after => readScreenFrame(computer, { display, maxWidth, quality, after, ...((once || gapMs > 0) && { wait: false }) }, signal),
+      pressure: () => (useApp.getState().route === "relay" ? relayPressure().level : 0),
       onActivity: (next) => {
         if (!signal.aborted) setActivity(next ?? null);
       },

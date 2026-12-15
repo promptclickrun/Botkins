@@ -13,7 +13,8 @@ export type FrameScheduler = {
 
 /** The least time between two store updates that hold nothing but run summaries. */
 export const SUMMARY_FLUSH_MS = 1000;
-const TEXT_FLUSH_MS = 250;
+/** Minimum paint cadence for text-only batches; matches the healthy direct reply floor (100 ms). */
+export const TEXT_FLUSH_MS = 100;
 
 const defaultScheduler: FrameScheduler = {
   schedule(fn) {

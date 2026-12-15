@@ -220,7 +220,7 @@ test("a detail sheet can follow another chat's steps while only the visible conv
   assert.ok(useApp.getState().running[sheet], "the detail sheet still has its run");
 });
 
-for (const [route, relay, stream, gap] of [["direct follow", false, true, 250], ["direct poll", false, false, 250], ["relay", true, true, 650]] as const) {
+for (const [route, relay, stream, gap] of [["direct follow", false, true, 125], ["direct poll", false, false, 125], ["relay", true, true, 200]] as const) {
   test(`${route}: reply tails arrive on the next tick without waiting for a space or another token`, async (t) => {
     const { backend, mine, client, start, advance, step, additions, wire } = await setup(t, relay, { textStreaming: () => "chunks" }, { stream });
     client.watch([mine.id]);

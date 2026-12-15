@@ -31,6 +31,7 @@ Both calls return `ShopWalletStatus` from `desktop/src/shared/shopWallet.ts`. `i
 | `client.ts` | `pair()`, `findHost()`, `LinkClient` (session, calls, sync), `LinkError`, `Pairing`. |
 | `crypto.ts` | X25519, HKDF-SHA256, ChaCha20-Poly1305 (the `@noble` packages). |
 | `relay.ts` | `relayFetch()`: the same sealed requests over the relay's socket. |
+| `peer.ts` | Optional WebRTC DataChannel peer transport (`peer-v1`) with chunked E2E Link framing and ICE policy. |
 | `pairing.ts` | `parsePairingUrl()` (the QR code's link), `normalizeHost()`, `formatCode()`. |
 | `types.ts` | Every part and every call, typed (`Parts`, `Calls`). |
 
@@ -65,6 +66,8 @@ Errors are `LinkError` with a `code`: `"code"` (wrong code), `"closed"` (the cod
 - The host keeps at most 20 paired devices.
 
 ## Sessions and calls
+
+Staged `link.upload` transfers can resume when the session advertises `uploadOffsets` and a partial receipt returns `acceptsOffset`. Include the acknowledged byte count in `offset`. Only identical numbered continuations may be retried after a lost reply.
 
 ```ts
 const client = new LinkClient(pairing, {
@@ -200,11 +203,11 @@ A working run's reasoning travels in a separate `reasoning:<chatId>` part for ea
 
 When the live thinking preview exactly matches the latest 4,000 characters of that reasoning, `text:<chatId>` carries `preview: {run, botId?}` with an empty thinking body. The phone rebuilds the preview from the indicated run and speaker and acknowledges the empty wire body. A provider-specific preview still travels as text. Sliding a reasoning preview leaves the reply cursor intact.
 
-A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 250 ms. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
+A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 125 ms when healthy, slowing smoothly under transport or bulk transfer pressure. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
 
 A host with `text-streaming-off-v1` accepts `text: false`. It sends boolean live indicators and clears any held text cursor once. Text growth alone leaves the long poll open. The finished reply arrives whole in the chat page.
 
-A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first reply text can go immediately. Later appends normally travel every 250 ms directly or 650 ms through the relay, even when other parts change. Each update includes all available reply text except a trailing high surrogate. The phone advances its cursor only by the suffix it received. Thinking chunks use sentence or line boundaries and a two-second interval. Unfinished thinking can go after six seconds or 1200 UTF-16 units. Older hosts may wait for word boundaries or use different intervals. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
+A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first reply text can go immediately. Later appends adapt to route and transport pressure: 125 ms on a healthy direct link (100-150 ms) and 200 ms on a healthy relay link (150-250 ms), stretching smoothly up to 600 ms direct or 900 ms relay when socket buffers, RTT or concurrent bulk transfers create pressure, even when other parts change. Each update includes all available reply text except a trailing high surrogate. The phone advances its cursor only by the suffix it received. Thinking chunks use sentence or line boundaries and a two-second interval. Unfinished thinking can go after six seconds or 1200 UTF-16 units. Older hosts may wait for word boundaries or use different intervals. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
 
 ### What a client may call
 
@@ -575,7 +578,9 @@ A gadget is a small device with a microphone, a speaker and maybe a screen that 
 
 ## The relay
 
-Away from the host's network a client goes through the relay (`relay.botkins.app`). The host lists it as one more address, `relay!<room>@<host>`, and `relayFetch` carries the same sealed requests over a socket. The relay sees sizes and timing, never contents. A room takes 16 client sockets at once (8 from one address). The relay is off until the person turns it on on the host.
+When allowed, the host lists the relay as one more address, `relay!<room>@<host>`, and `relayFetch` carries the same sealed requests over a socket. The relay sees sizes and timing, never contents. A room takes 16 client sockets at once (8 from one address). New hosts allow the relay while Link is enabled. Existing hosts need a saved opt-in. Opting out removes the advertised route and closes the relay sockets without changing the pairing or notification registrations.
+
+An authenticated `hosts` array replaces the saved relay entries, even when empty. An older host that omits `hosts` leaves the saved routes alone. Local discovery cannot add a relay. Direct discovery and authentication get a combined 250 ms head start. A foreground sync on a silent direct session starts relay authentication after the same delay. Only a verified session can replace the current path. Keep outstanding calls on their original session; never replay an uncertain write. A route change preserves acknowledged sync versions within the same epoch.
 
 ### Following through the relay (`sync-push-v1`)
 
@@ -591,7 +596,17 @@ A new follow or sync replaces the session's follow. On rest, stop or departure f
 
 ### Direct follow stream (`sync-stream-v1`)
 
-A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates are paced at 250 ms across direct and relay routes. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll.
+A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates adapt from 125 ms direct and 200 ms relay when healthy, slowing under backpressure or concurrent bulk transfers. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll. Relay traffic keeps the existing wire format while scheduling outbound frames by priority (`interactive` > `stream` > `screen` > `bulk`) without dropping commands, using adaptive transfer chunks over the relay and keeping only the latest screen frame per viewer.
+
+### Peer-to-peer WebRTC transport (`peer-v1`)
+
+Away from the host's network, a client on the relay route may optionally upgrade its existing paired Link session to a WebRTC DataChannel when the host advertises `peer-v1` in `meta.capabilities` and both ends have peer transport enabled with a WebRTC backend (`react-native-webrtc` on the phone, pure-JS `werift` on Node desktop and host). Direct LAN or tailnet connections are always preferred: a direct session never negotiates peer, and a peer session continues probing direct addresses and switches back to direct LAN as soon as one opens. Older hosts without `peer-v1` never receive `link.peer.*` calls and stay on the relay.
+
+**Authenticated encrypted signaling only.** Every signaling call (`link.peer.config`, `link.peer.offer`, `link.peer.candidate`, `link.peer.close`) runs as a sealed RPC inside an existing paired Link session over the base transport (refused for gadgets and browser extensions). Each host peer connection (`peerId`) is bound to `(session.id, session.deviceId)`.
+
+**ICE, STUN and TURN policy.** A sealed `link.peer.config` round trip over the candidate channel must succeed before handoff. The host keeps credentialed TURN entries local. Configure authenticated TURN independently on each endpoint. Only the default enabled Botkins relay uses `stun:stun.cloudflare.com:3478` by default. A custom host uses no public STUN service unless explicitly configured. Disabling the relay prevents new relay-based negotiations.
+
+**Preserved E2E Link and grant isolation.** The ordered DataChannel (`"botkins-link"`) carries the exact same ChaCha20-Poly1305 sealed Link RPC requests, answers, and `link.follow` push parts (`0x07`), chunked into <= 16 KiB SCTP frames. Host DataChannel calls dispatch with `via: "peer"`, which `grant.mjs` never treats as LAN (`"http"`). Client `route` remains `"relay"` while `transport` reports `"peer"`. Drops fall back to the relay on the same session; `rest()` and `stop()` close peer immediately.
 
 ## Upgrades
 

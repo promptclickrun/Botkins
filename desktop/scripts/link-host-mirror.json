@@ -47,6 +47,7 @@
     "net.mjs",
     "notify-targets.mjs",
     "parts.mjs",
+    "peer.mjs",
     "pending-sends.ts",
     "phone-alarms.d.mts",
     "phone-alarms.mjs",

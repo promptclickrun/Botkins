@@ -826,11 +826,58 @@ test("an address the computer announced is learned: tried first, saved, and used
 // ---------------------------------------------------------------------------------------------
 // Coming back after the app was in the background.
 
-test("after a wake, a path that died while the phone was away is given up in seconds, and the phone carries on another way", async () => {
+test("an authenticated direct session removes a disabled relay even when no other addresses are advertised", async (t) => {
+  const s = scene();
+  s.mode.state = "up";
+  s.computer.hosts = [];
+  const run = startClient(s, 1e9);
+  t.after(() => run.client.stop());
+  await until(() => run.client.state === "online", "direct sync");
+  assert.deepEqual(run.saved.at(-1), [DIRECT]);
+  s.mode.state = "stuck";
+  run.client.wake();
+  await wait(RELAY_HEAD_START_MS + 100);
+  assert.ok(!s.computer.seen.some(request => request.via === "relay"));
+});
+
+test("a fast hello followed by a silent direct handshake cannot delay the authenticated relay", async (t) => {
+  const s = scene();
+  s.mode.state = "up";
+  let stalled: AbortSignal | undefined;
+  const client = new LinkClient(s.pairing, {
+    fetch: async (url, init) => {
+      if (url.includes(DIRECT) && url.endsWith("/session")) {
+        stalled = init?.signal;
+        return new Promise<never>(() => {});
+      }
+      return s.fetcher(url, init);
+    }, onParts() {}, onState() {},
+  });
+  t.after(() => client.stop());
+  client.start();
+  await until(() => client.state === "online", "authenticated fallback", 1500);
+  assert.equal(client.route, "relay");
+  assert.equal(stalled?.aborted, true);
+});
+
+test("rest cancels an action waiting for its wake check", async (t) => {
+  const s = scene();
+  s.mode.state = "up";
+  const { client } = startClient(s, 1e9);
+  t.after(() => client.stop());
+  await until(() => client.state === "online", "direct sync");
+  client.wake();
+  const action = client.call("echo", "held");
+  client.rest();
+  await assert.rejects(action, /wasn't sent/);
+  assert.ok(!s.computer.seen.some(item => item.method === "echo"));
+});
+
+test("a wake races a silent direct session without waiting for the four second timeout", async () => {
   const s = scene();
   s.mode.state = "up";
   const states: LinkState[] = [];
-  const client = new LinkClient(s.pairing, { fetch: s.fetcher, onParts() {}, onState: (state) => states.push(state), probeMs: 1e9, wakeMs: 80, check: () => s.fetcher.check(80) });
+  const client = new LinkClient(s.pairing, { fetch: s.fetcher, onParts() {}, onState: (state) => states.push(state), probeMs: 1e9, check: () => s.fetcher.check(80) });
   client.start();
   try {
     await until(() => client.route === "direct" && states.includes("online"), "online on the direct path");
@@ -839,9 +886,11 @@ test("after a wake, a path that died while the phone was away is given up in sec
     s.mode.state = "stuck";
     const started = Date.now();
     client.wake();
-    await until(() => client.route === "relay", "the move to the relay", 6000);
-    assert.ok(Date.now() - started < 4000, "it did not wait out a 40-second sync (" + (Date.now() - started) + " ms)");
-    assert.equal(await client.call("echo", "back"), "back");
+    const action = client.call("echo", "back");
+    await until(() => client.route === "relay", "the move to the relay", 1500);
+    assert.ok(Date.now() - started >= RELAY_HEAD_START_MS - 10);
+    assert.equal(await action, "back");
+    assert.deepEqual(s.computer.seen.filter(item => item.method === "echo").map(item => item.via), ["relay"]);
     assert.ok(!states.includes("offline"), "the computer was never reported as unreachable");
   } finally {
     client.stop();

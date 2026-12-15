@@ -89,6 +89,7 @@
     "react-test-renderer": "19.3.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
+    "werift": "^0.29.4",
     "yauzl": "^3.4.0",
     "yoga-layout": "^3.2.1"
   }

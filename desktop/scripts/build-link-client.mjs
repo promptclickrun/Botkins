@@ -46,6 +46,7 @@ if (source !== copy) {
 const digest = sourcesDigest(copy);
 const entry = [
   'export { PROTOCOL, LinkClient, LinkError, checkJoin, findHost, findInvite, join, pair, profileConnect, startJoin } from "./client/client";',
+  'export { ChunkAssembler, DEFAULT_STUN_URL, PEER_CAPABILITY, PeerClient, PeerDisabledError, PeerTransportError, cleanIceServers, encodeChunkFrames, relayHostOf, resolveClientIceServers } from "./client/peer";',
   'export { profileApi } from "./client/profile";',
   'export { isRelayHost, relayFetch } from "./client/relay";',
   'export { DEFAULT_PORT, formatCode, normalizeCode, normalizeHost, parseJoinUrl, parsePairingUrl } from "./client/pairing";',

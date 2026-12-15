@@ -85,8 +85,6 @@ async function start(options: Record<string, unknown> = {}) {
     ...(typeof options.relay === "function" ? { relay: options.relay(relay, time) } : {}),
   });
   await link.setEnabled(true);
-  // The relay is off until someone turns it on; an object given to the constructor only overrides address, socket class and clock.
-  link.setRelay({ enabled: true });
   const key: { publicKey: string; privateKey: string } = link.store.relayKey();
   const room = roomOf(key.publicKey);
   await until(() => link.status().relay.connected, "the computer to connect");
@@ -632,8 +630,11 @@ test("the relay entry is the last host, and turning the relay off closes the soc
 
   const changes: unknown[] = [];
   link.on("status", () => changes.push(link.status().relay));
+  const oldLink = link.relayLink;
   link.setRelay({ enabled: false });
   assert.equal(link.hosts().some((host: string) => host.startsWith("relay!")), false);
+  assert.ok(!new URL(link.status().pairing.url).searchParams.get("h")!.includes("relay!"));
+  assert.equal((await oldLink.serve({ route: "hello" })).status, 503, "queued frames cannot reach the host after opt-out");
   await until(() => relay.hostOf(room) === null, "the socket to close");
   assert.deepEqual(link.status().relay, { enabled: false, connected: false, url: DEFAULT_RELAY_URL });
   assert.ok(changes.length > 0);
@@ -644,6 +645,7 @@ test("the relay entry is the last host, and turning the relay off closes the soc
   assert.equal(new LinkStore(link.store.dir).data.relay.enabled, false);
   link.setRelay({ enabled: true });
   await until(() => link.status().relay.connected, "the relay to come back");
+  assert.equal((await oldLink.serve({ route: "hello" })).status, 503, "old frames stay retired");
   assert.equal(link.hosts().at(-1), entry);
 
   // A new address moves the link at once and changes the entry's authority.
@@ -657,6 +659,9 @@ test("the relay entry is the last host, and turning the relay off closes the soc
   // Phone access off: the relay is closed with the rest, and on again opens it.
   await link.setEnabled(false);
   assert.equal(link.relayLink, null);
+  assert.equal(link.relayEntry(), null);
+  assert.equal(link.status().relay.enabled, false);
+  assert.equal(new LinkStore(link.store.dir).data.relay.enabled, true);
   await until(() => relay.hostOf(room) === null, "the socket to close with phone access");
   await link.setEnabled(true);
   await until(() => link.status().relay.connected, "the relay after phone access came back");
@@ -696,10 +701,11 @@ test("the private key stays on the computer: not in the status, a part, the pair
   await link.stop();
 });
 
-test("the relay is off until turned on, its key is made once and kept, and an old file with a token just gets a key", async () => {
+test("only a new identity defaults to relay; older files retain their choices and keys", async () => {
   const dir = scratch();
   const store = new LinkStore(dir);
-  assert.deepEqual({ enabled: store.data.relay.enabled, url: store.data.relay.url, key: store.data.relay.key }, { enabled: false, url: DEFAULT_RELAY_URL, key: null });
+  assert.equal(store.data.enabled, false);
+  assert.deepEqual(store.data.relay, { enabled: true, url: DEFAULT_RELAY_URL, key: null });
   assert.match(DEFAULT_RELAY_URL, /^https:\/\//);
   const key = store.relayKey();
   assert.match(key.publicKey, /^[A-Za-z0-9_-]{43}$/);
@@ -707,10 +713,21 @@ test("the relay is off until turned on, its key is made once and kept, and an ol
   assert.deepEqual(store.relayKey(), key);
   assert.deepEqual(new LinkStore(dir).data.relay.key, key, "kept in link.json");
   assert.notEqual(new LinkStore(scratch()).relayKey().publicKey, key.publicKey, "another computer has another");
-  assert.equal(new LinkStore(dir).data.relay.enabled, false);
+  assert.equal(new LinkStore(dir).data.relay.enabled, true);
 
   // A key whose halves don't belong together, or a damaged one, is dropped; a token from before keys is ignored.
   const saved = JSON.parse(readFileSync(join(dir, "link.json"), "utf8"));
+  for (const enabled of [undefined, false, true]) {
+    const url = "https://self.test:4433";
+    const old = scratch();
+    writeFileSync(join(old, "link.json"), JSON.stringify({ ...saved, enabled: true, relay: { enabled, key, url } }));
+    const loaded = new LinkStore(old);
+    loaded.save();
+    assert.deepEqual(new LinkStore(old).data.relay, { enabled: enabled === true, key, url });
+  }
+  const legacy = scratch();
+  writeFileSync(join(legacy, "link.json"), JSON.stringify({ ...saved, enabled: true, relay: undefined }));
+  assert.equal(new LinkStore(legacy).data.relay.enabled, false);
   for (const relay of [{ key: { publicKey: key.publicKey, privateKey: newRelayKey().privateKey } }, { key: { publicKey: "short", privateKey: "short" } }, { token: "A".repeat(43), url: 5, enabled: "yes" }, {}]) {
     const odd = scratch();
     writeFileSync(join(odd, "link.json"), JSON.stringify({ ...saved, relay }));
@@ -730,8 +747,10 @@ test("the relay is off until turned on, its key is made once and kept, and an ol
 test("an object given to the constructor only overrides address, socket class and clock: the saved on/off still decides", async () => {
   const relay = new FakeRelay();
   const link = new LinkHost({ dir: scratch(), backend: new MockBackend(), port: 0, searchPath: [], relay: { url: "https://relay.test", WebSocket: relay.WebSocket, timers: clock().timers } });
+  assert.equal(link.relayEntry(), null);
+  link.setRelay({ enabled: false });
   await link.setEnabled(true);
-  assert.equal(link.relayLink, null, "off by default, object or not");
+  assert.equal(link.relayLink, null, "the override cannot enable a declined relay");
   assert.deepEqual(link.status().relay, { enabled: false, connected: false, url: "https://relay.test" });
   assert.equal(link.hosts().some((host: string) => host.startsWith("relay!")), false);
   link.setRelay({ enabled: true });

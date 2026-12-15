@@ -119,7 +119,7 @@ Botkins is built to keep your work yours. This is how.
 | **Bots never see your passwords either.** | A bot asks for a secret with a **secure input**. It gets a one-time handle that works only for the destination you approved, and expires in five minutes. |
 | **Your password manager works.** | Link fields from 1Password, Bitwarden or Proton Pass. The value is read only when needed. |
 | **Phone links are end-to-end encrypted.** | X25519 key exchange and ChaCha20-Poly1305 seal every message. Each message number is accepted once. |
-| **The relay is blind.** | The relay is off by default. When on, it passes sealed messages only. It stores nothing and logs no content. |
+| **Relay privacy** | New installations allow the relay when phone access is on. Upgrades keep your choice. The relay cannot read your encrypted conversations. If you turn it off, Botkins push alerts use generic text. |
 | **Notifications are sealed.** | Apple and the relay see only "New message". Your phone opens the text. |
 | **You set the limits.** | Per-chat approvals, per-bot project access, and per-source phone permissions. Unwatched runs (routines, tasks, refreshes) can only read. |
 | **Bot apps are sandboxed.** | Pages that bots make have no network and no file access. Botkins asks before one opens a link. |

@@ -35,11 +35,9 @@ async function setup() {
   folders.push(dir);
   const backend = new MockBackend({ speed: 0.05 });
   const link = new LinkHost({ dir, backend, port: 0, extraHosts: ["127.0.0.1"], searchPath: [], relay: { url: "https://relay.test", WebSocket: relay.WebSocket } });
-  await link.setEnabled(true);
-  // The relay is off until the person turns it on.
   assert.equal(link.status().relay.enabled, false);
   assert.ok(!link.hosts().some(isRelayHost));
-  link.setRelay({ enabled: true });
+  await link.setEnabled(true);
   await until(() => link.status().relay.connected, "the computer to reach the relay");
   const net = { direct: true };
   // The phone's network: the real fetch for the computer's own address while `direct` holds.
@@ -166,6 +164,11 @@ test("turning the relay off on the computer cuts a phone that is away, and its o
   const away = new LinkClient(paired, { fetch: fetcher, onParts() {}, onState() {} });
   await assert.rejects(away.call("models"), /can't be reached|didn't answer/);
   away.stop();
+  link.setRelay({ enabled: true });
+  await until(() => !!relay.hostOf(room), "the original room to return");
+  const resumed = new LinkClient(paired, { fetch: fetcher, onParts() {}, onState() {} });
+  assert.ok(Array.isArray(await resumed.call("models")), "the same pairing works away again");
+  resumed.stop();
   await link.stop();
 });
 

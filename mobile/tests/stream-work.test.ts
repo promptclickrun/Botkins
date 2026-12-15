@@ -92,12 +92,12 @@ for (const [on, otherWork, relay] of [[true, false, false], [true, true, false],
     assert.equal(clockRenders, 10);
     assert.equal(timers.snapshot().fired["features/chat/useElapsedClock.ts"], 10);
     if (on) {
-      const max = relay ? 16 : 40;
-      assert.ok(perSecond.every((count) => relay ? count >= 1 && count <= 2 : count >= 3 && count <= 4));
-      assert.ok(received <= max && draws === received, "one reply render per batch, not per token");
+      const max = relay ? 67 : 85;
+      assert.ok(perSecond.every((count) => relay ? count >= 4 && count <= 7 : count >= 6 && count <= 10));
+      assert.ok(received <= max && draws <= received && received - draws <= 1, "at most one reply render per batch, not per token");
       assert.ok(wire.pushes - before.pushes + wire.syncs - before.syncs <= max + 1, "bound all deliveries including progress");
       assert.ok(updates <= max + 1 && selections <= max * 4 + 2);
-      assert.ok(lexed > 0 && lexed < (relay ? 27_000 : 54_000), "format the growing paragraph only at the route cadence");
+      assert.ok(lexed > 0 && lexed < (relay ? 85_000 : 120_000), "format the growing paragraph only at the route cadence");
     } else {
       assert.equal(received, 0);
       assert.equal(draws, 0);

@@ -26,6 +26,7 @@ import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
 import { MAX_CALL, safeName } from "./link/uploads.mjs";
 import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
 import { DIALOG_CALLS, LOCAL_ONLY, OWNER_ONLY, ownerAnswer, ownerArgs, ownerRoute, updateHost } from "./owner-calls.mjs";
+import { nodePeerOptions } from "./remote/peer-node.mjs";
 import { diffRemoteNotifications, parseScopedId } from "./unified-hosts.mjs";
 
 // A computer that sends no capability list predates these: never send it Wallet details or shop grants.
@@ -334,8 +335,9 @@ export class RemoteHosts {
    * @param options.device   { name, platform } as the host will list this app.
    * @param options.changed  Called when what the window shows changed: a host's state, or which host is in use.
    */
-  constructor({ file = null, protect = null, persistProfileKeys = true, lib, fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, device, changed = () => {}, onEvent = () => {}, log = () => {}, localDevice = () => ({ stt: false }) }) {
+  constructor({ file = null, protect = null, persistProfileKeys = true, lib, fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, peer, device, changed = () => {}, onEvent = () => {}, log = () => {}, localDevice = () => ({ stt: false }) }) {
     Object.assign(this, { file, protect, lib, fetch, WebSocket, device, onEvent, log, localDevice });
+    this.peerConfig = peer === false ? false : nodePeerOptions(peer ?? {});
     // Who else hears that the state changed (remote-live.mjs waits for a bot's reply this way).
     this.listeners = new Set();
     // Goes up whenever what the window shows changes to another computer, another connection to it, or the unified view
@@ -353,9 +355,11 @@ export class RemoteHosts {
     this.hosts = [];
     this.current = null;
     this.client = null;
+    this.activeTransport = null;
     this.parts = {};
     this.state = "idle";
     this.route = null;
+    this.transportKind = null;
     this.watching = [];
     this.unified = false;
     this.excluded = new Set();
@@ -506,6 +510,7 @@ export class RemoteHosts {
     for (const [id, slot] of this.pool) {
       if (!wanted.has(id)) {
         slot.client.stop();
+        slot.relayTransport?.rest?.({ force: true });
         this.pool.delete(id);
       }
     }
@@ -515,10 +520,12 @@ export class RemoteHosts {
         if (existing.state !== "online" && existing.state !== "connecting") existing.client.wake("network");
         continue;
       }
-      const slot = { host, client: null, parts: {}, state: "connecting", route: null, watching: [], initialized: false };
       const transport = this.transport();
+      const slot = { host, client: null, relayTransport: transport, parts: {}, state: "connecting", route: null, transport: null, watching: [], initialized: false };
       const client = new this.lib.LinkClient(host.pairing, {
         fetch: transport,
+        hedgeOffsetMs: Math.min(250, this.pool.size * 40),
+        peer: this.peerConfig,
         check: (entry) => transport.check?.(undefined, entry),
         onParts: (parts) => {
           if (this.pool.get(host.id)?.client !== client) return;
@@ -553,6 +560,11 @@ export class RemoteHosts {
           slot.route = route;
           this.changed();
         },
+        onTransport: (kind) => {
+          if (this.pool.get(host.id)?.client !== client) return;
+          slot.transport = kind;
+          this.changed();
+        },
       });
       slot.client = client;
       this.pool.set(host.id, slot);
@@ -560,7 +572,10 @@ export class RemoteHosts {
     }
   }
   stopPool() {
-    for (const slot of this.pool.values()) slot.client.stop();
+    for (const slot of this.pool.values()) {
+      slot.client.stop();
+      slot.relayTransport?.rest?.({ force: true });
+    }
     this.pool.clear();
   }
   stopAll() {
@@ -587,6 +602,7 @@ export class RemoteHosts {
           name,
           state: slot.state,
           route: slot.route,
+          ...(slot.transport && { transport: slot.transport }),
           version: slot.parts.meta?.version ?? null,
           capabilities: slot.parts.meta?.capabilities ?? [],
           ...(host.member && { member: true }),
@@ -607,6 +623,7 @@ export class RemoteHosts {
         name: text(slot?.parts.meta?.name) || host.name,
         state: slot?.state ?? "idle",
         route: slot?.route ?? null,
+        ...(slot?.transport && { transport: slot.transport }),
         version: slot?.parts.meta?.version ?? null,
         capabilities: slot?.parts.meta?.capabilities ?? [],
         bots: Array.isArray(slot?.parts.bots) ? slot.parts.bots.filter((b) => !b.hidden).length : 0,
@@ -676,7 +693,11 @@ export class RemoteHosts {
   list() {
     return this.hosts.map((host) => {
       const slot = this.pool.get(host.id);
-      const active = slot ? { parts: slot.parts, state: slot.state, route: slot.route } : host.id === this.current ? { parts: this.parts, state: this.state, route: this.route } : null;
+      const active = slot
+        ? { parts: slot.parts, state: slot.state, route: slot.route, transport: slot.transport }
+        : host.id === this.current
+          ? { parts: this.parts, state: this.state, route: this.route, transport: this.transportKind }
+          : null;
       const team = active ? text(active.parts.team?.team?.name) || host.team : host.team;
       return {
         id: host.id,
@@ -686,7 +707,7 @@ export class RemoteHosts {
         ...(team && { team }),
         current: !this.unified && host.id === this.current,
         included: !this.excluded.has(host.id),
-        ...(active && { state: active.state, route: active.route, version: active.parts.meta?.version, capabilities: active.parts.meta?.capabilities ?? [] }),
+        ...(active && { state: active.state, route: active.route, ...(active.transport && { transport: active.transport }), version: active.parts.meta?.version, capabilities: active.parts.meta?.capabilities ?? [] }),
       };
     });
   }
@@ -788,6 +809,7 @@ export class RemoteHosts {
       name: text(this.parts.meta?.name) || host.name,
       state: this.state,
       route: this.route,
+      ...(this.transportKind && { transport: this.transportKind }),
       version: this.parts.meta?.version ?? null,
       capabilities: this.parts.meta?.capabilities ?? [],
       ...(host.member && { member: true }),
@@ -941,15 +963,20 @@ export class RemoteHosts {
     let pairing;
     const unreached = "The other computer couldn't be reached. Check the address, and that both are on the same network.";
     const said = { code: "That code isn't right. Check it on the other computer.", closed: "That code is no longer open. Start pairing again on the other computer.", protocol: "The two apps are different versions. Update Botkins on both computers.", offline: unreached, "not-found": unreached };
-    for (let attempt = 1; !pairing; attempt++) {
-      try {
-        pairing = await this.lib.pair(this.transport(), target, { name: text(name) || text(this.device?.name) || "Computer", platform: this.device?.platform ?? process.platform, kind: "desktop" });
-      } catch (error) {
-        // A computer that is busy can be slow to answer the first time: asked again, twice at most.
-        // Nothing reached it, so no try of the code was used.
-        if ((error?.code === "offline" || error?.code === "not-found") && attempt < 3) continue;
-        throw new Error(said[error?.code] ?? String(error?.message ?? error));
+    const pairTransport = this.transport();
+    try {
+      for (let attempt = 1; !pairing; attempt++) {
+        try {
+          pairing = await this.lib.pair(pairTransport, target, { name: text(name) || text(this.device?.name) || "Computer", platform: this.device?.platform ?? process.platform, kind: "desktop" });
+        } catch (error) {
+          // A computer that is busy can be slow to answer the first time: asked again, twice at most.
+          // Nothing reached it, so no try of the code was used.
+          if ((error?.code === "offline" || error?.code === "not-found") && attempt < 3) continue;
+          throw new Error(said[error?.code] ?? String(error?.message ?? error));
+        }
       }
+    } finally {
+      pairTransport.rest?.({ force: true });
     }
     // Paired with this host before: the name the person gave it here is kept.
     const earlier = this.hosts.find((host) => host.id === pairing.serverId);
@@ -1045,14 +1072,20 @@ export class RemoteHosts {
   }
   stop() {
     const client = this.client;
+    const transport = this.activeTransport;
+    this.activeTransport = null;
     if (client) this.selection++;
     const stoppingScreen = this.stopScreen();
-    if (stoppingScreen) void stoppingScreen.finally(() => client?.stop());
-    else client?.stop();
+    if (stoppingScreen) void stoppingScreen.finally(() => { client?.stop(); transport?.rest?.({ force: true }); });
+    else {
+      client?.stop();
+      transport?.rest?.({ force: true });
+    }
     this.client = null;
     this.parts = {};
     this.state = "idle";
     this.route = null;
+    this.transportKind = null;
     this.watching = [];
   }
   /** Shows a host in the window (its id), or this computer (null). */
@@ -1082,9 +1115,10 @@ export class RemoteHosts {
     this.state = "connecting";
     this.save();
     let initialized = false;
-    const transport = this.transport();
+    const transport = (this.activeTransport = this.transport());
     const client = (this.client = new this.lib.LinkClient(host.pairing, {
       fetch: transport,
+      peer: this.peerConfig,
       check: (entry) => transport.check?.(undefined, entry),
       onParts: (parts) => {
         if (this.client !== client) return;
@@ -1115,6 +1149,11 @@ export class RemoteHosts {
       onRoute: (route) => {
         if (this.client !== client) return;
         this.route = route;
+        this.changed();
+      },
+      onTransport: (kind) => {
+        if (this.client !== client) return;
+        this.transportKind = kind;
         this.changed();
       },
     }));
@@ -1493,24 +1532,39 @@ export class RemoteHosts {
     }
     const handle = await open(filePath, "r");
     try {
-      const buffer = Buffer.allocUnsafe(Math.min(UPLOAD_CHUNK_BYTES, info.size));
+      const relay = client.route === "relay";
+      const minChunk = relay ? 64 * 1024 : 192 * 1024;
+      const maxChunk = Math.min(UPLOAD_CHUNK_BYTES, relay ? 384 * 1024 : 2 * 1024 * 1024);
+      let chunkSize = Math.min(maxChunk, relay ? 192 * 1024 : 768 * 1024);
+      const buffer = Buffer.allocUnsafe(Math.min(maxChunk, info.size));
       let offset = 0;
       let id;
       let lastResult;
       while (offset < info.size) {
-        const toRead = Math.min(buffer.length, info.size - offset);
+        const toRead = Math.min(chunkSize, buffer.length, info.size - offset);
         const { bytesRead } = await handle.read(buffer, 0, toRead, offset);
         if (bytesRead <= 0) break;
         offset += bytesRead;
         const last = offset >= info.size;
         const data = buffer.subarray(0, bytesRead).toString("base64");
+        const started = Date.now();
         try {
           lastResult = await client.call("link.upload", { ...(id ? { id } : {}), name: displayName, data, last });
         } catch (error) {
           if (error?.code === "offline") throw new Error(`Couldn't upload "${displayName}": ${host.name} can't be reached right now.`);
           throw new Error(`Couldn't upload "${displayName}": ${String(error?.message ?? error)}`);
         }
+        const rttMs = Math.max(0, Date.now() - started);
         id = lastResult?.id ?? id;
+        if (!last) {
+          if (rttMs >= 900) chunkSize = Math.max(minChunk, Math.round((chunkSize * 0.5) / 16384) * 16384);
+          else if (rttMs >= 450) chunkSize = Math.max(minChunk, Math.round((chunkSize * 0.75) / 16384) * 16384);
+          else if (rttMs <= 220) chunkSize = Math.min(maxChunk, Math.round((chunkSize * 1.25) / 16384) * 16384);
+          if (rttMs >= 450) {
+            const yieldMs = Math.min(relay ? 200 : 100, Math.round((rttMs - 350) * 0.2));
+            if (yieldMs > 0) await new Promise((resolve) => setTimeout(resolve, yieldMs));
+          }
+        }
       }
       if (!lastResult?.path) {
         throw new Error(`Couldn't upload "${displayName}" to ${host.name}.`);
