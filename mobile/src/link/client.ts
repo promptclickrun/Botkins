@@ -696,7 +696,7 @@ export class LinkClient {
   private readonly probeMs: number;
   private readonly probeMaxMs: number;
   /** Set by a wake: the path in use may have died while the phone was away, so the next sync proves it quickly. */
-  private wakeCheck: { started: number; deadline?: number } | null = null;
+  private wakeCheck: { started: number; deadline?: number; ready: Promise<void>; finish(): void } | null = null;
   /** Set by `rest`: the app is in the background, so nothing is followed until `wake`. */
   private resting = false;
 
@@ -729,7 +729,7 @@ export class LinkClient {
   stop() {
     this.endPush();
     this.running = false;
-    this.wakeCheck = null;
+    this.finishWake();
     this.lifetime = null;
     this.cancelFollowOpen();
     this.opening = null;
@@ -765,7 +765,9 @@ export class LinkClient {
     if (this.wakeCheck) return;
     this.resting = false;
     this.probeDelay = this.probeMs;
-    this.wakeCheck = { started: Date.now() };
+    let finish!: () => void;
+    const ready = new Promise<void>(resolve => { finish = resolve; });
+    this.wakeCheck = { started: Date.now(), ready, finish };
     // A previous relay socket can outlive its session, even after a switch to direct.
     // Only check this pairing's rooms. Other computers share the transport.
     for (const host of new Set(this.pairing.hosts)) if (isRelayHost(host)) this.options.check?.(host);
@@ -774,6 +776,10 @@ export class LinkClient {
     this.poll?.abort();
     if (this.route === "relay") void this.probeDirect(false);
     else this.scheduleProbe();
+  }
+  private finishWake() {
+    this.wakeCheck?.finish();
+    this.wakeCheck = null;
   }
   /**
    * The app went to the background: stop following (no waiting request, no probe) until `wake`.
@@ -784,7 +790,7 @@ export class LinkClient {
     this.endPush();
     this.resting = true;
     this.probing?.controller.abort();
-    this.wakeCheck = null;
+    this.finishWake();
     this.cancelFollowOpen();
     this.probing = null;
     clearTimeout(this.probeTimer);
@@ -1131,6 +1137,16 @@ export class LinkClient {
   async callWithSignal<T>(method: string, signal: AbortSignal | undefined, ...args: unknown[]): Promise<T> {
     const lifetime = this.lifetime;
     const replayable = REPLAYABLE_READS.has(method);
+    // Don't commit a new action to a suspect socket while its replacement is opening.
+    const check = this.wakeCheck;
+    if (check && this.session && this.running && !replayable) {
+      try {
+        await timed(this.options.wakeMs ?? 4000, signal, () => check.ready);
+      } catch {
+        throw new LinkError("offline", "The connection wasn't ready. Your action wasn't sent.");
+      }
+      if (this.lifetime !== lifetime || this.state === "revoked") throw new LinkError("offline", "The connection changed. Your action wasn't sent.");
+    }
     let retriedTransport = false;
     for (let attempt = 0; ; attempt++) {
       let session: Session | undefined;
@@ -1602,7 +1618,7 @@ export class LinkClient {
           pollLedger.release();
         }
         if (this.lifetime !== lifetime || poll.signal.aborted) continue;
-        this.wakeCheck = null;
+        this.finishWake();
         if (push && this.pushSession === session) this.pushSession = null;
         accept(news);
         if (check) {
@@ -1621,7 +1637,7 @@ export class LinkClient {
           continue;
         }
         if (this.wakeCheck) count("linkWakeFailures");
-        this.wakeCheck = null;
+        this.finishWake();
         retried = false;
         this.useSession(null);
         if (this.lifetime !== lifetime) break;

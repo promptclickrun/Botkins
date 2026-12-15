@@ -873,9 +873,11 @@ test("a wake races a silent direct session without waiting for the four second t
     s.mode.state = "stuck";
     const started = Date.now();
     client.wake();
+    const action = client.call("echo", "back");
     await until(() => client.route === "relay", "the move to the relay", 1500);
     assert.ok(Date.now() - started >= RELAY_HEAD_START_MS - 10);
-    assert.equal(await client.call("echo", "back"), "back");
+    assert.equal(await action, "back");
+    assert.deepEqual(s.computer.seen.filter(item => item.method === "echo").map(item => item.via), ["relay"]);
     assert.ok(!states.includes("offline"), "the computer was never reported as unreachable");
   } finally {
     client.stop();
