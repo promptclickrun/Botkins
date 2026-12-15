@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { create } from "zustand";
 import { act, createElement as el } from "react";
 import * as brief from "../src/features/home/briefActivity";
+import { InboxTabPress } from "../src/features/home/inboxTab";
 import { needsYou } from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
 import { rescopeMobileResult, routeMobileCall, scopeId, scopePartsForHost } from "../src/state/unified";
@@ -116,7 +117,7 @@ function screens(pool = [], inboxPinView = "half") {
   const kit = new Proxy({
     useTheme: () => ({ colors: {}, control: { row: 54, icon: 40 } }),
     useTabReady: () => true, useFrozenWhenHidden: (value) => value, space: {}, radius: {},
-    Page: ({ children, actions, title, onViewportChange }) => el("Page", { title, onViewportChange }, actions, children),
+    Page: ({ children, actions, title, onViewportChange, viewKey }) => el("Page", { title, onViewportChange, viewKey }, actions, children),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
     "./InboxAlarms": { InboxAlarms: () => null },
@@ -487,6 +488,19 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));
   assert.equal(inbox.root.root.findAllByType("Menu").length, 0);
   assert.equal(tree.findByType("Sheet").props.onAction, undefined);
+});
+
+test("only a new Inbox press resets the same mounted page", async t => {
+  const Brief = screens().loadBrief();
+  const render = (value: number) => el(InboxTabPress, { value }, el(Brief));
+  const screen = await mount(render(0));
+  t.after(screen.unmount);
+  const page = screen.root.root.findByType("Page");
+  const key = page.props.viewKey;
+  await act(async () => screen.root.update(render(0)));
+  assert.equal(page.props.viewKey, key);
+  await act(async () => screen.root.update(render(1)));
+  assert.notEqual(page.props.viewKey, key);
 });
 
 test("Brief slots preserve Search and New actions, scoped swipe clear and Undo in the final row", async t => {
