@@ -214,6 +214,22 @@ test("skills are made in Botkins, copied or linked from folders, and switched of
   assert.throws(() => ws.integrations.removeFolder("nope"), /no longer linked/);
 });
 
+test("JSON recovery keeps the assignment underneath a new bot's template when the shared copy is renamed", t => {
+  const dir = tempDir(t);
+  const open = () => new Workspace(dir, fakeClient().client, () => {}, { storage: "json" });
+  const ws = open();
+  const skill = { name: "project-notes", description: "Shared", instructions: "Record notes." };
+  ws.integrations.saveSkill({ ...skill, bots: ["pip"] });
+  const later = ws.addBot({ name: "Later", role: "Editor", instructions: "Read notes.", bundle: { skills: [{ ...skill, description: "Template" }] } });
+  const restored = open();
+  const renamed = restored.integrations.saveSkill({ ...skill, original: skill.name, name: "daily-notes", description: "Renamed" });
+  const notes = id => enabledSkills({ skills: restored.integrations.skillsFor(restored.bot(id)) })
+    .filter(s => s.name === skill.name || s.name === renamed).map(s => [s.name, s.description]);
+  assert.deepEqual(notes("scout"), []);
+  assert.deepEqual(notes(later), [[skill.name, "Template"]]);
+  assert.deepEqual(notes("pip"), [[renamed, "Renamed"]]);
+});
+
 test("a shadowed skill takes its linked folder's scope when the shared copy goes away", t => {
   const { ws, dir, open } = setup(t);
   const name = "notes-for-team";

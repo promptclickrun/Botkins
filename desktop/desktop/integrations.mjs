@@ -17,7 +17,7 @@
 // often hold keys, so the app's page never receives them: it sees the names only.
 export { parseSkill, slug } from "./link/skill-format.mjs";
 import { parseSkill, slug } from "./link/skill-format.mjs";
-import { assignInstall, installBots } from "./link/install-bots.mjs";
+import { assignInstall, changePrivateSkill, installBots, renameSharedSkill, sharedSkillOff } from "./link/install-bots.mjs";
 import { templateBundle } from "./link/template-bundle.mjs";
 import { McpOAuth, REDIRECT_PORT } from "./oauth.mjs";
 import { MANIFESTS as PLUGIN_MANIFESTS } from "./plugin-reading.mjs";
@@ -813,6 +813,22 @@ export class Integrations {
     if (this.skillState.disabled.includes(name) || bot.skillsOff?.includes(name)) return "The person switched " + name + " off. Leave it off.";
     return null;
   }
+  writeLearnedSkill(bot, name, record) {
+    const previous = bot.learnedSkills;
+    const next = (previous ?? []).filter(s => s.name !== name);
+    if (record) next.push(record);
+    changePrivateSkill(this.ws.state, bot, name, () => {
+      if (next.length) bot.learnedSkills = next.sort((a, b) => a.name.localeCompare(b.name));
+      else delete bot.learnedSkills;
+      try {
+        this.installLearnedSkills(bot);
+      } catch (error) {
+        if (previous) bot.learnedSkills = previous;
+        else delete bot.learnedSkills;
+        throw error;
+      }
+    });
+  }
   /** Creates or replaces one learned skill of a bot, preserving `measure` on edit and stamping `updatedAt`. Returns the previous one, or null. */
   saveLearnedSkill(bot, { name, description, instructions, at, updatedAt, measure }) {
     const refused = this.learnedSkillRefusal(bot, name);
@@ -851,13 +867,7 @@ export class Integrations {
       ...(nextMeasure !== undefined && { measure: nextMeasure }),
     };
 
-    bot.learnedSkills = [...list.filter((s) => s.name !== name), record].sort((a, b) => a.name.localeCompare(b.name));
-    try {
-      this.installLearnedSkills(bot);
-    } catch (error) {
-      bot.learnedSkills = list;
-      throw error;
-    }
+    this.writeLearnedSkill(bot, name, record);
     this.changed();
     return previous;
   }
@@ -887,13 +897,7 @@ export class Integrations {
     if (nextMeasure === undefined) delete updated.measure;
     else updated.measure = nextMeasure;
 
-    bot.learnedSkills = [...list.filter((s) => s.name !== name), updated].sort((a, b) => a.name.localeCompare(b.name));
-    try {
-      this.installLearnedSkills(bot);
-    } catch (error) {
-      bot.learnedSkills = list;
-      throw error;
-    }
+    this.writeLearnedSkill(bot, name, updated);
     this.ws.releaseBotSessions?.(bot.id, { busy: true });
     this.ws.sessionPrompts?.staleWhere?.((r) => r.botId === bot.id);
     this.changed();
@@ -904,10 +908,7 @@ export class Integrations {
     const list = bot.learnedSkills ?? [];
     const gone = list.find((s) => s.name === name) ?? null;
     if (!gone) return null;
-    const rest = list.filter((s) => s.name !== name);
-    if (rest.length) bot.learnedSkills = rest;
-    else delete bot.learnedSkills;
-    this.installLearnedSkills(bot);
+    this.writeLearnedSkill(bot, name, null);
     this.changed();
     return gone;
   }
@@ -926,8 +927,12 @@ export class Integrations {
     if (bot.catalogSkills?.length) add(skillsIn(this.botCatalogDirectory(bot), "marketplace"), "marketplace");
     add(this.skills().filter((s) => !s.command).map((s) => ({ name: s.name, description: s.description, path: s.path })).filter((s) => s.path && !s.path.startsWith(bundledSkills)), "shared");
     add(skillsIn(bundledSkills, "built-in"), "built-in");
-    const off = new Set([...this.skillState.disabled, ...(bot.skillsOff ?? [])]);
-    return out.map((s) => ({ ...s, ...(off.has(s.name) && { off: true }) }));
+    return out.map(s => {
+      const off = s.source === "shared" || s.source === "built-in"
+        ? this.skillState.disabled.includes(s.name) || sharedSkillOff(this.ws.state, bot, s.name)
+        : bot.skillsOff?.includes(s.name);
+      return { ...s, ...(off && { off: true }) };
+    });
   }
   /** Where one bot's own marketplace skills are (desktop/catalog-v2.mjs): beside its private skills, apart from the shared ones. */
   botCatalogDirectory(bot) {
@@ -975,15 +980,18 @@ export class Integrations {
       rmSync(stage, { recursive: true, force: true });
       throw error;
     }
-    bot.catalogSkills = [...(bot.catalogSkills ?? []).filter((s) => s.name !== meta.name), meta];
-    if (bot.skillsOff) bot.skillsOff = bot.skillsOff.filter((n) => n !== meta.name);
+    changePrivateSkill(this.ws.state, bot, meta.name, () => {
+      bot.catalogSkills = [...(bot.catalogSkills ?? []).filter((s) => s.name !== meta.name), meta];
+    });
     this.changed();
   }
   removeBotCatalogSkill(bot, name) {
     if (!bot.catalogSkills?.some((s) => s.name === name)) throw new Error("This bot has no marketplace skill named " + name + ".");
     rmSync(join(this.botCatalogDirectory(bot), name), { recursive: true, force: true });
-    bot.catalogSkills = bot.catalogSkills.filter((s) => s.name !== name);
-    if (!bot.catalogSkills.length) delete bot.catalogSkills;
+    changePrivateSkill(this.ws.state, bot, name, () => {
+      bot.catalogSkills = bot.catalogSkills.filter((s) => s.name !== name);
+      if (!bot.catalogSkills.length) delete bot.catalogSkills;
+    });
     this.changed();
   }
   removeBotCatalogSkills(bot) {
@@ -1166,9 +1174,7 @@ export class Integrations {
   renameSkillSwitches(original, name) {
     const rename = (key) => key === original ? name : key;
     this.skillState.disabled = this.skillState.disabled.map(rename);
-    for (const bot of [...this.ws.state.bots, this.ws.state.newBotOff]) {
-      if (bot?.skillsOff) bot.skillsOff = bot.skillsOff.map(rename);
-    }
+    renameSharedSkill(this.ws.state, original, name);
   }
   /**
    * Adds skills from a folder the person chose:
@@ -1297,10 +1303,7 @@ export class Integrations {
     for (const [id, skill] of Object.entries(this.skillState.catalog ?? {})) if (skill === name) delete this.skillState.catalog[id];
     if (this.skillState.listings) delete this.skillState.listings[name];
     this.skillState.disabled = this.skillState.disabled.filter((n) => n !== name);
-    for (const bot of [...this.ws.state.bots, this.ws.state.newBotOff]) {
-      if (bot?.skillsOff && !bot.bundle?.skills?.some((skill) => skill.name === name))
-        bot.skillsOff = bot.skillsOff.filter((n) => n !== name);
-    }
+    assignInstall(this.ws.state, "skillsOff", [name], "all");
     if (this.ws.state.newBotOff?.folders) this.skills({ persist: false });
     this.changed();
   }
@@ -1364,7 +1367,15 @@ export class Integrations {
   skillsFor(bot, { member = false } = {}) {
     if (this.skillState.folders.some(folder => this.ws.state.newBotOff?.folders?.[folder.id])) this.skills();
     const base = [bundledSkills];
-    const privateNames = new Set(bot?.bundle?.skills?.map(({ name }) => name));
+    const sharedOff = new Set(this.skillState.disabled);
+    for (const hidden of this.ws.state.newBotOff?.hiddenSkillsOff ?? []) {
+      if (hidden.botId === bot?.id && hidden.source === "shared") sharedOff.add(hidden.name);
+    }
+    const addPrivate = dir => {
+      base.unshift(dir);
+      // A missing private file must not expose a restricted shared copy.
+      if (sharedOff.size) for (const skill of skillsIn(dir)) if (!skill.command) sharedOff.delete(skill.name);
+    };
     if (existsSync(this.skillsDir)) {
       // Only change precedence when the person installed a replacement for a built-in skill.
       const overrides = skillsIn(bundledSkills).some(s => existsSync(join(this.skillsDir, slug(s.name), "SKILL.md")));
@@ -1374,15 +1385,15 @@ export class Integrations {
     // A bot's own marketplace skills (desktop/catalog-v2.mjs) come before the shared ones, in this bot's sessions only.
     if (bot?.catalogSkills?.length) {
       const dir = this.botCatalogDirectory(bot);
-      if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) base.unshift(dir);
+      if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) addPrivate(dir);
     }
-    if (privateNames.size) {
+    if (bot?.bundle?.skills?.length) {
       const dir = this.botSkillDirectory(bot);
       const info = lstatSync(dir, { throwIfNoEntry: false });
       if (!info) this.installBotSkills(bot); // A restored workspace file carries its skill definitions.
       else if (!info.isDirectory()) throw new Error("The agent skills folder must be a plain directory.");
       // A private skill wins a shared name only in this bot's sessions.
-      base.unshift(dir);
+      addPrivate(dir);
     }
     // A learned skill (desktop/hill-climber.mjs) wins every other of its name, in this bot's sessions only.
     if (activeLearnedSkills(bot).length) {
@@ -1390,7 +1401,7 @@ export class Integrations {
       const info = lstatSync(dir, { throwIfNoEntry: false });
       if (!info) this.installLearnedSkills(bot);
       else if (!info.isDirectory()) throw new Error("The learned skills folder must be a plain directory.");
-      base.unshift(dir);
+      addPrivate(dir);
     }
     return {
       // A linked folder that has become a plugin since it was linked is not handed on, as a plugin can start commands. It stays linked, and is looked at again at each call.
@@ -1399,7 +1410,7 @@ export class Integrations {
       // The command-line skill goes last, and only a host where a bot's shell finds the command offers it.
       // Never in a member's turn: the socket knows no member, so a member's bot must not be taught to act as the owner at the socket.
       // A script command is the person's to type; no model is offered it as a skill (desktop/script-commands.mjs).
-      disabled: [...new Set([...this.skillState.disabled.filter(name => !privateNames.has(name)), ...(bot?.skillsOff ?? []), ...Object.keys(this.skillState.scripts ?? {}), ...(this.reachable() && !member ? [] : [COMMAND_SKILL])])],
+      disabled: [...new Set([...sharedOff, ...(bot?.skillsOff ?? []), ...Object.keys(this.skillState.scripts ?? {}), ...(this.reachable() && !member ? [] : [COMMAND_SKILL])])],
     };
   }
 }

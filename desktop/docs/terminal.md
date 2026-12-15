@@ -215,6 +215,8 @@ A **tool** is something a bot can call. One that you add is an MCP server: a pro
 
 This applies to `skills add`, `install`, `upload` and `add-folder`, `tools add`, `connect` and `import`, and `marketplace install` for skills and packs. Place the options before `--` and keep them on retries. In Settings, choose one or more bots under **Use for**, or choose **All bots**. Replacing an existing skill or updating a server keeps its assignments. Use the bot's own switches to change them later.
 
+If a bot has a learned, template or private Market skill with the same name, `botkins bots skills` controls that copy. Renaming the shared skill keeps its own assignments. Retiring or removing the private copy reveals the shared one only if that bot has access.
+
 ```sh
 botkins tools add files --bot Nova --command npx --env API_KEY -- -y @example/files-mcp
 botkins tools add search --bot Nova --bot Pip --url https://mcp.example.com/v1 --header Authorization

@@ -241,6 +241,10 @@ test("a transfer keeps local installs off and scopes new skills to the incoming 
   const { ws: source } = makeWorkspace(t);
   const { ws: target } = makeWorkspace(t);
   const id = seedBot(source, { name: "Visitor", skill: { name: "travel-notes" } });
+  writeFileSync(join(source.dir, "skills", "travel-notes", "SKILL.md"), "---\nname: Travel Notes\n---\nRemember the trip.");
+  const notes = { name: "private-notes", description: "Learned", instructions: "Record notes." };
+  source.integrations.saveLearnedSkill(source.bot(id), notes);
+  source.integrations.saveSkill({ ...notes, description: "Only for Pip", bots: ["pip"] });
   target.integrations.saveSkill({ name: "local-notes", description: "d", instructions: "i", bots: ["pip"] });
   const local = target.integrations.saveServer({ name: "local", url: "https://example.test/mcp", bots: ["pip"] });
   const result = await runConversion(source, {
@@ -248,9 +252,10 @@ test("a transfer keeps local installs off and scopes new skills to the incoming 
     botActions: source.state.bots.map(bot => bot.id === id ? { botId: id, action: "move", targetHostId: "host-target" } : { botId: bot.id, action: "keep" }),
   }, { peers: makeDirectPeers(target) });
   assert.equal(result.job.status, "completed", result.job.error);
+  assert.equal(existsSync(join(target.dir, "skills", notes.name)), false, "the active learned skill cannot export Pip's shared copy");
   assert.deepEqual(target.bot(id).skillsOff, ["local-notes"]);
   assert.deepEqual(target.bot(id).mcpOff, [local]);
-  assert.deepEqual(target.bot("pip").skillsOff, ["travel-notes"]);
+  assert.deepEqual(target.bot("pip").skillsOff, ["Travel Notes"]);
 });
 
 test("transfer verify-before-delete refuses deletion and restores source routines when target checksum mismatches", async (t) => {

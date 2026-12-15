@@ -17,7 +17,7 @@ import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
 import { DEMO_FEATURED, demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
 import { uploadSkill } from "./skill-import.mjs";
-import { applyInstallDefaults, assignInstall, installBots } from "./install-bots.mjs";
+import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, installBots, renameSharedSkill } from "./install-bots.mjs";
 import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { currentBotBundle, templateBundle, templateFileBundle, templateForReader } from "./template-bundle.mjs";
@@ -3322,6 +3322,7 @@ export class MockBackend {
     deleteBot(id) {
       this.bot(id);
       this.state.bots = this.state.bots.filter((b) => b.id !== id);
+      forgetBotSwitches(this.state, id);
       this.state.chats = this.state.chats.filter((c) => c.botId !== id);
     },
     duplicateBot(id) {
@@ -4296,8 +4297,7 @@ export class MockBackend {
         if (!skill) throw new Error(bot.name + " has no learned skill named " + name + ".");
         const now = Date.now();
         const windowDays = skill.measure?.windowDays ?? 21;
-        skill.updatedAt = new Date(now).toISOString();
-        skill.measure = {
+        const measure = {
           evidence: skill.measure?.evidence ?? [],
           proxy: skill.measure?.proxy ?? "Matching friction signals",
           successCriterion: skill.measure?.successCriterion ?? "Matching friction signal rate drops.",
@@ -4306,11 +4306,20 @@ export class MockBackend {
           status,
           rationale: status === "kept" ? "Marked kept by owner." : status === "retired" ? "Retired by owner." : "Restored by owner for a new review window.",
         };
+        changePrivateSkill(this.state, bot, name, () => {
+          skill.updatedAt = new Date(now).toISOString();
+          skill.measure = measure;
+        });
       };
       if (patch?.keepSkill) transition(patch.keepSkill, "kept");
       if (patch?.retireSkill) transition(patch.retireSkill, "retired");
       if (patch?.restoreSkill) transition(patch.restoreSkill, "trial");
-      if (patch?.forgetSkill) bot.learnedSkills = ensureSkills().filter((s) => s.name !== patch.forgetSkill);
+      if (patch?.forgetSkill) {
+        const list = ensureSkills();
+        changePrivateSkill(this.state, bot, patch.forgetSkill, () => {
+          bot.learnedSkills = list.filter(s => s.name !== patch.forgetSkill);
+        });
+      }
       for (const key of ["on", "report", "upkeep"]) if (next[key] !== false) delete next[key];
       bot.learning = Object.keys(next).length ? next : undefined;
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
@@ -5952,7 +5961,7 @@ export class MockBackend {
       if (this.skillList.some(s => s !== existing && s.name === clean)) throw new Error("A skill named " + clean + " already exists.");
       if (existing) {
         Object.assign(existing, { name: clean, description, instructions });
-        for (const bot of [...this.state.bots, this.state.newBotOff]) if (bot?.skillsOff) bot.skillsOff = bot.skillsOff.map(key => key === original ? clean : key);
+        renameSharedSkill(this.state, original, clean);
       } else {
         assignInstall(this.state, "skillsOff", [clean], installBots(this.state, bots));
         this.skillList.unshift({ name: clean, description, instructions, path: "/skills/" + clean, origin: "botkins", enabled: true, editable: true });
@@ -5961,6 +5970,7 @@ export class MockBackend {
     },
     removeSkill(name) {
       this.skillList = this.skillList.filter((s) => s.name !== name);
+      assignInstall(this.state, "skillsOff", [name], "all");
     },
     // A script command ("script-commands-v1"): the owner's alone. The demo keeps it in memory and never runs it.
     "skills.saveScript"({ name, description, script, hint, options, original }) {

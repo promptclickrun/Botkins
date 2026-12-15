@@ -34,7 +34,8 @@ import { profileFiles, readProfile } from "./bot-profile-files.mjs";
 import { rebuildDomainsForBot, rebuildPeopleIndexForBot } from "./people-graph.mjs";
 import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
-import { applyInstallDefaults, assignInstall } from "./link/install-bots.mjs";
+import { applyInstallDefaults, assignInstall, forgetBotSwitches, sharedSkillOff } from "./link/install-bots.mjs";
+import { parseSkill } from "./link/skill-format.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
 import { helperSessionId } from "./teamwork.mjs";
@@ -489,6 +490,12 @@ function chatSchedulesOf(chats) {
   return list;
 }
 
+function customSkillName(dir) {
+  const file = join(dir, "SKILL.md");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+  return parseSkill(readFileSync(file, "utf8").slice(0, 60000), basename(dir)).name;
+}
+
 function listCustomSkillDirs(ws) {
   const skillsDir = join(ws.dir, "skills");
   if (!existsSync(skillsDir)) return [];
@@ -496,7 +503,8 @@ function listCustomSkillDirs(ws) {
   for (const entry of readdirSync(skillsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
     const full = join(skillsDir, entry.name);
-    if (existsSync(join(full, "SKILL.md"))) out.push({ name: entry.name, dir: full });
+    const name = customSkillName(full);
+    if (name) out.push({ name, dir: full });
   }
   return out;
 }
@@ -1199,8 +1207,7 @@ export function inspectLocalWorkspace(ws) {
     const profiles = readBotProfileMap(ws, bot.id);
     const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === bot.id);
     const projectRefs = listBotProjectRefs(ws, bot.id, chats, panels);
-    const offSkills = new Set(Array.isArray(bot.skillsOff) ? bot.skillsOff : []);
-    const enabledCustomSkills = customSkills.filter((skill) => !offSkills.has(skill.name)).map((skill) => skill.name);
+    const enabledCustomSkills = customSkills.filter((skill) => !sharedSkillOff(ws.state, bot, skill.name)).map((skill) => skill.name);
     const botPlugins = pluginRecords
       .filter((row) => row.enabled && (row.bots === "all" || (Array.isArray(row.bots) && row.bots.includes(bot.id))))
       .map((row) => ({ id: row.id, name: row.name || row.id }));
@@ -1576,10 +1583,9 @@ export function exportBotBundle(
   });
 
   // Collect custom skills enabled for this bot.
-  const offSkills = new Set(Array.isArray(bot.skillsOff) ? bot.skillsOff : []);
   const skills = listCustomSkillDirs(ws)
-    .filter((skill) => !offSkills.has(skill.name))
-    .map((skill) => ({ name: skill.name, files: readSkillFiles(skill.dir) }))
+    .filter((skill) => !sharedSkillOff(ws.state, bot, skill.name))
+    .map((skill) => ({ name: basename(skill.dir), files: readSkillFiles(skill.dir) }))
     .filter((skill) => skill.files.length > 0);
 
   // Plugin enablement metadata only (never secrets or unreviewed local executables).
@@ -2263,7 +2269,9 @@ function writeImportedSkill(ws, skill, targetBotId, trackCreated) {
     mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
     writeFileSync(dest, Buffer.from(file.contentBase64, "base64"), { mode: 0o600 });
   }
-  assignInstall(ws.state, "skillsOff", [skill.name], [targetBotId]);
+  const name = customSkillName(dir);
+  if (!name) throw new Error("The transferred skill is missing its SKILL.md file.");
+  assignInstall(ws.state, "skillsOff", [name], [targetBotId]);
   return true;
 }
 
@@ -3558,6 +3566,7 @@ export async function removeBotForConversion(ws, botId) {
   ws.mcpApps?.removeChats?.([...chatIds]);
   ws.inbox?.removeChats([...chatIds]);
   ws.state.bots = ws.state.bots.filter((b) => b.id !== botId);
+  forgetBotSwitches(ws.state, botId);
   ws.state.chats = ws.state.chats.filter((c) => !chatIds.has(c.id));
   ws.state.runs = ws.state.runs.filter((r) => !chatIds.has(r.chatId));
   for (const panel of ws.state.panels) {

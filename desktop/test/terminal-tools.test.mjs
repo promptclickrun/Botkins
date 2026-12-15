@@ -96,6 +96,64 @@ test("copied folders scope the skill name a session discovers, including after r
   assert.match((await install("Weekly Report", "Another week.")).err, /weekly-report already exists/);
 });
 
+test("a learned skill hides but never changes the assignment of a same-named install", { skip }, async t => {
+  const { client, botkins, running, restart } = await service(t);
+  const add = name => client.call("bots.add", { name });
+  const nova = await add("Nova"), ray = await add("Ray"), orbit = await add("Orbit");
+  let ws = running.runtime.workspace;
+  const run = async (...args) => {
+    const result = await botkins(args, { env: { BOTKINS_BOT_ID: nova.id } });
+    assert.equal(result.exit, 0, result.err);
+    return result;
+  };
+  const check = async ({ id }, name, description) => {
+    const offered = enabledSkills({ skills: ws.integrations.skillsFor(ws.bot(id)) }).find(s => s.name === name);
+    const listed = (await run("bots", "skills", id, "--json")).json().skills.find(s => s.name === name);
+    assert.equal(offered?.description, description, `${ws.bot(id).name}: offered ${name}`);
+    assert.equal(listed?.on, description !== undefined, `${ws.bot(id).name}: listed ${name}`);
+  };
+  const name = "project-notes";
+  const own = { name, description: "Ray's notes", instructions: "Take notes." };
+  ws.integrations.saveLearnedSkill(ws.bot(ray.id), own);
+  await run("skills", "add", name, "--description", "Nova's notes", "--instructions", "Write notes.");
+  await check(ray, name, own.description);
+  await check(orbit, name, undefined);
+  ws.hillClimber.retireSkill(ray.id, name);
+  await check(ray, name, undefined);
+  ws = await restart();
+  await check(ray, name, undefined);
+  ws.hillClimber.restoreSkill(ray.id, name);
+  await check(ray, name, own.description);
+  ws.hillClimber.forgetSkill(ray.id, name);
+  await check(ray, name, undefined);
+  await check(nova, name, "Nova's notes");
+
+  const draft = "draft-notes";
+  ws.integrations.saveLearnedSkill(ws.bot(ray.id), { ...own, name: draft });
+  await run("skills", "add", draft, "--description", "Draft", "--instructions", "Write a draft.");
+  ws.integrations.saveSkill({ ...own, original: draft, name: "finished-notes", description: "Finished" });
+  await check(ray, draft, own.description);
+  await check(ray, "finished-notes", undefined);
+  await check(nova, "finished-notes", "Finished");
+
+  const selected = "selected-notes";
+  ws.integrations.saveLearnedSkill(ws.bot(ray.id), { ...own, name: selected });
+  await run("skills", "add", selected, "--description", "Selected", "--instructions", "Write notes.", "--bot", ray.id);
+  await run("bots", "skills", ray.id, "--off", selected);
+  ws.hillClimber.retireSkill(ray.id, selected);
+  await check(ray, selected, "Selected");
+  await run("bots", "skills", ray.id, "--off", selected);
+  ws.hillClimber.restoreSkill(ray.id, selected);
+  await check(ray, selected, undefined);
+  await run("bots", "skills", ray.id, "--on", selected);
+  ws = await restart();
+  await check(ray, draft, own.description);
+  await check(ray, "finished-notes", undefined);
+  await check(ray, selected, own.description);
+  ws.hillClimber.forgetSkill(ray.id, selected);
+  await check(ray, selected, undefined);
+});
+
 test("new skills and servers go only to the caller or the exact selection, across restarts", { skip }, async t => {
   const { client, botkins, restart, running, put, paths } = await service(t);
   const add = name => client.call("bots.add", { name });
