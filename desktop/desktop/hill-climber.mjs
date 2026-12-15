@@ -344,30 +344,45 @@ export function crossFileDuplicate(target, newLines, existingByTarget) {
   return null;
 }
 
-/**
- * Whether an unattended retro may replace `before` with `after` in its own profile file: no IDENTITY.md,
- * within the budget, and no line taken away that a logged change of this bot did not add.
- */
-export function unattendedWrite(file, before, after, added = [], existingByTarget = null) {
+const profileLines = (text) => String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+
+// Count occurrences: one logged undo cannot remove two identical lines.
+function unmatchedLines(lines, against) {
+  const counts = new Map();
+  for (const line of against) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return lines.filter((line) => {
+    const n = counts.get(line);
+    if (!n) return true;
+    counts.set(line, n - 1);
+    return false;
+  });
+}
+
+function profileDelta(before, after) {
+  const current = profileLines(before);
+  const proposed = profileLines(after);
+  return { current, proposed, added: unmatchedLines(proposed, current), removed: unmatchedLines(current, proposed) };
+}
+
+/** The tool and promotion both check the actual replacement, never the caller's `previous`. */
+export function unattendedWrite(file, before, after, undoLines = [], existingByTarget = null) {
+  return profileRefusal(file, profileDelta(before, after), undoLines, existingByTarget);
+}
+
+function profileRefusal(file, { current, proposed, added, removed }, undoLines, existingByTarget, seen) {
   if (!Object.hasOwn(BUDGET, file)) return "Only " + Object.keys(BUDGET).join(", ") + " may change with nobody watching. Propose " + file + " changes to the person (hill_propose).";
-  const lines = (text) => String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-  if (lines(after).length > BUDGET[file]) return file + " would have " + lines(after).length + " lines, over its budget of " + BUDGET[file] + ". Merge or cut first, with the person (hill_propose).";
+  if (proposed.length > BUDGET[file]) return file + " would have " + proposed.length + " lines, over its budget of " + BUDGET[file] + ". Merge or cut first, with the person (hill_propose).";
   if (file === "AGENTS.md") {
-    const had = new Set(lines(before));
-    const rule = lines(after).find((l) => !had.has(l) && !/^#+\s/.test(l) && proactiveRule(l));
+    const rule = added.find((l) => !/^#+\s/.test(l) && proactiveRule(l));
     if (rule) return "That is a rule about what you tell the person on your own: it goes in PROACTIVE_PREFERENCES.md (under Tell me about, Never tell me about, When or How), not AGENTS.md.";
   }
-  const kept = new Set(lines(after));
-  const ours = added.join("\n");
-  const removed = lines(before).filter((l) => !kept.has(l) && !ours.includes(l));
-  if (removed.length) return "That would remove lines Hill Climber did not add (" + removed.slice(0, 2).map((l) => "“" + l.slice(0, 60) + "”").join(", ") + "). Propose it to the person instead (hill_propose).";
+  const protectedLines = unmatchedLines(removed, undoLines);
+  if (protectedLines.length) return "That would remove lines Hill Climber did not add or is not reverting (" + protectedLines.slice(0, 2).map((l) => "“" + l.slice(0, 60) + "”").join(", ") + "). Propose it to the person instead (hill_propose).";
+  if (seen && added.some((line) => seen.has(line)))
+    return "That would restore a line removed since profile_read. Leave it out of the full file text.";
   if (existingByTarget) {
-    const beforeSet = new Set(entryLines(before));
-    const addedLines = lines(after).filter((l) => {
-      const norm = fold(l.replace(/^[-*]\s+/, ""));
-      return norm && !/^#+\s/.test(l) && !beforeSet.has(norm);
-    });
-    const dup = crossFileDuplicate(file, addedLines, existingByTarget);
+    const beforeSet = new Set(entryLines(current.join("\n")));
+    const dup = crossFileDuplicate(file, added.filter((l) => !beforeSet.has(fold(l.replace(/^[-*]\s+/, "")))), existingByTarget);
     if (dup) return "That line is already stored in " + dup.file + ". Do not duplicate entries across memory and your profile files.";
   }
   return null;
@@ -826,7 +841,14 @@ export class HillClimber {
             summary,
             targets,
           };
-          const addedLinesByBot = () => this.ledger(botId, Infinity).map((c) => c.change);
+          const addedLinesByBot = (id, profileFile) => {
+            if (id !== botId) return [];
+            if (!profileFile) return this.ledger(botId, Infinity).map((c) => c.change);
+            // The tool checked the score and exact line. Promote only a confirmed undo for this file.
+            return job.pendingVerdicts
+              .filter(({ verdict, change }) => verdict === "reverted" && targetKey(change.target) === profileFile)
+              .map(({ change }) => change.change);
+          };
           let promoted;
           if (this.ws.upkeep) {
             promoted = await this.ws.upkeep.stageAndPromote(changeSet, {
@@ -1030,6 +1052,8 @@ export class HillClimber {
     };
     const extra = job ? { retro: job.runId } : {};
     const effectiveLedger = () => this.ledger(botId, Infinity, job?.pendingLedger);
+    // Keep evidence of successful profile writes local to this review. A refused retry cannot replace it.
+    const profileWrites = job && new Map();
     const list = [
       tool("hill_pending", "Your unreviewed friction signals, one group per pattern: corrections and rules the person stated, tool failures and failed turns, with counts, chats and samples.", {}, [], () => ({ patterns: this.pending(botId).slice(0, 30) })),
       tool("hill_digest", "A compact digest of one of your chats: the person's messages, your replies and failed tools, capped.", { chatId: str, max: { type: "integer" } }, ["chatId"], ({ chatId, max }) => ({ digest: this.digest(botId, chatId, max) })),
@@ -1050,6 +1074,14 @@ export class HillClimber {
             }
             if (!ownTarget(args.target) && !learnedTarget(args.target)) throw new Error("With nobody watching, only memory, USER.md, AGENTS.md and your learned skills change. Use hill_propose for " + args.target + ".");
             if (learnedTarget(args.target) && !job.skills.has(args.target.slice(6))) throw new Error("Write the skill with skill_write in this review first, then log it.");
+            const file = targetKey(args.target);
+            if (REVIEW_FILES.includes(file)) {
+              // Some callers omit the bullet. Record the actual line so a later undo can match it exactly.
+              const change = typeof args.change === "string" ? args.change.trim() : "";
+              const line = profileWrites.get(file)?.added.find((l) => l === change || l.replace(/^[-*]\s+/, "") === change);
+              if (!line) throw new Error("Log the exact line you added to " + file + " with profile_write in this review.");
+              args = { ...args, change: line };
+            }
             spend(args.target);
             const written = learnedTarget(args.target) ? job.skills.get(args.target.slice(6)) : undefined;
             if (written !== undefined) {
@@ -1075,14 +1107,18 @@ export class HillClimber {
         { id: str, verdict: { type: "string", enum: ["kept", "reverted"] }, note: str },
         ["id", "verdict"],
         ({ id, verdict, note }) => {
+          const ledger = effectiveLedger();
+          const change = ledger.find((c) => c.id === id);
+          const file = targetKey(change?.target);
+          if (job && verdict === "reverted" && REVIEW_FILES.includes(file) && profileWrites.get(file)?.undoId !== id)
+            throw new Error("First undo this change in " + file + " with profile_write, then record its verdict.");
           if (job?.pendingLedger) {
-            const { change, record } = this.buildVerdictRecord(botId, id, verdict, note, Date.now(), extra, effectiveLedger());
+            const { record } = this.buildVerdictRecord(botId, id, verdict, note, Date.now(), extra, ledger);
             job.pendingLedger.push(record);
             job.pendingVerdicts.push({ verdict, change });
             job.verdicts.push({ ...record, change: change?.change, target: change?.target });
             return record;
           }
-          const change = this.ledger(botId, Infinity).find((c) => c.id === id);
           if (verdict === "reverted" && change) this.revertSkill(botId, change);
           const record = this.decide(botId, id, verdict, note, Date.now(), extra);
           job?.verdicts.push({ ...record, change: change?.change, target: change?.target });
@@ -1103,13 +1139,18 @@ export class HillClimber {
     if (!job) return [...list, ...settings];
     // The retro's own write tools, held to the unattended rules.
     const added = () => effectiveLedger().map((c) => c.change);
-    // A target with a change still being watched is left alone, except to undo a change scored "revert". Says whether this write is such an undo.
-    const waiting = (target) => {
-      const reverting = new Set(this.score(botId).filter((s) => s.verdict === "revert").map((s) => s.id));
+    // There is at most one open change per target. Neither a closed change nor another target's score authorizes an undo.
+    const revertFor = (target) => {
       const open = effectiveLedger().filter((c) => !c.verdict && targetKey(c.target) === target);
-      if (open.some((c) => !reverting.has(c.id))) throw new Error("A change to " + target + " is still being watched. Leave it until its verdict.");
+      if (!open.length) return null;
+      if (open.length !== 1 || !this.score(botId).some((s) => s.id === open[0].id && s.verdict === "revert"))
+        throw new Error("A change to " + target + " is still being watched. Leave it until its verdict.");
+      return open[0];
+    };
+    const waiting = (target) => {
+      const undo = revertFor(target);
       job.writes.push(target);
-      return open.length > 0;
+      return !!undo;
     };
     const memory = this.ws.memory;
     const integrations = this.ws.integrations;
@@ -1119,14 +1160,13 @@ export class HillClimber {
     };
     const memRelPath = `memory/${botId}/MEMORY.md`;
     const profRelPath = (file) => `files/${botId}/${file}`;
-    const snapshotBase = (relPath) => {
+    const snapshotBase = (relPath, validatedText) => {
       if (!job.readBase) return null;
       if (job.readBase.has(relPath)) return job.readBase.get(relPath);
       const full = join(this.ws.dir, relPath);
-      const buf = existsSync(full) ? readFileSync(full) : null;
-      const info = buf
-        ? { created: false, baseHash: createHash("sha256").update(buf).digest("hex") }
-        : { created: true, baseHash: null };
+      // A profile edit must be based on the bytes we just checked, not a later disk read.
+      const created = !validatedText && !existsSync(full);
+      const info = { created, baseHash: created ? null : createHash("sha256").update(validatedText ?? readFileSync(full)).digest("hex") };
       job.readBase.set(relPath, info);
       return info;
     };
@@ -1138,6 +1178,7 @@ export class HillClimber {
       const rel = profRelPath(file);
       return job.staged?.has(rel) ? job.staged.get(rel).content : readProfile(this.ws, botId, file);
     };
+    const seenProfileLines = new Map();
     const ownFiles = () => ({
       memory: readStagedMemory(),
       ...Object.fromEntries(REVIEW_FILES.map((file) => [file, readStagedProfile(file)])),
@@ -1153,7 +1194,14 @@ export class HillClimber {
     return [
       ...list,
       tool("memory_read", "Read your whole memory.", {}, [], () => ({ memory: readStagedMemory() })),
-      tool("profile_read", "Read one of your profile files: " + profileFiles.join(", ") + ".", { file: { type: "string", enum: profileFiles } }, ["file"], ({ file }) => ({ text: readStagedProfile(file) })),
+      tool("profile_read", "Read one of your profile files: " + profileFiles.join(", ") + ".", { file: { type: "string", enum: profileFiles } }, ["file"], ({ file }) => {
+        const text = readStagedProfile(file);
+        // Remember only what the retro saw, not internal duplicate checks. A later read must not erase a deletion.
+        const seen = seenProfileLines.get(file) ?? new Set();
+        for (const line of profileLines(text)) seen.add(line);
+        seenProfileLines.set(file, seen);
+        return { text };
+      }),
       tool(
         "memory_save",
         "Remember one durable non-profile fact or standing decision the person stated (not user bio or communication style, which goes in USER.md, and not bot working habits, which go in AGENTS.md). Avoid duplicates across memory and profile files. Log it with hill_log (target memory).",
@@ -1205,7 +1253,7 @@ export class HillClimber {
       }),
       tool(
         "profile_write",
-        "Edit your AGENTS.md (operating instructions and working habits), USER.md (compact user profile: who the person is, time zone, location, role, and communication style), TOOLS.md (notes about this computer and the person's devices) or PROACTIVE_PREFERENCES.md (what you tell the person about on your own: its Tell me about, Never tell me about, When and How sections). A rule about alerts or what to bring up goes in PROACTIVE_PREFERENCES.md, never AGENTS.md. Supply the full file text. Add lines, or take back lines a logged change added; stay within " + Object.entries(BUDGET).map(([file, n]) => n + " lines for " + file).join(", ") + ". Never put durable facts or standing decisions in USER.md (use memory) and never spill into another file when the right target is being watched.",
+        "Replace the entire profile file with text, not just the new lines. Use profile_read if you lack the full contents. Preserve current lines and leave out owner deletions. Only remove the exact line scored revert for this file, then record hill_verdict reverted for that change. AGENTS.md holds working habits, USER.md holds the person's profile and communication style, TOOLS.md holds device notes, and PROACTIVE_PREFERENCES.md holds all alert rules. Stay within " + Object.entries(BUDGET).map(([file, n]) => n + " lines for " + file).join(", ") + ". Never put durable facts or standing decisions in USER.md (use memory) and never spill into another file when the right target is being watched.",
         { file: { type: "string", enum: REVIEW_FILES }, text: str, previous: { type: "string", description: "Ignored. Accepted for older callers." } },
         ["file", "text"],
         ({ file, text }) => {
@@ -1213,17 +1261,25 @@ export class HillClimber {
           if (typeof text !== "string") throw new Error("Give the file text.");
           if (Buffer.byteLength(text) > PROFILE_MAX_BYTES) throw new Error("Keep " + file + " under " + PROFILE_MAX_BYTES / 1024 + " KB.");
           const files = ownFiles();
-          const refused = unattendedWrite(file, files[file], text, added(), files);
+          const undo = revertFor(file);
+          const delta = profileDelta(files[file], text);
+          const refused = profileRefusal(file, delta, undo ? [undo.change] : [], files, seenProfileLines.get(file));
           if (refused) throw new Error(refused);
-          if (!waiting(file)) spend(file);
+          if (undo && (delta.added.length || !delta.removed.includes(undo.change)))
+            throw new Error("Only undo the exact line scored revert for " + file + ".");
+          if (!undo) spend(file);
           if (job.staged) {
-            // Protect edits made after staging, not changes since an optional profile_read.
             const rel = profRelPath(file);
-            const base = snapshotBase(rel);
+            const base = snapshotBase(rel, files[file]);
             job.staged.set(rel, { content: text, summary: ("Updated " + file).slice(0, 140), base });
-            return { saved: file, bytes: Buffer.byteLength(text) };
+          } else {
+            writeProfile(this.ws, botId, { file, text, expectedText: files[file] });
           }
-          return writeProfile(this.ws, botId, { file, text, expectedText: files[file] });
+          if (text !== files[file]) {
+            job.writes.push(file);
+            profileWrites.set(file, { added: delta.added, undoId: undo?.id });
+          }
+          return { saved: file, ...(job.staged && { bytes: Buffer.byteLength(text) }) };
         },
       ),
       tool("skill_list", "The skills your sessions see, first of each name winning, with where each comes from: learned (yours, from reviews), private (your template's), marketplace, shared or built-in.", {}, [], () => {

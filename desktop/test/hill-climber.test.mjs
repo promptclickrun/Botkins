@@ -332,7 +332,8 @@ test("the retro's unattended tools change only the bot's own memory and profile,
     call("memory_save", { text: "Prefers Central time" });
     call("hill_log", { target: "memory", change: "Prefers Central time", why: "said so" });
     call("hill_propose", { title: "Add a calendar skill", body: "Twice the calendar tool failed the same way." });
-    call("hill_log", { target: "USER.md", change: "c", why: "w" });
+    call("profile_write", { file: "USER.md", text: "- Prefer tables.\n" });
+    call("hill_log", { target: "USER.md", change: "- Prefer tables.", why: "w" });
     assert.throws(() => call("skill_write", { name: "extra", description: "Use when x.", instructions: "y" }), /3 changes/);
   };
   const job = await hc.retro("pip", { mode: "full", reasons: ["test"], through: Date.now() });
@@ -375,6 +376,8 @@ test("a retro has ordinary unattended tools alongside its learning tools, adds n
   ws.setBotToolPolicy("pip", "wiki_search", "off", { scope: "tool" });
   const job = await ws.hillClimber.retro("pip", { mode: "full", reasons: ["test"], through: Date.now() });
   assert.ok(session, "the retro opened its own session");
+  assert.ok(job.promoteId, "a profile can be created without a read or previous");
+  assert.equal(readProfile(ws, "pip", "AGENTS.md"), "- Give times in Central\n");
   const config = fake.log.configs.get(session);
   const tools = (config.tools?.definitions ?? config.tools ?? []).map((tool) => tool.name).sort();
   for (const name of ["hill_digest", "hill_log", "hill_pending", "hill_propose", "hill_reviewed", "hill_score", "hill_verdict", "memory_forget", "memory_read", "memory_save", "profile_read", "profile_write", "skill_list", "skill_read", "skill_remove", "skill_write", "memory_search", "note_list", "task_list"]) assert.ok(tools.includes(name), name);
@@ -645,6 +648,191 @@ test("unattended retros refuse cross-file duplicates across memory, AGENTS.md an
   });
 });
 
+// Exercise the actual background session, including its tool adapter, deferred ledger and Upkeep promotion.
+function profileRetro(t, body) {
+  const fake = fakeClient(async (id, _options, live) => {
+    if (id.startsWith("hill-")) await body(async (name, args) => JSON.parse(await live.tool(name, args)));
+    return { data: { content: "Done." } };
+  });
+  const ws = new Workspace(join(tempDir(t), "data"), fake.client, () => {});
+  t.after(() => ws.stop());
+  const hc = ws.hillClimber;
+  const dir = join(ws.dir, "files", "pip");
+  mkdirSync(dir, { recursive: true });
+  const run = async (mode = "full") => {
+    const through = Date.now();
+    const signal = { t: through, run: "r1", chat: "c1", text: "Always verify units." };
+    const job = await hc.retro("pip", { mode, reasons: ["test"], through, signal });
+    const { status, error } = hc.state("pip").lastRetro;
+    assert.equal(status, "done", error);
+    return job;
+  };
+  return { ws, hc, path: join(dir, "AGENTS.md"), run };
+}
+
+for (const [scenario, kept, legacy, mode] of [
+  ["omit a kept line without reading", true, false, "full"],
+  ["omit a kept line with matching previous", true, true, "quick"],
+  ["restore an owner deletion", false, false, "quick"],
+  ["restore an owner deletion with previous", false, true, "full"],
+]) {
+  test(`a retro cannot ${scenario} or log the rejected profile change`, async (t) => {
+    const file = "AGENTS.md";
+    const first = "- Check dates.\n";
+    const next = "- Verify units.\n";
+    const errors = [];
+    const { ws, hc, path, run } = profileRetro(t, async (call) => {
+      const proposal = { file, text: next };
+      if (!kept) {
+        const { text } = await call("profile_read", { file });
+        writeFileSync(path, "");
+        proposal.text = text + next;
+      }
+      if (legacy) proposal.previous = first;
+      // A provider can continue after a tool refusal. A second tool call must not invent a success.
+      await call("profile_write", proposal).catch(e => errors.push(e.message));
+      await call("hill_log", { target: file, change: next, why: "test" }).catch(e => errors.push(e.message));
+    });
+    writeFileSync(path, first);
+    if (kept) hc.decide("pip", hc.log("pip", { target: file, change: first, why: "test" }).id, "kept");
+    const before = hc.ledgerRows("pip");
+    const job = await run(mode);
+    assert.equal(readFileSync(path, "utf8"), kept ? first : "");
+    assert.deepEqual(hc.ledgerRows("pip"), before);
+    assert.deepEqual(job.writes, []);
+    assert.equal(job.counted.size, 0);
+    assert.equal(job.promoteId, undefined);
+    assert.deepEqual(ws.board.list("pip", "feed"), []);
+    assert.match(errors[0], kept ? /remove/ : /restore/);
+    assert.match(errors[1], /profile_write/);
+  });
+}
+
+test("a refused retry leaves only the earlier, successful profile addition available to log", async (t) => {
+  const file = "AGENTS.md";
+  const owner = "- Check dates.\n";
+  const added = "- Verify units.\n";
+  const rejected = "- Use fractions.\n";
+  const { hc, path, run } = profileRetro(t, async (call) => {
+    const log = change => call("hill_log", { target: file, change, why: "test" });
+    await call("profile_write", { file, text: owner + added });
+    await assert.rejects(call("profile_write", { file, text: rejected }), /remove/);
+    await assert.rejects(log(rejected), /profile_write/);
+    await assert.rejects(log(owner), /profile_write/);
+    await log("Verify units."); // Older callers omit the bullet.
+  });
+  writeFileSync(path, owner);
+  assert.ok((await run()).promoteId);
+  assert.equal(readFileSync(path, "utf8"), owner + added);
+  assert.deepEqual(hc.ledger("pip").map(c => c.change), [added.trim()]);
+});
+
+function scoredRevert(hc, target, change) {
+  const now = Date.now();
+  const trial = hc.log("pip", { target, change, watch: "dates", why: "test" }, now - 3 * DAY);
+  hc.saveState("pip", { turns: { [new Date(now - DAY).toISOString().slice(0, 10)]: 30 } });
+  hc.append("pip", { t: now - DAY, kind: "correction", text: "Check dates." });
+  return trial;
+}
+
+test("a retro can undo only the exact scored line on its own target, alongside kept and owner lines", async (t) => {
+  const file = "AGENTS.md";
+  const kept = "- Verify links.\n";
+  const owner = "- Check dates\n";
+  const undo = "- Check dates twice.\n";
+  const { hc, path, run } = profileRetro(t, async (call) => {
+    const { changes } = await call("hill_score", {});
+    assert.deepEqual(changes.map(c => c.verdict), ["revert", "revert"]);
+    await assert.rejects(call("profile_write", { file, text: owner }), /remove/, "cannot also drop the kept line");
+    await assert.rejects(call("profile_write", { file, text: kept }), /remove/, "neither another file's score nor a substring authorizes removal");
+    await assert.rejects(call("profile_write", { file, text: kept + owner + "- Unrelated.\n" }), /Only undo/);
+    await call("profile_write", { file, text: kept + owner });
+    assert.equal(readFileSync(path, "utf8"), kept + owner + undo, "not yet promoted");
+    assert.equal((await call("profile_read", { file })).text, kept + owner);
+    await assert.rejects(call("hill_verdict", { id: other.id, verdict: "reverted" }), /undo/);
+    await call("hill_verdict", { id: change.id, verdict: "reverted" });
+  });
+  writeFileSync(path, kept + owner + undo);
+  hc.decide("pip", hc.log("pip", { target: file, change: kept, why: "test" }).id, "kept");
+  const change = scoredRevert(hc, file, undo);
+  const other = scoredRevert(hc, "TOOLS.md", owner);
+  const job = await run();
+  assert.ok(job.promoteId);
+  assert.equal(job.counted.size, 0, "undo does not spend the change budget");
+  assert.equal(readFileSync(path, "utf8"), kept + owner);
+  assert.deepEqual(hc.ledger("pip").map(c => c.verdict), ["kept", "reverted", undefined]);
+});
+
+test("promotion rejects an unconfirmed profile undo and discards the rest of the retro", async (t) => {
+  const { ws, hc } = setup(t);
+  t.after(() => ws.stop());
+  const file = "AGENTS.md";
+  const text = "- Check dates.\n";
+  writeProfile(ws, "pip", { file, text });
+  scoredRevert(hc, file, text);
+  const before = hc.ledgerRows("pip");
+  const job = await withRetro(hc, ws, "pip", (call) => {
+    call("profile_write", { file, text: "" });
+    call("profile_write", { file: "USER.md", text: "- Prefer tables.\n" });
+    call("hill_log", { target: "USER.md", change: "- Prefer tables.", why: "test" });
+    // No hill_verdict for the scored undo.
+  });
+  assert.match(hc.state("pip").lastRetro.error, /profile-unattended:cannot-remove-lines:AGENTS\.md/);
+  assert.equal(job.promoteId, undefined);
+  assert.equal(readProfile(ws, "pip", file), text);
+  assert.equal(readProfile(ws, "pip", "USER.md"), "");
+  assert.deepEqual(hc.ledgerRows("pip"), before);
+});
+
+test("a retro promotes safe no-read updates and respects intervening owner edits regardless of previous", async (t) => {
+  const file = "AGENTS.md";
+  const first = "- Check dates.\n";
+  const owner = "- Use ISO dates.\n";
+  const next = "- Verify units.\n";
+  const { ws, hc, path, run } = profileRetro(t, async (call) => {
+    const { text: previous } = await call("profile_read", { file });
+    writeFileSync(path, owner);
+    await call("profile_write", { file: "TOOLS.md", text: first + "- Use the desk speaker.\n", previous: "" });
+    assert.equal((await call("profile_read", { file })).text, owner);
+    await assert.rejects(call("profile_write", { file, text: previous + owner + next }), /restore/);
+    await call("profile_write", { file, text: owner + next, previous });
+    await call("hill_log", { target: file, change: next, why: "test" });
+  });
+  writeFileSync(path, first);
+  writeProfile(ws, "pip", { file: "TOOLS.md", text: first });
+  assert.ok((await run()).promoteId);
+  assert.equal(readFileSync(path, "utf8"), owner + next);
+  assert.equal(readProfile(ws, "pip", "TOOLS.md"), first + "- Use the desk speaker.\n");
+  assert.equal(hc.ledger("pip").length, 1);
+});
+
+test("the direct retro fallback protects kept and owner-deleted lines without requiring a read", async (t) => {
+  const { ws, hc } = setup(t);
+  t.after(() => ws.stop());
+  const job = { limit: 1, counted: new Set(), writes: [], changes: [], verdicts: [] };
+  const tools = hc.tools(ws.bot("pip"), null, null, null, { retro: { job }, live: () => true });
+  const call = (name, args) => JSON.parse(tools.find(tool => tool.name === name).handler(args));
+  const file = "AGENTS.md";
+  const first = "- Check dates.\n";
+  const next = "- Verify units.\n";
+  writeProfile(ws, "pip", { file, text: first });
+  hc.decide("pip", hc.log("pip", { target: file, change: first, why: "test" }).id, "kept");
+  assert.throws(() => call("profile_write", { file, text: next }), /remove/);
+  const { text } = call("profile_read", { file });
+  writeProfile(ws, "pip", { file, text: "" });
+  assert.throws(() => call("profile_write", { file, text: text + next }), /restore/);
+  assert.throws(() => call("hill_log", { target: file, change: next, why: "test" }), /profile_write/);
+  assert.equal(readProfile(ws, "pip", file), "");
+  assert.equal(hc.ledger("pip").length, 1);
+  call("profile_write", { file, text: next, previous: "irrelevant" });
+  assert.equal(readProfile(ws, "pip", file), next);
+  const change = scoredRevert(hc, file, next);
+  call("profile_write", { file, text: "" });
+  call("hill_verdict", { id: change.id, verdict: "reverted" });
+  assert.equal(readProfile(ws, "pip", file), "");
+  assert.deepEqual(hc.ledger("pip").map(c => c.verdict), ["kept", "reverted"]);
+});
+
 test("a retro checks the current file for protected lines, not a previous profile_read", async (t) => {
   const { ws, hc } = setup(t);
   const file = "AGENTS.md";
@@ -695,6 +883,10 @@ test("quick-capture and full-retro prompts define file roles, leave profile read
   assert.match(quickInstructions, /never spill a lesson into a different file when the right target is being watched/);
   const fullInstructions = configs[1].systemMessage?.content ?? "";
   assert.match(fullInstructions, /Duplicates across files: the same rule or fact stored in more than one of `memory` and the profile files/);
+  for (const instructions of [quickInstructions, fullInstructions]) {
+    assert.match(instructions, /profile_write`? replaces the (whole|entire) file/);
+    assert.match(instructions, /kept lines/i);
+  }
 });
 
 test("Hill Climber retro captures read-time baseHash and commits no ledger, reviewed, skill, or Feed rows when promote is rejected", async (t) => {
