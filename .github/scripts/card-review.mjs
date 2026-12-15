@@ -2,7 +2,6 @@
 // not a flag a contributor can put in that record. Run from the repository root.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
@@ -35,11 +34,10 @@ export function approved(statuses, owner, sha) {
   const last = statuses.find((s) => s.context === "Alfie / card review");
   return last?.state === "success" && last.creator?.login === owner && last.sha === sha;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { BASE, HEAD_SHA, GITHUB_REPOSITORY } = process.env;
-  assert.match(BASE, /^[0-9a-f]{40}$/);
-  assert.match(HEAD_SHA, /^[0-9a-f]{40}$/);
-  const changed = git("diff", "--no-renames", "--name-only", "-z", BASE, HEAD_SHA).split("\0").filter(Boolean);
+export async function checkPullRequest(changed) {
+  // The existing Tests workflow checks out GitHub's merge commit with depth two.
+  const BASE = "HEAD^1",
+    HEAD_SHA = "HEAD";
   const paths = changed.filter((path) =>
     affected(
       path,
@@ -48,31 +46,30 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         : "",
     ),
   );
-  if (!paths.length) process.exit(0);
+  if (!paths.length) return false;
   const present = git("diff", "--diff-filter=AM", "--no-renames", "--name-only", "-z", BASE, HEAD_SHA).split("\0");
   const rows = present
     .filter((p) => /^\.github\/card-evidence\/[a-z0-9-]+\.json$/.test(p))
     .flatMap((p) => JSON.parse(readFileSync(p, "utf8")));
   verify(paths, rows, present);
   console.log("Route evidence:", paths);
-  if (process.env.GITHUB_OUTPUT) {
-    const { appendFileSync } = await import("node:fs");
-    appendFileSync(process.env.GITHUB_OUTPUT, "cards=true\n");
-  }
-  if (process.argv.includes("--local")) process.exit(0);
-  const repo = GITHUB_REPOSITORY;
-  const result = JSON.parse(
-    execFileSync("gh", ["api", `repos/${repo}/commits/${HEAD_SHA}/status?per_page=100`], { encoding: "utf8" }),
-  );
-  const statuses = JSON.parse(
-    execFileSync("gh", ["api", `repos/${repo}/commits/${HEAD_SHA}/statuses?per_page=100`], { encoding: "utf8" }),
-  );
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (repo !== "promptclickrun/Botkins") return true;
+  const sha = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).pull_request.head.sha;
+  assert.match(sha, /^[a-f0-9]{40}$/);
+  // Public repository. The changed-files job needs no additional permissions.
+  const response = await fetch(`https://api.github.com/repos/${repo}/commits/${sha}/statuses?per_page=100`, {
+    signal: AbortSignal.timeout(12000),
+  });
+  assert.ok(response.ok, `GitHub status lookup failed (${response.status}). Retry this check.`);
+  const statuses = await response.json();
   assert.ok(
     approved(
-      statuses.map((s) => ({ ...s, sha: result.sha })),
+      statuses.map((s) => ({ ...s, sha })),
       repo.split("/")[0],
-      HEAD_SHA,
+      sha,
     ),
-    "Waiting for Alfie / card review on this exact head. Re-run this check after review.",
+    "Waiting for Alfie / card review on this exact head. Re-run Tests after review.",
   );
+  return true;
 }
