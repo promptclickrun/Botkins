@@ -89,6 +89,11 @@ const REBUILD_GAP_FACTOR = 4;
 const MAX_REBUILD_GAP_MS = 1_000;
 // A build quicker than this is never followed by a pause: a small app keeps building on every change.
 const PACED_BUILD_MS = 25;
+// A build's cost is the main thread's own CPU time where Node can tell it: on a machine busy with
+// other work a build's wall time grows while its cost doesn't, and a cheap build must stay unpaced.
+const buildClock = typeof process.threadCpuUsage === "function"
+  ? () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000; }
+  : () => performance.now();
 const RELAY_POLL_MS = 250;
 const FOLLOW_PUMP_MS = 100;
 const FOLLOW_QUIET_MS = 25_000;
@@ -3307,12 +3312,12 @@ export class LinkHost extends EventEmitter {
       }
     }
     this.refreshing = true;
-    const started = performance.now();
+    const started = buildClock();
     try {
       this.rebuild(watching, reasoningWatch);
     } finally {
       this.refreshing = false;
-      const cost = performance.now() - started;
+      const cost = buildClock() - started;
       this.rebuildDue = cost < PACED_BUILD_MS ? 0 : Date.now() + Math.min(MAX_REBUILD_GAP_MS, Math.round(cost * REBUILD_GAP_FACTOR));
     }
   }

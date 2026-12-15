@@ -114,12 +114,14 @@ function repo(t) {
 test("filter overrides are read once per folder until its git config changes", async (t) => {
   const { dir, git } = repo(t);
   assert.ok(configStamp(dir), "a plain repository can be stamped");
-  assert.deepEqual(await filterOverrides(dir), []);
+  // A driver name no machine's global config has (a CI runner's git-lfs adds `lfs` globally).
+  const before = await filterOverrides(dir);
+  assert.ok(!before.includes("filter.bkheavy.clean=cat"));
   // Same answer while nothing changed: no git process was started for it.
   assert.equal(await filterOverrides(dir), await filterOverrides(dir));
-  git("config", "filter.lfs.clean", "git-lfs clean -- %f");
+  git("config", "filter.bkheavy.clean", "bkheavy clean -- %f");
   const after = await filterOverrides(dir);
-  assert.ok(after.includes("filter.lfs.clean=cat"), "a new driver in .git/config is seen at once");
+  assert.ok(after.includes("filter.bkheavy.clean=cat"), "a new driver in .git/config is seen at once");
 });
 
 test("a config that includes other files is never cached", (t) => {
