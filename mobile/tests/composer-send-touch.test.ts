@@ -663,6 +663,51 @@ test("ordinary typing stays inside the field and sends the freshest draft even d
   assert.deepEqual(typing, [false, true, false]);
 });
 
+test("a final keyboard echo cannot restore a sent draft or clear the next edit", async t => {
+  const { ComposerMod } = loadComposer();
+  const ref = createRef<{ clear(): void }>();
+  let clears = 0;
+  const frames = new Map<number, () => void>();
+  const original = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame };
+  t.after(() => { Object.assign(globalThis, original); });
+  let id = 0;
+  Object.assign(globalThis, {
+    requestAnimationFrame(fn: () => void) { frames.set(++id, fn); return id; },
+    cancelAnimationFrame(key: number) { frames.delete(key); },
+  });
+  const { createStore } = await import("zustand");
+  const draft = createStore<string>(() => "ready");
+  const screen = await mount(el(ComposerMod.ComposerWithDraft, {
+    draft, chatId: "test", botId: "test", bots: new Map(), inputRef: ref,
+    model: { name: "Model" }, keyboardProgress: { value: 1 },
+    onSend: async () => { draft.setState(""); return true; },
+  }));
+  t.after(screen.unmount);
+  ref.current = { clear() { clears++; } };
+  const type = (text: string) => screen.root.root.findByProps({ testID: "composer-input" }).props.onChangeText(text);
+  await act(async () => {
+    screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress();
+    type("ready");
+  });
+  assert.equal(draft.getState(), "");
+  assert.ok(clears > 0);
+  await act(async () => type("next"));
+  const before = clears;
+  for (const fn of frames.values()) fn();
+  assert.equal(clears, before);
+  assert.equal(draft.getState(), "next");
+  await act(async () => {
+    screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress();
+  });
+  const afterSend = clears;
+  await act(async () => type("next"));
+  for (const fn of frames.values()) fn();
+  assert.equal(clears, afterSend + 1, "retry the rejected native clear after the echo");
+  assert.equal(draft.getState(), "");
+  await act(async () => type("next"));
+  assert.equal(draft.getState(), "next", "the same text is valid in the next message");
+});
+
 test("switching chats and restoring a failed send keep unsent edits with their own chat", async t => {
   const drafts = new Map([["a", { text: "First" }], ["b", { text: "Second" }]]);
   const { ComposerMod } = loadComposer({ drafts });

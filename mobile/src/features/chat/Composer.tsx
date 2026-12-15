@@ -411,8 +411,39 @@ type DraftProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange" | "
 
 export function ComposerWithDraft({ draft, onSend, ...props }: DraftProps) {
   const value = useStore(draft);
+  const clearing = useRef<{ text: string; echoed: boolean } | null>(null);
+  const frame = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const reset = () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      clearing.current = null;
+    };
+    const unsubscribe = draft.subscribe(reset);
+    return () => { unsubscribe(); reset(); };
+  }, [draft]);
   return <Composer {...props} value={value} onChange={draft.setState}
-    onSend={(options, mentions) => onSend(draft.getState(), options, mentions)} />;
+    isSendEcho={text => {
+      if (clearing.current?.text !== text) return false;
+      clearing.current.echoed = true;
+      return true;
+    }}
+    onSend={(options, mentions) => {
+      const sent = draft.getState();
+      const result = onSend(sent, options, mentions);
+      // Blur can echo the old text before the native clear commits. Retry with
+      // the latest native event count only if no new edit or restore intervened.
+      if (sent && !draft.getState() && props.inputRef.current) {
+        clearing.current = { text: sent, echoed: false };
+        frame.current = requestAnimationFrame(() => {
+          const retry = clearing.current?.echoed;
+          frame.current = null;
+          clearing.current = null;
+          if (retry && !draft.getState()) props.inputRef.current?.clear();
+        });
+      }
+      return result;
+    }} />;
 }
 
 export function Composer({
@@ -438,6 +469,7 @@ export function Composer({
   allowFiles,
   textOnly,
   inputRef,
+  isSendEcho,
   keyboardProgress,
 }: {
   chatId: string;
@@ -471,6 +503,7 @@ export function Composer({
   /** Why files can't be sent here, when the chat takes text only. */
   textOnly?: string;
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
+  isSendEcho?: (text: string) => boolean;
   keyboardProgress: SharedValue<number>;
 }) {
   const compactionPill = useCompactionPill(chatId);
@@ -1036,6 +1069,7 @@ export function Composer({
                   ref={inputRef}
                   testID="composer-input"
                   onChangeText={(text) => {
+                    if (isSendEcho?.(text)) return;
                     const { start, end } = selection.current;
                     const edit = hasInlineTags && start === end ? deletedTag(value, text, segments) : null;
                     if (edit) {
