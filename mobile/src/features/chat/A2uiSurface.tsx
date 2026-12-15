@@ -6692,6 +6692,9 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
   }
 
   const content = renderRootContent();
+  // Direct requests already own a scrolling Frame. A content-sized surface
+  // between it and RequestPanel prevents the body from shrinking above Send.
+  if (decision?.mode === "direct") return content;
   if (panel && effectiveRootComp?.component === "Text") return content;
   if (chatCard && effectiveRootComp) {
     const rootKind = effectiveRootComp.component;

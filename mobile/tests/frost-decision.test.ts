@@ -3,26 +3,38 @@ import { test } from "node:test";
 import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit, requestPanel } from "./decision-kit";
+import { layoutBoxes } from "./yoga-layout";
+import { EventEmitter } from "node:events";
+import { Interactions } from "../../desktop/desktop/interactions.mjs";
+import { askPersonTool } from "../../desktop/desktop/ask.mjs";
 
-test("Inbox script renders intact and every affirmative route waits for the bottom of this revision", async t => {
-  const native = { View: "View", Text: "Text", ScrollView: "ScrollView", AccessibilityInfo: { announceForAccessibility() {} },
+function requestViews(respond: (...args: unknown[]) => Promise<unknown>) {
+  const native = { View: "View", Text: "Text", ScrollView: "ScrollView", Pressable: "Pressable", TextInput: "TextInput", AccessibilityInfo: { announceForAccessibility() {} },
     StyleSheet: { hairlineWidth: 1 }, useWindowDimensions: () => ({ fontScale: 1 }) };
-  const ui = { ...decisionKit(), FullTextScale: createContext(false), Button: "Button", T: "T", Badge: "Badge", Tap: "Tap", space: { sm: 8, md: 12, lg: 16 },
-    radius: { md: 14 }, haptic: { success() {} }, useTheme: () => ({ colors: {}, type: { mono: {}, headline: { fontSize: 16 } }, control: { row: 44 } }) };
+  const ui = { ...decisionKit(), FullTextScale: createContext(false), FrostLayer: "FrostLayer", Button: "Button", T: "T", Badge: "Badge", Tap: "Tap", space: { xs: 4, sm: 8, md: 12, lg: 16 },
+    radius: { md: 14 }, haptic: { success() {}, select() {} }, useTheme: () => ({ colors: {}, type: { mono: {}, callout: { lineHeight: 22 }, headline: { fontSize: 16 } }, control: { row: 44, field: 46 } }) };
   const icons = new Proxy({}, { get: (_, key) => String(key) });
   const parts = phoneModule("../src/features/chat/request/parts", {
     "react-native": native, "@/ui": ui, "lucide-react-native": icons,
     "react-native-reanimated": { createAnimatedComponent: (component: string) => component },
     "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
   });
-  const calls: unknown[] = [];
   const { RequestPanel } = requestPanel({
-    "expo-crypto": {},
+    "expo-crypto": { randomUUID: () => crypto.randomUUID() },
     "react-native": native, "@/ui": ui, "lucide-react-native": icons, "./request/parts": parts, "./request/SecureInput": {},
     "@/ui/shownText": { shownText: String }, "./request/focus": { useRequestFocus: () => 0 },
     "@/state/store": { useApp: (select: (s: object) => unknown) => select({}) },
-    "@/state/link": { api: { respond: async (...args: unknown[]) => { calls.push(args); } }, attempt: (p: Promise<boolean>) => p },
+    "@/state/link": { api: { respond }, attempt: (p: Promise<boolean>) => p },
   });
+  const { RequestOverlay } = phoneModule("../src/features/chat/RequestOverlay", {
+    "react-native": native, "@/ui": ui, "./RequestPanel": { RequestPanel },
+  });
+  return { RequestPanel, RequestOverlay };
+}
+
+test("Inbox script renders intact and every affirmative route waits for the bottom of this revision", async t => {
+  const calls: unknown[] = [];
+  const { RequestPanel } = requestViews(async (...args) => { calls.push(args); });
   const render = (detail: string) => el(RequestPanel, { request: { kind: "permission", id: "r", title: "Run script", review: true, dispatch: true, detail }, maxHeight: 640 });
   const script = "a".repeat(219) + "🌊" + "line\n".repeat(93);
   const screen = await mount(render(script));
@@ -46,6 +58,109 @@ test("Inbox script renders intact and every affirmative route waits for the bott
   await open();
   assert.deepEqual(buttons(), ["Deny"]);
   assert.deepEqual(calls, []);
+});
+
+test("live approval then one ask_person keeps Send inside the sheet and resumes once", async t => {
+  const chat = { id: "chat", botId: "bot", messages: [] };
+  const task = { run: { id: "turn" } };
+  const ws = { events: new EventEmitter(), active: new Map([[chat.id, task]]), notify() {}, save() {}, state: { chats: [chat], settings: {} } };
+  const host = new Interactions(ws);
+  t.after(() => host.cancel(chat.id));
+  const calls: unknown[] = [];
+  const { RequestOverlay } = requestViews(async (id, answer) => {
+    calls.push(answer);
+    return host.respond(id, answer);
+  });
+  const draw = (folded = false) => {
+    const [request] = host.snapshot();
+    return el(RequestOverlay, { key: request.id, request, count: 1, folded, fallbackHeight: 610, topInset: 44, onFold() {} });
+  };
+  const approval = host.permission(chat, task, { title: "Check cards?", kind: "tool" });
+  const screen = await mount(draw());
+  t.after(screen.unmount);
+  const nodes = (type: string) => screen.root.root.findAllByType(type as never);
+  const button = (pattern: RegExp) => nodes("Button").find(b => pattern.test(b.props.title))!.props;
+  const layout = (height: number) => ({ nativeEvent: { layout: { height } } });
+  await act(async () => {
+    const body = nodes("ScrollView")[0].props;
+    body.onLayout(layout(400));
+    body.onContentSizeChange(320, 150);
+  });
+  await act(async () => button(/^(Allow|Approve)/).onPress());
+  assert.equal((await approval).allow, true);
+  const [ask] = askPersonTool(ws, {}, chat, task.run, task, request => host.question(chat, task, request));
+  const options = ["Both cards", "Approval only", "Question only", "Neither"].map(label => ({ label }));
+  let continued = 0;
+  const questions = [
+    { id: "design", prompt: "Which cards should use this design?", options },
+    { id: "opening", prompt: "Which cards should open automatically?", options },
+  ];
+  const pending = ask.handler({ question: "Card preferences", questions }).then(result => { continued++; return JSON.parse(result).answers; });
+  await act(async () => screen.root.update(draw()));
+  const choices = () => nodes("Pressable").filter(n => n.props.accessibilityRole === "radio");
+  assert.equal(choices().length, 8);
+  await act(async () => choices()[0].props.onPress());
+  assert.ok(button(/^Send/).disabled);
+  await act(async () => choices()[6].props.onPress());
+  await act(async () => screen.root.update(draw(true)));
+  await act(async () => screen.root.update(draw()));
+  assert.deepEqual(choices().filter(n => n.props.accessibilityState.checked).map(n => n.props.accessibilityLabel), ["Both cards", "Question only"]);
+  async function checkSend(width: number, height: number, scrolls = true) {
+    await act(async () => {
+      screen.root.root.findByProps({ accessibilityViewIsModal: true }).props.onLayout(layout(height));
+      nodes("View").find(n => n.props.onLayout && n.props.style?.flexDirection)?.props.onLayout({ nativeEvent: { layout: { width: width - 32 } } });
+    });
+    const boxes = await layoutBoxes(screen.root.toJSON(), width, height);
+    const [body, footer] = boxes.filter(b => b.label.endsWith(":ScrollView"));
+    const send = boxes.find(b => b.label.includes('Button("Send'))!;
+    assert.ok(send.y >= 44 && send.y + send.height <= height && send.height >= 44, `Send at ${send.y} + ${send.height} outside ${height}`);
+    assert.ok(send.x >= 0 && send.width >= 44 && send.x + send.width <= width);
+    assert.ok(body.height > 0 && body.y + body.height <= footer.y + 1);
+    assert.equal(body.contentHeight! > body.height + 1, scrolls);
+    assert.ok(send.y >= footer.y && send.y + send.height <= footer.y + footer.height + 1);
+    assert.equal(button(/^Send/).disabled, false);
+  }
+  await checkSend(430, 898);
+  await checkSend(390, 610);
+  await checkSend(320, 360);
+  assert.equal(calls.length, 1);
+  assert.equal(continued, 0);
+  await act(async () => { button(/^Send/).onPress(); button(/^Send/).onPress(); });
+  const answers = { design: "Both cards", opening: "Question only" };
+  assert.deepEqual(calls.slice(1), [{ action: "answer", answers }]);
+  assert.deepEqual(await pending, answers);
+  assert.equal(continued, 1);
+  assert.deepEqual(host.snapshot(), []);
+
+  const short = ask.handler({ question: "Check?", options: [{ label: "Yes" }, { label: "No" }], allowCustom: false });
+  await act(async () => screen.root.update(draw()));
+  await act(async () => choices()[0].props.onPress());
+  await checkSend(390, 610, false);
+  await act(async () => button(/^Send/).onPress());
+  assert.equal(await short, "Yes");
+
+  const rich = { question: "Card preferences", topic: "Cards", summary: "Choose the design and opening behavior.", questions };
+  const custom = ask.handler(rich);
+  await act(async () => screen.root.update(draw()));
+  await act(async () => choices()[1].props.onPress());
+  await act(async () => nodes("TextInput")[1].props.onChangeText("Only on request"));
+  await checkSend(320, 360);
+  await act(async () => button(/^Send/).onPress());
+  assert.deepEqual(JSON.parse(await custom).answers, { design: "Approval only", opening: "Only on request" });
+
+  const grouped = host.stage(chat, task, [{ kind: "question", request: rich }, { kind: "question", request: { question: "Why?" } }]);
+  await act(async () => screen.root.update(draw()));
+  for (const i of [0, 6]) {
+    await act(async () => choices()[i].props.onPress());
+    await act(async () => screen.root.update(draw()));
+  }
+  assert.ok(button(/^Send/).disabled);
+  await act(async () => nodes("TextInput")[2].props.onChangeText("Easier to read"));
+  await checkSend(320, 390);
+  await act(async () => button(/^Send/).onPress());
+  const [first, second] = await grouped;
+  assert.deepEqual(first.answers, answers);
+  assert.equal(second.answer, "Easier to read");
 });
 
 test("Frost affects only the background and a staged choice shares one native review sheet", async () => {
