@@ -1,3 +1,5 @@
+import type { WidgetArt } from "./widgetArt.ts";
+
 export type WidgetItem = {
   label: string;
   detail?: string;
@@ -28,6 +30,8 @@ export type HomeWidget = WidgetOptions & {
   items: WidgetItem[];
   source?: string;
   stale?: boolean;
+  /** Custom artwork (widget-art.mjs). An app without it draws `style`. */
+  art?: WidgetArt;
 };
 
 export type WidgetDraft = HomeWidget & { refresh?: string; readTool?: string };

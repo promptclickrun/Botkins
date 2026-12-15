@@ -1,4 +1,5 @@
 import type { WidgetDraft, WidgetOptions } from "./homeWidgets";
+import { artPalette, artReserve, artSvg } from "./widgetArt.ts";
 
 export const widgetCapability = "home-widgets-v1";
 export const widgetNameLimit = 60;
@@ -55,8 +56,9 @@ function stamp(ms: number, now: number) {
 
 export function widgetSample(widget: WidgetDraft, options: WidgetOptions, now = Date.now()) {
   const size = widgetSizes.find(s => s.value === options.size)!;
-  const palette = widgetStyles[options.style];
-  const { kind, items, updatedAt } = widget;
+  const { kind, items, updatedAt, art } = widget;
+  // Custom art brings its own colors; the style stays what an older app draws instead.
+  const palette = artPalette(art, widgetStyles[options.style]);
   const small = size.value === "small";
   const stale = widget.stale || (widget.revision > 0 && (updatedAt <= 0 || (widget.everyMinutes > 0 && now >= updatedAt + 120_000 * widget.everyMinutes)));
   const agenda = kind === "agenda";
@@ -80,7 +82,8 @@ export function widgetSample(widget: WidgetDraft, options: WidgetOptions, now = 
   const peak = Math.max(0, ...trend);
   return {
     size, palette, rows, list, small,
-    coast: agenda && options.style === "coast" && !small,
+    coast: !art && agenda && options.style === "coast" && !small,
+    art: art ? { svg: artSvg(art, size.width, size.height, items[0]?.value), reserve: artReserve(art, size.width, size.height) } : undefined,
     bars: peak ? trend.map(value => value / peak) : [],
     empty: agenda ? (stale ? "Open Botkins to refresh" : "No upcoming events") : kind === "metric" ? "No data yet" : "No items",
     join: agenda && !small && options.showJoin && /^https:\/\/[^\s/@?#]+(?:[/?#]|$)/i.test(visible[0]?.url ?? ""),

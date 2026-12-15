@@ -6,9 +6,31 @@ import { proxyName } from "./mcp-apps.mjs";
 import { MAX_ROUTINES_PER_BOT } from "./routines.mjs";
 import { isToolVerifiedReadOnly } from "./tool-policy.mjs";
 import { successfulReadData } from "./proactive-verifier.mjs";
+import { fallbackStyle, normalizeArt } from "./widget-art.mjs";
 
 const kinds = ["agenda", "score", "list", "metric", "groceries"];
 const string = { type: "string" };
+const num = { type: "number" };
+const paint = { anyOf: [string, { type: "object", properties: { colors: { type: "array", items: string, minItems: 2, maxItems: 4 }, angle: num } }] };
+// The phone draws this scene natively behind the widget's text (widget-art.mjs checks it).
+const art = {
+  type: "object", additionalProperties: false,
+  description: "Custom vector artwork drawn natively behind the text. Read home-screen-widget for the format.",
+  properties: {
+    palette: { type: "object", properties: { bg: string, fg: string, accent: string }, description: "Text colors (#rrggbb). fg needs 4.5:1 contrast on bg." },
+    background: { ...paint, description: "Full-bleed color or { colors, angle } gradient." },
+    box: { type: "array", items: num, minItems: 2, maxItems: 2, description: "Layer coordinate space [w, h]. Default [340, 160]." },
+    fit: { type: "string", enum: ["cover", "contain"] },
+    anchor: { type: "string", enum: ["center", "left", "right", "top", "bottom"] },
+    reserve: { type: "object", properties: { side: { type: "string", enum: ["left", "right", "top", "bottom"] }, fraction: num }, description: "Keep text off this side so the art shows." },
+    layers: { type: "array", maxItems: 48, items: { type: "object", required: ["type"], properties: {
+      type: { type: "string", enum: ["rect", "circle", "path", "text", "ring"] },
+      x: num, y: num, w: num, h: num, r: num, cx: num, cy: num, d: string, text: string, size: num, weight: { type: "string", enum: ["regular", "bold"] },
+      value: num, max: num, bind: { type: "string", enum: ["first"] }, track: string,
+      fill: paint, stroke: paint, width: num, opacity: num, blur: num,
+    } } },
+  },
+};
 const item = {
   type: "object", additionalProperties: false, required: ["label"],
   properties: {
@@ -33,6 +55,11 @@ function rows(ws, kind, items) {
   const result = items.map((raw) => {
     const row = { label: text(ws, raw?.label, 120, "label") };
     if (raw.detail != null) row.detail = text(ws, raw.detail, 220, "detail");
+    // A list may carry a number too (drawn as "label × n"; a bound ring follows the first).
+    if (kind === "list" && raw.value != null) {
+      if (!Number.isFinite(raw.value) || Math.abs(raw.value) > Number.MAX_SAFE_INTEGER) throw new Error("Use a number for a list row's value.");
+      row.value = raw.value;
+    }
     if (kind === "score" || kind === "metric") {
       const value = raw.value ?? (kind === "score" ? 0 : undefined);
       if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER || kind === "score" && (!Number.isInteger(value) || value < 0 || value > 9999))
@@ -172,20 +199,22 @@ export class HomeWidgets {
         return { updated: true };
       })];
     if (run?.scheduleId != null || isRoutineChat(chat)) return [];
-    return [tool("render_widget", "Preview a native phone Home Screen widget in this private chat. The person can edit and save it. Use agenda with at/until and optional HTTPS url, local score with two sides, list, groceries with aisle, or metric with a number then optional chart points. For automatic updates, read a connected source first and supply source (app label), readTool (the exact read-only Botkins tool name) and refresh (the read and mapping instructions, no secrets). Never claim a draft is installed.", {
+    return [tool("render_widget", "Preview a native phone Home Screen widget in this private chat. The person can edit and save it. Use agenda with at/until and optional HTTPS url, local score with two sides, list, groceries with aisle, or metric with a number then optional chart points. Add art for a custom illustrated design. For automatic updates, read a connected source first and supply source (app label), readTool (the exact read-only Botkins tool name) and refresh (the read and mapping instructions, no secrets). Never claim a draft is installed.", {
       title: string, kind: { type: "string", enum: kinds }, items: { type: "array", maxItems: 40, items: item },
       source: string, readTool: string, refresh: string,
-      size: { type: "string", enum: ["small", "medium", "large"] }, style: { type: "string", enum: ["coast", "ink", "meadow", "lilac"] },
+      size: { type: "string", enum: ["small", "medium", "large"] }, style: { type: "string", enum: ["coast", "ink", "meadow", "lilac"] }, art,
     }, ["title", "kind", "items"], (args) => {
       if (!privateChat(this.ws, chat) || !kinds.includes(args.kind)) throw new Error("Choose a supported widget in a private chat.");
       if ((run.cards?.length ?? 0) >= 8) throw new Error("Maximum eight cards per turn");
       const { kind } = args;
       const items = rows(this.ws, kind, args.items);
+      const custom = normalizeArt(args.art, kind);
       const options = widgetOptions({ title: text(this.ws, args.title, 60, "title"), size: args.size ?? (kind === "score" || kind === "metric" ? "small" : "medium"),
-        style: args.style ?? (kind === "score" ? "meadow" : kind === "metric" ? "lilac" : "coast"),
+        // With art, style is only what an app without art support draws instead.
+        style: args.style ?? (custom ? fallbackStyle(custom) : kind === "score" ? "meadow" : kind === "metric" ? "lilac" : "coast"),
         showNotes: true, showJoin: kind === "agenda" && items.some(row => row.url), everyMinutes: 0, revision: 0 });
       const card = { id: randomUUID(), replies: [] };
-      const widget = { id: card.id, chatId: chat.id, ...options, kind, items, updatedAt: Date.now() };
+      const widget = { id: card.id, chatId: chat.id, ...options, kind, items, updatedAt: Date.now(), ...(custom && { art: custom }) };
       if (args.source != null) widget.source = text(this.ws, args.source, 80, "source");
       if (args.refresh != null || args.readTool != null) {
         if (!widget.source || kind === "score") throw new Error("A connected widget needs a source. Scores are local to the phone.");

@@ -6,6 +6,10 @@ private struct WidgetColors {
   let ink: Color
   let accent: Color
 
+  init(_ palette: Snapshot.HomeWidget.Art.Palette) {
+    (paper, ink, accent) = (artColor(palette.bg), artColor(palette.fg), artColor(palette.accent))
+  }
+
   init(_ style: String?) {
     switch style {
     case "coast": (paper, ink, accent) = (Color(hex: "#152A46"), .white, Color(hex: "#FFDA91"))
@@ -52,12 +56,16 @@ struct CustomWidgetView: View {
   private var small: Bool { family == .systemSmall }
   private var large: Bool { family == .systemLarge }
   private var style: String? { background ? entry.saved?.widget.style : nil }
-  private var colors: WidgetColors { WidgetColors(style) }
+  // Art shows only where the widget keeps its own background (not StandBy or tinted modes).
+  private var art: Snapshot.HomeWidget.Art? { background && redaction.isEmpty ? entry.saved?.widget.art : nil }
+  private var colors: WidgetColors { art?.palette.map(WidgetColors.init) ?? WidgetColors(style) }
 
   var body: some View {
     Group {
       if let saved = entry.saved, redaction.isEmpty {
-        content(saved)
+        GeometryReader { box in
+          content(saved).padding(art?.insets(box.size) ?? EdgeInsets())
+        }
           .foregroundStyle(colors.ink)
           .lineLimit(1)
           .minimumScaleFactor(0.78)
@@ -73,8 +81,13 @@ struct CustomWidgetView: View {
       }
     }
     .containerBackground(for: .widget) {
-      colors.paper
-      if style == "coast", !small, entry.saved?.widget.kind == "agenda" { Coast() }
+      if let art {
+        colors.paper
+        WidgetArtView(art: art, first: entry.saved?.widget.items?.first?.value)
+      } else {
+        colors.paper
+        if style == "coast", !small, entry.saved?.widget.kind == "agenda" { Coast() }
+      }
     }
   }
 
@@ -131,7 +144,7 @@ struct CustomWidgetView: View {
             Text(note).font(.subheadline).lineLimit(large ? 3 : 1)
           }
         }
-        .padding(.trailing, style == "coast" && !small ? 94 : 0)
+        .padding(.trailing, art == nil && style == "coast" && !small ? 94 : 0)
         Spacer(minLength: 0)
         HStack(spacing: 10) {
           if !small, widget.showJoin == true, let url = event.meetingURL {
@@ -155,7 +168,7 @@ struct CustomWidgetView: View {
         Text(widget.title ?? "Agenda").font(.subheadline.bold()).foregroundStyle(colors.accent)
         Spacer(minLength: 0)
         Text(widget.isStale(at: entry.date) ? "Open Botkins to refresh" : "No upcoming events")
-          .font(.headline).lineLimit(2).padding(.trailing, style == "coast" && !small ? 94 : 0)
+          .font(.headline).lineLimit(2).padding(.trailing, art == nil && style == "coast" && !small ? 94 : 0)
         Spacer(minLength: 0)
         updated(widget)
       }

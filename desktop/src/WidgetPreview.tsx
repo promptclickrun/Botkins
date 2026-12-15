@@ -17,10 +17,14 @@ import "./WidgetPreview.css";
 type Props = { chatId: string; cardId: string; widget: WidgetDraft };
 
 function Sample({ widget, options }: { widget: WidgetDraft; options: WidgetOptions }) {
-  const { palette, size, rows, list, join, updated, empty, bars, coast } = widgetSample(widget, options);
+  const { palette, size, rows, list, join, updated, empty, bars, coast, art } = widgetSample(widget, options);
   const score = widget.kind === "score";
+  const pad = art?.reserve;
   return (
-    <div className="widget-sample" data-kind={widget.kind} data-size={size.value} style={{ maxWidth: size.width, minHeight: size.height, color: palette.fg, background: palette.bg }}>
+    <div className="widget-sample" data-kind={widget.kind} data-size={size.value} data-art={art ? "true" : undefined} style={{ maxWidth: size.width, minHeight: size.height, color: palette.fg, background: palette.bg,
+      ...(pad && { paddingLeft: `calc(16px + ${pad.left}px)`, paddingRight: `calc(16px + ${pad.right}px)`, paddingTop: `calc(16px + ${pad.top}px)`, paddingBottom: `calc(16px + ${pad.bottom}px)` }) }}>
+      {/* An <img> never runs script, and the host already reduced the art to plain shapes. */}
+      {art && <img className="widget-art" alt="" aria-hidden="true" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(art.svg)}`} />}
       {coast && (
         <svg className="widget-coast" viewBox="0 0 166 174" aria-hidden="true">
           {[39, 60, 83].map(r => <circle key={r} cx="114" cy="80" r={r} fill="none" stroke="#8facd9" opacity=".28" />)}
