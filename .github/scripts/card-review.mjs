@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
 const surface =
-  /(?:a2ui|card|decisionpages|frostsheet|frost\.css|requestpanel|requestoverlay|messagesurfaces|statussurface|projectresult|walletpanel|watch\/model|usefeeditems|studioreview|inbox\.tsx|board\.(tsx|css)|\.recipe\.json)/i;
+  /(?:a2ui|card|decisionpages|frostsheet|frost\.css|requestpanel|requestoverlay|messagesurfaces|statussurface|projectresult|walletpanel|wallet\.css|watch\/model|usefeeditems|studioreview|inbox\.tsx|board\.(tsx|css)|\.recipe\.json)/i;
 const mount =
   /<(?:\w*Card|A2uiSurface|FrostSheet|RequestPanel|RequestOverlay|DecisionPages|StudioReview)\b|\b(?:taskCardId|taskChatCard|supersededTaskCards|projectSurface|taskSurface|statusSurface|panelSurface|render_ui|render_card|a2uiSurfaces)\b/;
 

@@ -23,7 +23,7 @@ test(
       }
     }
     const chrome = execFileSync("which", ["google-chrome"], { encoding: "utf8" }).trim();
-    for (const script of ["card-chatview", "card-proof"])
+    for (const script of ["card-chatview", "card-proof", "wallet-safe"])
       execFileSync(process.execPath, [`test/${script}.mjs`], {
         stdio: "inherit",
         env: { ...process.env, CHROME_PATH: chrome, CHROMIUM_PATH: chrome, OUT: join(tmpdir(), script) },

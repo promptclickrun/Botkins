@@ -129,7 +129,14 @@ dialog.frost-sheet .frost-close {
 .frost-sheet .mcp-app-ask > span { flex-basis: 100%; padding-right: 42px; }
 .frost-sheet .decision-sheet .decision-pages { max-height: min(60dvh, calc(100dvh - 240px)); min-height: 70px; }
 .frost-sheet .inbox-reader .decision-pages { max-height: max(80px, calc(100dvh - 360px)); }
-.frost-sheet .wallet-review .decision-pages { max-height: max(80px, calc(100dvh - 305px)); }
+.frost-sheet .wallet-review {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 76px);
+}
+.frost-sheet .wallet-review > :not(.decision-pages) { flex-shrink: 0; }
+.frost-sheet .wallet-review .decision-pages { min-height: 80px; }
+.frost-sheet .wallet-review > .decision-actions { position: static; }
 .frost-sheet .decision-pages pre { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .frost-sheet .a2ui-deck-entry .decision-pages { max-height: none; overflow: visible; }
 .frost-sheet .a2ui-deck-entry .decision-actions { position: static; }
