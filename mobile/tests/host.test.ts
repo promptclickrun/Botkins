@@ -645,8 +645,8 @@ test("an upload gets a safe name, comes in parts, and stays inside its phone's f
   await assert.rejects(call("link.upload", { ...middle, data: b64("XXX") }), /doesn't match/);
   await assert.rejects(call("link.upload", { ...middle, offset: 7 }), /doesn't match/);
   const end = { ...middle, offset: ack.size, last: true, data: b64("CCC") };
-  const completedFile = await call("link.upload", end);
-  assert.deepEqual(await call("link.upload", end), completedFile);
+  const [completedFile, retry] = await Promise.all([call("link.upload", end), call("link.upload", end)]);
+  assert.deepEqual(retry, completedFile);
   assert.equal(readFileSync(completedFile.path, "utf8"), "AAABBBCCC");
   await assert.rejects(call("link.upload", { id: first.id, name: "big.bin", data: b64("D") }), /isn't open any more/);
   await assert.rejects(call("link.upload", { id: "unknown-id", name: "x", data: b64("D") }), /isn't open any more/);

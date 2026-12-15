@@ -333,9 +333,12 @@ export class Screen {
     if (!gone) return;
     let connection = this.connections.get(gone);
     if (!connection) {
-      connection = { closed: false };
+      connection = { closed: false, readers: new Set() };
       this.connections.set(gone, connection);
-      gone.then(() => { connection.closed = true; });
+      gone.then(() => {
+        connection.closed = true;
+        for (const reader of connection.readers) reader.wake?.();
+      });
     }
     return connection;
   }
@@ -422,16 +425,17 @@ export class Screen {
     const size = { maxWidth: clamp(o.maxWidth, 480, 1920, 1280), quality: clamp(o.quality, 30, 85, 60) };
     const after = typeof o.after === "number" && Number.isFinite(o.after) ? o.after : null;
     const connection = this.connection(gone);
-    // Keep only the latest in-flight frame request per viewer so stale captures never clog the link.
+    // Initial captures may be shared. Only supersede refreshes for the same display.
+    const displayKey = typeof o.display === "string" ? o.display : "";
     for (const existing of [...this.readers]) {
-      if (existing.deviceId !== deviceId) continue;
+      if (existing.deviceId !== deviceId || existing.displayKey !== displayKey || !existing.refresh) continue;
       existing.superseded = true;
       this.readers.delete(existing);
       existing.wake?.();
     }
-    const reader = { deviceId, superseded: false, wake: null };
+    const reader = { deviceId, displayKey, refresh: after !== null, superseded: false, wake: null };
     this.readers.add(reader);
-    if (gone) gone.then(() => reader.wake?.());
+    connection?.readers.add(reader);
     let pickedDisplay = typeof o.display === "string" && o.display ? o.display : "1";
     const check = () => {
       this.stillAllowed(deviceId);
@@ -519,6 +523,7 @@ export class Screen {
       }
       throw error;
     } finally {
+      connection?.readers.delete(reader);
       this.readers.delete(reader);
     }
   }

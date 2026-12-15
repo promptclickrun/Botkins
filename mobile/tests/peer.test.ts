@@ -338,6 +338,10 @@ test("live werift WebRTC DataChannel: upgrades over relay, preserves E2E encrypt
       assert.ok(!wireText.includes(secret), secret + " appeared in the clear on the DataChannel");
     }
     assert.ok(transports.includes("relay") && transports.includes("peer"));
+    const concurrent = await Promise.all(Array.from({ length: 18 }, () => client.call("models")));
+    assert.ok(concurrent.every(Array.isArray));
+    assert.ok(relay.passed.length > relayBefore, "overflow used the existing relay");
+    assert.equal(client.transport, "peer", "older commands kept their channel");
   } finally {
     client.stop();
     await link.stop();

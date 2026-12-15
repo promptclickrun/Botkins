@@ -782,7 +782,7 @@ export class LinkClient {
   private readonly probeMs: number;
   private readonly probeMaxMs: number;
   /** Set by a wake: the path in use may have died while the phone was away, so the next sync proves it quickly. */
-  private wakeCheck: { started: number; deadline?: number; ready: Promise<void>; finish(): void } | null = null;
+  private wakeCheck: { started: number; deadline?: number; ready: Promise<boolean>; finish(verified: boolean): void } | null = null;
   /** Set by `rest`: the app is in the background, so nothing is followed until `wake`. */
   private resting = false;
 
@@ -1061,8 +1061,8 @@ export class LinkClient {
     if (this.wakeCheck) return;
     this.resting = false;
     this.probeDelay = this.probeMs;
-    let finish!: () => void;
-    const ready = new Promise<void>(resolve => { finish = resolve; });
+    let finish!: (verified: boolean) => void;
+    const ready = new Promise<boolean>(resolve => { finish = resolve; });
     this.wakeCheck = { started: Date.now(), ready, finish };
     // A previous relay socket can outlive its session, even after a switch to direct.
     // Only check this pairing's rooms. Other computers share the transport.
@@ -1073,8 +1073,8 @@ export class LinkClient {
     if (this.route === "relay") void this.probeDirect(false);
     else this.scheduleProbe();
   }
-  private finishWake() {
-    this.wakeCheck?.finish();
+  private finishWake(verified = false) {
+    this.wakeCheck?.finish(verified);
     this.wakeCheck = null;
   }
   /**
@@ -1414,28 +1414,29 @@ export class LinkClient {
         renew();
         onNews(news);
       } : undefined;
+      const sendBase = () => this.options.fetch("http://" + session.host + PREFIX + "rpc", {
+        method: "POST",
+        headers: {
+          "content-type": "application/octet-stream", "x-botkins-session": session.id,
+          ...(isRelayHost(session.host) && (method === "link.screen.frame" || method === "link.screen.video.read" || method === "artifacts.thumbnail") && { "x-botkins-priority": "screen" }),
+        },
+        body: wire,
+        signal: inner,
+        ...(onPart && { onPart }),
+      });
       let response: FetchResponse;
       if (peer) {
         try {
           response = await peer.request(session.id, wire, inner, onPart);
         } catch (error) {
-          if (error instanceof PeerTransportError) {
-            this.handlePeerDrop(peer, true);
-            throw new PeerFallback(error.beforeSend);
-          }
-          throw error;
+          if (!(error instanceof PeerTransportError)) throw error;
+          if (!peer.open) this.handlePeerDrop(peer, true);
+          if (!error.beforeSend || candidate || inner.aborted) throw new PeerFallback(error.beforeSend);
+          // The peer declined this request before enqueueing it. Keep the channel for its other calls.
+          response = await sendBase();
         }
       } else {
-        response = await this.options.fetch("http://" + session.host + PREFIX + "rpc", {
-          method: "POST",
-          headers: {
-            "content-type": "application/octet-stream", "x-botkins-session": session.id,
-            ...(isRelayHost(session.host) && (method === "link.screen.frame" || method === "link.screen.video.read" || method === "artifacts.thumbnail") && { "x-botkins-priority": "screen" }),
-          },
-          body: wire,
-          signal: inner,
-          ...(onPart && { onPart }),
-        });
+        response = await sendBase();
       }
       // Only a caller that still owns this request can retire its session.
       if (response.status === 401) throw new SessionExpired();
@@ -1470,7 +1471,7 @@ export class LinkClient {
     const check = this.wakeCheck;
     if (check && this.session && this.running && !replayable) {
       try {
-        await timed(this.options.wakeMs ?? 4000, signal, () => check.ready);
+        if (!await timed(this.options.wakeMs ?? 4000, signal, () => check.ready)) throw new Retry();
       } catch {
         throw new LinkError("offline", "The connection wasn't ready. Your action wasn't sent.");
       }
@@ -1484,7 +1485,7 @@ export class LinkClient {
         session = await this.openSession(true);
         if (numbered && !session.uploadOffsets) throw new LinkError("offline", "The computer changed. Send the file again.");
         // Pi waits for npm to finish installing dependencies on the computer.
-        return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : method === "piPackages.install" ? 150_000 : 60_000, signal, session);
+        return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : method === "piPackages.install" ? 150_000 : 60_000, signal, session, undefined, attempt > 0);
       } catch (error) {
         if (error instanceof LinkError) throw error;
         if (!signal?.aborted) {
@@ -1979,9 +1980,9 @@ export class LinkClient {
           pollLedger.release();
         }
         if (this.lifetime !== lifetime || poll.signal.aborted) continue;
-        this.finishWake();
         if (push && this.pushSession === session) this.pushSession = null;
         accept(news);
+        if (check && this.wakeCheck === check) this.finishWake(true);
         if (check) {
           count("linkWakes");
           count("linkWakeMs", Math.max(0, Date.now() - check.started));

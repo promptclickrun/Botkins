@@ -1261,6 +1261,7 @@ export class Push {
     const time = Math.floor(this.now() / 1000);
     // Check each batch immediately before signing. Consent can change during an earlier POST.
     const base = String(this.relayUrl()).replace(/\/+$/, "");
+    if (!URL.canParse(base)) throw new Failure("The notification service address isn't valid.");
     const generic = new URL(base).hostname.replace(/\.$/, "") === new URL(DEFAULT_RELAY_URL).hostname && !this.relayEnabled();
     const sends = JSON.stringify(generic ? batch.map((item) => this.genericItem(item)) : batch);
     const body = JSON.stringify({ v: 1, key: key.publicKey, time, sig: signWithRelayKey(key, "botkins-push-v1:" + time + ":" + sends), sends });

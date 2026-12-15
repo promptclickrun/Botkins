@@ -165,7 +165,15 @@ export function loadConfig(file) {
     }
     if (input.link?.enabled === undefined) config.link.enabled = saved?.enabled === true;
     if (input.relay?.enabled === undefined) config.relay.enabled = saved?.relay?.enabled === true;
-    if (input.relay?.url === undefined && saved?.relay?.url) config.relay.url = cleanRelayUrl(saved.relay.url);
+    if (input.relay?.url === undefined && saved?.relay?.url) {
+      try {
+        config.relay.url = cleanRelayUrl(saved.relay.url);
+      } catch (error) {
+        // A broken private relay address is not permission to connect to the public service.
+        config.relay.enabled = false;
+        console.warn("Saved relay disabled:", error.message);
+      }
+    }
   }
   return config;
 }

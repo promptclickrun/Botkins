@@ -757,7 +757,6 @@ export class PeerClient {
     const reqId = (this.nextReqId = (this.nextReqId + 1) >>> 0 || 1);
     const frame = encodeRpcRequest(reqId, sessionId, sealedBody, !!onPart);
     if (this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES || this.pending.size >= 16) {
-      this.close("backpressure");
       return Promise.reject(new PeerTransportError("Peer queue full", true));
     }
 

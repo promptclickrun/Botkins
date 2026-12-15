@@ -725,6 +725,7 @@ export class RelayHost {
     this.retry = null;
     this.grace = null;
     this.conns = new Map(); // conn hex -> durable request state
+    this.replayTimer = null;
     this.cacheBytes = 0;
     this.reservedBytes = 0;
     this.inFlight = 0;
@@ -817,6 +818,8 @@ export class RelayHost {
     this.retry = null;
     this.clear(this.standbyRetry);
     this.standbyRetry = null;
+    this.clear(this.replayTimer);
+    this.replayTimer = null;
     this.clear(this.grace);
     this.grace = null;
     this.githubInstallationsLoaded = false;
@@ -1476,14 +1479,21 @@ export class RelayHost {
    * keeps requests in memory only, so after a gap it may not ask for them again. It drops a repeat
    * of an answer it already took, and a phone ignores an answer it no longer waits for.
    */
-  resendDone(socket) {
+  resendDone(socket, deferredOnly = false) {
+    this.clear(this.replayTimer);
+    this.replayTimer = null;
     if (this.sockets.get(socket)?.mode !== "v3") return;
     for (const [conn, state] of this.conns) {
       for (const [id, entry] of state.entries) {
-        if (entry.kind === "done") {
-          this.answer(socket, Buffer.from(conn, "hex"), id, entry.status, entry.body, entry.priority, (sentAt) => {
+        if (entry.kind === "done" && (!deferredOnly || entry.deferred)) {
+          // Deduplicate against the retargeted queue before draining it. A full queue
+          // defers only missing replays; it must not evict the newly promoted standby.
+          entry.deferred = !this.answer(socket, Buffer.from(conn, "hex"), id, entry.status, entry.body, entry.priority, (sentAt) => {
             entry.sentAt = sentAt;
-          });
+          }, true);
+          if (entry.deferred && this.replayTimer === null) {
+            this.replayTimer = this.later(OUTBOUND_PUMP_MS, () => this.resendDone(socket, true));
+          }
         }
       }
     }
@@ -1630,7 +1640,7 @@ export class RelayHost {
     });
   }
 
-  answer(socket, conn, id, status, body, priority = "interactive", onSent = null) {
+  answer(socket, conn, id, status, body, priority = "interactive", onSent = null, replay = false) {
     if (!socket || !this.sockets.has(socket)) return;
     let bytes = Buffer.concat([conn, Buffer.alloc(7), body]);
     bytes[8] = 0x02;
@@ -1643,7 +1653,9 @@ export class RelayHost {
       bytes.writeUInt16BE(413, 13);
       priority = "interactive";
     }
-    if (!this.outbound.enqueue({ socket, conn: hex(conn), id, bytes, priority, onSent })) this.finishSocket(socket, 4010);
+    const accepted = this.outbound.enqueue({ socket, conn: hex(conn), id, bytes, priority, onSent });
+    if (!accepted && !replay) this.finishSocket(socket, 4010);
+    return accepted;
   }
 
   leave(conn) {

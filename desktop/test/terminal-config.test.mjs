@@ -79,6 +79,8 @@ test("a missing terminal config uses the existing Link choice before new install
     assert.equal(config.relay.enabled, enabled === true);
     assert.equal(config.relay.url, url);
   }
+  writeFileSync(join(dir, "link.json"), JSON.stringify({ enabled: true, relay: { enabled: true, url: "invalid" } }));
+  assert.equal(loadConfig(paths.config).relay.enabled, false, "an invalid custom URL must not switch to the public relay");
   writeFileSync(paths.config, JSON.stringify({ relay: { enabled: false, url: "https://configured.test" } }));
   assert.equal(loadConfig(paths.config).relay.url, "https://configured.test");
 });

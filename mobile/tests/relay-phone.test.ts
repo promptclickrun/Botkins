@@ -860,6 +860,19 @@ test("a fast hello followed by a silent direct handshake cannot delay the authen
   assert.equal(stalled?.aborted, true);
 });
 
+test("rest cancels an action waiting for its wake check", async (t) => {
+  const s = scene();
+  s.mode.state = "up";
+  const { client } = startClient(s, 1e9);
+  t.after(() => client.stop());
+  await until(() => client.state === "online", "direct sync");
+  client.wake();
+  const action = client.call("echo", "held");
+  client.rest();
+  await assert.rejects(action, /wasn't sent/);
+  assert.ok(!s.computer.seen.some(item => item.method === "echo"));
+});
+
 test("a wake races a silent direct session without waiting for the four second timeout", async () => {
   const s = scene();
   s.mode.state = "up";

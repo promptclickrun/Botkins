@@ -225,10 +225,11 @@ test("RelayHost prevents bulk starvation under continuous screen frames without 
   host.stop();
 });
 
-test("exhausting the outbound queue promotes standby instead of reporting a stolen seat", () => {
+test("exhausting the outbound queue promotes standby and recovers an unacknowledged reply", async () => {
   StubHostSocket.instances = [];
   const clock = fakeClock();
-  const host = new RelayHost({ url: "https://relay.example.com", key: newRelayKey(), WebSocket: StubHostSocket as unknown as typeof WebSocket, timers: clock });
+  const host = new RelayHost({ url: "https://relay.example.com", key: newRelayKey(), WebSocket: StubHostSocket as unknown as typeof WebSocket, timers: clock,
+    serve: async () => ({ status: 200, body: Buffer.from("cached reply") }) });
   try {
     host.start();
     const active = StubHostSocket.instances[0]!;
@@ -236,9 +237,14 @@ test("exhausting the outbound queue promotes standby instead of reporting a stol
     clock.advance(1);
     const standby = StubHostSocket.instances[1]!;
     standby.open();
+    active.feed(makeHostFrame(1, 500, 4, "interactive"));
+    await flushMicrotasks();
+    assert.deepEqual(active.sent.map(answerId), [500]);
     active.bufferedAmount = OUTBOUND_WATER.interactive + 1;
     for (let i = 0; i <= 256; i++) host.answer(active, Buffer.alloc(8), i, 200, Buffer.from("test"));
-    assert.equal(standby.sent.length, 256);
+    clock.advance(OUTBOUND_PUMP_MS * 2);
+    assert.equal(standby.sent.length, 257);
+    assert.equal(standby.sent.map(answerId).filter(id => id === 500).length, 1);
     assert.equal(host.pressure().queuedFrames, 0);
   } finally {
     host.stop();

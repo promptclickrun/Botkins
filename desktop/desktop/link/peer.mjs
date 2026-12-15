@@ -611,7 +611,7 @@ class HostPeerSession {
       return;
     }
     if (this.requests.has(reqId)) return;
-    if (this.requests.size >= MAX_REQUESTS_PER_PEER) {
+    if (this.requests.size >= MAX_REQUESTS_PER_PEER || this.queuedBytes >= MAX_ASSEMBLING_BYTES) {
       this.sendFrame(encodeRpcAnswer(reqId, 429, Buffer.from(JSON.stringify({ error: "busy" }), "utf8")));
       return;
     }
@@ -666,7 +666,16 @@ class HostPeerSession {
 
   sendFrame(frame, interactive = false) {
     if (this.closed || !this.channel || this.channel.readyState !== "open") return;
-    if (this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES) return void this.close("backpressure");
+    // A large completed response must not tear down unrelated calls. Reserve space for
+    // control packets, and report a lost result rather than inviting a blind write retry.
+    if (frame.length > MAX_PEER_CHUNK && this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES) {
+      const id = frame.readUInt32BE(1);
+      if (frame[0] === FRAME_FOLLOW_PART) {
+        this.requests.get(id)?.cancel();
+        this.requests.delete(id);
+      }
+      frame = encodeRpcAnswer(id, 503, Buffer.from('{"error":"busy"}'));
+    }
     const msgId = (this.nextMsgId = (this.nextMsgId + 1) >>> 0 || 1);
     const chunks = encodeChunkFrames(msgId, frame);
     // Only independent, single-packet answers can pass a bulk transfer. Follow parts and the
