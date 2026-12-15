@@ -517,6 +517,14 @@ test("samples: a WAV file of any common kind becomes 16-bit mono, and a rate bec
   }
 });
 
+test("the gadget hands a group to a full client without offering the outer permission", () => {
+  const request = { id: "batch", chatId: "c", kind: "permission", title: "3 requests", preview: "private context", remember: true,
+    group: { items: [{ kind: "question", title: "Caption?" }], draft: { answer: [1] } } };
+  const part = gadgetPart({ device: { name: "Desk" }, chat: { id: "c" }, live: { requests: [request] } });
+  assert.equal(part.phase, "request");
+  assert.deepEqual(part.request, { id: "batch", kind: "open", title: "3 requests" });
+});
+
 test("the gadget's part: one small object for the face, the request and the reply", () => {
   const device = { name: "Desk", gadget: { botId: "b2" } };
   const bots = [{ id: "b1", name: "Mira" }, { id: "b2", name: "Quill", look: { head: "owl", palette: "fern" } }, { id: "b3", name: "Hidden", hidden: true }];

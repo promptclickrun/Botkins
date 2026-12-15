@@ -621,7 +621,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   const notifier = new Notifier(workspace, {
     Notification: host.notifications,
     focused: () => host.window.focused(),
-    open: (chatId) => host.window.openChat(chatId),
+    open: (chatId, requestId) => host.window.openChat(chatId, requestId),
     openSettings: (tab) => host.window.openSettings(tab),
     // A proactive alert's buttons on the computer's own notification: the computer's notifications are the owner's.
     act: ({ botId, runId }, action) => {

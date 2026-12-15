@@ -12,6 +12,8 @@
 //   in the value, which is never on the phone.
 // - Every word shown or read aloud comes from the request's title and labels.
 import { Eye, EyeOff, Lock, ShieldCheck, X } from "lucide-react-native";
+import { A2uiSurface } from "../A2uiSurface";
+import { statusSurface } from "../../../../../desktop/src/shared/statusSurface";
 import { useEffect, useRef, useState } from "react";
 import { TextInput, type TextInputInstance, View } from "react-native";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
@@ -244,16 +246,7 @@ export function SecureInput({ request, fields, bot, room, onSent }: { request: A
         />
       }
     >
-      <View style={{ gap: space.xs }}>
-        <T variant="title2" selectable>
-          {request.title}
-        </T>
-        {!!request.detail && (
-          <T variant="subhead" color="ink2" selectable>
-            {request.detail}
-          </T>
-        )}
-      </View>
+      <A2uiSurface rich chatId={request.chatId} surface={statusSurface({ id: `request-${request.id}`, title: request.title, summary: request.detail })} />
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.infoSoft }}>
         <ShieldCheck size={18} color={colors.info} strokeWidth={2.2} style={{ marginTop: 1 }} />
         <T variant="subhead" color="ink" style={{ flex: 1 }}>

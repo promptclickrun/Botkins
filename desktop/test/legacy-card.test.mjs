@@ -71,7 +71,7 @@ test("both chat clients route history and suggestions through A2UI without a leg
   }
   for (const file of ["../src/A2uiSurface.tsx", "../../mobile/src/features/chat/A2uiSurface.tsx"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(source, /stagedDecision\s*\(|!rich\s*&&\s*!hasQuestions/, file);
+    assert.doesNotMatch(source, /stagedDecision\s*\(|if\s*\(\s*!rich\b/, file);
   }
   for (const file of ["ConnectCard", "McpAppCard", "WidgetPreview", "ProjectResultCard", "TaskMessageCard", "WorkflowActionCard"]) {
     const folder = file === "ProjectResultCard" ? "projects" : "chat";
@@ -81,7 +81,7 @@ test("both chat clients route history and suggestions through A2UI without a leg
       assert.doesNotMatch(source, /<Blocks?\b|<InlineCard\b|from ["']\.\/Today["']/, path);
     }
   }
-  for (const file of ["../src/FrostSheet.tsx", "../../mobile/src/ui/Decision.tsx", "../../mobile/src/features/chat/ChatScreen.tsx"]) {
+  for (const file of ["../src/FrostSheet.tsx", "../../mobile/src/ui/Decision.tsx", "../../mobile/src/features/chat/ChatScreen.tsx", "../../mobile/src/features/home/Home.tsx"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.doesNotMatch(source, /(?:action|label)\s*=\s*"Review"|>Review<|`Review \(\$\{requests/);
   }

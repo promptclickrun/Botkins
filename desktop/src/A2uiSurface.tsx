@@ -3,7 +3,7 @@
 // Metric, Progress, Chart, Table, TaskCard, ApprovalCard), real inline HTML5 video/audio players
 // (single active player, https/Botkins-served URLs only, no autoplay with sound), two-way function
 // calls (callRendererFunction <-> rendererFunctionResponse, callAgentFunction <-> agentFunctionResponse),
-// and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off mode.
+// and a catalog summary with guarded actions for unknown components.
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "./shared/paymentReview";
@@ -117,6 +117,7 @@ import { BotAvatar, type AvatarState } from "./Avatar";
 import { DecisionPages } from "./DecisionPages";
 import { ApprovalCard, DecisionFields, QuestionCard } from "./AskCards";
 import { bindGroupCard, type GroupBinding } from "./shared/interactionGroup";
+import { statusSurface } from "./shared/statusSurface";
 import { FrostCard, FrostSheet } from "./FrostSheet";
 import { errorText } from "./SettingsRows";
 import type {
@@ -454,7 +455,6 @@ export default function A2uiSurface({
   bots,
   author,
   spaces,
-  rich = true,
   readOnly = false,
   preview = false,
   previewResetKey,
@@ -994,21 +994,12 @@ export default function A2uiSurface({
     }
   };
 
-  // Rich-cards-off mode OR unknown catalog/component fallback: plain text summary + interactive action buttons.
-  const unsupported = hasUnsupportedA2uiComponent(surface);
-  if (!rich || unsupported) {
+  if (hasUnsupportedA2uiComponent(surface)) {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     const fallback = (
       <section className="a2ui-fallback" aria-label={`Interactive UI ${surface.surfaceId}`}>
-        {summary.lines.length > 0 ? (
-          summary.lines.map((line, idx) => (
-            <p className="a2ui-text" key={idx}>
-              {line}
-            </p>
-          ))
-        ) : (
-          <p className="a2ui-text caption">Interactive UI ({surface.surfaceId})</p>
-        )}
+        <A2uiSurface chatId={chatId} readOnly surface={statusSurface({ id: `summary-${surface.surfaceId}`,
+          title: summary.lines[0] || "Interactive card", summary: summary.lines.slice(1).join("\n"), caption: "Some controls need a newer app." })} />
         {summary.actions.length > 0 && (
           <div className="a2ui-fallback-actions" role="group" aria-label="Surface actions">
             {summary.actions.map((act, idx) => {

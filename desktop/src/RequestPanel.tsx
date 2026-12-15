@@ -3,6 +3,7 @@ import { DecisionCode, DecisionPages, RequestDetails } from "./DecisionPages";
 import { FrostCard } from "./FrostSheet";
 import A2uiSurface from "./A2uiSurface";
 import { groupSurface, requestSurface, type Group } from "./shared/interactionGroup";
+import { statusSurface } from "./shared/statusSurface";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
 import type { AgentRequest, FormField, SavedCredential, SecureFieldKind } from "./types";
@@ -161,7 +162,7 @@ export default function RequestPanel({ req, count, bot, botInfo, embedded, autoO
   const card = richCard(req);
   if (card) return <A2uiSurface key={req.id} chatId={req.chatId} surface={requestSurface({ ...req, kind: card === "approval" ? "permission" : "question" })}
     decision={{ mode: "direct", req, bot: botInfo, botName: bot, count }} />;
-  return <PlainRequestPanel key={req.review ? JSON.stringify([req.id, req.detail, req.preview]) : req.id} req={req} count={count} bot={bot} botInfo={botInfo} />;
+  return <ProtectedRequest key={req.review ? JSON.stringify([req.id, req.detail, req.preview]) : req.id} req={req} count={count} bot={bot} botInfo={botInfo} />;
 }
 
 function GroupCard({ req, group, bot, botName }: { req: AgentRequest; group: Group; bot?: Bot; botName: string }) {
@@ -178,7 +179,7 @@ function GroupCard({ req, group, bot, botName }: { req: AgentRequest; group: Gro
   </section>;
 }
 
-function PlainRequestPanel({
+function ProtectedRequest({
   req,
   count,
   bot,
@@ -313,8 +314,8 @@ function PlainRequestPanel({
         <DecisionPages className="request-scroll" review={req.review} onLastPage={setLastPage}>
           {/* An approval is a decision: what it shows goes through the rule for such text, so a
               command or a plugin's own message cannot look like another one (src/pluginStarts.ts). */}
-          <p className="request-title">{shown(req.title)}</p>
-          {req.label && <small className="request-label">{shown(req.label)}</small>}
+          <A2uiSurface chatId={req.chatId} readOnly surface={statusSurface({ id: `request-${req.id}`,
+            title: shown(req.title), caption: req.label && shown(req.label) })} />
           {req.credentialGrant && (
             <dl data-page-group="" className="scred-approval-meta" aria-label="Credential request details">
               <div>

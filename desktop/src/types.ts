@@ -3308,7 +3308,7 @@ declare global {
       "images.test"(): Promise<ImageTestResult>;
       "images.retry"(chatId: string, runId: string, id: string): Promise<{ ok: true }>;
       /** A notification click asks to open a chat. */
-      onOpenChat(fn: (chatId: string) => void): () => void;
+      onOpenChat(fn: (chatId: string, requestId?: string) => void): () => void;
       onOpenSettings(fn: (tab: string) => void): () => void;
       onTeamJoin(fn: (url: string) => void): () => void;
       onOpenSpace(fn: (target: { space: string; panel?: string }) => void): () => void;
@@ -4717,6 +4717,7 @@ export type RequestAnswer = {
 export type AgentRequest = {
   restored?: true;
   group?: import("./shared/interactionGroup").Group;
+  ownerOnly?: boolean;
   dispatch?: true;
   /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */
   credentialGrant?: true;

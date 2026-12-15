@@ -1467,6 +1467,7 @@ export type CredentialAuditEntry = {
 export type AgentRequest = {
   restored?: true;
   group?: import("../../../desktop/src/shared/interactionGroup").Group;
+  ownerOnly?: boolean;
   dispatch?: true;
   /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */
   credentialGrant?: true;

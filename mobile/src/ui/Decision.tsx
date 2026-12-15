@@ -24,19 +24,20 @@ export function useLiveDecisions(chatId: string, visible: boolean, pending: read
       state.chatId = chatId;
       state.visible = false;
       state.seen.clear();
+      state.waiting = [];
       show(undefined);
     }
     const now = Date.now();
     const live = new Set(pending.filter(item => item.expiresAt == null || item.expiresAt > now).map(item => item.id));
     // Android moves window focus into a native decision modal until it closes.
-    const listening = visible && (windowFocused || depth > 0 || !!active?.startsWith("purchase:") || !!active?.startsWith("surface:"));
+    const listening = visible && (windowFocused || depth > 0 || !!active?.startsWith("purchase:") || !!active?.startsWith("surface:") || !!active?.startsWith("connect:"));
     state.waiting = visible ? state.waiting.filter(id => live.has(id) && id !== active) : [];
     for (const { id, detached, restored } of pending) {
       if (!restored && !detached && live.has(id) && listening && state.visible && !state.seen.has(id) && id !== active) state.waiting.push(id);
       state.seen.add(id);
     }
     state.visible = listening;
-    if (active && live.has(active)) return;
+    if (visible && active && live.has(active)) return;
     show(visible && windowFocused && !depth ? state.waiting.shift() : undefined);
   }, [chatId, visible, windowFocused, pending, active, depth]);
   return { active, show, setDepth };
@@ -112,7 +113,7 @@ export function DecisionModal({ title, children, actions, framed, close, closeLa
   }, [nested, setDepth]);
   const heading = <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: nested ? 0 : space.lg, gap: space.sm }}>
     <View style={{ flex: 1 }}>{!!title && <T variant="headline" weight="700">{title}</T>}</View>
-    <Tap accessibilityLabel={closeLabel} accessibilityRole="button" onPress={close} style={{ padding: 12, backgroundColor: colors.sunken, borderRadius: radius.xl }}><X size={20} color={colors.ink} /></Tap>
+    <Tap accessibilityLabel={closeLabel} accessibilityRole="button" onPress={close} style={{ padding: 14, backgroundColor: colors.sunken, borderRadius: radius.xl }}><X size={20} color={colors.ink} /></Tap>
   </View>;
   // Catalog dialogs and staged pickers inside a mixed card share the parent's scroll.
   if (nested) return <View style={{ gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>

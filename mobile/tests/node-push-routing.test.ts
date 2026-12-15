@@ -80,17 +80,19 @@ test("approve.risky on a node-job notification routes to /node-approval instead 
   });
 });
 
-test("regular chat notification still opens /chat/[id] and skips if already on screen", () => {
+test("a notification targets its exact request even in an open chat and ignores a removed host", () => {
   const open = routeForNotification({
     chatId: "chat-1",
     requestId: "req-1",
+    chatOnScreen: "chat-1",
     host: "host-a",
     kind: "request",
     activeHostId: "host-a",
     pairedHostIds: ["host-a", "host-b"],
   });
   assert.equal(open.switchHost, undefined);
-  assert.deepEqual(open.route, { pathname: "/chat/[id]", params: { id: "chat-1" } });
+  assert.deepEqual(open.route, { pathname: "/chat/request", params: { id: "req-1", chatId: "chat-1", host: "host-a" } });
+  assert.equal(routeForNotification({ chatId: "chat-1", requestId: "req-1", host: "gone", activeHostId: "host-a", pairedHostIds: ["host-a"] }).route, null);
 
   const sameScreen = routeForNotification({
     chatId: "chat-1",
@@ -103,13 +105,13 @@ test("regular chat notification still opens /chat/[id] and skips if already on s
   assert.equal(sameScreen.route, null);
 });
 
-test("Home NeedsYou pending request routes nodeJob to /node-approval and regular requests to /chat/[id]", () => {
+test("Home NeedsYou sends only node jobs to node approval and preserves the request ID", () => {
   assert.deepEqual(routeForPendingRequest({ id: "r1", chatId: "node-job-5", nodeJob: true }), {
     pathname: "/node-approval",
     params: { request: "r1", chat: "node-job-5" },
   });
   assert.deepEqual(routeForPendingRequest({ id: "r2", chatId: "chat-5" }), {
-    pathname: "/chat/[id]",
-    params: { id: "chat-5" },
+    pathname: "/chat/request",
+    params: { id: "r2", chatId: "chat-5" },
   });
 });

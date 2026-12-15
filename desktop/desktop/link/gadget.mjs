@@ -168,7 +168,7 @@ export function gadgetPart({ device, bots = [], chat, live = {}, voice = {}, wor
     ...(working && typeof live.intents?.[chatId] === "string" && live.intents[chatId] && { doing: line(live.intents[chatId], 60) }),
     ...(working && steps > 0 && { steps }),
     ...(request && {
-      request: {
+      request: request.group ? { id: request.id, kind: "open", title: line(request.title, 120) } : {
         id: request.id,
         kind: request.kind,
         title: line(request.title, 120),

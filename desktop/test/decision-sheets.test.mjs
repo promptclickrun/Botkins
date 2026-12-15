@@ -77,6 +77,55 @@ test("desktop decision sheets", async (t) => {
     if (file.path.endsWith(".js")) await page.addScriptTag({ content: file.text });
   }
   const button = name => page.getByRole("button", { name, exact: true });
+  await t.test("compact keyboard review restores the interrupted selection and drops a queued remote completion", async t => {
+    await page.setViewportSize({ width: 360, height: 568 });
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce", contrast: "more" });
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.mode;
+      document.documentElement.style.setProperty("--text-scale", "1.45");
+      window.live();
+    });
+    t.after(async () => {
+      await page.evaluate(() => {
+        delete document.documentElement.dataset.mode;
+        document.documentElement.style.removeProperty("--text-scale");
+        window.live();
+      });
+      await page.emulateMedia({ colorScheme: null, reducedMotion: null, contrast: null });
+      await page.setViewportSize(viewport);
+    });
+    const editor = page.getByLabel("Composer");
+    await editor.fill("Leave this draft alone");
+    await editor.evaluate(input => input.setSelectionRange(6, 10));
+    const req = { id: "interrupt", kind: "question", chatId: "demo", title: "Which print?", choices: ["Lake", "Trees"], freeform: true };
+    await page.evaluate(req => window.live(req), req);
+    const dialog = page.getByRole("dialog", { name: /Which print/ });
+    await dialog.waitFor();
+    assert.equal(await dialog.evaluate(node => getComputedStyle(node).color), "rgb(255, 255, 255)");
+    assert.equal(await page.locator(":focus").getAttribute("aria-label"), "Close review");
+    const [creation, update] = buildPaymentApprovalA2uiMessages({ surfaceId: "payment_approval_interrupted", merchant: "Prints", amount: 1500, currency: "usd", canReview: true, status: "created" });
+    await page.evaluate(([req, surface]) => window.live(req, surface), [req, { ...creation.createSurface, ...update.updateComponents, dataModel: {} }]);
+    await page.locator('[data-response-id="surface:payment_approval_interrupted"]').waitFor({ state: "attached" });
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    await page.evaluate(req => window.live(req), req);
+    await page.locator('[data-response-id="surface:payment_approval_interrupted"]').waitFor({ state: "detached" });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await editor.evaluate(input => [input === document.activeElement, input.value, input.selectionStart, input.selectionEnd]), [true, "Leave this draft alone", 6, 10]);
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+    const trigger = button("Respond");
+    const box = await trigger.boundingBox();
+    assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= 360);
+    await page.keyboard.press("Tab");
+    assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await dialog.waitFor();
+    assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+    if (dir) await page.screenshot({ path: `${dir}/desktop-compact.png` });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  });
   await t.test("an active chat presents a mixed group once, holds Send at four and queues checkout without authorizing", async t => {
     t.after(() => page.evaluate(() => { window.botkins.respond = (_, answer) => { window.answer = answer; }; }));
     const [creation, update] = buildPaymentApprovalA2uiMessages({ surfaceId: "payment_approval_live", merchant: "Field Press", amount: 4820, currency: "usd", status: "created", canReview: true, canCancel: true, order: { lineItems: [{ name: "Lake print", quantity: 1, unitAmount: 4820 }] } });

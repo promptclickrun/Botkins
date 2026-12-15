@@ -3,7 +3,7 @@
 // Metric, Progress, Chart, Table, TaskCard, ApprovalCard), real inline AudioPlayer (via expo-audio)
 // and Video (via react-native-webview HTML5 <video controls playsinline>, zero new native deps,
 // single active player coordinator, https/Botkins-served URLs only, no autoplay with sound),
-// bidirectional function calls, and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off.
+// bidirectional function calls, and catalog summaries with guarded actions for unknown components.
 import {
   AlertCircle,
   AlertTriangle,
@@ -74,6 +74,7 @@ import { Badge, BotAvatar, Button, DecisionModal, FullTextScale, InlineCard, Rev
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
 import { bindGroupCard, type GroupBinding } from "../../../../desktop/src/shared/interactionGroup";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import {
   A2UI_BASIC_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_ID,
@@ -263,7 +264,8 @@ function requestControls(): typeof import("./RequestPanel") {
 type DirectDecision = { mode: "direct"; danger: boolean; room: number; bot?: string; onPrivate: () => void; onSent: () => void };
 type Props = {
   decision?: { request: AgentRequest } & (GroupBinding | DirectDecision);
-  closePurchaseReview?: () => void;
+  liveReview?: { open: boolean; close: () => void };
+  workingRow?: boolean;
   chatId: string;
   surface: A2uiSurfaceData;
   rich: boolean;
@@ -665,19 +667,25 @@ function DecisionText({ children }: { children: ReactNode }) {
 }
 
 export function A2uiSurface(props: Props) {
+  const managed = useContext(LiveCardIds);
   // A follow-up can delete a card while its message stays mounted. Retire its effects with it.
-  if (props.surface.deleted) return null;
+  if (props.surface.deleted || (props.workingRow && managed?.has(props.surface.surfaceId))) return null;
   const walletCard = props.surface.surfaceId.startsWith("payment_approval_") && props.surface.components.some(c => c.id === "payment_wallet");
   const card = <LiveA2uiSurface key={props.surface.surfaceId} {...props} walletCard={walletCard} />;
   return walletCard ? <FullTextScale.Provider value>{card}</FullTextScale.Provider> : card;
 }
 
-export const LiveCard = createContext<{ id: string; close: () => void } | null>(null);
+export const LiveCardIds = createContext<ReadonlySet<string> | null>(null);
 
 export function pendingDecision(surface: A2uiSurfaceData) {
   if (surface.deleted || (surface.state && surface.state !== "open")) return false;
+  if (surface.surfaceId.startsWith("payment_approval_")) return pendingPurchase(surface);
   const ctx = { scopePath: "" };
+  const root = surface.components.find(c => c.id === "root");
+  if (!root || root.component === "Modal" || (root.component === "OptionList" && root.presentation === "sheet")) return false;
   return surface.components.some(c => {
+    if (c.component === "Button") return !!c.action && typeof c.action === "object" && "event" in c.action &&
+      !isNoopA2uiAction(c.action) && !a2uiActionReceipt(surface, c.id, c.action, ctx);
     if (c.component === "QuestionCard") return resolveQuestionCardState(surface, c, surface.dataModel, ctx).status === "pending";
     if (c.component === "ApprovalCard") return !!(c.approveAction || c.rejectAction) && resolveDecisionStatus(surface, c, surface.dataModel, ctx) === "pending";
     if (c.component === "ActionRow") return Array.isArray(c.actions) && c.actions.length > 0 && resolveDecisionStatus(surface, c, surface.dataModel, ctx) === "pending";
@@ -687,12 +695,12 @@ export function pendingDecision(surface: A2uiSurfaceData) {
 
 export function pendingPurchase(surface: A2uiSurfaceData) {
   return surface.surfaceId.startsWith("payment_approval_") && !surface.deleted && (!surface.state || surface.state === "open") &&
-    surface.components.some(c => c.component === "Button" && (c.id === "payment_review" || c.id === "payment_wallet") && c.action);
+    surface.components.some(c => c.component === "Button" && (c.id === "payment_review" || c.id === "payment_wallet") && c.action &&
+      !a2uiActionReceipt(surface, c.id, c.action, { scopePath: "" }));
 }
 
-function LiveA2uiSurface({ decision, closePurchaseReview, chatId, surface, rich, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
-  const liveCard = useContext(LiveCard);
-  const autoClose = liveCard?.id === surface.surfaceId && inChat && !preview ? liveCard.close : closePurchaseReview;
+function LiveA2uiSurface({ decision, liveReview, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+  const autoClose = liveReview?.open ? liveReview.close : undefined;
   const { colors, dark, type } = useTheme();
   const hairline = colors.lineStrong;
   const accentPrimaryBg = colors.accent;
@@ -734,14 +742,21 @@ function LiveA2uiSurface({ decision, closePurchaseReview, chatId, surface, rich,
   const walletBusy = useRef(false);
   const [walletDone, setWalletDone] = useState(false);
   useEffect(() => {
-    if (walletDone && !wallet) closePurchaseReview?.();
-  }, [walletDone, wallet, closePurchaseReview]);
+    if (walletDone && !wallet) autoClose?.();
+  }, [walletDone, wallet, autoClose]);
   const confirmButtons = walletCard ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
   const [pendingConfirm, setPendingConfirm] = useState<
     Record<string, { prompt: string; confirmLabel: string; tone: "warning" | "negative"; optionId?: string }>
   >({});
+  const folded = liveReview?.open === false;
+  useEffect(() => {
+    if (!folded) return;
+    setPendingConfirm(previous => Object.keys(previous).length ? {} : previous);
+    setOpenModalId(null);
+    setOpenOptionSheetId(null);
+  }, [folded]);
   const [activeSchedule, setActiveSchedule] = useState<Record<string, string>>({});
   const [localSelections, setLocalSelections] = useState<Record<string, string>>({});
   const [localCheckDone, setLocalCheckDone] = useState<Record<string, boolean>>({});
@@ -1309,7 +1324,7 @@ function LiveA2uiSurface({ decision, closePurchaseReview, chatId, surface, rich,
   // hides Wallet on iOS and can leave the checkout promise waiting forever.
   if (panel) return panel;
   const chatCard = inChat && !preview && surface.state !== "dismissed" && surface.state !== "dispatched";
-  if (closePurchaseReview && (!chatCard || walletDone || !pendingPurchase(surface))) return null;
+  if (liveReview && (!chatCard || walletDone || !liveReview.open)) return null;
   const review = (title: string, body: ReactNode, actions?: ReactNode, previewContent?: ReactNode, choices?: string[], bodyHasTitle = true) => autoClose ? (
     <DecisionModal title={bodyHasTitle ? "" : title} actions={actions} close={autoClose}>
       {body}
@@ -1327,7 +1342,7 @@ function LiveA2uiSurface({ decision, closePurchaseReview, chatId, surface, rich,
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     const plain = (
       <View
-        accessible={!walletCard}
+        accessible={false}
         accessibilityLabel={walletCard ? undefined : `Interactive UI ${surface.surfaceId}`}
         style={{
           backgroundColor: colors.sunken,
@@ -1338,17 +1353,8 @@ function LiveA2uiSurface({ decision, closePurchaseReview, chatId, surface, rich,
           gap: space.sm,
         }}
       >
-        {summary.lines.length > 0 ? (
-          summary.lines.map((line, idx) => (
-            <T key={idx} variant="footnote" color="muted">
-              {line}
-            </T>
-          ))
-        ) : (
-          <T variant="footnote" color="muted">
-            {`Interactive UI (${surface.surfaceId})`}
-          </T>
-        )}
+        <A2uiSurface rich chatId={chatId} surface={statusSurface({ id: `summary-${surface.surfaceId}`,
+          title: summary.lines[0] || "Interactive card", summary: summary.lines.slice(1).join("\n"), caption: "Some controls need a newer app." })} />
         {summary.actions.length > 0 && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
             {summary.actions.map((act, idx) => {
@@ -6709,7 +6715,7 @@ function LiveA2uiSurface({ decision, closePurchaseReview, chatId, surface, rich,
       }
     };
     const interactive = rootKind === "CardDeck" ? isActionable(effectiveRootComp) : surface.components.some(isActionable);
-    if (interactive) {
+    if (interactive || liveReview) {
       const summary = summarizeA2uiSurface({ ...surface, dataModel });
       const title = summary.lines[0] || "Review request";
       const choices = summary.actions.map(action => action.label);

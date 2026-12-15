@@ -13,7 +13,8 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
 import type { Artifact, Bot, Card, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useMember, useModels, usePart, useWatchedChat } from "@/state/hooks";
+import { useHostMember, useModels, usePart, useWatchedChat } from "@/state/hooks";
+import { parseScopedId } from "@/state/unified";
 import { agentCaption } from "@/features/projects/projectChat";
 import { chatRuns } from "./contextMath";
 import { chatLine, type CostRun, runningApi } from "./costMeter";
@@ -36,7 +37,7 @@ import { ConnectCard } from "./ConnectCard";
 import { McpAppCard } from "./McpAppCard";
 import { WidgetPreview } from "./WidgetPreview";
 import { WorkflowActionCard } from "./WorkflowActionCard";
-import { A2uiSurface, pendingPurchase } from "./A2uiSurface";
+import { A2uiSurface } from "./A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import { groupReceipt } from "../../../../desktop/src/shared/interactionGroup";
 import { legacyCard, quickReplies, type LegacyFrame } from "../../../../desktop/src/shared/legacyCard";
@@ -260,7 +261,7 @@ function Cards({
   title: string;
 }) {
   const { colors } = useTheme();
-  const member = useMember();
+  const member = useHostMember(parseScopedId(run.chatId)?.hostId);
   // HTML apps open on the computer. Only project the saved summary here.
   const apps = !member && run.apps?.map((app) => (
     <A2uiSurface key={app.id} rich={rich} chatId={run.chatId} surface={statusSurface({
@@ -286,16 +287,16 @@ function Cards({
     </InlineCard>
   ));
   // A Connect card is an action, not a picture: it shows with rich cards off too.
-  const connects = run.connects?.map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
+  const connects = run.connects?.filter(card => run.status !== "Working" || member || card.status !== "needed").map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
   // An MCP App's view; with rich cards off, its saved summary.
   const views = run.mcpApps?.map((card) => (
     <CardHold key={card.id} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || card.tool} title={card.title || title}>
       <McpAppCard chatId={run.chatId} card={card} rich={rich} />
     </CardHold>
   ));
-  const a2uiViews = run.a2uiSurfaces?.filter(surface => run.status !== "Working" || !pendingPurchase(surface)).map((surface) => (
+  const a2uiViews = run.a2uiSurfaces?.map((surface) => (
     <CardHold key={surface.surfaceId} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || ""} title={title}>
-      <A2uiSurface inChat chatId={run.chatId} surface={surface} rich={rich} />
+      <A2uiSurface workingRow={run.status === "Working"} inChat chatId={run.chatId} surface={surface} rich={rich} />
     </CardHold>
   ));
   return (
@@ -794,7 +795,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         {hasSurfaces &&
           message.a2uiSurfaces!.map((surface) => (
             <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} copyContent={message.text || ""} title="Command output">
-              <A2uiSurface inChat chatId={chatId} surface={surface} rich={rich} onOpenChat={onOpenChat} />
+              <A2uiSurface workingRow={run?.status === "Working"} inChat chatId={chatId} surface={surface} rich={rich} onOpenChat={onOpenChat} />
             </CardHold>
           ))}
         <Reactions message={message} />
@@ -828,7 +829,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (
           <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || ""} title={exportTitle} speech={message.textFromCards ? { id: chatId + ":" + item.key, botId: speaker } : undefined}>
-            <A2uiSurface inChat
+            <A2uiSurface workingRow={run?.status === "Working"} inChat
               chatId={chatId}
               surface={surface}
               rich={rich}

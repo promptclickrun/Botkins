@@ -40,6 +40,7 @@ import { isKnownKind, secureFieldsOf, UNKNOWN_LINE } from "./request/secure";
 import { SecureInput } from "./request/SecureInput";
 import { randomUUID } from "expo-crypto";
 import { A2uiSurface } from "./A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import { groupProgress, groupSurface, requestSurface, sharedDraft, type BoundGroupCard, type Draft, type Group, type GroupBinding } from "../../../../desktop/src/shared/interactionGroup";
 
 export { looksDangerous, looksSecret } from "./request/logic";
@@ -575,7 +576,7 @@ function Form({ request, room, onPrivate }: { request: AgentRequest; room: numbe
         />
       }
     >
-      <Head request={request} />
+      <A2uiSurface rich chatId={request.chatId} surface={statusSurface({ id: `request-${request.id}`, title: request.title, caption: request.label })} />
       {!!request.detail && <Detail request={request} />}
       {!!request.url && <LinkLine url={request.url} />}
       {properties.map(([key, field]) => {
@@ -638,12 +639,7 @@ function Unknown({ request, room }: { request: AgentRequest; room: number }) {
   const { busy, respond } = useRespond(request);
   return (
     <Frame room={room} actions={<Button title="Dismiss" variant="secondary" wide loading={!!busy} disabled={!!busy} onPress={() => void respond({ action: "cancel" }, "cancel")} />}>
-      <T variant="headline" selectable>
-        {request.title}
-      </T>
-      <T variant="subhead" color="muted">
-        {UNKNOWN_LINE}
-      </T>
+      <A2uiSurface rich chatId={request.chatId} surface={statusSurface({ id: `request-${request.id}`, title: request.title, summary: UNKNOWN_LINE })} />
     </Frame>
   );
 }
@@ -688,8 +684,8 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
 
   // A screen reader hears that a bot is waiting.
   useEffect(() => {
-    AccessibilityInfo.announceForAccessibility(title);
-  }, [title]);
+    if (!folded) AccessibilityInfo.announceForAccessibility(title);
+  }, [folded, title]);
 
   if (sent)
     return (
@@ -765,6 +761,6 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const headingText = [title, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
   if (close) return <DecisionModal framed title={headingText} close={close}
     actions={skip && <Button title="Skip for now" variant="ghost" onPress={skip} />}>{body}</DecisionModal>;
-  if (privateDraft) return <ReviewSheet title={headingText} framed label="Open private form">{body}</ReviewSheet>;
+  if (privateDraft) return <ReviewSheet title={headingText} framed>{body}</ReviewSheet>;
   return <RequestRow.Provider value={headingText}>{body}</RequestRow.Provider>;
 }

@@ -114,6 +114,8 @@ When `restored` is true, show Respond without opening the sheet automatically. A
 
 The Watch snapshot can include `chat.requestId` for **Open on iPhone**. It carries no draft or authorization. The phone accepts the optional ID only for its selected chat and a synchronized, online, unexpired request. Older Watch clients can still open the chat without a request ID. The old `richCards` display field remains readable on the wire for older clients but no longer hides content on this phone.
 
+Group notifications and Live Activities use `k: "open"`. A tap opens the matching pending request on the originating computer. The phone discards a queued single-item answer if the request now requires full review. The Gadget receives only `{id, kind: "open", title}` for a group. Its existing form handoff directs you to the phone or computer. It cannot approve the outer permission or display the individual answers.
+
 Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, responses})`. Use the unscoped `groupId` from the group and a new UUID per submission. Retry the same envelope after a lost acknowledgment. Each response names `requestId` and contains the original `action` and optional `value` or `answers`. A stale revision, missing answer or invalid decision rejects the entire submission. A receipt confirms acceptance, not execution. Ordinary A2UI events cannot submit requests.
 - `LinkClient` reconnects by itself. Call `client.wake()` when the app comes to the front or the network changes.
 - `state === "revoked"` means the host no longer knows this device. Delete the stored `Pairing` and show the pairing screen. Do not retry.

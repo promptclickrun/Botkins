@@ -4,12 +4,13 @@
 // start or join the app's sign-in and opens the page it answers; coming back looks again, and the
 // computer goes on with the chat once the app is connected.
 import * as WebBrowser from "expo-web-browser";
-import { A2uiSurface, LiveCard } from "./A2uiSurface";
+import { A2uiSurface } from "./A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
-import { useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { AppState, StyleSheet, View } from "react-native";
 import type { ConnectCard as Card, ConnectStatus } from "@/link/types";
-import { useMember, useOnline } from "@/state/hooks";
+import { useHostMember, useOnline } from "@/state/hooks";
+import { parseScopedId } from "@/state/unified";
 import { api, attempt } from "@/state/link";
 import { AppLogo, Button, DecisionModal, ReviewSheet, space, T, useTheme } from "@/ui";
 
@@ -24,10 +25,9 @@ const WORDS: Record<ConnectStatus, { line: (name: string) => string; button?: st
   unavailable: { line: () => "This bot can't use Composio in this chat any more." },
 };
 
-export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
+export function ConnectCard({ chatId, card, close }: { chatId: string; card: Card; close?: () => void }) {
   const { colors } = useTheme();
-  const member = useMember();
-  const live = useContext(LiveCard);
+  const member = useHostMember(parseScopedId(chatId)?.hostId);
   const online = useOnline();
   const [busy, setBusy] = useState(false);
   const words = WORDS[card.status] ?? WORDS.needed;
@@ -71,6 +71,6 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
   );
   if (member || !words.button) return body;
   const actions = <Button title={words.button} loading={busy} disabled={busy || !online} onPress={() => void press()} accessibilityLabel={words.button + ", " + card.name} />;
-  if (live?.id === `connect:${card.id}`) return <DecisionModal title="" close={live.close} actions={actions}>{body}</DecisionModal>;
+  if (close) return <DecisionModal title="" close={close} actions={actions}>{body}</DecisionModal>;
   return <ReviewSheet title={`Connect ${card.name}`} bodyHasTitle preview={<T variant="subhead">{line}</T>} choices={[words.button]} actions={actions}>{body}</ReviewSheet>;
 }

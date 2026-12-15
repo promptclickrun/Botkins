@@ -1,11 +1,91 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { EventEmitter } from "node:events";
+import { Notifier } from "../desktop/notify.mjs";
 import test from "node:test";
 import { deviceCall } from "../desktop/device-call.mjs";
 import { LinkHost } from "../desktop/link/server.mjs";
 import { LinkClient, pair } from "../desktop/remote/link-client.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { Workspace } from "./starter.mjs";
+
+test("one desktop notification opens the exact group without submitting it", async t => {
+  const workspace = new Workspace(tempDir(t), fakeClient().client, () => {});
+  const chat = workspace.chat(workspace.createChat("pip"));
+  chat.approval = "ask";
+  const shown = [];
+  const open = t.mock.fn();
+  class Notification extends EventEmitter {
+    static isSupported() { return true; }
+    show() { shown.push(this); }
+  }
+  new Notifier(workspace, { Notification, focused: () => false, open });
+  const wait = workspace.interactions.stage(chat, { run: { id: "notify" } }, [
+    { kind: "permission", request: { title: "Write", kind: "write" } },
+    { kind: "question", request: { question: "Which?", choices: ["A", "B"] } },
+  ]);
+  const [{ group }] = workspace.interactions.snapshot();
+  assert.equal(shown.length, 1);
+  shown[0].emit("click");
+  assert.deepEqual(open.mock.calls.map(call => call.arguments), [[chat.id, group.groupId]]);
+  assert.equal(chat.messages.length, 0);
+  workspace.interactions.cancel(chat.id);
+  await assert.rejects(wait, /dismissed the question/);
+});
+
+test("a removed phone loses a live group before Send and receives no subsequent notification", { timeout: 12000 }, async t => {
+  const dir = tempDir(t);
+  let link;
+  const workspace = new Workspace(join(dir, "workspace"), fakeClient().client, () => link?.changed());
+  const chat = workspace.chat(workspace.createChat("pip"));
+  chat.approval = "ask";
+  const deliveries = [];
+  link = new LinkHost({ dir: join(dir, "link"), port: 0, relay: false, backend: {
+    info: () => ({ app: "botkins" }), snapshot: () => workspace.snapshot(), subscribe: () => () => {},
+    call: deviceCall({ workspace, folders: {}, handlers: {
+      respond: (id, answer, person) => workspace.interactions.respond(id, answer, true, person),
+    } }),
+  } });
+  t.after(() => link.stop());
+  await link.setEnabled(true);
+  const device = await pair(fetch, { hosts: ["127.0.0.1:" + link.port], code: link.startPairing().code }, { name: "QA", platform: "ios" });
+  const parts = {};
+  const client = new LinkClient(device, { fetch, onState() {}, onParts: changes => Object.assign(parts, changes) });
+  t.after(() => client.stop());
+  client.start();
+  client.watch([chat.id]);
+  await t.waitFor(() => assert.ok(parts.live));
+  // Only replace the transport. Build, seal and serialize a real request notification.
+  link.push.relayUrl = () => "https://fixture.invalid";
+  link.push.fetch = async (url, options) => {
+    assert.equal(url, "https://fixture.invalid/v1/push");
+    const items = JSON.parse(JSON.parse(options.body).sends);
+    deliveries.push(...items);
+    return Response.json({ results: items.map(() => ({ status: 200 })) });
+  };
+  link.store.setPush(device.deviceId, { token: "1".repeat(64), env: "sandbox", prefs: { previews: true, requests: true }, activities: {} });
+  link.push.look();
+  const items = ["First change", "Second change"].map(title => ({ kind: "permission", request: { kind: "write", title } }));
+  const waiting = workspace.interactions.stage(chat, { run: { id: "revocation" } }, items);
+  link.push.look();
+  await t.waitFor(() => assert.ok(parts.live?.requests[0]?.group && deliveries.length === 1));
+  const { groupId, revision, items: children } = parts.live.requests[0].group;
+  assert.ok(deliveries[0].payload.b);
+  assert.equal(deliveries[0].payload.aps.category, "botkins_request");
+  assert.doesNotMatch(JSON.stringify(deliveries), /First change|Second change/);
+  link.revokeDevice(device.deviceId);
+  await assert.rejects(client.call("respond", groupId, { action: "submitGroup", groupId, revision, submissionId: "late",
+    responses: children.map(item => ({ requestId: item.id, action: "approve" })) }));
+  assert.equal(workspace.interactions.snapshot()[0].group.revision, revision);
+  assert.equal(chat.messages.length, 0);
+  workspace.interactions.cancel(chat.id);
+  assert.deepEqual(await waiting, [{ allow: false }, { allow: false }]);
+  const next = workspace.interactions.stage(chat, { run: { id: "after" } }, items);
+  link.push.look();
+  workspace.interactions.cancel(chat.id);
+  await next;
+  assert.equal(deliveries.length, 1);
+});
 
 test("two paired owners share a choice draft and only one Send releases the group", { timeout: 15000 }, async t => {
   const dir = tempDir(t);

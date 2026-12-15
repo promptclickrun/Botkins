@@ -102,10 +102,12 @@ import { endSelecting, selectionEnds } from "./selecting";
 import { composerOutsideTap } from "./composerOutsideTap";
 import { MessageLink, openLink } from "@/ui/LinkHold";
 import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
+import { summarizeA2uiSurface } from "../../../link-host/a2ui.mjs";
 import { usePane } from "../pane/usePane";
 import { ScreenCard } from "../pane/ScreenCard";
 import { RequestOverlay } from "./RequestOverlay";
-import { A2uiSurface, LiveCard, pendingDecision, pendingPurchase } from "./A2uiSurface";
+import { A2uiSurface, LiveCardIds, pendingDecision, pendingPurchase } from "./A2uiSurface";
+import { ConnectCard } from "./ConnectCard";
 import { readAloudText } from "./readAloudText";
 import { helloLine, starterPrompts } from "./starterPrompts";
 import { useFilesMenu } from "@/features/files/menu"; // Files mount
@@ -858,8 +860,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
   const group = !!chat?.botIds && chat.botIds.length > 1;
-  const defaultChat = useCan("agents", "chat");
-  const canChat = sheet?.chat ?? defaultChat;
+  const picker = usePickerHost(chat?.hostId);
+  const canChat = sheet?.chat ?? picker.access.chat;
   const online = useApp(state => state.synced && (state.unified && chat?.hostId
     ? state.unifiedHosts.some(host => host.id === chat.hostId && host.included && host.state === "online")
     : state.link === "online"));
@@ -872,19 +874,23 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const focus = AppState.addEventListener("focus", () => setWindowFocused(true));
     return () => { blur.remove(); focus.remove(); };
   }, []);
-  // Only the working run can introduce a checkout. History and recycled transcript rows cannot.
-  const purchases = useMemo(() => turnRun?.a2uiSurfaces?.filter(pendingPurchase) ?? [], [turnRun?.a2uiSurfaces]);
+  const meta = usePart("meta");
+  const member = picker.access.member;
+  // Own live decisions outside the virtualized transcript, even before the first reply.
+  const cards = useMemo(() => (turnRun?.a2uiSurfaces ?? []).filter(surface =>
+    (!member || (surface.allowMembers && !pendingPurchase(surface))) && pendingDecision(surface))
+    .map(surface => ({ surface, id: `${pendingPurchase(surface) ? "purchase" : "surface"}:${surface.surfaceId}` })), [turnRun?.a2uiSurfaces, member]);
+  const managed = useMemo(() => canChat && cards.length ? new Set(cards.map(card => card.surface.surfaceId)) : null, [cards, canChat]);
+  const connects = useMemo(() => member ? [] : (turnRun?.connects ?? []).filter(c => c.status === "needed"), [member, turnRun?.connects]);
   const launchers = useMemo(() => [
     ...requests.map(r => ({ id: r.id, botId: r.botId, title: r.kind === "secure" ? "Secure input" : shownText(r.title) })),
-    ...purchases.map(surface => ({ id: `purchase:${surface.surfaceId}`, botId: chat?.botId ?? "", title: "Purchase confirmation" })),
-  ], [requests, purchases, chat?.botId]);
-  const decisions = useMemo(() => [...requests, ...purchases.map(surface => ({ id: `purchase:${surface.surfaceId}` })),
-    ...(turnRun?.connects ?? []).filter(c => c.status === "needed").map(c => ({ id: `surface:connect:${c.id}` })),
-    ...(turnRun?.a2uiSurfaces ?? []).filter(surface => !pendingPurchase(surface) && pendingDecision(surface)).map(surface => ({ id: `surface:${surface.surfaceId}` }))], [requests, purchases, turnRun?.a2uiSurfaces, turnRun?.connects]);
+    ...cards.map(({ surface, id }) => ({ id, botId: surface.ownerBotId ?? chat?.botId ?? "", title: pendingPurchase(surface) ? "Purchase confirmation" : shownText(summarizeA2uiSurface(surface).lines[0] || "Request") })),
+    ...connects.map(c => ({ id: `connect:${c.id}`, botId: chat?.botId ?? "", title: `Connect ${shownText(c.name)}` })),
+  ], [requests, cards, connects, chat?.botId]);
+  const decisions = useMemo(() => [...requests, ...cards, ...connects.map(c => ({ id: `connect:${c.id}` }))], [requests, cards, connects]);
   const { active: openRequest, show: setOpenRequest, setDepth } = useLiveDecisions(chatId,
-    foreground && online && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
-  const purchase = purchases.find(surface => `purchase:${surface.surfaceId}` === openRequest);
-  const liveCard = useMemo(() => openRequest?.startsWith("surface:") ? { id: openRequest.slice(8), close: () => setOpenRequest(undefined) } : null, [openRequest, setOpenRequest]);
+    foreground && online && picker.live && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
+  const connect = connects.find(c => `connect:${c.id}` === openRequest);
   const canControl = useCan("chats", "control");
   const canVoice = useCan("chats", "voice");
   const canFork = useCan("chats", "create");
@@ -921,7 +927,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     if (board) setPinnedId(board);
   }, [board]);
   const pinned = usePart("board")?.find((item) => item.id === pinnedId);
-  const meta = usePart("meta");
   const liveTyping = useApp((state) => (chatId ? state.parts.live?.typing?.[chatId] : undefined));
   const typingLabel = formatTypingLabel(liveTyping, myself(meta));
   const boardMentions = !!meta?.capabilities.includes("board-mentions-v1");
@@ -994,7 +999,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const coordinator = coordinatorOn ? chatProject?.coordinator : undefined;
   const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId, coordinator?.botId) : undefined;
   const nextAgent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
-  const picker = usePickerHost(chat?.hostId);
   const coordinatorChoice = coordinatorModel(coordinator, agentBot?.id, effectiveModel(picker.settings, agentBot));
   const choice = projectChat ? nextAgent?.model ?? coordinatorChoice ?? effectiveModel(picker.settings, agentBot) : effectiveModel(picker.settings, bot, chat);
   const info = models ? findModel(models, choice) : undefined;
@@ -1459,7 +1463,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           </View>
         ) : (
           <ChatDecisionDepth.Provider value={setDepth}>
-          <LiveCard.Provider value={liveCard}>
+          <LiveCardIds.Provider value={managed}>
           <ChatPeopleLook chat={chat} bots={bots}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
@@ -1472,7 +1476,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               )}
             />
           </ChatPeopleLook>
-          </LiveCard.Provider>
+          </LiveCardIds.Provider>
           </ChatDecisionDepth.Provider>
         )}
         {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It adapts tightly to the pill when the row tucks away. */}
@@ -1522,7 +1526,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                             <T variant="footnote" color="ink2">{(bots.get(request.botId) ?? bot)?.name}</T>
                             <T variant="subhead" weight="600" numberOfLines={2}>{title}</T>
                           </View>
-                          <Tap accessibilityRole="button" accessibilityLabel={`Respond: ${title}`} onPress={() => setOpenRequest(request.id)}
+                          <Tap accessibilityRole="button" accessibilityLabel={`Respond: ${title}`} disabled={!online} onPress={() => setOpenRequest(request.id)}
                             onLayout={event => {
                               if (returnToRequest.current !== request.id) return;
                               returnToRequest.current = undefined;
@@ -1601,7 +1605,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             source={requestSource} folded={openRequest !== request.id} onFold={() => foldRequest(request.id)} onReveal={() => setOpenRequest(request.id)}
             fallbackHeight={visibleChatHeight} topInset={insets.top} />
         ))}
-        {canChat && purchase && <A2uiSurface key={purchase.surfaceId} inChat rich chatId={chatId} surface={purchase} closePurchaseReview={() => foldRequest(`purchase:${purchase.surfaceId}`)} />}
+        {canChat && cards.map(({ surface, id }) => <A2uiSurface key={`${chatId}:${id}`} inChat rich chatId={chatId} surface={surface}
+          liveReview={{ open: openRequest === id, close: () => foldRequest(id) }} />)}
+        {canChat && connect && <ConnectCard key={connect.id} chatId={chatId} card={connect} close={() => foldRequest(`connect:${connect.id}`)} />}
       </View>
       <Animated.View style={spacer} />
     </View>

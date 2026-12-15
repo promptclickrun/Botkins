@@ -85,16 +85,28 @@ export function FrostCard({ title, children, autoOpen = false, action = "Respond
 }) {
   const [open, setOpen] = useState(autoOpen);
   const trigger = useRef<HTMLButtonElement>(null);
+  const interrupted = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const button = trigger.current;
     if (!button || !liveId) return;
-    launchers.set(button, () => setOpen(true));
+    launchers.set(button, () => {
+      const current = document.activeElement;
+      interrupted.current = current instanceof HTMLElement && current.matches("input,textarea,[contenteditable=true]") ? current : null;
+      setOpen(true);
+    });
     return () => { launchers.delete(button); };
   }, [liveId]);
   const close = () => {
     setOpen(false);
     onMinimize?.();
-    requestAnimationFrame(() => { if (!document.querySelector("dialog[open]")) trigger.current?.focus({ preventScroll: true }); });
+    const previous = interrupted.current;
+    interrupted.current = null;
+    requestAnimationFrame(() => {
+      if (!document.hasFocus() || document.querySelector("dialog[open]")) return;
+      const target = previous?.isConnected && previous.checkVisibility() ? previous : trigger.current;
+      if (document.activeElement === document.body || document.activeElement === previous || document.activeElement === trigger.current)
+        target?.focus({ preventScroll: true });
+    });
   };
   return <>
     <div className="frost-launcher">

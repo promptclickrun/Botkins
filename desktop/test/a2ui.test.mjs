@@ -6,7 +6,7 @@
 // - action routing: (a) owning bot turn, (b) built-in dispatch/dismiss + owner ACL, (c) workflow resume/trigger
 // - idempotency per (surfaceId, actionId)
 // - desktop/link/a2ui.mjs <-> mobile/link-host/a2ui.mjs byte-for-byte parity
-// - Desktop React SSR render test (Basic Catalog components, rich-cards-off fallback, unsafe URL blocking)
+// - Desktop React SSR render test (Basic Catalog components, historical preferences, unsafe URL blocking)
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
@@ -1209,7 +1209,7 @@ test("workflow chat output promotes updated A2UI surfaces onto the new workflow 
 
 // ── Desktop React renderer SSR test ────────────────────────────────────────
 
-test("Desktop A2uiSurface renders Basic Catalog components, rich-cards-off fallback, and blocks unsafe URLs", async () => {
+test("Desktop A2uiSurface keeps Basic Catalog components with stale display preferences and blocks unsafe URLs", async () => {
   const outFile = join(new URL(".", import.meta.url).pathname, `.a2ui-desktop-bundle-${process.pid}.mjs`);
   const srcDir = new URL("../src/", import.meta.url).pathname;
   await build({
@@ -1228,6 +1228,7 @@ test("Desktop A2uiSurface renders Basic Catalog components, rich-cards-off fallb
       {
         name: "css-and-avatar-stub",
         setup(b) {
+          b.onLoad({ filter: /[/\\]RemoteHosts\.tsx$/ }, () => ({ contents: "export const HostChip = () => null;" }));
           b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
           b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar-stub", namespace: "stub" }));
           b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
@@ -1292,9 +1293,9 @@ export function BotAvatar({ bot, state, size, animated }) {
   assert.match(richHtml, /Inside tab/);
   assert.match(richHtml, /Submit Release/);
 
-  // Rich-cards-off fallback renders plain text + interactive action button
   const plainHtml = renderToStaticMarkup(React.createElement(mod.A2uiSurface, { chatId: "chat-1", surface, rich: false }));
-  assert.match(plainHtml, /a2ui-fallback/);
+  assert.doesNotMatch(plainHtml, /a2ui-fallback/);
+  assert.match(plainHtml, /Inside tab/);
   assert.match(plainHtml, /Ship 0\.18/);
   assert.match(plainHtml, /Submit Release/);
 
@@ -2914,5 +2915,3 @@ test("Phase 3 review fixes: fallback completeAction gating, confirm metadata pre
   assert.equal(completeAct.title, "Release deck");
   assert.deepEqual(completeAct.confirm, { prompt: "Delete release branch?", confirmLabel: "Yes, delete", tone: "negative" });
 });
-
-

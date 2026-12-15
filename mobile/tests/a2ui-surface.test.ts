@@ -1,10 +1,10 @@
 // Mobile A2uiSurface renderer tests (React Compiler enabled via render-phone harness).
 // Covers Basic Catalog rendering, data-model binding + user edits, action dispatch with sendDataModel,
-// rich-cards-off plain-text + action-buttons fallback, unsafe URL blocking, and dispatched/dismissed states.
+// unsupported controls, unsafe URL blocking, and dispatched/dismissed states.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createElement as el, type Context } from "react";
 import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
@@ -163,10 +163,13 @@ function loadSurface(
       openSpace: (spaceId: string, panelKey?: string) => calls.openedSpaces.push({ spaceId, panelKey }),
     },
   }) as {
+    pendingDecision: (surface: A2uiSurfaceData) => boolean;
+    LiveCardIds: Context<ReadonlySet<string> | null>;
     pendingPurchase: (surface: A2uiSurfaceData) => boolean;
     A2uiSurface: (props: {
       decision?: GroupBinding & { request: { id: string } };
-      closePurchaseReview?: () => void;
+      liveReview?: { open: boolean; close: () => void };
+      workingRow?: boolean;
       chatId: string;
       surface: A2uiSurfaceData;
       rich: boolean;
@@ -203,6 +206,30 @@ test("a mixed group routes the ordered catalog cards to staged controls without 
   assert.deepEqual(calls.actions, []);
 });
 
+test("a live event form owns one sheet outside recycled rows and preserves edits on reopening", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, LiveCardIds, pendingDecision } = loadSurface(calls, { ui: decisionKit() });
+  const surface = makeSurface();
+  assert.equal(pendingDecision(surface), true);
+  assert.equal(pendingDecision({ ...surface, acted: { "deploy-ui:deploy_btn:deploy:0": { state: "accepted" } } }), false);
+  const props = { chatId: "test", surface, rich: true, inChat: true };
+  const draw = (open: boolean, row: boolean) => el("Root", {},
+    el(LiveCardIds.Provider, { value: new Set([surface.surfaceId]) }, row && el(A2uiSurface, { ...props, workingRow: true })),
+    el(A2uiSurface, { ...props, liveReview: { open, close() {} } }));
+  const screen = await mount(draw(true, false));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const input = () => tree.findByType("TextInput" as never);
+  await act(async () => input().props.onChangeText("Edited locally"));
+  await act(async () => screen.root.update(draw(false, true)));
+  assert.equal(tree.findAllByType("Modal" as never).length, 0);
+  assert.equal(tree.findAllByType("TextInput" as never).length, 0);
+  await act(async () => screen.root.update(draw(true, true)));
+  assert.equal(tree.findAllByType("Modal" as never).length, 1);
+  assert.equal(input().props.value, "Edited locally");
+  assert.equal(calls.actions.length, 0);
+});
+
 test("a live checkout opens on order detail without triggering the payment or acting on dismissal", async t => {
   const calls = makeCalls();
   const { A2uiSurface, pendingPurchase } = loadSurface(calls);
@@ -219,7 +246,7 @@ test("a live checkout opens on order detail without triggering the payment or ac
   assert.ok(!pendingPurchase({ ...surface, surfaceId: "ordinary" }));
   assert.ok(!pendingPurchase({ ...surface, components: surface.components.slice(0, -1) }));
   let closed = 0;
-  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, inChat: true, closePurchaseReview: () => closed++ }));
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, inChat: true, liveReview: { open: true, close: () => closed++ } }));
   t.after(screen.unmount);
   const modal = screen.root.root.findByType("Modal" as never);
   const labels = modal.findAllByType("T" as never).map(node => node.props.children);
