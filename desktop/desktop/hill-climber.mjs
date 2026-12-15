@@ -344,8 +344,62 @@ export function crossFileDuplicate(target, newLines, existingByTarget) {
   return null;
 }
 
-const profileLines = (text) => String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+// Preserve Markdown indentation and spacing. A line ending is not part of the line.
+const profileLines = (text) => String(text ?? "").split(/\r?\n/).filter((l) => l.trim());
 const withoutBullet = (line) => line.replace(/^[-*+]\s+/, "");
+const displayChange = (text) => scrub(clip(text, 600));
+const publicChange = ({ profileIdentity, ...change }) => change;
+
+// Only the host-observed addition, never the clipped display label, identifies a new trial.
+function profileLineHash({ bot, id, target }, line) {
+  return createHash("sha256").update(JSON.stringify([bot, id, targetKey(target), line])).digest("hex");
+}
+
+function addedProfileLine(additions, change) {
+  if (!additions || typeof change !== "string") return;
+  const exact = change.replace(/\r?\n$/, "");
+  if (additions.includes(exact)) return exact;
+  // Older callers can omit a list marker. Bind the actual addition only if there is one possible line.
+  const label = change.trim();
+  const matches = additions.filter((line) => line.trim() === label || withoutBullet(line.trim()) === label);
+  if (matches.length === 1) return matches[0];
+}
+
+// Return the one removable line, or undefined if the owner already removed it. An ambiguous old
+// description is neither evidence of absence nor permission to remove the closest-looking line.
+function profileUndoLine(change, lines, ledger = [], seen) {
+  const uncertain = "Cannot safely undo this profile change. Leave the file unchanged and use hill_verdict kept with a note explaining why.";
+  if (Object.hasOwn(change, "profileIdentity")) {
+    const { hash, bodyHash, copies } = change.profileIdentity ?? {};
+    if (!/^[a-f0-9]{64}$/.test(hash) || !Number.isInteger(copies) || copies < 1) throw new Error(uncertain);
+    const matches = lines.filter((line) => profileLineHash(change, line) === hash);
+    // If a copy disappeared, the remaining identical lines could all belong to the owner.
+    if (matches.length && matches.length < copies) throw new Error(uncertain);
+    // A marker-only edit can veto an absence verdict. It never authorizes a removal.
+    if (!matches.length && lines.some((line) => profileLineHash(change, withoutBullet(line)) === (bodyHash ?? hash))) throw new Error(uncertain);
+    return matches[0];
+  }
+  const label = change.change;
+  if (!label || label.length >= 600 || label.includes("[redacted]")) throw new Error(uncertain);
+  // Normalization can rule out a legacy undo, but can never authorize one. Compare the body
+  // before clipping so a missing list marker doesn't consume two characters of the old label.
+  const body = withoutBullet(label);
+  const resembles = (line) => displayChange(withoutBullet(line.trim())) === body;
+  const candidates = lines.filter(resembles);
+  if (!candidates.length) return;
+  const [candidate] = candidates;
+  const literal = candidates.every((line) => line === label);
+  const missingBullet = body === label && candidates.length === 1 && candidate === "- " + label;
+  if (!literal && !missingBullet) throw new Error(uncertain);
+  // A lone match is still unsafe if it was kept or if we saw the person replace the original.
+  const file = targetKey(change.target);
+  if (ledger.some((c) => c.verdict === "kept" && targetKey(c.target) === file && withoutBullet(c.change) === body)) throw new Error(uncertain);
+  if (seen) {
+    if ((missingBullet && !seen.has(candidate)) || seen.get(candidate) > candidates.length) throw new Error(uncertain);
+    for (const line of seen.keys()) if (line !== candidate && resembles(line)) throw new Error(uncertain);
+  }
+  return candidate;
+}
 
 function lineCounts(lines) {
   const counts = new Map();
@@ -379,11 +433,11 @@ function profileRefusal(file, { current, proposed, added, removed }, undoLines, 
   if (!Object.hasOwn(BUDGET, file)) return "Only " + Object.keys(BUDGET).join(", ") + " may change with nobody watching. Propose " + file + " changes to the person (hill_propose).";
   if (proposed.length > BUDGET[file]) return file + " would have " + proposed.length + " lines, over its budget of " + BUDGET[file] + ". Merge or cut first, with the person (hill_propose).";
   if (file === "AGENTS.md") {
-    const rule = added.find((l) => !/^#+\s/.test(l) && proactiveRule(l));
+    const rule = added.find((l) => !/^#+\s/.test(l.trim()) && proactiveRule(l));
     if (rule) return "That is a rule about what you tell the person on your own: it goes in PROACTIVE_PREFERENCES.md (under Tell me about, Never tell me about, When or How), not AGENTS.md.";
   }
   const protectedLines = unmatchedLines(removed, undoLines);
-  if (protectedLines.length) return "That would remove lines Hill Climber did not add or is not reverting (" + protectedLines.slice(0, 2).map((l) => "“" + l.slice(0, 60) + "”").join(", ") + "). Propose it to the person instead (hill_propose).";
+  if (protectedLines.length) return "That would remove lines Hill Climber did not add or is not reverting. Propose it to the person instead (hill_propose).";
   if (seen?.size && added.length) {
     const counts = lineCounts(current);
     if (added.some((line) => (counts.get(line) ?? 0) < (seen.get(line) ?? 0)))
@@ -391,7 +445,7 @@ function profileRefusal(file, { current, proposed, added, removed }, undoLines, 
   }
   if (existingByTarget) {
     const beforeSet = new Set(entryLines(current.join("\n")));
-    const dup = crossFileDuplicate(file, added.filter((l) => !beforeSet.has(fold(l.replace(/^[-*]\s+/, "")))), existingByTarget);
+    const dup = crossFileDuplicate(file, added.filter((l) => !beforeSet.has(fold(withoutBullet(l.trim())))), existingByTarget);
     if (dup) return "That line is already stored in " + dup.file + ". Do not duplicate entries across memory and your profile files.";
   }
   return null;
@@ -653,17 +707,27 @@ export class HillClimber {
     const current = existing ?? this.ledger(botId, Infinity);
     if (current.some((c) => !c.verdict && targetKey(c.target) === targetKey(target)))
       throw new Error("A change to " + target + " is still being watched. Wait for its verdict before changing it again.");
-    return {
+    const { verifiedProfileCopies, ...metadata } = extra;
+    const record = {
       id: "c" + now.toString(36) + randomUUID().slice(0, 4),
       at: new Date(now).toISOString(),
       bot: botId,
       target,
-      change: scrub(clip(entry.change, 600)),
+      change: displayChange(entry.change),
       why: scrub(clip(entry.why, 600)),
       ...Object.fromEntries(["evidence", "watch", "undo", "revalidate", "pattern"].filter((k) => typeof entry[k] === "string" && entry[k]).map((k) => [k, scrub(clip(entry[k], 600))])),
       scope: scopeOf(target, entry.scope),
-      ...extra,
+      ...metadata,
     };
+    if (verifiedProfileCopies) {
+      const body = withoutBullet(entry.change);
+      record.profileIdentity = {
+        hash: profileLineHash(record, entry.change),
+        ...(body !== entry.change && { bodyHash: profileLineHash(record, body) }),
+        copies: verifiedProfileCopies,
+      };
+    }
+    return record;
   }
   log(botId, entry, now = Date.now(), extra = {}) {
     const record = this.buildLogRecord(botId, entry, now, extra);
@@ -850,13 +914,14 @@ export class HillClimber {
             summary,
             targets,
           };
-          const addedLinesByBot = (id, profileFile) => {
+          const addedLinesByBot = (id, profileFile, before) => {
             if (id !== botId) return [];
             if (!profileFile) return this.ledger(botId, Infinity).map((c) => c.change);
-            // Closing an already absent trial does not authorize a deletion.
+            // Recheck against the same live bytes Upkeep validates, not a later read or a display label.
+            const lines = profileLines(before);
             return job.pendingVerdicts
               .filter(({ verdict, change }) => verdict === "reverted" && job.profileUndoIds?.has(change.id) && targetKey(change.target) === profileFile)
-              .map(({ change }) => change.change);
+              .map(({ change }) => profileUndoLine(change, lines)).filter(Boolean);
           };
           let promoted;
           if (this.ws.upkeep) {
@@ -1088,12 +1153,11 @@ export class HillClimber {
             if (learnedTarget(args.target) && !job.skills.has(args.target.slice(6))) throw new Error("Write the skill with skill_write in this review first, then log it.");
             const file = targetKey(args.target);
             if (REVIEW_FILES.includes(file)) {
-              // Some callers omit the bullet. Record the actual line so a later undo can match it exactly.
-              const change = typeof args.change === "string" ? args.change.trim() : "";
-              const line = profileAdditions.get(file)?.find((l) => l === change || withoutBullet(l) === change);
-              if (!line || !profileLines(readStagedProfile(file)).includes(line))
-                throw new Error("Log the exact line you added to " + file + " with profile_write in this review.");
+              const line = addedProfileLine(profileAdditions.get(file), args.change);
+              const copies = line && lineCounts(profileLines(readStagedProfile(file))).get(line);
+              if (!copies) throw new Error("Log the exact line you added to " + file + " with profile_write in this review.");
               args = { ...args, change: line };
+              more = { ...extra, verifiedProfileCopies: copies };
             }
             spend(args.target);
             const written = learnedTarget(args.target) ? job.skills.get(args.target.slice(6)) : undefined;
@@ -1107,11 +1171,11 @@ export class HillClimber {
             const record = this.buildLogRecord(botId, args, Date.now(), more, effectiveLedger());
             job.pendingLedger.push(record);
             job.changes.push(record);
-            return record;
+            return publicChange(record);
           }
           const record = this.log(botId, args, Date.now(), more);
           job?.changes.push(record);
-          return record;
+          return publicChange(record);
         },
       ),
       tool(
@@ -1124,9 +1188,7 @@ export class HillClimber {
           const change = ledger.find((c) => c.id === id);
           const file = targetKey(change?.target);
           if (job && verdict === "reverted" && REVIEW_FILES.includes(file) && !job.profileUndoIds?.has(id)) {
-            // The owner may have removed the trial before it was scored. A changed bullet alone doesn't count.
-            const body = withoutBullet(change.change);
-            if (revertFor(file)?.id !== id || profileLines(readStagedProfile(file)).some((line) => withoutBullet(line) === body))
+            if (revertFor(file, ledger)?.id !== id || profileUndoLine(change, profileLines(readStagedProfile(file)), ledger, seenProfileLines.get(file)))
               throw new Error("First undo this change in " + file + " with profile_write, then record its verdict.");
           }
           if (job?.pendingLedger) {
@@ -1157,8 +1219,8 @@ export class HillClimber {
     // The retro's own write tools, held to the unattended rules.
     const added = () => effectiveLedger().map((c) => c.change);
     // There is at most one open change per target. Neither a closed change nor another target's score authorizes an undo.
-    const revertFor = (target) => {
-      const open = effectiveLedger().filter((c) => !c.verdict && targetKey(c.target) === target);
+    const revertFor = (target, ledger = effectiveLedger()) => {
+      const open = ledger.filter((c) => !c.verdict && targetKey(c.target) === target);
       if (!open.length) return null;
       if (open.length !== 1 || !this.score(botId).some((s) => s.id === open[0].id && s.verdict === "revert"))
         throw new Error("A change to " + target + " is still being watched. Leave it until its verdict.");
@@ -1280,12 +1342,14 @@ export class HillClimber {
           const files = ownFiles();
           const result = { saved: file, ...(job.staged && { bytes: Buffer.byteLength(text) }) };
           if (text === files[file]) return { ...result, unchanged: true };
-          const undo = revertFor(file);
+          const ledger = effectiveLedger();
+          const undo = revertFor(file, ledger);
           if (undo && job.profileUndoIds?.has(undo.id)) throw new Error("This undo is complete. Record its verdict with hill_verdict.");
           const delta = profileDelta(files[file], text);
-          const refused = profileRefusal(file, delta, undo ? [undo.change] : [], files, seenProfileLines.get(file));
+          const undoLine = undo && profileUndoLine(undo, delta.current, ledger, seenProfileLines.get(file));
+          const refused = profileRefusal(file, delta, undoLine ? [undoLine] : [], files, seenProfileLines.get(file));
           if (refused) throw new Error(refused);
-          if (undo && (delta.added.length || !delta.removed.includes(undo.change)))
+          if (undo && (delta.added.length || !delta.removed.includes(undoLine)))
             throw new Error("Only undo the exact line scored revert for " + file + ".");
           if (!undo) spend(file);
           if (job.staged) {
@@ -1709,7 +1773,7 @@ export class HillClimber {
           ...(changed && { changed }),
           ...(Array.isArray(source) && source.length > 0 && { source: source.map((s) => ({ type: s.type, chatId: s.chatId, message: s.message, ...(s.messageTime !== undefined && { messageTime: s.messageTime }) })) }),
         })),
-      recent: this.ledger(botId, 10).filter((c) => c.verdict).reverse(),
+      recent: this.ledger(botId, 10).filter((c) => c.verdict).map(publicChange).reverse(),
       ...(upkeepView && {
         upkeepRunning: upkeepView.running,
         upkeepActivePass: upkeepView.activePass,
