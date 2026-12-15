@@ -1026,7 +1026,7 @@ if (native) {
   // A push that wakes the app in the background: a bot asked this phone something, or a chat alert
   // arrived with content-available so we can pull compact deltas before the person opens the thread.
   try {
-    native.TaskManager.defineTask<import("expo-notifications").NotificationTaskPayload>(TASK, async ({ data }) => {
+    native.TaskManager.defineTask<import("expo-notifications").NotificationTaskPayload>(TASK, async task => {
       // Never interrupt an active foreground follow (or transition) with a background wake sync.
       if (AppState.currentState !== "background") {
         return native.Notifications.BackgroundNotificationTaskResult.NoData;
@@ -1038,7 +1038,7 @@ if (native) {
         const beforeChats = useApp.getState().chats;
         const { flushWidgets, widgetWriteCount } = await import("./widgets");
         const beforeWidgets = widgetWriteCount();
-        await syncForPush(20_000, { prefetchChats: !widgetOnlyWake(data) });
+        await syncForPush(20_000, { prefetchChats: !widgetOnlyWake(task?.data) });
         const widgetsChanged = await flushWidgets(beforeWidgets).catch(() => {
           console.warn("Could not save the refreshed widget snapshot.");
           return false;
