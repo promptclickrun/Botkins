@@ -442,6 +442,8 @@ The phone and the computer talk over plain HTTP on the local network or a tailne
 
 ## Notifications and Live Activities
 
+When a notification opens another chat over an Inbox chat sheet, `navigateToChat` opens it expanded with its own header. Close returns to the original sheet. Ordinary chat pages keep the native Back button.
+
 Phone access and notification registration are independent. With chat relay off, the default push service still delivers generic alerts and Live Activities. The host omits conversation previews even from sealed payloads and keeps the phone's saved preview preference for when the relay is enabled again.
 
 The computer decides what to tell a phone (`link-host/push.mjs`: a reply finished, a bot needs an answer, a turn is under way) and sends it through the relay's push route, signed with the relay key it already has. The phone's half is `src/state/push.ts` (permission, Apple's address, presence, opening the right chat from a tap, the chat's Live Activity while the app is open) and Settings › Notifications. The phone's choices (`PushPrefs`) live on the computer, in the `phones` part.
