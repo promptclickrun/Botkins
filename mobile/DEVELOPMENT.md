@@ -448,7 +448,9 @@ Ask for a widget in a private chat. `render_widget` creates a preview. Use **Edi
 
 On iPhone, add the **Custom** widget from Botkins, then choose the saved widget in **Edit Widget**. On Android, use the placement button or add Botkins from the launcher's picker. Swipe within an agenda or list to scroll. **Add groceries** opens an Android activity over the Home screen because `RemoteViews` cannot contain a text field. Enter several items with commas or line breaks. The phone groups them by aisle, using the supplied aisle before its own categories. Unknown items appear under **Other**. Local additions and scores stay on that phone.
 
-`src/state/widgets.ts` writes a per-computer snapshot to the iOS app group or the Android `botkins-widgets` module. On iOS, a silent push can wake the app for an authenticated sync. Android uses WorkManager while at least one saved widget has scheduled updates. The OS decides when to deliver background work. Stale meetings lose their Join action. Removing a saved widget stops updates. Remove the empty launcher slot on the phone.
+`src/state/widgets.ts` writes a per-computer snapshot to the iOS app group or the Android `botkins-widgets` module. On iOS, a silent push waits for the stored snapshot before updating it. A successful widget write counts as new data even when no chat changed. After the first unlock, WidgetKit can read the snapshot and local scores while the device is locked. Score changes still require authentication.
+
+Android uses WorkManager while at least one saved widget has scheduled updates. Keep `expo-background-task` out of iOS autolinking and startup. Its native app delegate registers a processing task even when JavaScript has no scheduled work. Both operating systems decide when to deliver background work. Stale meetings lose their Join action. Removing a saved widget stops updates. Remove the empty launcher slot on the phone.
 
 ## Notifications and Live Activities
 

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isOwnerOnlyChat, stripHidden } from "./continuity-guard.mjs";
 import { widgetOptions } from "./link/methods.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
+import { proxyName } from "./mcp-apps.mjs";
 import { MAX_ROUTINES_PER_BOT } from "./routines.mjs";
 import { isToolVerifiedReadOnly } from "./tool-policy.mjs";
 import { successfulReadData } from "./proactive-verifier.mjs";
@@ -71,6 +72,12 @@ function updateCard(card, widget) {
   card.blocks = fallback(widget);
 }
 
+// Background reads use the host proxy, even when a harness called the server directly.
+function routedRead(name) {
+  const direct = /^mcp__(.+?)__(.+)$/.exec(name);
+  return direct ? proxyName(direct[1], direct[2]) : name;
+}
+
 function privateChat(ws, chat) {
   return isOwnerOnlyChat(ws, chat) && !chat.group && !chat.botIds?.length && !chat.routerDraft;
 }
@@ -133,7 +140,8 @@ export class HomeWidgets {
   // Discovery alone, a failed read and a previous turn are not evidence of freshness.
   refreshTools(tools, chat, run, task, withToolHandler) {
     const widget = this.binding(chat, run);
-    const read = tools.find(t => t.name === widget.readTool && isToolVerifiedReadOnly(t.name, t));
+    const name = routedRead(widget.readTool);
+    const read = tools.find(t => t.name === name && isToolVerifiedReadOnly(t.name, t));
     const publish = tools.find(t => t.name === "render_widget");
     if (!read || !publish) throw new Error("This widget needs a connected read-only tool with Background Sync enabled.");
     return [withToolHandler(read, async (...args) => {
@@ -181,8 +189,9 @@ export class HomeWidgets {
       if (args.source != null) widget.source = text(this.ws, args.source, 80, "source");
       if (args.refresh != null || args.readTool != null) {
         if (!widget.source || kind === "score") throw new Error("A connected widget needs a source. Scores are local to the phone.");
-        widget.readTool = text(this.ws, args.readTool, 180, "read tool").replace(/^(?:mcp__botkins__|botkins_)/, "");
-        if (!/^[a-zA-Z0-9_.:-]+$/.test(widget.readTool)) throw new Error("Give the read tool's exact name.");
+        const name = text(this.ws, args.readTool, 180, "read tool").replace(/^(?:mcp__botkins__|botkins_)/, "");
+        if (!/^[a-zA-Z0-9_.:-]+$/.test(name)) throw new Error("Give the read tool's exact name.");
+        widget.readTool = routedRead(name);
         if (widget.readTool.startsWith("phone_") && !widget.readTool.includes("__")) {
           throw new Error("Phone tools cannot run on a schedule. Use a connected background source or omit readTool and refresh to preview a snapshot.");
         }

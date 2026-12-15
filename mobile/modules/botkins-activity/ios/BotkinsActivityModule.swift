@@ -277,16 +277,14 @@ public final class BotkinsActivityModule: Module {
     // ── Widgets ────────────────────────────────────────────────────────────────────────────────
 
     AsyncFunction("setWidgetData") { (json: String) in
-      guard let url = widgetFile() else { return }
-      try Data(json.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      try writeWidgetSnapshot(json)
       WidgetCenter.shared.reloadAllTimelines()
     }
 
     // Saves the snapshot like setWidgetData, and asks iOS to draw again only the widget kinds named
     // (none: just the file, for the Share sheet and Live Activities that read it).
     AsyncFunction("setWidgetDataFor") { (json: String, kinds: [String]) in
-      guard let url = widgetFile() else { return }
-      try Data(json.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      try writeWidgetSnapshot(json)
       for kind in Set(kinds) { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
     }
 
@@ -871,6 +869,13 @@ private var appGroup: String {
 /// widgets.json in the App Group the widgets read (BotkinsAppGroup in Info.plist).
 private func widgetFile() -> URL? {
   appGroupFolder()?.appendingPathComponent("widgets.json")
+}
+
+private func writeWidgetSnapshot(_ json: String) throws {
+  guard let url = widgetFile() else {
+    throw Exception(name: "E_APP_GROUP", description: "The widget folder is unavailable.")
+  }
+  try Data(json.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
 }
 
 /// Whether `id` is a content-addressed downloaded face directory name (`face-<64 lowercase hex>`).

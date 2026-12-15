@@ -80,7 +80,7 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
   });
   const host = ws.integrations.saveServer({ name: "LocalHub", type: "http", url: "https://hub.internal.example/mcp", enabled: true });
   const server = ws.integrations.servers.find(s => s.id === host);
-  const catalog = ["list_events", "change_event"].map(name => ({ name, annotations: { readOnlyHint: name === "list_events" }, inputSchema: { type: "object", properties: {} } }));
+  const catalog = ["list.events", "change_event"].map(name => ({ name, annotations: { readOnlyHint: name === "list.events" }, inputSchema: { type: "object", properties: {} } }));
   ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), catalog);
   ws.mcpApps.connected = async () => ({ list: catalog, call: async () => ({
     content: [{ type: "text", text: "Cover review" }],
@@ -92,7 +92,10 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
   ws.active.set(chat.id, task);
   ws.state.runs.unshift(run);
   const tool = ws.panels.tools(ws.bot("pip"), chat, run, task).find(t => t.name === "render_widget");
-  await tool.handler({ kind: "list", title: "Calendar", source: "Office", readTool: "botkins_LocalHub__list_events", refresh: "Read event titles.", items: [{ label: "First draft" }] });
+  const draft = { kind: "list", title: "Calendar", source: "Office", refresh: "Read event titles.", items: [{ label: "First draft" }] };
+  await tool.handler({ ...draft, readTool: "mcp__LocalHub__list.events" });
+  await tool.handler({ ...draft, readTool: "botkins_LocalHub__list_events" });
+  assert.equal(run.cards[0].widget.readTool, run.cards[1].widget.readTool);
   ws.active.delete(chat.id);
   const card = run.cards[0];
   const routines = ws.panels.routines;

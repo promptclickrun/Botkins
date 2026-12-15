@@ -1,11 +1,13 @@
 import { AppState, Platform } from "react-native";
 import * as TaskManager from "expo-task-manager";
-import { BackgroundTaskResult, registerTaskAsync, unregisterTaskAsync } from "expo-background-task";
 
 const name = "botkins-widget-refresh";
+// The native scheduler registers at iOS launch even when no JS task is defined.
+// Only link and load it on Android. iOS uses the existing silent push task.
+const scheduler = Platform.OS === "android" ? require("expo-background-task") as typeof import("expo-background-task") : null;
 
-// Android doesn't receive the silent iOS wake. WorkManager starts JS without mounting a screen.
-if (Platform.OS === "android" && !TaskManager.isTaskDefined(name)) {
+if (scheduler && !TaskManager.isTaskDefined(name)) {
+  const { BackgroundTaskResult } = scheduler;
   TaskManager.defineTask(name, async ({ error }) => {
     if (error) {
       console.warn("Android could not start the widget refresh.");
@@ -29,6 +31,7 @@ if (Platform.OS === "android" && !TaskManager.isTaskDefined(name)) {
 }
 
 export async function scheduleWidgetSync(needed: boolean) {
-  if (needed) await registerTaskAsync(name, { minimumInterval: 30 });
-  else await unregisterTaskAsync(name);
+  if (!scheduler) throw new Error("Only Android uses scheduled widget sync.");
+  if (needed) await scheduler.registerTaskAsync(name, { minimumInterval: 30 });
+  else await scheduler.unregisterTaskAsync(name);
 }

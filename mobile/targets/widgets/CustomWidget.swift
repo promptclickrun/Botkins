@@ -99,7 +99,7 @@ private actor LocalScore {
     if let increment {
       guard points.indices.contains(increment), points[increment] < Int.max else { throw Failure.unavailable }
       points[increment] += 1
-      try JSONEncoder().encode(points).write(to: file, options: [.atomic, .completeFileProtection])
+      try JSONEncoder().encode(points).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     return points
   }

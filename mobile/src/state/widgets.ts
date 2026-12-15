@@ -65,6 +65,7 @@ function pairedOwners() {
 
 let androidPrint: string | undefined;
 let pending = Promise.resolve();
+let completedWrites = 0;
 function syncAndroid() {
   const state = useApp.getState();
   if (!AndroidWidgets || !state.booted || state.hostedDemo || isSavedStorageLocked()) return pending;
@@ -84,6 +85,7 @@ function syncAndroid() {
     const { scheduleWidgetSync } = await import("./widgetRefresh");
     await scheduleWidgetSync(needsUpdates);
     androidPrint = print;
+    completedWrites++;
   };
   pending = pending.then(update, update);
   return pending;
@@ -188,7 +190,7 @@ function write() {
     count("widgetReloads");
     operation = Activities.setWidgetData(json);
   }
-  pending = operation.catch(() => {
+  pending = operation.then(() => { completedWrites++; }, () => {
     if (prints === nextPrints) prints = undefined;
     console.warn("Could not update the iOS widget snapshot.");
   });
@@ -230,11 +232,14 @@ function syncFaces() {
   void Activities?.syncWidgetFaces?.().catch(() => {});
 }
 
-let started = false;
-/** Called once when the app starts. */
-export async function startWidgets() {
-  if (started || (!Activities?.setWidgetData && !AndroidWidgets)) return;
-  started = true;
+let starting: Promise<void> | undefined;
+/** Cold pushes must wait for the same saved computers as app startup. */
+export function startWidgets() {
+  return starting ??= initializeWidgets();
+}
+
+async function initializeWidgets() {
+  if (!Activities?.setWidgetData && !AndroidWidgets) return;
   try {
     const kept = await Activities?.getWidgetData?.();
     if (kept) {
@@ -271,8 +276,14 @@ export async function startWidgets() {
   soon();
 }
 
-export async function flushWidgets() {
+// The store can flush during Link sync, before the wake handler runs its own flush.
+export function widgetWriteCount() {
+  return completedWrites;
+}
+
+export async function flushWidgets(since = completedWrites) {
   await startWidgets();
   pacer.flushNow();
   await pending;
+  return completedWrites !== since;
 }
