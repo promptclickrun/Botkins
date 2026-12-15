@@ -79,6 +79,18 @@ test("on by default; every event it builds passes the Worker's contract", async 
   assert.deepEqual(turn.p, { durationMs: 3000, firstTokenMs: 900, toolCalls: 2, toolFailures: 1, outcome: "ok", harness: "claude", kind: "chat" });
 });
 
+test("turn telemetry accepts both canonical engine names and normalizes historical ones", async (t) => {
+  const { telemetry, sent } = make(t);
+  for (const harness of ["next", "standard", "botkins", "legacy", "pi"]) {
+    telemetry.turn({}, { time: 1000, finished: 2000, status: "Completed", model: { harness } });
+  }
+  await telemetry.flush();
+  const checked = validateBatch(sent[0].body, Date.now());
+  assert.ok(checked.ok);
+  assert.equal(checked.batch.dropped, 0);
+  assert.deepEqual(sent[0].body.events.map(e => e.p.harness), ["botkins", "legacy", "botkins", "legacy", "pi"]);
+});
+
 test("off stops at once, drops what waits, and stays off across a restart", async (t) => {
   const dir = tempDir(t);
   const { telemetry, sent } = make(t, { dataDir: dir });

@@ -193,7 +193,7 @@ test('a burst of chats queues before session open; Stop drops only its waiter an
 });
 
 test('binary deletes and massive text changes are refused before attempting a text diff', async t => {
-  const { patchProblem } = await import('../desktop/providers/botkins/next/patch-files.mjs');
+  const { patchProblem } = await import('../desktop/providers/botkins/default/patch-files.mjs');
   const dir = scratch(t);
   writeFileSync(join(dir, 'regular'), 'text');
   writeFileSync(join(dir, 'blob'), Buffer.from([1,0,2]));

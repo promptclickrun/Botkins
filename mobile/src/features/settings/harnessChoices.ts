@@ -7,9 +7,13 @@ import {
   HARNESS_ENGINE_CHOICES,
   HARNESS_ENGINE_HELP,
   HARNESS_MIGRATION_NOTICE_TEXT,
+  harnessEngineForHost,
+  harnessEngineName,
+  harnessEngineOf,
   harnessMigrationNoticeText,
   hasHarnessMigrationNotice,
   type HarnessEngine,
+  type HarnessEngineValue,
   type HarnessMigrationNotice,
 } from "../../../../desktop/src/shared/harnessEngine";
 import { isKnownHarness, OMP_MIGRATED_NOTICE, visibleHarnessPrograms } from "../../../../desktop/src/shared/harness";
@@ -21,12 +25,16 @@ export {
   HARNESS_ENGINE_CHOICES,
   HARNESS_ENGINE_HELP,
   HARNESS_MIGRATION_NOTICE_TEXT,
+  harnessEngineForHost,
+  harnessEngineName,
+  harnessEngineOf,
   harnessMigrationNoticeText,
   hasHarnessMigrationNotice,
   isKnownHarness,
   OMP_MIGRATED_NOTICE,
   visibleHarnessPrograms,
   type HarnessEngine,
+  type HarnessEngineValue,
   type HarnessMigrationNotice,
 };
 
@@ -39,7 +47,7 @@ export type Harness = NonNullable<Preferences["harness"]>;
 // The same choices, names and words as Settings › General › Harness on the computer: Botkins on its
 // own, then the rest under "Other harnesses" in this order.
 export const HARNESSES: { value: Harness; title: string; subtitle: string }[] = [
-  { value: "botkins", title: "Botkins", subtitle: "Default harness powered by the Latest engine" },
+  { value: "botkins", title: "Botkins", subtitle: "Default harness for every model and plan" },
   { value: "provider", title: "Provider default", subtitle: "Codex for ChatGPT, Claude Code for Claude" },
   { value: "copilot", title: "Copilot", subtitle: "One harness for every model and plan" },
   { value: "pi", title: "Pi", subtitle: "Pi for every model and plan" },
@@ -50,6 +58,16 @@ export const harnessName = (value: Preferences["harness"] | string | undefined) 
   const normalized = value === "omp" ? FEATURED_HARNESS : value;
   return HARNESSES.find((harness) => harness.value === normalized)?.title;
 };
+
+/**
+ * Settings › Runtime's line for the harness: the engine's name ("Botkins" or "Botkins legacy") when the
+ * Botkins harness is in use, old engine names from an older computer included; else the harness's name.
+ */
+export function harnessSummary(settings: Pick<Preferences, "harness" | "harnessEngine"> | undefined) {
+  if (!settings) return undefined;
+  const botkins = !settings.harness || settings.harness === FEATURED_HARNESS || (settings.harness as string) === "omp";
+  return (botkins && harnessEngineName(settings.harnessEngine)) || harnessName(settings.harness);
+}
 
 /**
  * The choices this computer has. A program harness is one only on a computer that knows it

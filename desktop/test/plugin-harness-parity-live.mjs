@@ -24,7 +24,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bundledPi, PiProvider, pluginAlias } from "../desktop/providers/pi/index.mjs";
+import { bundledPi, PiProvider } from "../desktop/providers/pi/index.mjs";
+import { pluginAlias } from "../desktop/providers/shared/runtime.mjs";
 import { pluginServerName, pluginSession } from "../desktop/plugin-runtime.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-plugin-parity-live-"));

@@ -16,6 +16,7 @@
 // (PI_CODING_AGENT_DIR). Only Botkins and explicitly enabled marketplace packages are loaded.
 import { projectContext } from "../botkins/session-prompt.mjs";
 import { contentFilterError, isContentFilterError } from "../content-filter.mjs";
+import { EXTRA_USAGE, errorText, parsePiMcpNotify, pluginAlias } from "../shared/runtime.mjs";
 import { PiPackages } from "./packages.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { spawnAgent as spawn } from "../../agent-work.mjs";
@@ -32,14 +33,14 @@ import { skillChoices, skillSupport } from "../skills.mjs";
 import { displayValue } from "../../display.mjs";
 import { electronNodeExecutable } from "../../electron-node.mjs";
 import { scrub } from "../../link/credentials.mjs";
-import { DirectMcpOAuth, needsDirectMcpProxy } from "./direct-mcp-oauth.mjs";
-import { describeToolCall } from "./permissions.mjs";
+import { DirectMcpOAuth, needsDirectMcpProxy } from "../shared/direct-mcp-oauth.mjs";
+import { describeToolCall } from "../shared/permissions.mjs";
 import { permissionName } from "../permission-request.mjs";
 import { describeRequest } from "../copilot/permissions.mjs";
 import { NativeDialogs } from "./dialogs.mjs";
 import { DETAIL, INVENTORY, MORE, RESULT } from "./extension-shared.mjs";
-import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "./plan.mjs";
-import { PiSse } from "./sse.mjs";
+import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../shared/plan.mjs";
+import { McpSse } from "../shared/sse.mjs";
 import { sweepOld } from "../../disk-health.mjs";
 
 export const PI_ID = "pi";
@@ -105,13 +106,6 @@ function splitName(name) {
   const match = /^mcp__(.+?)__(.+)$/.exec(String(name ?? "")) ?? /^mcp__([^_]+)_(.+)$/.exec(String(name ?? ""));
   return match ? [match[2], match[1]] : [String(name ?? "tool"), undefined];
 }
-/**
- * The name a plugin's MCP server has inside Pi. Its own name (pluginServerName) is long
- * and has `__` in it: Pi cuts a tool's name at 64 characters, so the server could not be read back
- * from a tool's name. Botkins maps this name back to the plugin's own before anything else sees it
- * (approvals, "Always allow", the activity, revocation).
- */
-export const pluginAlias = (name) => "bkp_" + [...createHash("sha256").update(String(name)).digest().subarray(0, 12)].map((byte) => String.fromCharCode(97 + (byte % 26))).join("");
 const PLUGIN_ALIAS = /^bkp_[a-z]{12}$/;
 /** More ends of one turn than plugin-runtime.mjs lets plugins block (TURN_STOP_BLOCKS): a guard, never reached. */
 const MAX_STOP_ROUNDS = 8;
@@ -141,42 +135,6 @@ function splitMcpTool(name, knownServers = []) {
   }
   return splitName(raw);
 }
-function normalizeMcpState(raw) {
-  const text = String(raw ?? "").trim().toLowerCase();
-  if (!text) return null;
-  if (/needs?\s+sign[- ]in|\b401\b|unauthorized|oauth|www-authenticate/.test(text)) return "needs-auth";
-  if (text.startsWith("connected")) return "connected";
-  if (text.startsWith("connecting") || text.startsWith("starting") || text.startsWith("pending")) return "pending";
-  if (text.startsWith("disconnected")) return "disconnected";
-  if (text.startsWith("disabled")) return "disabled";
-  if (text.startsWith("failed") || text.startsWith("error")) return "failed";
-  return null;
-}
-/** Parses Pi's `builtin:mcp` notifications (startup problem notices and `/mcp` status lines). */
-export function parsePiMcpNotify(message) {
-  const text = String(message ?? "").trim();
-  if (!text) return null;
-  const states = new Map();
-  let settled = false;
-  if (/^No MCP servers configured\b/i.test(text)) return { states, settled: true };
-  if (/^MCP servers need attention:/i.test(text)) {
-    settled = true;
-    for (const line of text.split("\n").slice(1)) {
-      const match = /^\s+([^\s:]+):\s+(.+)$/.exec(line);
-      if (!match) continue;
-      const status = normalizeMcpState(match[2]);
-      if (status) states.set(match[1], status);
-    }
-    return { states, settled };
-  }
-  for (const line of text.split("\n")) {
-    const match = /^([^\s:]+):\s+(connected|connecting|starting|needs sign-in|failed|disconnected|disabled)\b(.*)$/i.exec(line);
-    if (!match) continue;
-    const status = normalizeMcpState(match[2] + match[3]);
-    if (status) states.set(match[1], status);
-  }
-  return states.size ? { states, settled: true } : null;
-}
 function createRuntimeState() {
   return {
     startedAt: Date.now(),
@@ -188,22 +146,6 @@ function createRuntimeState() {
   };
 }
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/**
- * Pi's words for a failed request ("402 {…}", "<provider> API error (400): {…}") as the
- * provider's own message, which is what a person can act on. Anything else is kept as it is.
- */
-export function errorText(text) {
-  const raw = String(text ?? "").trim();
-  const at = raw.indexOf("{");
-  if (at < 0) return raw;
-  try {
-    const body = JSON.parse(raw.slice(at));
-    const message = body?.error?.message ?? body?.message;
-    return typeof message === "string" && message ? message : raw;
-  } catch {
-    return raw;
-  }
-}
 /**
  * Extracts a concise, actionable failure summary from Pi stderr output.
  * Node.js uncaught-exception traces end with stack frames and a bare `Node.js vX.Y.Z` footer,
@@ -233,12 +175,6 @@ export function summarizePiStderr(stderr, maxChars = 400) {
   const picked = nonStack.length ? nonStack : useful.length ? useful : lines;
   return picked.slice(-2).join(" ").slice(0, maxChars);
 }
-/**
- * Claude can bill a request as extra usage because of what its system prompt says, although the
- * plan has room (Pi's own prompt did, until the extension left a section out: extension.mjs). So
- * when one is refused for extra usage, the person is told where else their plan answers.
- */
-export const EXTRA_USAGE = " If your Claude plan still has room, Claude may have counted this chat as extra usage because of what it was sent. The Copilot SDK harness (Settings › General › Harness) also answers on your plan.";
 const textOf = (content) =>
   (Array.isArray(content) ? content : [])
     .map((part) => (typeof part?.text === "string" ? part.text : part?.type === "image" ? "[image]" : ""))
@@ -1659,7 +1595,7 @@ export class PiProvider extends ModelProvider {
     live.given = new Set([...(live.given ?? []), ...Object.keys(described.servers ?? {})]);
     mkdirSync(live.agentDir, { recursive: true, mode: 0o700 });
     if (live.sse || Object.values(described.servers).some(server => server.type === "sse")) {
-      live.sse ??= new PiSse();
+      live.sse ??= new McpSse();
       described = { ...described, servers: await live.sse.records(described.servers, () => live.session) };
     }
     writeFileSync(live.file, JSON.stringify(described), { mode: 0o600 });

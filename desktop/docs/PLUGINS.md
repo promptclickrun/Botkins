@@ -129,9 +129,11 @@ config[].sentTo?: ({ tool: string; env: string } | { tool: string; header: strin
 
 ## Runtime support
 
-On the **Botkins harness (Latest)**, type `/` to see commands from plugins enabled for that bot. For example, `/brief release notes` sends the prompt from `commands/brief.md` with `release notes` in place of each `$ARGUMENTS`. If the prompt has no placeholder, Botkins appends the arguments. The text goes through the usual prompt hooks. Botkins does not run it as a script or interpret it as another command.
+On the **Botkins harness**, type `/` to see commands from plugins enabled for that bot. For example, `/brief release notes` sends the prompt from `commands/brief.md` with `release notes` in place of each `$ARGUMENTS`. If the prompt has no placeholder, Botkins appends the arguments. The text goes through the usual prompt hooks. Botkins does not run it as a script or interpret it as another command.
 
-The bot can select an agent from `agents/` with the `profile` field of `subagent_run`. A top-level `profile` sets the default for the batch. Set `profile` on an individual task to override it. Botkins checks all profiles before starting any worker. Each profiled task runs on a single Botkins Latest worker with the usual approval rules. A profile's `tools` list can narrow the child's tools. An empty list means no tools. `disable-model-invocation: true` or `infer: false` keeps an agent out of the list.
+The bot can select an agent from `agents/` with the `profile` field of `subagent_run`. A top-level `profile` sets the default for the batch. Set `profile` on an individual task to override it. Botkins checks all profiles before starting any worker. Each profiled task uses one worker on the Botkins harness with the usual approval rules. A profile's `tools` list can narrow the child's tools. An empty list means no tools. `disable-model-invocation: true` or `infer: false` keeps an agent out of the list.
+
+The **Botkins legacy harness** supports plugin skills, hooks and MCP servers, but does not load these slash commands or subagent profiles.
 
 Commands and profiles use the header's `name` when it is a valid identifier. Otherwise `brief.prompt.md` becomes `brief` and `checker.agent.md` becomes `checker`. Existing chat commands, scripts and skills keep their names. If two plugins supply the same name, the first one loaded wins.
 

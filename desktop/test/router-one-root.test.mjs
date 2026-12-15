@@ -648,7 +648,7 @@ test("Critique revise after a root that sent an update and a tool call: the upda
 
 test("the Botkins harness rebuilds a session whose output cap changed", async () => {
   const { readFileSync: read } = await import("node:fs");
-  const src = read(new URL("../desktop/providers/botkins/host/runtime.mjs", import.meta.url), "utf8");
+  const src = read(new URL("../desktop/providers/botkins/legacy/runtime.mjs", import.meta.url), "utf8");
   const keys = src.match(/compatible\(spec\) \{[\s\S]*?\[([^\]]+)\]\.every/)[1];
   assert.match(keys, /"maxOutputTokens"/);
 });

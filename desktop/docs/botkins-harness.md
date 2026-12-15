@@ -1,25 +1,36 @@
-# The Botkins harness
+# Botkins harnesses
 
-The Botkins harness is Botkins' own harness and the default for new installs and defaulted workspaces
-(`settings.harness = "botkins"`, `settings.harnessEngine = "next"`). Deliberate harness or engine
-choices (`harnessPicked`, `harnessEnginePicked`) stay intact, and defaulted workspaces migrate once
-(`settings.harnessDefaultsVersion`) when the Latest engine is available on the host. Settings offers
-Botkins first, with the Latest engine listed first as the default. The Legacy engine runs every model
-and plan on the Pi libraries Botkins ships (`@earendil-works/pi-coding-agent`, `pi-agent-core`,
-`pi-ai`, `pi-mcp`), with capability modules so a new Botkins feature that needs harness support is
-one module.
+The **Botkins harness** runs the agent loop and tools by default. It uses a customized
+OpenCode V2 SDK and the pinned OpenCode server (`providers/botkins/default/`).
+The **Botkins legacy harness** runs on the bundled Pi libraries (`providers/botkins/legacy/`).
+The separate Pi program (`providers/pi/`) is a third choice. Shared helpers such as MCP tool
+aliases and image limits live in `providers/shared/`.
 
-## Engines
+## Choose a built-in harness
 
-Settings › Harness › Harness engine (`settings.harnessEngine`, `botkins preferences set harnessEngine next|standard`)
-chooses what runs the Botkins harness. Both keep the provider id `botkins`, so chats, usage rows and the
-model picker say Botkins harness. A change applies on a chat's next turn: the conversation the other
-engine ran is told again from Botkins' own transcript (`engines.json` remembers which engine ran each).
-Going back to Legacy deletes Legacy's own copy of the conversation, which is missing the Latest turns.
+In Settings, select **Botkins** under **Harness**, then choose **Botkins** or **Botkins legacy**
+under **Harness engine**. In the terminal, use `botkins preferences set harnessEngine botkins`
+or `botkins preferences set harnessEngine legacy`. `botkins preferences harnesses` shows both
+the provider and engine selections.
 
-- **Latest** (the default, `providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
-  `providers/opencode` for sessions, events, approvals, the tool bridge, usage, stop and compaction.
-- **Legacy**: the Pi libraries in the harness host process, described below.
+Both engines keep `settings.harness = "botkins"` and the same provider key for native sessions.
+`settings.harnessEngine` and the ownership records in `engines.json` read `next` as `botkins`
+and `standard` as `legacy`. The rename does not rerun the defaults migration or clear a session.
+The original Link wire values remain readable by older phones and remote desktops. Existing
+installs reuse the original `botkins-harness/next/` data folder in place, including session
+references and context caches. New installs use `botkins-harness/default/`.
+
+A deliberate change applies on the next turn. Botkins rebuilds the conversation from its
+transcript rather than resuming the other engine's stale copy. Enabled Marketplace Pi packages
+temporarily select Botkins legacy without changing the preference.
+
+## Identify a turn
+
+The system prompt names the executing harness, model and transport separately for chats,
+routines, tasks and subagents. For example, the Claude SDK can carry a model request while
+the Botkins harness runs the tools. The prompt uses the connection ID, not the model name.
+Usage records the engine that actually ran. Old rows with only the provider ID remain grouped
+under Botkins because they do not say which engine ran.
 
 ### Coding turn performance
 
@@ -36,12 +47,12 @@ Both engines show ordinary reply text immediately and hold a possible partial se
 From `desktop/`, run `node test/coding-turn-bench.mjs` to measure local overhead with synthetic
 data. It reports median tool setup time with 100 overrides, elapsed time and peak concurrency
 for eight 40 ms reads, the first visible chunk with a long token, and median time for the pair of
-recovery saves with 5,000 completed runs. Run `node test/botkins-next-live.mjs` for the pinned
+recovery saves with 5,000 completed runs. Run `node test/botkins-live.mjs` for the pinned
 engine and real gateway with a local model stub. Neither measurement includes model inference time.
 
 ### Code Mode
 
-With Botkins and Latest selected, turn on **Code Mode** under Settings › General › Harness
+With the default Botkins harness selected, turn on **Code Mode** under Settings › General › Harness
 on the computer or Settings › Harness on the phone. The terminal command is
 `botkins preferences set codeMode on`. The setting defaults to off and applies on the next
 turn. Changing it once changes the tool list and starts a new cache prefix. Chat history stays.
@@ -56,35 +67,35 @@ together. Other calls run one at a time. Stop cancels the program and its pendin
 
 Each program has up to 32 calls including searches and 16 KiB of output. The worker has no
 direct network, file, shell or engine administration tools. File and shell calls stay in the
-regular tool list. Restricted sources-only turns, Legacy and other harnesses never gain this tool.
+regular tool list. Restricted sources-only turns, Botkins legacy and other harnesses never gain this tool.
 
-### Latest engine details
-  - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
-    `botkins-harness/next/bin/<version>` first, then from PATH only when it is exactly that version,
+### Botkins harness internals
+  - *Install.* The pinned release (`default/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
+    `botkins-harness/default/bin/<version>` first, then from PATH only when it is exactly that version,
     else downloaded there and checked. Any other version, prerelease or custom build is refused; PATH
     is never a silent fallback. A download that sends nothing for a minute, or takes over ten, is
     stopped; while it runs, the waiting turn's status says the engine is being installed.
-  - *Isolation.* HOME and XDG_CONFIG/DATA/STATE/CACHE_HOME point at `botkins-harness/next/engine/`, every
+  - *Isolation.* HOME and XDG_CONFIG/DATA/STATE/CACHE_HOME point at `botkins-harness/default/engine/`, every
     `OPENCODE_*` and model key of the parent is dropped, and project config and Claude Code files are
-    off (`next/config.mjs` `engineEnv`). The person's `~/.config/opencode`, `~/.local/share/opencode`,
+    off (`default/config.mjs` `engineEnv`). The person's `~/.config/opencode`, `~/.local/share/opencode`,
     `~/.opencode`, a project `opencode.json` or `.opencode/`, AGENTS.md and CLAUDE.md never load.
     Only the server runs this way: each session's shell commands get the person's own home, XDG
     folders, PATH and locale (`shellEnv`, set with the engine's session environment call), so git
-    and gh read the person's settings. Both the shell and the engine get only Legacy's env
+    and gh read the person's settings. Both the shell and the engine get only the same environment
     allowlist: no key or token from the app's environment reaches either.
   - *Prompt.* Both engines assemble Botkins' instructions from the bot, model, tool names,
-    skills, memory and the project's own guidance. Legacy restores this text at the Pi
-    provider hook. Latest runs one hidden agent with a placeholder. Botkins adds the clock to
+    skills, memory and the project's own guidance. Botkins legacy restores this text at the Pi
+    provider hook. Botkins runs one hidden agent with a placeholder. Botkins adds the clock to
     each new turn, outside the reusable system prompt. Owner chats use the sending device's
     time zone, then the home zone, then the host zone. Shared chats receive UTC.
-  - *Gateway check.* The Latest gateway checks the engine session ID and the connection on
-    `/next/c/<name>`. The registered session supplies the prompt. The gateway removes SDK
+  - *Gateway check.* The Botkins gateway checks the engine session ID and the connection on
+    `/botkins/c/<name>`. The registered session supplies the prompt. The gateway removes SDK
     instructions and all system and developer messages before installing that prompt.
     Compaction uses a separate Botkins summary prompt. The pinned engine's standalone
     date-change frames are also removed from Chat Completions and Messages. Human messages
     and tool results stay in order. The legacy route without a session still requires a
     recognized prompt. The engine's title and summary helpers are disabled.
-  - *Prompt caching.* Latest keeps tools in a stable order, with full descriptions in the
+  - *Prompt caching.* Botkins keeps tools in a stable order, with full descriptions in the
     schemas and a short name index in the prompt. The trailing Anthropic tool cache mark
     stays at the end when the gateway filters tools. A verified session ID keeps ChatGPT,
     Copilot Responses and the OpenCode relay on the same cache key across tool rounds.
@@ -97,19 +108,18 @@ regular tool list. Restricted sources-only turns, Legacy and other harnesses nev
   - *Stable tool names.* The bridge's name is per session, which would make every new chat's request
     start differently and miss the model's prompt cache. The gateway looks up the bridge by session ID, sends
     the model `botkins_<tool>` (or `execute` when Code Mode is enabled) and
-    renames tool names in the answer back for the engine (harness/next-names.mjs). The rewrite reads
+    renames tool names in the answer back for the engine (harness/botkins-names.mjs). The rewrite reads
     the protocol: whole stream events however the network splits them, a chat tool name split over
     several deltas joined and renamed in its first delta, and whole JSON answers.
   - *Hooks and secrets.* Botkins' bridge tools run through the plugin pre/post-tool hooks and secret
-    scrubbing (next/hooks.mjs, the Gate's logic). The engine's own tools and MCP tools get the same:
+    scrubbing (default/hooks.mjs, the Gate's logic). The engine's own tools and MCP tools get the same:
     with a pre-tool hook, every one of them (read, grep, glob, list, shell, file changes, question,
     MCP) asks first, and the hook decides with the call's real arguments, approve-all included. A
     hook that changes a call's arguments gets the call refused, with the changed arguments for the
     model to call again, since the engine can only run a call as the model wrote it. Their results
-    pass the gateway, which runs the session's result filter (harness/next-results.mjs: secret
+    pass the gateway, which runs the session's result filter (harness/botkins-results.mjs: secret
     scrubbing and post-tool hooks) on every tool result before the model sees it; a request with
-    tool results and no session filter is refused. MCP sign-ins are given as tokens when the
-    session opens (`liveOAuth` is off on Latest).
+    tool results and no session filter is refused. For MCP sign-ins, the local relay adds a current token on each request.
   - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
     whose API the engine can't speak is left out. The gateway keeps per-chat routes in its session registry, including Claude's
@@ -117,7 +127,7 @@ regular tool list. Restricted sources-only turns, Legacy and other harnesses nev
   - *Claude plan skills.* Botkins handles `/skill args` through `skill_read`. When the last block of a
     user turn starts with a slash command, `harness/claude.mjs` marks the SDK frame `client_composed`.
     This keeps Claude Code from reporting a missing command on both new and replayed turns.
-  - *Keep chats warm.* Settings › General › Harness offers this for Latest, independently of Code Mode.
+  - *Keep chats warm.* Settings › General › Harness offers this for the default harness, independently of Code Mode.
     Both default to off. When enabled, OpenCode's native warmer sends a temporary request every
     five minutes for up to an hour after the last ordinary model request. A new request resets the
     hour. A keep-alive doesn't. That's up to 11 extra provider requests per idle chat. They use
@@ -135,7 +145,7 @@ regular tool list. Restricted sources-only turns, Legacy and other harnesses nev
     `stop()` release the bridge, registered session and result/timing filters.
     `stop()` also removes the generated config file. Ephemeral `sourcesOnly`
     turns reuse the server's single empty isolated directory instead of registering unique check dirs.
-    `NextSession` and `/next` gateway routes emit first-request `turn.timing` spans (`host`,
+    `BotkinsSession` and `/botkins` gateway routes emit first-request `turn.timing` spans (`host`,
     `session`, `request`, `response`) into `turn-timing-*.jsonl`.
   - *MCP servers connect at once.* A server the engine runs (one Botkins' own MCP client doesn't:
     Tool loading on Always, or a server not ready when the session began) is added switched off,
@@ -154,8 +164,8 @@ regular tool list. Restricted sources-only turns, Legacy and other harnesses nev
     because the engine names Botkins' tools with the bridge prefix.
   - *What a chat's requests were changed by is kept with the chat.* The gateway clears stale tool
     output in batches, leaves old images out and adds the model meter's lines (harness/
-    next-context.mjs, `NextSession.filterResult`). The engine keeps none of that, so each chat's is
-    written to `botkins-harness/next/contexts/<bridge>.json` (0600): the results cleared and their
+    botkins-context.mjs, `BotkinsSession.filterResult`). The engine keeps none of that, so each chat's is
+    written to `botkins-harness/default/contexts/<bridge>.json` (0600): the results cleared and their
     stubs, the images left out, each meter line by its tool call, and when the chat last reached the
     model. A session object let go while idle, or a restart of Botkins, then sends the conversation
     byte for byte as it was last sent: what was cleared stays cleared (the chat doesn't grow back),
@@ -164,37 +174,37 @@ regular tool list. Restricted sources-only turns, Legacy and other harnesses nev
     the last request within half a minute and on stop (whole files, never flushed to the disk: a
     lost file costs one request's cache). A one-off session writes nothing, a deleted
     chat's file goes with it, and a file not written for 30 days is removed at the next start.
-    The Legacy engine keeps its cleared results in the session's own file (Pi's `context_edit`).
+    The Botkins legacy harness keeps its cleared results in the session's own file (Pi's `context_edit`).
     A session object made anew for its chat (the pool lets an idle one go after fifteen minutes)
     takes its past from that file too: when it last ran and how many results came after its last
     batch (`sweepHistory`, capabilities/compaction.capability.mjs), so a long pause still counts as
     a cold cache and no second batch is cleared at once. Its meter lines are kept beside the file,
     in `<session file>.meter.json` (capabilities/meter.capability.mjs).
-  - `node test/botkins-next-live.mjs` runs one real turn on the pinned engine against a stand-in model.
-  - `node test/next-warming-live.mjs` checks the opt-in schedule with the pinned engine and a
+  - `node test/botkins-live.mjs` runs one real turn on the pinned engine against a stand-in model.
+  - `node test/botkins-warming-live.mjs` checks the opt-in schedule with the pinned engine and a
     local model. It scales five minutes to one second and verifies the cutoff, history and opt-out.
-  - `node test/next-cache-audit-live.mjs` is the prompt-cache audit: the whole app against a
+  - `node test/botkins-cache-audit-live.mjs` is the prompt-cache audit: the whole app against a
     stand-in model, through tool calls, saved memory, meter lines, a batch of cleared tool output,
     a restart and a second chat. For every request it prints how much of the request before it is
     repeated byte for byte at its start (what a provider's cache can serve), where two requests
     first differ, and how much of a request is tool definitions and instructions. It fails when a
     request other than the one clearing batch repeats less than all of the one before it.
-    `--standard` runs the same chat on Legacy. `--code-mode` exercises scripted lookups on Latest.
+    `--legacy` runs the same chat on Botkins legacy. `--code-mode` exercises scripted lookups on Botkins.
     The audit checks prefix reuse, including a time zone change. The provider decides the actual
     cache hits. Run it after any change to what a
-    session is told, to its tools, or to the gateway's /next routes.
-  - `node test/cache-turns-live.mjs next:copilot:claude-haiku-5.5` asks a real provider: two turns
+    session is told, to its tools, or to the gateway's `/botkins` routes.
+  - `node test/cache-turns-live.mjs botkins:copilot:claude-haiku-5.5` asks a real provider: two turns
     of one chat on this computer's sign-in, printing what the provider read from its cache beside
     what it could have read. Measured 2026-12-09: Claude (Copilot's, and a Claude plan) serves
     99.8% of a follow-up turn on both engines; Copilot's Gemini caches by itself and best-effort
     (byte-identical requests were served between 0% and 88%), which no request can change.
 
-## Processes
+## Botkins legacy processes
 
 ```
 Botkins process (main)                         Harness host process (one, long-lived, prewarmed)
-  Workspace, vault, relay, Link                  every Botkins harness AgentSession
-  providers/botkins/index.mjs  ── IPC ──►        providers/botkins/host/main.mjs
+  Workspace, vault, relay, Link                  each Botkins legacy AgentSession
+  providers/botkins/index.mjs  ── IPC ──►        providers/botkins/legacy/main.mjs
     BotkinsHarnessProvider (client)                session runtime, capability modules (agent side),
     host side of capabilities:                     Pi coding tools, pi-mcp clients,
       Gate (approvals, hooks, scrubbing),          Marketplace Pi packages (enabled ones)
@@ -217,7 +227,7 @@ Botkins process (main)                         Harness host process (one, long-l
   (`BOTKINS_SESSION_LOST` path: the session file is resumed by the restarted host) and never takes
   down the app, the relay or the phone link.
 
-## IPC
+## Botkins legacy IPC
 
 `providers/botkins/ipc.mjs`: newline-delimited JSON over the child's stdio (or an IPC channel),
 request/response with ids plus one-way events. Typed by a single `PROTOCOL` table so both sides
@@ -226,7 +236,7 @@ switchModel|setMode|compact|inventory|title|sideQuestion`. Host → main: `event
 events), `call` (Botkins tool handler), `gate.before|after|prompt|...`, `dialog` (answer: one of Pi's shapes), `mcp.auth` (answer: `{ authorized }`, never a token),
 `plan.set`. Large payloads (images, tool results) are capped and chunked as Pi's RPC is.
 
-## Capability modules
+## Botkins legacy capability modules
 
 `providers/botkins/capabilities/*.capability.mjs`. Only files shipped in that folder load, in a
 fixed order (`capabilities/index.mjs` lists them; nothing is discovered from a project, skill or
@@ -277,5 +287,5 @@ needs its client and coverage entry, as it does on every harness.
 ## Contract tests
 
 `test/botkins-capabilities.test.mjs` runs each module against a fake host and a fake main side.
-`test/harness-parity-live.mjs botkins` runs the whole harness against a scripted model. The Pi
+`test/harness-parity-live.mjs botkins` runs Botkins legacy against a scripted model. The Pi
 dialog fixtures (`test/pi-dialogs.test.mjs`) and plugin hook traces run against both harnesses.

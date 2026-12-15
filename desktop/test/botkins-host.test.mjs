@@ -6,14 +6,14 @@ import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {connect,PROTOCOL} from '../desktop/providers/botkins/ipc.mjs';
 import {BotkinsHarnessProvider} from '../desktop/providers/botkins/index.mjs';
-import {BotkinsHarnessSession} from '../desktop/providers/botkins/session.mjs';
+import {LegacySessionProxy} from '../desktop/providers/botkins/legacy/session.mjs';
 
 // Main's side of a session over a scripted host: `host.event` sends what the host would stream.
 function scripted(answers={},extra={}) {
   const sent=Promise.withResolvers();
   const peer={request:async(method,p)=>{if (method==='session.send') return sent.promise; return answers[method]?.(p);}};
   const provider={gateFor:()=>({prompt:prompt=>({prompt}),cancel(){},sessionEnd(){}}),host:async()=>peer,touch(){},releaseSession(){}};
-  const s=new BotkinsHarnessSession(provider,{sessionId:'chat',model:{},scrubSecrets:['sk-live-1234567890abcdef'],...extra});
+  const s=new LegacySessionProxy(provider,{sessionId:'chat',model:{},scrubSecrets:['sk-live-1234567890abcdef'],...extra});
   Object.assign(s,{opened:true,peer});
   const shown=[];s.on(e=>{if (e.type==='assistant.message_delta') shown.push(e.data.deltaContent);});
   const host={event:(name,data)=>s.event({name,turn:s.turn.lease,data}),reply:text=>sent.resolve({text})};
@@ -172,7 +172,7 @@ test('a secret split across two reply deltas never shows whole in the live text'
   assert.equal(shown.join(''),'Here is the key you asked for: ••• and that is all of it, nothing else.');
 });
 
-test('Standard rechecks live grants after the prompt hook before sending to the host',async()=>{
+test('Botkins legacy rechecks live grants after the prompt hook before sending to the host',async()=>{
   let allowed=true, posts=0;
   const {s,host}=scripted({'session.steer':()=>{posts++;return true;}});
   const ready=Promise.withResolvers();

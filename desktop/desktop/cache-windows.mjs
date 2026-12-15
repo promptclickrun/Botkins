@@ -6,6 +6,7 @@
 
 import { createHash } from "node:crypto";
 import { canonicalModelId } from "./model-ids.mjs";
+import { normalizeHarnessEngine } from "./harness/engines.mjs";
 
 export const TTL_5M_MS = 5 * 60_000;
 export const TTL_1H_MS = 60 * 60_000;
@@ -81,9 +82,9 @@ export function classifyProviderCache({ provider = "", model = "", harness = "",
     if (requested === undefined) {
       const p = String(provider ?? "").toLowerCase();
       const h = String(harness ?? "").toLowerCase();
-      // Where Botkins sets cache_control TTL directly (Next/Standard/Pi on Claude plan, Copilot Claude, or anthropic-messages).
+      // Both built-in harnesses and Pi can set the cache_control TTL on Anthropic Messages.
       const botkinsControlsTtl =
-        h === "botkins" ||
+        normalizeHarnessEngine(h) !== undefined ||
         h === "pi" ||
         api === "anthropic-messages" ||
         p === "anthropic";
@@ -141,7 +142,7 @@ export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatc
   const runId = String(input.runId ?? "");
   const provider = String(input.provider ?? "unknown");
   const model = String(input.model ?? "unknown");
-  const harness = input.harness ? String(input.harness) : null;
+  const harness = input.harness ? normalizeHarnessEngine(input.harness) ?? String(input.harness) : null;
   const scope = input.scope === "aux" ? "aux" : "main";
   const at = Number.isFinite(input.at) ? Math.floor(input.at) : Date.now();
   const writeTokens = nonNegInt(input.writeTokens);
@@ -306,7 +307,7 @@ export function formatCacheRow(row) {
     runId: row.run_id ?? "",
     provider: row.provider,
     model: row.model,
-    ...(row.harness ? { harness: row.harness } : {}),
+    ...(row.harness ? { harness: normalizeHarnessEngine(row.harness) ?? row.harness } : {}),
     at: row.at,
     ttlRequestedMs: row.ttl_requested_ms ?? null,
     ttlObserved: row.ttl_observed ?? null,
@@ -428,7 +429,7 @@ export class CacheWindowTracker {
 
   /** Only project an accepted follow-up until its own usage arrives. Never write a speculative hit. */
   previewFollowUp(chatId, { sessionId, toolSetHash, provider, model, live }, now = Date.now()) {
-    // Next writes the batch at turn end. A steer can arrive after a newer step, even on the first turn.
+    // Botkins writes the batch at turn end. A steer can arrive after a newer step, even on the first turn.
     const prev = this._latestMainRaw(chatId);
     let current = live;
     if (!live || (prev && prev.at >= live.lastAt)) {
@@ -444,7 +445,7 @@ export class CacheWindowTracker {
   /** A parked session has no turn listener. Only its current main prefix can be warmed. */
   recordWarming({ chatId, sessionId, model, at, readTokens, writeTokens, write1hTokens, inputTokens }) {
     const prev = this._latestMainRaw(chatId);
-    if (!prev || prev.event_kind !== "request" || prev.session_id !== sessionId || prev.harness !== "botkins") return null;
+    if (!prev || prev.event_kind !== "request" || prev.session_id !== sessionId || normalizeHarnessEngine(prev.harness) !== "botkins") return null;
     if (!Number.isFinite(at) || prev.at >= at || !model || !isSameModelFamily(prev.model, model)) return null;
     if (!(readTokens > 0 || writeTokens > 0)) return null;
     return this.recordRequest({

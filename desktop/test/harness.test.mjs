@@ -15,7 +15,7 @@ import { CALLER, ClaudePool, PlanError, QUIET, assemble, claudeTurn, cliArgs, ex
 import { CHATGPT_URL, chatgptSignIn, chatgptTurn, completeOutput, planRequest } from "../desktop/harness/chatgpt.mjs";
 import { copilotBody } from "../desktop/harness/copilot.mjs";
 import { Gateway } from "../desktop/harness/gateway.mjs";
-import { HARNESSES, Harness, PI_PLANS, harnessField, piModel, planModel } from "../desktop/harness/index.mjs";
+import { HARNESSES, Harness, GATEWAY_PLANS, harnessField, gatewayModel, planModel } from "../desktop/harness/index.mjs";
 import { until as soon } from "./quiet-turns.mjs";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
@@ -1472,7 +1472,7 @@ test("Pi's session has a connection to the gateway for each plan with models, in
   const gate = standIn();
   const one = harness(registry({ ids: ["copilot", "codex", "claude", "pi"], models: async () => CATALOG }), () => "pi", gate);
   const out = await one.session({ provider: "claude", model: "opus", reasoningEffort: "high" }, "pi");
-  assert.deepEqual(out.model, { model: "opus", source: PI_PLANS.claude.name, reasoningEffort: "high" });
+  assert.deepEqual(out.model, { model: "opus", source: GATEWAY_PLANS.claude.name, reasoningEffort: "high" });
   const [chatgpt, claude] = out.inference.providers;
   assert.equal(chatgpt.name, "botkins-chatgpt");
   assert.deepEqual({ ...chatgpt.config, models: undefined }, { name: "ChatGPT", baseUrl: "http://127.0.0.1:1/chatgpt", api: "openai-responses", apiKey: "s", authHeader: true, models: undefined });
@@ -1481,14 +1481,14 @@ test("Pi's session has a connection to the gateway for each plan with models, in
   assert.deepEqual(chatgpt.config.models.map((model) => model.id), ["gpt-6-astra", "gpt-6-sol"], "an unavailable model isn't offered");
   assert.equal(claude.name, "botkins-claude");
   assert.deepEqual({ ...claude.config, models: undefined }, { name: "Claude", baseUrl: "http://127.0.0.1:1/claude", api: "anthropic-messages", apiKey: "s", models: undefined });
-  assert.deepEqual(claude.config.models, [piModel({ id: "opus", name: "Claude Opus 5.5" })]);
+  assert.deepEqual(claude.config.models, [gatewayModel({ id: "opus", name: "Claude Opus 5.5" })]);
   assert.equal(out.inference.models, undefined, "Pi's models are inside its connections");
   assert.equal(gate.started, 1);
 });
 
 test("a plan's model as Pi is told of it: the stated window and reply size, else Pi's defaults, and no cost", () => {
-  assert.deepEqual(piModel({ id: "m", name: "M", efforts: ["low"], contextWindow: 400000, maxOutput: 128000 }), { id: "m", name: "M", reasoning: true, input: ["text", "image"], contextWindow: 400000, maxTokens: 128000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
-  const plain = piModel({ id: "x", vision: false });
+  assert.deepEqual(gatewayModel({ id: "m", name: "M", efforts: ["low"], contextWindow: 400000, maxOutput: 128000 }), { id: "m", name: "M", reasoning: true, input: ["text", "image"], contextWindow: 400000, maxTokens: 128000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+  const plain = gatewayModel({ id: "x", vision: false });
   assert.deepEqual([plain.reasoning, plain.input, plain.contextWindow, plain.maxTokens], [false, ["text"], 128000, 16384]);
 });
 
@@ -1649,5 +1649,5 @@ test("copilotBody strips unsupported prompt_cache_retention on Responses request
   assert.equal(cleaned.model, "mai-code-2");
   // Non-responses APIs and requests without prompt_cache_retention remain untouched.
   assert.equal(copilotBody("messages", payload, raw), raw);
-  assert.deepEqual(JSON.parse(copilotBody("messages", payload, null)), payload, "Next has no reusable raw body");
+  assert.deepEqual(JSON.parse(copilotBody("messages", payload, null)), payload, "The Botkins harness has no reusable raw body");
 });

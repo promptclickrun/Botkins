@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { capImages, createImageCapState, IMAGE_LEFT_OUT, KEEP_IMAGES, makeBotkinsExtension, MAX_IMAGES } from "../desktop/providers/pi/extension-shared.mjs";
+import { makeBotkinsExtension } from "../desktop/providers/pi/extension-shared.mjs";
+import { capImages, createImageCapState, IMAGE_LEFT_OUT, KEEP_IMAGES, MAX_IMAGES } from "../desktop/providers/shared/images.mjs";
 
 const image = (n) => ({ type: "image", data: "img" + n, mimeType: "image/png" });
 const read = (n) => ({ role: "toolResult", toolCallId: "call-" + n, toolName: "read", content: [{ type: "text", text: "Read image file" }, image(n)] });

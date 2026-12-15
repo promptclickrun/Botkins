@@ -561,7 +561,7 @@ export function seed() {
       workspacePrune: { auto: false, keepDays: 30, mode: "trim" },
       harness: "botkins",
       harnessPicked: false,
-      harnessEngine: "next",
+      harnessEngine: "botkins",
       harnessEnginePicked: false,
       harnessDefaultsVersion: 1,
       codeMode: false,
@@ -3156,12 +3156,17 @@ export class MockBackend {
         delete this.state.settings.harnessMigrationNotice;
         if (patch.harness === "omp") {
           rest.ompMigrated = true;
-          if (!this.state.settings.harnessEnginePicked && !("harnessEngine" in rest)) rest.harnessEngine = "next";
+          if (!this.state.settings.harnessEnginePicked && !("harnessEngine" in rest)) rest.harnessEngine = "botkins";
         } else {
           delete this.state.settings.ompMigrated;
         }
       }
-      if ("harnessEngine" in rest && !["next", "standard"].includes(rest.harnessEngine)) throw new Error("Choose next or standard for the Botkins harness engine.");
+      // Like the computer (desktop/harness/engines.mjs): the old names from an older phone mean the same engines.
+      if ("harnessEngine" in rest) {
+        const engine = rest.harnessEngine === "next" || rest.harnessEngine === "botkins" ? "botkins" : rest.harnessEngine === "standard" || rest.harnessEngine === "legacy" ? "legacy" : undefined;
+        if (!engine) throw new Error("Choose botkins or legacy for the Botkins harness engine.");
+        rest.harnessEngine = engine;
+      }
       if ("harnessMigrationNotice" in rest && rest.harnessMigrationNotice !== null && rest.harnessMigrationNotice !== false) throw new Error("Invalid harness migration notice.");
       if ("codeMode" in rest && typeof rest.codeMode !== "boolean") throw new Error("Choose on or off");
       if ("cacheWarming" in rest && typeof rest.cacheWarming !== "boolean") throw new Error("Choose on or off");

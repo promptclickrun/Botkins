@@ -570,7 +570,7 @@ test("with deferred loading, a server's tools that come up mid-session join on d
 
 test("a session a provider hands back warm is not told what a run-less open (a prewarm) would have told it", async (t) => {
   const { ws, log } = setup(t);
-  // A warm pool that returns the same session object on the next open (the Next engine since #756).
+  // A warm pool that returns the same session object on the next open (the Botkins harness since #756).
   const copilot = ws.providers.byId.get("copilot");
   const open = copilot.openSession;
   const kept = new Map();
