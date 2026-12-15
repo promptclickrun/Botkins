@@ -125,7 +125,7 @@ test("a bot's attention indicator clears at midnight even if no snapshot arrives
   assert.deepEqual(states(), { first: "idle", second: "idle" });
 });
 
-test("Home opens a pending chat through openChat and a node job through the approval sheet", async (t) => {
+test("Home opens the exact request sheet and routes node jobs to node approval", async (t) => {
   const previous = useApp.getState();
   useApp.setState({
     link: "online",
@@ -147,8 +147,11 @@ test("Home opens a pending chat through openChat and a node job through the appr
   assert.equal(node.props.subtitle, "Alfie on Studio needs approval");
   chat.props.onPress();
   node.props.onPress();
-  assert.deepEqual(openedChats, ["chat-1"]);
-  assert.deepEqual(pushed, [{ pathname: "/node-approval", params: { request: "node-request", chat: "node-job-1" } }]);
+  assert.deepEqual(openedChats, []);
+  assert.deepEqual(pushed, [
+    { pathname: "/chat/request", params: { id: "chat-request", chatId: "chat-1" } },
+    { pathname: "/node-approval", params: { request: "node-request", chat: "node-job-1" } },
+  ]);
 });
 
 // The app closed when "Operate all bots in one view" was switched while Home was mounted: Home read

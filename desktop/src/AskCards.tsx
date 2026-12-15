@@ -1,7 +1,4 @@
-// The question card and the approval card, docked above the composer. A plain request (a question
-// and its choices, an approval with a command) shows as it always did, in these cards' frame; the
-// rich fields (desktop/desktop/ask.mjs, approval-fields.mjs) add to it when they are there. The
-// plain logic is shared with the phone in src/shared/askCard.ts.
+// Chat and Inbox share these sheet bodies and the phone's answer format in shared/askCard.ts.
 import { useEffect, useId, useState } from "react";
 import { Check, ChevronRight, ExternalLink, Pencil } from "lucide-react";
 import { DecisionCode, DecisionPages, focusDecisionField, RequestDetails } from "./DecisionPages";

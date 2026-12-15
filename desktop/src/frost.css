@@ -138,6 +138,10 @@ dialog.frost-sheet .frost-close {
   position: sticky;
   bottom: 0;
 }
+:root dialog.frost-sheet :is(.request-controls, .decision-actions, .a2ui-qc-actions) > button {
+  border-radius: 99px;
+  min-height: 46px;
+}
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   :root { --frost-tint: var(--raised); }
   :root body :is(dialog.frost-sheet, dialog.studio-review, .task-message-card, .chat-card:not(.chat-card-html-only),

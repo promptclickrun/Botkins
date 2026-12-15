@@ -159,7 +159,7 @@ try {
     "A native side question worked during an approval. Global approve-all permitted the tool after grants were cleared. Returning to Ask and denying prevented the next invocation.",
   );
   console.log(
-    "At 760 × 560 a long actual SDK approval scrolled inside the chat with all buttons on screen. Remembering the MCP tool covered the next invocation. Live execution was visible before its result.",
+    "At 760 × 560 a long SDK approval scrolled inside the sheet with all buttons on screen. Remembering the MCP tool covered the next invocation. Live execution was visible before its result.",
   );
 } finally {
   await app.close();
