@@ -345,11 +345,17 @@ export function crossFileDuplicate(target, newLines, existingByTarget) {
 }
 
 const profileLines = (text) => String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+const withoutBullet = (line) => line.replace(/^[-*+]\s+/, "");
+
+function lineCounts(lines) {
+  const counts = new Map();
+  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return counts;
+}
 
 // Count occurrences: one logged undo cannot remove two identical lines.
 function unmatchedLines(lines, against) {
-  const counts = new Map();
-  for (const line of against) counts.set(line, (counts.get(line) ?? 0) + 1);
+  const counts = lineCounts(against);
   return lines.filter((line) => {
     const n = counts.get(line);
     if (!n) return true;
@@ -378,8 +384,11 @@ function profileRefusal(file, { current, proposed, added, removed }, undoLines, 
   }
   const protectedLines = unmatchedLines(removed, undoLines);
   if (protectedLines.length) return "That would remove lines Hill Climber did not add or is not reverting (" + protectedLines.slice(0, 2).map((l) => "“" + l.slice(0, 60) + "”").join(", ") + "). Propose it to the person instead (hill_propose).";
-  if (seen && added.some((line) => seen.has(line)))
-    return "That would restore a line removed since profile_read. Leave it out of the full file text.";
+  if (seen?.size && added.length) {
+    const counts = lineCounts(current);
+    if (added.some((line) => (counts.get(line) ?? 0) < (seen.get(line) ?? 0)))
+      return "That would restore a line removed since profile_read. Leave it out of the full file text.";
+  }
   if (existingByTarget) {
     const beforeSet = new Set(entryLines(current.join("\n")));
     const dup = crossFileDuplicate(file, added.filter((l) => !beforeSet.has(fold(l.replace(/^[-*]\s+/, "")))), existingByTarget);
@@ -844,9 +853,9 @@ export class HillClimber {
           const addedLinesByBot = (id, profileFile) => {
             if (id !== botId) return [];
             if (!profileFile) return this.ledger(botId, Infinity).map((c) => c.change);
-            // The tool checked the score and exact line. Promote only a confirmed undo for this file.
+            // Closing an already absent trial does not authorize a deletion.
             return job.pendingVerdicts
-              .filter(({ verdict, change }) => verdict === "reverted" && targetKey(change.target) === profileFile)
+              .filter(({ verdict, change }) => verdict === "reverted" && job.profileUndoIds?.has(change.id) && targetKey(change.target) === profileFile)
               .map(({ change }) => change.change);
           };
           let promoted;
@@ -929,15 +938,18 @@ export class HillClimber {
   }
   /** One Feed item for a retro that applied or reverted something. Nothing otherwise. */
   report(botId, job) {
+    // A verdict on a line the person already removed is not an edit by the bot.
+    const reported = job.verdicts.filter((v) => v.verdict !== "reverted" || !REVIEW_FILES.includes(targetKey(v.target)) || job.profileUndoIds?.has(v.of));
+    const reverted = reported.filter((v) => v.verdict === "reverted");
     // An edit the review made but did not log is reported too, so nothing changes unseen.
-    const covered = [...job.changes, ...job.verdicts].map((c) => String(c.target ?? ""));
+    const covered = [...job.changes, ...reported].map((c) => String(c.target ?? ""));
     const unlogged = [...new Set(job.writes)].filter((target) => !covered.some((t) => t.startsWith(target)));
-    if (!job.changes.length && !unlogged.length && !job.verdicts.some((v) => v.verdict === "reverted")) return null;
+    if (!job.changes.length && !unlogged.length && !reverted.length) return null;
     const bot = this.ws.state.bots.find((b) => b.id === botId);
     if (!bot || bot.learning?.report === false || !this.ws.board) return null;
     const lines = [
       ...job.changes.map((c) => "- Changed " + c.target + ": " + c.change + (c.undo ? "\n  Undo: " + c.undo : "")),
-      ...job.verdicts.filter((v) => v.verdict === "reverted").map((v) => "- Took back: " + v.change + (v.note ? " (" + v.note + ")" : "")),
+      ...reverted.map((v) => "- Took back: " + v.change + (v.note ? " (" + v.note + ")" : "")),
       ...unlogged.map((target) => "- Edited " + target + " without logging it: check it in " + bot.name + "'s settings."),
     ];
     const body = lines.join("\n") + "\n\nSee everything with `botkins bots learning " + bot.name.replace(/[^\w-]/g, "") + "`, or in " + bot.name + "'s settings › Self-improvement.";
@@ -1052,8 +1064,8 @@ export class HillClimber {
     };
     const extra = job ? { retro: job.runId } : {};
     const effectiveLedger = () => this.ledger(botId, Infinity, job?.pendingLedger);
-    // Keep evidence of successful profile writes local to this review. A refused retry cannot replace it.
-    const profileWrites = job && new Map();
+    // A later write (or a refused retry) must not erase evidence of an earlier addition.
+    const profileAdditions = job && new Map();
     const list = [
       tool("hill_pending", "Your unreviewed friction signals, one group per pattern: corrections and rules the person stated, tool failures and failed turns, with counts, chats and samples.", {}, [], () => ({ patterns: this.pending(botId).slice(0, 30) })),
       tool("hill_digest", "A compact digest of one of your chats: the person's messages, your replies and failed tools, capped.", { chatId: str, max: { type: "integer" } }, ["chatId"], ({ chatId, max }) => ({ digest: this.digest(botId, chatId, max) })),
@@ -1078,8 +1090,9 @@ export class HillClimber {
             if (REVIEW_FILES.includes(file)) {
               // Some callers omit the bullet. Record the actual line so a later undo can match it exactly.
               const change = typeof args.change === "string" ? args.change.trim() : "";
-              const line = profileWrites.get(file)?.added.find((l) => l === change || l.replace(/^[-*]\s+/, "") === change);
-              if (!line) throw new Error("Log the exact line you added to " + file + " with profile_write in this review.");
+              const line = profileAdditions.get(file)?.find((l) => l === change || withoutBullet(l) === change);
+              if (!line || !profileLines(readStagedProfile(file)).includes(line))
+                throw new Error("Log the exact line you added to " + file + " with profile_write in this review.");
               args = { ...args, change: line };
             }
             spend(args.target);
@@ -1110,8 +1123,12 @@ export class HillClimber {
           const ledger = effectiveLedger();
           const change = ledger.find((c) => c.id === id);
           const file = targetKey(change?.target);
-          if (job && verdict === "reverted" && REVIEW_FILES.includes(file) && profileWrites.get(file)?.undoId !== id)
-            throw new Error("First undo this change in " + file + " with profile_write, then record its verdict.");
+          if (job && verdict === "reverted" && REVIEW_FILES.includes(file) && !job.profileUndoIds?.has(id)) {
+            // The owner may have removed the trial before it was scored. A changed bullet alone doesn't count.
+            const body = withoutBullet(change.change);
+            if (revertFor(file)?.id !== id || profileLines(readStagedProfile(file)).some((line) => withoutBullet(line) === body))
+              throw new Error("First undo this change in " + file + " with profile_write, then record its verdict.");
+          }
           if (job?.pendingLedger) {
             const { record } = this.buildVerdictRecord(botId, id, verdict, note, Date.now(), extra, ledger);
             job.pendingLedger.push(record);
@@ -1196,9 +1213,9 @@ export class HillClimber {
       tool("memory_read", "Read your whole memory.", {}, [], () => ({ memory: readStagedMemory() })),
       tool("profile_read", "Read one of your profile files: " + profileFiles.join(", ") + ".", { file: { type: "string", enum: profileFiles } }, ["file"], ({ file }) => {
         const text = readStagedProfile(file);
-        // Remember only what the retro saw, not internal duplicate checks. A later read must not erase a deletion.
-        const seen = seenProfileLines.get(file) ?? new Set();
-        for (const line of profileLines(text)) seen.add(line);
+        // Keep the highest count observed in any one read. Repeated headings and fences are legitimate.
+        const seen = seenProfileLines.get(file) ?? new Map();
+        for (const [line, count] of lineCounts(profileLines(text))) seen.set(line, Math.max(count, seen.get(line) ?? 0));
         seenProfileLines.set(file, seen);
         return { text };
       }),
@@ -1261,7 +1278,10 @@ export class HillClimber {
           if (typeof text !== "string") throw new Error("Give the file text.");
           if (Buffer.byteLength(text) > PROFILE_MAX_BYTES) throw new Error("Keep " + file + " under " + PROFILE_MAX_BYTES / 1024 + " KB.");
           const files = ownFiles();
+          const result = { saved: file, ...(job.staged && { bytes: Buffer.byteLength(text) }) };
+          if (text === files[file]) return { ...result, unchanged: true };
           const undo = revertFor(file);
+          if (undo && job.profileUndoIds?.has(undo.id)) throw new Error("This undo is complete. Record its verdict with hill_verdict.");
           const delta = profileDelta(files[file], text);
           const refused = profileRefusal(file, delta, undo ? [undo.change] : [], files, seenProfileLines.get(file));
           if (refused) throw new Error(refused);
@@ -1275,11 +1295,10 @@ export class HillClimber {
           } else {
             writeProfile(this.ws, botId, { file, text, expectedText: files[file] });
           }
-          if (text !== files[file]) {
-            job.writes.push(file);
-            profileWrites.set(file, { added: delta.added, undoId: undo?.id });
-          }
-          return { saved: file, ...(job.staged && { bytes: Buffer.byteLength(text) }) };
+          job.writes.push(file);
+          if (undo) (job.profileUndoIds ??= new Set()).add(undo.id);
+          if (delta.added.length) profileAdditions.set(file, [...(profileAdditions.get(file) ?? []), ...delta.added]);
+          return result;
         },
       ),
       tool("skill_list", "The skills your sessions see, first of each name winning, with where each comes from: learned (yours, from reviews), private (your template's), marketplace, shared or built-in.", {}, [], () => {
