@@ -314,7 +314,8 @@ test("clearing a skill or script resets the iOS typing color before the next pla
   const field = () => screen.root.root.findByProps({ testID: "composer-input" });
   const input = field();
   const ink = () => flattenStyle(field().props.style).color;
-  const body = ink();
+  const body = "#111"; // The theme's normal text color in loadComposer.
+  assert.equal(ink(), body);
   const type = (text: string) => act(async () => field().props.onChangeText(text));
   const send = () => act(async () => screen.root.root.findByProps({ testID: "composer-send" }).props.onPress());
   await act(async () => field().props.onFocus());
@@ -327,7 +328,7 @@ test("clearing a skill or script resets the iOS typing color before the next pla
       await type(command.command);
     }
     const tag = field().children[0];
-    assert.notEqual(flattenStyle(tag.props.style).color, body);
+    assert.equal(flattenStyle(tag.props.style).color, "#a54");
     // iOS keeps the last run's typing attributes on clear. RCTUITextView only
     // installs the defaults again when the field's own attributes change.
     const beforeClear = ink();
@@ -346,7 +347,7 @@ test("clearing a skill or script resets the iOS typing color before the next pla
   }
   await type("/report this week");
   const [command, words] = field().children;
-  assert.notEqual(flattenStyle(command.props.style).color, body);
+  assert.equal(flattenStyle(command.props.style).color, "#a54");
   assert.equal(flattenStyle(words.props.style).color, body, "arguments stay plain in a tagged draft");
   await type("");
   assert.equal(ink(), body, "deleting the draft also resets the color");
