@@ -214,6 +214,41 @@ test("skills are made in Botkins, copied or linked from folders, and switched of
   assert.throws(() => ws.integrations.removeFolder("nope"), /no longer linked/);
 });
 
+test("a shadowed skill takes its linked folder's scope when the shared copy goes away", t => {
+  const { ws, dir, open } = setup(t);
+  const name = "notes-for-team";
+  ws.integrations.saveSkill({ name, description: "Shared", instructions: "Use this first.", bots: "all" });
+  const folder = join(dir, "team");
+  skillFolder(folder, name, "Linked");
+  skillFolder(folder, "unique-notes");
+  ws.integrations.addFromFolder(folder, { bots: ["pip"] });
+  const offered = (workspace, id) => enabledSkills({ skills: workspace.integrations.skillsFor(workspace.bot(id)) });
+  assert.equal(offered(ws, "scout").find(s => s.name === name)?.description, "Shared");
+  assert.ok(!offered(ws, "scout").some(s => s.name === "unique-notes"));
+  ws.integrations.setBotIntegrations("scout", { skillsOff: [] });
+  ws.integrations.removeSkill(name);
+  assert.equal(offered(ws, "pip").find(s => s.name === name)?.description, "Linked");
+  assert.ok(!offered(ws, "scout").some(s => s.name === name));
+  const restored = open();
+  const later = restored.addBot({ name: "Later", role: "Helper", instructions: "Take notes." });
+  assert.ok(!offered(restored, later).some(s => s.name === name || s.name === "unique-notes"));
+  assert.ok(!offered(restored, "scout").some(s => s.name === name));
+  assert.ok(offered(restored, "scout").some(s => s.name === "unique-notes"), "the override for the unchanged source survives");
+});
+
+test("unlinking the first of two folders switches the selection to the newly visible copy", t => {
+  const { ws, dir } = setup(t);
+  const first = join(dir, "first"), second = join(dir, "second");
+  skillFolder(first, "agenda", "First");
+  skillFolder(second, "agenda", "Second");
+  ws.integrations.addFromFolder(first, { bots: ["scout"] });
+  ws.integrations.addFromFolder(second, { bots: ["pip"] });
+  const agenda = id => enabledSkills({ skills: ws.integrations.skillsFor(ws.bot(id)) }).find(s => s.name === "agenda")?.description;
+  assert.deepEqual([agenda("scout"), agenda("pip")], ["First", undefined]);
+  ws.integrations.removeFolder(ws.integrations.folders().folders[0].id);
+  assert.deepEqual([agenda("scout"), agenda("pip")], [undefined, "Second"]);
+});
+
 test("a scoped folder covers new files without undoing a bot's later switch", (t) => {
   const { ws, dir, open } = setup(t);
   const path = join(dir, "team");

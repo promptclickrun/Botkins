@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { main } from "../cli/main.mjs";
+import { enabledSkills } from "../desktop/providers/skills.mjs";
 import { readPersistedWorkspaceText } from "./starter.mjs";
 import { shellWord } from "../cli/commands/tools.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
@@ -63,6 +64,37 @@ async function service(t) {
   return { dir, paths, client, botkins, put, changes, everything, running, restart };
 }
 const SECRET = "sk-VALUE-that-must-not-show";
+
+test("copied folders scope the skill name a session discovers, including after restart", { skip }, async t => {
+  const { client, botkins, running, restart, paths } = await service(t);
+  const add = name => client.call("bots.add", { name });
+  const nova = await add("Nova"), ray = await add("Ray"), orbit = await add("Orbit");
+  const install = async (folder, source, ...flags) => {
+    const path = join(paths.dataDir, "folders-home", folder);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "SKILL.md"), source);
+    return botkins(["skills", "add-folder", path, "--json", ...flags], { env: { BOTKINS_BOT_ID: nova.id } });
+  };
+  const single = await install("Weekly Report", "Report on the week.");
+  const batch = await install("Team Notes", "Record decisions.", "--bot", "Ray", "--bot", orbit.id);
+  const named = await install("Different Folder", "---\nname: Explicit Name\n---\nFollow the manifest.");
+  for (const result of [single, batch, named]) assert.equal(result.exit, 0, result.err);
+  const check = async (ws, bots) => {
+    for (const { id } of bots) {
+      const offered = enabledSkills({ skills: ws.integrations.skillsFor(ws.bot(id)) }).map(skill => skill.name);
+      const view = (await botkins(["bots", "skills", id, "--json"])).json().skills;
+      for (const [name, on] of [["weekly-report", id === nova.id], ["team-notes", id === ray.id || id === orbit.id], ["Explicit Name", id === nova.id]]) {
+        assert.equal(offered.includes(name), on, `${ws.bot(id).name}: offered ${name}`);
+        assert.equal(view.find(skill => skill.name === name)?.on, on, `${ws.bot(id).name}: listed ${name}`);
+      }
+    }
+  };
+  await check(running.runtime.workspace, [nova, ray, orbit]);
+  const ws = await restart();
+  await check(ws, [nova, ray, orbit, await add("Later")]);
+  assert.deepEqual([single, batch, named].map(result => result.json().name), ["weekly-report", "team-notes", "Explicit Name"]);
+  assert.match((await install("Weekly Report", "Another week.")).err, /weekly-report already exists/);
+});
 
 test("new skills and servers go only to the caller or the exact selection, across restarts", { skip }, async t => {
   const { client, botkins, restart, running, put, paths } = await service(t);

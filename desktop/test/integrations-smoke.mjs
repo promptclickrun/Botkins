@@ -563,7 +563,7 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const again = page.getByRole("dialog", { name: "Settings" });
   await openSettingsPage("Credential Vault", again);
-  await expect(again.getByRole("alert")).toContainText("The file that holds your credentials can't be read.");
+  await expect(again.getByRole("alert").filter({ hasText: "The file that holds your credentials can't be read." })).toBeVisible();
   await expect(again.getByText("No saved credentials")).toHaveCount(0);
   assert.equal((await credentials()).locked, "damaged");
   await shot("credentials-locked");
