@@ -98,12 +98,13 @@ test("deleteSurface removes only the deleted summary; the last shell is never sp
 test("Gadget skips expired requests and sends complex decisions to the app", () => {
   const { chat, now, gadget } = fixture();
   const req = { id: "q", chatId: chat.id, kind: "question", title: "Prompt" };
-  for (const extra of [{ review: true }, { group: {} }, { questions: [{}, {}] }]) {
+  assert.equal(gadget({...req,review:true}).request,undefined);
+  for (const extra of [{ group: {} }, { questions: [{}, {}] }]) {
     const data = gadget({ ...req, id: "stale", expiresAt: now - 1 }, { ...req, ...extra }).request;
     assert.equal(data.id, "q");
     assert.equal(data.kind, "open");
   }
-  const data = gadget({ ...req, kind: "secure", review: true, preview: "private", choices: ["private"] }).request;
+  const data = gadget({ ...req, kind: "secure", preview: "private", choices: ["private"] }).request;
   assert.ok(!JSON.stringify(data).includes("private"));
   assert.notEqual(data.title, req.title);
 });

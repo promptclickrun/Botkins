@@ -104,8 +104,8 @@ dialog.frost-sheet .frost-close {
 .frost-sheet :is(.task-gate-box, .task-review-summary, .wf-approval-card) > .a2ui-surface:first-child { padding-top: 38px; }
 .frost-sheet .task-change-box label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .frost-sheet .task-change-box textarea { width: 100%; min-width: 0; }
-.group-row.need-row:has(> .frost-launcher) { flex-wrap: wrap; }
-.group-row.need-row > .frost-launcher { min-width: min(100%, 175px); }
+:is(.group-row.need-row, .work-needs-row):has(> .frost-launcher) { flex-wrap: wrap; }
+:is(.group-row.need-row, .work-needs-row) > .frost-launcher { min-width: min(100%, 175px); }
 .frost-sheet .inbox-reader { outline: none; }
 :root .frost-sheet :is(.task-review-summary, .task-gate-box, .wf-approval-card) {
   background: none; border: 0; padding: 0; gap: 16px; min-width: 0;

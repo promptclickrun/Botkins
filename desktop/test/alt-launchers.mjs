@@ -1267,9 +1267,13 @@ try {
       const boardCard = p.locator("article.task-tile").filter({ hasText: "Board review item" });
       await boardCard.waitFor();
       const boardLauncher = boardCard.locator(".frost-launcher");
+      const boardRespond = boardLauncher.locator("button.frost-trigger");
+      await boardRespond.scrollIntoViewIfNeeded();
+      await boardRespond.click({trial:true});
       r.boardLauncher = await measure(boardLauncher);
-      assert.ok(r.boardLauncher.hit && r.boardLauncher.overflow <= 1);
-      await boardLauncher.locator("button.frost-trigger").click();
+      r.boardRespond = await measure(boardRespond);
+      assert.ok(r.boardRespond.inView && r.boardRespond.hit && r.boardLauncher.overflow <= 1, JSON.stringify([r.boardLauncher,r.boardRespond]));
+      await boardRespond.click();
       const dialog = p.locator("dialog.frost-sheet[open]");
       await dialog.waitFor();
       await shot("board-review");
