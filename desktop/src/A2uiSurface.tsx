@@ -118,6 +118,7 @@ import { DecisionPages } from "./DecisionPages";
 import { ApprovalCard, DecisionFields, QuestionCard } from "./AskCards";
 import { bindGroupCard, type GroupBinding } from "./shared/interactionGroup";
 import { statusSurface } from "./shared/statusSurface";
+import { RichText } from "./RichText";
 import { FrostCard, FrostSheet } from "./FrostSheet";
 import { errorText } from "./SettingsRows";
 import type {
@@ -311,6 +312,7 @@ type AccessibleSpace = {
 };
 
 type Props = {
+  panel?: "markdown" | "label" | "table";
   decision?: GroupBinding | ({ mode: "direct" } & Parameters<typeof ApprovalCard>[0]);
   inChat?: boolean;
   chatId: string;
@@ -448,6 +450,7 @@ function InlineMediaPlayer({
 }
 
 export default function A2uiSurface({
+  panel,
   decision,
   inChat = false,
   chatId,
@@ -480,9 +483,9 @@ export default function A2uiSurface({
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [wallet, setWallet] = useState<WalletSheet | null>(null);
-  const panel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
+  const walletPanel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
   // Wallet may finish loading after the originating checkout has been minimized.
-  const withWallet = (body: ReactElement) => panel ? <>{body}{panel}</> : body;
+  const withWallet = (body: ReactElement) => walletPanel ? <>{body}{walletPanel}</> : body;
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, { decision: "approved" | "rejected"; syncing: boolean }>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1386,12 +1389,15 @@ export default function A2uiSurface({
         const emptyText = comp.emptyText !== undefined ? resolveDynamicString(comp.emptyText, dataModel, ctx) : "No rows";
         const colsRaw = resolveDynamicValue(comp.columns, dataModel, ctx);
         const rowsRaw = resolveDynamicValue(comp.rows, dataModel, ctx);
-        const { columns, rows, compactFirst } = normalizeA2uiTable(colsRaw, rowsRaw);
-        const stacked = stackA2uiTable(columns, rows);
+        // Studio tables retain every supplied column, including intentionally blank ones.
+        const { columns, rows, compactFirst } = panel === "table" && Array.isArray(colsRaw) && Array.isArray(rowsRaw)
+          ? { columns: colsRaw.map(String), rows: rowsRaw.filter(Array.isArray).map(row => row.map(String)), compactFirst: false }
+          : normalizeA2uiTable(colsRaw, rowsRaw);
+        const stacked = panel !== "table" && stackA2uiTable(columns, rows);
         return (
           <div className="a2ui-table-wrap" style={weightStyle} aria-label={a11yLabel || title || "Table"}>
             {title && <div className="a2ui-chart-title">{title}</div>}
-            {rows.length === 0 ? (
+            {rows.length === 0 && panel !== "table" ? (
               <p className="a2ui-text caption">{emptyText}</p>
             ) : (
               <div className={`a2ui-table-frame${stacked ? " has-stacked" : ""}`}>
@@ -1400,7 +1406,7 @@ export default function A2uiSurface({
                     <thead>
                       <tr>
                         {columns.map((c, idx) => (
-                          <th key={`${c}-${idx}`}>{c}</th>
+                          <th key={`${c}-${idx}`} scope="col">{c}</th>
                         ))}
                       </tr>
                     </thead>
@@ -1417,6 +1423,7 @@ export default function A2uiSurface({
                 </table>
               </div>
             )}
+            {!rows.length && panel === "table" && <p className="pane-empty">No rows yet.</p>}
             {rows.length > 0 && stacked && (
               <div className="a2ui-table-stacked">
                 {stacked.map((group, gi) => (
@@ -4033,6 +4040,8 @@ export default function A2uiSurface({
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
         const Tag = inline ? "span" : "p";
+        if (panel === "markdown" && depth === 0) return <div className="panel-prose"><RichText text={text} /></div>;
+        if (panel === "label" && depth === 0) return variant === "h3" ? <strong>{text}</strong> : <span>{text}</span>;
         return (
           <Tag
             className={`a2ui-text ${variant}`}
@@ -4544,6 +4553,7 @@ export default function A2uiSurface({
     }
   }
 
+  if (panel && readOnly) return renderNode(rootRenderId, { scopePath: "" }, 0);
   const content = (
     <section
       className={`a2ui-surface${isFramelessRoot ? " is-frameless" : ""}${preview ? " a2ui-surface-preview" : ""}`}

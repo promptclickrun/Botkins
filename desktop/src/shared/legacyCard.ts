@@ -22,7 +22,13 @@ export function quickReplies(id: string, choices: Choice[], reply: (prompt: stri
 }
 
 /** A panel supplies its own frame and title. It cannot submit chat actions. */
-export function panelSurface(block: Exclude<Block, LegacyFrame | { type: "markdown" }>) {
+export function panelText(text: string, variant: "h3" | "body" | "caption") {
+  return { surfaceId: `panel-${variant}`, version: "1.0" as const, catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {},
+    components: [{ id: "root", component: "Text", text, variant }] };
+}
+
+export function panelSurface(block: Exclude<Block, LegacyFrame>) {
+  if (block.type === "markdown") return panelText(block.text, "body");
   const unsupported = () => { throw new Error("A panel block cannot respond in a chat."); };
   const { surface } = legacyCard({ id: "panel", title: "", blocks: [block], replies: [] }, unsupported, unsupported);
   const [, column, ...children] = surface.components;

@@ -3,7 +3,6 @@ import { View } from "react-native";
 import type { PanelBlock } from "@/link/types";
 import { panelSurface } from "../../../desktop/src/shared/legacyCard";
 import { type FrameState, HtmlFrame } from "./HtmlFrame";
-import { Markdown } from "./Markdown";
 import { space } from "./theme";
 
 // The catalog uses the UI barrel. Load it after the barrel has initialized.
@@ -22,8 +21,7 @@ export function Blocks({ blocks, title, onAnswer, state, fill, top, bottom }: {
     <View style={[{ gap: space.lg }, fill && { flex: 1 }]}>
       {blocks.map((block, index) => {
         if (block.type === "html") return <HtmlFrame key={block.frame} frame={block.frame} height={block.height} title={title} onAnswer={onAnswer} state={state} fill={fill} inset={!fill} top={top} bottom={bottom} />;
-        if (block.type === "markdown") return <Markdown key={index} text={block.text} size="small" />;
-        return <Suspense key={index} fallback={null}><Surface rich chatId="" surface={panelSurface(block)} /></Suspense>;
+        return <Suspense key={index} fallback={null}><Surface rich chatId="" panel={block.type === "markdown" ? "markdown" : undefined} surface={panelSurface(block)} /></Suspense>;
       })}
     </View>
   );

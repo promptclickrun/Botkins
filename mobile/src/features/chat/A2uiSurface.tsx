@@ -70,7 +70,7 @@ import { openLink } from "@/ui/LinkHold";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "../../../../desktop/src/shared/paymentReview";
 import { WalletPanel } from "./WalletPanel";
 import { cardTagTone } from "../../../../desktop/src/shared/cardTone";
-import { Badge, BotAvatar, Button, DecisionModal, FullTextScale, InlineCard, ReviewSheet, haptic, radius, space, T, Tap, useTheme } from "@/ui";
+import { Badge, BotAvatar, Button, DecisionModal, FullTextScale, InlineCard, Markdown, ReviewSheet, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
 import { bindGroupCard, type GroupBinding } from "../../../../desktop/src/shared/interactionGroup";
@@ -263,6 +263,7 @@ function requestControls(): typeof import("./RequestPanel") {
 }
 type DirectDecision = { mode: "direct"; danger: boolean; room: number; bot?: string; onPrivate: () => void; onSent: () => void };
 type Props = {
+  panel?: "markdown" | "label";
   decision?: { request: AgentRequest } & (GroupBinding | DirectDecision);
   liveReview?: { open: boolean; close: () => void };
   workingRow?: boolean;
@@ -699,7 +700,7 @@ export function pendingPurchase(surface: A2uiSurfaceData) {
       !a2uiActionReceipt(surface, c.id, c.action, { scopePath: "" }));
 }
 
-function LiveA2uiSurface({ decision, liveReview, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
   const autoClose = liveReview?.open ? liveReview.close : undefined;
   const { colors, dark, type } = useTheme();
   const hairline = colors.lineStrong;
@@ -738,7 +739,7 @@ function LiveA2uiSurface({ decision, liveReview, chatId, surface, inChat, wallet
   const sendingAnswers = useRef(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [wallet, setWallet] = useState<WalletSheet | null>(null);
-  const panel = wallet && walletCard && <WalletPanel {...wallet} />;
+  const walletPanel = wallet && walletCard && <WalletPanel {...wallet} />;
   const walletBusy = useRef(false);
   const [walletDone, setWalletDone] = useState(false);
   useEffect(() => {
@@ -1322,7 +1323,7 @@ function LiveA2uiSurface({ decision, liveReview, chatId, surface, inChat, wallet
 
   // Replace the review with the protected Wallet flow. Keeping both modals alive
   // hides Wallet on iOS and can leave the checkout promise waiting forever.
-  if (panel) return panel;
+  if (walletPanel) return walletPanel;
   const chatCard = inChat && !preview && surface.state !== "dismissed" && surface.state !== "dispatched";
   if (liveReview && (!chatCard || walletDone || !liveReview.open)) return null;
   const review = (title: string, body: ReactNode, actions?: ReactNode, previewContent?: ReactNode, choices?: string[], bodyHasTitle = true) => autoClose ? (
@@ -5945,6 +5946,8 @@ function LiveA2uiSurface({ decision, liveReview, chatId, surface, inChat, wallet
       case "Text": {
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
+        if (panel === "markdown" && depth === 0) return <Markdown text={text} size="small" />;
+        if (panel === "label" && depth === 0) return <T variant="headline" accessibilityRole="header">{text}</T>;
         if (chatCard && ["caption", "meta", "body"].includes(variant)) {
           const detail = variant !== "body";
           return <T variant={detail ? "footnote" : "subhead"} color={detail ? "muted" : "ink"} accessibilityLabel={a11yLabel} style={flexStyle}>{text}</T>;
@@ -6687,6 +6690,7 @@ function LiveA2uiSurface({ decision, liveReview, chatId, surface, inChat, wallet
   }
 
   const content = renderRootContent();
+  if (panel && effectiveRootComp?.component === "Text") return content;
   if (chatCard && effectiveRootComp) {
     const rootKind = effectiveRootComp.component;
     if (rootKind === "QuestionCard" || rootKind === "ApprovalCard") return content;

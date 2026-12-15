@@ -15,7 +15,6 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { RichText } from "./RichText";
 import HtmlFrame from "./HtmlFrame";
 import type { FrameStore } from "./frameState";
 import "./blocks.css";
@@ -33,8 +32,7 @@ const stamp = (n: number) =>
   });
 export function Block({ block, title, store }: { block: PanelBlock; title?: string; /** The panel's saved state, for its custom views. */ store?: FrameStore }) {
   if (block.type === "html") return <HtmlFrame frame={block.frame} height={block.height} title={title} store={store} />;
-  if (block.type === "markdown") return <div className="panel-prose"><RichText text={block.text} /></div>;
-  return <A2uiSurface chatId="" surface={panelSurface(block)} />;
+  return <A2uiSurface readOnly chatId="" panel={block.type === "markdown" ? "markdown" : undefined} surface={panelSurface(block)} />;
 }
 function RoutineForm({ panel, done }: { panel: ShownPanel; done: () => void }) {
   const [cadence, setCadence] = useState<Cadence>(() =>

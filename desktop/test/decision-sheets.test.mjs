@@ -38,6 +38,15 @@ test("desktop decision sheets", async (t) => {
       import {useState, useRef} from 'react';
       import {useLiveResponses} from './FrostSheet';
       import {groupReceipt} from './shared/interactionGroup';
+      import {panelSurface, panelText} from './shared/legacyCard';
+      import './sidepane.css';
+      window.panels = rows => root.render(<div style={{width:340}}>
+        <button type="button"><A2uiSurface readOnly chatId="" panel="label" surface={panelText("Prints", "h3")} /></button>
+        <A2uiSurface readOnly chatId="" panel="markdown" surface={panelSurface({ type: "markdown", text: "**Lake** and trees" })} />
+        <div className="pane-table" style={{height:185}} tabIndex={0} aria-label="Sizes">
+          <A2uiSurface readOnly chatId="" panel="table" surface={panelSurface({type:"table", columns:["Name", "", "Price", "Size", "Paper", "Qty"], rows})} />
+        </div>
+      </div>);
       function Chat({req, surface, online}) {
         const main = useRef(null);
         useLiveResponses(main, 'chat', online, [...(req ? ['request:'+req.id] : []), ...(surface ? ['surface:'+surface.surfaceId] : [])]);
@@ -77,6 +86,23 @@ test("desktop decision sheets", async (t) => {
     if (file.path.endsWith(".js")) await page.addScriptTag({ content: file.text });
   }
   const button = name => page.getByRole("button", { name, exact: true });
+  await t.test("board prose and Studio retain inline headings, blank columns and keyboard scrolling", async () => {
+    await page.evaluate(() => window.panels(Array.from({ length: 40 }, (_, n) => ["Lake " + n, "", "$4", "Large", "Matte", "3"])));
+    await button("Prints").waitFor();
+    assert.equal(await page.locator(".panel-prose strong").textContent(), "Lake");
+    assert.equal(await page.locator("th[scope=col]").count(), 6);
+    assert.equal(await page.locator("tbody tr").count(), 40);
+    const pane = page.locator(".pane-table");
+    assert.equal(await pane.evaluate(el => el.scrollWidth > el.clientWidth && el.scrollHeight > el.clientHeight), true);
+    await pane.focus();
+    await page.keyboard.press("PageDown");
+    await page.waitForFunction(() => document.querySelector(".pane-table").scrollTop > 0);
+    assert.ok(await pane.evaluate(el => Math.abs(el.querySelector("th").getBoundingClientRect().top - el.getBoundingClientRect().top) < 2));
+    if (dir) await page.screenshot({ path: `${dir}/studio-board.png` });
+    await page.evaluate(() => window.panels([]));
+    await page.getByText("No rows yet.").waitFor();
+    assert.equal(await page.locator("th").count(), 6);
+  });
   await t.test("compact keyboard review restores the interrupted selection and drops a queued remote completion", async t => {
     await page.setViewportSize({ width: 360, height: 568 });
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce", contrast: "more" });

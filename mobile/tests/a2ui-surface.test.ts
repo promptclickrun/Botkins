@@ -9,6 +9,7 @@ import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/s
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
+import { panelSurface, panelText } from "../../desktop/src/shared/legacyCard";
 
 type Calls = {
   actions: unknown[][];
@@ -130,6 +131,7 @@ function loadSurface(
       openLink: (url: string) => calls.openedLinks.push(url),
     },
     "@/ui": {
+      Markdown: "Markdown",
       Badge: "Badge",
       ...decisionKit(),
       BotAvatar: "BotAvatar",
@@ -167,6 +169,7 @@ function loadSurface(
     LiveCardIds: Context<ReadonlySet<string> | null>;
     pendingPurchase: (surface: A2uiSurfaceData) => boolean;
     A2uiSurface: (props: {
+      panel?: "markdown" | "label";
       decision?: GroupBinding & { request: { id: string } };
       liveReview?: { open: boolean; close: () => void };
       workingRow?: boolean;
@@ -204,6 +207,21 @@ test("a mixed group routes the ordered catalog cards to staged controls without 
   await act(async () => screen.root.update(el(A2uiSurface, { chatId: "test", surface: mismatched, rich: true, decision })));
   assert.deepEqual(cards().map(node => node.props.item.id), ["question"]);
   assert.deepEqual(calls.actions, []);
+});
+
+test("board titles retain heading semantics and only the panel binding interprets Markdown", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const screen = await mount(el(A2uiSurface, { chatId: "", rich: true, panel: "label", surface: panelText("New notes", "h3") }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  assert.equal(tree.findByType("T" as never).props.accessibilityRole, "header");
+  const surface = panelSurface({ type: "markdown", text: "**Details**" });
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "", rich: true, panel: "markdown", surface })));
+  assert.equal(tree.findByType("Markdown" as never).props.text, "**Details**");
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "demo", rich: true, surface })));
+  assert.equal(tree.findAllByType("Markdown" as never).length, 0);
+  assert.equal(calls.actions.length, 0);
 });
 
 test("a live event form owns one sheet outside recycled rows and preserves edits on reopening", async t => {

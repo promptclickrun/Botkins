@@ -63,6 +63,14 @@ test("duplicate quick reply labels still route to the correct local prompt", asy
   assert.deepEqual(sent, ["B"]);
 });
 
+test("Studio, boards and persistent panels cannot bypass the catalog for tables or prose", () => {
+  for (const file of ["../src/Board.tsx", "../src/SidePane.tsx", "../src/Today.tsx", "../../mobile/src/features/today/Today.tsx", "../../mobile/src/ui/Blocks.tsx"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(source, /surface=\{panel(?:Surface|Text)\(/, file);
+    assert.doesNotMatch(source, /<table\b|<(?:Markdown|RichText) text=\{(?:item\.body|block\.text)\}/, file);
+  }
+});
+
 test("both chat clients route history and suggestions through A2UI without a legacy Review row", () => {
   for (const file of ["../src/TaskPipeline.tsx", "../../mobile/src/features/work/TaskPipeline.tsx", "../src/ChatActivity.tsx", "../../mobile/src/features/chat/Messages.tsx"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");

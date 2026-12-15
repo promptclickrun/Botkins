@@ -16,7 +16,9 @@ import { api, attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { ago, upcoming } from "@/state/time";
-import { Badge, Blocks, BotAvatar, Button, EmptyState, Field, Glass, Group, IconButton, Label, lift, Loading, Markdown, Mascot, Page, radius, Row, Segmented, space, T, Tap, tint, TwoUp, useTheme } from "@/ui";
+import { Badge, Blocks, BotAvatar, Button, EmptyState, Field, Glass, Group, IconButton, Label, lift, Loading, Mascot, Page, radius, Row, Segmented, space, T, Tap, tint, TwoUp, useTheme } from "@/ui";
+import { A2uiSurface } from "../chat/A2uiSurface";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import { formatDeadlineLabel, rankBoardItems } from "./feedRanking";
 import { GoalsList } from "./GoalWorkspace";
 
@@ -128,11 +130,11 @@ function Body({ text }: { text: string }) {
     <View style={{ gap: space.xs }}>
       <View style={{ maxHeight: open || !long ? undefined : BODY_CLIP, overflow: "hidden" }}>
         <View onLayout={(event) => onMeasure(event.nativeEvent.layout.height)}>
-          <Markdown text={text} size="small" />
+          <A2uiSurface rich panel="markdown" chatId="" surface={panelText(text, "body")} />
         </View>
       </View>
       {long && (
-        <Tap onPress={() => setOpen(!open)} feel="select" sink={1} style={{ alignSelf: "flex-start", minHeight: 32, justifyContent: "center" }} accessibilityLabel={open ? "Show less" : "Show more"}>
+        <Tap onPress={() => setOpen(!open)} feel="select" sink={1} style={{ alignSelf: "flex-start", minHeight: 48, justifyContent: "center" }} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={open ? "Show less" : "Show more"}>
           <T variant="subhead" weight="600" color="accentText">
             {open ? "Less" : "More"}
           </T>
@@ -362,9 +364,7 @@ export function ItemCard({ item, bot, onSeen, hostLabel }: { item: BoardItem; bo
         />
       )}
       <View style={{ gap: space.sm }}>
-        <T variant="headline" accessibilityRole="header">
-          {item.title}
-        </T>
+        <A2uiSurface rich panel="label" chatId="" surface={panelText(item.title, "h3")} />
         {!!item.body.trim() && <Body text={item.body} />}
       </View>
       {!!item.links?.length && (
