@@ -19,6 +19,33 @@ struct Snapshot: Decodable {
     let models: [String: String]
     /// The panels of the person's spaces ("spaces-v1"), pinned spaces first.
     let panels: [Panel]?
+    let widgets: [HomeWidget]?
+  }
+
+  /// Unlike the enclosing snapshot, all HomeWidget dates are Unix milliseconds.
+  struct HomeWidget: Decodable {
+    let id: String
+    let chatId: String
+    let title: String?
+    let style: String?
+    let kind: String?
+    let source: String?
+    let updatedAt: Double?
+    let everyMinutes: Int?
+    let stale: Bool?
+    let showNotes: Bool?
+    let showJoin: Bool?
+    let items: [Item]?
+
+    struct Item: Decodable {
+      let label: String
+      let detail: String?
+      let value: Double?
+      let at: Double?
+      let until: Double?
+      let url: String?
+      let aisle: String?
+    }
   }
 
   /// A panel of a space, as its widget draws it: its title, the one thing it says, its space and its bot's Botkin.

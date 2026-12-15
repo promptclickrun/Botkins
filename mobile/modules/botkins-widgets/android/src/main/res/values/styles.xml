@@ -1,0 +1,9 @@
+<resources>
+  <style name="BotkinsGrocerySheet" parent="android:style/Theme.DeviceDefault.Dialog.NoActionBar">
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowCloseOnTouchOutside">true</item>
+    <item name="android:backgroundDimAmount">0.4</item>
+    <item name="android:colorAccent">#325f43</item>
+  </style>
+</resources>

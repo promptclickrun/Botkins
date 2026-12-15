@@ -1,0 +1,24 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/bw_sheet">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="20dp">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:labelFor="@id/bw_input" android:text="@string/bw_add_groceries" android:textSize="22sp"
+      android:textStyle="bold" android:textColor="#19261b" />
+    <EditText android:id="@+id/bw_input" android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:minHeight="54dp" android:layout_marginTop="12dp" android:hint="@string/bw_grocery_hint"
+      android:textColor="#19261b" android:textColorHint="#5b685e" android:inputType="textCapSentences|textMultiLine"
+      android:importantForAutofill="no" android:maxLines="5" android:textSize="18sp" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+      android:text="@string/bw_grocery_help" android:textSize="14sp" android:textColor="#465045" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:layout_marginTop="16dp" android:orientation="horizontal" android:gravity="end|center_vertical">
+      <Button android:id="@+id/bw_cancel" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:minHeight="48dp" android:text="@android:string/cancel" android:layout_marginEnd="12dp"
+        android:background="?android:attr/selectableItemBackground" android:textAllCaps="false" android:textColor="#19261b" />
+      <Button android:id="@+id/bw_save" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:minHeight="48dp" android:paddingStart="20dp" android:paddingEnd="20dp" android:background="@drawable/bw_add_action"
+        android:textAllCaps="false" android:textColor="#ffffff" android:textSize="16sp" />
+    </LinearLayout>
+  </LinearLayout>
+</ScrollView>
