@@ -1121,12 +1121,21 @@ export class Workspace {
   // Called after the link, tools and completion listeners are installed, before the schedulers tick.
   resumeActive() {
     const turns = [];
-    for (const run of this.state.runs) {
-      if (run.status !== "Working" || this.active.has(run.chatId)) continue;
-      const chat = this.chat(run.chatId);
-      const message = this.rejoined(chat, run, chat.messages.find((m) => m.role === "user" && m.runId === run.id));
-      turns.push(this.startTurn(chat, this.bot(chat.botId), message, run, true));
+    // Each turn started saves the whole workspace; at start-up those saves are made once, after
+    // all of them. A dozen chats resumed after a restart once held a big host for seconds.
+    const batching = this.batchingSave;
+    this.batchingSave = true;
+    try {
+      for (const run of this.state.runs) {
+        if (run.status !== "Working" || this.active.has(run.chatId)) continue;
+        const chat = this.chat(run.chatId);
+        const message = this.rejoined(chat, run, chat.messages.find((m) => m.role === "user" && m.runId === run.id));
+        turns.push(this.startTurn(chat, this.bot(chat.botId), message, run, true));
+      }
+    } finally {
+      this.batchingSave = batching;
     }
+    if (turns.length) this.save();
     for (const chatId of this.queues.keys()) {
       if (!this.active.has(chatId)) this.drain(chatId);
     }
