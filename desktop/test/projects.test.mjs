@@ -253,6 +253,8 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   gated.add("simulator-touch-v1");
   gated.add("wallet-profile-v1");
   gated.add("shop-wallet-v1");
+  gated.add("home-widgets-v1");
+  assert.ok(linkCapabilities(new Set(["chat.saveWidget"])).includes("home-widgets-v1"));
   gated.add("a2ui-recipe-drafts-v1");
   gated.add("a2ui-recipe-workflows-v1");
   assert.equal(linkCapabilities(new Set()).includes("chatgpt-banked-resets-v1"), false);

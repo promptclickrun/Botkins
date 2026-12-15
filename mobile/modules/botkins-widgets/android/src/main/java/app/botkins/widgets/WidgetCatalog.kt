@@ -54,6 +54,7 @@ internal class SavedWidget(val token: String, private val entry: JSONObject) {
   }
 
   private val staleAt = data.optLong("everyMinutes").takeIf { it > 0 }?.let { updatedAt + it * 120_000L }
+  val refreshes get() = staleAt != null
 
   fun stale(now: Long) = updatedAt <= 0 || data.optBoolean("stale") || (staleAt != null && now >= staleAt)
 

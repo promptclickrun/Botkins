@@ -163,7 +163,7 @@ struct CustomProvider: AppIntentTimelineProvider {
 
 @available(iOS 17.0, *)
 struct CustomWidget: Widget {
-  static let kind = "BotkinsCustom"
+  nonisolated static let kind = "BotkinsCustom"
   var body: some WidgetConfiguration {
     AppIntentConfiguration(kind: Self.kind, intent: CustomConfiguration.self, provider: CustomProvider()) { entry in
       CustomWidgetView(entry: entry)

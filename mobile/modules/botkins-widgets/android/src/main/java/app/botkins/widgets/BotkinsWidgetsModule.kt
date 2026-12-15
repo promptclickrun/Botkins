@@ -10,7 +10,13 @@ class BotkinsWidgetsModule : Module() {
 
     AsyncFunction("setWidgets") { json: String, paired: List<String> ->
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-      WidgetStore.update(context) { it.replace(json, paired.toSet()) }
+      var refresh = false
+      WidgetStore.update(context) { previous ->
+        previous.replace(json, paired.toSet()).also { next ->
+          refresh = next.widgets.any { it.refreshes }
+        }
+      }
+      refresh
     }
 
     AsyncFunction("pinWidget") { hostId: String, widgetId: String ->

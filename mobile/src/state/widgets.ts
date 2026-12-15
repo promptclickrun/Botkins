@@ -80,7 +80,9 @@ function syncAndroid() {
   const bridge = AndroidWidgets;
   const update = async () => {
     if (print === androidPrint) return;
-    await bridge.setWidgets(json, keep);
+    const needsUpdates = await bridge.setWidgets(json, keep);
+    const { scheduleWidgetSync } = await import("./widgetRefresh");
+    await scheduleWidgetSync(needsUpdates);
     androidPrint = print;
   };
   pending = pending.then(update, update);

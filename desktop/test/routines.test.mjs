@@ -69,6 +69,9 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
       await publish.handler({ items: [{ label: "Cover review" }] });
     } else if (attempt === 2) {
       await publish.handler({ items: [] });
+    } else if (attempt === 3) {
+      await events.handler({});
+      await publish.handler({ items: [] });
     } else {
       await events.handler({});
       ws.panels.widgets.save(chat.id, card.id, { remove: true, revision: card.widget.revision }, "owner");
@@ -79,7 +82,10 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
   const server = ws.integrations.servers.find(s => s.id === host);
   const catalog = ["list_events", "change_event"].map(name => ({ name, annotations: { readOnlyHint: name === "list_events" }, inputSchema: { type: "object", properties: {} } }));
   ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), catalog);
-  ws.mcpApps.connected = async () => ({ list: catalog, call: async () => ({ content: [{ type: "text", text: "Cover review" }] }) });
+  ws.mcpApps.connected = async () => ({ list: catalog, call: async () => ({
+    content: [{ type: "text", text: "Cover review" }],
+    ...(attempt === 3 && { structuredContent: { ok: false, error: "Account unavailable" } }),
+  }) });
   const chat = ws.chat(ws.createChat("pip"));
   const run = { id: "draft", status: "Completed", steps: [], botId: "pip", chatId: chat.id, time: Date.now() };
   const task = { run };
@@ -104,6 +110,10 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
   assert.deepEqual(open().snapshot().homeWidgets[0].items, saved.items);
   attempt++;
   await routines.run(refresh.id);
+  assert.deepEqual(ws.snapshot().homeWidgets[0], { ...saved, stale: true });
+  attempt++;
+  await routines.run(refresh.id);
+  assert.equal(ws.state.runs[0].status, "Needs you");
   assert.deepEqual(ws.snapshot().homeWidgets[0], { ...saved, stale: true });
   routines.setEnabled(refresh.id, null, false);
   assert.equal(card.widget.everyMinutes, 0);

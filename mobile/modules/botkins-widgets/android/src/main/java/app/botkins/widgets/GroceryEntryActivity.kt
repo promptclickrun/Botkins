@@ -47,7 +47,7 @@ class GroceryEntryActivity : Activity() {
     })
     refresh()
     field.requestFocus()
-    field.post { if (!isFinishing && !isDestroyed) getSystemService(InputMethodManager::class.java)?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT) }
+    field.post { if (!isFinishing && !isDestroyed) getSystemService(InputMethodManager::class.java)?.showSoftInput(field, 0) }
     add.setOnClickListener {
       val labels = groceryLabels(field.text.toString())
       add.isEnabled = false

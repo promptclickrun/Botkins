@@ -444,11 +444,11 @@ The phone and the computer talk over plain HTTP on the local network or a tailne
 
 ## Home Screen widgets
 
-Ask for a widget in a private chat. `render_widget` creates a preview. Use **Edit** to change its name, preview size, style, notes, Join button or refresh schedule. Use **Save widget** to make it available to paired phones. A connected widget needs a read-only tool available for Background Sync. Each scheduled refresh uses the bot's model allowance. Updates are off until the owner enables them. Preview size does not resize an installed widget.
+Ask for a widget in a private chat. `render_widget` creates a preview. Use **Edit** to change its name, preview size, style, notes, Join button or refresh schedule. Use **Save widget** to make it available to paired phones. A connected widget needs a read-only tool available for Background Sync. A calendar on the phone alone can provide a snapshot. For automatic updates, connect the calendar service on the computer. Each scheduled refresh uses the bot's model allowance. Updates are off until the owner enables them. Preview size does not resize an installed widget.
 
 On iPhone, add the **Custom** widget from Botkins, then choose the saved widget in **Edit Widget**. On Android, use the placement button or add Botkins from the launcher's picker. Swipe within an agenda or list to scroll. **Add groceries** opens an Android activity over the Home screen because `RemoteViews` cannot contain a text field. Enter several items with commas or line breaks. The phone groups them by aisle, using the supplied aisle before its own categories. Unknown items appear under **Other**. Local additions and scores stay on that phone.
 
-`src/state/widgets.ts` writes a per-computer snapshot to the iOS app group or the Android `botkins-widgets` module. A silent push can wake the phone for an authenticated sync. The OS decides when to deliver background work. Stale meetings lose their Join action. Removing a saved widget stops updates. Remove the empty launcher slot on the phone.
+`src/state/widgets.ts` writes a per-computer snapshot to the iOS app group or the Android `botkins-widgets` module. On iOS, a silent push can wake the app for an authenticated sync. Android uses WorkManager while at least one saved widget has scheduled updates. The OS decides when to deliver background work. Stale meetings lose their Join action. Removing a saved widget stops updates. Remove the empty launcher slot on the phone.
 
 ## Notifications and Live Activities
 
