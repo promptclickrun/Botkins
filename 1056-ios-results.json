@@ -1,0 +1,68 @@
+{
+  "audit": [
+    [
+      "response",
+      "approve",
+      null
+    ],
+    [
+      "response",
+      "answer",
+      {
+        "design": "Both cards",
+        "opening": "Question only"
+      }
+    ],
+    [
+      "continued",
+      "test-1",
+      {
+        "design": "Both cards",
+        "opening": "Question only"
+      }
+    ],
+    [
+      "response",
+      "answer",
+      {
+        "design": "Approval only",
+        "opening": "Only on request"
+      }
+    ],
+    [
+      "continued",
+      "test-2",
+      {
+        "design": "Approval only",
+        "opening": "Only on request"
+      }
+    ],
+    [
+      "response",
+      "draftGroup",
+      null
+    ],
+    [
+      "response",
+      "draftGroup",
+      null
+    ],
+    [
+      "response",
+      "submitGroup",
+      null
+    ],
+    [
+      "continued",
+      "test-3",
+      [
+        {
+          "design": "Both cards",
+          "opening": "Question only"
+        },
+        "Easier to read"
+      ]
+    ]
+  ],
+  "pending": []
+}
