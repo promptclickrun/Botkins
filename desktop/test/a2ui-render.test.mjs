@@ -291,6 +291,7 @@ export const useId = () => "test-id";
 export const createContext = (def) => ({ _def: def });
 export const useContext = (ctx) => ctx?._def;
 export const forwardRef = (fn) => fn;
+export const memo = (component) => component;
 export const createElement = (type, props, ...children) => ({
   type,
   props: { ...(props || {}), ...(children.length === 1 ? { children: children[0] } : children.length > 1 ? { children } : {}) },

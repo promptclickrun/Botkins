@@ -14,8 +14,6 @@ import { mentionMarkup } from "./mentionTags";
 import { MentionContext, MentionTag, type MentionDirectory } from "./PersonBadge";
 import { RecentCache } from "./recentCache";
 
-const api = window.botkins;
-
 const CALLOUTS = {
   note: ["Note", Info],
   tip: ["Tip", Lightbulb],
@@ -59,7 +57,7 @@ function CodeBar({ language, copy }: { language: string; copy: () => string }) {
         type="button"
         aria-label={copied ? "Copied" : "Copy code"}
         onClick={() =>
-          void api
+          void window.botkins
             .copyText(copy())
             .then(() => {
               setCopied(true);
@@ -124,7 +122,7 @@ const web = (href: unknown) => (typeof href === "string" && /^https?:\/\//i.test
 const open = (href: string) => (e: { preventDefault(): void; stopPropagation(): void }) => {
   e.preventDefault();
   e.stopPropagation();
-  void api.openLink(href);
+  void window.botkins.openLink(href);
 };
 /** True inside a link. An image there is part of that link, not a second link of its own. */
 const InLink = createContext(false);
