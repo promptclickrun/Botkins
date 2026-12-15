@@ -403,7 +403,9 @@ export class HillClimber {
     this.windowStats = windowStats;
     this.judge = judge;
     // Tests replace this to run a retro without a model.
-    this.runRetro = (botId, plan) => this.retroSession(botId, plan);
+    this.runRetro = (botId, plan) => ws.agentWork.auxiliary(() => {
+      if (this.enabled(botId) && this.running.get(botId) === plan.job) return this.retroSession(botId, plan);
+    });
     try {
       this.importPlugin();
     } catch (error) {

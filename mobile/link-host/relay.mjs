@@ -1232,6 +1232,7 @@ export class RelayHost {
     this.clear(meta.ping);
     const pingMs = meta.mode === "v3" ? V3_PING_MS : PING_MS;
     const deadMs = meta.mode === "v3" ? V3_DEAD_MS : DEAD_MS;
+    if (socket.heartbeat) return socket.heartbeat(pingMs, deadMs, ms => this.recordRtt(ms));
     meta.ping = this.later(pingMs, () => {
       if (this.sockets.get(socket) !== meta) return;
       try {

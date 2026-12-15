@@ -210,6 +210,7 @@ import { ModelHealth, ModelHolds, capabilityParity, healthFailure, isRequestTooL
 import { meterLimit } from "./modeldetails.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
 import { HostDispatch } from "./host-dispatch.mjs";
+import { AgentWork } from "./agent-work.mjs";
 import { NodeHost } from "./node-host.mjs";
 import { createGoalStudyPass } from "./goal-study.mjs";
 import { ComputerUse } from "./computer-use.mjs";
@@ -645,6 +646,7 @@ export class Workspace {
       ...(options?.paymentPollTimeoutMs !== undefined && { pollTimeoutMs: options.paymentPollTimeoutMs }),
     });
     this.interactions = new Interactions(this);
+    this.agentWork = new AgentWork();
     this.active = new Map();
     /** Ephemeral avatar emotes by chat id: { state, botId, at, seq, ttlMs, timer }. */
     this.emotes = new Map();
@@ -1178,6 +1180,7 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    this.agentWork.close();
     this.agentPayments.receipts.close();
     this.shopWallet.close();
     this.agentPayments.plans.close();
@@ -1341,6 +1344,7 @@ export class Workspace {
    */
   turnIntent(task) {
     if (!task) return "";
+    if (this.agentWork.waiting.has(task)) return "Waiting for host capacity";
     if (task.retryReason === "payload" || (task.run?.recovery?.payloadStage && !task.stream)) return "Compacting conversation";
     if (task.retryReason === "filter" || task.retryReason === "failover") return "Trying another model";
     if (task.retry || (task.run?.recovery?.retried && !task.stream)) return "Retrying connection";
@@ -6724,11 +6728,41 @@ export class Workspace {
     return data;
   }
   async turn(chat, bot, prompt, run, task) {
+    // Register the chat lock synchronously, including while this turn is waiting for
+    // capacity. Board dispatch and shutdown use that lock to await the whole turn.
+    await this.locked(chat.id, () => this.scheduledTurn(chat, bot, prompt, run, task));
+    if (task.retry && !this.closing && !task.stopped && !task.forceFinalized) {
+      const found = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
+      const message = found ? this.rejoined(chat, run, found) : task.message;
+      return this.startTurn(chat, bot, message, run, true);
+    }
+  }
+  async scheduledTurn(chat, bot, prompt, run, task) {
+    if (task.forceFinalized || this.closing) return;
+    const background = isBackgroundTurn(chat, run) || !!(run.taskId || run.workflowRunId || run.widgetId || run.reaction || run.recovery?.proactiveCheck);
+    try {
+      const admitted = this.agentWork.acquire(task, "turn", background);
+      if (this.agentWork.waiting.has(task)) this.notify();
+      await admitted;
+    } catch (error) {
+      if (!this.closing && !task.forceFinalized && this.active.get(chat.id) === task) {
+        this.forceEndRun(chat.id, run, task.stopped ? {} : { status: "Needs you", ending: "failed", detail: error.message });
+      }
+      return;
+    }
+    try {
+      if (task.forceFinalized || task.stopped || this.closing) return;
+      await this.admittedTurn(chat, bot, prompt, run, task);
+    } finally {
+      this.agentWork.release(task);
+    }
+  }
+  async admittedTurn(chat, bot, prompt, run, task) {
     // Never hand isolated history to the router, a shared session, slash commands or group helpers.
     if (chat.isolated || turnGrants(this, chat, task).isolated || isolatedChat(this.teamOf(), chat, task.author?.memberId)) {
       chat.isolated = true;
       run.isolated = true;
-      return this.locked(chat.id, () => this.executeTurn(chat, bot, prompt, run, task));
+      return this.executeTurn(chat, bot, prompt, run, task);
     }
     if (run.routePending) await this.routeTurn(chat, prompt, run, task);
     // The chat's mode for this turn, for the tag at its end. The default leaves nothing.
@@ -6748,16 +6782,8 @@ export class Workspace {
       else if (policy && !run.routerPolicy) run.routerPolicy = { level: policy.level, job: policy.job, depth: policy.depth };
       await this.router.prepare(chat, bot, typeof prompt === "string" ? prompt : "", run, task);
     }
-    await this.locked(chat.id, () =>
-      isGroup(chat)
-        ? this.executeGroupTurn(chat, prompt, run, task)
-        : this.executeTurn(chat, bot, prompt, run, task),
-    );
-    if (task.retry && !this.closing && !task.stopped) {
-      const found = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
-      const message = found ? this.rejoined(chat, run, found) : task.message;
-      return this.startTurn(chat, bot, message, run, true);
-    }
+    if (task.forceFinalized || this.closing) return;
+    return isGroup(chat) ? this.executeGroupTurn(chat, prompt, run, task) : this.executeTurn(chat, bot, prompt, run, task);
   }
 
   /**
@@ -8905,6 +8931,7 @@ export class Workspace {
       if (task.forceFinalized) return false;
       clearTimeout(task.forceStopTimer);
       task.forceFinalized = true;
+      this.agentWork.release(task);
       task.controller?.abort();
       task.stopped = status === "Stopped" || task.stopped;
       task.ended = true;

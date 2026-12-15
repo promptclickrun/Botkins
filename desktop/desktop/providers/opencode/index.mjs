@@ -10,7 +10,7 @@
 // tools reach OpenCode through the tool bridge (desktop/providers/toolbridge.mjs). OpenCode keeps
 // MCP servers per folder, not per session, so each session's bridge has a name of its own and the
 // session's rules allow that one and no other session's.
-import { spawn } from "node:child_process";
+import { spawnAgent } from "../../agent-work.mjs";
 import { missingText, readEvents, responseText } from "./stream.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -1420,7 +1420,7 @@ export class OpenCodeProvider extends ModelProvider {
     // The server's own folder is an empty one: OpenCode loads the folder it starts in as a project,
     // and each session names the folder it really works in.
     const { cwd, env: childEnv } = await this.serverEnv({ password });
-    const child = spawn(file, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+    const child = spawnAgent(file, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
       cwd,
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],

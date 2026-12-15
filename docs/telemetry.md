@@ -51,6 +51,8 @@ Prompts, messages, replies, chat titles, tool arguments or outputs, file paths o
 
 It is on by default. Off stops sending at once, drops anything queued, and stays off after a restart.
 
+On desktop and terminal hosts, a separate worker batches and sends events even when the workspace is busy. Turning sharing off invalidates pending events and stops the worker. The event fields and sharing preferences are the same on both hosts.
+
 - **Desktop:** Settings › About › Privacy › Share usage and diagnostics.
 - **Phone:** Settings › About › Privacy › Share usage and diagnostics. The phone also tells each computer you own to stop. A phone can turn a computer back on only if a phone turned it off.
 - **Terminal host and CLI:** `botkins telemetry off` (and `on`, `status`), or `botkins config set telemetry.enabled false`.

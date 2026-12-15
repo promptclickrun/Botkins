@@ -58,6 +58,24 @@ test("a chat is named from its first message, then again every few turns, by the
   assert.equal(summaries(log).length, 3, "and every five turns after that");
 });
 
+test("a burst of new chats queues automatic titles without blocking the replies", async t => {
+  const gate = Promise.withResolvers();
+  const { ws, log } = setup(t, () => gate.promise);
+  ws.setPreferences({ autoSummarize: 5 });
+  const chats = Array.from({ length: 12 }, () => ws.createChat("pip"));
+  try {
+    await Promise.all(chats.map(id => ws.send(id, "Name this conversation")));
+    const active = summaries(log).length;
+    assert.ok(active > 0 && active < chats.length, `Started ${active} titles`);
+    assert.equal(ws.agentWork.status().waiting, chats.length - active);
+  } finally {
+    gate.resolve();
+    await settle();
+  }
+  assert.equal(summaries(log).length, chats.length);
+  assert.equal(ws.agentWork.status().waiting, 0);
+});
+
 test("a long chat keeps its first message and its latest ones", async (t) => {
   const { ws, log } = setup(t);
   ws.setPreferences({ autoSummarize: 5 });

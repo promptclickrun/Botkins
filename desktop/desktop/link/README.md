@@ -21,6 +21,7 @@ These modules let a paired phone running Botkins use a desktop app over the loca
 | `uploads.mjs` | Files a phone sends for a message, kept per phone. A photo a phone tool brings over is one of these. |
 | `relay.mjs` | `RelayHost`: the active and standby v3 sockets (with v2 fallback) that let a phone away from the network reach the computer. `RelayLink` remains for legacy callers. Also signs what is sent to the relay's push route. |
 | `peer.mjs` | `PeerHost`: optional WebRTC DataChannel transport (`peer-v1`) using pure-JS `werift`, authenticated Link signaling, ICE/STUN/TURN policy, chunked E2E Link framing and `via: "peer"` grant isolation. |
+| `relay-socket.mjs`, `peer-worker.mjs` | Each relay seat runs its socket and heartbeat on its own worker. A separate worker handles WebRTC and answers peer pings. Link still owns authorization, session keys, replay and workspace calls. Those calls can wait during a stall even when the connection stays up. |
 | `push.mjs` | `Push`: notifications and Live Activities for phones that asked. See "Push notifications". |
 | `device.mjs` | `DeviceTools`: tools that run on a paired phone, and the list of them. See "Tools that run on a phone". |
 | `gadget.mjs` | Gadgets: small devices that talk with a bot. Pairing by introduction, the two small parts a gadget follows, and speech in and out as plain samples. The contract is `gadget/docs/contract.md`. See "Gadgets". |

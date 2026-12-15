@@ -719,7 +719,7 @@ function cascadeRig(pool, catalog) {
   const providers = new Map(["claude", "codex", "copilot"].map((id) => [id, { id, name: id, capabilities: {} }]));
   const env = { catalog, providers: { byId: providers, for: (c) => providers.get(c.provider), isEnabled: () => true }, holds: null, price: { cost: () => 1 } };
   const router = new Router({ state: { settings: { router: pool, decisionModel: null } }, saveSoon() {} });
-  router.judge = async () => ({ accept: false, p: 0.2 });
+  router.judgeWork = async () => ({ accepted: false, score: 1, notes: "" });
   const ran = [];
   const run1 = async (c, _body, role) => (ran.push({ model: c.entry.model, role, effort: effortFor("balanced", c.offered, { role }) }), "answer from " + c.entry.model);
   run1.live = () => true;

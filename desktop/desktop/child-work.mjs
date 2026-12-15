@@ -24,6 +24,7 @@ export class ChildWork {
     const live = this.live.get(id);
     if (!live || live.chat.id !== chatId) return false;
     live.task.stopped = true;
+    this.ws.agentWork.cancelWaiting(live.task);
     for (const view of this.ws.interactions.openFor(live.task)) this.ws.interactions.respond(view.id, { action: "cancel" }, false);
     for (const session of live.task.helpers) session.abort().catch(() => {});
     return true;

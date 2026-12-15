@@ -1,10 +1,11 @@
 // Finding and running the command-line tools some model providers are built on (Codex, Claude
 // Code, OpenCode and the ACP agents), and talking to one over its standard input and output.
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
+import { spawnAgent as spawn } from "../agent-work.mjs";
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { createInterface } from "node:readline";
+import { readProvider } from "./lines.mjs";
 
 const windows = process.platform === "win32";
 
@@ -159,14 +160,14 @@ export class StdioRpc {
         resolve(reason);
       };
       this.child.on("error", done);
-      this.child.on("close", () => done());
+      const drained = readProvider(this.child, line => this.receive(line)).catch(done);
+      this.child.on("close", () => drained.then(() => done()));
     });
     this.child.stdin.on("error", () => {});
     this.child.stderr.on("data", (chunk) => {
       this.stderr = (this.stderr + chunk).slice(-8000);
       onStderr?.(String(chunk));
     });
-    createInterface({ input: this.child.stdout }).on("line", (line) => this.receive(line));
   }
   write(message) {
     if (this.closed) throw new Error("The model provider's process has stopped.");
