@@ -449,6 +449,7 @@ export class Subagents {
       stoppedByTool: false,
       abort: async () => {
         record.stoppedByTool = true;
+        this.ws.agentWork.cancelWaiting(task);
         if (record.session) await record.session.abort().catch(() => {});
       },
       promise: null,
@@ -523,7 +524,8 @@ export class Subagents {
       let session, off, rootEventId;
       let failed = false;
       try {
-        if (over()) throw new Error("Subagent stopped before starting.");
+        await this.ws.agentWork.acquire(task, spec.routerWorker ? "router" : "helper");
+        if (over() || this.ws.closing) throw new Error("Subagent stopped before starting.");
         session = await this.ws.openSession(view, bot, run, task);
         record.session = session;
         (task.helpers ??= new Set()).add(session);
@@ -636,7 +638,7 @@ export class Subagents {
       }
     };
 
-    record.promise = execute().then((result) => {
+    record.promise = execute().finally(() => this.ws.agentWork.release(task)).then((result) => {
       if (spec.plan) this.ws.router?.settleDispatch(run, spec.plan, id);
       this.ws.childWork.finish(chat, id, result);
       return result;

@@ -18,7 +18,8 @@ import { projectContext } from "../botkins/session-prompt.mjs";
 import { contentFilterError, isContentFilterError } from "../content-filter.mjs";
 import { PiPackages } from "./packages.mjs";
 import { createHash, randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawnAgent as spawn } from "../../agent-work.mjs";
+import { readProvider } from "../lines.mjs";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -282,7 +283,8 @@ export class PiRpc {
         resolve(reason);
       };
       this.child.on("error", done);
-      this.child.on("close", () => done());
+      const drained = readProvider(this.child, line => this.receive(line)).catch(done);
+      this.child.on("close", () => drained.then(() => done()));
       // If a grandchild (e.g. a stdio MCP server or background command) inherited stdout/stderr,
       // `close` will not fire even after Pi itself has exited. Flush briefly and finish anyway.
       this.child.on("exit", () => {
@@ -296,19 +298,8 @@ export class PiRpc {
       });
     });
     this.child.stdin.on("error", () => {});
-    // Decode as the bytes arrive: a character split across two reads must not become U+FFFD.
-    this.child.stdout.setEncoding("utf8");
     this.child.stderr.setEncoding("utf8");
     this.child.stderr.on("data", (chunk) => (this.stderr = (this.stderr + chunk).slice(-8000)));
-    let buffer = "";
-    this.child.stdout.on("data", (chunk) => {
-      buffer += chunk;
-      for (let at; (at = buffer.indexOf("\n")) >= 0; ) {
-        const line = buffer.slice(0, at).replace(/\r$/, "");
-        buffer = buffer.slice(at + 1);
-        if (line) this.receive(line);
-      }
-    });
   }
   write(message) {
     if (this.closed) throw new Error(this.name + " has stopped.");

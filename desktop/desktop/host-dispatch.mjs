@@ -99,6 +99,7 @@ export class HostDispatch {
     delete row.message;
     if (task) {
       task.stopped = true;
+      this.ws.agentWork.cancelWaiting(task);
       task.wake?.();
       task.sourceReady?.resolve();
       this.ws.interactions.cancel(row.chatId);
@@ -153,6 +154,8 @@ export class HostDispatch {
         await task.sourceReady.promise;
         delete task.intent;
       }
+      if (task.stopped || this.ws.closing) return;
+      await this.ws.agentWork.acquire(task, "helper");
       if (task.stopped || this.ws.closing) return;
       target();
       if (!action && (task.grantsCleared || !grants())) throw new Error("The destination grant expired or was cleared.");
@@ -213,7 +216,7 @@ export class HostDispatch {
       delete row.message;
       this.live.delete(row);
       try { this.ws.save(); }
-      finally { await this.release(task, folder); }
+      finally { await this.release(task, folder).finally(() => this.ws.agentWork.release(task)); }
     }
   }
   async release(task, folder) {

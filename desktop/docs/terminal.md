@@ -1035,6 +1035,10 @@ While the service runs, `botkins config` changes settings through the service. T
 
 ## Operate the service
 
+`botkins doctor --json` reports running and waiting agent work under `health.agentWork`, along with the current limits. Desktop and terminal hosts size these limits from available CPUs and memory. They reduce new starts under pressure and leave room for a person during background work. Helpers and router work have separate limits so a parent can wait for a child. Stop cancels a queued start before it opens a session.
+
+Relay sockets, WebRTC and diagnostic delivery run on separate event loops. A connected phone can still wait for a workspace reply while the workspace is busy. These limits do not reserve physical memory or CPU time from other programs on the computer.
+
 ```sh
 botkins service status
 botkins service start

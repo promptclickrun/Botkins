@@ -1484,8 +1484,7 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
   // after the profile, so `botkins … --json` in the script is this version's command, talking to this service.
   const launcher = process.platform === "win32" ? null : launcherOn(process.env);
   const text = launcher ? 'PATH=' + shellQuoted(dirname(launcher)) + ':"$PATH"; export PATH\n' + entry.script : entry.script;
-  const script = runScript(text, { cwd: folder, env: { ...process.env, ...env } });
-  routines.scripts.add(script);
+  let script;
   // The chat is busy while the script runs, as for a turn: the window shows it working, a schedule
   // or Run now waits, a message is queued, and Stop ends the script (session.abort).
   const task = {
@@ -1499,12 +1498,26 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
     ready: Promise.resolve(null),
     reads: new Set(),
     helpers: [],
-    session: { abort: async () => script.stop() },
+    session: { abort: async () => script ? script.stop() : ws.agentWork.release(task) },
   };
   ws.active.set(chat.id, task);
   ws.save();
-  task.done = script.done.then((result) => {
-    routines.scripts.delete(script);
+  const execute = async () => {
+    try {
+      await ws.agentWork.acquire(task, "turn", true);
+      if (task.stopped || ws.closing) return { exitCode: null, stopped: true };
+      script = runScript(text, { cwd: folder, env: { ...process.env, ...env } });
+      routines.scripts.add(script);
+      return await script.done;
+    } catch (error) {
+      return { exitCode: null, stopped: task.stopped, error: error.message };
+    } finally {
+      routines.scripts.delete(script);
+      ws.agentWork.release(task);
+    }
+  };
+  task.done = execute().then((result) => {
+    if (task.forceFinalized) return;
     step.status = result.exitCode === 0 ? "Done" : "Failed";
     step.label = scriptEnding(result);
     step.output = result.output || "(no output)";
@@ -1517,7 +1530,7 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
     if (!task.stopped && sleepsAgent(result)) {
       Object.assign(run, { noOutput: true, silent: true });
       step.label = "Nothing new: the script let the run end here.";
-    } else if (followUp && !task.stopped) {
+    } else if (followUp && !task.stopped && script) {
       const where = routines.destinationNote(chat, entry.id);
       run.recovery = { extra: [scriptNote(result), where].filter(Boolean).join("\n\n") };
       return ws.startTurn(chat, bot, message, run, false);

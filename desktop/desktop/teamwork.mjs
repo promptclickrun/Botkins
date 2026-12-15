@@ -662,7 +662,15 @@ export class Teamwork {
       const prepared = plan && plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, plan, { body: content, attachments: task.attachments, parentAgentId: entry.id }).catch(() => "") : "";
       const reply = remote
         ? await remoteReply(this.ws, bot, chat, run, task, entry, content, pin)
-        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt + prepared, holder, agent, { selection }));
+        : await this.ws.locked(holder.sessionId, async () => {
+            await this.ws.agentWork.acquire(task, "helper");
+            try {
+              if (task.stopped || task.ended || this.ws.closing) throw new Error("This turn has ended.");
+              return await this.helperTurn(chat, bot, helper, run, task, entry, prompt + prepared, holder, agent, { selection });
+            } finally {
+              this.ws.agentWork.release(task);
+            }
+          });
       entry.reply = this.ws.scrubOutput(reply).slice(0, REPLY_MAX);
       entry.status = "answered";
       return JSON.stringify({ teammate: helper.name, reply: entry.reply });

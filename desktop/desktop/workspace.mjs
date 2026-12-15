@@ -208,6 +208,7 @@ import { ModelHealth, ModelHolds, capabilityParity, healthFailure, isRequestTooL
 import { meterLimit } from "./modeldetails.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
 import { HostDispatch } from "./host-dispatch.mjs";
+import { AgentWork } from "./agent-work.mjs";
 import { NodeHost } from "./node-host.mjs";
 import { createGoalStudyPass } from "./goal-study.mjs";
 import { ComputerUse } from "./computer-use.mjs";
@@ -643,6 +644,7 @@ export class Workspace {
       ...(options?.paymentPollTimeoutMs !== undefined && { pollTimeoutMs: options.paymentPollTimeoutMs }),
     });
     this.interactions = new Interactions(this);
+    this.agentWork = new AgentWork();
     this.active = new Map();
     /** Ephemeral avatar emotes by chat id: { state, botId, at, seq, ttlMs, timer }. */
     this.emotes = new Map();
@@ -1171,6 +1173,7 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    this.agentWork.close();
     this.agentPayments.receipts.close();
     this.shopWallet.close();
     this.agentPayments.plans.close();
@@ -1334,6 +1337,7 @@ export class Workspace {
    */
   turnIntent(task) {
     if (!task) return "";
+    if (this.agentWork.waiting.has(task)) return "Waiting for host capacity";
     if (task.retryReason === "payload" || (task.run?.recovery?.payloadStage && !task.stream)) return "Compacting conversation";
     if (task.retryReason === "filter" || task.retryReason === "failover") return "Trying another model";
     if (task.retry || (task.run?.recovery?.retried && !task.stream)) return "Retrying connection";
@@ -6715,6 +6719,30 @@ export class Workspace {
     return data;
   }
   async turn(chat, bot, prompt, run, task) {
+    const background = isBackgroundTurn(chat, run) || !!(run.taskId || run.workflowRunId || run.widgetId || run.reaction || run.recovery?.proactiveCheck);
+    try {
+      const admitted = this.agentWork.acquire(task, "turn", background);
+      if (this.agentWork.waiting.has(task)) this.notify();
+      await admitted;
+    } catch (error) {
+      if (!this.closing && !task.forceFinalized && this.active.get(chat.id) === task) {
+        this.forceEndRun(chat.id, run, task.stopped ? {} : { status: "Needs you", ending: "failed", detail: error.message });
+      }
+      return;
+    }
+    try {
+      if (task.forceFinalized || task.stopped || this.closing) return;
+      await this.admittedTurn(chat, bot, prompt, run, task);
+    } finally {
+      this.agentWork.release(task);
+    }
+    if (task.retry && !this.closing && !task.stopped && !task.forceFinalized) {
+      const found = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
+      const message = found ? this.rejoined(chat, run, found) : task.message;
+      return this.startTurn(chat, bot, message, run, true);
+    }
+  }
+  async admittedTurn(chat, bot, prompt, run, task) {
     // Never hand isolated history to the router, a shared session, slash commands or group helpers.
     if (chat.isolated || turnGrants(this, chat, task).isolated || isolatedChat(this.teamOf(), chat, task.author?.memberId)) {
       chat.isolated = true;
@@ -6744,11 +6772,6 @@ export class Workspace {
         ? this.executeGroupTurn(chat, prompt, run, task)
         : this.executeTurn(chat, bot, prompt, run, task),
     );
-    if (task.retry && !this.closing && !task.stopped) {
-      const found = chat.messages.find((m) => m.role === "user" && m.runId === run.id);
-      const message = found ? this.rejoined(chat, run, found) : task.message;
-      return this.startTurn(chat, bot, message, run, true);
-    }
   }
 
   /**
@@ -8894,6 +8917,7 @@ export class Workspace {
       if (task.forceFinalized) return false;
       clearTimeout(task.forceStopTimer);
       task.forceFinalized = true;
+      this.agentWork.release(task);
       task.controller?.abort();
       task.stopped = status === "Stopped" || task.stopped;
       task.ended = true;

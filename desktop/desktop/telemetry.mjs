@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { arch as osArch, release } from "node:os";
 import { dirname, join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { Worker, parentPort, workerData } from "node:worker_threads";
 import { writeAtomic } from "./atomic-write.mjs";
 
 export const TELEMETRY_URL = "https://telemetry.botkins.app/v1/batch";
@@ -117,7 +118,7 @@ export class Telemetry {
       deviceClass: this.source === "host" ? "server" : "desktop",
       channel: channel === "dev" ? "dev" : "release",
     };
-    this.state = this.read();
+    this.state = workerData?.telemetryDelivery ? workerData.state : this.read();
   }
 
   read() {
@@ -159,7 +160,7 @@ export class Telemetry {
 
   /** Whether events are recorded and sent now. */
   active() {
-    return !this.trial && this.state.enabled && !this.locked();
+    return !this.trial && this.state.enabled && !this.locked() && (!this.disabled || !Atomics.load(this.disabled, 0));
   }
 
   /** What Settings, About, the phone and `botkins telemetry status` show. */
@@ -202,17 +203,26 @@ export class Telemetry {
       this.state = { ...rest, enabled: true };
     }
     this.save();
-    if (want) this.record("telemetry.toggled", { enabled: true });
+    if (want) {
+      if (this.watching) this.startDelivery();
+      this.record("telemetry.toggled", { enabled: true });
+    }
     return this.status();
   }
 
   /** Queues one event. Unknown names are left for the Worker to drop; nothing here throws. */
-  record(name, props = {}) {
-    if (!this.active()) return;
+  record(name, props = {}, t = this.now()) {
+    if (!this.active() || this.closed) return;
     try {
       const p = {};
       for (const [key, value] of Object.entries(props ?? {})) if (value !== undefined && value !== null) p[key] = value;
-      this.queue.push({ name, t: this.now(), p });
+      if (this.delivery) {
+        if (this.delivery.pending >= MAX_QUEUE) return;
+        this.delivery.worker.postMessage({ name, t, p });
+        this.delivery.pending++;
+        return;
+      }
+      this.queue.push({ name, t, p });
       if (this.queue.length > MAX_QUEUE) this.queue.splice(0, this.queue.length - MAX_QUEUE);
       if (this.queue.length >= BATCH_SIZE) void this.flush();
       else this.schedule();
@@ -270,6 +280,14 @@ export class Telemetry {
       this.discard();
       return;
     }
+    if (this.delivery) {
+      const delivery = this.delivery;
+      if (!delivery.flush) {
+        delivery.flush = Promise.withResolvers();
+        delivery.worker.postMessage({ flush: true });
+      }
+      return delivery.flush.promise;
+    }
     if (!this.queue.length) return;
     const events = this.queue.splice(0, BATCH_SIZE);
     const epoch = this.epoch;
@@ -300,6 +318,44 @@ export class Telemetry {
     return this.sending;
   }
 
+  // Only the runtime uses a delivery worker. Settings, event construction and the
+  // opt-out switch stay local. The worker has no reason to open the settings file.
+  startDelivery() {
+    if (this.delivery || !this.active() || this.closed || this.queue.length || this.sending) return;
+    const disabled = new Int32Array(new SharedArrayBuffer(4));
+    const { source, url, state, session, context } = this;
+    let worker;
+    try {
+      worker = new Worker(new URL(import.meta.url), {
+        execArgv: [], workerData: { telemetryDelivery: true, source, url, state, session, context, disabled },
+      });
+    } catch (error) {
+      console.warn("Telemetry worker unavailable:", errorCode(error));
+      return;
+    }
+    const delivery = this.delivery = { worker, disabled, pending: 0 };
+    worker.on("message", ack => {
+      if (ack === "flushed") {
+        delivery.flush?.resolve();
+        delivery.flush = null;
+      } else delivery.pending--;
+    });
+    worker.on("error", error => console.warn("Telemetry worker stopped:", errorCode(error)));
+    worker.on("exit", () => {
+      delivery.flush?.resolve();
+      if (this.delivery === delivery) this.delivery = null;
+    });
+    worker.unref();
+  }
+
+  stopDelivery() {
+    if (!this.delivery) return;
+    // Invalidate even messages still in transit. Reenabling uses a fresh worker.
+    Atomics.store(this.delivery.disabled, 0, 1);
+    void this.delivery.worker.terminate();
+    this.delivery = null;
+  }
+
   /**
    * Starts listening for what goes wrong in this process: uncaught errors and rejections (as codes) and
    * event-loop stalls of HANG_MS or more. `process` is passed so tests can use their own.
@@ -307,6 +363,7 @@ export class Telemetry {
   watch(proc = process) {
     if (this.watching) return;
     this.watching = true;
+    if (proc === process) this.startDelivery();
     proc.on?.("uncaughtExceptionMonitor", (error) => this.record("crash", { kind: this.source === "host" ? "host" : "main", reason: errorCode(error) }));
     proc.on?.("unhandledRejection", (error) => this.error(error, "unhandled_rejection"));
     try {
@@ -333,10 +390,12 @@ export class Telemetry {
    */
   recheck() {
     if (!this.active()) this.discard();
+    else if (this.watching) this.startDelivery();
   }
 
   /** Sharing went off: drop what waits, stop the timer, and void any retry of a batch already on its way. */
   discard() {
+    this.stopDelivery();
     this.queue = [];
     this.clearTimer();
     this.epoch += 1;
@@ -353,6 +412,23 @@ export class Telemetry {
     let cap;
     await Promise.race([this.flush().catch(() => {}), new Promise((resolve) => (cap = setTimeout(resolve, capMs)))]);
     clearTimeout(cap);
+    this.closed = true;
+    this.stopDelivery();
     this.clearTimer();
   }
+}
+
+if (workerData?.telemetryDelivery) {
+  const { source, url, session, context, disabled } = workerData;
+  const sender = new Telemetry({ dataDir: ".", source, env: {} });
+  Object.assign(sender, { session, context, url, disabled });
+  parentPort.on("message", async ({ flush, name, p, t }) => {
+    if (flush) {
+      await sender.flush();
+      parentPort.postMessage("flushed");
+    } else {
+      sender.record(name, p, t);
+      parentPort.postMessage("received");
+    }
+  });
 }
