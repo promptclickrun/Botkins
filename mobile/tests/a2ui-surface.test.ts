@@ -10,6 +10,7 @@ import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
 import { handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
+import { setDataAtPointer } from "../link-host/a2ui.mjs";
 import { panelSurface, panelText } from "../../desktop/src/shared/legacyCard";
 
 type Calls = {
@@ -299,6 +300,71 @@ test("an FYI stays inline through receipt, fallback and layout changes without c
   await act(async () => screen.root.update(render(question)));
   assert.equal(tree.findAllByType("Tap" as never).filter(n => /^Respond:/.test(n.props.accessibilityLabel)).length, 1);
   assert.deepEqual(calls.actions, []);
+});
+
+test("live approval keeps its modal during delivery, supports retry and releases the live slot once", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const surface = makeSurface({ surfaceId: "publish", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "ApprovalCard", title: "Publish?", approveAction: { event: { name: "publish" } } },
+  ] });
+  let closed = 0, sends = 0;
+  const first = Promise.withResolvers<void>();
+  const live = () => el(A2uiSurface, { chatId: "c", inChat: true, rich: true, surface,
+    liveReview: { open: true, close: () => closed++ }, onAction: async () => { if (++sends === 1) await first.promise; } });
+  const screen = await mount(live());
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const choose = () => act(async () => { tree.findByProps({ title: "Approve" }).props.onPress(); });
+  await choose();
+  assert.equal(tree.findAllByType("Modal" as never).length, 1);
+  assert.equal(closed, 0);
+  await act(async () => first.reject(new Error("Retry this decision")));
+  assert.ok(tree.findByType("Modal" as never));
+  assert.equal(closed, 0);
+  await choose();
+  await act(async () => screen.root.update(live()));
+  assert.equal(closed, 1);
+  assert.equal(sends, 2);
+  assert.equal(screen.root.toJSON(), null);
+});
+
+test("live Keep resolves only its own row without a bot turn and a failed save can be retried", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, pendingDecision } = loadSurface(calls);
+  const row = { component: "ActionRow", title: "Plan", actions: [
+    { id: "change", label: "Change", action: { event: { name: "change_plan" } } },
+    { id: "keep", label: "Keep", nextStatus: "dismissed" },
+  ] };
+  const surface = makeSurface({ surfaceId: "plans", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "Column", children: ["one", "two"] },
+    { ...row, id: "one", status: { "@path": "/one" } }, { ...row, id: "two" },
+  ], dataModel: { one: "pending" } });
+  const save = Promise.withResolvers<void>();
+  const saved: { path: string; value: unknown }[] = [];
+  let closed = 0, attempts = 0;
+  const screen = await mount(el(A2uiSurface, { chatId: "c", inChat: true, rich: true, surface,
+    liveReview: { open: true, close: () => closed++ }, onPatchData: async (_chat, patch) => {
+      if (++attempts === 1) await save.promise;
+      saved.push(patch);
+    } }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const keeps = () => tree.findAllByType("Button" as never).filter(n => n.props.title === "Keep");
+  const choose = () => act(async () => { keeps()[0].props.onPress(); });
+  await choose();
+  await act(async () => save.reject(new Error("Save failed")));
+  assert.equal(keeps().length, 2);
+  await choose();
+  assert.equal(keeps().length, 1);
+  assert.equal(closed, 0);
+  await choose();
+  assert.equal(closed, 1);
+  assert.equal(calls.actions.length, 0);
+  assert.equal(saved.length, 2);
+  let data = surface.dataModel;
+  for (const patch of saved) data = setDataAtPointer(data, patch.path, patch.value);
+  assert.equal(pendingDecision({ ...surface, dataModel: data }), false);
 });
 
 test("a live checkout opens on order detail without triggering the payment or acting on dismissal", async t => {

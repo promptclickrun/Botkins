@@ -11,7 +11,7 @@ function surfaceActions(surface, at, time, rows, superseded, historical) {
   if (surface.workflow?.onAction === "resume" || (surface.surfaceId.startsWith("payment_approval_") && !surface.hostPayment)) return;
   for (const { kind, id, scopePath, shared, dispatch } of pendingA2uiDecisions(surface)) {
     // Only retire conversational prompts from the queue, never approve, submit or close a card.
-    const personal = kind !== "approval" && !dispatch && !surface.workflow && !shared;
+    const personal = kind !== "approval" && !dispatch && !surface.workflow?.onAction && !shared;
     if (superseded && personal) continue;
     const key = keyOf(kind, surface.surfaceId, surface.createdAt, scopePath ? [id, scopePath] : id);
     rows.push({ key, kind, time: surface.createdAt ?? time, at,

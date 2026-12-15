@@ -1851,6 +1851,11 @@ export default function A2uiSurface({
             await triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx);
             return;
           }
+          if (inChat && !preview && !readOnly && (!act.action || isNoopA2uiAction(act.action))) {
+            const { path } = a2uiAnswerField(comp, "status", dataModel, ctx);
+            if (await persistPointerPatches([{ path, value: nextStatus }])) ctx.onDeckStepComplete?.(nextStatus === "dismissed" ? "skipped" : "done");
+            return;
+          }
           if (statusPointer) persistPointerPatch(statusPointer, nextStatus);
           else setLocalRowStatus((prev) => ({ ...prev, [compKey]: { status: nextStatus, label: resolvedLbl } }));
           if (act.action && !isNoopA2uiAction(act.action)) {
