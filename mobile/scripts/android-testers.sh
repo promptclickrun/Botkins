@@ -19,7 +19,7 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}"
 
 npx tsc --noEmit
-npm test
+node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
 npx expo prebuild -p android --clean --no-install
 (cd android && ./gradlew :app:assembleRelease --console=plain)
 
