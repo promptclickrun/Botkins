@@ -158,6 +158,11 @@ test("the service starts on its settings, keeps its folder to itself and answers
   assert.equal(JSON.parse(readFileSync(paths.config, "utf8")).relay.enabled, true);
   await client.call("relay.set", false);
   assert.equal((await client.call("relay.status")).enabled, false);
+  // A paired owner's change must survive unrelated config writes and the next start.
+  running.runtime.link.setRelay({ enabled: true });
+  assert.equal(await client.call("config.get", "relay.enabled"), true);
+  running.runtime.link.setRelay({ enabled: false });
+  assert.equal(JSON.parse(readFileSync(paths.config, "utf8")).relay.enabled, false);
   // What isn't a call is said so. There is no `call` that reaches the app's own calls by name: each has a named call or a command.
   await assert.rejects(client.call("nope"), { code: "UNKNOWN_METHOD" });
   await assert.rejects(client.call("call", "cacheInfo", []), { code: "UNKNOWN_METHOD" });

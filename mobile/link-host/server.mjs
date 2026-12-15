@@ -360,6 +360,7 @@ export class LinkHost extends EventEmitter {
         return device ? this.deviceKey(device) : null;
       },
       relayUrl: () => this.relayUrl(),
+      relayEnabled: () => !!this.relaySettings(),
       snapshot: () => this.lastState(),
       attention: () => this.attention(),
       // A chat's alerts go to its people only: who started it, and who was invited.
@@ -861,8 +862,7 @@ export class LinkHost extends EventEmitter {
     if (this.store.data.locked) throw new Error("This computer's phone link can't be opened here.");
     if (on) {
       // Listening comes first: phone access is only saved as on once it works.
-      await this.listen();
-      this.store.set({ enabled: true });
+      await this.listen({ enable: true });
     } else {
       this.store.set({ enabled: false });
       this.cancelPairing();
@@ -870,7 +870,7 @@ export class LinkHost extends EventEmitter {
     }
     this.emit("status");
   }
-  async listen() {
+  async listen({ enable = false } = {}) {
     if (this.server) return;
     // A peer that connects and says nothing is dropped after 10 seconds, and one address can hold
     // only so many connections, so a single device on the network can't keep every phone out.
@@ -909,6 +909,7 @@ export class LinkHost extends EventEmitter {
     this.port = server.address().port;
     if (this.portOverride === undefined && this.port !== this.store.data.port) this.store.set({ port: this.port });
     this.log("link listening on " + this.port);
+    if (enable) this.store.set({ enabled: true });
     this.applyRelay();
     void this.syncInvites();
     this.spaceLinks.sync();
@@ -979,7 +980,7 @@ export class LinkHost extends EventEmitter {
 
   /** The relay as it applies now ({ url } with a good origin), or null when it is off, switched off or its address is bad. */
   relaySettings() {
-    if (!this.relayOptions || !this.store.data.relay.enabled || this.store.data.locked) return null;
+    if (!this.enabled || !this.relayOptions || !this.store.data.relay.enabled) return null;
     try {
       return { url: cleanRelayUrl(this.relayOptions.url ?? this.store.data.relay.url) };
     } catch {
@@ -1012,7 +1013,8 @@ export class LinkHost extends EventEmitter {
     const next = new RelayHost({
       url: wanted.url,
       key: this.store.relayKey(),
-      serve: (request) => this.serve({ ...request, via: "relay" }),
+      // A frame can wait for a microtask while this relay is switched off or replaced.
+      serve: (request) => this.relayLink === next ? this.serve({ ...request, via: "relay" }) : { status: 503, body: Buffer.alloc(0) },
       onChange: (connected) => {
         this.emit("status");
         this.emit("relay", { connected });
@@ -1111,6 +1113,7 @@ export class LinkHost extends EventEmitter {
     // Switched off: the copies of spaces shared by link leave the relay. Back on: they are put out again.
     this.spaceLinks.sync();
     if (this.relayEntry() !== before) this.endSessions();
+    if (enabled !== undefined) this.emit("relaySetting", next.enabled);
     this.dirty = true;
     this.changed();
     this.emit("status");

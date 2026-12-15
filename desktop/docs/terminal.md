@@ -1014,7 +1014,7 @@ botkins config edit
 | `link.port` | `47610` | The port of the phone link. Needs a restart. |
 | `link.announce` | `true` | Announce the host on the local network. Needs a restart. |
 | `link.addresses` | `[]` | More names or addresses, without a port, to offer phones in a pairing code. Needs a restart. |
-| `relay.enabled` | `false` | Away from home, through the relay. |
+| `relay.enabled` | `true` on new installs | Allows relay connections while phone access is on. Upgrades keep the saved setting. Older hosts without a relay choice stay off. `botkins relay off` keeps pairings and switches the default push service to generic alerts. |
 | `relay.url` | `https://relay.botkins.app` | The address of the relay. |
 | `relay.own` | `false` | The relay at `relay.url` runs on this server, and phones can reach the server only through it. A phone can then turn on screen access through the relay. Use it only for a server like that. Needs a restart. |
 | `providers.only` | `[]` | Start only these providers. Empty means all. Needs a restart. |

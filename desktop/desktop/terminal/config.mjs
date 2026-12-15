@@ -10,7 +10,7 @@
 // each problem: the service doesn't start on a file it only half understands.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { writeAtomic } from "../atomic-write.mjs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { DEFAULT_RELAY_URL, cleanRelayUrl } from "../link/relay.mjs";
 import { DEFAULT_PORT } from "../link/store.mjs";
 import { SOURCES } from "../host/keystore.mjs";
@@ -42,7 +42,7 @@ export const SETTINGS = {
   "link.port": { check: whole(1, 65535), default: DEFAULT_PORT, restart: true, about: "The port the phone link listens on." },
   "link.announce": { check: flag, default: true, restart: true, about: "Announce the host on the local network (Bonjour), so a phone finds it by itself." },
   "link.addresses": { check: list(address, 8), default: [], restart: true, about: "More names or addresses to offer phones in a pairing code, such as a public name or a tailnet address. Phones use the link's port at each." },
-  "relay.enabled": { check: flag, default: false, about: "Away from home: keep one outgoing connection to the Botkins relay, so a phone on another network reaches this host." },
+  "relay.enabled": { check: flag, default: true, about: "Away from home: allow a phone on another network to reach this host through the relay while phone access is on." },
   "relay.url": { check: relayUrl, default: DEFAULT_RELAY_URL, about: "The relay's address." },
   "relay.own": { check: flag, default: false, restart: true, about: "The relay at relay.url runs on this server and is the only way phones reach it, so a phone may turn on screen access through it. Only for a server like that." },
   "providers.only": { check: list(providerId, 20), default: [], restart: true, about: "Start only these model providers. Empty: all of them." },
@@ -86,6 +86,8 @@ export function defaults() {
 export function validate(input) {
   const problems = [];
   const config = defaults();
+  // Partial configs predate the new-install default. Omission never grants consent.
+  config.relay.enabled = false;
   if (!isObject(input)) return { config, problems: ["The config is one JSON object, such as { \"name\": \"Studio server\" }."] };
   const walk = (value, prefix) => {
     for (const [name, inner] of Object.entries(value)) {
@@ -138,19 +140,33 @@ export function changed(before, after) {
 }
 
 /**
- * Reads the config file. A missing file is every default. A file that can't be read as JSON, or
+ * Reads the config file. An existing Link may predate the first config write. A file that can't be read as JSON, or
  * that has a problem, throws an error whose `problems` lists them.
  */
 export function loadConfig(file) {
-  if (!existsSync(file)) return defaults();
-  let input;
+  const present = existsSync(file);
+  let input = {};
   try {
-    input = JSON.parse(readFileSync(file, "utf8"));
+    if (present) input = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
     throw Object.assign(new Error("The config file " + file + " is not JSON: " + error.message), { problems: ["The file is not JSON: " + error.message] });
   }
   const { config, problems } = validate(input);
   if (problems.length) throw Object.assign(new Error("The config file " + file + " has " + (problems.length === 1 ? "a problem" : problems.length + " problems") + ":\n  " + problems.join("\n  ")), { problems });
+  if (input.link?.enabled === undefined || input.relay?.enabled === undefined || input.relay?.url === undefined) {
+    // Never copy the Link file into config: only these three public settings can carry over.
+    let saved;
+    try {
+      saved = JSON.parse(readFileSync(join(dirname(file), "data", "link", "link.json"), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return present ? config : defaults();
+      // Leave an unreadable identity to LinkStore's locked-state handling.
+      saved = {};
+    }
+    if (input.link?.enabled === undefined) config.link.enabled = saved?.enabled === true;
+    if (input.relay?.enabled === undefined) config.relay.enabled = saved?.relay?.enabled === true;
+    if (input.relay?.url === undefined && saved?.relay?.url) config.relay.url = cleanRelayUrl(saved.relay.url);
+  }
   return config;
 }
 
