@@ -9,7 +9,22 @@ type Fence = {
   codePrefix: string;
   before: Tokens;
 };
-export type MarkdownStreamCache = { sourcePrefix: string; tokens: Token[]; fence?: Fence };
+type PlainLine = { paragraph: MarkedTokens.Paragraph; leaf: MarkedTokens.Text; links: unknown };
+export type MarkdownStreamCache = { sourcePrefix: string; tokens: Token[]; fence?: Fence; plain?: PlainLine };
+
+// Extend only a single paragraph which marked already read as literal text. A line break,
+// markup, URL, email or edit goes back through the normal parser, including split "www.".
+const PROSE = /^[\p{L}\p{M}\p{N} ,.!?'"’“”()…–—-]*$/u;
+function extendPlain(text: string, plain: PlainLine) {
+  const before = plain.paragraph.raw;
+  if (!text.startsWith(before) || !PROSE.test(text.slice(before.length)) ||
+      /www\./i.test(text.slice(Math.max(0, before.length - 3)))) return;
+  const leaf = { ...plain.leaf, raw: text, text };
+  const paragraph = { ...plain.paragraph, raw: text, text, tokens: [leaf] };
+  const tokens: Tokens = [paragraph];
+  if (plain.links !== undefined) tokens.links = plain.links;
+  return { tokens, cache: { sourcePrefix: "", tokens: [], plain: { paragraph, leaf, links: plain.links } } };
+}
 
 // Marked handles closing delimiters, indentation and the last newline. Once a content line
 // contains ordinary text, everything up to that point can be represented by a single "x" on
@@ -73,6 +88,10 @@ const REF_DEF = /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[[^\]\n]+\]
 /** Reuse marked's actual tokens up to a proven block boundary. The next pass starts with the
  * blank separator so the lexer retains the same top-level context. */
 export function parseStreamingMarkdown(text: string, lex: MarkdownLex, previous?: MarkdownStreamCache, hasFootnotes = false): { tokens: Token[]; cache?: MarkdownStreamCache } {
+  if (previous?.plain && !hasFootnotes) {
+    const extended = extendPlain(text, previous.plain);
+    if (extended) return extended;
+  }
   if (previous?.fence && !hasFootnotes) {
     const extended = extendFence(text, lex, previous, previous.fence);
     if (extended) return extended;
@@ -85,6 +104,14 @@ export function parseStreamingMarkdown(text: string, lex: MarkdownLex, previous?
   const tailTokens: Tokens = lex(tail);
   const tokens: Tokens = prefix ? [...prefix.tokens, ...tailTokens] : tailTokens;
   if (tailTokens.links !== undefined) tokens.links = tailTokens.links;
+
+  const first = tokens[0];
+  if (!start && tokens.length === 1 && first?.type === "paragraph" && first.raw === text && first.text === text &&
+      first.tokens?.length === 1 && first.tokens[0]?.type === "text" && first.tokens[0].raw === text &&
+      /^\p{L}/u.test(text) && PROSE.test(text) && !/www\./i.test(text)) {
+    const plain = { paragraph: first as MarkedTokens.Paragraph, leaf: first.tokens[0] as MarkedTokens.Text, links: tokens.links };
+    return { tokens, cache: { sourcePrefix: "", tokens: [], plain } };
+  }
 
   let end = 0;
   let count = 0;

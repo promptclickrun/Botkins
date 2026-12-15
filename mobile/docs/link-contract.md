@@ -122,6 +122,8 @@ Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, respon
 
 ## Home Screen widgets (`home-widgets-v1`)
 
+On a computer advertising `widget-wakes-v1`, a phone may include a boolean `customWidget` in the existing `link.push.register` target. False skips content-only wakes when no Custom widget is installed. Changes to the picker still wake the phone. Omission keeps delivery available for older phones. A silent push marked `w: 2` requests widget sync without speculative chat downloads. Other wakes keep the normal notification and device-request path. No widget content or identifier travels in the push.
+
 A `render_widget` draft is a chat card with an optional `widget` and ordinary fallback blocks. A preview does not start a routine. Only a trusted owner device can call `chat.saveWidget(chatId, cardId, options)` in a private owner chat. The host looks up the original card, never accepts replacement items or refresh instructions from the client, and returns `{ id, title }`. `options` contains `title`, `size`, `style`, `showNotes`, `showJoin`, `everyMinutes` and the `revision` seen in the card (zero for a draft). Pass `{ remove: true, revision }` after confirmation to stop the refresh and forget the saved widget. An obsolete revision fails rather than replacing a newer edit. Use the chat's computer. Older clients can still read the fallback blocks.
 
 Only owners receive the `homeWidgets` part. Each row has the card `id`, `chatId`, `updatedAt` in milliseconds, the saved display options, `kind`, optional `source` label and `items`. The host keeps the routine and tool access. A connected refresh can change the items of that widget only. The phone writes display data after an authenticated sync, keyed by computer and widget, without refresh instructions. The launcher controls size and update delivery. Local scores stay on the phone.
@@ -234,6 +236,8 @@ Most of a long turn's bytes are the inputs and outputs of its steps, and a chat 
 A client names the form on every sync and keeps to it: the versions it holds are for that form. A client that does not ask gets whole steps, and a host without the capability ignores the field and sends whole steps, with no `more`.
 
 ### Streaming text
+
+If the host advertises `text-versions-v1`, the client may send `reuseTextVersions: true` with its `link.sync` appends. An answer carrying text may then contain `v: null` and a `versionChanges` object with just the new and changed versions. Merge it into the acknowledged `have` from this request or the last successfully applied answer on this follow. An empty object means no versions changed. A heartbeat omits the object. Epoch changes, removed keys and clients that omit the option keep the complete version map. Text offsets and delivery timing are unchanged.
 
 A host with `stream-appends-v1` accepts an optional `appends` object in the existing `link.sync` argument. Its keys are watched chat IDs (at most four, 1–128 UTF-16 units each). Each value is `{ id: string, stream: number, thinking: number }`. The text ID is 1–128 units and the numbers are non-negative safe integers counting UTF-16 code units held. Send `{}` for a first read. The phone can include this optional field on its first sync and omits it after a host advertises no support. An invalid or unsupported field selects the original full-string `live` format.
 
