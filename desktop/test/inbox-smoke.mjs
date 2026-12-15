@@ -104,7 +104,7 @@ try {
   await category(/Approvals/).press("ArrowDown");
   await expect(category(/Questions/)).toBeFocused();
   await category(/Questions/).press("Enter");
-  await expect(page.getByText("1 of 1", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog").getByText(question.title, { exact: true })).toBeVisible();
   await button("Skip for now").click();
   await expect(category(/Questions/)).toBeFocused();
   await button("New").click();
