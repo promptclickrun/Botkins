@@ -119,7 +119,7 @@ test("validate every profile before launching a batch; never silently run a gene
         try { await run.handler({ tasks: [{ task: "first" }, { task: "second", profile }] }); }
         catch (error) { errors.push(error.message); }
       }
-      await run.handler({ profile: "checker", tasks: [{ task: "Check", profile: "plain" }, { task: "Other" }] });
+      await run.handler({ tasks: [{ task: "Check", profile: "plain" }, { task: "Other" }] });
     },
   });
   await ws.send(chat, "Run a batch");
@@ -128,6 +128,67 @@ test("validate every profile before launching a batch; never silently run a gene
   assert.equal(sent.length, 3);
   assert.match(sent.find(s => s.prompt.endsWith("Task:\nCheck")).prompt, /An extra profile/);
   assert.doesNotMatch(sent.find(s => s.prompt.endsWith("Task:\nOther")).prompt, /An extra profile|Check the sources first/);
+});
+
+test("a batch profile supplies the prompt and tool limits unless a task names its own profile", async t => {
+  const { ws, chat, sent } = await setup(t, {
+    extra: { "agents/writer.md": "---\ntools: [Write]\n---\nDraft the brief." },
+    respond: async session => {
+      if (session.spec.temporary) return "done";
+      await launch(session).handler({ profile: "checker", tasks: [
+        { task: "First" }, { task: "Middle", profile: "writer" }, { task: "Last" },
+      ] });
+    },
+  });
+  await ws.send(chat, "Run a mixed batch");
+  assert.equal(sent.length, 4, ws.state.runs[0].detail);
+  for (const name of ["First", "Last"]) {
+    const child = sent.find(s => s.prompt.endsWith(`Task:\n${name}`));
+    assert.match(child.prompt, /Check the sources first/);
+    assert.doesNotMatch(child.prompt, /Draft the brief/);
+    assert.deepEqual(child.session.spec.profileTools, new Set(["read", "grep"]));
+  }
+  const override = sent.find(s => s.prompt.endsWith("Task:\nMiddle"));
+  assert.match(override.prompt, /Draft the brief/);
+  assert.doesNotMatch(override.prompt, /Check the sources first/);
+  assert.deepEqual(override.session.spec.profileTools, new Set(["write"]));
+});
+
+test("invalid defaults and overrides reject the whole batch before any child starts", async t => {
+  const errors = [];
+  const { ws, chat, sent } = await setup(t, { respond: async session => {
+    if (session.spec.temporary) return "unexpected child";
+    for (const args of [
+      { profile: "missing", tasks: [{ task: "First", profile: "checker" }, { task: "Second" }] },
+      { profile: "missing", tasks: [{ task: "Only", profile: "checker" }] },
+      { profile: "checker", tasks: [{ task: "First" }, { task: "Second", profile: "missing" }] },
+    ]) {
+      try { await launch(session).handler(args); } catch (error) { errors.push(error.message); }
+    }
+  } });
+  await ws.send(chat, "Check invalid batch profiles");
+  assert.equal(errors.length, 3, ws.state.runs[0].detail);
+  for (const error of errors) assert.match(error, /profile/i);
+  assert.equal(sent.length, 1);
+  assert.equal(ws.state.runs[0].agents?.length ?? 0, 0);
+});
+
+test("a batch loses its default profile if the plugin is disabled while planning the last task", async t => {
+  let refused, planned = 0;
+  const { ws, chat, sent, plugin } = await setup(t, { respond: async session => {
+    if (session.spec.temporary) return "unexpected child";
+    try { await launch(session).handler({ profile: "checker", tasks: [{ task: "First" }, { task: "Last" }] }); }
+    catch (error) { refused = error.message; }
+  } });
+  ws.router.planDispatch = async () => {
+    if (++planned === 2) await ws.plugins.setEnabled(plugin.id, false);
+    return null;
+  };
+  await ws.send(chat, "Start a batch");
+  assert.equal(planned, 2);
+  assert.match(refused, /profile/i);
+  assert.equal(sent.length, 1);
+  assert.equal(ws.state.runs[0].agents?.length ?? 0, 0);
 });
 
 test("a missing channel profile does not inherit the owner's cached commands", async t => {

@@ -168,7 +168,7 @@ export class Subagents {
     const profileField = profiles.length ? { profile: {
       type: "string",
       enum: profiles.map(p => p.name),
-      description: "Optional plugin profile. " + profiles.map(p => `${p.name}: ${p.description}`).join("; ").slice(0, 4000),
+      description: "Optional plugin profile. A task's profile overrides the batch default. " + profiles.map(p => `${p.name}: ${p.description}`).join("; ").slice(0, 4000),
     } } : {};
     return [
       defineTool("subagent_run", {
@@ -290,7 +290,7 @@ export class Subagents {
     const specs = isBatch
       ? args.tasks
       : typeof args.task === "string" && args.task.trim()
-        ? [{ task: args.task, profile: args.profile, label: args.label, model: args.model, cwd: args.cwd, readonly: args.readonly, expecting: args.expecting, constraints: args.constraints, reasoning_effort: args.reasoning_effort, pattern: args.pattern }]
+        ? [args]
         : null;
     if (!specs) throw new Error("Provide `task` (for one subagent) or a non-empty `tasks` array (for parallel subagents).");
     if (specs.length > MAX_PARALLEL) throw new Error(`You can launch at most ${MAX_PARALLEL} parallel subagents in one call.`);
@@ -300,6 +300,28 @@ export class Subagents {
       throw new Error(`You can launch at most ${MAX_SUBAGENTS} subagents in one reply (already launched ${bucket.size}).`);
     }
 
+    // Check even a default overridden by every item. A typo must not launch a partial
+    // batch or silently fall back to an unrestricted worker.
+    const resolveProfile = (name, label) => {
+      const profile = typeof name === "string" && task.pluginAgents?.get(name.toLowerCase());
+      if (!profile) {
+        throw new Error(`${label}: that plugin profile isn't available in this turn.`);
+      }
+      if (profile.body.length > TASK_MAX) throw new Error(`${label}: the plugin profile is too long.`);
+      return profile;
+    };
+    const defaultProfile = args.profile === undefined ? undefined : resolveProfile(args.profile, isBatch ? "Batch" : "Subagent #1");
+    const profiles = specs.map((item, i) => isBatch && item?.profile !== undefined
+      ? resolveProfile(item.profile, `Subagent #${i + 1}`) : defaultProfile);
+    // Authorizing verifies the installed snapshots. Do it once for the whole batch
+    // on each side of async model selection, not once for every task.
+    const checkProfiles = () => {
+      if (profiles.some(Boolean) && (!task.pluginAuthorized?.() || !this.ws.accessForTurn(chat, task).plugins)) {
+        throw new Error("The selected plugin profiles are no longer available.");
+      }
+    };
+    checkProfiles();
+
     // Validate all specs up front before spawning anything.
     const prepared = [];
     for (let i = 0; i < specs.length; i++) {
@@ -307,15 +329,7 @@ export class Subagents {
       const body = typeof item.task === "string" ? item.task.trim() : "";
       if (!body) throw new Error(`Subagent #${i + 1} is missing a non-empty task.`);
       if (body.length > TASK_MAX) throw new Error(`Keep each subagent task under ${TASK_MAX.toLocaleString("en-US")} characters.`);
-      const requested = item.profile;
-      let profile;
-      if (requested !== undefined) {
-        profile = typeof requested === "string" && task.pluginAgents?.get(requested.toLowerCase());
-        if (!profile || !task.pluginAuthorized?.() || !this.ws.accessForTurn(chat, task).plugins) {
-          throw new Error(`Subagent #${i + 1}: that plugin profile isn't available in this turn.`);
-        }
-        if (profile.body.length > TASK_MAX) throw new Error(`Subagent #${i + 1}: the plugin profile is too long.`);
-      }
+      const profile = profiles[i];
       const label = cleanLine(item.label, LABEL_MAX) || profile?.name.slice(0, LABEL_MAX) || (isBatch ? `Subagent ${i + 1}` : "Subagent");
       if (item.pattern !== undefined && !ROUTER_PATTERNS.includes(item.pattern)) throw new Error(`Subagent #${i + 1}: pattern is single, cascade or critique.`);
       // A router draft would run in a separate session without this profile.
@@ -338,15 +352,7 @@ export class Subagents {
       if (plan?.selection && !named) modelOverride = plan.selection;
       // An effort with no model named: the routed, default or parent model must offer it, else say so (never claim it ran).
       if (effort && !named) modelOverride = await withEffort(this.ws, modelOverride ?? this.ws.effectiveModel(chat), effort);
-      if (profile) {
-        // Validate the route without opening a session. Workspace checks again at open
-        // in case the person changes harnesses while the batch is being prepared.
-        modelOverride ??= this.ws.effectiveModel(chat);
-        const runner = this.ws.harness.runner(modelOverride);
-        if (runner?.id !== "botkins" || runner.engineFor?.() !== "next") {
-          throw new Error(`Subagent #${i + 1}: choose a model that runs on Botkins Latest for this plugin profile.`);
-        }
-      }
+      if (profile) modelOverride ??= this.ws.effectiveModel(chat);
       if (!plan && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: pattern needs a Botkins Router chat. Leave it out here.`);
       const folderOverride = resolveSubagentFolder(this.ws, chat, item.cwd);
       prepared.push({
@@ -363,7 +369,16 @@ export class Subagents {
     }
 
     this._assertActive(chat, run, task);
-
+    checkProfiles();
+    // Check the selected routes together, before launching even the first worker.
+    // Workspace checks again when opening each child's session.
+    for (const [i, spec] of prepared.entries()) {
+      if (!spec.profile) continue;
+      const runner = this.ws.harness.runner(spec.modelOverride);
+      if (runner?.id !== "botkins" || runner.engineFor?.() !== "next") {
+        throw new Error(`Subagent #${i + 1}: choose a model that runs on Botkins Latest for this plugin profile.`);
+      }
+    }
     const handles = prepared.map((spec) => this._spawn(chat, bot, run, task, bucket, spec));
     // A routed child that runs Cascade or Critique: its read-only pre-work then the child (see _spawn's `plan`).
 
