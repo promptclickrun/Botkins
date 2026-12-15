@@ -193,6 +193,8 @@ function lookupIcon(name: string): typeof Info | null {
 
 type RenderCtx = {
   scopePath: string;
+  decisionAction?: boolean;
+  decisionPreview?: boolean;
   itemIndex?: number;
   modalOpener?: () => void;
   suppressTriggerAction?: boolean;
@@ -640,6 +642,19 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
       )}
     </View>
   );
+}
+
+function DecisionText({ children }: { children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const { colors } = useTheme();
+  return <View>
+    <Tap accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)}
+      style={{ flexDirection: "row", alignItems: "center", minHeight: 44, gap: space.sm }}>
+      <T variant="subhead" weight="600" color="accentText">{expanded ? "Hide details" : "Show full text"}</T>
+      <ChevronDown size={16} color={colors.accentText} style={{ transform: [{ rotate: expanded ? "180deg" : "0deg" }] }} />
+    </Tap>
+    {expanded && <View style={{ gap: space.md }}>{children}</View>}
+  </View>;
 }
 
 export function A2uiSurface(props: Props) {
@@ -1264,8 +1279,8 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
   // hides Wallet on iOS and can leave the checkout promise waiting forever.
   if (panel) return panel;
   const chatCard = inChat && !preview && surface.state !== "dismissed" && surface.state !== "dispatched";
-  const review = (title: string, body: ReactNode, actions?: ReactNode) => (
-    <ReviewSheet title={title} actions={actions}>
+  const review = (title: string, body: ReactNode, actions?: ReactNode, previewContent?: ReactNode, choices?: string[], bodyHasTitle = true) => (
+    <ReviewSheet title={title} actions={actions} preview={previewContent} choices={choices} bodyHasTitle={bodyHasTitle}>
       {body}
       {!!error && <T variant="footnote" color="danger">{error}</T>}
     </ReviewSheet>
@@ -1415,7 +1430,8 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
         )}
       </View>
     );
-    return chatCard && summary.actions.length && !walletDone ? review(summary.lines[0] || "Review request", plain) : plain;
+    return chatCard && summary.actions.length && !walletDone ? review(summary.lines[0] || "Review request", plain, undefined,
+      summary.lines.slice(1).map((line, index) => <T key={index} variant="subhead">{line}</T>), summary.actions.map(action => action.label)) : plain;
   }
 
   const renderChildren = (children: unknown, ctx: RenderCtx, depth: number, itemStyle?: any): ReactNode => {
@@ -2128,7 +2144,14 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
             {typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
           </View>
         );
-        return chatCard && comp.id === effectiveRootId && actions ? review(title, body, actions) : <>{body}{actions}</>;
+        const approvalPreview = <>
+          {ctx.decisionPreview && <T variant="headline">{title}</T>}
+          {!!risk && <Badge label={`${risk} risk`} tone={risk === "high" ? "danger" : risk === "medium" ? "warning" : "success"} />}
+          {!!summary && <T variant="subhead">{summary}</T>}
+        </>;
+        if (ctx.decisionPreview) return approvalPreview;
+        return chatCard && comp.id === effectiveRootId && actions ? review(title, body, actions, approvalPreview,
+          [comp.approveAction ? approveLabel : "", comp.rejectAction ? rejectLabel : ""].filter(Boolean)) : <>{body}{actions}</>;
       }
       case "ScheduleStrip": {
         const compKey = scopedId(comp.id, ctx.scopePath);
@@ -5831,7 +5854,13 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
             </Tap>}
           </View>;
         });
-        return chatCard && comp.id === effectiveRootId ? review(questions[0].prompt, body, actions) : <>{body}{actions}</>;
+        const prompts = questions.map((question, index) => <View key={question.id} style={{ gap: space.xs }}>
+          {(ctx.decisionPreview || index > 0) && <T variant="subhead" weight="600">{question.prompt}</T>}
+          {!!question.description && <T variant="subhead">{question.description}</T>}
+          <T variant="footnote" color="muted">{question.options.map(option => option.label).join("  ·  ")}</T>
+        </View>);
+        if (ctx.decisionPreview) return <View style={{ gap: space.md }}>{prompts}</View>;
+        return chatCard && comp.id === effectiveRootId ? review(questions[0].prompt, body, actions, prompts) : <>{body}{actions}</>;
       }
       default:
         return null;
@@ -5857,6 +5886,10 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
       case "Text": {
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
+        if (chatCard && ["caption", "meta", "body"].includes(variant)) {
+          const detail = variant !== "body";
+          return <T variant={detail ? "footnote" : "subhead"} color={detail ? "muted" : "ink"} accessibilityLabel={a11yLabel} style={flexStyle}>{text}</T>;
+        }
         if (variant === "eyebrow") {
           return (
             <T
@@ -6168,9 +6201,13 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
           <Button
             title={copiedId === comp.id ? "Copied" : !answered && optState === "sent" ? "Sent" : baseTitle}
             icon={answered || optState === "sent" ? Check : undefined}
-            variant={variant}
-            size="sm"
-            style={{ borderRadius: 999 }}
+            variant={ctx.decisionAction ? (variant === "primary" ? "accent" : "ghost") : variant}
+            wide={ctx.decisionAction}
+            wrapLabel={ctx.decisionAction}
+            size={ctx.decisionAction && variant === "primary" ? "md" : "sm"}
+            style={ctx.decisionAction ? (variant === "primary" ? { minHeight: 48, borderRadius: radius.pill } : {
+              minHeight: 44, borderRadius: 0, paddingHorizontal: 0, justifyContent: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong,
+            }) : { borderRadius: 999 }}
             loading={busyId === comp.id || optState === "sending"}
             disabled={disabled}
             accessibilityLabel={a11yLabel || baseTitle}
@@ -6225,7 +6262,7 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
                 color: colors.ink,
                 paddingHorizontal: space.sm,
                 paddingVertical: space.xs,
-                minHeight: variant === "longText" ? 72 : 38,
+                minHeight: variant === "longText" ? 72 : chatCard ? 44 : 38,
               }}
             />
             {checkErrs.length > 0 && (
@@ -6554,7 +6591,8 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
       </View>;
       const controls = actions.filter(id => ids.includes(id));
       const buttons = renderChildren(controls, ctx, startDepth);
-      return chatCard && controls.length && !walletDone ? review(labelOfChild("title", ctx) || "Checkout", body, buttons) : <>{body}{buttons}</>;
+      return chatCard && controls.length && !walletDone ? review(labelOfChild("title", ctx) || "Checkout", body, buttons,
+        renderChildren(ids.filter(id => ["site", "status"].includes(id) || details.includes(id)), ctx, startDepth)) : <>{body}{buttons}</>;
     }
     return renderNode(effectiveRootId, { scopePath: "", isRoot: true }, startDepth);
   };
@@ -6619,19 +6657,53 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
     };
     const interactive = rootKind === "CardDeck" ? isActionable(effectiveRootComp) : surface.components.some(isActionable);
     if (interactive) {
-      const title = summarizeA2uiSurface({ ...surface, dataModel }).lines[0];
-      // Pin a terminal action group without separating controls from the fields they edit.
+      const summary = summarizeA2uiSurface({ ...surface, dataModel });
+      const title = summary.lines[0] || "Review request";
+      const choices = summary.actions.map(action => action.label);
+      // Only mount display nodes in the feed. Fields, app views and consent controls belong to the sheet.
       if (rootKind === "Column" && Array.isArray(effectiveRootComp.children)) {
         const children = effectiveRootComp.children;
+        const depth = effectiveRootId === "root" ? 0 : 1;
+        const first = byId.get(children[0]);
+        const hasHeading = first?.component === "Text" && ["h1", "h2", "h3", "eyebrow"].includes(String(first.variant)) && !!labelOfChild(first.id, ctx).trim();
+        const ids = hasHeading ? children.slice(1) : children;
+        const display = ids.filter(id => {
+          const node = byId.get(id);
+          if (!node) return false;
+          if (node.component === "Row" && Array.isArray(node.children)) return node.children.every(child => ["Badge", "StatusBadge", "Text"].includes(byId.get(child)?.component ?? ""));
+          return ["Text", "Badge", "StatusBadge", "Metric", "QuestionCard", "ApprovalCard"].includes(node.component);
+        });
         const footer = byId.get(children[children.length - 1]);
-        const buttons = footer?.component === "Row" && Array.isArray(footer.children) && footer.children.length > 0
-          && footer.children.every(id => byId.get(id)?.component === "Button");
-        if (children.length > 1 && footer && (footer.component === "Button" || buttons)) {
-          const depth = effectiveRootId === "root" ? 0 : 1;
-          return review(title || "Review request", renderChildren(children.slice(0, -1), ctx, depth), renderNode(footer.id, ctx, depth + 1));
-        }
+        const buttons = footer?.component === "Button" ? [footer.id] : footer?.component === "Row" && Array.isArray(footer.children)
+          && footer.children.every(id => byId.get(id)?.component === "Button") ? footer.children : [];
+        const links = summary.actions.filter(action => buttons.includes(action.componentId) && action.action?.functionCall?.["@call"] === "openUrl" && !action.confirm);
+        const inline = <>{renderChildren(display, { ...ctx, decisionPreview: true }, depth)}
+          {links.map(link => <View key={link.componentId}>{renderNode(link.componentId, ctx, depth + 1)}</View>)}
+        </>;
+        const primary = buttons.filter(id => byId.get(id)?.variant === "primary");
+        const pinned = primary.length === 1 ? primary[0] : buttons.length === 1 ? buttons[0] : undefined;
+        const actionCtx = { ...ctx, decisionAction: true };
+        const bodyIds = buttons.length ? ids.slice(0, -1) : ids;
+        // Fold only the uninterrupted prose already visible in chat, never a field or a consent step.
+        const start = hasHeading && buttons.length ? bodyIds.findIndex(id => {
+          const node = byId.get(id);
+          return node?.component === "Text" && (!node.variant || node.variant === "body") && labelOfChild(id, ctx).length > 300;
+        }) : -1;
+        const end = start < 0 ? -1 : bodyIds.findIndex((id, index) => index > start && byId.get(id)?.component !== "Text");
+        const body = <>
+          {start < 0 ? renderChildren(bodyIds, ctx, depth) : <>
+            {renderChildren(bodyIds.slice(0, start), ctx, depth)}
+            <DecisionText>{renderChildren(bodyIds.slice(start, end < 0 ? undefined : end), ctx, depth)}</DecisionText>
+            {end >= 0 && renderChildren(bodyIds.slice(end), ctx, depth)}
+          </>}
+          {!!buttons.length && <View>{renderChildren(buttons.filter(id => id !== pinned), actionCtx, depth)}</View>}
+        </>;
+        if (links.length && links.length === buttons.length && bodyIds.every(id => display.includes(id) && !isActionable(byId.get(id)!))) return <InlineCard>{content}</InlineCard>;
+        return review(hasHeading ? labelOfChild(children[0], ctx) : "Review request", body,
+          pinned ? renderNode(pinned, actionCtx, depth + 1) : undefined, inline,
+          summary.actions.filter(action => byId.get(action.componentId)?.component === "Button" && !links.includes(action)).map(action => action.label), false);
       }
-      return review(title || "Review request", content);
+      return review(title, content, undefined, summary.lines.slice(1).map((line, index) => <T key={index} variant="subhead">{line}</T>), choices);
     }
     return <InlineCard>{content}</InlineCard>;
   }

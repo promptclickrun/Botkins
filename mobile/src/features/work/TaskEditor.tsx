@@ -1161,7 +1161,8 @@ function StatusActions({
   }
   if (task.status === "review")
     return (
-      <ReviewSheet title={task.title} actions={askingNote ? <>
+      <ReviewSheet title={task.title} preview={!!task.result && <Markdown text={task.result} size="small" />}
+        choices={["Approve", "Request changes"]} actions={askingNote ? <>
         <Button title="Send back" disabled={reviewing || !note.trim()} onPress={() => void submitReview("changes_requested", "Sent back", note.trim())} />
         <Button title="Move to Later" variant="secondary" disabled={reviewing} onPress={() => move("later", "Moved to Later", note.trim() ? { note: note.trim() } : undefined)} />
         <Button title="Cancel" variant="ghost" disabled={reviewing} onPress={() => setAskingNote(false)} />
@@ -1169,7 +1170,6 @@ function StatusActions({
         <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} />
         <Button title="Request changes" variant="secondary" disabled={reviewing} wrapLabel onPress={() => setAskingNote(true)} />
       </>}>
-        <T variant="title2">{task.title}</T>
         {!!task.result && <Markdown text={task.result} />}
         {askingNote && <Field label="Changes requested" placeholder="Tell the assignee what to change" value={note} onChangeText={setNote} area />}
       </ReviewSheet>

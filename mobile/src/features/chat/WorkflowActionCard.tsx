@@ -213,6 +213,10 @@ export function WorkflowActionCard({ chatId, card, rich, onOpenChat }: Props) {
       )}
     </View>
   );
-  if (actions && card.needsYou) return <ReviewSheet title={card.title} actions={actions}>{body}</ReviewSheet>;
+  if (actions && card.needsYou) return <ReviewSheet title={card.title} actions={actions} bodyHasTitle
+    choices={card.dispatch ? [dispatchLabel, "Dismiss"] : ["Dismiss"]} preview={<>
+      {!!card.subtitle && <T variant="subhead">{card.subtitle}</T>}
+      {compactLines(card.blocks).map((line, index) => <T key={index} variant="subhead">{line}</T>)}
+    </>}>{body}</ReviewSheet>;
   return <InlineCard>{body}{actions}</InlineCard>;
 }

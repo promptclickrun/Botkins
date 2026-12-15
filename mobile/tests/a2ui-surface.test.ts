@@ -165,6 +165,7 @@ function loadSurface(
       chatId: string;
       surface: A2uiSurfaceData;
       rich: boolean;
+      inChat?: boolean;
       spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
       onOpenChat?: (chatId: string) => void;
       onOpenSpace?: (spaceId: string, panelKey?: string) => void;
@@ -294,6 +295,47 @@ test("a follow-up can delete and replace a mounted chat surface", async (t) => {
   assert.equal(screen.root.toJSON(), null);
   await act(async () => { screen.root.update(render(false)); });
   assert.ok(screen.root.toJSON());
+});
+
+test("chat shows the complete review before opening, with one sheet title and only the primary action pinned", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const title = "FAQ update";
+  const detail = "The published answer is out of date. ".repeat(10).trim();
+  const surface = makeSurface({
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    dataModel: { detail, note: "" },
+    components: [
+      { id: "root", component: "Card", child: "body" },
+      { id: "body", component: "Column", children: ["header", "state", "copy", "note", "actions"] },
+      { id: "header", component: "Text", variant: "h3", text: title },
+      { id: "state", component: "Badge", label: "Needs review" },
+      { id: "copy", component: "Text", text: { "@path": "/detail" } },
+      { id: "note", component: "TextField", label: "Note", value: { "@path": "/note" } },
+      { id: "actions", component: "Row", children: ["change", "approve"] },
+      { id: "change", component: "Button", labelTemplate: "Request changes", action: { event: { name: "change" } } },
+      { id: "approve", component: "Button", variant: "primary", labelTemplate: "Approve", action: { event: { name: "approve" } } },
+    ],
+  });
+  const screen = await mount(el(A2uiSurface, { surface, chatId: "test", rich: true, inChat: true }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const labels = tree.findAllByType("T" as never).map(node => node.props.children);
+  for (const label of [title, detail, "Request changes, Approve"]) assert.ok(labels.includes(label), label);
+  assert.equal(tree.findByType("Badge" as never).props.label, "Needs review");
+  assert.equal(tree.findAllByType("TextInput" as never).length, 0);
+  assert.equal(tree.findAllByType("Button" as never).length, 0);
+  await act(async () => tree.findByProps({ accessibilityLabel: `Review: ${title}` }).props.onPress());
+  const modal = tree.findByType("Modal" as never);
+  const [body, footer] = modal.findAllByType("ScrollView" as never);
+  assert.equal(body.findAllByType("T" as never).filter(node => node.props.children === title).length, 1);
+  assert.equal(body.findByType("Button" as never).props.title, "Request changes");
+  assert.equal(footer.findByType("Button" as never).props.title, "Approve");
+  await act(async () => body.findByType("TextInput" as never).props.onChangeText("Check wording"));
+  await act(async () => body.find(node => node.props.accessibilityState?.expanded === false).props.onPress());
+  assert.ok(body.findAllByType("T" as never).some(node => node.props.children === detail));
+  assert.equal(body.findByType("TextInput" as never).props.value, "Check wording");
+  assert.deepEqual(calls.actions, []);
 });
 
 function makeSurface(overrides: Partial<A2uiSurfaceData> = {}): A2uiSurfaceData {

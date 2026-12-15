@@ -193,7 +193,7 @@ function NeedCard({
           </T>
         </View>
       </Tap>
-      {!!said && (
+      {!review && !!said && (
         <View style={{ borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm + 2, backgroundColor: review ? colors.sunken : colors.warningSoft }}>
           <T variant="subhead" color="ink2" numberOfLines={4}>
             {said}
@@ -202,7 +202,8 @@ function NeedCard({
       )}
       <View style={{ flexDirection: review ? "column" : "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
         {review ? (
-          <ReviewSheet title={task.title} actions={feedback !== undefined ? <>
+          <ReviewSheet title={task.title} preview={<T variant="subhead">{said || task.body}</T>}
+            choices={[gate?.approve ?? "Approve", ...(!gate || gate.sendBack ? [gate?.sendBack ?? "Request changes"] : [])]} actions={feedback !== undefined ? <>
             <Button title="Send back" disabled={!!busy || !feedback.trim()} onPress={() => void sendBack()} />
             <Button title="Cancel" variant="secondary" disabled={!!busy} onPress={() => setFeedback(undefined)} />
           </> : <>

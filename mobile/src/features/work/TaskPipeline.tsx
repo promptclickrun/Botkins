@@ -92,7 +92,8 @@ export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly, onAp
             <T variant="footnote" color="ink2">
               {words.prompt + (task.gate.waitingOn.length ? " Waiting on " + task.gate.waitingOn.map((a) => actorDisplayName(a, bots, people)).join(", ") + "." : "")}
             </T>
-            {!readOnly && <ReviewSheet title={task.title} actions={sending ? <>
+            {!readOnly && <ReviewSheet title={task.title} preview={<T variant="subhead">{task.result || task.body}</T>}
+              choices={words.sendBack ? [words.approve, words.sendBack] : [words.approve]} actions={sending ? <>
               <Button title={words.sendBack ?? "Send back"} disabled={busy || !note.trim()} loading={busy} onPress={() => void decide("send_back")} />
               <Button title="Cancel" variant="secondary" disabled={busy} onPress={() => setSending(false)} />
             </> : <>

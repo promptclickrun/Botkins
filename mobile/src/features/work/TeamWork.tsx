@@ -75,7 +75,7 @@ function Checklist({ project }: { project: Project }) {
 
 function SharedReview({ task, online }: { task: BotTask; online: boolean }) {
   const [note, setNote] = useState("");
-  return <ReviewSheet title={task.title} actions={<>
+  return <ReviewSheet title={task.title} preview={<T variant="subhead">{task.result || task.body}</T>} choices={["Return to Later", "Approve"]} actions={<>
     <Button variant="secondary" title="Return to Later" disabled={!online || !note.trim()} onPress={() => void attempt(api.moveTask(task.id, "later", { note: note.trim() }))} />
     <Button title="Approve" disabled={!online} onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} />
   </>}>

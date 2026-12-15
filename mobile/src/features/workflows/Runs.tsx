@@ -118,7 +118,8 @@ function RunCard({ run, nodes, canUse, canApprove, canManage, isOwner, open, onT
       </Tap>
 
       {run.status === "waiting_approval" && pendingApproval && canApprove && (
-        <ReviewSheet key={pendingApproval.nodeId} title={pendingApproval.label} actions={
+        <ReviewSheet key={pendingApproval.nodeId} title={pendingApproval.label} bodyHasTitle
+          preview={<T variant="subhead">{pendingApproval.message}</T>} choices={["Approve", "Reject"]} actions={
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
             <Button title="Approve" onPress={() => respond("approved")} />
             <Button title="Reject" variant="secondary" onPress={() => respond("rejected")} />

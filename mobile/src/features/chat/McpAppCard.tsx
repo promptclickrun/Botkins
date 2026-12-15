@@ -64,7 +64,7 @@ type Props = { chatId: string; card: Card; rich: boolean };
 export function McpAppCard({ chatId, card, rich }: Props) {
   const supported = usePart("meta")?.capabilities.includes("mcp-apps-v1");
   if (!rich || !supported) return <InlineCard><Summary card={card} /></InlineCard>;
-  return <ReviewSheet label="Open" title={card.title || card.tool}>
+  return <ReviewSheet label="Open" title={card.title || card.tool} preview={!!card.summary && <T variant="subhead">{card.summary}</T>}>
     <AppView chatId={chatId} card={card} />
   </ReviewSheet>;
 }

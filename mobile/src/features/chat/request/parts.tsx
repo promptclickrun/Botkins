@@ -33,12 +33,12 @@ export function useReveal() {
 
 // Put the modal below ordinary draft state but above native fields and measurements.
 export const RequestRow = createContext<string | undefined>(undefined);
-type FrameProps = { children: ReactNode; actions?: ReactNode; room: number; review?: boolean; deny?: () => void };
+type FrameProps = { children: ReactNode; actions?: ReactNode; room: number; review?: boolean; deny?: () => void; preview?: ReactNode; choices?: string[] };
 
 export function Frame(props: FrameProps) {
   const title = useContext(RequestRow);
   const body = <ScrollFrame {...props} />;
-  return title ? <ReviewSheet framed title={title}>{body}</ReviewSheet> : body;
+  return title ? <ReviewSheet framed title={title} preview={props.preview} choices={props.choices}>{body}</ReviewSheet> : body;
 }
 
 /** One scroll position for the entire draft. Never mount consent actions before review. */

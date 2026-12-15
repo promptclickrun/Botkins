@@ -44,17 +44,22 @@ export function InlineCard({ children }: { children: ReactNode }) {
 
 type ReviewProps = { title: string; children: ReactNode; actions?: ReactNode; label?: string; framed?: boolean };
 
-export function ReviewSheet({ title, children, actions, label = "Review", framed }: ReviewProps) {
+export function ReviewSheet({ title, children, actions, label = "Review", framed, preview, choices, bodyHasTitle }: ReviewProps & {
+  preview?: ReactNode; choices?: string[]; bodyHasTitle?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const { colors } = useTheme();
   return <>
-    <Tap accessibilityRole="button" accessibilityLabel={`${label}: ${title}`} onPress={() => { Keyboard.dismiss(); setOpen(true); }}
-      style={{ flexDirection: "row", alignItems: "center", minHeight: 54, gap: space.md, paddingVertical: space.sm,
-        borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>
-      <T variant="headline" numberOfLines={2} style={{ flex: 1 }}>{title}</T>
-      <T variant="subhead" weight="600" color="accentText">{label}</T>
-    </Tap>
-    {open && <DecisionModal title={title} actions={actions} framed={framed} close={() => setOpen(false)}>{children}</DecisionModal>}
+    <InlineCard>
+      <T variant="headline" weight="700">{title}</T>
+      {preview}
+      <Tap accessibilityRole="button" accessibilityLabel={`${label}: ${title}`} accessibilityHint={choices?.join(", ")} onPress={() => { Keyboard.dismiss(); setOpen(true); }}
+        style={{ minHeight: 44, justifyContent: "center", alignItems: "center", borderRadius: radius.lg, backgroundColor: colors.accentSoft, padding: space.md, gap: space.xs }}>
+        <T variant="subhead" weight="600" color="accentText">{label === "Review" ? "Respond" : label}</T>
+        {!!choices?.length && <T variant="footnote" color="ink2" center>{choices.join(", ")}</T>}
+      </Tap>
+    </InlineCard>
+    {open && <DecisionModal title={bodyHasTitle ? "" : title} actions={actions} framed={framed} close={() => setOpen(false)}>{children}</DecisionModal>}
   </>;
 }
 
@@ -63,8 +68,8 @@ export function DecisionModal({ title, children, actions, framed, close, closeLa
   const safe = useSafeAreaInsets();
   const nested = useContext(InsideDecision);
   const heading = <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: nested ? 0 : space.lg, gap: space.sm }}>
-    <T variant="subhead" weight="600" color="accentText" numberOfLines={2} style={{ flex: 1 }}>{title}</T>
-    <Tap accessibilityLabel={closeLabel} accessibilityRole="button" onPress={close} style={{ padding: 12 }}><X size={20} color={colors.ink} /></Tap>
+    <View style={{ flex: 1 }}>{!!title && <T variant="headline" weight="700">{title}</T>}</View>
+    <Tap accessibilityLabel={closeLabel} accessibilityRole="button" onPress={close} style={{ padding: 12, backgroundColor: colors.sunken, borderRadius: radius.xl }}><X size={20} color={colors.ink} /></Tap>
   </View>;
   // Catalog dialogs and staged pickers inside a mixed card share the parent's scroll.
   if (nested) return <View style={{ gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>
@@ -80,9 +85,9 @@ export function DecisionModal({ title, children, actions, framed, close, closeLa
         paddingBottom: Math.max(space.md, safe.bottom), paddingLeft: safe.left, paddingRight: safe.right }}>
         <FrostLayer />
         <View style={{ width: 46, height: 4, borderRadius: 2, backgroundColor: colors.lineStrong, alignSelf: "center", marginTop: space.sm }} />
-        {heading}
+        {framed ? heading : null}
         {framed ? children : <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={false}
-          contentContainerStyle={{ padding: space.lg, gap: space.md }}>{children}</ScrollView>}
+          contentContainerStyle={{ paddingVertical: space.md, gap: space.md }}>{heading}<View style={{ paddingHorizontal: space.lg, gap: space.md }}>{children}</View></ScrollView>}
         {!!actions && <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: "42%", flexGrow: 0, flexShrink: 0, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}
           contentContainerStyle={{ paddingHorizontal: space.lg, paddingVertical: space.sm, gap: space.sm }}>{actions}</ScrollView>}
       </View>
