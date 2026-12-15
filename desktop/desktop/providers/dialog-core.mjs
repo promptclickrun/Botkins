@@ -4,7 +4,7 @@
 // Both share the same refusal rules, validation and answer shapes, so a dialog answers the
 // same way on either harness.
 import { DETACHED_NOTE } from "../interactions.mjs";
-import { dialogForm, formData } from "./pi/dialog-form.mjs";
+import { dialogForm, formData } from "./shared/dialog-form.mjs";
 
 export const DIALOG_METHODS = new Set(["select", "input", "editor", "confirm", "form"]);
 export const cancelled = { cancelled: true };

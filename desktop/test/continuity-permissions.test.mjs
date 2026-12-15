@@ -27,7 +27,7 @@ import { createDeferralBridge } from "../desktop/tool-defer.mjs";
 import { readWorkspace } from "../desktop/workspace-file.mjs";
 import { authorize, defaultTeam, OWNER_DEVICE_ONLY } from "../desktop/link/team.mjs";
 import { describeRequest as describeClaudeRequest } from "../desktop/providers/claude/index.mjs";
-import { describeToolCall as describePiToolCall } from "../desktop/providers/pi/permissions.mjs";
+import { describeToolCall as describePiToolCall } from "../desktop/providers/shared/permissions.mjs";
 import { describeRequest as describeCopilotRequest } from "../desktop/providers/copilot/permissions.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
 

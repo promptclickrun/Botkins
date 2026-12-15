@@ -23,7 +23,7 @@ import { OpenCodeProvider } from "./providers/opencode/index.mjs";
 import { AcpProvider } from "./providers/acp/index.mjs";
 import { PiProvider } from "./providers/pi/index.mjs";
 import { BotkinsHarnessProvider } from "./providers/botkins/index.mjs";
-import { NextEngine } from "./providers/botkins/next/index.mjs";
+import { BotkinsEngine } from "./providers/botkins/default/index.mjs";
 import { keyedProviders } from "./providers/keyed/index.mjs";
 import { ACP_AGENTS } from "./providers/acp/agents.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
@@ -427,15 +427,14 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     ...ACP_AGENTS.map((agent) => new AcpProvider({ ...agent, dataDir: join(dataDir, agent.id), bridge, version: host.version })),
     // OpenRouter, Azure Foundry and an OpenAI endpoint, on a key kept in the vault (desktop/providers/keyed). Off until set up.
     ...keyedProviders({ dataDir: join(dataDir, "keyed"), vault: () => workspace?.vault }),
-    // Pi-compatible harnesses for the other providers' models (desktop/harness), not model providers.
+    // Standalone Pi is independent of the two built-in harnesses.
     pi,
-    // The Botkins harness: Next engine by default (providers/botkins/next), or Standard (Pi's libraries in one host process).
-    // Its engine is the person's choice (Settings › Harness › Harness engine).
+    // Botkins runs the customized OpenCode V2 engine by default. Only Botkins legacy runs on Pi.
     new BotkinsHarnessProvider({
       dataDir: join(dataDir, "botkins-harness"),
       packages: pi.packages,
       engine: () => workspace?.state?.settings?.harnessEngine ?? DEFAULT_HARNESS_ENGINE,
-      next: new NextEngine({ dataDir: join(dataDir, "botkins-harness"), bridge }),
+      mainEngine: new BotkinsEngine({ dataDir: join(dataDir, "botkins-harness"), bridge }),
     }),
   ];
   // BOTKINS_PROVIDERS=copilot,claude keeps only those (in that list's order here), for tests

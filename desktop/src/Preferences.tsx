@@ -2,7 +2,7 @@ import { saveChatDisplay } from "./chatDisplay";
 import { projectRef, threadProjects } from "./threadProject";
 import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
-import { CACHE_WARMING_HELP, CODE_MODE_HELP, HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP } from "./shared/harnessEngine";
+import { CACHE_WARMING_HELP, CODE_MODE_HELP, HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP, harnessEngineForHost, harnessEngineOf } from "./shared/harnessEngine";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { BotAvatar } from "./Avatar";
@@ -40,7 +40,7 @@ const HARNESS_HELP: Record<HarnessId, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
   provider: "Each model uses its provider's own command-line tools.",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
-  botkins: "Botkins' default harness for every model and plan, powered by the Latest engine (Copilot Auto uses Copilot SDK).",
+  botkins: "Botkins' default harness for every model and plan (Copilot Auto uses Copilot SDK).",
 };
 
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
@@ -166,6 +166,8 @@ const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string> = {
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
 export function HarnessSettings({ settings, change, fail, setup = true, windows = false }: Props & { setup?: boolean; windows?: boolean }) {
   const harness: HarnessId = isKnownHarness(settings.harness) ? settings.harness : "botkins";
+  // An older computer reports and accepts "next" and "standard"; show the new names and answer in its own.
+  const engine = harnessEngineOf(settings.harnessEngine);
   const toolLoading = settings.toolLoading ?? "auto";
   const toolTimeout = settings.toolCallTimeoutMinutes ?? 15;
   const timeoutChoices = TOOL_TIMEOUT_CHOICES.includes(toolTimeout)
@@ -210,18 +212,18 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
           </details>
         </div>
       </div>
-      {harness === "botkins" && settings.harnessEngine !== undefined && (
+      {harness === "botkins" && engine !== undefined && (
         <div className="set-row">
           <div className="set-label">
             <span className="set-name">Harness engine</span>
-            <small>{HARNESS_ENGINE_HELP[settings.harnessEngine]}</small>
+            <small>{HARNESS_ENGINE_HELP[engine]}</small>
           </div>
           <div className="set-control">
-            <Choices label="Harness engine" value={settings.harnessEngine} options={HARNESS_ENGINE_CHOICES} onChange={(harnessEngine) => void change({ harnessEngine }).catch(fail)} />
+            <Choices label="Harness engine" value={engine} options={HARNESS_ENGINE_CHOICES} onChange={(next) => void change({ harnessEngine: harnessEngineForHost(next, settings.harnessEngine) }).catch(fail)} />
           </div>
         </div>
       )}
-      {harness === "botkins" && settings.harnessEngine === "next" && settings.codeMode !== undefined && (
+      {harness === "botkins" && engine === "botkins" && settings.codeMode !== undefined && (
         <SwitchRow
           label="Code Mode"
           help={CODE_MODE_HELP}
@@ -229,7 +231,7 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
           onChange={(codeMode) => void change({ codeMode }).catch(fail)}
         />
       )}
-      {harness === "botkins" && settings.harnessEngine === "next" && settings.cacheWarming !== undefined && (
+      {harness === "botkins" && engine === "botkins" && settings.cacheWarming !== undefined && (
         <SwitchRow
           label="Keep chats warm"
           help={CACHE_WARMING_HELP}

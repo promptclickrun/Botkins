@@ -257,9 +257,16 @@ function pluginsPart(plugins) {
  */
 export function baseParts(state, info, looks = {}, link = {}) {
   const active = Object.keys(state.streams ?? {});
+  // Keep the original Link enum until the protocol negotiates engine names. Older
+  // phones and remote desktops otherwise show the default even on Botkins legacy.
+  // Never rewrite the host's saved preference or send a setting an older host lacks.
+  const settings = state.settings ?? {};
+  const engine = settings.harnessEngine;
   return {
     meta: info,
-    settings: state.settings ?? {},
+    settings: engine === "botkins" || engine === "legacy"
+      ? { ...settings, harnessEngine: engine === "botkins" ? "next" : "standard" }
+      : settings,
     // The Proactive agent: the computer's switch, and each proactive bot's settings and log (desktop/link/team.mjs cuts it for a member).
     proactive: state.proactive ?? { enabled: false, bots: {} },
     bots: (state.bots ?? []).map((bot) => (looks[bot.id] ? { ...bot, look: looks[bot.id] } : bot)),

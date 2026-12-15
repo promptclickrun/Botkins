@@ -1,5 +1,5 @@
 // Pi plan sync: `update_plan` with optional explicit dependencies, warm-session and recovery
-// persistence, and Workspace parity with Copilot (desktop/providers/pi/plan.mjs, desktop/providers/pi/index.mjs).
+// persistence, and Workspace parity with Copilot (desktop/providers/shared/plan.mjs, desktop/providers/pi/index.mjs).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PI_ID, PiProvider } from "../desktop/providers/pi/index.mjs";
-import { PLAN_INSTRUCTIONS, PLAN_LIMIT, checkedPlan, toTodoResult } from "../desktop/providers/pi/plan.mjs";
+import { PLAN_INSTRUCTIONS, PLAN_LIMIT, checkedPlan, toTodoResult } from "../desktop/providers/shared/plan.mjs";
 import { mapTodos } from "../desktop/canvas.mjs";
 import { Workspace } from "./starter.mjs";
 import { Providers } from "../desktop/providers/index.mjs";

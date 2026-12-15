@@ -7,7 +7,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PiProvider, pluginAlias } from "../desktop/providers/pi/index.mjs";
+import { PiProvider } from "../desktop/providers/pi/index.mjs";
+import { pluginAlias } from "../desktop/providers/shared/runtime.mjs";
 import { pluginServerName, pluginSession } from "../desktop/plugin-runtime.mjs";
 
 const skip = process.platform === "win32" && "The stand-in is a shell script.";

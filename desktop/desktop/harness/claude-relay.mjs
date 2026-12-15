@@ -637,7 +637,7 @@ export function transformMessagesBody(payload, queried, { systemPrompt = null, o
   }
   out = stableRequestContext(out, queried);
   out = pinMessageBreakpoint(out, queried);
-  // The longer cache a Next session asked for (gateway.mjs), on the marks Claude Code really sends.
+  // The longer cache a Botkins session asked for (gateway.mjs), on the marks Claude Code really sends.
   if (cacheTtl) out = upgradeCacheTtl(out, cacheTtl);
   return out;
 }

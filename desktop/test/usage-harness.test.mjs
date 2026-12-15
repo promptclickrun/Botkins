@@ -32,6 +32,14 @@ test("a turn's harness is the one it recorded, else its provider's own program, 
   assert.deepEqual(["botkins", "copilot", "pi", "claude", "codex", "opencode", "grok", "unknown", "something-new"].map(harnessLabel), ["Botkins", "Copilot", "Pi", "Claude Code", "Codex", "OpenCode", "Grok", "Unknown", "something-new"]);
 });
 
+test("old and new engine names group together and standalone Pi remains distinct", () => {
+  const runs = ["next", "standard", "botkins", "legacy", "pi"].map((harness) => run(harness, { model: "opus", provider: "claude", harness }, { input: 100 }));
+  const options = { days: 7, now, timeZone: "UTC" };
+  const report = usageReport({ ...state, runs }, options);
+  assert.deepEqual(report.byHarness.map(h => [h.label, h.turns]), [["Botkins", 2], ["Botkins legacy", 2], ["Pi", 1]]);
+  for (const harness of ["next", "standard"]) assert.equal(usageReport({ ...state, runs }, { ...options, harness }).totals.turns, 2);
+});
+
 test("the report has a row per harness, largest first, and names every harness for the picker", () => {
   const all = report();
   assert.equal(all.harness, undefined);

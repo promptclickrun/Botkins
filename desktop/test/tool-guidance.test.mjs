@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { PLAN_INSTRUCTIONS, updatePlanTool } from "../desktop/providers/pi/plan.mjs";
+import { PLAN_INSTRUCTIONS, updatePlanTool } from "../desktop/providers/shared/plan.mjs";
 import { DEVICE_TOOLS } from "../desktop/link/device.mjs";
 
 const firstLine300 = (description) => String(description ?? "").split("\n")[0].slice(0, 300);

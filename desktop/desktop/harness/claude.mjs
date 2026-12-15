@@ -936,7 +936,7 @@ function failure(code, detail) {
  *                         the request.
  * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
  * @param options.cacheTtl The time to live ("1h") the relay gives each cache mark of the request
- *                         Claude Code sends: a Next session's longer cache (gateway.mjs). Null keeps Claude Code's own.
+ *                         Claude Code sends: a Botkins session's longer cache (gateway.mjs). Null keeps Claude Code's own.
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
 export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, onDispatch, cacheTtl = null, handoverMs = HANDOVER_MS }) {

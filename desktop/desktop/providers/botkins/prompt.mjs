@@ -1,5 +1,7 @@
-/** How the Botkins harness names itself in the opening line of the system prompt. */
-export const HARNESS_IDENTITY = "the Botkins harness inside the Botkins Agent app";
+import { transportLabel } from "../../harness/connections.mjs";
+
+export const HARNESS_IDENTITY = "You are running on the Botkins harness.";
+export const LEGACY_IDENTITY = "You are running on the Botkins legacy harness (Pi-based).";
 
 /** Normalizes a model selection or id string down to its lowercase bare model slug (without provider prefixes or `:tags`). */
 function bareModelId(model) {
@@ -181,7 +183,7 @@ function extractToolNames(toolsBlock) {
   return names;
 }
 
-function buildIdentitySection({ unattended, autonomous, profile, modelLabel, coding }) {
+function buildIdentitySection({ unattended, autonomous, profile, modelLabel, transport, legacy, coding }) {
   const modeLine = unattended
     ? "You are running in unattended mode. Nobody is watching this run; the user will review your work later. You must work on the task until it is completed. Do not stop to ask questions or request confirmation - make reasonable assumptions and proceed autonomously. Complete the entire task before finishing."
     : autonomous
@@ -234,7 +236,11 @@ function buildIdentitySection({ unattended, autonomous, profile, modelLabel, cod
   ].join("\n");
 
   const parts = [
-    `You are an AI agent running inside ${HARNESS_IDENTITY}.`,
+    [
+      legacy ? LEGACY_IDENTITY : HARNESS_IDENTITY,
+      [modelLabel && `Model: ${modelLabel}.`, transport && `Transport: ${transport}.`].filter(Boolean).join(" "),
+      "The model transport is not the harness. The harness runs your tools and agent loop inside the Botkins Agent app.",
+    ].filter(Boolean).join("\n"),
     modeLine,
     toneBlock,
     ...(coding ? [searchAndDelegation, toolEfficiency] : [toolEfficiency]),
@@ -242,9 +248,7 @@ function buildIdentitySection({ unattended, autonomous, profile, modelLabel, cod
 
   if (modelLabel) {
     parts.push(
-      `Powered by <model name="${modelLabel}" id="${modelLabel}" />.\n` +
-      `When asked which model you are or what model is being used, reply with something like: "I'm powered by ${modelLabel}."\n` +
-      `If the model was changed during the conversation, acknowledge the change and respond accordingly.`,
+      `When asked which model you are, say "I'm powered by ${modelLabel}." If the model changed during the conversation, acknowledge the change.`,
     );
   }
 
@@ -514,7 +518,7 @@ export function botkinsHarnessPrompt({ tools, rules, cwd, project, skills } = {}
     : (options.model?.model ? String(options.model.model).trim() : "");
 
   const sections = [
-    buildIdentitySection({ unattended, autonomous, profile, modelLabel, coding }),
+    buildIdentitySection({ unattended, autonomous, profile, modelLabel, transport: transportLabel(options.model?.source), legacy: options.legacy, coding }),
     tools,
     rules,
     cwd,

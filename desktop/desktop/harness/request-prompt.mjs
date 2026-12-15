@@ -21,11 +21,11 @@ function engineDateFrame(item, next) {
 }
 
 /** Replace system content at the final model boundary, preserving the protocol and cache settings. */
-export function setRequestPrompt(body, api, prompt, { next = false } = {}) {
+export function setRequestPrompt(body, api, prompt, { removeDateFrames = false } = {}) {
   const responses = api === "responses";
   const items = responses ? body.input : body.messages;
   const history = Array.isArray(items)
-    ? items.filter((item, i) => !isSystem(item) && !(next && !responses && engineDateFrame(item, items[i + 1])))
+    ? items.filter((item, i) => !isSystem(item) && !(removeDateFrames && !responses && engineDateFrame(item, items[i + 1])))
     : items;
   const instructions = typeof body.instructions === "string";
   const system = body.system;
@@ -67,7 +67,7 @@ export function setOutputSchema(body, api, schema) {
   if (api === "chat") body.response_format = { type: "json_schema", json_schema: format };
 }
 
-/** The final request hook shared by the Standard engine and the standalone Pi extension. */
+/** The final request hook shared by the Botkins legacy harness and the standalone Pi extension. */
 export function restorePiPrompt({ payload }, ctx, prompt, outputSchema) {
   if (!prompt || !payload || typeof payload !== "object") return;
   const format = ctx?.model?.api;
