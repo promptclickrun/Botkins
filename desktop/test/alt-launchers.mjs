@@ -2049,6 +2049,14 @@ try {
     const errBefore = compactErrors.length;
     try {
       await compactPage.evaluate((s) => window.mountAlt(s), item.spec);
+      if (item.host === "task-drawer-review") {
+        const drawer = compactPage.locator("aside.task-drawer");
+        await expect(drawer.locator(".frost-launcher")).toContainText(item.spec.task.title);
+        const header = drawer.locator(".task-updates-card .task-drawer-card-head");
+        const title = await header.locator("span").first().boundingBox();
+        const controls = await header.locator(".task-update-kind-group").boundingBox();
+        assert.ok(title && controls && title.y + title.height <= controls.y + 1, "compact update controls need their own line");
+      }
       const trigger = compactPage.locator(item.triggerSel).first();
       await trigger.waitFor();
       await trigger.scrollIntoViewIfNeeded();
