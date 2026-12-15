@@ -10,7 +10,7 @@ import { AppState, StyleSheet, View } from "react-native";
 import type { ConnectCard as Card, ConnectStatus } from "@/link/types";
 import { useMember, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { AppLogo, Button, radius, space, T, useTheme } from "@/ui";
+import { AppLogo, Button, InlineCard, ReviewSheet, space, T, useTheme } from "@/ui";
 
 /** What the card says under the app's name, and its button, for each state (the desktop's words). */
 const WORDS: Record<ConnectStatus, { line: (name: string) => string; button?: string }> = {
@@ -55,10 +55,10 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
 
   const done = card.status === "connected";
   const line = member && !done && card.status !== "unavailable" ? "Waiting for the computer's owner to connect " + card.name + "." : card.note || words.line(card.name);
-  return (
+  const body = (
     <View
       accessible={false}
-      style={{ flexDirection: "row", alignItems: "center", gap: space.md, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: space.lg }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.line, paddingVertical: space.md }}
     >
       <AppLogo name={card.name} uri={card.logo} size={40} />
       <View style={{ flex: 1, gap: 2 }}>
@@ -72,7 +72,10 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
           </T>
         </View>
       </View>
-      {!member && words.button && <Button title={words.button} size="sm" variant={card.status === "needed" ? "primary" : "secondary"} loading={busy} disabled={busy || !online} onPress={() => void press()} accessibilityLabel={words.button + ", " + card.name} />}
     </View>
   );
+  if (member || !words.button) return <InlineCard>{body}</InlineCard>;
+  return <ReviewSheet title={`Connect ${card.name}`} actions={
+    <Button title={words.button} loading={busy} disabled={busy || !online} onPress={() => void press()} accessibilityLabel={words.button + ", " + card.name} />
+  }>{body}</ReviewSheet>;
 }

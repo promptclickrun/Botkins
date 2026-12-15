@@ -17,7 +17,7 @@ test("phone question panel sends only the selected external decision to the orig
     "react-native": { ...native, AccessibilityInfo: { announceForAccessibility() {} } },
     "react-native-reanimated": { default: { View: "View" }, __esModule: true, FadeInDown: { duration() {} } },
     "lucide-react-native": icons,
-    "@/ui": { ...ui, haptic: { success() {} }, lift() {}, BreathDot: "Dot" },
+    "@/ui": { ...ui, haptic: { success() {} }, FrostLayer: "FrostLayer", BreathDot: "Dot" },
     "@/ui/shownText": { shownText: String },
     "@/state/store": { useApp: (select: (state: object) => unknown) => select({}) },
     "@/state/link": { api: { respond: async (...args: unknown[]) => { sent.push(args); } }, attempt: (p: Promise<boolean>) => p },
@@ -31,13 +31,29 @@ test("phone question panel sends only the selected external decision to the orig
   });
   const request = { kind: "question", id: "inbox-q", chatId: "chat", botId: "pip", time: 1,
     title: "External agent Juniper asks: @Pip Choose a cover", choices: ["Blue", "Green"], freeform: false };
-  const screen = await mount(el(RequestPanel, { request, count: 1, maxHeight: 640 }));
-  const root = screen.root.root;
+  const screen = await mount(el(RequestPanel, { request, count: 1, maxHeight: 640, onFold() {} }));
+  let root = screen.root.root;
   const send = () => root.findAllByType("Button").find(button => button.props.title.startsWith("Send"))!;
   assert.ok(send().props.disabled);
   await act(async () => root.findAllByType("ChoiceRow")[1].props.onPress());
   await act(async () => send().props.onPress());
   assert.deepEqual(sent, [["inbox-q", { action: "answer", value: "Green" }]]);
+  const multi = { ...request, id: "form", questions: [
+    { id: "color", prompt: "Color?", options: [{ label: "Green" }], allowCustom: false },
+    { id: "cover", prompt: "Cover?", options: [{ label: "Linen" }], allowCustom: false },
+  ] };
+  const render = (folded: boolean) => el(RequestPanel, { key: multi.id, request: multi, count: 1, maxHeight: 640, folded, onFold() {} });
+  await act(async () => screen.root.update(render(false)));
+  root = screen.root.root;
+  assert.equal(root.findAllByType("ChoiceRow").length, 2);
+  await act(async () => root.findAllByType("ChoiceRow")[1].props.onPress());
+  assert.equal(send().props.disabled, true);
+  await act(async () => screen.root.update(render(true)));
+  await act(async () => screen.root.update(render(false)));
+  assert.equal(root.findAllByType("ChoiceRow")[1].props.selected, true);
+  await act(async () => root.findAllByType("ChoiceRow")[0].props.onPress());
+  await act(async () => { send().props.onPress(); send().props.onPress(); });
+  assert.deepEqual(sent.slice(1), [["form", { action: "answer", answers: { color: "Green", cover: "Linen" } }]]);
   await screen.unmount();
 });
 

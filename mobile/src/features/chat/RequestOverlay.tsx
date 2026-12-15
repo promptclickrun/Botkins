@@ -15,13 +15,13 @@ export function RequestOverlay({ folded, fallbackHeight, topInset, ...panel }: P
   const { colors } = useTheme();
   const [height, setHeight] = useState(0);
   return (
-    <View accessibilityViewIsModal onAccessibilityEscape={panel.onFold}
+    <View accessibilityViewIsModal={!folded} onAccessibilityEscape={panel.onFold}
       onLayout={folded ? undefined : event => setHeight(Math.floor(event.nativeEvent.layout.height))}
-      style={[StyleSheet.absoluteFill, { display: folded ? "none" : "flex", justifyContent: "flex-end", alignItems: "center", padding: space.sm }]}>
+      style={[StyleSheet.absoluteFill, { display: folded ? "none" : "flex", justifyContent: "flex-end", alignItems: "center" }]}>
       <Pressable accessibilityLabel="Minimize request" accessibilityRole="button" onPress={panel.onFold}
         style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
       <View style={{ width: "100%", maxWidth: 560, flexShrink: 1 }}>
-        <RequestPanel {...panel} maxHeight={Math.max(120, (height || fallbackHeight) - topInset - 2 * space.sm)} />
+        <RequestPanel {...panel} folded={folded} maxHeight={Math.max(120, (height || fallbackHeight) - topInset - 2 * space.sm)} />
       </View>
     </View>
   );

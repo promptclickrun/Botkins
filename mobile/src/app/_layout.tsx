@@ -28,7 +28,7 @@ import { loadProfile, useProfile } from "@/state/profile";
 import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { DemoBanner } from "@/features/pair/DemoBanner";
 import { chatRouteId } from "@/features/chat/chatNavigation";
-import { backdropBaseColor, EdgeSwipeHost, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
+import { backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
 import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { PerfProbe } from "@/dev/PerfProbe";
@@ -193,6 +193,7 @@ export default function RootLayout() {
         <ThemeProvider value={navigation}>
           {demo && <DemoBanner />}
           <EdgeSwipeHost>
+          <DecisionBackdrop>
           <Stack screenOptions={page} screenLayout={settingsLayout}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
             <Stack.Protected guard={!paired} redirectTo="/">
@@ -422,6 +423,7 @@ export default function RootLayout() {
               <Stack.Screen name="setup" options={tall} />
             </Stack.Protected>
           </Stack>
+          </DecisionBackdrop>
           </EdgeSwipeHost>
           <ToastHost />
         </ThemeProvider>

@@ -13,6 +13,7 @@ export { Button, IconButton } from "./Button";
 export { ColorPicker } from "./ColorPicker";
 export { Field } from "./Field";
 export { Frost, type FrostProps } from "./Frost";
+export { DecisionBackdrop, DecisionModal, FrostLayer, InlineCard, ReviewSheet } from "./Decision";
 export { Glass, type GlassProps, hasGlass } from "./Glass";
 export { haptic } from "./haptics";
 export { HoldMenu } from "./HoldMenu";

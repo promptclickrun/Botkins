@@ -28,6 +28,7 @@ import {
   Button,
   Chip,
   EmptyState,
+  Field,
   Group,
   IconButton,
   IconTile,
@@ -36,6 +37,7 @@ import {
   Loading,
   Mascot,
   radius,
+  ReviewSheet,
   Row,
   space,
   T,
@@ -118,6 +120,16 @@ function NeedCard({
   const offerBypass = !member && canOfferEnableBypassAndRetry(task, project);
 
   const gate = task.gate ? gateActions(task) : null;
+  const [feedback, setFeedback] = useState<string>();
+  const sendBack = async () => {
+    const note = feedback?.trim();
+    if (!note || busy) return;
+    setBusy("send_back");
+    const result = task.gate ? api.taskStageGate(task.id, "send_back", note)
+      : canReviewApi ? api.reviewTask(task.id, "changes_requested", note) : api.moveTask(task.id, "ready", { note });
+    if (await attempt(result.then(() => true), "Sent back")) setFeedback(undefined);
+    setBusy(null);
+  };
   const approve = async () => {
     if (busy) return;
     setBusy("approve");
@@ -188,12 +200,19 @@ function NeedCard({
           </T>
         </View>
       )}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
+      <View style={{ flexDirection: review ? "column" : "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
         {review ? (
-          <>
-            <Button title={gate?.sendBack ?? "Request changes"} variant="secondary" size="sm" disabled={!!busy} onPress={() => openTask(task.id)} />
-            <Button title={gate?.approve ?? "Approve"} size="sm" loading={busy === "approve"} disabled={!!busy} onPress={() => void approve()} />
-          </>
+          <ReviewSheet title={task.title} actions={feedback !== undefined ? <>
+            <Button title="Send back" disabled={!!busy || !feedback.trim()} onPress={() => void sendBack()} />
+            <Button title="Cancel" variant="secondary" disabled={!!busy} onPress={() => setFeedback(undefined)} />
+          </> : <>
+            {(!gate || gate.sendBack) && <Button title={gate?.sendBack ?? "Request changes"} variant="secondary" disabled={!!busy} onPress={() => setFeedback("")} />}
+            <Button title={gate?.approve ?? "Approve"} loading={busy === "approve"} disabled={!!busy} onPress={() => void approve()} />
+          </>}>
+            {!!gate && <T>{gate.prompt}</T>}
+            <T selectable>{said || task.body || task.title}</T>
+            {feedback !== undefined && <Field label="What needs to change?" value={feedback} onChangeText={setFeedback} area />}
+          </ReviewSheet>
         ) : task.status === "blocked" ? (
           <>
             {!!task.chatId && <Button title="Open chat" variant="secondary" size="sm" disabled={!!busy} onPress={() => openChat(task.chatId!)} />}

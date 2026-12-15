@@ -8,7 +8,7 @@ import { openChat } from "@/features/chat/navigate";
 import type { Bot, BotTask } from "@/link/types";
 import { useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Badge, Button, Chip, Field, Group, Label, radius, Row, space, T, Tap, tint, useTheme } from "@/ui";
+import { Button, Chip, Field, InlineCard, Label, radius, ReviewSheet, space, T, Tap, tint, useTheme } from "@/ui";
 import { gateActions, gateLabel, outcomeLabel, pipelinesFor, shortDuration, stageProgress, type TaskPipeline } from "./pipelines";
 import { actorDisplayName, type PersonOption } from "./taskViews";
 
@@ -45,7 +45,7 @@ export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly, onAp
       if (decision === "approve") onApproved();
     }
   };
-  const history = [...(task.stageHistory ?? [])].reverse().slice(0, 10);
+  const history = [...(task.stageHistory ?? [])].reverse();
   return (
     <View style={{ gap: space.md }}>
       <View style={{ padding: space.md, gap: space.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
@@ -92,38 +92,33 @@ export function TaskPipelinePanel({ task, pipeline, bots, people, readOnly, onAp
             <T variant="footnote" color="ink2">
               {words.prompt + (task.gate.waitingOn.length ? " Waiting on " + task.gate.waitingOn.map((a) => actorDisplayName(a, bots, people)).join(", ") + "." : "")}
             </T>
-            {!readOnly &&
-              (sending ? (
-                <View style={{ gap: space.sm }}>
-                  <Field label="Note" placeholder="What should change? Its bot continues in the same chat or worktree." value={note} onChangeText={setNote} area />
-                  <View style={{ flexDirection: "row", gap: space.sm }}>
-                    <Button title="Cancel" variant="secondary" onPress={() => setSending(false)} style={{ flex: 1 }} />
-                    <Button title={words.sendBack ?? "Send back"} disabled={busy || !note.trim()} loading={busy} onPress={() => void decide("send_back")} style={{ flex: 1 }} />
-                  </View>
-                </View>
-              ) : (
-                <View style={{ flexDirection: "row", gap: space.sm }}>
-                  {words.sendBack && <Button title={words.sendBack} variant="secondary" disabled={busy} onPress={() => setSending(true)} style={{ flex: 1 }} />}
-                  <Button title={words.approve} icon={task.gate.reason === "bring_in" ? GitMerge : Check} loading={busy} disabled={busy} onPress={() => void decide("approve")} style={{ flex: 1 }} />
-                </View>
-              ))}
+            {!readOnly && <ReviewSheet title={task.title} actions={sending ? <>
+              <Button title={words.sendBack ?? "Send back"} disabled={busy || !note.trim()} loading={busy} onPress={() => void decide("send_back")} />
+              <Button title="Cancel" variant="secondary" disabled={busy} onPress={() => setSending(false)} />
+            </> : <>
+              <Button title={words.approve} icon={task.gate.reason === "bring_in" ? GitMerge : Check} loading={busy} disabled={busy} onPress={() => void decide("approve")} />
+              {words.sendBack && <Button title={words.sendBack} variant="secondary" disabled={busy} onPress={() => setSending(true)} />}
+            </>}>
+              <T variant="title2">{words.prompt}</T>
+              {!!task.result && <T selectable>{task.result}</T>}
+              {sending && <Field label="Note" placeholder="What should change? Its bot continues in the same chat or worktree." value={note} onChangeText={setNote} area />}
+            </ReviewSheet>}
           </View>
         )}
       </View>
       {history.length > 0 && (
         <View style={{ gap: space.xs }}>
           <Label>{"Stage history · " + (task.stageHistory?.length ?? 0)}</Label>
-          <Group>
+          <InlineCard>
             {history.map((h, i) => (
-              <Row
-                key={h.stageId + ":" + h.enteredAt + ":" + i}
-                title={h.name}
-                subtitle={[h.exitedAt ? shortDuration(h.exitedAt - h.enteredAt) : "In it now", h.byName, h.note].filter(Boolean).join(" · ")}
-                subtitleLines={3}
-                trailing={<Badge label={outcomeLabel(h.outcome)} tone={h.outcome === "passed" ? "success" : h.outcome === "sent_back" || h.outcome === "failed" ? "danger" : h.outcome ? "neutral" : "warning"} />}
-              />
+              <View key={`${h.stageId}:${h.enteredAt}:${i}`} style={{ gap: space.xs, borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderColor: colors.lineStrong, paddingTop: i ? space.md : 0 }}>
+                <T variant="subhead" color="accentText" weight="600">{outcomeLabel(h.outcome)}</T>
+                <T variant="headline">{h.name}</T>
+                <T variant="footnote" color="muted">{[h.exitedAt ? shortDuration(h.exitedAt - h.enteredAt) : "In it now", h.byName].filter(Boolean).join(" · ")}</T>
+                {!!h.note && <T selectable>{h.note}</T>}
+              </View>
             ))}
-          </Group>
+          </InlineCard>
         </View>
       )}
     </View>

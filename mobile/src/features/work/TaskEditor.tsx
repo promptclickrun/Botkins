@@ -47,6 +47,8 @@ import {
   EmptyState,
   Field,
   Group,
+  InlineCard,
+  ReviewSheet,
   IconTile,
   Label,
   Loading,
@@ -631,7 +633,7 @@ function Editor({
   };
 
   const reviewing = task?.status === "review" && !isEpic;
-  const statusActions = task && !task.gate && (
+  const statusActions = task && !readOnly && !task.gate && (
     <StatusActions
       task={task}
       canReviewApi={canTaskRoles}
@@ -705,12 +707,12 @@ function Editor({
       {reviewing && statusActions}
 
       {!!task?.result && (
-        <View style={{ padding: space.lg, gap: space.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
+        <InlineCard>
           <T variant="label" color="muted" style={{ textTransform: "uppercase" }}>
             Result
           </T>
           <Markdown text={task.result} size="small" />
-        </View>
+        </InlineCard>
       )}
 
       {!reviewing && statusActions}
@@ -1076,11 +1078,18 @@ function Editor({
       {!!task?.history?.length && (
         <View style={{ gap: space.xs }}>
           <Label>History</Label>
-          <Group>
-            {task.history.slice(-8).reverse().map((h, idx) => (
-              <Row key={h.at + "-" + idx} title={(h.byName ?? h.by) + " · " + h.from + " → " + h.to} subtitle={h.note} />
-            ))}
-          </Group>
+          <InlineCard>
+            {task.history.slice().reverse().map((h, idx) => {
+              const outcome = h.from === "review" && h.to === "done" ? "Approved"
+                : h.from === "review" && (h.to === "ready" || h.to === "later") ? "Sent back"
+                : h.to === "review" ? "Ready for review" : STATUS_LABEL[h.to] ?? h.to;
+              return <View key={h.at + "-" + idx} style={{ gap: space.xs, borderTopWidth: idx ? StyleSheet.hairlineWidth : 0, borderColor: colors.lineStrong, paddingTop: idx ? space.md : 0 }}>
+                <T variant="headline" color="accentText">{outcome}</T>
+                <T variant="footnote" color="muted">{[h.byName ?? h.by, ago(h.at), `${h.from} → ${h.to}`].join(" · ")}</T>
+                {!!h.note && <T selectable>{h.note}</T>}
+              </View>;
+            })}
+          </InlineCard>
         </View>
       )}
 
@@ -1139,7 +1148,10 @@ function StatusActions({
     // Older hosts return void on a successful move, and attempt returns undefined on failure.
     const ok = await attempt(request.then(() => true), done);
     setReviewing(false);
-    if (ok && decision === "approved") onApproved();
+    if (!ok) return;
+    setAskingNote(false);
+    setNote("");
+    if (decision === "approved") onApproved();
   };
 
   if (task.kind === "epic") {
@@ -1149,36 +1161,18 @@ function StatusActions({
   }
   if (task.status === "review")
     return (
-      <View style={{ gap: space.sm }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
-          <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} style={{ flexGrow: 1 }} />
-          <Button title="Request changes" variant="secondary" wrapLabel onPress={() => setAskingNote((v) => !v)} style={{ flexGrow: 1 }} />
-        </View>
-        {askingNote && (
-          <View style={{ gap: space.sm }}>
-            <Field
-              label="Changes requested"
-              placeholder="Tell the assignee what to change"
-              value={note}
-              onChangeText={setNote}
-              area
-            />
-            <View style={{ flexDirection: "row", gap: space.sm }}>
-              <Button title="Move to Later" variant="secondary" onPress={() => move("later", "Moved to Later", note.trim() ? { note: note.trim() } : undefined)} style={{ flex: 1 }} />
-              <Button
-                title="Send back"
-                disabled={reviewing || !note.trim()}
-                onPress={() => {
-                  void submitReview("changes_requested", "Sent back", note.trim());
-                  setAskingNote(false);
-                  setNote("");
-                }}
-                style={{ flex: 1 }}
-              />
-            </View>
-          </View>
-        )}
-      </View>
+      <ReviewSheet title={task.title} actions={askingNote ? <>
+        <Button title="Send back" disabled={reviewing || !note.trim()} onPress={() => void submitReview("changes_requested", "Sent back", note.trim())} />
+        <Button title="Move to Later" variant="secondary" disabled={reviewing} onPress={() => move("later", "Moved to Later", note.trim() ? { note: note.trim() } : undefined)} />
+        <Button title="Cancel" variant="ghost" disabled={reviewing} onPress={() => setAskingNote(false)} />
+      </> : <>
+        <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} />
+        <Button title="Request changes" variant="secondary" disabled={reviewing} wrapLabel onPress={() => setAskingNote(true)} />
+      </>}>
+        <T variant="title2">{task.title}</T>
+        {!!task.result && <Markdown text={task.result} />}
+        {askingNote && <Field label="Changes requested" placeholder="Tell the assignee what to change" value={note} onChangeText={setNote} area />}
+      </ReviewSheet>
     );
   if (task.status === "done") return <Button title="Reopen" variant="secondary" wide onPress={() => move("ready", "Reopened")} />;
   if (task.status === "blocked") {

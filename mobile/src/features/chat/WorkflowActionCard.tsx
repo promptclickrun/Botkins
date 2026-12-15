@@ -6,7 +6,7 @@ import type { PanelBlock, WorkflowActionCard as ActionCardData } from "@/link/ty
 import { usePart } from "@/state/hooks";
 import { chatCardAction } from "@/state/link";
 import { openLink } from "@/ui/LinkHold";
-import { Badge, Blocks, Button, Markdown, radius, space, T, Tap, useTheme } from "@/ui";
+import { Badge, Blocks, Button, InlineCard, Markdown, radius, ReviewSheet, space, T, Tap, useTheme } from "@/ui";
 import { openChat } from "./navigate";
 import { myself, OWNER } from "./people";
 
@@ -141,17 +141,31 @@ export function WorkflowActionCard({ chatId, card, rich, onOpenChat }: Props) {
     );
   }
 
-  return (
-    <View
-      style={{
-        backgroundColor: colors.surface,
-        borderRadius: radius.lg,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: card.needsYou && open ? colors.warning : colors.line,
-        padding: space.md,
-        gap: space.md,
-      }}
-    >
+  const actions = open && !readOnly && (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap", paddingTop: space.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
+      {!!card.dispatch && (
+        <Button
+          title={busy === "dispatch" ? "Dispatching…" : dispatchLabel}
+          icon={Send}
+          wrapLabel
+          disabled={busy !== null}
+          onPress={() => void runAction("dispatch")}
+          accessibilityLabel={dispatchLabel}
+        />
+      )}
+      <Button
+        title={busy === "dismiss" ? "Dismissing…" : "Dismiss"}
+        icon={X}
+        variant="secondary"
+        wrapLabel
+        disabled={busy !== null}
+        onPress={() => void runAction("dismiss")}
+        accessibilityLabel="Dismiss"
+      />
+    </View>
+  );
+  const body = (
+    <View style={{ gap: space.md }}>
       <View style={{ gap: space.xs }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
           <Badge
@@ -172,30 +186,6 @@ export function WorkflowActionCard({ chatId, card, rich, onOpenChat }: Props) {
         <T variant="footnote" color="danger">
           {error}
         </T>
-      )}
-
-      {open && !readOnly && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap", paddingTop: space.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
-          {!!card.dispatch && (
-            <Button
-              title={busy === "dispatch" ? "Dispatching…" : dispatchLabel}
-              icon={Send}
-              size="sm"
-              disabled={busy !== null}
-              onPress={() => void runAction("dispatch")}
-              accessibilityLabel={dispatchLabel}
-            />
-          )}
-          <Button
-            title={busy === "dismiss" ? "Dismissing…" : "Dismiss"}
-            icon={X}
-            variant="secondary"
-            size="sm"
-            disabled={busy !== null}
-            onPress={() => void runAction("dismiss")}
-            accessibilityLabel="Dismiss"
-          />
-        </View>
       )}
 
       {open && readOnly && (
@@ -223,4 +213,6 @@ export function WorkflowActionCard({ chatId, card, rich, onOpenChat }: Props) {
       )}
     </View>
   );
+  if (actions && card.needsYou) return <ReviewSheet title={card.title} actions={actions}>{body}</ReviewSheet>;
+  return <InlineCard>{body}{actions}</InlineCard>;
 }

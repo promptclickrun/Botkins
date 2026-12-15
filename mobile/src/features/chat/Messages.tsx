@@ -52,7 +52,7 @@ import { type FoldHold, WorkStory } from "./FoldRow";
 import { answerText, type Ending, type Item } from "./turn";
 import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
-import { Blocks, BotAvatar, Button, Chip, IconButton, linkChoices, Markdown, MessageHold, type PathLinks, radius, SelectableText, space, T, Tap, useMessageLink, useTheme } from "@/ui";
+import { Blocks, BotAvatar, Button, Chip, IconButton, InlineCard, ReviewSheet, linkChoices, Markdown, MessageHold, type PathLinks, radius, SelectableText, space, T, Tap, useMessageLink, useTheme } from "@/ui";
 import type { MessageMenuActions } from "./messageMenu";
 import { reminderExcerpt, type ReminderWhen } from "./messageReminder";
 import { formatAsPlainText, formatForIMessage, shareableMarkdown, type CopyFormat } from "./messageExport";
@@ -254,19 +254,8 @@ function Cards({
   const { colors } = useTheme();
   // Published Claude artifact link cards show whether rich cards are on or off.
   const claudeArtifacts = run.claudeArtifacts?.map((artifact) => (
-    <View
-      key={artifact.id}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.md,
-        backgroundColor: colors.surface,
-        borderRadius: radius.lg,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.line,
-        padding: space.md,
-      }}
-    >
+    <InlineCard key={artifact.id}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
       <View style={{ width: 36, height: 36, borderRadius: radius.sm, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}>
         <Sparkles size={18} color={colors.accent} />
       </View>
@@ -280,7 +269,8 @@ function Cards({
         </T>
       </View>
       <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" onPress={() => openLink(artifact.url)} accessibilityLabel={"Open " + artifact.title + " on claude.ai"} />
-    </View>
+      </View>
+    </InlineCard>
   ));
   // A Connect card is an action, not a picture: it shows with rich cards off too.
   const connects = run.connects?.map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
@@ -292,7 +282,7 @@ function Cards({
   ));
   const a2uiViews = run.a2uiSurfaces?.map((surface) => (
     <CardHold key={surface.surfaceId} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || ""} title={title}>
-      <A2uiSurface chatId={run.chatId} surface={surface} rich={rich} />
+      <A2uiSurface inChat chatId={run.chatId} surface={surface} rich={rich} />
     </CardHold>
   ));
   if (!rich)
@@ -320,21 +310,23 @@ function Cards({
       {a2uiViews}
       {run.cards?.map((card) => {
         const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
+        const interactive = card.blocks.some(block => block.type === "html") || (latest && card.replies.length > 0);
+        const content = <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />;
         return (
           <View key={card.id} style={{ gap: space.md }}>
             <CardHold message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || ""} title={card.title || title}>
-              {singleHtml ? (
-                <View style={{ borderRadius: 22, overflow: "hidden" }}>
-                  <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />
-                </View>
+              {interactive ? (
+                <ReviewSheet title={card.title || "Chat card"} label={singleHtml ? "Open" : "Review"}
+                  actions={latest && card.replies.length > 0 && <Replies replies={card.replies} onSend={onSend} />}>
+                  {content}
+                </ReviewSheet>
               ) : (
-                <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: space.lg, gap: space.md }}>
+                <InlineCard>
                   {!!card.title && <T variant="headline">{card.title}</T>}
-                  <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />
-                </View>
+                  {content}
+                </InlineCard>
               )}
             </CardHold>
-            {latest && card.replies.length > 0 && <Replies replies={card.replies} onSend={onSend} />}
           </View>
         );
       })}
@@ -818,7 +810,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         {hasSurfaces &&
           message.a2uiSurfaces!.map((surface) => (
             <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} copyContent={message.text || ""} title="Command output">
-              <A2uiSurface chatId={chatId} surface={surface} rich={rich} onOpenChat={onOpenChat} />
+              <A2uiSurface inChat chatId={chatId} surface={surface} rich={rich} onOpenChat={onOpenChat} />
             </CardHold>
           ))}
         <Reactions message={message} />
@@ -852,7 +844,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (
           <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || ""} title={exportTitle} speech={message.textFromCards ? { id: chatId + ":" + item.key, botId: speaker } : undefined}>
-            <A2uiSurface
+            <A2uiSurface inChat
               chatId={chatId}
               surface={surface}
               rich={rich}

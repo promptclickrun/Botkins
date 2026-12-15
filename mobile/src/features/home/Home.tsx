@@ -11,10 +11,9 @@ import { useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-import { openChat } from "@/features/chat/navigate";
 import { openBotChat } from "@/features/chat/open";
 import { useWorkViewers } from "@/features/home/useWorkAccess";
-import { looksDangerous } from "@/features/chat/request/logic";
+import { shownText } from "@/ui/shownText";
 import { isUnreadChat } from "@/features/chat/unread";
 import { openPlace } from "@/features/all/open";
 import { usePlaces } from "@/features/all/usePlaces";
@@ -28,14 +27,14 @@ import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
 import { useInboxDay } from "@/state/useInboxDay";
 import type { AgentRequest, Bot, ChatSummary } from "@/link/types";
 import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useReady } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
+import { api } from "@/state/link";
 import { isNodeJobRequest, routeForPendingRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
 import { useProfileHosts } from "@/state/profile";
 import { BackdropLayer, badgeColors, BotAvatar, Button, Dot, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Mascot, Row, space, T, Tap, useFrozenWhenHidden, useShape, useTheme } from "@/ui";
 import { computerActions } from "@/state/computers";
-import { answerInline, arrangeBots, type BotFilter, filterBots, filterLabels, todayRow } from "./arrange";
+import { arrangeBots, type BotFilter, filterBots, filterLabels, todayRow } from "./arrange";
 import { AVATAR, BotBoard, type BoardScroll, BotMenu, BotRow } from "./BotBoard";
 import { runComputerChoice } from "./computers";
 import { dropPlan, type Zone } from "./drag";
@@ -81,16 +80,6 @@ export function NeedsYou({ request, bot }: { request: AgentRequest; bot?: Bot })
   const unified = useApp((s) => s.unified);
   const host = unified ? request.hostName || bot?.hostName : undefined;
   const isNode = isNodeJobRequest(request);
-  const [busy, setBusy] = useState<"deny" | "approve" | null>(null);
-  // An ordinary approval is answered right here, as on a notification; anything risky, a script to
-  // read, a node job, a question or a form opens where it can be read whole.
-  const inline = !isNode && answerInline(request, looksDangerous(request));
-  const answer = async (action: "deny" | "approve") => {
-    if (busy) return;
-    setBusy(action);
-    await attempt(api.respond(request.id, { action }));
-    setBusy(null);
-  };
   const subtitle = isNode
     ? (request.sourceBotName && request.sourceHostName
         ? `${request.sourceBotName} on ${request.sourceHostName}`
@@ -99,22 +88,12 @@ export function NeedsYou({ request, bot }: { request: AgentRequest; bot?: Bot })
   return (
     <Row
       leading={bot ? <BotAvatar bot={bot} state="waiting" size={40} /> : undefined}
-      title={request.title}
+      title={request.kind === "secure" ? "Secure input" : shownText(request.title)}
       subtitle={subtitle}
-      trailing={
-        inline ? (
-          <View style={{ flexDirection: "row", gap: space.sm }}>
-            <Button title="Deny" variant="secondary" size="sm" loading={busy === "deny"} disabled={!!busy} onPress={() => void answer("deny")} accessibilityLabel={"Deny " + request.title} />
-            <Button title="Allow" size="sm" loading={busy === "approve"} disabled={!!busy} onPress={() => void answer("approve")} accessibilityLabel={"Allow " + request.title} />
-          </View>
-        ) : (
-          <Dot tone="warning" />
-        )
-      }
-      chevron={!inline}
+      trailing={<T variant="subhead" color="accentText" weight="600">Review</T>}
       onPress={() => {
         const target = routeForPendingRequest(request);
-        if (typeof target === "object" && target.pathname === "/chat/[id]") openChat(target.params.id);
+        if (typeof target === "object" && target.pathname === "/chat/[id]") router.push({ pathname: "/chat/request", params: { id: request.id, chatId: target.params.id } });
         else router.push(target as unknown as Href);
       }}
     />

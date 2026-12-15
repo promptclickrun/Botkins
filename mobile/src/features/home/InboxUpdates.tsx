@@ -14,7 +14,7 @@ import { isNodeJobRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { shownText } from "@/ui/shownText";
-import { BotAvatar, Button, Dot, Group, IconButton, IconTile, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
+import { BotAvatar, Button, Dot, Group, IconButton, IconTile, InlineCard, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
 import { edgeSafeHitSlop, shouldCommitEdgeSwipe, trailingDirection } from "@/ui/edgeSwipe";
 import { reviewGroup, reviewGroups, reviewStep } from "../../../../desktop/src/shared/inboxDecisions";
 import { useInboxDay } from "@/state/useInboxDay";
@@ -34,7 +34,6 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
   const [pass, setPass] = useState<{ keys: string[]; skipped: string[] }>();
   const step = pass && reviewStep(pass.keys, needs, pass.skipped);
   const { height } = useWindowDimensions();
-  const { colors } = useTheme();
   const complete = !!pass && !step;
   useEffect(() => { if (complete) setPass(undefined); }, [complete]);
   if (!needs.length) return null;
@@ -45,14 +44,14 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
     const action = need.workflow ? "Review workflow" : request?.kind === "secure" ? "Open secure input" : need.chatId ? "Review request" : "Review task";
     return <View style={{ gap: space.sm }}>
       <QueueHeading title={`Review ${step.position} of ${step.total}`} action="Done" onPress={() => setPass(undefined)} />
-      <View key={need.key} style={{ gap: space.md, backgroundColor: colors.surface, padding: space.md, borderRadius: radius.lg }}>
+      <InlineCard key={need.key}>
         <T variant="footnote" color="muted" accessibilityLiveRegion="polite">{need.caption}</T>
-        {inline ? <RequestPanel request={request} bot={need.bot} maxHeight={Math.max(240, height * 0.6)} /> : <>
+        {inline ? <RequestPanel request={request} bot={need.bot} maxHeight={Math.max(240, height - 88)} /> : <>
           <T variant="headline">{request?.kind === "permission" ? shownText(need.title) : need.title}</T>
           <Button title={action} onPress={need.onPress} />
         </>}
         <Button title="Skip for now" variant="ghost" onPress={() => setPass({ ...pass, skipped: [...pass.skipped, need.key] })} />
-      </View>
+      </InlineCard>
     </View>;
   }
   const start = (items: Need[]) => setPass({ keys: items.map(item => item.key), skipped: [] });
@@ -188,11 +187,11 @@ function OptionalItems({ rows, bots, renderUpdateArt, openThread }: Pick<Props, 
         <T variant="subhead" accessibilityLiveRegion="polite" style={{ flex: 1 }}>{restorable.length === 1 ? "Item cleared" : `${restorable.length} items cleared`}</T>
         <Button title="Undo" variant="ghost" onPress={restore} />
       </View>}
-      {group && detail.map((row, index) => (
+      {group && detail.length > 0 && <InlineCard>{detail.map((row, index) => (
         <View key={row.key} style={{ borderTopWidth: index ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.line }}>
           <UpdateRow row={row} bot={row.botId ? bots.get(row.botId) : undefined} art={index === 0 && row.kind !== "card" && renderUpdateArt?.(row)} clear={() => clear([row])} openThread={openThread} />
         </View>
-      ))}
+      ))}</InlineCard>}
     </View>
   );
 }
