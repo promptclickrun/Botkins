@@ -13,6 +13,12 @@
     "capabilities": {
       "dev.ucp.shopping.catalog.search": [{"version": "2026-08-25"}],
       "dev.ucp.shopping.catalog.lookup": [{"version": "2026-08-25"}],
+      "dev.shopify.catalog.global": [{
+        "version": "2026-08-25",
+        "spec": "https://shopify.dev/docs/agents/catalog/global-catalog",
+        "schema": "https://shopify.dev/ucp/schemas/2026-08-25/shopify_catalog_global.json",
+        "extends": ["dev.ucp.shopping.catalog.lookup", "dev.ucp.shopping.catalog.search"]
+      }],
       "dev.ucp.shopping.cart": [{"version": "2026-08-25"}],
       "dev.ucp.shopping.checkout": [{"version": "2026-08-25"}]
     }
