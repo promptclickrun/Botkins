@@ -26,6 +26,8 @@ const NO_VIEWING = "Viewing the screen isn't available in this app yet.";
 const POLL_MS = 300;
 const MAX_POLL_MS = 1500;
 const WAIT_MS = 1500;
+const CONGESTED_WAIT_MS = 350;
+const CONGESTED_STEP_MS = 50;
 const VIEWER_MS = 5000;
 const DISPLAYS_TTL = 5000;
 const LOOKUP_TTL = 5000; // how long info() reuses what it learned about permissions
@@ -39,7 +41,28 @@ export const MOTION_SETTLE_MS = 200;
 
 const clamp = (value, low, high, fallback) => (typeof value === "number" && Number.isFinite(value) ? Math.min(high, Math.max(low, Math.round(value))) : fallback);
 const clampFraction = value => Math.max(0, Math.min(1, value));
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class Superseded extends Error {}
+
+function sleepReader(ms, reader) {
+  if (ms <= 0 || reader.superseded) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      if (reader.wake === done) reader.wake = null;
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    reader.wake = done;
+  });
+}
+
+function pressureSized(size, level) {
+  if (!(level >= 0.35)) return size;
+  if (level >= 0.7) return { maxWidth: Math.min(size.maxWidth, 640), quality: Math.min(size.quality, 34) };
+  return { maxWidth: Math.min(size.maxWidth, 960), quality: Math.min(size.quality, 44) };
+}
 
 /** The size of a JPEG, read from its header. */
 export function jpegSize(bytes) {
@@ -100,9 +123,9 @@ export class Screen {
    * @param options.paired   (deviceId) → whether that phone is still paired.
    * @param options.log      Where a failure in a timer is written. Timers never throw.
    */
-  constructor({ adapter = () => undefined, mode, inject, emit = () => {}, paired = () => true, log = () => {}, dirs, platform = process.platform, idleMs = VIEWER_MS, workingTab }) {
+  constructor({ adapter = () => undefined, mode, inject, emit = () => {}, paired = () => true, pressure = () => ({ level: 0, congested: false }), log = () => {}, dirs, platform = process.platform, idleMs = VIEWER_MS, workingTab }) {
     this.tab = new ScreenTab(this, workingTab);
-    Object.assign(this, { adapter, mode, emit, paired, log, dirs, platform, idleMs });
+    Object.assign(this, { adapter, mode, emit, paired, pressure, log, dirs, platform, idleMs });
     this.held = null; // { deviceId, display, x, y } while a phone holds the mouse button down
     this.inputs = new Set(); // includes the batch currently being injected
     this.lookups = null;
@@ -274,7 +297,36 @@ export class Screen {
     entry.sizes.delete(key);
     entry.sizes.set(key, cursor);
     if (entry.sizes.size > MAX_SIZES) entry.sizes.delete(entry.sizes.keys().next().value);
-    return { seq: cursor.seq, jpeg, width: Number(shot.width) || 0, height: Number(shot.height) || 0 };
+    const width = Number(shot.width) || 0;
+    const height = Number(shot.height) || 0;
+    entry.lastWidth = width;
+    entry.lastHeight = height;
+    return { seq: cursor.seq, jpeg, width, height };
+  }
+  readPressure(via) {
+    try {
+      const raw = this.pressure(via);
+      if (typeof raw === "number") {
+        const level = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
+        return { level, congested: level >= 0.7 };
+      }
+      const level = Number.isFinite(raw?.level) ? Math.max(0, Math.min(1, raw.level)) : 0;
+      return { level, congested: Boolean(raw?.congested) };
+    } catch {
+      return { level: 0, congested: false };
+    }
+  }
+  async waitForHeadroom(via, reader, check) {
+    let load = this.readPressure(via);
+    if (!load.congested) return load;
+    const deadline = Date.now() + CONGESTED_WAIT_MS;
+    while (load.congested && Date.now() < deadline) {
+      check();
+      await sleepReader(Math.min(CONGESTED_STEP_MS, Math.max(0, deadline - Date.now())), reader);
+      check();
+      load = this.readPressure(via);
+    }
+    return load;
   }
   /** A relay connection can carry thousands of frames before it disconnects. Observe it once. */
   connection(gone) {
@@ -287,12 +339,12 @@ export class Screen {
     }
     return connection;
   }
-  /** Compute the next capture poll interval, backing off while frames remain unchanged. */
-  pollDelay(display) {
+  /** Compute the next capture poll interval, backing off while frames remain unchanged or under transport pressure. */
+  pollDelay(display, level = 0) {
     const entry = this.shots.get(display);
     const unchanged = entry?.unchanged ?? 0;
-    if (unchanged <= 0) return POLL_MS;
-    return Math.min(MAX_POLL_MS, Math.round(POLL_MS * Math.pow(2, Math.min(unchanged, 4))));
+    const base = unchanged <= 0 ? POLL_MS : Math.min(MAX_POLL_MS, Math.round(POLL_MS * Math.pow(2, Math.min(unchanged, 4))));
+    return level >= 0.35 ? Math.min(MAX_POLL_MS, Math.round(base * (1 + level))) : base;
   }
   /** A phone just acted on this display: look again at the normal pace, not the backed-off one. */
   noteInput(display, moving = false) {
@@ -300,15 +352,16 @@ export class Screen {
     if (entry) entry.unchanged = 0;
     if (moving) this.motion.set(display, Date.now() + MOTION_SETTLE_MS);
   }
-  /** The capture size for a display: lower quality while the phone's scroll or drag is still moving. */
-  sized(display, size) {
+  /** The capture size for a display: lower quality while moving or under transport pressure. */
+  sized(display, size, level = 0) {
+    let next = pressureSized(size, level);
     const until = this.motion.get(display);
-    if (until === undefined) return size;
+    if (until === undefined) return next;
     if (Date.now() >= until) {
       this.motion.delete(display);
-      return size;
+      return next;
     }
-    return size.quality > MOTION_QUALITY ? { ...size, quality: MOTION_QUALITY } : size;
+    return next.quality > MOTION_QUALITY ? { ...next, quality: MOTION_QUALITY } : next;
   }
   /**
    * Native computer-use activity (cua-driver): records a live action marker and optional JPEG
@@ -363,17 +416,37 @@ export class Screen {
     return this.botActivity;
   }
   /** An interactive viewer waits for a change. A paced preview (wait: false) samples once. */
-  async frame(deviceId, options, gone) {
+  async frame(deviceId, options, gone, via = "http") {
     this.stillAllowed(deviceId);
     const o = options && typeof options === "object" ? options : {};
     const size = { maxWidth: clamp(o.maxWidth, 480, 1920, 1280), quality: clamp(o.quality, 30, 85, 60) };
     const after = typeof o.after === "number" && Number.isFinite(o.after) ? o.after : null;
     const connection = this.connection(gone);
-    const reader = { deviceId };
+    // Keep only the latest in-flight frame request per viewer so stale captures never clog the link.
+    for (const existing of [...this.readers]) {
+      if (existing.deviceId !== deviceId) continue;
+      existing.superseded = true;
+      this.readers.delete(existing);
+      existing.wake?.();
+    }
+    const reader = { deviceId, superseded: false, wake: null };
     this.readers.add(reader);
+    if (gone) gone.then(() => reader.wake?.());
+    let pickedDisplay = typeof o.display === "string" && o.display ? o.display : "1";
     const check = () => {
       this.stillAllowed(deviceId);
+      if (reader.superseded) throw new Superseded();
       if (!this.readers.has(reader) || connection?.closed) throw new Failure("Screen viewing stopped.");
+    };
+    const unchangedReply = (displayId, activity) => {
+      const entry = this.shots.get(displayId);
+      return {
+        seq: after,
+        display: displayId,
+        width: entry?.lastWidth ?? 0,
+        height: entry?.lastHeight ?? 0,
+        ...(activity && { activity }),
+      };
     };
     try {
       const activity = this.recentActivity();
@@ -392,9 +465,12 @@ export class Screen {
         };
       }
       const display = await this.pick(o.display);
+      pickedDisplay = display.id;
       check();
       this.watch(deviceId);
-      let shot = await this.grab(display.id, this.sized(display.id, size), check);
+      let load = await this.waitForHeadroom(via, reader, check);
+      if (load.congested && after !== null) return unchangedReply(display.id, activity);
+      let shot = await this.grab(display.id, this.sized(display.id, size, load.level), check);
       const entry = this.shots.get(display.id);
       if (entry) entry.unchanged = shot.seq === after ? (entry.unchanged ?? 0) + 1 : 0;
       let grabbedAt = Date.now();
@@ -404,10 +480,12 @@ export class Screen {
         check();
         // Wake at the normal pace, but capture only once the backed-off delay has passed, so input
         // (which resets the delay through `noteInput`) shows within one POLL_MS on a quiet screen.
-        await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())));
+        await sleepReader(Math.min(POLL_MS, Math.max(0, until - Date.now())), reader);
         check();
-        if (Date.now() < until && Date.now() - grabbedAt < this.pollDelay(display.id)) continue;
-        shot = await this.grab(display.id, this.sized(display.id, size), check);
+        load = this.readPressure(via);
+        if (load.congested && after !== null) return unchangedReply(display.id, this.recentActivity());
+        if (Date.now() < until && Date.now() - grabbedAt < this.pollDelay(display.id, load.level)) continue;
+        shot = await this.grab(display.id, this.sized(display.id, size, load.level), check);
         grabbedAt = Date.now();
         if (entry) entry.unchanged = shot.seq === after ? (entry.unchanged ?? 0) + 1 : 0;
       }
@@ -434,6 +512,12 @@ export class Screen {
       return { seq: shot.seq, display: display.id, width: shot.width, height: shot.height,
         ...(shot.seq !== after && { jpeg: shot.jpeg.toString("base64") }),
         ...(latestActivity && { activity: latestActivity }) };
+    } catch (error) {
+      if (error instanceof Superseded) {
+        if (after !== null) return unchangedReply(pickedDisplay, this.recentActivity());
+        throw new Failure("Screen frame superseded.");
+      }
+      throw error;
     } finally {
       this.readers.delete(reader);
     }
@@ -468,7 +552,11 @@ export class Screen {
     viewer.timer.unref?.();
   }
   stop(deviceId) {
-    for (const reader of this.readers) if (reader.deviceId === deviceId) this.readers.delete(reader);
+    for (const reader of [...this.readers]) {
+      if (reader.deviceId !== deviceId) continue;
+      this.readers.delete(reader);
+      reader.wake?.();
+    }
     this.endViewer(deviceId);
   }
   endViewer(deviceId) {
@@ -485,7 +573,10 @@ export class Screen {
   stopAll() {
     this.tab.drop();
     this.video.closeAll();
-    this.readers.clear();
+    for (const reader of [...this.readers]) {
+      this.readers.delete(reader);
+      reader.wake?.();
+    }
     for (const id of [...this.viewing.keys()]) this.stop(id);
     this.cancelInput();
   }

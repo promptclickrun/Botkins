@@ -1532,24 +1532,39 @@ export class RemoteHosts {
     }
     const handle = await open(filePath, "r");
     try {
-      const buffer = Buffer.allocUnsafe(Math.min(UPLOAD_CHUNK_BYTES, info.size));
+      const relay = client.route === "relay";
+      const minChunk = relay ? 64 * 1024 : 192 * 1024;
+      const maxChunk = Math.min(UPLOAD_CHUNK_BYTES, relay ? 384 * 1024 : 2 * 1024 * 1024);
+      let chunkSize = Math.min(maxChunk, relay ? 192 * 1024 : 768 * 1024);
+      const buffer = Buffer.allocUnsafe(Math.min(maxChunk, info.size));
       let offset = 0;
       let id;
       let lastResult;
       while (offset < info.size) {
-        const toRead = Math.min(buffer.length, info.size - offset);
+        const toRead = Math.min(chunkSize, buffer.length, info.size - offset);
         const { bytesRead } = await handle.read(buffer, 0, toRead, offset);
         if (bytesRead <= 0) break;
         offset += bytesRead;
         const last = offset >= info.size;
         const data = buffer.subarray(0, bytesRead).toString("base64");
+        const started = Date.now();
         try {
           lastResult = await client.call("link.upload", { ...(id ? { id } : {}), name: displayName, data, last });
         } catch (error) {
           if (error?.code === "offline") throw new Error(`Couldn't upload "${displayName}": ${host.name} can't be reached right now.`);
           throw new Error(`Couldn't upload "${displayName}": ${String(error?.message ?? error)}`);
         }
+        const rttMs = Math.max(0, Date.now() - started);
         id = lastResult?.id ?? id;
+        if (!last) {
+          if (rttMs >= 900) chunkSize = Math.max(minChunk, Math.round((chunkSize * 0.5) / 16384) * 16384);
+          else if (rttMs >= 450) chunkSize = Math.max(minChunk, Math.round((chunkSize * 0.75) / 16384) * 16384);
+          else if (rttMs <= 220) chunkSize = Math.min(maxChunk, Math.round((chunkSize * 1.25) / 16384) * 16384);
+          if (rttMs >= 450) {
+            const yieldMs = Math.min(relay ? 200 : 100, Math.round((rttMs - 350) * 0.2));
+            if (yieldMs > 0) await new Promise((resolve) => setTimeout(resolve, yieldMs));
+          }
+        }
       }
       if (!lastResult?.path) {
         throw new Error(`Couldn't upload "${displayName}" to ${host.name}.`);
