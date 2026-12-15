@@ -4,6 +4,18 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+## Private Wallet profile
+
+Only the owner's phone or desktop can call `walletProfile()` and `walletSaveProfile(profile)` on the selected Settings computer. Require `wallet-profile-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` covers Stripe Link and does not imply profile support. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.
+
+Both calls return `WalletProfile` from `desktop/src/shared/walletProfile.ts`: `revision`, `contact`, `addresses`, and `defaultAddressId`. Save the complete profile with the revision you read. If the revision is stale, reload before saving again. Send these details only in the sealed call and reply. Keep them out of sync parts, logs, chat, agent tools, and the terminal control socket.
+
+## Shop wallet
+
+Only the owner's phone or desktop can call `shopWalletStatus()` and `shopWalletAction(input)` on the selected Settings computer. Require `shop-wallet-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` and `wallet-profile-v1` do not imply it. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.
+
+Both calls return `ShopWalletStatus` from `desktop/src/shared/shopWallet.ts`. `input` is one `ShopWalletAction`: `action` is `connect`, `disconnect`, `refresh`, `grant`, `revoke`, or `verify`, with `id`, `shop`, `currency`, `limit`, `perOrder`, `period`, and `intent` as that action needs. Amounts are positive integers in minor units. Open `approvalUrl` only on the owner's tapping device, and never copy it to chat, surfaces, or the model. Tokens never leave the host. Keep both calls out of agent tools and the terminal control socket.
+
 ## Words
 
 - **Host**: the computer whose Botkins app holds the bots, chats and settings. It runs `LinkHost`.

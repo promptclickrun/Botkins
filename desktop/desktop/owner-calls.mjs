@@ -100,6 +100,10 @@ const SHARED = {
 
 /** Window calls the other computer answers under the window's own name, owner only (link/methods.mjs OWNER_REMOTE_METHODS). */
 const SAME_NAME = {
+  walletProfile: "wallet-profile-v1",
+  walletSaveProfile: "wallet-profile-v1",
+  shopWalletStatus: "shop-wallet-v1",
+  shopWalletAction: "shop-wallet-v1",
   resetVault: "node-remote-v1",
   nodeStatus: "node-remote-v1",
   nodeSetup: "node-remote-v1",

@@ -71,6 +71,7 @@ import { commandNames, matchScriptCommand, RESERVED_COMMANDS, runScriptCommand, 
 import { SecureInputs } from "./secure-input.mjs";
 import { LinkWallet } from "./link-wallet.mjs";
 import { AgentPayments } from "./agent-payments.mjs";
+import { ShopWallet } from './shop-wallet.mjs';
 import { MerchantTools } from "./merchant-tools.mjs";
 import { AutomationMetrics } from "./automation-metrics.mjs";
 import { updateTools } from "./updates.mjs";
@@ -624,6 +625,7 @@ export class Workspace {
     });
     this.automationMetrics = new AutomationMetrics();
     this.merchant = new MerchantTools(this);
+    this.shopWallet = new ShopWallet(this);
     this.agentPayments = new AgentPayments(this, {
       showBrowser: (browser, tabId, { chat, bot, run }) => {
         const target = this.workingTab?.source;
@@ -1121,6 +1123,9 @@ export class Workspace {
     this.tasks.recoverExternal();
     this.workflows.recoverExternal();
     this.inbox.recover();
+    this.agentPayments.receipts.recover();
+    this.shopWallet.recover();
+    this.agentPayments.plans.recover();
     return turns;
   }
 
@@ -1163,6 +1168,9 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    this.agentPayments.receipts.close();
+    this.shopWallet.close();
+    this.agentPayments.plans.close();
     this.tasks.close();
     this.workflows.close();
     this.inbox.close();
@@ -9211,7 +9219,7 @@ export const COMPUTER_USE_GUIDANCE =
   "\n3. Apps on this computer (computer_*): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token or computer_sequence for related steps. Prefer background delivery. Check the changed controls." +
   "\n4. The person's other computers (node_*): node_exec, the node file tools, node_computer_* by token; node_screen_input only for an app with no other way in. Use node_computer_sequence for related actions in one observed window. On a failed check, stop and observe again." +
   "\n5. Clicking raw screen coordinates is the last resort, after a capture shows exactly where." +
-  "\nFor shopping, use merchant_discover when available for supported stores. Check the exact variant, quantity, delivery and final price. Cart estimates are not final. For a requested purchase use the protected payment_request purchase flow if available. Saved Wallet card: credentialType wallet, native browser; only the owner approves in Wallet. Never authorize or retry an order yourself. Only a merchant confirmation proves an order was placed. On a human check, offer the same working tab and pause. Respect site denials. After handback read fresh state before acting.";
+  "\nFor shopping, use merchant_discover for supported stores. If available, check payment_profile before asking for checkout details. Fill saved fields only for the requested merchant. Recheck variant, quantity, delivery and final price, not cart estimates. For requested purchases use the protected payment_request flow if available. Saved Wallet card: credentialType wallet, native browser; only the owner approves in Wallet. Never authorize or retry an order yourself. Only a merchant confirmation proves an order was placed. On a human check, offer the same working tab and pause. Respect site denials. After handback read fresh state before acting.";
 const SECRETS_GUIDANCE =
   "\n\n## Secrets\nNever ask for a secret in chat, read a password field back, or pass a credential through a shell command or the clipboard, and never type one with browser_type or computer_act. Use find_saved_credentials + use_credential for saved credentials, or request_secure_input and pass its handles unchanged to use_secure_input for unsaved values:" +
   "\n- Websites: browser_* + use_credential(page_fill) (or request_secure_input(page_fill) for a browser tab or the desktop side_pane_web viewer)." +

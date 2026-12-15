@@ -182,7 +182,7 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     "react-native": { ...native, ActivityIndicator: "Spinner" }, "expo-linear-gradient": { LinearGradient: "Gradient" },
     "./theme": theme, "./Tap": { Tap: "Tap" }, "./Text": text, "./Glass": { hasGlass: () => false }, "@/state/prefs": { usePrefs: () => false },
   });
-  const ui = { ...theme, ...text, Button, Tap: "Tap" };
+  const ui = { ...theme, ...text, Button, Tap: "Tap", Markdown: "Markdown" };
   const icons = new Proxy({}, { get: (_, prop) => String(prop) });
   const parts = phoneModule("../src/features/chat/request/parts", {
     "react-native": { ...native, ScrollView: "ScrollView" }, "@/ui": ui, "lucide-react-native": icons,
@@ -193,7 +193,7 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     "react-native": native, "@/ui": ui, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) },
     "lucide-react-native": icons, "./request/parts": parts,
   });
-  const view = { review: "order-1", total: "$5 USD", items: [], costs: [], cards: [
+  const view = { review: "order-1", total: "$5 USD", items: [], costs: [], disclosures: ["**Final sale**"], cards: [
     { key: "a", brand: "visa", last4: "0001", unavailable: "Missing code" }, { key: "b", brand: "visa", last4: "0002" },
   ] };
   const sent: unknown[] = [];
@@ -235,6 +235,7 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
         await press("Yes, review in Wallet", 3);
         assert.deepEqual(sent, [{ openWallet: true }]);
         const sheet = tree.findByType("Modal" as never);
+        assert.equal(sheet.findByType("Markdown" as never).props.text, "**Final sale**");
         await act(async () => {
           for (const row of sheet.findAllByType("View" as never)) {
             row.props.onLayout?.({ nativeEvent: { layout: { width: 300, height: row.props.pointerEvents ? 360 : 80 } } });

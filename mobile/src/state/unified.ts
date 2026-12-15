@@ -936,8 +936,12 @@ const PEOPLE_GRAPH_HOST_METHODS = new Set([
 ]);
 
 const RECIPE_DRAFT_METHODS = new Set(["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"]);
+export const WALLET_PROFILE_METHODS = new Set(["walletProfile", "walletSaveProfile"]);
+export const SHOP_WALLET_METHODS = new Set(["shopWalletStatus", "shopWalletAction"]);
 export const SETTINGS_HOST_METHODS = new Set([
   ...RECIPE_DRAFT_METHODS,
+  ...WALLET_PROFILE_METHODS,
+  ...SHOP_WALLET_METHODS,
   // The computer's own app: what it runs and its updates. Settings shows the chosen computer's
   // name and version (its `meta`), so "Update" must update that computer and no other.
   "appInfo",
@@ -1254,8 +1258,8 @@ export function routeMobileCall(
 ): MobileRouteResult {
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
-  // A draft and its review stay on the selected computer. Form text is never a route.
-  if (RECIPE_DRAFT_METHODS.has(method)) {
+  // Private forms stay on the selected computer. Form text is never a route.
+  if (RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method)) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;

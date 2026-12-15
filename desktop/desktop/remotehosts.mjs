@@ -28,6 +28,9 @@ import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
 import { DIALOG_CALLS, LOCAL_ONLY, OWNER_ONLY, ownerAnswer, ownerArgs, ownerRoute, updateHost } from "./owner-calls.mjs";
 import { diffRemoteNotifications, parseScopedId } from "./unified-hosts.mjs";
 
+// A computer that sends no capability list predates these: never send it Wallet details or shop grants.
+const PRIVATE_WALLET_CAPABILITIES = new Set(["wallet-profile-v1", "shop-wallet-v1"]);
+
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const UPLOAD_CHUNK_BYTES = Math.min(3 * 1024 * 1024, MAX_CALL);
 
@@ -1332,7 +1335,9 @@ export class RemoteHosts {
       if (host.member && !owned.shared) throw new Error(OWNER_ONLY);
       if (state === "revoked") throw new Error(host.name + " no longer knows this computer. Pair again to use it.");
       const capabilities = parts.meta?.capabilities;
-      if (Array.isArray(capabilities) && !capabilities.includes(owned.capability)) throw new Error(updateHost(host.name));
+      if (Array.isArray(capabilities) ? !capabilities.includes(owned.capability) : PRIVATE_WALLET_CAPABILITIES.has(owned.capability)) {
+        throw new Error(updateHost(host.name));
+      }
       const voiceBefore = parts.voice;
       let answer;
       try {

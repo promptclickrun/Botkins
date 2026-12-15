@@ -163,6 +163,16 @@ export class BrowserRouter {
     return ext.paymentInspect(deviceId, payload, options);
   }
 
+  async paymentProfileFill(deviceId, payload, options) {
+    if (deviceId !== 'native') throw new Error('Checkout profile fill requires the native browser.');
+    return this._nativePayment('paymentProfileFill', payload, options);
+  }
+
+  async paymentShopCheckout(deviceId, payload, options) {
+    if (deviceId !== "native") throw new Error("Shop checkout requires the native browser.");
+    return this._nativePayment("paymentShopCheckout", payload, options);
+  }
+
   paymentLptFill(deviceId, payload, options) {
     if (deviceId === "native") return this._nativePayment("paymentLptFill", payload, options);
     const ext = this._extensionBridge();

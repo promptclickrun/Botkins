@@ -1,3 +1,5 @@
+import type { WalletProfile } from "./shared/walletProfile";
+import type { ShopWalletAction, ShopWalletStatus } from "./shared/shopWallet";
 import type {
   ExternalAgentDetail,
   ExternalAgentsOverview,
@@ -2695,6 +2697,10 @@ declare global {
       externalAgentRotateCredential(credentialId: string): Promise<ExternalIssuedCredential>;
       externalAgentRevokeCredential(credentialId: string): Promise<ExternalAgentDetail>;
       externalAgentAudit(options?: { principalId?: string; before?: number; limit?: number }): Promise<ExternalAuditEvent[]>;
+      walletProfile(): Promise<WalletProfile>;
+      walletSaveProfile(profile: WalletProfile): Promise<WalletProfile>;
+      shopWalletStatus(): Promise<ShopWalletStatus>;
+      shopWalletAction(input: ShopWalletAction): Promise<ShopWalletStatus>;
       /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
       linkWalletStatus(options?: { refresh?: boolean }): Promise<LinkWalletStatus>;
       /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */

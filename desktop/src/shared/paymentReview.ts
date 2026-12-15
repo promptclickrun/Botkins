@@ -1,10 +1,12 @@
 // An A2UI event can request a review, never provide the destination or grant consent.
 export type WalletReview = {
+  scheduled?: boolean;
   review: string;
   agent: string;
   merchant: string;
   origin: string;
   delivery: string;
+  disclosures?: string[];
   total: string;
   items: { label: string; detail: string; amount: string }[];
   costs: { label: string; amount: string }[];

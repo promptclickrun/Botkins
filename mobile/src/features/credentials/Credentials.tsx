@@ -11,6 +11,8 @@ import { Badge, brand, Dot, Group, IconTile, Label, Loading, Page, Row, space, T
 import { connectorShortLabel, recipientChannelLabel, type RecipientGrant } from "@/features/settings/permissionsShared";
 import { byName, CredentialMark, credentialLine, desktopVault, GateView, KeptNote, loadManagers, ManagerMark, managerBadge, type ToolCredential, useComputerName, useGate, useManagers, useProtonSupport } from "./shared";
 import { LinkWalletSection } from "./LinkWalletSection";
+import { WalletProfileSection } from "./WalletProfileSection";
+import { ShopWalletSection } from "./ShopWalletSection";
 import { splitWallet } from "../../../../desktop/src/shared/wallet";
 
 const GRANT_META: Record<string, { label: string; tone: "success" | "warning" | "danger" | "neutral" }> = {
@@ -137,6 +139,8 @@ function Body() {
           </Group>
         )}
       </View>
+      <WalletProfileSection refreshKey={walletRefreshKey} />
+      <ShopWalletSection refreshKey={walletRefreshKey} />
       <View>
         <Label>{"Saved on " + computer}</Label>
         {!credentials ? (

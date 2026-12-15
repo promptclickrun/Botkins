@@ -1,5 +1,5 @@
-// Shopify UCP and opt-in ACP quotes. The only writes are to a new guest cart and its linked
-// checkout. Never accept a cart ID, checkout URL, buyer details or a method name.
+// Shopify UCP and opt-in ACP quotes. Only payment_request may submit a bound checkout.
+// Never accept a cart ID, checkout URL, buyer details or a method name.
 // https://shopify.dev/docs/agents/ucp
 import { createHash, randomUUID } from "node:crypto";
 import dns from "node:dns/promises";
@@ -11,6 +11,8 @@ import { watchedTurn } from "./notes.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { isPrivateAddress } from "./linkpreview.mjs";
 import { acpKey, acpPayment, acpQuote } from "./merchant-acp.mjs";
+import { walletProfile } from "./wallet-profile.mjs";
+import { shopQuote, validIntent } from './shop-wallet.mjs';
 
 const PROFILE = "https://botkins.app/.well-known/ucp"; // Serve merchant-ucp.json here as application/json.
 const VERSION = "2026-08-25";
@@ -270,6 +272,18 @@ function checkoutUrl(raw, state, settled = false) {
 }
 
 async function quote(ctx, state, args = {}) {
+  const { addressId, profileRevision } = args;
+  if (addressId !== undefined || profileRevision !== undefined) {
+    check(state.protocol === "acp" && !state.checkoutId && typeof addressId === "string" && Number.isSafeInteger(profileRevision),
+      "Select a Wallet address only when creating an ACP checkout.");
+    if (ctx.ws.policyFor) check(["always", "deferred"].includes(ctx.ws.policyFor(ctx.bot, ctx.chat, ctx.run, ctx.task, "payment_profile", { family: "payments" })), DENIED);
+    const profile = walletProfile(ctx.ws);
+    const a = profile.addresses.find(a => a.id === addressId);
+    check(a && profile.revision === profileRevision, "Check the current Wallet address selection again.");
+    ctx.fulfillment = { address: { name: a.name || profile.contact.name, line_one: a.line1, ...(a.line2 && { line_two: a.line2 }),
+      city: a.city, state: a.region, country: a.country, postal_code: a.postalCode } };
+    if (profile.contact.email) ctx.buyer = { email: profile.contact.email, ...(profile.contact.phone && { phone_number: profile.contact.phone }) };
+  }
   if (state.protocol === "acp") {
     try {
       const { result, continuation } = await acpQuote(ctx, state, args, request);
@@ -289,7 +303,21 @@ async function quote(ctx, state, args = {}) {
     await getCart(ctx, state);
     check(state.lines.size, "The cart is empty.");
   }
-  const checkout = state.checkoutId
+  if (!state.checkoutId && args.shopIntent !== undefined) {
+    check(validIntent(args.shopIntent), 'Describe the requested purchase in 100 to 500 characters.');
+    const caps = await ctx.ws.shopWallet.client.status().catch(() => null);
+    if (caps?.connected && caps.canPay) {
+      const lines=[...state.lines.values()];
+      const permission = args.useAllowance === true && await ctx.ws.shopWallet.permission(state.shop,lines[0].currency,
+        lines.reduce((n,l)=>n+l.quantity*l.price,0)).catch(()=>null);
+      state.direct = {shop:state.shop, origin:`https://${state.shop}`, epoch:ctx.ws.shopWallet.epoch,
+        context:{intent:args.shopIntent, reviewer:permission?'agent':'human'}};
+    }
+  }
+  if (state.direct) check(state.direct.epoch===ctx.ws.shopWallet.epoch, CHANGED);
+  const checkout = state.direct ? await ctx.ws.shopWallet.client.call(state.checkoutId?'get_checkout':'create_checkout',
+    {shop:state.shop,...(state.checkoutId?{id:state.checkoutId}:{meta:{'idempotency-key':state.createKey??=randomUUID()},checkout:{context:state.direct.context,
+      line_items:[...state.lines].map(([id,l])=>({item:{id},quantity:l.quantity}))}})}, {signal:ctx.signal}) : state.checkoutId
     ? await call(ctx, state, "get_checkout", { id: state.checkoutId })
     : await call(ctx, state, "create_checkout", { checkout: { cart_id: state.cartId, line_items: [] } });
   check(typeof checkout.id === "string" && /^gid:\/\/shopify\/Checkout\/\S{1,2048}$/.test(checkout.id) &&
@@ -300,6 +328,20 @@ async function quote(ctx, state, args = {}) {
     (checkout.messages ?? []).every((m) => m.code === "checkout_summary");
   const url = checkout.continue_url ? checkoutUrl(checkout.continue_url, state) : null;
   const result = { ...summary, status: checkout.status, final, buyerRequired: !final, canContinue: !!url };
+  if (state.direct && final && !state.escalation) {
+    state.direct.id = checkout.id;
+    try {
+      const q = shopQuote(checkout,state.direct);
+      if (state.direct.context.reviewer === 'agent') {
+        const grant = await ctx.ws.shopWallet.permission(state.shop,q.currency,q.amount);
+        check(grant && q.offered.some(i=>i.id===grant.cardId));
+        state.direct.permission=grant.id;
+      }
+      if (state.shopFingerprint && state.shopFingerprint!==q.fingerprint) {state.stopped=true;throw new MerchantError(CHANGED);}
+      state.shopFingerprint=q.fingerprint;
+      Object.assign(result,{paymentTool:'payment_request',credentialType:'shop_pay',amount:q.amount,reviewer:state.direct.context.reviewer});
+    } catch { if (state.stopped) throw new MerchantError(CHANGED); state.shopFingerprint=null; result.buyerRequired=true; }
+  }
   const fingerprint = createHash("sha256").update(JSON.stringify([result, url?.href])).digest("hex");
   check(!state.quoted || state.quoted === fingerprint, CHANGED);
   state.checkoutId = checkout.id;
@@ -327,7 +369,7 @@ async function handoff(ctx, state, browser) {
     ((d.visible !== false && !d.headless) || (d.id === "native" && ctx.ws.workingTab && ctx.ws.canControlBrowser?.())));
   check(choices.length === 1 && /^[\w-]{1,128}$/.test(choices[0].id), "Choose one connected visible browser by its browser_list ID.");
   const device = choices[0].id;
-  const { url } = await quote(ctx, state);
+  const { url } = state.escalation ? {url:checkoutUrl(state.escalation,state)} : await quote(ctx, state);
   check(url, "The merchant did not provide a checkout handoff.");
   await publicAddress(url.hostname, state.protocol === "acp");
   const protect = (link) => ctx.ws.secureInputs.rememberSecrets([link.href, link.pathname, link.searchParams.get("key")], 24 * 60 * 60_000);
@@ -365,6 +407,18 @@ export class MerchantTools {
   #sessions = new Map();
   constructor(ws) { this.ws = ws; }
 
+  // Only GET the checkout already dispatched by this host. No session handles,
+  // arbitrary endpoints or payment operations can be recovered by a timer.
+  async receiptAfterTurn(row, signal, allowed) {
+    const { store, checkoutId, currency, items, terms, credentialVersion } = row.acp;
+    const active = () => check(allowed() && row.order.origin === `https://${store}` &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(checkoutId) && Number.isFinite(credentialVersion) &&
+      this.ws.vault.list().some(e => e.id === acpKey(store) && e.updatedAt === credentialVersion), DENIED);
+    active();
+    const state = { store, checkoutId, currency, items, purchase: { terms, order: row.order } };
+    return acpPayment({ ws: this.ws, active }, state, request).inspect("receipt", signal);
+  }
+
   // Host-only. No tool accepts a payment endpoint, handler, or token.
   bindPurchase(handle, { bot, chat, run, task }, receiptOnly = false) {
     const ws = this.ws;
@@ -386,12 +440,32 @@ export class MerchantTools {
       } else active();
     } }, state, request);
     if (receiptOnly) return { receipt: signal => purchase.inspect("receipt", signal) };
-    return { ...purchase, reserve: () => { active(); check(!state.busy, DENIED); state.reserved = true; },
+    const { store, checkoutId, currency, items } = state;
+    return { ...purchase, receiptBinding: { store, checkoutId, currency, items, terms: state.purchase.terms,
+      credentialVersion: ws.vault.list?.().find(e => e.id === acpKey(store))?.updatedAt },
+      reserve: () => { active(); check(!state.busy, DENIED); state.reserved = true; },
       complete: (token, key, signal, claim) => purchase.complete(token, key, signal, () => {
       active();
       claim();
       state.sent = state.stopped = true;
     }) };
+  }
+
+  bindShop(handle, ctx) {
+    const s=this.#sessions.get(handle);
+    const active=()=>{
+      check(s?.direct && s.shopFingerprint && !s.busy && !s.handedOff && !s.stopped && s.expires>Date.now() &&
+        s.direct.epoch===this.ws.shopWallet.epoch && ctx.chat.id===s.chatId && ctx.bot.id===s.botId &&
+        privateOwner(this.ws,ctx.bot,ctx.chat,ctx.run,ctx.task) && turnLive(this.ws,ctx.chat,ctx.task),DENIED);
+      for (const [name,family] of [['payment_request','payments'],['merchant_quote','merchant']]) {
+        if (this.ws.policyFor) check(['always','deferred'].includes(this.ws.policyFor(ctx.bot,ctx.chat,ctx.run,ctx.task,name,{family})),DENIED);
+      }
+    };
+    active(); check(!s.reserved); s.reserved=true;
+    return {source:s.direct,fingerprint:s.shopFingerprint,active,release(sent,escalation){
+      s.reserved=false; s.stopped=sent;
+      if (sent && escalation) { s.escalation=checkoutUrl(escalation,s).href; s.stopped=false; s.shopFingerprint=null; }
+    }};
   }
 
   disconnectAcp(host) {
@@ -467,7 +541,7 @@ export class MerchantTools {
         selected: { type: "array", items: object({ name: string, label: string }) } }, ["merchant", "productId"]), catalog, true),
       tool("merchant_cart", "Get or set this chat's guest cart. Set replaces all lines with absolute quantities. Omit a variant to remove it. Verify the readback. Totals are estimates. Stop on any adjustment.", object({ merchant, action: { type: "string", enum: ["get", "set"] },
         lines: { type: "array", maxItems: 20, items: object({ variantId: string, quantity: { type: "integer", minimum: 1, maximum: 99 } }) } }, ["merchant", "action"]), cart),
-      tool("merchant_quote", "Quote a verified UCP cart. For ACP first provide itemIds (one unit each) and ISO currency. Refresh with the handle. For a requested purchase with final:true and paymentTool, pass this merchant handle and exact quote terms to payment_request. This tool never pays.", object({ merchant, itemIds: { type: 'array', items: string, minItems: 1, maxItems: 20 }, currency: string }, ['merchant']), async (ctx, state, args) => (await quote(ctx, state, args)).result),
+      tool("merchant_quote", "Quote a verified UCP cart. For requested Shopify purchases include shopIntent (100-500 characters naming store, items, quantities, amount, currency and buyer purpose, no personal details). Set useAllowance only when requested. For ACP first provide itemIds and ISO currency, optionally addressId and profileRevision from payment_profile. Refresh with handle. For final:true and paymentTool use payment_request with the merchant handle and exact terms. Otherwise use merchant_continue. Never pays.", object({ merchant, shopIntent:string, useAllowance:{type:'boolean'}, itemIds: { type: 'array', items: string, minItems: 1, maxItems: 20 }, currency: string, addressId: string, profileRevision: { type: 'integer', minimum: 0 } }, ['merchant']), async (ctx, state, args) => (await quote(ctx, state, args)).result),
       tool("merchant_continue", "Hand the quoted checkout to the buyer in a new visible browser tab. Optional exact browser_list ID. Never submit, automate buyer review or share the checkout URL.", object({ merchant, browser: string }, ["merchant"]), (ctx, state, { browser }) => handoff(ctx, state, browser)),
     ];
   }

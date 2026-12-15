@@ -38,6 +38,7 @@ import {
   scopePartsForHost,
   unscopeId,
   usageFilterForHost,
+  WALLET_PROFILE_METHODS,
 } from "./unified";
 import { createFollowing, RETURN_GRACE_MS } from "./following";
 import { createPartsBatcher } from "./partsBatch";
@@ -162,6 +163,9 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
   return { pairing: state.pairings.find((pairing) => pairing.serverId === serverId), link: null, route: null, parts: {} };
 }
 function guardHostCall(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
+  if (WALLET_PROFILE_METHODS.has(method) && (!Array.isArray(caps) || !caps.includes("wallet-profile-v1"))) {
+    return { args, reject: new LinkError("remote", "Update the app on that computer to manage Wallet details.") };
+  }
   if (activeDemo && (method.startsWith("link.device.") || method.startsWith("link.push."))) {
     return { args, reject: new LinkError("closed", "Phone access isn't available in the demo.") };
   }
@@ -192,7 +196,7 @@ export function callHost<T = unknown>(serverId: string, method: string, ...args:
       return Promise.reject(new LinkError("remote", "Update the app on that computer to use My to-dos."));
     }
   }
-  const caps = pooled?.parts.meta?.capabilities ?? (useApp.getState().pairing?.serverId === serverId ? useApp.getState().parts.meta?.capabilities : undefined);
+  const caps = pooled ? pooled.parts.meta?.capabilities : (useApp.getState().pairing?.serverId === serverId ? useApp.getState().parts.meta?.capabilities : undefined);
   const checked = guardHostCall(method, args, caps);
   if (checked.reject) return Promise.reject(checked.reject);
   if (pooled) return pooled.client.call<T>(method, ...checked.args);

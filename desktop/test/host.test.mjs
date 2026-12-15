@@ -205,6 +205,90 @@ test("a setting the host refuses goes back to what it was", async (t) => {
   assert.equal(host.asked.at(-1)[0], "background.refresh");
 });
 
+test("Wallet profile round-trips only through owner devices, never in a snapshot or through legacy payments", async (t) => {
+  const { link, linkBackend, phone: page, handlers } = await runtimeOn(t, fakeHost(), { link: { port: 0, announce: false } });
+  assert.ok(linkBackend.capabilities.includes("wallet-profile-v1"));
+  for (const name of ["walletProfile", "walletSaveProfile"]) {
+    const partial = linkCapabilities(new Set([...REMOTE_METHODS].filter(method => method !== name)));
+    assert.ok(!partial.includes("wallet-profile-v1"));
+    assert.ok(partial.includes("payments-v1"));
+    const owner = { kind: "owner" };
+    assert.match(authorize(owner, {}, name, [], { gadget: true }), /phone or computer/);
+    assert.match(authorize(owner, {}, name, [], { browser: true }), /browser/);
+    for (const context of [{}, { principal: { kind: "member", memberId: "m" } }, { principal: { kind: "agent" } },
+      { principal: owner, gadget: true }, { principal: owner, browser: true }]) {
+      await assert.rejects(linkBackend.call(name, [], context), /owner/i);
+    }
+  }
+  await page.setPhoneLink(true);
+  const { pairing } = page.startPhonePairing();
+  const paired = await pair(fetch, { hosts: ["127.0.0.1:" + link.port], code: pairing.code }, { name: "Wallet phone", platform: "ios" });
+  const phone = new LinkClient(paired, { fetch, onState() {}, onParts() {} });
+  t.after(() => phone.stop());
+  const initial = await phone.call("walletProfile");
+  const contact = { ...initial.contact, name: "Private Wallet Example" };
+  const address = { id: "", label: "Example", name: contact.name, line1: "100 Test Lane", line2: "", city: "Example", region: "CA", postalCode: "90210", country: "US" };
+  const next = { ...initial, contact, addresses: [address] };
+  await assert.rejects(phone.call("walletProfile", "owner"));
+  await assert.rejects(phone.call("walletSaveProfile", next, "owner"));
+  await assert.rejects(phone.call("walletSaveProfile", { ...next, hostId: "other" }));
+  const saved = await phone.call("walletSaveProfile", next);
+  assert.deepEqual(saved.contact, contact);
+  assert.ok(saved.defaultAddressId);
+  assert.deepEqual(saved.addresses, [{ ...address, id: saved.defaultAddressId }]);
+  assert.deepEqual(handlers.walletProfile(), saved);
+  const entry = handlers.credentials().entries.find(item => item.kind === "wallet-profile");
+  assert.equal(entry, undefined, "the terminal's generic credential list must not offer the profile");
+  await assert.rejects(handlers.removeCredential("wallet-profile"), /Wallet/);
+  assert.deepEqual(await phone.call("walletProfile"), saved);
+  const snapshot = JSON.stringify(linkBackend.snapshot());
+  assert.ok(!snapshot.includes(contact.name) && !snapshot.includes(address.line1));
+});
+
+test("Shop wallet calls reach workspace.shopWallet only from an owner phone or computer, with checked input", async (t) => {
+  const { link, linkBackend, phone: page, handlers, workspace } = await runtimeOn(t, fakeHost(), { link: { port: 0, announce: false } });
+  const status = { connected: true, canConnect: false, canPay: true, canGrant: true, permissions: [], orders: [] };
+  const asked = [];
+  Object.assign(workspace.shopWallet, {
+    status: async () => (asked.push(["status"]), status),
+    action: async (input) => (asked.push(["action", input]), { ...status, notice: input.action }),
+  });
+  assert.ok(linkBackend.capabilities.includes("shop-wallet-v1"));
+  for (const name of ["shopWalletStatus", "shopWalletAction"]) {
+    const partial = linkCapabilities(new Set([...REMOTE_METHODS].filter(method => method !== name)));
+    assert.ok(!partial.includes("shop-wallet-v1"));
+    assert.ok(partial.includes("payments-v1") && partial.includes("wallet-profile-v1"));
+    const owner = { kind: "owner" };
+    assert.match(authorize(owner, {}, name, [], { gadget: true }), /phone or computer/);
+    assert.match(authorize(owner, {}, name, [], { browser: true }), /browser/);
+    for (const context of [{}, { principal: { kind: "member", memberId: "m" } }, { principal: { kind: "agent" } },
+      { principal: owner, gadget: true }, { principal: owner, browser: true }]) {
+      await assert.rejects(linkBackend.call(name, name === "shopWalletStatus" ? [] : [{ action: "refresh" }], context), /owner/i);
+    }
+  }
+  assert.deepEqual(asked, [], "refused callers never reach the shop wallet");
+  const grant = { action: "grant", shop: "example.com", currency: "USD", limit: 5000, perOrder: 2500, period: "month", intent: "Groceries" };
+  assert.deepEqual(remoteArgs("shopWalletAction", [grant]), [grant]);
+  for (const bad of [[], [grant, "owner"], [{ action: "pay" }], [{ ...grant, limit: 12.5 }], [{ ...grant, perOrder: -1 }],
+    [{ ...grant, period: "year" }], [{ ...grant, currency: "dollars" }], [{ ...grant, token: "x" }], [{ ...grant, shop: "" }]]) {
+    assert.throws(() => remoteArgs("shopWalletAction", bad), /shop action/);
+  }
+  assert.throws(() => remoteArgs("shopWalletStatus", ["owner"]), /no arguments/);
+  assert.ok(handlers.shopWalletStatus() instanceof Promise);
+  assert.deepEqual(await handlers.shopWalletAction({ action: "verify", id: "p1" }), { ...status, notice: "verify" });
+  asked.length = 0;
+  await page.setPhoneLink(true);
+  const { pairing } = page.startPhonePairing();
+  const paired = await pair(fetch, { hosts: ["127.0.0.1:" + link.port], code: pairing.code }, { name: "Shop phone", platform: "ios" });
+  const phone = new LinkClient(paired, { fetch, onState() {}, onParts() {} });
+  t.after(() => phone.stop());
+  assert.deepEqual(await phone.call("shopWalletStatus"), status);
+  assert.deepEqual(await phone.call("shopWalletAction", grant), { ...status, notice: "grant" });
+  await assert.rejects(phone.call("shopWalletAction", { ...grant, hostId: "other" }));
+  await assert.rejects(phone.call("shopWalletStatus", "owner"));
+  assert.deepEqual(asked, [["status"], ["action", grant]]);
+});
+
 test("Card Studio Link calls require an owner device and an explicit review on the target host", async (t) => {
   const runtime = await runtimeOn(t, headlessHost({ version: "1.2.3" }));
   const { link, linkBackend, phone: page, handlers } = runtime;

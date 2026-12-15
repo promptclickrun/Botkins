@@ -19,6 +19,8 @@ import { attachPipeClient } from "./cdp-pipe.mjs";
 import { inspectTarget, pause, runSequence, untilReady, validateCondition } from "./execution.mjs";
 export { validateBatchSteps } from "./execution.mjs";
 import { NativePayments } from "./native-payments.mjs";
+import { fillCheckoutProfile } from './profile-fill.mjs';
+import { runShopCheckout } from "./shop-webmcp.mjs";
 import {
   buildChromiumArgs,
   parseExtraChromiumArgs,
@@ -866,6 +868,8 @@ export class NativeBrowserEngine {
   }
 
   paymentInspect(payload, options) { return this.payments.run("inspect", payload, options); }
+  paymentProfileFill(payload, options) { return fillCheckoutProfile(this, payload, options); }
+  paymentShopCheckout(payload, options) { return runShopCheckout(this, payload, options); }
   paymentLptFill(payload, options) { return this.payments.run("link_pay_token", payload, options); }
   paymentCardFill(payload, options) { return this.payments.run("card", payload, options); }
 

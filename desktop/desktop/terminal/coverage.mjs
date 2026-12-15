@@ -410,6 +410,10 @@ export const WORKSPACE = {
   externalAgentRotateCredential: cmd("team external credential-rotate"),
   externalAgentRevokeCredential: cmd("team external credential-revoke"),
   externalAgentAudit: cmd("team external audit"),
+  // Only the owner's app can read or change personal contact details and addresses, never the shared bot socket.
+  ...each("walletProfile walletSaveProfile", no("person")),
+  // Shop checkout grants and orders spend the owner's money: only their app or paired phone, never the bot socket.
+  ...each("shopWalletStatus shopWalletAction", no("person")),
   // ── Link Agent Wallet / payments (control-payments.mjs) ──
   linkWalletStatus: cmd("payments status"),
   ...each("linkWalletConnectStart linkWalletConnectPoll linkWalletConnectCancel", cmd("payments connect")),

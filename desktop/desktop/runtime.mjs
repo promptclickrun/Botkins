@@ -57,7 +57,8 @@ export const DECISION_CALLS = ["decisionModels", "testProjectRouting"];
 import { PIPELINE_CALLS, TASK_PIPELINES_CAPABILITY } from "./pipelines.mjs";
 import { TASK_FACTORY_CAPABILITY } from "./link/task-factory.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
-import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, EXTERNAL_AGENT_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, EXTERNAL_AGENT_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SHOP_WALLET_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WALLET_PROFILE_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { walletProfile, walletSaveProfile } from "./wallet-profile.mjs";
 import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
 import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artifact-files.mjs";
 import { REMOTE_HOSTS } from "./remotehosts.mjs";
@@ -224,6 +225,12 @@ export const WORKSPACE_PRUNE = "workspace-prune-v1";
 export const TOOL_POLICY = "tool-policy-v1";
 /** Link Agent Wallet connect, spend requests, and payment audit (`payments-v1`). */
 export const PAYMENTS = "payments-v1";
+export const WALLET_PROFILE_CAPABILITY = "wallet-profile-v1";
+// The profile is not a tool credential. The terminal can list and remove those by ID.
+const WALLET_PROFILE_ENTRY = "wallet-profile";
+const walletManaged = id => id === WALLET_PROFILE_ENTRY || id === 'shop-wallet-session' || String(id).startsWith('shop-receipt-');
+/** Native shop checkout permissions and orders (`shop-wallet-v1`, desktop/src/shared/shopWallet.ts). */
+export const SHOP_WALLET_CAPABILITY = "shop-wallet-v1";
 /** Live iOS Simulator & Android Emulator host/node viewer and control (`simulators-v1`). */
 export const SIMULATORS_CAPABILITY = "simulators-v1";
 /** The node host and the tool vault's reset from an owner's own phone or computer (link/methods.mjs OWNER_REMOTE_METHODS). */
@@ -248,13 +255,15 @@ export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-mes
 export const INBOX_TODOS = "inbox-todos-v1";
 export const EXTERNAL_AGENTS_CAPABILITY = "external-agents-v1";
 const SIMULATOR_TOUCH = "simulator-touch-v1";
-CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY);
+CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
   carriedCapabilities(methods).filter(name =>
+    (name !== WALLET_PROFILE_CAPABILITY || WALLET_PROFILE_METHODS.every(call => methods.has(call))) &&
+    (name !== SHOP_WALLET_CAPABILITY || SHOP_WALLET_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
@@ -997,9 +1006,15 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     signInMcpServer: (id) => typeof id === "string" && id.startsWith("plugin-") ? workspace.plugins.signIn(id) : workspace.integrations.signIn(id),
     cancelMcpSignIn: (id) => typeof id === "string" && id.startsWith("plugin-") ? workspace.plugins.cancelSignIn(id) : workspace.integrations.cancelSignIn(id),
     signOutMcpServer: (id) => typeof id === "string" && id.startsWith("plugin-") ? workspace.plugins.signOut(id) : workspace.integrations.signOut(id),
-    credentials: () => workspace.integrations.credentials(),
+    credentials: () => {
+      const vault = workspace.integrations.credentials();
+      return { ...vault, entries: vault.entries.filter(entry => !walletManaged(entry.id)) };
+    },
     resetVault: () => workspace.integrations.resetVault(),
-    removeCredential: (id) => workspace.integrations.removeCredential(id),
+    removeCredential: async (id) => {
+      if (walletManaged(id)) throw new Error("Manage Wallet details in Wallet settings.");
+      return workspace.integrations.removeCredential(id);
+    },
     // Settings › Credentials, the saved credentials and password managers (desktop/savedcredentials.mjs).
     // Only this window calls these: none is in REMOTE_METHODS. None returns a value.
     savedCredentials: () => savedCredentials.list(),
@@ -1032,6 +1047,11 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     recipientAudit: (options) => recipientGrants.audit(options && typeof options === "object" ? options : {}),
     otpHandles: () => workspace.secureInputs.listOtpHandles(),
     revokeOtpHandle: (id) => workspace.secureInputs.revokeOtpHandle(id),
+    walletProfile: () => walletProfile(workspace),
+    walletSaveProfile: (profile) => walletSaveProfile(workspace, profile),
+    // Native shop checkout (desktop/src/shared/shopWallet.ts). Its tokens stay on this computer.
+    shopWalletStatus: async () => workspace.shopWallet.status(),
+    shopWalletAction: async (input) => workspace.shopWallet.action(input),
     // Link Agent Wallet (desktop/link-wallet.mjs): OAuth device-flow connect/status/disconnect and payment audit.
     // Tokens stay sealed in vault.mjs and never cross IPC or Link.
     linkWalletStatus: (opts) => workspace.linkWallet.status({ refresh: opts?.refresh === true }),

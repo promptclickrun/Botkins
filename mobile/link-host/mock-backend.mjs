@@ -31,7 +31,7 @@ import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { RecipeDraftReviews } from "./recipe-drafts.mjs";
-import { RECIPE_DRAFT_METHODS } from "./methods.mjs";
+import { RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./methods.mjs";
 import { byFolderThenName, firstAfter, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
@@ -1729,6 +1729,10 @@ export class MockBackend {
     });
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
     this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1", "external-agents-v1");
+    this.capabilities.push("wallet-profile-v1", "shop-wallet-v1");
+    // Demo shop checkout: no store, no approval link, no money. Amounts are minor units.
+    this.demoShopWallet = { connected: false, permissions: [], orders: [] };
+    this.demoWalletProfile = { revision: 0, contact: { name: "", email: "", phone: "" }, addresses: [], defaultAddressId: null };
     this.mockExternalAgents = this.seedExternalAgents();
     this.routineScopes = new Map();
     this.spaceScopes = new Map();
@@ -2430,6 +2434,9 @@ export class MockBackend {
     });
   }
   async call(method, args, context = {}) {
+    if ((WALLET_PROFILE_METHODS.includes(method) || SHOP_WALLET_METHODS.includes(method)) && (context.principal?.kind !== "owner" || context.gadget || context.browser)) {
+      throw new Error("Only the owner can manage Wallet details from a phone or computer.");
+    }
     if ((RECIPE_DRAFT_METHODS.includes(method) || method === "chat.confirmRecipeWorkflow") &&
         (context.principal?.kind !== "owner" || context.gadget || context.browser)) throw new Error("Only the owner can use Card Studio.");
     this.callContexts.push({ method, principal: context.principal ? structuredClone(context.principal) : null });
@@ -7481,6 +7488,46 @@ export class MockBackend {
       const limit = Math.max(1, Math.min(200, Number(options?.limit) || 100));
       const list = id ? this.channelAudit.filter((e) => e.connectionId === id) : this.channelAudit;
       return structuredClone(list.slice(0, limit));
+    },
+    walletProfile() {
+      return structuredClone(this.demoWalletProfile);
+    },
+    shopWalletStatus() {
+      const { connected, permissions, orders } = this.demoShopWallet;
+      return structuredClone({
+        connected, canConnect: !connected, canGrant: connected, canPay: connected && permissions.some(p => p.active), permissions, orders,
+      });
+    },
+    shopWalletAction(input) {
+      const wallet = this.demoShopWallet;
+      const status = () => (this.handlers?.shopWalletStatus ?? this.shopWalletStatus).call(this);
+      if (input.action === "connect") wallet.connected = true;
+      else if (input.action === "disconnect") Object.assign(wallet, { connected: false, permissions: [] });
+      else if (input.action === "grant") {
+        if (!wallet.connected) throw new Error("Connect the shop wallet first.");
+        if (!input.shop || !input.currency || !input.limit || !input.perOrder || !input.period) throw new Error("Choose a shop, currency, limit and period.");
+        if (input.perOrder > input.limit) throw new Error("The per-order limit can't be more than the total.");
+        wallet.permissions.push({
+          id: "perm-" + randomUUID().slice(0, 8), shop: input.shop, currency: input.currency.toUpperCase(), limit: input.limit,
+          perOrder: input.perOrder, period: input.period, used: 0, pending: 0, remaining: input.limit, active: true,
+        });
+      } else if (input.action === "revoke") {
+        const permission = wallet.permissions.find(p => p.id === input.id);
+        if (!permission) throw new Error("That permission is gone.");
+        permission.active = false;
+      }
+      return status();
+    },
+    walletSaveProfile(profile) {
+      if (profile.revision !== this.demoWalletProfile.revision) throw new Error("Wallet details changed. Reload before saving.");
+      const selected = profile.addresses.findIndex(address => address.id === profile.defaultAddressId);
+      if (profile.defaultAddressId && selected < 0) throw new Error("Choose an address in the address book.");
+      const addresses = profile.addresses.map(address => ({ ...address, id: address.id || randomUUID() }));
+      this.demoWalletProfile = {
+        revision: profile.revision + 1, contact: { ...profile.contact }, addresses,
+        defaultAddressId: addresses[selected]?.id ?? addresses[0]?.id ?? null,
+      };
+      return structuredClone(this.demoWalletProfile);
     },
     linkWalletStatus() {
       this._linkWallet ??= { connected: false, pending: null };

@@ -376,7 +376,7 @@ export function validateSpendRequestInput(input = {}) {
   const currency = typeof input.currency === "string" && input.currency.trim()
     ? input.currency.trim().toLowerCase()
     : "usd";
-  if (!/^[a-z]{3}$/.test(currency)) {
+  if (!/^[a-z]{3}$/.test(currency) || !Intl.supportedValuesOf("currency").includes(currency.toUpperCase())) {
     throw new LinkWalletError("currency must be a three-letter ISO currency code (e.g. usd).", { code: "invalid_currency" });
   }
   if (currency === "usd" && amount > MAX_USD_SPEND_CENTS) {
@@ -573,21 +573,26 @@ export function checkSpendEligibility(userInfo, amount, currency = "usd", { allo
   }
   const limits = userInfo.agent_wallet_spend_limits;
   if (limits && typeof limits === "object") {
-    const perTx = limits.per_transaction?.limit;
+    // Never compare amounts in different units. Link enforces converted limits.
+    const comparable = bucket => {
+      const code = bucket?.currency ?? limits.currency ?? userInfo.default_spend_request_currency ?? "usd";
+      return typeof code === "string" && code.toLowerCase() === currency.toLowerCase() ? bucket : null;
+    };
+    const perTx = comparable(limits.per_transaction)?.limit;
     if (typeof perTx === "number" && amount > perTx) {
       throw new LinkWalletError(
         `Amount (${formatMinorUnits(amount, currency)}) exceeds your Link per-transaction limit (${formatMinorUnits(perTx, currency)}).`,
         { code: "per_transaction_limit_exceeded", details: { limit: perTx, amount } },
       );
     }
-    const dailyRem = limits.daily?.remaining;
+    const dailyRem = comparable(limits.daily)?.remaining;
     if (typeof dailyRem === "number" && amount > dailyRem) {
       throw new LinkWalletError(
         `Amount (${formatMinorUnits(amount, currency)}) exceeds your remaining daily Link spend limit (${formatMinorUnits(dailyRem, currency)}).`,
         { code: "daily_limit_exceeded", details: { remaining: dailyRem, amount } },
       );
     }
-    const thirtyRem = limits.thirty_day?.remaining;
+    const thirtyRem = comparable(limits.thirty_day)?.remaining;
     if (typeof thirtyRem === "number" && amount > thirtyRem) {
       throw new LinkWalletError(
         `Amount (${formatMinorUnits(amount, currency)}) exceeds your remaining 30-day Link spend limit (${formatMinorUnits(thirtyRem, currency)}).`,

@@ -85,6 +85,13 @@ const ADD = "Give it an entry in desktop/desktop/terminal/coverage.mjs: the comm
 test("every call the app's window can make has a command or a reason from the list", { skip }, async (t) => {
   const { client } = await service(t);
   const { workspace, control } = await client.call("methods");
+  const privateWallet = { walletProfile: [], walletSaveProfile: [{}], shopWalletStatus: [], shopWalletAction: [{ action: "refresh" }] };
+  for (const [name, args] of Object.entries(privateWallet)) {
+    assert.ok(workspace.includes(name), name);
+    assert.equal(WORKSPACE[name]?.reason, "person");
+    assert.ok(!control.includes(name), `${name} requires an owner device, not the control socket`);
+    await assert.rejects(client.call(name, ...args), { code: "UNKNOWN_METHOD" });
+  }
   for (const name of ["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport", "chat.confirmRecipeWorkflow"]) {
     assert.ok(workspace.includes(name), name);
     assert.ok(!control.includes(name), `${name} requires an owner device, not the control socket`);

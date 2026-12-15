@@ -401,6 +401,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["use_verification_code", "secureInputs"],
   // payments
   ["payment_request", "payments"],
+  ["payment_profile", "payments"],
   ["payment_status", "payments"],
   ["payment_cancel", "payments"],
   ["payment_fill", "payments"],

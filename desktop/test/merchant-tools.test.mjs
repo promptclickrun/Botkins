@@ -113,6 +113,56 @@ function fixture(t) {
   return { bot, chat, task, run, host, normal, ws, tools, server, handlers, use, requests, rpc, browserCalls, hidden, search, set, prepare };
 }
 
+test('Shop MCP pays with an active matching store allowance and reconciles a lost response after restart',async t=>{
+  const f=fixture(t); await f.prepare();
+  const {merchant}=await f.use('discover',{store});
+  const {ShopWallet}=await import('../desktop/shop-wallet.mjs');
+  const {Vault}=await import('../desktop/vault.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'shop-direct-'));
+  let now=Date.now(),writes=0,confirmed=false,grant;
+  const intent='Order the two twelve ounce coffees from the coffee store for our break room for a total of 42.18 USD including shipping and tax.';
+  f.server.status='ready_for_complete';f.server.messages=[{type:'warning',code:'checkout_summary',content:'Pay **$42.18** for two coffees?'}];
+  const client={status:async()=>({connected:true,canGrant:true,canPay:true,canConnect:true}),call:async(name,args)=>{
+    if(name==='create_spend_permission'){
+      grant={...args.spend_permission,id:'permission',status:'pending',instrument_ids:['card'],remaining:6000};
+      return {...grant,continue_url:'https://shop.app/approve'};
+    }
+    if(name==='get_account')return {spend_permissions:[grant]};
+    assert.equal(args.shop,shop);
+    if(name==='create_checkout') assert.equal(args.checkout.context.reviewer,'agent');
+    else assert.equal(args.id,checkoutId);
+    if(name==='complete_checkout'){
+      writes++;assert.equal(args.checkout.payment.instruments[0].selected,true);throw new Error('lost');
+    }
+    const doc=f.server.respond('get_checkout',{});
+    doc.payment.instruments=[{id:'card',type:'shop_pay',handler_id:'shop_pay',display:{brand:'Visa',last_digits:'1111'}}];
+    if(confirmed)Object.assign(doc,{status:'completed',order:{id:'gid://shopify/Order/42'}});
+    return doc;
+  }};
+  Object.assign(f.ws,{dir,vault:new Vault(dir),merchant:f.host,state:{chats:[],runs:[]},save(){}});
+  let s=f.ws.shopWallet=new ShopWallet(f.ws,client,()=>now);
+  t.after(()=>{s.close();rmSync(dir,{recursive:true,force:true});});
+  const input={action:'grant',shop,currency:'USD',perOrder:4500,limit:6000,period:'month',intent};
+  const pending=await s.action(input);
+  assert.equal(pending.permissions[0].active,false);
+  grant.status='active';
+  const q=await f.use('quote',{shopIntent:intent,useAllowance:true});
+  assert.equal(q.credentialType,'shop_pay');
+  const pay=new AgentPayments(f.ws,{}).tools(f.bot,f.chat,f.run,f.task).find(t=>t.name==='payment_request');
+  const args={intent:'purchase',context:intent,credentialType:'shop_pay',merchant,amount:4218,currency:'USD'};
+  const res=JSON.parse(await pay.handler(args));
+  assert.equal(res.status,'uncertain'); assert.equal(writes,1);
+  assert.equal((await s.status()).permissions[0].pending,4218);
+  await assert.rejects(pay.handler(args));
+  s.close();s=f.ws.shopWallet=new ShopWallet(f.ws,client,()=>now);
+  now+=600001;confirmed=true;await s.scan();
+  assert.equal(s.outcome(res.id).orderId,'42');assert.equal(writes,1);
+  const state=await s.status(); assert.equal(state.permissions[0].used,4218);
+  assert.equal(await s.permission(shop,'USD',2000),undefined);
+  await s.action({action:'revoke',id:state.permissions[0].id});
+  assert.equal(await s.permission(shop,'USD',1),undefined);
+});
+
 async function acpFixture(t) {
   const f = fixture(t);
   const entries = new Map();
@@ -133,6 +183,24 @@ async function acpFixture(t) {
   f.quote = () => f.use("quote", { itemIds: ["mug"], currency: "USD" });
   return f;
 }
+
+test("ACP sends a selected Wallet address only on checkout creation", async t => {
+  const f = await acpFixture(t);
+  const { walletSaveProfile } = await import("../desktop/wallet-profile.mjs");
+  const { Vault } = await import("../desktop/vault.mjs");
+  const { acpKey } = await import("../desktop/merchant-acp.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "acp-address-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  f.ws.vault = new Vault(dir);
+  f.ws.vault.put("fixture-only-key", {}, acpKey(store));
+  const p = walletSaveProfile(f.ws, {revision:0,contact:{ name:"Test Buyer",email:"customer@example.test",phone:"" },
+    addresses:[{id:"",label:"Sample",name:"Test Buyer",line1:"123 Example St",line2:"",city:"Sample",region:"CA",postalCode:"90210",country:"US"}], defaultAddressId:null});
+  f.server.acp.fulfillment_details = {address:{ name:"Test Buyer",line_one:"123 Example St",city:"Sample",state:"CA",postal_code:"90210",country:"US" }};
+  const quote = await f.use("quote", {itemIds:["mug"],currency:"USD",addressId:p.defaultAddressId,profileRevision:p.revision});
+  assert.deepEqual(f.rpc.at(-1).fulfillment_details, f.server.acp.fulfillment_details);
+  assert.equal(f.rpc.at(-1).buyer.email, "customer@example.test");
+  assert.doesNotMatch(JSON.stringify(quote), /customer@example|123 Example/);
+});
 
 async function buying(t) {
   const f = await acpFixture(t);
