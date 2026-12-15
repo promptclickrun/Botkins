@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { AutomationMetrics } from "../desktop/automation-metrics.mjs";
 
-test("shopping is independently configurable, private, attended and separate from spend authority", t => {
+test("shopping is independently configurable, private, attended and separate from spend authority", async t => {
   const dir = mkdtempSync(join(tmpdir(), "shop-"));
   const ws = new Workspace(dir, async () => ({}), () => {}, () => ({ kind: "reject" }));
   const chat = ws.chat(ws.createChat("pip"));
@@ -17,7 +17,8 @@ test("shopping is independently configurable, private, attended and separate fro
   t.after(() => { ws.active.delete(chat.id); ws.close?.(); rmSync(dir, { recursive: true, force: true }); });
   ws.setBotToolPolicy(bot.id, "merchant", "always", { scope: "family" });
   const names = new Set(ws.sessionTools(bot, chat, run, task).map(t => t.name));
-  for (const name of ["merchant_discover", "merchant_cart", "merchant_quote", "merchant_continue"]) {
+  const globalTools = ["merchant_global_search", "merchant_global_product"];
+  for (const name of [...globalTools, "merchant_discover", "merchant_cart", "merchant_quote", "merchant_continue"]) {
     assert.ok(names.has(name), name);
     for (const field of ["workflowRunId", "scheduleId", "taskId", "routineId", "reaction", "proactive"]) {
       assert.equal(ws.policyFor(bot, chat, { ...run, [field]: "x" }, task, name), "denied", field);
@@ -25,7 +26,14 @@ test("shopping is independently configurable, private, attended and separate fro
     assert.equal(ws.policyFor(bot, { ...chat, temporary: true }, run, task, name), "denied");
   }
   assert.ok(!names.has("payment_request"));
+  ws.setBotToolPolicy(bot.id, "merchant", "deferred", { scope: "family" });
+  const prep = ws.prepareTurnTools(bot, chat, run, task, { provider: { id: "botkins" }, model: { model: "gpt-5.4", source: "chatgpt" } });
+  const bridge = new Map(prep.exposed.map(tool => [tool.name, tool.handler]));
+  const found = await bridge.get("tool_search")({ query: "global", family: "merchant" });
+  for (const name of globalTools) assert.ok(found.results.some(r => r.name === name), name);
+  await assert.rejects(bridge.get("tool_call")({ name: globalTools[1], args: { id: "bad" } }), /catalog ID/);
   ws.setBotToolPolicy(bot.id, "merchant", "off", { scope: "family" });
+  for (const name of globalTools) assert.equal(ws.policyFor(bot, chat, run, task, name), "off");
   assert.equal(ws.policyFor(bot, chat, run, task, "merchant_cart"), "off");
 });
 

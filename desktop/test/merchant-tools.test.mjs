@@ -106,7 +106,7 @@ function fixture(t) {
   const handlers = new Map(tools().map((t) => [t.name, t.handler]));
   let merchant;
   const use = async (name, args = {}) => {
-    const result = await handlers.get(`merchant_${name}`)(name === "discover" ? args : { merchant, ...args });
+    const result = await handlers.get(`merchant_${name}`)(name === "discover" || name.startsWith("global_") ? args : { merchant, ...args });
     assert.doesNotMatch(result, secret);
     const parsed = JSON.parse(result);
     if (parsed.merchant) merchant = parsed.merchant;
@@ -117,6 +117,88 @@ function fixture(t) {
   const prepare = async () => { await search(); await set(); };
   return { bot, chat, task, run, host, normal, ws, tools, server, handlers, use, requests, rpc, browserCalls, hidden, search, set, prepare };
 }
+
+const upid = "gid://shopify/p/7f3a2b8c1d9e";
+function globalFixture(t) {
+  const f = fixture(t);
+  f.server.addresses = ["34.120.1.2"];
+  f.server.modify = (name, data) => {
+    const p = data.products?.[0] ?? data.product;
+    p.id = upid;
+    Object.assign(p.variants[0], { seller_product_id: productId, seller: { name: "Coffee", domain: shop }, checkout_url: url });
+    p.variants.push({ ...p.variants[0], id: "gid://shopify/ProductVariant/2002", price: { amount: 1500, currency: "USD" },
+      seller: { domain: "beans.myshopify.com" } });
+    data.messages = [{ type: "info", content: "privateBuyer" }];
+    data.pagination = { has_next_page: true, cursor: "abc+/==" };
+  };
+  return f;
+}
+
+test("global catalog compares sellers, pages unchanged and rechecks the keyed offer at its own storefront", async t => {
+  const f = globalFixture(t);
+  const page = await f.use("global_search", { query: "coffee", minPrice: 0, maxPrice: 2000, country: "US", limit: 2 });
+  assert.equal(f.requests[0].hostname, "catalog.shopify.com");
+  assert.equal(f.requests[0].path, "/api/ucp/mcp");
+  assert.equal(f.requests[0].headers.Authorization, undefined);
+  assert.deepEqual(f.rpc[0].params, { name: "search_catalog", arguments: {
+    meta: { "ucp-agent": { profile: "https://botkins.app/.well-known/ucp" } },
+    catalog: { query: "coffee", filters: { price: { min: 0, max: 2000 }, ships_to: { country: "US" } },
+      context: { address_country: "US" }, pagination: { limit: 2 } },
+  } });
+  assert.equal(page.products[0].productId, upid);
+  const [a, b] = page.products[0].offers;
+  assert.deepEqual([a.domain, a.price, a.variantId, a.productId, b.domain, b.price], [shop, 1899, variantId, productId, "beans.myshopify.com", 1500]);
+  assert.ok(a.offerKey && a.offerKey !== b.offerKey);
+  await f.use("global_search", { query: "coffee", cursor: page.cursor, likeId: upid });
+  assert.equal(f.rpc[1].params.arguments.catalog.pagination.cursor, "abc+/==");
+  assert.deepEqual(f.rpc[1].params.arguments.catalog.like, [{ id: upid }]);
+  const detail = await f.use("global_product", { id: variantId, selected });
+  assert.deepEqual(f.rpc[2].params.arguments.catalog, { id: variantId, selected });
+  assert.equal(detail.productId, upid);
+  f.server.modify = null;
+  const { merchant } = await f.use("discover", { store: a.domain, protocol: "ucp" });
+  await assert.rejects(f.set());
+  await assert.rejects(f.use("product", { merchant, productId, offerKey: b.offerKey }));
+  assert.equal(f.rpc.length, 3);
+  const fresh = await f.use("product", { merchant, productId, offerKey: a.offerKey });
+  assert.equal(f.requests.at(-1).hostname, shop);
+  assert.deepEqual(f.rpc.at(-1).params.arguments.catalog, { id: productId });
+  assert.equal(fresh.variants[0].variantId, variantId);
+});
+
+test("keyed seller IDs never expose query keys and a missing variant never enters storefront inventory", async t => {
+  const f = globalFixture(t);
+  const modify = f.server.modify;
+  f.server.modify = (name, data) => {
+    modify(name, data);
+    const v = data.products[0].variants[0];
+    v.seller_product_id += "?key=privateBuyer";
+    v.id += "?key=privateBuyer";
+    v.availability.available = { text: "privateBuyer" };
+  };
+  const page = await f.use("global_search", { query: "beans" });
+  const offer = page.products[0].offers[0];
+  assert.deepEqual([offer.productId, offer.variantId, offer.available], [productId, variantId, null]);
+  f.server.modify = (name, data) => { if (name) data.product.variants[0].id = `${variantId}1`; };
+  await f.use("discover", { store: shop });
+  await assert.rejects(f.use("product", { productId, offerKey: offer.offerKey }), /no longer lists/);
+  await assert.rejects(f.use("product", { productId }), /search results/);
+  assert.doesNotMatch(JSON.stringify(f.rpc.map(r => r.params.arguments.catalog)), secret);
+});
+
+test("global similarity sends only explicit public image bytes; invalid input never leaves the host", async t => {
+  const f = globalFixture(t);
+  for (const args of [{}, { query: "secret@example.com" }, { query: "a", country: "usa" }, { query: "a", minPrice: 3, maxPrice: 1 },
+    { query: "a", limit: 51 }, { likeId: cartId }, { image: { contentType: "image/jpeg", data: url } }, { query: "a", meta: {} }]) {
+    await assert.rejects(f.use("global_search", args));
+  }
+  await assert.rejects(f.use("global_product", { id: checkoutId }));
+  assert.equal(f.requests.length, 0);
+  await f.use("global_search", { query: "coffee", image: { contentType: "image/jpeg", data: "/9j/2Q==" } });
+  assert.deepEqual(f.rpc[0].params.arguments.catalog.like, [{ image: { content_type: "image/jpeg", data: "/9j/2Q==" } }]);
+  f.server.modify = (_, d) => { d.messages = [{ type: "error", content: "privateBuyer" }]; };
+  await assert.rejects(f.use("global_search", { query: "coffee" }), /verifiable/);
+});
 
 test('Shop MCP pays with an active matching store allowance and reconciles a lost response after restart',async t=>{
   const f=fixture(t); await f.prepare();
@@ -427,7 +509,7 @@ test("ACP disconnect disables existing handles and does not enable other hosts",
 
 test("only a private, live, interactive owner may use even a previously listed tool", async (t) => {
   const f = fixture(t);
-  assert.equal(f.tools().length, 6);
+  assert.equal(f.tools().length, 8);
   for (const [object, keys] of [[f.chat, ["createdBy", "group", "channel", "subagent", "temporary", "helper", "hostDispatch", "isolated"]],
     [f.run, ["scheduleId", "panelId", "taskId", "taskReviewId", "workflowRunId", "proactive", "reaction", "agentOrigin"]],
     [f.task, ["unattended", "stopped", "ended", "childId", "agentOrigin", "readOnlyWorker"]]]) {
@@ -438,7 +520,7 @@ test("only a private, live, interactive owner may use even a previously listed t
     }
   }
   const listed = f.host.tools(null, null, null, null, { catalog: true });
-  assert.equal(listed.length, 6);
+  assert.equal(listed.length, 8);
   await assert.rejects(listed[0].handler({ store }), /private/);
   f.normal.invited.push("someone");
   await assert.rejects(f.use("discover", { store }), /private/);
@@ -464,7 +546,10 @@ test("fixed HTTPS discovery, pinned Shopify edge and canonical RPC with hosted p
     assert.equal(r.method, "tools/call");
     assert.deepEqual(r.params.arguments.meta, { "ucp-agent": { profile: "https://botkins.app/.well-known/ucp" } });
   }
-  assert.deepEqual(profile.ucp.capabilities, ucp("catalog.search", "catalog.lookup", "cart", "checkout").capabilities);
+  const { "dev.shopify.catalog.global": global, ...base } = profile.ucp.capabilities;
+  assert.deepEqual(base, ucp("catalog.search", "catalog.lookup", "cart", "checkout").capabilities);
+  assert.equal(global[0].version, version);
+  assert.deepEqual(global[0].extends, ["dev.ucp.shopping.catalog.lookup", "dev.ucp.shopping.catalog.search"]);
   await assert.rejects(f.use("product", { productId, selected: [{ name: "Size", label: "arbitrary" }] }));
   await assert.rejects(f.use("search", { query: "secret@example.com" }));
   await assert.rejects(f.use("cart", { action: "set", lines: [line, line] }));
