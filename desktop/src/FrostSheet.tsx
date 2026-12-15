@@ -36,7 +36,9 @@ export function useLiveResponses(main: RefObject<HTMLElement | null>, target: st
     };
     const present = () => {
       if (!visible()) return clear();
-      if (document.querySelector('dialog[open], [role="alertdialog"], [aria-modal="true"]')) return;
+      // The Inbox chat itself is a modal. Only a different overlay blocks its requests.
+      const chatSheet = root.closest('.inbox-chat[role="dialog"]');
+      if (Array.from(document.querySelectorAll('dialog[open], [role="alertdialog"], [aria-modal="true"]')).some(el => el !== chatSheet)) return;
       const buttons = Array.from(root.querySelectorAll<HTMLElement>("[data-response-id]"));
       while (state.queue.length) {
         const id = state.queue.shift();

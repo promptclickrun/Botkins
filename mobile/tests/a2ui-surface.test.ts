@@ -9,6 +9,7 @@ import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/s
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
+import { handleChatA2uiAction } from "../../desktop/desktop/a2ui-host.mjs";
 import { panelSurface, panelText } from "../../desktop/src/shared/legacyCard";
 
 type Calls = {
@@ -581,6 +582,52 @@ test("a stale rich-cards-off preference cannot strip native controls or action r
   assert.equal(calls.actions.length, 1);
 });
 
+test("history presses respect receipts and incompatible built-ins without blocking new events", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  for (const state of ["dispatched", "dismissed"] as const) {
+    for (const fallback of [false, true]) await t.test(`${state} ${fallback ? "fallback" : "basic"}`, async t => {
+      const opposite = state === "dispatched" ? "dismiss" : "dispatch";
+      const surface = makeSurface({ state, dispatchedChatId: state === "dispatched" ? "target" : undefined,
+        components: [
+          { id: "root", component: "Column", children: [...(fallback ? ["unknown"] : []), "next", "opposite"] },
+          ...(fallback ? [{ id: "unknown", component: "HoloDeck" }] : []),
+          { id: "next", component: "Button", child: "label", action: { event: { name: "continue" } } },
+          { id: "label", component: "Text", text: "Continue" },
+          { id: "opposite", component: "Button", child: "other", action: { event: { name: opposite } } },
+          { id: "other", component: "Text", text: "Other" },
+        ],
+      });
+      const draw = (surface: A2uiSurfaceData) => el(A2uiSurface, { chatId: "c", inChat: true, rich: true, surface });
+      const screen = await mount(draw(surface));
+      t.after(screen.unmount);
+      const tree = screen.root.root;
+      if (state === "dismissed") await act(async () => tree.findByProps({ accessibilityLabel: "Show surface" }).props.onPress());
+      const button = (label: string) => tree.findByProps({ accessibilityLabel: label }).props;
+      const start = calls.actions.length;
+      await act(async () => button("Continue").onPress());
+      assert.equal(calls.actions.length, start + 1);
+      const payload = calls.actions[start][1] as { name: string; actionId: string };
+      assert.equal(payload.name, "continue");
+      let submitted = 0;
+      const chat = { id: "c", messages: [{ a2uiSurfaces: [surface] }] };
+      const ws = { chat: () => chat, state: { runs: [] }, save() {}, submit() { submitted++; } };
+      const outcome = handleChatA2uiAction(ws, "c", payload);
+      assert.equal(outcome.route, "bot");
+      assert.equal(handleChatA2uiAction(ws, "c", payload).idempotent, true);
+      assert.equal(submitted, 1);
+      assert.throws(() => handleChatA2uiAction(ws, "c", { ...payload, sourceComponentId: "opposite", name: opposite, actionId: "other" }), /already been/);
+      await act(async () => screen.root.update(draw(outcome.surface)));
+      // The fallback omits answered actions; the basic catalog retains a disabled button.
+      if (fallback) assert.equal(tree.findAllByProps({ accessibilityLabel: "Continue" }).length, 0);
+      else assert.equal(button("Continue").disabled, true);
+      const other = button("Other");
+      await act(async () => other.onPress());
+      assert.deepEqual({ disabled: other.disabled, extra: calls.actions.length - start - 1 }, { disabled: true, extra: 0 });
+    });
+  }
+});
+
 test("Mobile A2uiSurface renders dispatched Open chat jump button and dismissed collapsed state", async (t) => {
   const calls = makeCalls();
   const { A2uiSurface } = loadSurface(calls);
@@ -699,6 +746,23 @@ test("Mobile A2uiSurface renders Botkins Catalog (Chart, Table, ApprovalCard, Me
   t.after(sUnk.unmount);
   const contBtn = sUnk.root.root.findAllByType("Button" as never).find((b) => b.props.title === "Continue");
   assert.ok(contBtn, "Fallback action button must render for unknown catalog");
+
+  const history = (state: "dismissed" | "dispatched") => el(A2uiSurface, {
+    chatId: "chat-1", rich: true, inChat: true, surface: { ...unknownSurface, state, dispatchedChatId: "destination" },
+  });
+  await act(async () => sUnk.root.update(history("dispatched")));
+  const jump = sUnk.root.root.findAllByType("Button" as never).find(b => b.props.title === "Open chat");
+  assert.ok(jump, "Dispatched fallback must retain its destination");
+  await act(async () => jump.props.onPress());
+  assert.deepEqual(calls.openedChats, ["destination"]);
+  await act(async () => sUnk.root.update(history("dismissed")));
+  assert.ok(sUnk.root.root.findAllByType("Badge" as never).some(b => b.props.label === "Dismissed"));
+  assert.equal(sUnk.root.root.findAllByType("Button" as never).length, 0);
+  const show = sUnk.root.root.findAllByType("Tap" as never).find(b => b.props.accessibilityLabel === "Show surface");
+  assert.ok(show);
+  await act(async () => show.props.onPress());
+  assert.ok(sUnk.root.root.findAllByType("Button" as never).some(b => b.props.title === "Continue"));
+  assert.equal(calls.actions.length, 1, "Viewing history must not send another action");
 });
 
 test("Mobile A2uiSurface dispatches callAgentFunction and responds to pendingRendererCalls", async (t) => {

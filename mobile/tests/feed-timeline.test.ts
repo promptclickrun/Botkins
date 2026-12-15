@@ -4,11 +4,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message, Run, Step } from "../src/link/types";
-import { createFeedTimeline } from "../src/features/chat/feedTimeline";
+import { createFeedTimeline, visibleTaskRows } from "../src/features/chat/feedTimeline";
+import { taskChatCard } from "../../desktop/src/shared/taskChatCard";
+import { taskSurface } from "../../desktop/src/shared/messageSurfaces";
 import { chatTimeline, inlineFinishedFolds, type Item, type TimelineInput } from "../src/features/chat/turn";
 import { mergeChat } from "../src/state/store";
 
 const T0 = 1_700_000_000_000;
+test("a loaded phone page moves the same task card past a reply without collapsing namesakes", () => {
+  const update = (id: string, text: string) => ({ role: "user", taskUpdate:true, taskTitle:"Shared",taskCardId:id,from:{via:"task",name:"Author"},text } as Message);
+  const messages = [update("a","Earlier"),update("b","Namesake"),{role:"assistant",text:"Reply"} as Message,update("a","Latest")];
+  const items = createFeedTimeline().build({messages,from:40,runs:{},timeline:true,group:false,prefs:{work:"lines"}} as TimelineInput);
+  const rows = visibleTaskRows(items,messages,40);
+  assert.deepEqual(rows.flatMap(i=>i.kind==="message"?[i.message.text]:[]),["Namesake","Reply","Latest"]);
+  assert.equal(rows[0],items[1]);
+  for(const i of [0,3])assert.equal(taskSurface(String(i),taskChatCard(messages[i])!).surfaceId,"task-a");
+});
 // Settings › Chat › Work in chat: Lines (the default), Full (each turn's line open) and Off (no line).
 const FOLDED = { work: "lines", updates: true } as const;
 const OPEN = { work: "full" } as const;

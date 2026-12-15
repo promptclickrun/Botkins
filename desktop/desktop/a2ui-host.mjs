@@ -103,6 +103,14 @@ export function collectChatSurfaces(chat, runs = []) {
   return byId;
 }
 
+// Only generated summaries follow bot-authored updates. Never snapshot the person's
+// draft edits from data patches into the transcript or notification preview.
+function refreshCardSummary(message) {
+  if (!message?.textFromCards) return;
+  const visible = message.a2uiSurfaces?.filter(s => s && !s.deleted) ?? [];
+  if (visible.length) message.text = visible.map(s => summarizeA2uiSurface(s).text).filter(Boolean).join("\n\n") || "Interactive UI";
+}
+
 /** Finds a single surface by surfaceId in a chat's messages or runs. */
 export function findChatSurface(chat, runs, surfaceId) {
   for (let i = (chat?.messages?.length ?? 0) - 1; i >= 0; i--) {
@@ -314,6 +322,7 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
       const list = prev.container.a2uiSurfaces;
       const idx = list.findIndex((s) => s.surfaceId === id);
       if (idx >= 0) list[idx] = next;
+      if (prev.kind === "message" && !next.deleted) refreshCardSummary(prev.container);
       if (!next.deleted) {
         if (prev.kind === "message" || prev.container !== run) {
           const updated = (run.a2uiUpdatedIds ??= []);
@@ -966,6 +975,7 @@ export function detachPromotedA2uiSurface(message, surfaceId) {
   if (remaining.length === beforeLen) return false;
   if (remaining.length) message.a2uiSurfaces = remaining;
   else delete message.a2uiSurfaces;
+  refreshCardSummary(message);
   const hasRemainingContent = Boolean(
     message.a2uiSurfaces?.some((s) => s && !s.deleted) ||
       message.actionCard ||
@@ -1078,6 +1088,7 @@ export function attachRunA2uiSurfaces(chat, run, botId, fromIndex = 0) {
   const byId = new Map(existing.map((s) => [s.surfaceId, s]));
   for (const s of surfaces) byId.set(s.surfaceId, s);
   target.a2uiSurfaces = [...byId.values()];
+  refreshCardSummary(target);
   invalidateCardPositions(chat.messages);
   delete run.a2uiSurfaces;
   if (remainingUpdatedIds.length) run.a2uiUpdatedIds = remainingUpdatedIds;

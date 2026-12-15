@@ -1201,6 +1201,7 @@
 }
 .a2ui-media-fallback {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1209,6 +1210,8 @@
   border: 1px solid var(--line);
   background: var(--sunken);
 }
+
+.a2ui-media-fallback > button { flex: 0 0 auto; max-width: 100%; }
 
 /* ── Phase 2 Living-Card Primitives ────────────────────────────────────── */
 .a2ui-section-head {
@@ -2016,6 +2019,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+.a2ui-compare-card-top > .a2ui-badge {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-sm);
 }
 .a2ui-compare-check {
   width: 20px;

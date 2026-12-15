@@ -7,7 +7,7 @@ import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/mode
 import { callDividers, dividerSlot } from "./shared/agentCalls";
 import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
-import { taskChatCard } from "./shared/taskChatCard";
+import { supersededTaskCards, taskChatCard } from "./shared/taskChatCard";
 import { TaskMessageCard } from "./TaskMessageCard";
 import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
@@ -865,15 +865,16 @@ function ChatViewBody({
   const inspecting = marker && (searching || (jump.at === marker.at && messageTarget?.chatId === chat.id && messageTarget.index < marker.before));
   const before = inspecting ? 0 : marker?.before;
   const timelineBusy = latest?.status === "Working";
+  const oldTaskCards = useMemo(() => supersededTaskCards(chat.messages), [chat.messages]);
   const displayEntries = useMemo(
     () => {
       const page = canvasPage(chat.messages, loadedFrom, before);
       const entries = chatDisplayEntries(page.messages, runs, timelineBusy ? latest : undefined);
       // Row actions and timeline events use indices into the full loaded page.
       if (page.skip) for (const entry of entries) if (entry.kind === "message") entry.index += page.skip;
-      return entries;
+      return oldTaskCards.size ? entries.filter(entry => entry.kind !== "message" || !oldTaskCards.has(entry.index)) : entries;
     },
-    [chat.messages, runs, timelineBusy, latest, loadedFrom, before],
+    [chat.messages, runs, timelineBusy, latest, loadedFrom, before, oldTaskCards],
   );
   // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
   const isStagedFirstFrame = stagedChatId !== chat.id || stagedFirstFrame;
@@ -1793,7 +1794,8 @@ function ChatViewBody({
 
   const renderTimeline = (run: NonNullable<typeof latest>, entryIndex?: number) => {
     const live = run.status === "Working";
-    const related = ownedByRun.get(run.id) ?? NONE;
+    const owned = ownedByRun.get(run.id) ?? NONE;
+    const related = oldTaskCards.size ? owned.filter(({ index }) => !oldTaskCards.has(index)) : owned;
     const reply = related.filter(({ message }) => message.role === "assistant" && !message.interim && !isSilentMessage(message));
     const allSteps = run.steps ?? [];
     // The bot is on its work now: the turn runs and nothing waits for the person. Its live line
@@ -2510,11 +2512,13 @@ function ChatViewBody({
             </div>
           )}
           {historic && (() => {
+            const prior = supersededTaskCards([...historic.messages, ...chat.messages]);
             const liveSurfaceIds = collectReplyMediaAndSurfaces(chat.messages).surfaceIds;
             const seenHistoric = collectReplyMediaAndSurfaces(historic.messages);
             const externalRuns = new Set<string>();
             for (const id of liveSurfaceIds) seenHistoric.surfaceIds.add(id);
             return historic.messages.map((rawHistoric, i) => {
+              if (prior.has(i)) return null;
               if (historic.from + i < (before ?? 0) || historic.from + i >= loadedFrom || isSilentMessage(rawHistoric)) return null;
               if (rawHistoric.from?.kind === "agent" && rawHistoric.runId) externalRuns.add(rawHistoric.runId);
               let rawMessage = rawHistoric;

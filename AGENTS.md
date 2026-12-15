@@ -21,6 +21,8 @@ Read the relevant platform guide before editing: [desktop and terminal](desktop/
 
 ## Verification
 
+For a card change, add an entry per affected route in `.github/card-evidence/` with the source path, client and route, action, observed outcome and changed regression test. Run `node test/card-chatview.mjs` and `node test/card-proof.mjs` from `desktop/` with Chromium and a separate `OUT` directory for each. Verify the actual action, receipt and continuation count. Record native gaps explicitly. Alfie reviews the exact PR head through `Alfie / card review`. Re-run Tests if review finishes after the check. A changed baseline or sibling fixture is not route evidence.
+
 Exercise the requested behavior, including the failure case that prompted a fix. Run the affected package's typecheck and focused tests for code changes. For UI or Link changes, also run `npm run check:gates` and `npm run link:check` in `desktop/`. State any verification gap that affects the result.
 
 When tuning agent instructions, change one broad rule at a time. Compare the same representative tasks before and after with the same model, tools and production reasoning settings. Check outcomes and required formats, not whether the wording matches.

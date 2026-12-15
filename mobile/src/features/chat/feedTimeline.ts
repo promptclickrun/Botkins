@@ -9,6 +9,12 @@
 // The idea of keeping unchanged rows by identity is T3 Code's `createThreadFeedGrouping`
 // (apps/mobile/src/features/threads/pending-thread-feed.ts, MIT; see THIRD-PARTY-NOTICES.txt).
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
+import { supersededTaskCards } from "../../../../desktop/src/shared/taskChatCard";
+
+export function visibleTaskRows<T extends { kind: string; index?: number }>(items: readonly T[], messages: readonly Message[], from: number) {
+  const hidden = supersededTaskCards(messages);
+  return hidden.size ? items.filter(item => item.kind !== "message" || item.index === undefined || !hidden.has(item.index - from)) : items;
+}
 import type { Message, Run } from "@/link/types";
 import { chatTimeline, indexMessageOwnership, inlineFinishedFolds, isA2uiProtocolPrompt, isVoiceTranscriptInterim, type Item, lastAskedRun, type MessageOwnership, reuseItems, type RunMarks, startsRun, type TimelineInput, underWay } from "./turn";
 

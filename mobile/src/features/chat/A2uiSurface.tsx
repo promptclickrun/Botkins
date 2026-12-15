@@ -1163,6 +1163,14 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
     (onOpenSpace ?? openSpace)(resolved.id, panel);
   };
 
+  // The chat host rejects opposite built-ins, not unrelated events on a historical card.
+  const conflictsWithHistory = (action: unknown) => {
+    if (preview || onAction || !surface.state || surface.state === "open") return false;
+    const name = (action as { event?: { name?: string } } | undefined)?.event?.name;
+    return typeof name === "string" && ((surface.state === "dispatched" && name.trim().toLowerCase() === "dismiss") ||
+      (surface.state === "dismissed" && name.trim().toLowerCase() === "dispatch"));
+  };
+
   const triggerAction = async (
     comp: A2uiComponent,
     actionObj: any,
@@ -1253,7 +1261,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
         setBusyId(null);
       }
     }
-    if (!actionObj.event || busyId || walletBusy.current || walletDone) return false;
+    if (!actionObj.event || busyId || walletBusy.current || walletDone || conflictsWithHistory(actionObj)) return false;
 
     const checkErrors = evaluateChecks(comp, activeModel, ctx);
     if (checkErrors.length) {
@@ -1340,7 +1348,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
   );
   // Older hosts can send a catalog the phone cannot draw. Keep its confirmations and routing.
   const unsupported = hasUnsupportedA2uiComponent(surface);
-  if (unsupported) {
+  const renderFallback = () => {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     const plain = (
       <View
@@ -1380,7 +1388,8 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
                 : null;
               const fbKey = `fallback:${scopedId(act.componentId, act.scopePath)}:${idx}`;
               const activeConfirm = pendingConfirm[fbKey];
-              if (activeConfirm && confirmCfg) {
+              const blocked = conflictsWithHistory(act.action);
+              if (!blocked && activeConfirm && confirmCfg) {
                 const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
                 return (
                   <View
@@ -1445,9 +1454,10 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
                   variant={act.variant === "primary" ? "primary" : "secondary"}
                   size="sm"
                   loading={busyId === act.componentId}
-                  disabled={!isClientNav && (busyId !== null || walletDone)}
+                  disabled={blocked || (!isClientNav && (busyId !== null || walletDone))}
                   accessibilityLabel={act.label}
                   onPress={() => {
+                    if (blocked) return;
                     if (confirmCfg) {
                       setPendingConfirm((prev) => ({
                         ...prev,
@@ -1475,7 +1485,9 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
     );
     return chatCard && summary.actions.length && !walletDone ? review(summary.lines[0] || "Review request", plain, undefined,
       summary.lines.slice(1).map((line, index) => <T key={index} variant="subhead">{line}</T>), summary.actions.map(action => action.label)) : plain;
-  }
+  };
+  // Historical cards still need the dismissal disclosure or the dispatched chat link.
+  if (unsupported && surface.state !== "dismissed" && surface.state !== "dispatched") return renderFallback();
 
   const renderChildren = (children: unknown, ctx: RenderCtx, depth: number, itemStyle?: any): ReactNode => {
     const childCtx = ctx.isRoot ? { ...ctx, isRoot: false } : ctx;
@@ -6182,7 +6194,8 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
         const hasModalOpener = typeof ctx.modalOpener === "function";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         const answered = !hasModalOpener && Boolean(a2uiActionReceipt(surface, comp.id, comp.action, ctx));
-        const disabled = answered || (!hasModalOpener && !isClientNav && (busyId !== null || walletDone)) || checkErrs.length > 0;
+        const blocked = !hasModalOpener && conflictsWithHistory(comp.action);
+        const disabled = answered || blocked || (!hasModalOpener && !isClientNav && (busyId !== null || walletDone)) || checkErrs.length > 0;
         const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
         const optState = optimisticButtons[comp.id];
         const confirmCfg =
@@ -6201,7 +6214,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
               )
             : null;
         const activeConfirm = pendingConfirm[compKey];
-        if (!answered && activeConfirm) {
+        if (!answered && !blocked && activeConfirm) {
           const warnPal = metricTonePalette(activeConfirm.tone, colors, dark);
           return (
             <View
@@ -6276,6 +6289,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
             disabled={disabled}
             accessibilityLabel={a11yLabel || baseTitle}
             onPress={() => {
+              if (answered || blocked) return;
               if (ctx.modalOpener && ctx.suppressTriggerAction) {
                 ctx.modalOpener();
                 return;
@@ -6637,9 +6651,10 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
 
   const effectiveRootId = unwrapCardId("root");
   const effectiveRootComp = byId.get(effectiveRootId);
-  const isFramelessRoot = Boolean(effectiveRootComp && SELF_CONTAINED_ROOT_COMPONENTS.has(effectiveRootComp.component));
+  const isFramelessRoot = unsupported || Boolean(effectiveRootComp && SELF_CONTAINED_ROOT_COMPONENTS.has(effectiveRootComp.component));
 
   const renderRootContent = () => {
+    if (unsupported) return renderFallback();
     const startDepth = effectiveRootId === "root" ? 0 : 1;
     if (surface.surfaceId.startsWith("payment_approval_") && effectiveRootComp?.component === "Column" && Array.isArray(effectiveRootComp.children)) {
       const ids = effectiveRootComp.children.map(String);

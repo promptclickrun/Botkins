@@ -12,7 +12,7 @@ export function plan(files, { full = false, manual = false, title = "" } = {}) {
   // The desktop tests use the Node relay. Phone tests import the Worker’s
   // push and space formats, but have no dependency on Wrangler or its tests.
   const nodeRelay = touches(/^mobile\/relay\/(node\/|package(-lock)?\.json$|src\/(pure|shared|space|github|pending|feedback))/);
-  const desktop = core || nodeRelay || touches(/^(desktop|profiles|extension)\//);
+  const desktop = core || nodeRelay || touches(/^(desktop|profiles|extension|recipes)\//);
   const mobile = core || touches(/^mobile\/(?!relay\/)|^mobile\/relay\/src\/(pure|push|shared|space)/) ||
     touches(/^desktop\/(src\/shared\/|test\/fixtures\/(a2ui-|message-pins))/);
   const relay = core || touches(/^mobile\/relay\//);
@@ -40,6 +40,13 @@ if (import.meta.main) {
     "diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD",
   ], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).split("\0").filter(Boolean);
   const checks = plan(files, { full, manual, title: PR_TITLE });
+  if (GITHUB_EVENT_NAME === "pull_request" && process.env.GITHUB_ACTIONS && process.env.GITHUB_EVENT_PATH) {
+    const { checkPullRequest } = await import("./card-review.mjs");
+    if (await checkPullRequest(files)) {
+      checks.desktop = true;
+      if (!checks.packages.includes("desktop")) checks.packages.push("desktop");
+    }
+  }
   console.log("Checks for", files.length, "changed paths", checks);
   for (const [key, value] of Object.entries(checks)) appendFileSync(GITHUB_OUTPUT, key + "=" + JSON.stringify(value) + "\n");
 }

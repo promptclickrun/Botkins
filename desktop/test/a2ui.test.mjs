@@ -1030,6 +1030,21 @@ test("handleChatA2uiPatchData persists dataModel mutations without triggering an
   assert.equal(submitted.length, 0);
 });
 
+test("a bot update refreshes card-only compact text and leaves only the sibling behind on promotion", () => {
+  const { ws } = makeFakeWorkspace();
+  const chat = ws.chat("chat-main");
+  const initial = { id: "first", chatId: chat.id, a2uiSurfaces: ["Pending", "Sibling"].map(surfaceId => ({
+    surfaceId, version:"1.0", catalogId:A2UI_BASIC_CATALOG_ID,
+    components:[{id:"root",component:"Text",text:{"@path":"/title"}}],dataModel:{title:surfaceId},
+  })) };
+  attachRunA2uiSurfaces(chat, initial);
+  const next = {id:"second",chatId:chat.id};
+  applyBotA2uiMessages(ws,ws.state.bots[0],chat,next,[{version:"1.0",updateDataModel:{surfaceId:"Pending",path:"/title",value:"Completed"}}]);
+  assert.equal(chat.messages.at(-1).text,"Completed\n\nSibling");
+  attachRunA2uiSurfaces(chat,next);
+  assert.deepEqual(chat.messages.slice(-2).map(m=>m.text),["Sibling","Completed"]);
+});
+
 test("updating an existing A2UI surface promotes it onto the new non-interim reply and never traps it in an interim", () => {
   const { ws } = makeFakeWorkspace();
   const chat = ws.chat("chat-main");
