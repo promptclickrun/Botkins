@@ -106,6 +106,8 @@ An owner request with `group` advertises staged responses. Its outer `kind: "per
 
 Sync one selection with `respond(id, {action: "draftGroup", groupId, revision, requestId, stepId, indices, skipped})`. `stepId` is empty for a single prompt. Indices refer to displayed options, or Allow once, Decline, then Remember if offered. The host advances `revision` on each accepted edit. Never sync typed text. A draft cannot release a tool.
 
+When `restored` is true, show Respond without opening the sheet automatically. A restored wait keeps its ID and advances its revision. Discard stale responses. An `ownerOnly` recheck is a question, not a permission. Only the owner may choose to request new decisions or stop. A recheck never submits the previous answers.
+
 Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, responses})`. Use the unscoped `groupId` from the group and a new UUID per submission. Retry the same envelope after a lost acknowledgment. Each response names `requestId` and contains the original `action` and optional `value` or `answers`. A stale revision, missing answer or invalid decision rejects the entire submission. A receipt confirms acceptance, not execution. Ordinary A2UI events cannot submit requests.
 - `LinkClient` reconnects by itself. Call `client.wake()` when the app comes to the front or the network changes.
 - `state === "revoked"` means the host no longer knows this device. Delete the stored `Pairing` and show the pairing screen. Do not retry.

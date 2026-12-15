@@ -4715,6 +4715,7 @@ export type RequestAnswer = {
   reviewed?: true;
 };
 export type AgentRequest = {
+  restored?: true;
   group?: import("./shared/interactionGroup").Group;
   dispatch?: true;
   /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */

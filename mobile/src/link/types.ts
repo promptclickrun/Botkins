@@ -1465,6 +1465,7 @@ export type CredentialAuditEntry = {
   reason?: string;
 };
 export type AgentRequest = {
+  restored?: true;
   group?: import("../../../desktop/src/shared/interactionGroup").Group;
   dispatch?: true;
   /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */

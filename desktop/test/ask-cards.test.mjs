@@ -91,6 +91,28 @@ test("a restarted provider must rebind exactly the same stage, and cannot replay
   await assert.rejects(restored.stage(chat, task, items, stage), /already/);
 });
 
+test("a provider without resumable calls offers revalidation but never restores an approval", async () => {
+  const { ws, chat, interactions } = setup();
+  const task = { run: { id: "recheck" } };
+  const original = interactions.stage(chat, task, ["A", "B"].map(title => ({ kind: "permission", request: { title } })));
+  const [{ id }] = interactions.snapshot();
+  const saved = structuredClone(interactions.groupState());
+  interactions.cancel(chat.id);
+  assert.deepEqual(await original, [{ allow: false }, { allow: false }]);
+  const restored = new Interactions(ws);
+  restored.restoreGroups(saved.interactionGroups);
+  const pending = restored.recover(chat, task);
+  const [request] = restored.snapshot();
+  assert.equal(request.id, id);
+  assert.ok(request.ownerOnly && request.restored);
+  assert.throws(() => restored.respond(id, { action: "approve" }), /recheck/);
+  assert.throws(() => restored.respond(id, { action: "answer", value: "Recheck requests" }, true, "member"), /recheck/);
+  restored.respond(id, { action: "answer", value: "Recheck requests" });
+  assert.match((await pending).prompt, /present fresh requests/);
+  assert.deepEqual(restored.groupState(), {});
+  assert.equal(restored.accepted.size, 0);
+});
+
 test("stopped and expired groups cannot release approvals", async () => {
   for (const expired of [false, true]) {
     const { chat, interactions } = setup();

@@ -1,5 +1,7 @@
 // A workflow's recent runs: each one's steps in order, with approve or reject, retry and cancel where they apply.
-import { ChevronDown, ChevronRight, ExternalLink, KeyRound, ShieldCheck, TriangleAlert } from "lucide-react-native";
+import { ChevronDown, ChevronRight, ExternalLink, KeyRound, TriangleAlert } from "lucide-react-native";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import { useState } from "react";
 import { Alert, Linking, ScrollView, View } from "react-native";
 import type { Workflow, WorkflowNode, WorkflowRun, WorkflowStepRun } from "@/link/types";
@@ -125,13 +127,7 @@ function RunCard({ run, nodes, canUse, canApprove, canManage, isOwner, open, onT
             <Button title="Reject" variant="secondary" onPress={() => respond("rejected")} />
           </View>
         }>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-            <ShieldCheck size={16} color={colors.warning} />
-            <T variant="callout" weight="700">
-              {pendingApproval.label}
-            </T>
-          </View>
-          <T variant="subhead">{pendingApproval.message}</T>
+          <A2uiSurface rich chatId="" surface={statusSurface({ id: `workflow-${run.id}`, title: pendingApproval.label, caption: run.workflowName, summary: pendingApproval.message })} />
           {!!pendingApproval.noteField && <Field placeholder="Add a note (optional)" value={note} onChangeText={setNote} />}
         </ReviewSheet>
       )}

@@ -4,13 +4,14 @@
 // start or join the app's sign-in and opens the page it answers; coming back looks again, and the
 // computer goes on with the chat once the app is connected.
 import * as WebBrowser from "expo-web-browser";
-import { Check } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { A2uiSurface, LiveCard } from "./A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { useContext, useEffect, useState } from "react";
 import { AppState, StyleSheet, View } from "react-native";
 import type { ConnectCard as Card, ConnectStatus } from "@/link/types";
 import { useMember, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { AppLogo, Button, InlineCard, ReviewSheet, space, T, useTheme } from "@/ui";
+import { AppLogo, Button, DecisionModal, ReviewSheet, space, T, useTheme } from "@/ui";
 
 /** What the card says under the app's name, and its button, for each state (the desktop's words). */
 const WORDS: Record<ConnectStatus, { line: (name: string) => string; button?: string }> = {
@@ -26,6 +27,7 @@ const WORDS: Record<ConnectStatus, { line: (name: string) => string; button?: st
 export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
   const { colors } = useTheme();
   const member = useMember();
+  const live = useContext(LiveCard);
   const online = useOnline();
   const [busy, setBusy] = useState(false);
   const words = WORDS[card.status] ?? WORDS.needed;
@@ -61,21 +63,14 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
       style={{ flexDirection: "row", alignItems: "center", gap: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.line, paddingVertical: space.md }}
     >
       <AppLogo name={card.name} uri={card.logo} size={40} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <T variant="headline" numberOfLines={1}>
-          {done ? card.name : "Connect " + card.name}
-        </T>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }} accessibilityLiveRegion="polite">
-          {done && <Check size={13} color={colors.success} strokeWidth={3} />}
-          <T variant="footnote" color={done ? "success" : "muted"} style={{ flexShrink: 1 }}>
-            {line}
-          </T>
-        </View>
+      <View style={{ flex: 1 }} accessibilityLiveRegion="polite">
+        <A2uiSurface rich chatId={chatId} surface={statusSurface({ id: `connect-${card.id}`, title: done ? card.name : "Connect " + card.name,
+          caption: line, ...(done && { badge: { label: "Connected", tone: "positive" } }) })} />
       </View>
     </View>
   );
-  if (member || !words.button) return <InlineCard>{body}</InlineCard>;
-  return <ReviewSheet title={`Connect ${card.name}`} bodyHasTitle preview={<T variant="subhead">{line}</T>} choices={[words.button]} actions={
-    <Button title={words.button} loading={busy} disabled={busy || !online} onPress={() => void press()} accessibilityLabel={words.button + ", " + card.name} />
-  }>{body}</ReviewSheet>;
+  if (member || !words.button) return body;
+  const actions = <Button title={words.button} loading={busy} disabled={busy || !online} onPress={() => void press()} accessibilityLabel={words.button + ", " + card.name} />;
+  if (live?.id === `connect:${card.id}`) return <DecisionModal title="" close={live.close} actions={actions}>{body}</DecisionModal>;
+  return <ReviewSheet title={`Connect ${card.name}`} bodyHasTitle preview={<T variant="subhead">{line}</T>} choices={[words.button]} actions={actions}>{body}</ReviewSheet>;
 }

@@ -509,6 +509,7 @@ test("TaskEditor keeps unavailable/revoked external actors visible and requires 
   let guarded = false;
   const { default: TaskEditor } = phoneModule("../src/features/work/TaskEditor", {
     ...base,
+    "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
     "@/ui/useDraftExit": { useDraftExit: (dirty: boolean) => { guarded = dirty; return { finish: () => { guarded = false; } }; } },
     "expo-router": {
       router: { back: () => {} },

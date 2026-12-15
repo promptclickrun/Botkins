@@ -874,7 +874,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // Only the working run can introduce a checkout. History and recycled transcript rows cannot.
   const purchases = useMemo(() => turnRun?.a2uiSurfaces?.filter(pendingPurchase) ?? [], [turnRun?.a2uiSurfaces]);
   const decisions = useMemo(() => [...requests, ...purchases.map(surface => ({ id: `purchase:${surface.surfaceId}` })),
-    ...(turnRun?.a2uiSurfaces ?? []).filter(surface => !pendingPurchase(surface) && pendingDecision(surface)).map(surface => ({ id: `surface:${surface.surfaceId}` }))], [requests, purchases, turnRun?.a2uiSurfaces]);
+    ...(turnRun?.connects ?? []).filter(c => c.status === "needed").map(c => ({ id: `surface:connect:${c.id}` })),
+    ...(turnRun?.a2uiSurfaces ?? []).filter(surface => !pendingPurchase(surface) && pendingDecision(surface)).map(surface => ({ id: `surface:${surface.surfaceId}` }))], [requests, purchases, turnRun?.a2uiSurfaces, turnRun?.connects]);
   const { active: openRequest, show: setOpenRequest, setDepth } = useLiveDecisions(chatId,
     foreground && online && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
   const purchase = purchases.find(surface => `purchase:${surface.surfaceId}` === openRequest);

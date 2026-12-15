@@ -14,7 +14,7 @@ const InsideDecision = createContext(false);
 export const ChatDecisionDepth = createContext<React.Dispatch<React.SetStateAction<number>> | null>(null);
 
 /** Only arrivals between two visible, synced snapshots may interrupt the chat. */
-export function useLiveDecisions(chatId: string, visible: boolean, pending: readonly { id: string; expiresAt?: number; detached?: boolean }[], windowFocused = true) {
+export function useLiveDecisions(chatId: string, visible: boolean, pending: readonly { id: string; expiresAt?: number; detached?: boolean; restored?: boolean }[], windowFocused = true) {
   const [depth, setDepth] = useState(0);
   const [active, show] = useState<string>();
   const queue = useRef({ chatId, visible: false, seen: new Set<string>(), waiting: [] as string[] });
@@ -31,8 +31,8 @@ export function useLiveDecisions(chatId: string, visible: boolean, pending: read
     // Android moves window focus into a native decision modal until it closes.
     const listening = visible && (windowFocused || depth > 0 || !!active?.startsWith("purchase:") || !!active?.startsWith("surface:"));
     state.waiting = visible ? state.waiting.filter(id => live.has(id) && id !== active) : [];
-    for (const { id, detached } of pending) {
-      if (!detached && live.has(id) && listening && state.visible && !state.seen.has(id) && id !== active) state.waiting.push(id);
+    for (const { id, detached, restored } of pending) {
+      if (!restored && !detached && live.has(id) && listening && state.visible && !state.seen.has(id) && id !== active) state.waiting.push(id);
       state.seen.add(id);
     }
     state.visible = listening;

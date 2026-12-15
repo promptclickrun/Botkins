@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { documentPickerModule } from "@/features/chat/native";
@@ -47,7 +49,6 @@ import {
   EmptyState,
   Field,
   Group,
-  InlineCard,
   ReviewSheet,
   IconTile,
   Label,
@@ -707,12 +708,10 @@ function Editor({
       {reviewing && statusActions}
 
       {!!task?.result && (
-        <InlineCard>
-          <T variant="label" color="muted" style={{ textTransform: "uppercase" }}>
-            Result
-          </T>
+        <View style={{ gap: space.sm }}>
+          <A2uiSurface rich chatId="" surface={statusSurface({ id: `result-${task.id}`, title: "Result", caption: task.title })} />
           <Markdown text={task.result} size="small" />
-        </InlineCard>
+        </View>
       )}
 
       {!reviewing && statusActions}
@@ -1078,18 +1077,15 @@ function Editor({
       {!!task?.history?.length && (
         <View style={{ gap: space.xs }}>
           <Label>History</Label>
-          <InlineCard>
+          <View style={{ gap: space.sm }}>
             {task.history.slice().reverse().map((h, idx) => {
               const outcome = h.from === "review" && h.to === "done" ? "Approved"
                 : h.from === "review" && (h.to === "ready" || h.to === "later") ? "Sent back"
                 : h.to === "review" ? "Ready for review" : STATUS_LABEL[h.to] ?? h.to;
-              return <View key={h.at + "-" + idx} style={{ gap: space.xs, borderTopWidth: idx ? StyleSheet.hairlineWidth : 0, borderColor: colors.lineStrong, paddingTop: idx ? space.md : 0 }}>
-                <T variant="headline" color="accentText">{outcome}</T>
-                <T variant="footnote" color="muted">{[h.byName ?? h.by, ago(h.at), `${h.from} → ${h.to}`].join(" · ")}</T>
-                {!!h.note && <T selectable>{h.note}</T>}
-              </View>;
+              return <A2uiSurface rich key={h.at + "-" + idx} chatId="" surface={statusSurface({ id: `history-${task.id}-${h.at}-${idx}`, title: outcome,
+                caption: [h.byName ?? h.by, ago(h.at), `${h.from} → ${h.to}`].join(" · "), summary: h.note })} />;
             })}
-          </InlineCard>
+          </View>
         </View>
       )}
 

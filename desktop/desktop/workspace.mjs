@@ -7147,6 +7147,8 @@ export class Workspace {
     if (task.recovering && checkpoint.input && checkpoint.botId === bot.id) {
       const saved = await session.completedReply?.(checkpoint.eventId, onReady);
       if (saved != null) { task.stream = ""; return { text: saved }; }
+      const recovered = await this.interactions.recover(this.chat(run.chatId), task);
+      if (recovered?.terminal) { task.stream = ""; return { text: recovered.terminal }; }
       task.showingDraft = !run.noOutput;
       task.stream = run.noOutput ? "" : checkpoint.draft ?? "";
       // (Botkins' own notes about a plugin are not the bot's work: the model is not told of them.)
@@ -7155,6 +7157,7 @@ export class Workspace {
       // (Messages that started the turn with its first one are already in the saved prompt.)
       const followups = this.chat(run.chatId).messages.filter(m => m.steeredRunId === run.id && !m.joined);
       const context = [
+        recovered?.prompt,
         ...followups.map(m => (agentSpeaker(m.from) || "The person") + " added during this turn: " + quotedPrompt(m.text, m.quote) + (m.context || "") +
           (m.attachments?.length ? "\nAttached: " + m.attachments.map(a => a.path).join(", ") : "")),
         checkpoint.draft && "Earlier partial reply:\n" + checkpoint.draft,

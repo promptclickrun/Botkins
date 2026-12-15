@@ -64,6 +64,14 @@ test("duplicate quick reply labels still route to the correct local prompt", asy
 });
 
 test("both chat clients route history and suggestions through A2UI without a legacy Review row", () => {
+  for (const file of ["ConnectCard", "McpAppCard", "WidgetPreview", "ProjectResultCard", "TaskMessageCard", "WorkflowActionCard"]) {
+    const folder = file === "ProjectResultCard" ? "projects" : "chat";
+    for (const path of [`../src/${file}.tsx`, `../../mobile/src/features/${folder}/${file}.tsx`]) {
+      const source = readFileSync(new URL(path, import.meta.url), "utf8");
+      assert.match(source, /<A2uiSurface\b/, path);
+      assert.doesNotMatch(source, /<Blocks?\b|<InlineCard\b|from ["']\.\/Today["']/, path);
+    }
+  }
   for (const file of ["../src/FrostSheet.tsx", "../../mobile/src/ui/Decision.tsx", "../../mobile/src/features/chat/ChatScreen.tsx"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.doesNotMatch(source, /(?:action|label)\s*=\s*"Review"|>Review<|`Review \(\$\{requests/);

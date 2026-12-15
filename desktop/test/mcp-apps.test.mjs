@@ -112,6 +112,76 @@ test("the live bridge seals three connector approvals and two ask_person calls b
   ws.active.delete(chatId);
 });
 
+test("a disk restart rebinds an unopened MCP stage and a second restart never repeats a committed call", { timeout: 15000 }, async t => {
+  const { ws, dir, bot, turn, discovered, calls } = setup(t);
+  // Persist an actual fixture reference so startup migration does not change the connector binding.
+  ws.state.mcpServers[0].env.BOTKINS_TEST_LOG = ws.vault.put("fixture-log", { owner: "clock-id", kind: "env", label: "Fixture log" });
+  await discovered();
+  const { chatId, run, task, tools } = await turn();
+  const chat = ws.chat(chatId);
+  chat.approval = "ask";
+  chat.messages.push({ role: "user", text: "Prepare", time: Date.now(), runId: run.id });
+  Object.assign(run, { start: Date.now(), steps: [], recovery: { botId: bot.id, input: { prompt: "Prepare" } } });
+  task.run = run;
+  const options = { provider: { id: "botkins" }, model: { model: "gpt-5.4", source: "chatgpt" } };
+  const bridge = ws.prepareTurnTools(bot, chat, run, task, { ...options, mcpTools: Object.values(tools) }).exposed.find(tool => tool.name === "tool_call");
+  const ready = once(ws.events, "request", { signal: AbortSignal.timeout(5000) });
+  const batch = bridge.handler({ calls: [
+    { name: "clock__echo", args: { text: "ordered-once" } },
+    { name: "ask_person", args: { question: "Which color?" } },
+  ] }, { toolCallId: "disk-stage" });
+  await Promise.race([ready, batch]);
+  const [original] = ws.interactions.snapshot();
+  const { groupId, items } = original.group;
+  ws.interactions.respond(groupId, { action: "draftGroup", groupId, revision: 1, requestId: items[0].id, stepId: "", indices: [0], skipped: false });
+  ws.closing = true;
+  ws.interactions.cancel(undefined, { keep: true });
+  await assert.rejects(batch, /dismissed/);
+  assert.equal(calls(), 0);
+  const restart = () => {
+    const fresh = new Workspace(dir, fakeClient().client, () => {});
+    fresh.integrations.open = ws.integrations.open;
+    t.after(() => { fresh.mcpApps.close(); fresh.connects.close(); });
+    return fresh;
+  };
+  const restored = restart();
+  const current = restored.state.runs.find(r => r.id === run.id);
+  const next = { run: current, recovering: true, stopped: false };
+  const owner = restored.state.bots.find(b => b.id === bot.id);
+  const thread = restored.chat(chatId);
+  restored.active.set(chatId, next);
+  await restored.mcpApps.prepare(owner);
+  await Promise.all(restored.mcpApps.looking.values());
+  const routed = await restored.mcpApps.prepare(owner);
+  restored.prepareTurnTools(owner, thread, current, next, { ...options, mcpTools: restored.mcpApps.tools(owner, thread, current, next, routed) });
+  const sends = [];
+  const session = { send: async input => { sends.push(input.prompt); return "done"; } };
+  const completion = restored.sendOrRecover(session, current, next, owner, {});
+  await t.waitFor(() => assert.equal(restored.interactions.snapshot().length, 1));
+  const [view] = restored.interactions.snapshot();
+  assert.equal(view.id, groupId);
+  assert.equal(view.restored, true);
+  assert.equal(view.group?.revision, 3, JSON.stringify(view));
+  assert.deepEqual(Object.values(view.group.draft), [{ indices: [0], skipped: false }]);
+  assert.deepEqual([sends.length, calls()], [0, 0]);
+  const submit = { action: "submitGroup", groupId, revision: 3, submissionId: "resume", responses: [
+    { requestId: items[0].id, action: "approve" }, { requestId: items[1].id, action: "answer", value: "Indigo" },
+  ] };
+  const accepted = restored.interactions.respond(groupId, submit);
+  await completion;
+  assert.equal(calls(), 1);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0], /ordered-once/);
+  assert.match(sends[0], /Indigo/);
+  const again = restart();
+  const committed = again.state.runs.find(r => r.id === run.id);
+  assert.deepEqual(again.interactions.respond(groupId, submit), accepted);
+  assert.equal(again.chat(chatId).messages.filter(m => m.receipt).length, 1);
+  const final = await again.sendOrRecover(session, committed, { run: committed, recovering: true }, owner, {});
+  assert.match(final.text, /Nothing was replayed/);
+  assert.deepEqual([sends.length, calls()], [1, 1]);
+});
+
 test("a server is looked at once, then run by Botkins: the harness doesn't get it, the bot gets its tools for the model", async (t) => {
   const { ws, bot, configs, requests, turn, discovered } = setup(t);
   // The first turn: the server isn't known yet, so it goes to the harness while Botkins looks at it.

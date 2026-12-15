@@ -31,6 +31,7 @@ test("desktop decision sheets", async (t) => {
       import A2uiQuestionCard from './A2uiQuestionCard';
       import A2uiSurface from './A2uiSurface';
       import {TaskMessageCard} from './TaskMessageCard';
+      import WorkflowActionCard from './WorkflowActionCard';
       import {TaskReviewCard} from './TaskReview';
       import './chat.css';
       import {WalletPanel} from './WalletPanel';
@@ -52,6 +53,7 @@ test("desktop decision sheets", async (t) => {
           answers={answers} onAnswersChange={change} onSubmit={value => window.answer=value} />;
       }
       const root = createRoot(document.querySelector('main'));
+      window.workflow = state => root.render(<WorkflowActionCard chatId="demo" card={{ id:"photos", title:"Prepare prints", blocks:[], needsYou:true, state, dispatch:{ label:"Send to Scout", prompt:"Print the album" } }} />);
       window.receipt = text => root.render(<A2uiSurface chatId="demo" surface={groupReceipt("mixed", text)} />);
       window.live = (req, surface, online = true) => root.render(<Chat req={req} surface={surface} online={online} />);
       window.quiz = () => root.render(<Quiz />);
@@ -176,10 +178,25 @@ test("desktop decision sheets", async (t) => {
     await page.getByText("Add the cover photo.").waitFor();
     assert.equal(await page.getByRole("dialog").count(), 0);
     const card = page.locator(".task-message-card");
+    await card.locator(".a2ui-botkins-card").getByText("Sent back").waitFor();
+    await card.getByText("Scout → Alfie").waitFor();
     assert.match(await card.evaluate(el => getComputedStyle(el).backgroundColor), /[ /]0\.52\)/);
     await card.locator("summary").click();
     await card.getByText("Album with 12 photos").waitFor();
     if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/task-return.png` });
+  });
+  await t.test("workflow approval dispatches through the original card and dismissed history stays inert", async () => {
+    await page.evaluate(() => {
+      window.cardCalls = [];
+      window.botkins["chat.cardAction"] = (...args) => window.cardCalls.push(args);
+      window.workflow("open");
+    });
+    await page.locator(".a2ui-approval-card").getByRole("button", { name: "Send to Scout" }).click();
+    await page.evaluate(() => window.workflow("dismissed"));
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    await page.getByText("Prepare prints", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Send to Scout" }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.cardCalls), [["demo", "photos", "dispatch"]]);
   });
   await t.test("a short question fits with its custom answer; A2UI shortcuts reach all options", async () => {
     await page.evaluate(() => window.show({

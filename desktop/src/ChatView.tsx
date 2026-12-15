@@ -1514,7 +1514,9 @@ function ChatViewBody({
   const target = JSON.stringify([workspace, state.remote?.selection, chatHost, chat.id, chat.activeFork]);
   const responseHost = state.remote?.using ?? state.remote?.unifiedHosts?.find(host => host.id === chat.hostId);
   useLiveResponses(main, target, canSend && !focusStudio && (!responseHost || responseHost.state === "online"), [
-    ...requests.filter(r => !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
+    ...requests.filter(r => !r.restored && !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
+    ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
+      ? (run.connects ?? []).filter(c => c.status === "needed").map(c => `connect:${c.id}`) : []),
     ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
       ? (run.a2uiSurfaces ?? []).filter(s => !s.deleted && (!s.state || s.state === "open")).map(s => `surface:${s.surfaceId}`) : []),
   ]);

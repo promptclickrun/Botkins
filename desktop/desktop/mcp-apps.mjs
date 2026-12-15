@@ -2001,7 +2001,7 @@ export class McpApps {
       }
       if (!handledByRecipientGrant) {
         const request = { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false };
-        if (prepare) return { kind: "permission", request, validate, finish };
+        if (prepare) return { kind: "permission", request, validate, finish, binding: this.identity(server).key };
         return finish(chat && task ? await this.ws.interactions.permission(chat, task, request) : { allow: false });
       }
     }

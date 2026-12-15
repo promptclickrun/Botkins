@@ -14,6 +14,7 @@ function loadRuns(
   },
 ) {
   return phoneModule("../src/features/workflows/Runs", {
+    "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
     "lucide-react-native": {
       ChevronDown: "ChevronDown",
       ChevronRight: "ChevronRight",

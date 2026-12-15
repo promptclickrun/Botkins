@@ -75,7 +75,18 @@ For a group, choose an answer for each request. You can change a decision or dec
 
 The host prepares adjacent eligible `ask_person` calls and standard MCP approvals in a `tool_call` batch. Another write to the same connector, a read, or an unsupported call ends the stage. Tool execution remains ordered. Codex can submit its complete `requestUserInput` list. The host does not infer independence from timing. Other provider callbacks cannot yet be coalesced without a stage boundary. Protected flows remain separate.
 
-The workspace stores the stage fingerprint, ordered requirements, selected indices and accepted receipt. A provider that reattaches the same run, stage and operations after restart gets the prior selections at a new revision. If no provider reattaches, the chat reports the interruption. Neither callback restoration nor replay of unconfirmed side effects is automatic. See `desktop/test/mcp-apps.test.mjs` for the local three-connector and two-question bridge exercise, `desktop/test/ask-cards.test.mjs` for checkpoint and atomicity tests, and `desktop/test/decision-sheets.test.mjs` for the Chromium fixture. These are not distributed-client results.
+The workspace stores a stage fingerprint, ordered requirements, selected indices and the accepted receipt. For a complete eligible batch, the host keeps the call plan separately in the encrypted local vault. The plan contains no typed responses. During recovery the host binds the plan to the original chat, fork, bot, run and stage, rebuilds handlers, and checks connector identities, current permissions and the ordered request fingerprint. The same request reappears at a new revision with saved selections. Respond opens it without a second notification. Send is still required.
+
+If the host cannot safely reconstruct the stage, the owner can choose **Recheck requests** or **Stop here**. Rechecking asks for new requests and cannot authorize an old operation. A receipt without a completed reply after a restart is ambiguous: an operation might already have run. Check its status before trying again. The host does not replay the batch.
+
+### Implementation evidence, not candidate sign-off
+
+| Area | Exercise | Observed locally |
+| --- | --- | --- |
+| Scheduling | `desktop/test/botkins-next-live.mjs`, `groupedTurn` | Real Next engine and three local MCP servers with a scripted local inference endpoint. One initial model request, no effects before Send, one subsequent inference request with all five ordered results, two executions, one denial, one receipt. This does not measure a hosted model's choice of batching strategy. |
+| Recovery | `desktop/test/mcp-apps.test.mjs`, disk restart; `desktop/test/ask-cards.test.mjs`, revalidation | New workspaces opened on the saved data before and after Send. The selection survives, the revision changes, a lost acknowledgment returns the same receipt, and a committed operation runs once. Unsupported callbacks require an owner choice. |
+| Link | `desktop/test/link-interactions.test.mjs` | Two independently paired loopback Link clients see the same draft. Stale edits and Send fail. One competing submission wins and one release occurs. Both see the same receipt. Notification capture is before delivery, not an APNs or Firebase check. |
+| Full clients | `desktop/test/decision-sheets.test.mjs`, `desktop/test/legacy-card.test.mjs`, `mobile/tests/workflow-action-card.test.ts` | Shared task, workflow, project, connect, widget and MCP status projections use the catalog. Native file links, preview controls, confirmation prompts and sandboxed app frames stay with the originating client. Historical workflow actions use their own host checks. Chromium and React renderer exercises are not native device recordings. |
 
 ## Release evidence ledger
 

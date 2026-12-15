@@ -659,7 +659,7 @@ export function createDeferralBridge({
 
   // Stop at a second write on one connector, a read, or a tool that cannot separate
   // preparation from execution. Only host-registered handlers can join the stage.
-  const prepareStage = async (calls, signal, stageId) => {
+  const prepareStage = async (calls, signal, stageId, restoring) => {
     if (!task?.run || task.run !== run || task.author || task.childId || chat.helper || chat.channel || !ws.interactions?.stage) return [];
     const scopes = new Set();
     const entries = [];
@@ -672,6 +672,7 @@ export function createDeferralBridge({
       if (scope !== "question") scopes.add(scope);
       entries.push({ tool, args });
     }
+    if (restoring && entries.length !== calls.length) throw new Error("The saved tools are unavailable.");
     if (entries.length < 2) return [];
     const check = () => {
       checkActive(signal);
@@ -685,17 +686,21 @@ export function createDeferralBridge({
     const prepared = await Promise.all(entries.map(({ tool, args }) => tool.handler(structuredClone(args), { [PREPARE_INTERACTION]: true, signal })));
     const validate = () => { check(); for (const item of prepared) item.validate?.(); };
     validate();
-    const decisions = await ws.interactions.stage(chat, task, prepared, { signal, validate, stageId });
+    const identities = entries.map(({ tool }, i) => [tool[PREPARE_INTERACTION], prepared[i].binding ?? null]);
+    if (restoring && JSON.stringify(identities) !== JSON.stringify(restoring.identities)) throw new Error("The connectors changed.");
+    const batch = entries.length === calls.length ? { calls, identities } : undefined;
+    const decisions = await ws.interactions.stage(chat, task, prepared, { signal, validate, stageId, batch });
     validate();
     return prepared.map((item, i) => ({ finish: item.finish, decision: decisions[i] }));
   };
 
-  const invokeBatch = async (calls, signal, toolCallId) => {
+  const invokeBatch = async (calls, signal, toolCallId, restoring) => {
     const results = new Array(calls.length);
     let next = 0;
     while (next < calls.length) {
       const start = next;
-      const prepared = await prepareStage(calls.slice(start), signal, toolCallId ? `${toolCallId}:${start}` : undefined);
+      const prepared = await prepareStage(calls.slice(start), signal, restoring?.stageId ?? (toolCallId ? `${toolCallId}:${start}` : undefined), restoring);
+      if (restoring && prepared.length !== calls.length) throw new Error("Cannot safely restore this stage.");
       // Each write or unknown tool runs alone, after all earlier reads finish.
       let end = next + 1;
       if (prepared.length) end = start + prepared.length;
@@ -763,6 +768,7 @@ export function createDeferralBridge({
     },
   });
 
+  if (task?.recovering && task.run === run) task.restoreBatch = (saved, signal) => invokeBatch(saved.calls, signal, undefined, saved);
   return [toolSearch, toolGet, toolCall];
 }
 

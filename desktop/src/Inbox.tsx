@@ -9,6 +9,8 @@ import InboxBots, { useInboxList } from "./InboxBots";
 import { inboxSession, resumeChats, updateRef } from "./inboxView";
 import { useMenu, type MenuItem } from "./Pages";
 import RequestPanel from "./RequestPanel";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import { FrostSheet } from "./FrostSheet";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
@@ -97,15 +99,14 @@ function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask"
         <div><strong>{nameOf(row)}</strong><small>{[row.bot?.role, chat?.hostName || task?.hostName, row.time && clock.format(row.time)].filter(Boolean).join(" · ")}</small></div>
         <span data-group={row.group}><Icon size={15} aria-hidden="true" />{statusOf(row)}</span>
       </div>
-      <h2 className="inbox-subject">{titleOf(row)}</h2>
-      {text && <p className="inbox-output">{safeStreamingText(text, true)}</p>}
+      <A2uiSurface chatId={chat?.id ?? ""} surface={statusSurface({ id: `inbox-${row.time}`, title: titleOf(row), summary: text ? safeStreamingText(text, true) : undefined })} />
       {run && run.detail && run.detail !== text && run.status !== "Completed" && <p className="inbox-output">{safeStreamingText(run.detail, true)}</p>}
       {gate && <p className="inbox-output">{gate.prompt}</p>}
       {task && !run && canReview(state, task)
         ? <Review task={task} fail={fail} />
         : task && <div className="inbox-actions">
             <button type="button" className={run ? "btn soft" : "btn primary"} onClick={() => openTask(task)}>
-              {gate ? "Review task" : "View task"}
+              {gate ? "Respond" : "View task"}
             </button>
           </div>}
     </>
@@ -467,9 +468,7 @@ function WorkflowDecision({ run, fail }: { run: NonNullable<InboxRow["workflow"]
     catch (error) { fail(error); setBusy(false); }
   };
   return <div className="inbox-review">
-    <strong>{run.workflowName}</strong>
-    <h2 className="inbox-subject">{pending.label}</h2>
-    <p className="inbox-output">{pending.message}</p>
+    <A2uiSurface chatId="" surface={statusSurface({ id: `workflow-${run.id}`, title: pending.label, caption: run.workflowName, summary: pending.message })} />
     <textarea aria-label="Decision note" placeholder="Optional note" value={note} onChange={e => setNote(e.target.value)} />
     <div className="inbox-actions">
       <button type="button" disabled={busy} className="btn soft" onClick={() => void decide("rejected")}>Reject</button>

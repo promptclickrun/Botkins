@@ -6,7 +6,8 @@
 // time. A tool that may change something, and a link, ask the person first. Showing the card again
 // never runs the tool again. Without the capability, with rich cards off, or when the view can't be
 // shown, the card is its saved summary.
-import { AppWindow, TriangleAlert } from "lucide-react-native";
+import { A2uiSurface } from "./A2uiSurface";
+import { appSurface } from "../../../../desktop/src/shared/statusSurface";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Linking, StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -15,7 +16,7 @@ import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
 import { allowsLoad, NESTED_FRAME_GUARD } from "@/ui/frame";
-import { InlineCard, radius, ReviewSheet, space, T, useTheme } from "@/ui";
+import { radius, ReviewSheet, space, useTheme } from "@/ui";
 import { createMcpHost, deliver, MCP_APP_BRIDGE, mcpAppPage, VIEW_MIN } from "./mcpApp";
 
 /** How long a view may take to say it is ready before the card shows the saved summary instead. */
@@ -39,18 +40,6 @@ function ask(title: string, message: string, yes: string): Promise<boolean> {
   });
 }
 
-function Summary({ card, failed }: { card: Card; failed?: boolean }) {
-  const { colors } = useTheme();
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      {failed ? <TriangleAlert size={14} color={colors.faint} strokeWidth={2.2} /> : <AppWindow size={14} color={colors.faint} strokeWidth={2.2} />}
-      <T variant="footnote" color="muted" style={{ flexShrink: 1 }}>
-        {(card.title || card.tool) + (card.summary ? ": " + card.summary : "")}
-      </T>
-    </View>
-  );
-}
-
 /** The last height each card's page asked for (the newest 200 cards), so a card mounted again starts there. */
 const lastHeights = new Map<string, number>();
 function rememberHeight(id: string, height: number) {
@@ -63,8 +52,9 @@ type Props = { chatId: string; card: Card; rich: boolean };
 
 export function McpAppCard({ chatId, card, rich }: Props) {
   const supported = usePart("meta")?.capabilities.includes("mcp-apps-v1");
-  if (!rich || !supported) return <InlineCard><Summary card={card} /></InlineCard>;
-  return <ReviewSheet label="Open" title={card.title || card.tool} preview={!!card.summary && <T variant="subhead">{card.summary}</T>}>
+  const summary = <A2uiSurface rich chatId={chatId} surface={appSurface(card)} />;
+  if (!rich || !supported) return summary;
+  return <ReviewSheet label="Open" title={card.title || card.tool} preview={summary}>
     <AppView chatId={chatId} card={card} />
   </ReviewSheet>;
 }
@@ -149,19 +139,11 @@ function AppView({ chatId, card }: Omit<Props, "rich">) {
   // The page is built once for a view: a change of theme is told to it, and it stays as it is.
   const page = useMemo(() => (view ? mcpAppPage(view, NESTED_FRAME_GUARD) : null), [view]);
 
-  if (phase === "failed") return <Summary card={card} failed />;
+  if (phase === "failed") return <A2uiSurface rich chatId={chatId} surface={appSurface(card, true)} />;
   const name = card.title || card.tool;
   return (
     <View style={{ backgroundColor: view?.prefersBorder === false ? "transparent" : colors.surface, borderRadius: radius.lg, borderWidth: view?.prefersBorder === false ? 0 : StyleSheet.hairlineWidth, borderColor: colors.line, padding: view?.prefersBorder === false ? 0 : space.md, gap: space.sm }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <AppWindow size={14} color={colors.muted} strokeWidth={2.2} />
-        <T variant="subhead" weight="600" numberOfLines={1} style={{ flexShrink: 1 }}>
-          {name}
-        </T>
-        <T variant="caption" color="faint" style={{ marginLeft: "auto" }}>
-          {card.server}
-        </T>
-      </View>
+      <A2uiSurface rich chatId={chatId} surface={appSurface(card)} />
       <View style={{ height: Math.max(VIEW_MIN, height), opacity: phase === "ready" ? 1 : 0, backgroundColor: phase === "ready" ? "transparent" : colors.sunken, borderRadius: radius.sm }}>
         {page && (
           <WebView<object>
