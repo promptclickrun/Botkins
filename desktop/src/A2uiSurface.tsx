@@ -474,6 +474,7 @@ export default function A2uiSurface({
   const prevDeckStatusesRef = useRef<Record<string, string[]>>({});
   const [tabSelection, setTabSelection] = useState<Record<string, number>>({});
   const [openModalId, setOpenModalId] = useState<string | null>(null);
+  const surfaceRoot = useRef<HTMLElement>(null);
   const [openOptionSheetId, setOpenOptionSheetId] = useState<string | null>(null);
   const [stagedSheetValue, setStagedSheetValue] = useState<Record<string, string>>({});
   const [localDeckIndex, setLocalDeckIndex] = useState<Record<string, number>>({});
@@ -848,13 +849,19 @@ export default function A2uiSurface({
     });
   };
 
+  const conflictsWithHistory = (action: unknown) => {
+    if (preview || onAction || !surface.state || surface.state === "open") return false;
+    const name = (action as { event?: { name?: string } } | undefined)?.event?.name;
+    return typeof name === "string" && ((surface.state === "dispatched" && name.trim().toLowerCase() === "dismiss") ||
+      (surface.state === "dismissed" && name.trim().toLowerCase() === "dispatch"));
+  };
   const triggerAction = async (
     comp: A2uiComponent,
     actionObj: any,
     ctx: RenderCtx,
     modelOverride?: Record<string, unknown>,
   ): Promise<boolean> => {
-    if (!actionObj || typeof actionObj !== "object") return false;
+    if (!actionObj || typeof actionObj !== "object" || conflictsWithHistory(actionObj)) return false;
     if (preview) {
       if (actionObj.functionCall) {
         const fnName = String(actionObj.functionCall["@call"] ?? "");
@@ -997,6 +1004,7 @@ export default function A2uiSurface({
     }
   };
 
+  let historyFallback: ReactNode = null;
   if (hasUnsupportedA2uiComponent(surface)) {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     const fallback = (
@@ -1027,7 +1035,8 @@ export default function A2uiSurface({
                 : null;
               const fbKey = `fallback:${scopedId(act.componentId, act.scopePath)}:${idx}`;
               const isArmed = Boolean(confirmCfg && armedConfirm[fbKey] === "fallback");
-              if (isArmed && confirmCfg) {
+              const blocked = conflictsWithHistory(act.action);
+              if (!blocked && isArmed && confirmCfg) {
                 return (
                   <div
                     key={`${act.componentId}-${idx}`}
@@ -1072,7 +1081,7 @@ export default function A2uiSurface({
                   key={`${act.componentId}-${idx}`}
                   type="button"
                   className={"a2ui-btn " + (act.variant || "default")}
-                  disabled={(!isClientNav && readOnly) || (!isClientNav && busyId !== null)}
+                  disabled={blocked || (!isClientNav && readOnly) || (!isClientNav && busyId !== null)}
                   onClick={() => {
                     if (confirmCfg) {
                       setArmedConfirm((prev) => ({ ...prev, [fbKey]: "fallback" }));
@@ -1094,8 +1103,9 @@ export default function A2uiSurface({
         )}
       </section>
     );
-    return withWallet(inChat && !readOnly && summary.actions.length
-      ? <FrostCard title={summary.lines[0] || "Review request"} onMinimize={() => setArmedConfirm({})}>{fallback}</FrostCard>
+    if (surface.state === "dismissed" || surface.state === "dispatched") historyFallback = fallback;
+    else return withWallet(inChat && !readOnly && !preview && summary.actions.length
+      ? <FrostCard liveId={`surface:${surface.surfaceId}`} title={summary.lines[0] || "Review request"} onMinimize={() => setArmedConfirm({})}>{fallback}</FrostCard>
       : fallback);
   }
 
@@ -1137,7 +1147,7 @@ export default function A2uiSurface({
             {expandedDismissed ? "Hide" : "Show"}
           </button>
         </div>
-        {expandedDismissed && renderNode(rootRenderId, { scopePath: "" }, 0)}
+        {expandedDismissed && (historyFallback ?? renderNode(rootRenderId, { scopePath: "" }, 0))}
       </section>
     );
   }
@@ -3697,7 +3707,7 @@ export default function A2uiSurface({
         const portal = inChat && picker
           ? <FrostSheet title={pickerTitle} close={closeSheet}>{picker}</FrostSheet>
           : sheetOverlay && typeof document !== "undefined" && document.body
-            ? createPortal(sheetOverlay, document.body)
+            ? createPortal(sheetOverlay, surfaceRoot.current?.closest("dialog[open]") ?? document.body)
             : sheetOverlay;
 
         return (
@@ -4178,7 +4188,7 @@ export default function A2uiSurface({
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         const answered = !hasModalOpener && Boolean(a2uiActionReceipt(surface, comp.id, comp.action, ctx));
         const disabled =
-          answered ||
+          answered || (!hasModalOpener && conflictsWithHistory(comp.action)) ||
           (!isClientNav && !hasModalOpener && readOnly) ||
           (!hasModalOpener && !isClientNav && busyId !== null) ||
           checkErrs.length > 0;
@@ -4207,7 +4217,7 @@ export default function A2uiSurface({
         const isSending = busyId === comp.id || optState === "sending";
         const isSent = !isSending && (answered || optState === "sent");
         const btnClass = `a2ui-btn ${variant}${isSending ? " is-optimistic is-sending" : isSent ? " is-optimistic is-sent" : ""}`;
-        if (!answered && isConfirmArmed && confirmCfg) {
+        if (!disabled && isConfirmArmed && confirmCfg) {
           return (
             <div className={`a2ui-confirm-inline tone-${confirmCfg.tone}`} style={weightStyle} role="alertdialog" aria-label={confirmCfg.prompt}>
               <span className="a2ui-confirm-prompt">{confirmCfg.prompt}</span>
@@ -4529,7 +4539,7 @@ export default function A2uiSurface({
               <div className="a2ui-modal-body">{renderNode(contentId, contentCtx, depth + 1)}</div>
             </FrostSheet>
           : modalBackdrop && typeof document !== "undefined" && document.body
-            ? createPortal(modalBackdrop, document.body)
+            ? createPortal(modalBackdrop, surfaceRoot.current?.closest("dialog[open]") ?? document.body)
             : modalBackdrop;
         return (
           <div style={weightStyle}>
@@ -4559,11 +4569,12 @@ export default function A2uiSurface({
       className={`a2ui-surface${isFramelessRoot ? " is-frameless" : ""}${preview ? " a2ui-surface-preview" : ""}`}
       data-card-capture="true"
       data-card-title={surface.surfaceId}
+      ref={surfaceRoot}
       data-frameless={isFramelessRoot ? "true" : undefined}
       data-a2ui-preview={preview ? "true" : undefined}
       aria-label={rootA11yLabel || `Interactive UI ${surface.surfaceId}`}
     >
-      {renderNode(rootRenderId, { scopePath: "" }, 0)}
+      {historyFallback ?? renderNode(rootRenderId, { scopePath: "" }, 0)}
       {!preview && surface.state === "dispatched" && (
         <div className="a2ui-status-row">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>

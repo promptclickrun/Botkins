@@ -1,0 +1,57 @@
+name: Card quality
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  statuses: read
+jobs:
+  evidence:
+    name: Card routes and Alfie review
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test .github/scripts/card-review.test.mjs
+      - name: Identify changed card routes and check evidence
+        id: routes
+        env:
+          BASE_TIP: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          export BASE=$(git merge-base "$BASE_TIP" "$HEAD_SHA")
+          node .github/scripts/card-review.mjs --local
+      - name: Exercise rendered cards and conversation receipts
+        if: steps.routes.outputs.cards == 'true'
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          export CHROMIUM_PATH=$(command -v google-chrome)
+          export CHROME_PATH="$CHROMIUM_PATH"
+          OUT="$RUNNER_TEMP/cards" node test/card-proof.mjs
+          OUT="$RUNNER_TEMP/receipts" node test/card-chatview.mjs
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.routes.outputs.cards == 'true'
+        with:
+          name: card-evidence
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/cards/*.png
+            ${{ runner.temp }}/cards/*.json
+            ${{ runner.temp }}/receipts
+      - name: Check exact-head review
+        if: steps.routes.outputs.cards == 'true'
+        env:
+          BASE_TIP: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export BASE=$(git merge-base "$BASE_TIP" "$HEAD_SHA")
+          node .github/scripts/card-review.mjs

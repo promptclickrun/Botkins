@@ -4,6 +4,32 @@ import { act, createElement as el, useState } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
 
+for (const android of [false, true]) test(`decision keyboard, insets and escape on ${android ? "Android" : "iOS"}`, async t => {
+  const safe = { top: 51, bottom: android ? 0 : 34, left: 44, right: 12 };
+  const { DecisionModal } = decisionKit(true, android, safe);
+  let closes = 0;
+  const screen = await mount(el(DecisionModal, { title: "Review", close: () => closes++, actions: el("Send") }, el("Input")));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const keyboard = tree.findByType("KeyboardAvoidingView").props;
+  assert.equal(keyboard.behavior, android ? undefined : "padding");
+  assert.equal(keyboard.style.paddingTop, safe.top + 8);
+  const modal = tree.findByProps({ accessibilityViewIsModal: true }).props;
+  assert.deepEqual([modal.style.paddingLeft, modal.style.paddingRight, modal.style.paddingBottom], [44, 12, Math.max(12, safe.bottom)]);
+  const [body, footer] = tree.findAllByType("ScrollView");
+  assert.equal(body.props.automaticallyAdjustKeyboardInsets, false);
+  assert.equal(body.props.keyboardShouldPersistTaps, "handled");
+  assert.equal(footer.props.keyboardShouldPersistTaps, "handled");
+  assert.equal(footer.props.style.maxHeight, "42%");
+  assert.ok(footer.findByType("Send"));
+  const close = tree.findByProps({ accessibilityRole: "button", accessibilityLabel: "Close review" });
+  assert.ok(close.props.style.padding * 2 + close.findByType("X").props.size >= 44);
+  modal.onAccessibilityEscape();
+  tree.findByType("Modal").props.onRequestClose();
+  close.props.onPress();
+  assert.equal(closes, 3);
+});
+
 test("only fresh foreground requests open; a sheet holds the queue and stale requests drop out", async t => {
   const { useLiveDecisions, ChatDecisionDepth, DecisionModal } = decisionKit();
   function Chat({ ids, visible, busy, focused }) {

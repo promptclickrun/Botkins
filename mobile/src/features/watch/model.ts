@@ -6,6 +6,7 @@ import { chatForTap } from "@/features/chat/habits";
 import { activityLabel, chatActivity } from "@/state/sessionActivity";
 import type { AppState, ChatView } from "@/state/store";
 import type { WireStatus } from "@/features/voice/phase";
+import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 
 export const WATCH_PROTOCOL = 1;
 export const WATCH_SNAPSHOT_BYTES = 32 * 1024;
@@ -113,7 +114,7 @@ function messageWho(message: Pick<Message, "role" | "from">): WatchMessage["who"
 
 function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMessage[] {
   const messages = (view?.messages ?? [])
-    .filter((message) => message.role !== "command" && !message.answer)
+    .filter((message) => message.role !== "command" && !message.answer && !isSilentMessage(message) && message.text?.trim())
     .slice(-WATCH_MESSAGE_LIMIT)
     .map((message, index) => ({
       id: messageId(message, view ? view.from + index : index),
@@ -122,7 +123,7 @@ function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMe
       ...(message.time !== undefined && { at: message.time }),
       final: !message.voicePartial && !message.interim,
     }));
-  if (messages.length || !chat.last || chat.last.role === "command") return messages;
+  if (messages.length || !chat.last || chat.last.role === "command" || isSilentMessage(chat.last) || !chat.last.text?.trim()) return messages;
   return [{
     id: `${chat.id}:last:${chat.last.time ?? chat.time}`,
     who: messageWho(chat.last),

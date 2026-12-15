@@ -2476,7 +2476,7 @@ export class Workspace {
     const message = addUserMessage(chat, {
       role: "user",
       text: prompt,
-      ...(taskTitle && { taskTitle }),
+      ...(taskTitle && { taskTitle, taskCardId: context.taskId }),
       ...(context.taskReviewId && taskResult && { taskResult }),
       ...clientMessageTag(clientMessageId),
       ...messageTags(prompt, promptTags),
@@ -3004,7 +3004,7 @@ export class Workspace {
           steeredRunId: active.run.id,
           time: Date.now(),
           ...(from && { from }),
-          ...((board || !from) && { taskUpdate: true, taskTitle: board?.title ?? this.state.tasks?.find(t => t.id === taskId)?.title }),
+          ...((board || !from) && { taskUpdate: true, taskCardId: board?.id ?? taskId, taskTitle: board?.title ?? this.state.tasks?.find(t => t.id === taskId)?.title }),
         });
         // A live-only update belongs to this run. The normal task queue would replay it
         // on a later stage or move the seen cursor past other pending updates.

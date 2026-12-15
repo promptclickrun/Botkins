@@ -10,7 +10,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { useBots, useCapability } from "@/state/hooks";
 import { type ChatView, useApp } from "@/state/store";
 import { useTurnMarks } from "@/state/turnMarks";
-import { createFeedTimeline } from "./feedTimeline";
+import { createFeedTimeline, visibleTaskRows } from "./feedTimeline";
 import { type FeedRow, feedRows } from "./feedModel";
 import { indexMessageOwnership, type Item, liveRowVisible, TIMELINE_V1, type TurnPrefs, underWay } from "./turn";
 import { useChatWorkers } from "./workers";
@@ -51,7 +51,7 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
     const state = useApp.getState();
     const body = state.texts[chatId];
     const marks = Object.fromEntries(Object.entries(markPositions).map(([id, positions]) => [id, { marks: positions, text: useTurnMarks.getState()[id]?.text ?? "" }]));
-    return feed.build({
+    const items = feed.build({
       messages, from, runs,
       running: state.running[chatId] ?? runPart,
       live: { stream: streamOpen ? body?.stream : undefined, thinking: body?.thinking },
@@ -62,6 +62,7 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
       ledgerWorkerIds,
       bots,
     });
+    return visibleTaskRows(items, messages, from);
   }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, bots]);
   // The live row is near the end: found from there, not by reading the chat.
   const liveItem = useMemo(() => {

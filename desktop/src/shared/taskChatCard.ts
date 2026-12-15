@@ -1,13 +1,15 @@
 export type TaskMessageFields = {
+  taskCardId?: string;
   taskTitle?: string;
   taskUpdate?: boolean;
   automatic?: boolean;
   taskSpec?: { title: string; sender?: string };
-  taskResult?: { title: string; workerName: string; result: string; status: string; autoAccepted: boolean };
+  taskResult?: { taskId?: string; title: string; workerName: string; result: string; status: string; autoAccepted: boolean };
 };
 
 type Section = { title: string; text: string; open?: boolean };
 export type TaskChatCard = {
+  taskId?: string;
   label: string;
   title: string;
   sender?: string;
@@ -16,6 +18,24 @@ export type TaskChatCard = {
   body?: string;
   sections: Section[];
 };
+
+// Project only the newest envelope in the visible window. Never splice the transcript:
+// message indices belong to paging, replies, steering, and the agent's conversation.
+export function supersededTaskCards(messages: readonly (Parameters<typeof taskChatCard>[0] & {
+  attachments?: readonly unknown[]; a2uiSurfaces?: readonly unknown[]; actionCard?: unknown; projectCard?: unknown;
+})[]) {
+  const seen = new Set<string>();
+  const hidden = new Set<number>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    const id = m.taskResult?.taskId || m.taskCardId;
+    if (!id || m.taskSpec || m.attachments?.length || m.a2uiSurfaces?.length || m.actionCard || m.projectCard) continue;
+    if (!taskChatCard(m)) continue;
+    if (seen.has(id)) hidden.add(i);
+    seen.add(id);
+  }
+  return hidden;
+}
 
 function section(title: string, text: string, open = false): Section {
   const count = text.match(/^[ \t]*[-*] \[[ xX]\] /gm)?.length;
@@ -39,7 +59,7 @@ export function taskChatCard(m: TaskMessageFields & { role: string; text: string
   if (result?.title && result.result) {
     const warning = result.status === "blocked";
     return {
-      title: result.title, sender: result.workerName, warning,
+      taskId: result.taskId, title: result.title, sender: result.workerName, warning,
       label: warning ? "Blocked" : result.autoAccepted ? "Completed" : "Ready for review",
       sections: [{ title: warning ? "Problem" : "Result", text: result.result, open: !result.autoAccepted }],
     };
@@ -47,10 +67,10 @@ export function taskChatCard(m: TaskMessageFields & { role: string; text: string
   if (m.role !== "user" || !(m.taskTitle || m.taskUpdate || m.automatic || m.from?.via === "task")) return null;
   const text = m.text.trim();
   if (m.taskUpdate && m.from?.via === "task") {
-    return { title: m.taskTitle || "Task Board", label: "Task update", sender: m.from.name, body: text, sections: [] };
+    return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update", sender: m.from.name, body: text, sections: [] };
   }
   if (m.taskUpdate && text.startsWith("[Task update from ")) {
-    return { title: m.taskTitle || "Task Board", label: "Task update", body: updates(text), sections: [] };
+    return { taskId: m.taskCardId, title: m.taskTitle || "Task Board", label: "Task update", body: updates(text), sections: [] };
   }
   const first = text.split("\n", 1)[0];
   const back = first.match(/^(.+) sent this task back (?:for changes|to .+)\.$/);
@@ -63,7 +83,7 @@ export function taskChatCard(m: TaskMessageFields & { role: string; text: string
   const pipeline = text.match(/\n\nPipeline: (.+)\. Stage (\d+) of (\d+): (.+)\./);
   const sender = back?.[1] || reopened?.[1] || m.from?.name || text.match(/Work on this task from the task board\. (.+?) added it, not the person/)?.[1];
   const card: TaskChatCard = {
-    title, sender, warning: !!back || retry, sections: [],
+    taskId: m.taskCardId, title, sender, warning: !!back || retry, sections: [],
     label: back ? "Changes requested" : reopened ? "Reopened" : retry ? "Retrying" : continuing ? "Task update" : "Assigned",
     stage: pipeline ? `${pipeline[4]} · ${pipeline[2]} of ${pipeline[3]} · ${pipeline[1]}` : undefined,
   };

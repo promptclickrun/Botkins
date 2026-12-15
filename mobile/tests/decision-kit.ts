@@ -14,14 +14,14 @@ export function requestPanel(imports: Record<string, unknown>) {
 }
 
 /** Exercise the actual sheet and accessibility fallback with native host elements. */
-export function decisionKit(reduced = false, android = false) {
+export function decisionKit(reduced = false, android = false, insets = { top: 24, bottom: 24, left: 0, right: 0 }) {
   return phoneModule("../src/ui/Decision", {
     "react-native": {
       Platform: { OS: android ? "android" : "ios", Version: 34 }, Keyboard: { dismiss() {} },
       Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", View: "View",
       StyleSheet: { absoluteFill: { position: "absolute" }, hairlineWidth: 1 },
     },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
     "expo-blur": { BlurView: "BlurView", BlurTargetView: "BlurTargetView" },
     "lucide-react-native": { X: "X" }, "./Glass": { useReduceTransparency: () => reduced },
     "./Tap": { Tap: "Tap" }, "./Text": { T: "T" },

@@ -50,6 +50,15 @@ test("Watch sees the first visible Botkin, its latest one-to-one chat and a boun
   assert.equal(watchSnapshotOf({ state: state(), revision: 5, chatId: older.id }).chat?.id, older.id);
 });
 
+test("Watch hides vacated card shells, including a last-message fallback", () => {
+  const input = state();
+  input.chats[chat.id].messages = [{role:"assistant", text:"[SILENT]"}, {role:"assistant", text:""}];
+  input.parts.chats[1] = { ...chat, last: {role:"assistant",text:"[SILENT]"} };
+  assert.deepEqual(watchSnapshotOf({state:input,revision:1}).chat?.messages, []);
+  input.chats[chat.id].messages.push({role:"assistant",text:"New summary"});
+  assert.deepEqual(watchSnapshotOf({state:input,revision:2}).chat?.messages.map(m=>m.text), ["New summary"]);
+});
+
 test("Watch handoff names only the live request in the selected chat and omits response data", () => {
   const input = state();
   input.parts.live.requests = [{ id: "other", chatId: older.id }, { id: "expired", chatId: chat.id, expiresAt: 1 },

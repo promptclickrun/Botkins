@@ -133,6 +133,14 @@ dialog.frost-sheet .frost-close {
 .frost-sheet .decision-pages pre { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .frost-sheet .a2ui-deck-entry .decision-pages { max-height: none; overflow: visible; }
 .frost-sheet .a2ui-deck-entry .decision-actions { position: static; }
+/* A wrapped approval can be taller than the dialog. Let its title and risk scroll
+   before the buttons instead of painting the buttons over the decision. */
+.frost-sheet .a2ui-approval-card > .decision-actions { position: static; }
+:root dialog.frost-sheet .a2ui-approval-card > .decision-actions > button {
+  flex-basis: max-content;
+  max-width: 100%;
+  border-radius: 22px;
+}
 .frost-sheet .decision-actions, .frost-sheet .request-controls, .frost-sheet .a2ui-qc-actions, .frost-sheet .wf-action-card-footer {
   position: sticky;
   bottom: 0;

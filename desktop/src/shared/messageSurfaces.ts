@@ -6,7 +6,7 @@ export function taskSurface(id: string, card: TaskChatCard, recipient?: string, 
   const people = recipient && recipient !== card.sender ? (card.sender ? `${card.sender} → ${recipient}` : `To ${recipient}`) : card.sender;
   const caption = [people, time].filter(Boolean).join(" · ");
   return {
-    surfaceId: `task-${id}`, version: "1.0" as const,
+    surfaceId: `task-${card.taskId || id}`, version: "1.0" as const,
     catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {},
     components: [
       { id: "root", component: "TaskCard", title: card.title, status: card.label, summary: card.stage, child: caption ? "meta" : undefined },
