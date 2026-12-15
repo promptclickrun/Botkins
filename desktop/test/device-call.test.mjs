@@ -29,6 +29,14 @@ function ask(ws, chatId, question) {
   return { request, waiting };
 }
 
+test("paired reactions carry the write ID without changing the caller on old or new clients", async () => {
+  const call = deviceCall({ workspace: { state: {} }, folders: {}, handlers: { reactToMessage: (...args) => args } });
+  const args = ["chat", 0, 123, "👍"];
+  const id = "a96ab39c-f12e-496a-b858-7fe16b5a29f8:4";
+  assert.deepEqual(await call("reactToMessage", args), [...args, undefined, "owner"]);
+  assert.deepEqual(await call("reactToMessage", [...args, id, "owner"], { principal: avery }), [...args, id, avery.memberId]);
+});
+
 test("an answer from a paired phone reaches the bot's question", async (t) => {
   const { ws, call } = open(t);
   const chatId = ws.createChat("pip");

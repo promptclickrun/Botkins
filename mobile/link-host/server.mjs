@@ -2424,6 +2424,7 @@ export class LinkHost extends EventEmitter {
       view = nextView;
     }
     this.setTeam({ ...team, views: { ...(team.views ?? {}), [principal.memberId]: view } });
+    if (method === "setPreferences" && args[0]?.chatDisplay?.realtimeReactions !== undefined) this.emit("reactionPreference", principal.memberId);
     return null;
   }
   renameTeam(name) {
@@ -2974,7 +2975,9 @@ export class LinkHost extends EventEmitter {
           delete rest.showRoutineChats;
         }
         if (Object.hasOwn(rest, "chatDisplay")) {
-          try { ownPatch.chatDisplay = chatDisplayField(rest.chatDisplay); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid chat display setting"); }
+          try { chatDisplayField(rest.chatDisplay); } catch (e) { throw new Failure(e instanceof Error ? e.message : "Invalid chat display setting"); }
+          // Merge the partial patch against this member's saved choices in memberView.
+          ownPatch.chatDisplay = rest.chatDisplay;
           delete rest.chatDisplay;
         }
         if (Object.hasOwn(rest, "carouselOrder")) {

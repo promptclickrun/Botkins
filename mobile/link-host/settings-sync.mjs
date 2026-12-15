@@ -53,6 +53,7 @@ export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   highlight: true,
   wrapCode: false,
   timestamps: false,
+  realtimeReactions: true,
   // The faint usage line under each finished reply: off by default; "tokens" or "cost" (tokens and cost).
   usageLine: false,
   usageLineShows: "cost",
@@ -107,6 +108,7 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
       case "highlight":
       case "wrapCode":
       case "timestamps":
+      case "realtimeReactions":
       case "usageLine":
         if (typeof entry !== "boolean") throw new Error("Choose on or off for " + key);
         next[key] = entry;
@@ -167,7 +169,7 @@ export function cleanChatDisplay(value) {
   if (CHAT_BUSY_DELIVERIES.includes(value.busyDelivery)) out.busyDelivery = value.busyDelivery;
   if (CHAT_USAGE_LINES.includes(value.usageLineShows)) out.usageLineShows = value.usageLineShows;
   if (CHAT_WORK.includes(value.work)) out.work = value.work;
-  for (const key of ["updates", "showThinking", "tools", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine"]) {
+  for (const key of ["updates", "showThinking", "tools", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine", "realtimeReactions"]) {
     if (typeof value[key] === "boolean") out[key] = value[key];
   }
   return Object.keys(out).length ? out : null;

@@ -2328,6 +2328,7 @@ export type Preferences = {
     highlight?: boolean;
     wrapCode?: boolean;
     timestamps?: boolean;
+    realtimeReactions?: boolean;
     /** The usage line under each reply ("usage-cost-v2"): off by default. */
     usageLine?: boolean;
     usageLineShows?: "tokens" | "cost";
@@ -3932,7 +3933,7 @@ export type Calls = {
   /** A chat's transcript as a file the phone shares ("chat-export-v1"). The computer lays it out; only a chat the caller is in. */
   exportChatText(id: string, options?: { format?: "md" | "txt" | "csv"; fork?: string; includeTools?: boolean; timeZone?: string }): SharedFile;
   deleteChat(id: string): void;
-  reactToMessage(chatId: string, index: number, time: number | null, emoji: string): NonNullable<Message["reactions"]>;
+  reactToMessage(chatId: string, index: number, time: number | null, emoji: string, writeId?: string): NonNullable<Message["reactions"]>;
   "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): ChatCardActionResult;
   "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): ChatA2uiActionResult;
   "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): { started: boolean };

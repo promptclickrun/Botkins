@@ -27,6 +27,7 @@ test("chat display and typing preferences use their defaults and preserve choice
     return prefs;
   }
   const defaults = (await restart()).useChatPrefs.getState();
+  assert.equal(defaults.realtimeReactions, true);
   assert.equal(defaults.inboxPinView, "half");
   assert.equal(defaults.composerStyle, "compressed");
   assert.equal(defaults.keepKeyboardOpenAfterSend, false);
@@ -35,9 +36,10 @@ test("chat display and typing preferences use their defaults and preserve choice
 
   // A pick is kept across restarts.
   const fresh = await restart();
-  fresh.setChatPrefs({ work: "off", composerStyle: "full", keepKeyboardOpenAfterSend: true, inboxPinView: "full" });
+  fresh.setChatPrefs({ work: "off", composerStyle: "full", keepKeyboardOpenAfterSend: true, inboxPinView: "full", realtimeReactions: false });
   await Promise.resolve();
   const picked = (await restart()).useChatPrefs.getState();
+  assert.equal(picked.realtimeReactions, false);
   assert.equal(picked.inboxPinView, "full");
   assert.equal(picked.composerStyle, "full");
   assert.equal(picked.keepKeyboardOpenAfterSend, true);

@@ -4,6 +4,10 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+`settings.chatDisplay.realtimeReactions` defaults to true. When false, the host holds reactions for the next regular turn. In `reactToMessage`, an empty emoji clears the caller's reaction. Repeating a set or clear leaves the message unchanged. Older hosts reject the clear operation.
+
+Send an optional fifth argument `writeId` as `<client-session UUID>:<positive sequence number>`. Increment the sequence for each new choice and reuse the same ID on retry. The host remembers the highest sequence per message, actor and client session even after removal. Older clients without IDs retain arrival ordering.
+
 ### Simulator controls
 
 Owner-only `simulators.frame` can include `inputMode` (`touch`, `actions`, `preparing`, or `unavailable`) and `inputError` from the computer running the device. Missing mode means legacy tap/swipe. Only when the Link host advertises `simulator-touch-v1` and the frame says `touch`, send `simulators.input` actions `{kind:"touch", phase:"begin"|"move"|"end"|"cancel", gestureId, x, y}`. Use a fresh 1-64 character ASCII alphanumeric, dash or underscore ID per contact and normalized coordinates in the displayed image. Serialize each contact, coalesce pending moves, and release on cancellation or disconnect. A successful frame does not acknowledge input.

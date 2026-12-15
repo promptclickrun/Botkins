@@ -35,6 +35,7 @@ export type ChatPrefs = {
   wrapCode: boolean;
   /** A small time under each message. */
   timestamps: boolean;
+  realtimeReactions: boolean;
   /** A faint line of the turn's tokens (and cost) under each finished reply. Never sent to the model, never in exports. */
   usageLine: boolean;
   /** What that line shows: tokens, or tokens and cost. */
@@ -88,6 +89,7 @@ export const chatPrefDefaults: ChatPrefs = {
   highlight: true,
   wrapCode: false,
   timestamps: false,
+  realtimeReactions: true,
   usageLine: false,
   usageLineShows: "cost",
   completionPosition: "latest",

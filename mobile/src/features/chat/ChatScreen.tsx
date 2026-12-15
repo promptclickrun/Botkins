@@ -99,6 +99,7 @@ import { ProjectPill, projectActions, runProjectChoice, type Side, SideAnswer } 
 import { quoteOf, sideQuestionOf } from "./side";
 import { useWatchedReasoning } from "./useWatchedReasoning";
 import { endSelecting, selectionEnds } from "./selecting";
+import { composerOutsideTap } from "./composerOutsideTap";
 import { MessageLink, openLink } from "@/ui/LinkHold";
 import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
 import { usePane } from "../pane/usePane";
@@ -939,6 +940,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [side, setSide] = useState<Side | null>(null);
   const projects = usePart("projects");
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const outsideTap = useMemo(() => composerOutsideTap(input), [input]);
   const feed = useRef<ChatFeedHandle>(null);
   // An automatic completion jump lasts one turn. An intentional scroll into history lasts until
   // the person returns to the latest content or sends a message.
@@ -1436,6 +1438,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
     <VeiledChat.Provider value={!!veil}>
     <View
+      {...outsideTap.chat}
       onAccessibilityEscape={() => {
         triggerAccessibilityEscape();
         return true;
@@ -1551,7 +1554,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               {canChat && chat.hostDispatch ? (
                 working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
               ) : canChat ? (
-                <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
+                <View onTouchStartCapture={outsideTap.cancel} hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
                   <TalkBar chatId={chatId} botId={chat?.botId} />
                   <VoiceDock chatId={chatId} hero={!!bar} />
                   {!docked && <CompactionPill chatId={chatId} />}

@@ -180,6 +180,8 @@ A paired phone does all of this too, from the provider's page in Settings › Mo
 
 ## Make a bot and talk to it
 
+Set `chatDisplay.realtimeReactions` to `off` to deliver emoji reactions with your next message. The default is `on`.
+
 ```sh
 botkins bots add "Nova" --role "Research partner" --instructions "Find sources. Say what is evidence and what is a guess."
 botkins bots list

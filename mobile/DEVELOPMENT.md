@@ -142,6 +142,8 @@ Where the app on the computer opens a file or folder dialog, the phone has its o
 
 ## Chat: composer, pickers, attachments and requests
 
+A short tap in the chat outside the composer blurs the focused message field, including when a message or card handles the tap. `composerOutsideTap.ts` observes touches without claiming them. Check that a single tap on a message or gap closes the keyboard, card controls still work on that tap, and picking a suggestion keeps the field focused.
+
 Inbox chats share one floating glass row for the sheet controls, title, context ring and menus. Drag the header to expand or dismiss. The measured header offsets the feed and banners. Scroll to latest uses a 32-point face inside a 44-point target above the measured dock and to-do chip. The timeline leaves that target clear even while the button fades.
 
 All of this is in `src/features/chat/`.

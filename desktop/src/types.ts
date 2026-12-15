@@ -2559,7 +2559,7 @@ declare global {
       clipboardFiles(): Promise<Attachment[]>;
       /** Resolves a dropped or pasted File to its path. Synchronous, in the preload. */
       pathForFile(file: File): string;
-      reactToMessage(chatId: string, index: number, time: number | null, emoji: string): Promise<NonNullable<Message["reactions"]>>;
+      reactToMessage(chatId: string, index: number, time: number | null, emoji: string, writeId?: string): Promise<NonNullable<Message["reactions"]>>;
       "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): Promise<ChatCardActionResult>;
       "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload, walletTarget?: { hostId: string | null; unified: boolean }): Promise<ChatA2uiActionResult>;
       "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): Promise<{ started: boolean }>;
