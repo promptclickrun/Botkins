@@ -81,6 +81,19 @@ const MAX_PER_ADDRESS = 24; // connections one address may hold open
 const WINDOW = 4096;
 const MAX_WAIT = 30_000;
 const PUMP_MS = 60;
+// Each part's parsed value, kept with the part itself (see parsedPart).
+const parsedParts = new WeakMap();
+// A build of the parts is followed by a pause this many times as long as it took (see refresh):
+// it then never takes more than a fifth of the host's time.
+const REBUILD_GAP_FACTOR = 4;
+const MAX_REBUILD_GAP_MS = 1_000;
+// A build quicker than this is never followed by a pause: a small app keeps building on every change.
+const PACED_BUILD_MS = 25;
+// A build's cost is the main thread's own CPU time where Node can tell it: on a machine busy with
+// other work a build's wall time grows while its cost doesn't, and a cheap build must stay unpaced.
+const buildClock = typeof process.threadCpuUsage === "function"
+  ? () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000; }
+  : () => performance.now();
 const RELAY_POLL_MS = 250;
 const FOLLOW_PUMP_MS = 100;
 const FOLLOW_QUIET_MS = 25_000;
@@ -414,7 +427,7 @@ export class LinkHost extends EventEmitter {
       },
       relayUrl: () => this.relayUrl(),
       relayEnabled: () => !!this.relaySettings(),
-      snapshot: () => this.lastState(),
+      snapshot: () => this.pushState(),
       attention: () => this.attention(),
       // A chat's alerts go to its people only: who started it, and who was invited.
       people: (chat, person) => memberInChat(this.store.data.team, chat, person),
@@ -997,6 +1010,8 @@ export class LinkHost extends EventEmitter {
     this.unsubscribe?.();
     this.cancelPairing();
     clearTimeout(this.pumping);
+    clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
     this.push.dispose();
     this.spaceAlerts.stop();
     this.spaces.dispose();
@@ -3241,6 +3256,19 @@ export class LinkHost extends EventEmitter {
   lastState() {
     return !this.dirty && this.shared ? this.shared : this.backend.snapshot();
   }
+  /**
+   * The state phone alerts look at. It is the link's own build, never one more: while builds are paced
+   * (see refresh) the last one serves, and the alerts look again once the next is due.
+   */
+  pushState() {
+    if (!this.shared) return this.lastState();
+    this.refresh([]);
+    if (this.dirty) {
+      const timer = setTimeout(() => this.push.soon(), Math.max(0, this.rebuildDue - Date.now()));
+      timer.unref?.();
+    }
+    return this.shared;
+  }
   /** The desktop changed: wake the phones that are waiting, at most once per PUMP_MS. */
   changed() {
     this.dirty = true;
@@ -3267,15 +3295,44 @@ export class LinkHost extends EventEmitter {
     }, delay);
     this.pumping.unref?.();
   }
-  /** Rebuilds the parts when something changed, or when a chat is watched for the first time. */
+  /**
+   * Rebuilds the parts when something changed, or when a chat is watched for the first time.
+   *
+   * A build is the whole app's state, and its cost grows with the app. A busy computer changes
+   * many times a second, and building on every change once left the host no time for anything
+   * else: its relay socket missed pings and every phone lost it. So builds are paced by their own
+   * cost: after one, the next waits REBUILD_GAP_FACTOR times as long as it took (at most
+   * MAX_REBUILD_GAP_MS), and the changes in between are taken together. A cheap build is not held
+   * back, and a chat watched for the first time is never kept waiting.
+   */
   refresh(watching, reasoningWatch = []) {
-    if (!this.dirty && watching.every((id) => this.parts.has("run:" + id)) && reasoningWatch.every((id) => this.reasoningParts.has(id))) return;
+    const missing = !watching.every((id) => this.parts.has("run:" + id)) || !reasoningWatch.every((id) => this.reasoningParts.has(id));
+    if (!this.dirty && !missing) return;
+    if (!missing && this.shared) {
+      const wait = (this.rebuildDue ?? 0) - Date.now();
+      if (wait > 0) {
+        this.catchUp(wait);
+        return;
+      }
+    }
     this.refreshing = true;
+    const started = buildClock();
     try {
       this.rebuild(watching, reasoningWatch);
     } finally {
       this.refreshing = false;
+      const cost = buildClock() - started;
+      this.rebuildDue = cost < PACED_BUILD_MS ? 0 : Date.now() + Math.min(MAX_REBUILD_GAP_MS, Math.round(cost * REBUILD_GAP_FACTOR));
     }
+  }
+  /** Changes held back by the pacing reach the phones that wait, as soon as the next build is due. */
+  catchUp(wait) {
+    if (this.catchUpTimer) return;
+    this.catchUpTimer = setTimeout(() => {
+      this.catchUpTimer = null;
+      if (this.dirty && this.waiters.size) this.schedulePump(0);
+    }, wait);
+    this.catchUpTimer.unref?.();
   }
   rebuild(watching, reasoningWatch) {
     // One build of the app's state for everything this refresh and the views made from it ask.
@@ -3455,11 +3512,18 @@ export class LinkHost extends EventEmitter {
     // The computer's own indicators name every chat, so they stay out: a view's own are made below
     // from its own `live`, after it was cut to its chats.
     // The owner's pages stay whole unless an approval can expose another person's alert history.
-    const live = JSON.parse(this.parts.get("live")?.json ?? "null");
+    const live = this.parsedPart(this.parts.get("live"));
     const waiting = principal.kind === "owner" && !admin ? ownerApprovalChats(live) : null;
+    // Only the full `live` changed since this view was made (a reply streaming in): every other
+    // part of the view is cut the same way, unless the chats waiting for the owner changed too
+    // (both cuts list those chats; see ownerParts and filterParts). Only `live` is made again then.
+    const waitingKey = [...ownerApprovalChats(live)].sort().join(",");
+    const liveOnly = previous.stamp === stamp && previous.waitingKey === waitingKey;
     const whole = (name) => principal.kind === "owner" && (name.startsWith("run:") || (name.startsWith("chat:") && !waiting?.has(name.slice(5))));
-    const raw = Object.fromEntries([...this.parts].filter(([name]) => name !== "quietLive").map(([name, part]) => [name, name === "live" ? live : whole(name) ? true : JSON.parse(part.json)]));
-    const records = this.lastState().spaces;
+    const raw = Object.fromEntries([...this.parts].filter(([name]) => name !== "quietLive").map(([name, part]) => [name, name === "live" ? live : whole(name) ? true : this.parsedPart(part)]));
+    // The spaces of the parts' own build: a fresh build of the whole app here, for each view a
+    // phone is sent, once cost more than everything else the link does.
+    const records = (this.shared ?? this.lastState()).spaces;
     const team = this.store.data.team;
     const values =
       admin
@@ -3484,6 +3548,7 @@ export class LinkHost extends EventEmitter {
     // Before `live`, so a full `live` is always newer than its indicators (see refresh).
     put("quietLive", JSON.stringify(quietLive(values.live) ?? null));
     for (const name of this.names(watching)) {
+      if (liveOnly && name !== "live" && previous.has(name)) continue;
       if (!(name in values)) {
         previous.delete(name);
         continue;
@@ -3491,14 +3556,31 @@ export class LinkHost extends EventEmitter {
       let json;
       if (whole(name) && values[name] === true) json = hasReasoning && name.startsWith("run:") ? this.compactJson(this.parts.get(name), session.light) : this.parts.get(name).json;
       else if (hasReasoning && name.startsWith("run:")) json = JSON.stringify(compactWorkingRun(values[name], session.light));
-      else json = JSON.stringify(values[name] ?? null);
+      else {
+        // A part the cut passed through as it was is sent as the JSON it was parsed from.
+        const source = this.parts.get(name);
+        json = source && values[name] !== undefined && values[name] === parsedParts.get(source) ? source.json : JSON.stringify(values[name] ?? null);
+      }
       put(name, json);
     }
     for (const name of previous.keys()) if (!this.parts.has(name)) previous.delete(name);
     previous.stamp = stamp;
+    previous.waitingKey = waitingKey;
     previous.liveRev = this.liveRev;
     this.partViews.set(key, previous);
     return previous;
+  }
+  /**
+   * A part's value, parsed once for each version of the part. Each view a phone is sent is cut from
+   * these values, and a reply streaming in makes a view again many times a second: parsing every
+   * part for each, as it was, once took a third of the host's time. A part is never changed in
+   * place (refresh stores a new one), and the cutting functions return new objects, never change
+   * these. A part read here must never be changed by its reader.
+   */
+  parsedPart(part) {
+    if (!part) return null;
+    if (!parsedParts.has(part)) parsedParts.set(part, JSON.parse(part.json));
+    return parsedParts.get(part);
   }
   /** A run part as a client that follows reasoning is sent it: made once for each version of the part, for every phone. */
   compactJson(part, light) {
