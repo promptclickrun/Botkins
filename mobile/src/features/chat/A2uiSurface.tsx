@@ -671,9 +671,10 @@ export function A2uiSurface(props: Props) {
   const managed = useContext(LiveCardIds);
   // A follow-up can delete a card while its message stays mounted. Retire its effects with it.
   if (props.surface.deleted || (props.workingRow && managed?.has(props.surface.surfaceId))) return null;
-  const walletCard = props.surface.surfaceId.startsWith("payment_approval_") && props.surface.components.some(c => c.id === "payment_wallet");
+  const checkout = props.surface.surfaceId.startsWith("payment_approval_");
+  const walletCard = checkout && props.surface.components.some(c => c.id === "payment_wallet");
   const card = <LiveA2uiSurface key={props.surface.surfaceId} {...props} walletCard={walletCard} />;
-  return walletCard ? <FullTextScale.Provider value>{card}</FullTextScale.Provider> : card;
+  return checkout ? <FullTextScale.Provider value>{card}</FullTextScale.Provider> : card;
 }
 
 export const LiveCardIds = createContext<ReadonlySet<string> | null>(null);
@@ -745,7 +746,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
   useEffect(() => {
     if (walletDone && !wallet) autoClose?.();
   }, [walletDone, wallet, autoClose]);
-  const confirmButtons = walletCard ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
+  const confirmButtons = surface.surfaceId.startsWith("payment_approval_") ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
   const [pendingConfirm, setPendingConfirm] = useState<

@@ -313,6 +313,20 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     { id: "payment_cancel", component: "Button", child: "no", action: { event: { name: "payment_cancel" } }, confirm: { prompt: "Cancel this payment request?", confirmLabel: "Cancel request", tone: "negative" } },
     { id: "no", component: "Text", text: "No, cancel" },
   ] });
+  const link = makeSurface({ surfaceId: "payment_approval_link", components: [
+    { id: "root", component: "Column", children: ["payment_review", "payment_cancel"] },
+    { id: "payment_review", component: "Button", child: "label", variant: "primary", action: { event: { name: "payment_review" } } },
+    { id: "label", component: "Text", text: "Review in Link" },
+    ...surface.components.slice(3),
+  ] });
+  const checkout = await mount(el(A2uiSurface, { chatId: "test", surface: link, rich: true, inChat: true, liveReview: { open: true, close() {} } }));
+  t.after(checkout.unmount);
+  for (const label of ["Review in Link", "No, cancel"]) {
+    const target = checkout.root.root.findAllByType("Tap" as never).find(node => node.props.accessibilityLabel === label);
+    assert.ok(target && target.props.style[0].minHeight >= 48);
+    assert.equal(target.findByType("Text" as never).props.numberOfLines, undefined);
+  }
+  assert.equal(sent.length, 0);
   for (const rich of [true, false]) {
     const renderOrder = (surfaceId: string) => el(A2uiSurface, { chatId: "test", surface: { ...surface, surfaceId }, rich, inChat: true });
     const screen = await mount(renderOrder(surface.surfaceId));
