@@ -126,6 +126,8 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
   return (
     <Frame
       room={room}
+      preview={!!request.label && <T variant="subhead">{shownText(request.label, { lines: true })}</T>}
+      choices={missing ? [words.quiet] : [words.quiet, main]}
       review={!missing}
       deny={() => void respond({ action: "deny" }, "deny")}
       actions={
@@ -357,6 +359,13 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
   return (
     <Frame
       room={room}
+      preview={<>
+        {!!request.summary && <T variant="subhead">{request.summary}</T>}
+        {steps.map(step => <View key={step.id} style={{ gap: space.xs }}>
+          {many && <T variant="subhead" weight="600">{step.prompt}</T>}
+          {!!step.options.length && <T variant="footnote" color="muted">{step.options.map(option => option.label).join("  ·  ")}</T>}
+        </View>)}
+      </>}
       actions={
         <View style={{ gap: space.xs }}>
           <Pair
@@ -499,6 +508,8 @@ function Form({ request, room, onPrivate }: { request: AgentRequest; room: numbe
   return (
     <Frame
       room={room}
+      preview={!!request.label && <T variant="subhead">{request.label}</T>}
+      choices={[words.quiet, words.main]}
       actions={
         <Pair
           quiet={{ label: words.quiet, render: (style) => <Button title={words.quiet} variant="secondary" style={style} loading={busy === "cancel"} disabled={!!busy} onPress={() => void respond({ action: "cancel" }, "cancel")} /> }}
@@ -701,6 +712,6 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const headingText = [title, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
   if (close) return <DecisionModal framed title={headingText} close={close}
     actions={skip && <Button title="Skip for now" variant="ghost" onPress={skip} />}>{body}</DecisionModal>;
-  if (privateDraft) return <ReviewSheet title={headingText} framed>{body}</ReviewSheet>;
+  if (privateDraft) return <ReviewSheet title={headingText} framed label="Open private form">{body}</ReviewSheet>;
   return <RequestRow.Provider value={headingText}>{body}</RequestRow.Provider>;
 }

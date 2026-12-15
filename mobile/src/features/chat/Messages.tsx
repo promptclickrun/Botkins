@@ -310,6 +310,8 @@ function Cards({
             <CardHold message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || ""} title={card.title || title}>
               {interactive ? (
                 <ReviewSheet title={card.title || "Chat card"} label={singleHtml ? "Open" : "Review"}
+                  preview={!singleHtml && <Blocks blocks={card.blocks.filter(block => block.type !== "html")} title={card.title} />}
+                  choices={latest ? card.replies : undefined}
                   actions={latest && card.replies.length > 0 && <Replies replies={card.replies} onSend={onSend} />}>
                   {content}
                 </ReviewSheet>

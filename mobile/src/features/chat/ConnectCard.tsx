@@ -75,7 +75,7 @@ export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
     </View>
   );
   if (member || !words.button) return <InlineCard>{body}</InlineCard>;
-  return <ReviewSheet title={`Connect ${card.name}`} actions={
+  return <ReviewSheet title={`Connect ${card.name}`} bodyHasTitle preview={<T variant="subhead">{line}</T>} choices={[words.button]} actions={
     <Button title={words.button} loading={busy} disabled={busy || !online} onPress={() => void press()} accessibilityLabel={words.button + ", " + card.name} />
   }>{body}</ReviewSheet>;
 }
