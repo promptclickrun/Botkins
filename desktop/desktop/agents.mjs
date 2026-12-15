@@ -238,6 +238,7 @@ export class Agents {
     // The views of MCP Apps in those chats are kept by their turns: removed before the turns are (desktop/mcp-apps.mjs).
     this.ws.mcpApps?.removeChats([...chatIds]);
     this.ws.inbox?.removeChats([...chatIds]);
+    this.ws.panels?.widgets?.removeChats(chatIds);
     this.ws.deleteBotToolPolicies?.(id);
     this.state.bots = this.state.bots.filter((b) => b !== bot);
     this.state.chats = this.state.chats.filter((c) => !chatIds.has(c.id));
@@ -345,6 +346,7 @@ export class Agents {
     // Not while a job's setup, bring-in or removal is under way (desktop/jobs.mjs).
     if (chat.job) this.ws.jobs?.idle(chat);
     this.ws.inbox?.removeChats([id]);
+    this.ws.panels?.widgets?.removeChats(new Set([id]));
     for (const item of chat.childWork ?? []) this.ws.childWork.stop(chat.id, item.id);
     this.state.chats = this.state.chats.filter((c) => c !== chat);
     // A job's worktree goes with it; its branch stays (desktop/jobs.mjs).

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
-import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember } from "./parts.mjs";
+import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember, withoutWidgetCards } from "./parts.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { memberCanAccessTask, memberCanInterjectTask } from "./task-roles.mjs";
@@ -187,6 +187,7 @@ const POLICY = {
   "chat.cardAction": "owner",
   "chat.a2uiAction": ["agents", "chat"],
   "chat.confirmRecipeWorkflow": "owner",
+  "chat.saveWidget": "owner",
   "chat.a2uiFunction": ["agents", "chat"],
   "chat.a2uiPatchData": ["agents", "chat"],
   forkChat: ["agents", "chat"],
@@ -1652,6 +1653,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
 export const OWNER_DEVICE_ONLY = new Set([
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "chat.confirmRecipeWorkflow",
+  "chat.saveWidget",
   "link.screen.tab",
   "inboxTodos",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
@@ -2247,6 +2249,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     const run = /^run:(.+)$/.exec(name);
     const id = chat?.[1] ?? run?.[1] ?? /^context:(.+)$/.exec(name)?.[1];
     if (id) out[name] = ownChats.has(id) ? parts[name] : null;
+    if (run && out[name]) out[name] = withoutWidgetCards(out[name]);
     if (chat) {
       const chatObj = (parts.chats ?? []).find((c) => c.id === chat[1]);
       if (!ownChats.has(chat[1]) || isGeofenceRoutineChat(chatObj)) {
@@ -2256,6 +2259,7 @@ export function filterParts(parts, principal, team, extra = {}) {
         out[name] = {
           ...out[name],
           messages: out[name].messages.map(sanitizeMessageForMember),
+          ...(Array.isArray(out[name].runs) && { runs: out[name].runs.map(withoutWidgetCards) }),
         };
       }
     }

@@ -425,6 +425,14 @@ export class Push {
   look() {
     const targets = this.store.data.devices.filter((device) => this.store.push(device.id));
     const state = this.snapshot();
+    // Never put the contents in a push. The normal authenticated sync rechecks access.
+    const widgets = JSON.stringify((state.homeWidgets ?? []).map(w => [w.id, w.revision, w.updatedAt, w.stale]));
+    if (this.widgetStamp !== undefined && widgets !== this.widgetStamp) {
+      for (const device of targets) {
+        if (!device.memberId && device.kind !== "gadget" && device.kind !== "browser" && !this.frontOf(device.id)) this.wake(device.id);
+      }
+    }
+    this.widgetStamp = widgets;
     const runs = (state.runs ?? []).slice(0, 300);
     // Every run in view and whether it was still working: a run is told about once when it starts
     // and once when it ends, also when it did both between two looks (but see UNSEEN_FINISH_MS).

@@ -12,6 +12,7 @@ import type {
 } from "../../../desktop/src/shared/externalAgents";
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { HomeWidget, WidgetDraft, WidgetReceipt, WidgetSave } from "../../../desktop/src/shared/homeWidgets";
 export type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
 import type { ShopWalletAction, ShopWalletStatus } from "../../../desktop/src/shared/shopWallet";
 export type { ShopOrder, ShopPeriod, ShopPermission, ShopWalletAction, ShopWalletStatus } from "../../../desktop/src/shared/shopWallet";
@@ -1137,7 +1138,7 @@ export type PanelBlock =
   | { type: "badges"; items: { label: string; tone: "neutral" | "positive" | "warning" | "negative" | "accent" }[] }
   | { type: "line"; label: string; labels: string[]; series: { name: string; values: number[] }[] }
   | { type: "html"; frame: string; height: number };
-export type Card = { id: string; title: string; blocks: PanelBlock[]; replies: string[] };
+export type Card = { id: string; title: string; blocks: PanelBlock[]; replies: string[]; widget?: WidgetDraft };
 /**
  * A bot asked the person to connect a Composio app (the computer's desktop/connects.mjs). The card
  * holds only the app and where it stands; the page to sign in on goes to the owner who presses Connect.
@@ -3177,6 +3178,7 @@ export type Parts = {
   /** Subagents and teammate workers that run now or ended lately ("child-work-v1"). A computer without the list sends none. */
   childWork?: ChildWork[];
   panels: Panel[];
+  homeWidgets?: HomeWidget[];
   /** Owner devices, "spaces-v1": every panel that has a project, in whichever space it is. A project's "Spaces and panels" is drawn from it. */
   projectPanels?: PanelView[];
   board: BoardItem[];
@@ -3932,6 +3934,7 @@ export type Calls = {
   "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): ChatCardActionResult;
   "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload): ChatA2uiActionResult;
   "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): { started: boolean };
+  "chat.saveWidget"(chatId: string, cardId: string, options: WidgetSave): WidgetReceipt;
   "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): ChatA2uiFunctionResult;
   "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): ChatA2uiPatchDataResult;
   forkChat(chatId: string, messageIndex: number): string;

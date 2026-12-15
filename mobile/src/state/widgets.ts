@@ -3,16 +3,17 @@
 // background. The native side saves it in the App Group and asks iOS to draw the widgets again.
 import { AppState } from "react-native";
 import { Activities } from "../../modules/botkins-activity";
+import { AndroidWidgets } from "../../modules/botkins-widgets";
 import { count } from "./ledger";
 import { lookOf } from "@/data/botLook";
 import { watchFaces } from "@/data/downloadedFaces";
 import { readPanels, readSpaceOnce, watchSpaceContents } from "@/features/spaces/data";
 import { spaceTitle } from "@/features/spaces/logic";
 import { createCoalescedPacer, WIDGET_MIN_INTERVAL_MS, WIDGET_QUIET_MS } from "./activityPace";
-import { isUnifiedActive, pooledEntries } from "./link";
+import { isSavedStorageLocked, isUnifiedActive, pooledEntries } from "./link";
 import { loadProviderUsage, providerUsageNow, watchProviderUsage } from "./providerUsage";
 import { type QuietLive, useApp } from "./store";
-import { unscopeValueForHost } from "./unified";
+import { hostOfId, unscopeId, unscopeValueForHost } from "./unified";
 import { changedKinds, computerPart, panelParts, type WidgetPrints, type WidgetSnapshot, widgetPrints, widgetWrite, withComputer } from "./widgetData";
 
 /** Plans and limits older than this are asked for again when the app comes to the front and a usage widget is on show. */
@@ -52,14 +53,70 @@ function toQuietLive(live: NonNullable<ReturnType<typeof pooledEntries>[number][
   return { ...live, streams, thinking };
 }
 
+function pairedOwners() {
+  const state = useApp.getState();
+  const kept = new Set(state.pairings.filter(item => !item.member).map(item => item.serverId));
+  if (state.pairing && !state.pairing.member) kept.add(state.pairing.serverId);
+  if (isUnifiedActive()) {
+    for (const entry of pooledEntries()) if (entry.link === "revoked" || entry.parts.meta?.you?.kind === "member") kept.delete(entry.pairing.serverId);
+  } else if (state.pairing && (state.link === "revoked" || state.parts.meta?.you?.kind === "member")) kept.delete(state.pairing.serverId);
+  return kept;
+}
+
+let androidPrint: string | undefined;
+let pending = Promise.resolve();
+function syncAndroid() {
+  const state = useApp.getState();
+  if (!AndroidWidgets || !state.booted || state.hostedDemo || isSavedStorageLocked()) return pending;
+  const paired = pairedOwners();
+  const entries = isUnifiedActive() ? pooledEntries() : state.pairing ? [{ ...state, pairing: state.pairing }] : [];
+  const hosts = Object.fromEntries(entries.filter(e => paired.has(e.pairing.serverId) && e.synced).map(e => [e.pairing.serverId, {
+    name: e.parts.meta?.name ?? e.pairing.name,
+    widgets: e.parts.meta?.capabilities.includes("home-widgets-v1") ? e.parts.homeWidgets ?? [] : [],
+  }]));
+  const json = JSON.stringify(hosts);
+  const keep = [...paired];
+  const print = JSON.stringify(keep) + json;
+  const bridge = AndroidWidgets;
+  const update = async () => {
+    if (print === androidPrint) return;
+    await bridge.setWidgets(json, keep);
+    androidPrint = print;
+  };
+  pending = pending.then(update, update);
+  return pending;
+}
+
+export async function pinHomeWidget(chatId: string, id: string) {
+  const primary = useApp.getState().pairing?.serverId ?? null;
+  const host = hostOfId(chatId, primary);
+  if (!AndroidWidgets || !host || !pairedOwners().has(host)) return false;
+  await syncAndroid();
+  if (primary !== useApp.getState().pairing?.serverId || !pairedOwners().has(host)) return false;
+  return AndroidWidgets.pinWidget(host, unscopeId(id));
+}
+
 function snapshotNow(): WidgetSnapshot | undefined {
   const state = useApp.getState();
   const pairing = state.pairing;
-  if (state.hostedDemo || !pairing || !state.synced) return undefined;
-  const keepIds = [...new Set([...state.pairings.map((item) => item.serverId), pairing.serverId])];
+  if (state.hostedDemo || isSavedStorageLocked()) return undefined;
+  const owners = pairedOwners();
+  const revoked = new Set(isUnifiedActive() ? pooledEntries().filter(e => e.link === "revoked").map(e => e.pairing.serverId)
+    : pairing && state.link === "revoked" ? [pairing.serverId] : []);
+  const keepIds = [...new Set([...state.pairings, ...(pairing ? [pairing] : [])].map(item => item.serverId))].filter(id => !revoked.has(id));
   const now = Date.now();
+  let kept = saved;
+  if (kept && state.booted) {
+    const computers = { ...kept.computers };
+    for (const [id, part] of Object.entries(computers)) {
+      if (!keepIds.includes(id)) delete computers[id];
+      else if (!owners.has(id) && part.widgets) computers[id] = { ...part, widgets: undefined };
+    }
+    kept = { ...kept, computers };
+  }
+  if (!pairing || !state.synced) return kept;
   if (isUnifiedActive()) {
-    let next = saved;
+    let next = kept;
     const entries = pooledEntries().filter((e) => e.synced);
     for (const entry of entries) {
       const rawParts = entry.pairing.serverId === pairing.serverId ? entry.parts : unscopeValueForHost(entry.parts, entry.pairing.serverId);
@@ -67,6 +124,7 @@ function snapshotNow(): WidgetSnapshot | undefined {
       const spaces = rawParts.meta?.capabilities.includes("spaces-v1") ? (rawParts.spaces ?? []) : [];
       const part = computerPart({
         name: rawParts.meta?.name ?? entry.pairing.name ?? "Your computer",
+        widgets: owners.has(entry.pairing.serverId) && rawParts.meta?.capabilities.includes("home-widgets-v1") ? entry.parts.homeWidgets : undefined,
         panels: panelParts(spaces, readPanels(), bots, lookOf, spaceTitle, next?.computers[entry.pairing.serverId]?.panels),
         bots,
         chats: rawParts.chats ?? [],
@@ -87,6 +145,7 @@ function snapshotNow(): WidgetSnapshot | undefined {
   const spaces = state.parts.meta?.capabilities.includes("spaces-v1") ? (state.parts.spaces ?? []) : [];
   const part = computerPart({
     name: state.parts.meta?.name ?? pairing.name ?? "Your computer",
+    widgets: owners.has(pairing.serverId) && state.parts.meta?.capabilities.includes("home-widgets-v1") ? state.parts.homeWidgets : undefined,
     panels: panelParts(spaces, readPanels(), bots, lookOf, spaceTitle, saved?.computers[pairing.serverId]?.panels),
     bots,
     chats: state.parts.chats ?? [],
@@ -98,28 +157,39 @@ function snapshotNow(): WidgetSnapshot | undefined {
     look: lookOf,
     now,
   });
-  return withComputer(saved, pairing.serverId, part, keepIds, now);
+  return withComputer(kept, pairing.serverId, part, keepIds, now);
 }
 
 function write() {
+  if (AndroidWidgets) {
+    void syncAndroid().catch(() => console.warn("Could not update Android widgets."));
+    return;
+  }
   const next = snapshotNow();
   if (!next || !Activities?.setWidgetData) return;
   const nextPrints = widgetPrints(next);
   const changed = changedKinds(prints, nextPrints);
-  const plan = widgetWrite(changed, Activities.setWidgetDataFor ? installed : null, AppState.currentState === "active");
+  // The picker needs the saved list before a first Custom widget is installed.
+  const pickerChanged = changed.includes("BotkinsCustom") && !!(prints?.BotkinsCustom || nextPrints.BotkinsCustom);
+  const plan = widgetWrite(changed, Activities.setWidgetDataFor ? installed : null, !pickerChanged && AppState.currentState === "active");
   // Kinds nobody has on show are noted, and reloaded when the person adds one.
   if (installed) for (const kind of changed) if (!installed.includes(kind)) missed.add(kind);
   if (!plan.write) return;
   saved = next;
   prints = nextPrints;
   const json = JSON.stringify(next);
+  let operation: Promise<void>;
   if (Activities.setWidgetDataFor) {
     if (plan.reload.length) count("widgetReloads", plan.reload.length);
-    void Activities.setWidgetDataFor(json, plan.reload).catch(() => {});
+    operation = Activities.setWidgetDataFor(json, plan.reload);
   } else {
     count("widgetReloads");
-    void Activities.setWidgetData(json).catch(() => {});
+    operation = Activities.setWidgetData(json);
   }
+  pending = operation.catch(() => {
+    if (prints === nextPrints) prints = undefined;
+    console.warn("Could not update the iOS widget snapshot.");
+  });
 }
 const pacer = createCoalescedPacer({ quietMs: WIDGET_QUIET_MS, minIntervalMs: WIDGET_MIN_INTERVAL_MS, run: write });
 const soon = () => {
@@ -161,10 +231,10 @@ function syncFaces() {
 let started = false;
 /** Called once when the app starts. */
 export async function startWidgets() {
-  if (started || !Activities?.setWidgetData) return;
+  if (started || (!Activities?.setWidgetData && !AndroidWidgets)) return;
   started = true;
   try {
-    const kept = await Activities.getWidgetData?.();
+    const kept = await Activities?.getWidgetData?.();
     if (kept) {
       saved = JSON.parse(kept) as WidgetSnapshot;
       prints = widgetPrints(saved);
@@ -175,6 +245,10 @@ export async function startWidgets() {
   syncFaces();
   await readInstalled();
   useApp.subscribe((state, before) => {
+    if (state.pairings !== before.pairings || state.link !== before.link || state.booted !== before.booted || state.pairing !== before.pairing ||
+        state.synced !== before.synced || state.parts.homeWidgets !== before.parts.homeWidgets || state.unifiedHosts !== before.unifiedHosts ||
+        (state.unified && state.parts !== before.parts)) soon();
+    if (AndroidWidgets) return;
     if (state.parts.bots !== before.parts.bots || state.parts.chats !== before.parts.chats || state.parts.runs !== before.parts.runs || state.parts.live !== before.parts.live || state.models !== before.models || state.pairing !== before.pairing || state.synced !== before.synced) soon();
     if (state.parts.spaces !== before.parts.spaces) soon();
     if (state.synced && !before.synced) {
@@ -193,4 +267,10 @@ export async function startWidgets() {
     } else pacer.flushNow();
   });
   soon();
+}
+
+export async function flushWidgets() {
+  await startWidgets();
+  pacer.flushNow();
+  await pending;
 }

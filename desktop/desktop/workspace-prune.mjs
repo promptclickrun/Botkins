@@ -370,7 +370,7 @@ export function protectedRunIds(ws) {
   const newestByChat = new Map();
   for (const run of runs) {
     if (!run?.id) continue;
-    if (run.status === "Working" || run.status === "Queued" || activeChatIds.has(run.chatId)) {
+    if (run.status === "Working" || run.status === "Queued" || activeChatIds.has(run.chatId) || run.cards?.some(card => card.widget?.revision > 0)) {
       protectedIds.add(run.id);
     }
     if (run.chatId) {

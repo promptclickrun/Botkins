@@ -160,6 +160,11 @@ export function sanitizeMessageForMember(message) {
   return rest;
 }
 
+export function withoutWidgetCards(run) {
+  if (!run?.cards?.some(card => card.widget)) return run;
+  return { ...run, cards: run.cards.filter(card => !card.widget) };
+}
+
 export function redactLocationStepInput(name, rawInput) {
   if (!isLocationToolName(name)) return rawInput;
   if (rawInput == null || rawInput === "") return "";
@@ -279,6 +284,7 @@ export function baseParts(state, info, looks = {}, link = {}) {
     // Subagents and teammate workers that run now or ended lately ("child-work-v1"). An app without the list sends none.
     ...(Array.isArray(state.childWork) && { childWork: state.childWork }),
     panels: state.panels ?? [],
+    ...(Array.isArray(state.homeWidgets) && { homeWidgets: state.homeWidgets }),
     board: state.board ?? [],
     tasks: state.tasks ?? [],
     workflows: state.workflows ?? [],
@@ -544,7 +550,7 @@ export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(c
     // client holds by index are stale then.
     ...(Number.isFinite(chat.layout) && { layout: chat.layout }),
     messages,
-    runs: runs.filter((run) => ids.has(run.id) && run.status !== "Working").map(runDetail),
+    runs: runs.filter((run) => ids.has(run.id) && run.status !== "Working").map(run => runDetail(member ? withoutWidgetCards(run) : run)),
     ...(todos && { todos }),
     // The side pane a bot opened beside this chat: its tabs, the one in front, and the latest ask.
     ...(chat.pane && typeof chat.pane === "object" && { pane: chat.pane }),

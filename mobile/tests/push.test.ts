@@ -53,6 +53,29 @@ function fakeRelay(base = "https://relay.test") {
   return { relay, sent, bodies, answers, fail: (code: number) => (status = code) };
 }
 
+test("a changed saved widget wakes a sleeping owner once, without sending widget data", async () => {
+  const { link, call, paired, done } = await setup();
+  try {
+    await call("link.push.register", { token: TOKEN, env: "production" });
+    const push = link.push;
+    const snapshot = push.snapshot;
+    const wakes: string[] = [];
+    push.frontOf = () => null;
+    push.wake = (id: string) => wakes.push(id);
+    push.look();
+    let widgets = [{ id: "agenda", revision: 1, updatedAt: 123, title: "Private meeting" }];
+    push.snapshot = () => ({ ...snapshot(), homeWidgets: widgets });
+    push.look();
+    push.look();
+    assert.deepEqual(wakes, [paired.deviceId]);
+    widgets = [];
+    push.look();
+    assert.deepEqual(wakes, [paired.deviceId, paired.deviceId]);
+  } finally {
+    await done();
+  }
+});
+
 test("registering the same address again writes nothing and wakes no phone", async () => {
   const { link, call, until, done, paired, parts } = await setup();
   try {

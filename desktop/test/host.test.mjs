@@ -289,6 +289,43 @@ test("Shop wallet calls reach workspace.shopWallet only from an owner phone or c
   assert.deepEqual(asked, [["status"], ["action", grant]]);
 });
 
+test("Home Screen widgets travel from a preview to the paired phone only after owner save", async t => {
+  const { workspace: ws, link, linkBackend, phone: page } = await runtimeOn(t, fakeHost(), { link: { port: 0, announce: false } });
+  const bot = ws.bot(ws.addBot({ name: "Planner", role: "Planner", instructions: "Be brief." }));
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "preview", status: "Completed", steps: [], botId: bot.id, chatId: chat.id, time: Date.now() };
+  const task = { run };
+  ws.state.runs.unshift(run);
+  ws.active.set(chat.id, task);
+  const render = ws.panels.tools(bot, chat, run, task).find(t => t.name === "render_widget");
+  const meeting = { label: "Cover review", detail: "Read agenda", at: Date.now(), until: Date.now() + 900_000 };
+  assert.throws(() => render.handler({ title: "Agenda", kind: "agenda", items: [{ ...meeting, url: "file:///tmp/example" }] }), /HTTPS/);
+  await render.handler({ title: "Agenda", kind: "agenda", items: [{ ...meeting, url: "https://example.org/meet" }] });
+  ws.active.delete(chat.id);
+  const card = run.cards[0];
+  const method = "chat.saveWidget";
+  const change = { title: "Work", style: "ink", size: "large", showNotes: false, showJoin: false, revision: 0, everyMinutes: 0 };
+  const args = [chat.id, card.id, change];
+  assert.equal(ws.snapshot().homeWidgets.length, 0);
+  for (const context of [{}, { principal: { kind: "member", memberId: "m" } }, { principal: { kind: "owner" }, gadget: true }, { principal: { kind: "owner" }, browser: true }]) {
+    await assert.rejects(linkBackend.call(method, args, context), /owner/i);
+  }
+  assert.throws(() => remoteArgs(method, [chat.id, card.id, { ...change, refresh: "different source" }]), /settings/);
+  assert.throws(() => remoteArgs(method, [...args, "owner"]));
+  await page.setPhoneLink(true);
+  const { pairing } = page.startPhonePairing();
+  const paired = await pair(fetch, { hosts: ["127.0.0.1:" + link.port], code: pairing.code }, { name: "Widget phone", platform: "android" });
+  const phone = new LinkClient(paired, { fetch, onState() {}, onParts() {} });
+  t.after(() => phone.stop());
+  assert.deepEqual(await phone.call(method, ...args), { id: card.id, title: "Work" });
+  const [widget] = linkBackend.snapshot().homeWidgets;
+  assert.deepEqual(widget.items, [{ label: meeting.label, at: meeting.at, until: meeting.until }]);
+  assert.ok(widget.revision > 0);
+  await assert.rejects(phone.call(method, ...args), /changed/);
+  await phone.call(method, chat.id, card.id, { remove: true, revision: widget.revision });
+  assert.deepEqual(ws.snapshot().homeWidgets, []);
+});
+
 test("Card Studio Link calls require an owner device and an explicit review on the target host", async (t) => {
   const runtime = await runtimeOn(t, headlessHost({ version: "1.2.3" }));
   const { link, linkBackend, phone: page, handlers } = runtime;

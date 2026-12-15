@@ -102,6 +102,12 @@ client.watch([chatId]);                                       // at most 4 chats
 - `LinkClient` reconnects by itself. Call `client.wake()` when the app comes to the front or the network changes.
 - `state === "revoked"` means the host no longer knows this device. Delete the stored `Pairing` and show the pairing screen. Do not retry.
 
+## Home Screen widgets (`home-widgets-v1`)
+
+A `render_widget` draft is a chat card with an optional `widget` and ordinary fallback blocks. A preview does not start a routine. Only a trusted owner device can call `chat.saveWidget(chatId, cardId, options)` in a private owner chat. The host looks up the original card, never accepts replacement items or refresh instructions from the client, and returns `{ id, title }`. `options` contains `title`, `size`, `style`, `showNotes`, `showJoin`, `everyMinutes` and the `revision` seen in the card (zero for a draft). Pass `{ remove: true, revision }` after confirmation to stop the refresh and forget the saved widget. An obsolete revision fails rather than replacing a newer edit. Use the chat's computer. Older clients can still read the fallback blocks.
+
+Only owners receive the `homeWidgets` part. Each row has the card `id`, `chatId`, `updatedAt` in milliseconds, the saved display options, `kind`, optional `source` label and `items`. The host keeps the routine and tool access. A connected refresh can change the items of that widget only. The phone writes display data after an authenticated sync, keyed by computer and widget, without refresh instructions. The launcher controls size and update delivery. Local scores stay on the phone.
+
 ## Profile-bound Link enrollment (`profile-v1`)
 
 A signed-in Botkins profile may bind a host to one existing Link principal, then enroll more

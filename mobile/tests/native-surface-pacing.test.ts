@@ -94,6 +94,7 @@ async function scenario(t: import("node:test").TestContext, { cards, widgets, vo
   // The native halves, counting what crosses the bridge.
   const listeners: Record<string, (event: any) => void> = {};
   let legacyWrites = 0;
+  standIn("../modules/botkins-widgets", { AndroidWidgets: null });
   standIn("../modules/botkins-activity", {
     Activities: {
       enabled: () => true,
@@ -451,6 +452,7 @@ test("widgets.ts pins snapshot.inUse to the active host in unified mode", async 
   const emptyLive = { active: [], streams: {}, thinking: {}, speakers: {}, intents: {}, requests: [], queued: {} };
   standIn("../src/state/link", {
     isUnifiedActive: () => true,
+    isSavedStorageLocked: () => false,
     pooledEntries: () => [
       {
         pairing: hostA,
@@ -460,12 +462,13 @@ test("widgets.ts pins snapshot.inUse to the active host in unified mode", async 
       {
         pairing: hostB,
         synced: true,
-        parts: { meta: { name: "Secondary Box", capabilities: [] }, bots: [{ ...BOT, id: "rh~host-b~gordie", name: "Gordie" }], chats: [], runs: [], live: emptyLive },
+        parts: { meta: { name: "Secondary Box", capabilities: ["home-widgets-v1"] }, homeWidgets: [{ id: "custom", chatId: "raw" }], bots: [{ ...BOT, id: "rh~host-b~gordie", name: "Gordie" }], chats: [], runs: [], live: emptyLive },
       },
     ],
   });
 
   const written: string[] = [];
+  standIn("../modules/botkins-widgets", { AndroidWidgets: null });
   standIn("../modules/botkins-activity", {
     Activities: {
       setWidgetData: async (json: string) => written.push(json),
@@ -499,5 +502,6 @@ test("widgets.ts pins snapshot.inUse to the active host in unified mode", async 
   assert.equal(snapshot.computers["host-a"]!.bots[0]!.name, "Alfie");
   assert.equal(snapshot.computers["host-b"]!.bots[0]!.id, "gordie");
   assert.equal(snapshot.computers["host-b"]!.bots[0]!.name, "Gordie");
+  assert.deepEqual(JSON.parse(written.at(-1)!).computers["host-b"].widgets, [{ id: "custom", chatId: "raw" }]);
   t.mock.timers.reset();
 });

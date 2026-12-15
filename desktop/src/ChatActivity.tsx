@@ -35,6 +35,7 @@ import { toolKind } from "../desktop/tool-kind.mjs";
 import "./apps.css";
 import { ConnectCard } from "./ConnectCard";
 import { McpAppCard } from "./McpAppCard";
+import { WidgetPreview } from "./WidgetPreview";
 import { RichText } from "./RichText";
 import { Shimmer } from "./Shimmer";
 // A live line's shimmer runs only while it is on screen (transcript.css reads --visible-animation-state).
@@ -1199,6 +1200,7 @@ export function RunCards({
         <A2uiSurface inChat key={surface.surfaceId} chatId={run.chatId} surface={surface} spaces={spaces} openSpace={openSpace} />
       ))}
       {run.cards?.map((card) => {
+        if (card.widget) return <WidgetPreview key={card.id} chatId={run.chatId} cardId={card.id} widget={card.widget} />;
         const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
         const content = (close?: () => void) => (
           <section

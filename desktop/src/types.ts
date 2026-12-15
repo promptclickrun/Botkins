@@ -1,4 +1,5 @@
 import type { WalletProfile } from "./shared/walletProfile";
+import type { WidgetDraft, WidgetReceipt, WidgetSave } from "./shared/homeWidgets";
 import type { ShopWalletAction, ShopWalletStatus } from "./shared/shopWallet";
 import type {
   ExternalAgentDetail,
@@ -2562,6 +2563,7 @@ declare global {
       "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): Promise<ChatCardActionResult>;
       "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload, walletTarget?: { hostId: string | null; unified: boolean }): Promise<ChatA2uiActionResult>;
       "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): Promise<{ started: boolean }>;
+      "chat.saveWidget"(chatId: string, cardId: string, options: WidgetSave): Promise<WidgetReceipt>;
       "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): Promise<ChatA2uiFunctionResult>;
       "chat.a2uiPatchData"(chatId: string, payload: A2uiPatchDataPayload): Promise<ChatA2uiPatchDataResult>;
       showEmojiPanel(): Promise<void>;
@@ -4680,6 +4682,7 @@ export type Step = {
 };
 export type Card = {
   id: string;
+  widget?: WidgetDraft;
   title: string;
   blocks: PanelBlock[];
   replies: string[];

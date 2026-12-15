@@ -34,6 +34,7 @@ import { boardKindLabel, splitBoardQuote } from "./compose";
 import { AlertActions } from "@/features/bots/AlertActions";
 import { ConnectCard } from "./ConnectCard";
 import { McpAppCard } from "./McpAppCard";
+import { WidgetPreview } from "./WidgetPreview";
 import { WorkflowActionCard } from "./WorkflowActionCard";
 import { A2uiSurface } from "./A2uiSurface";
 import { readAloudText } from "./readAloudText";
@@ -285,23 +286,6 @@ function Cards({
       <A2uiSurface inChat chatId={run.chatId} surface={surface} rich={rich} />
     </CardHold>
   ));
-  if (!rich)
-    return (
-      <>
-        {claudeArtifacts}
-        {connects}
-        {views}
-        {a2uiViews}
-        {run.cards?.map((card) => (
-          <View key={card.id} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <LayoutGrid size={14} color={colors.faint} strokeWidth={2.2} />
-            <T variant="footnote" color="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-              {"Card: " + (card.title || "Untitled")}
-            </T>
-          </View>
-        ))}
-      </>
-    );
   return (
     <>
       {claudeArtifacts}
@@ -309,6 +293,15 @@ function Cards({
       {views}
       {a2uiViews}
       {run.cards?.map((card) => {
+        if (card.widget) return <WidgetPreview key={card.id} chatId={run.chatId} cardId={card.id} widget={card.widget} rich={rich} />;
+        if (!rich) return (
+          <View key={card.id} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <LayoutGrid size={14} color={colors.faint} strokeWidth={2.2} />
+            <T variant="footnote" color="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+              {"Card: " + (card.title || "Untitled")}
+            </T>
+          </View>
+        );
         const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
         const interactive = card.blocks.some(block => block.type === "html") || (latest && card.replies.length > 0);
         const content = <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />;
@@ -330,7 +323,7 @@ function Cards({
           </View>
         );
       })}
-      {latest && !!run.options?.length && <Replies replies={run.options.map((option) => option.label)} onSend={(label) => onSend(run.options!.find((option) => option.label === label)?.prompt ?? label)} />}
+      {rich && latest && !!run.options?.length && <Replies replies={run.options.map((option) => option.label)} onSend={(label) => onSend(run.options!.find((option) => option.label === label)?.prompt ?? label)} />}
     </>
   );
 }
