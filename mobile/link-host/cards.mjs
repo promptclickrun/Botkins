@@ -353,7 +353,7 @@ function rowLabel(row, state, all, focused) {
 
 /** The newest message of the turn that is the reply (not text written on the way). */
 function defaultReply(chat, run) {
-  const reply = chat.messages?.findLast((message) => message.runId === run.id && message.role === "assistant" && !message.interim);
+  const reply = chat.messages?.findLast((message) => message.runId === run.id && message.role === "assistant" && !message.interim && !isSilent(message.text));
   return reply?.text;
 }
 

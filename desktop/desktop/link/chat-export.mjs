@@ -197,6 +197,7 @@ export function transcriptOf(chat, { botName = () => "", personName = () => "", 
   const bots = new Set();
   const people = new Set();
   const toolsTaken = new Set();
+  const cardsTaken = new Set();
   const turns = [];
   for (const message of source.messages) {
     if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
@@ -216,10 +217,15 @@ export function transcriptOf(chat, { botName = () => "", personName = () => "", 
       ...(Array.isArray(message.attachments) ? message.attachments.map((file) => oneLine(file?.name, 200) || baseName(file?.path)) : []),
       ...body.media,
     ].filter(Boolean);
+    const runCards =
+      message.role === "assistant" && message.runId && !cardsTaken.has(message.runId)
+        ? (cardsTaken.add(message.runId), (runById.get(message.runId)?.cards ?? []).map((card) => oneLine(card?.title, 120) || "Card"))
+        : [];
     const cards = [
       ...body.cards,
       ...(Array.isArray(message.a2uiSurfaces) ? message.a2uiSurfaces.filter((surface) => surface && !surface.deleted).map(cardTitle) : []),
       ...(message.actionCard ? [oneLine(message.actionCard.title, 120) || "Card"] : []),
+      ...runCards,
     ];
     let tools;
     // In a group chat the bots share a turn's run: each bot's reply gets its own steps, once.

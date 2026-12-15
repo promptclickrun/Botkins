@@ -821,7 +821,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         </CardHold>
       ) : message.voiceCaption ? (
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
-      ) : message.textFromCards && message.a2uiSurfaces?.length ? null : (
+      ) : message.textFromCards && (message.a2uiSurfaces?.length || run?.cards?.length) ? null : (
         <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
           <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={links.parts} taskCard={taskCard} />
         </SwipeRow>

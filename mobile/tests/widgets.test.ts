@@ -134,6 +134,17 @@ test("each Botkin as a widget draws it: pinned first, hidden left out, its state
   assert.equal(quiet.bots[1].chat, undefined);
 });
 
+test("the widget links only a current request and hides its secure title", () => {
+  const req = { id: 'fresh', botId:'patch', chatId:'login',kind:'secure',title:'Fixture private text' };
+  const part=computerPart(input({live:live({requests:[{...req,id:'old',expiresAt:1},req]})}));
+  const patch=part.bots.find(b=>b.id==='patch')!;
+  assert.equal(patch.requestId,'fresh');
+  assert.equal(patch.ask,'Open Botkins for secure input.');
+  assert.ok(!JSON.stringify(part).includes(req.title));
+  const stale=computerPart(input({live:live({requests:[{...req,expiresAt:1}]})}));
+  assert.equal(stale.bots.find(b=>b.id==='patch')!.requestId,undefined);
+});
+
 test("a Botkin's newest chats, without routines, each with its own model and state", () => {
   const part = computerPart(input());
   assert.deepEqual(part.chats.patch, [
@@ -166,7 +177,7 @@ test("a Botkin's chats are grouped once: ties keep their order, group/panel/rout
     name: "Demo Mac",
     at: NOW / 1000,
     bots: [
-      { id: "mira", name: "Mira", role: "Chief of staff", head: "tinker", palette: "original", eyes: "oval", state: "needs-input", label: "Needs you", pinned: true, chat: { id: "m-asked", title: "Asked here" }, ask: "Which one?" },
+      { id: "mira", name: "Mira", role: "Chief of staff", head: "tinker", palette: "original", eyes: "oval", state: "needs-input", label: "Needs you", pinned: true, chat: { id: "m-asked", title: "Asked here" }, ask: "Which one?", requestId: "q" },
       { id: "patch", name: "Patch", role: "Coding partner", head: "tinker", palette: "original", eyes: "oval", provider: "claude", state: "coding", label: "Coding…", chat: { id: "p-old", title: "Old", startedAt: (NOW - 30_000) / 1000 } },
     ],
     chats: {

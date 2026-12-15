@@ -24,7 +24,7 @@ extension Color {
 /// The eyes a Botkin shows for its state (sessionActivity.ts names them).
 private func eyesFor(_ bot: Snapshot.Bot) -> String {
   switch bot.state {
-  case "waiting", "thinking", "listening": return "curious"
+  case "waiting", "needs-input", "thinking", "listening": return "curious"
   case "happy", "completed": return "smile"
   case "sleeping", "pending": return "sleepy"
   default: return bot.eyes
@@ -188,8 +188,9 @@ struct BotkinWidgetView: View {
   var body: some View {
     Group {
       if let found {
+        let tap = found.bot.needsYou ? found.bot.requestId.map { Links.request($0, host: found.host) } : nil
         content(host: found.host, computer: found.computer, bot: found.bot)
-          .widgetURL(Links.bot(found.bot.id, host: found.host, opens: entry.configuration.opens.rawValue))
+          .widgetURL(tap ?? Links.bot(found.bot.id, host: found.host, opens: entry.configuration.opens.rawValue))
       } else {
         empty
       }
@@ -451,7 +452,7 @@ struct LargeCrew: View {
       ForEach(Array(asking)) { slot in
         let bot = slot.bot
         let host = slot.host
-        Link(destination: bot.chat.map { Links.chat($0.id, host: host) } ?? Links.bot(bot.id, host: host)) {
+        Link(destination: bot.requestId.map { Links.request($0, host: host) } ?? bot.chat.map { Links.chat($0.id, host: host) } ?? Links.bot(bot.id, host: host)) {
           HStack(spacing: 10) {
             face(bot, 34)
             VStack(alignment: .leading, spacing: 1) {

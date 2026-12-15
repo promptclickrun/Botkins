@@ -13,7 +13,7 @@ import { compileCadence, describeCadence, localZone } from "./routines.mjs";
 import { resolveOwnerHostTimeZone } from "./time-location.mjs";
 import { geofenceEventMatches, geofenceLabelMatches } from "./geofences.mjs";
 import { applyA2uiMessages, summarizeA2uiSurface } from "./link/a2ui.mjs";
-import { collectChatSurfaces, detachPromotedA2uiSurface } from "./a2ui-host.mjs";
+import { collectChatSurfaces, detachPromotedA2uiSurface, refreshCardSummary } from "./a2ui-host.mjs";
 import {
   NODE_KINDS,
   TRIGGER_KINDS,
@@ -723,6 +723,7 @@ function resolveOutputA2ui(a2uiCfg, context, wf, run, bot, targetChat, ws) {
       const list = prev.container.a2uiSurfaces;
       const idx = list.findIndex((s) => s.surfaceId === id);
       if (idx >= 0) list[idx] = next;
+      if (prev.kind === "message") refreshCardSummary(prev.container);
     }
   }
 

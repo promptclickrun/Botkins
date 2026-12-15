@@ -1760,7 +1760,7 @@ function ChatViewBody({
         />
       ) : m.role === "command" && m.plain ? (
         <pre className="command-output">{m.text}</pre>
-      ) : m.textFromCards && m.a2uiSurfaces?.length ? null : m.role === "assistant" ? (
+      ) : m.textFromCards && (m.a2uiSurfaces?.length || (m.runId && runs.get(m.runId)?.cards?.length)) ? null : m.role === "assistant" ? (
         (m.voiceCaption ?? m.text).trim()
           ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
           : null
@@ -2201,7 +2201,7 @@ function ChatViewBody({
                 />
               ) : m.role === "command" && m.plain ? (
                 <pre className="command-output">{m.text}</pre>
-              ) : m.textFromCards && m.a2uiSurfaces?.length ? null : m.role === "assistant" ? (
+              ) : m.textFromCards && (m.a2uiSurfaces?.length || (m.runId && runs.get(m.runId)?.cards?.length)) ? null : m.role === "assistant" ? (
                 (m.voiceCaption ?? m.text).trim()
                   ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
                   : null
@@ -2583,7 +2583,7 @@ function ChatViewBody({
                       readOnly={!!(state.team && "me" in state.team)}
                       openChat={openChat}
                     />
-                  ) : message.textFromCards && message.a2uiSurfaces?.length ? null : message.role === "assistant" ? (
+                  ) : message.textFromCards && (message.a2uiSurfaces?.length || (message.runId && runs.get(message.runId)?.cards?.length)) ? null : message.role === "assistant" ? (
                     message.text.trim()
                       ? renderAssistantBody(speakerOf(message.botId), <RichText text={message.text} files={files} mentions={mentions} />)
                       : null

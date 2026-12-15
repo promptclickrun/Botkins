@@ -6313,10 +6313,11 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
       }
       case "TextField": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        const value = resolveDynamicString(comp.value, dataModel, ctx);
+        const field = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const value = resolveDynamicString(field.value, dataModel, ctx);
         const placeholder = comp.placeholder !== undefined ? resolveDynamicString(comp.placeholder, dataModel, ctx) : "";
         const variant = typeof comp.variant === "string" ? comp.variant : "shortText";
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const pointer = variant === "obscured" ? boundPathOf(comp.value, ctx.scopePath) : field.path;
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <View style={[{ gap: 4 }, flexStyle]}>
@@ -6353,8 +6354,8 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
       }
       case "CheckBox": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        const checked = resolveDynamicBoolean(comp.value, dataModel, ctx);
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const checked = resolveDynamicBoolean(value, dataModel, ctx);
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <View style={[{ gap: 4 }, flexStyle]}>
@@ -6491,9 +6492,9 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
         const label = comp.label !== undefined ? resolveDynamicString(comp.label, dataModel, ctx) : "";
         const min = typeof comp.min === "number" ? comp.min : 0;
         const max = typeof comp.max === "number" ? comp.max : 100;
-        const val = resolveDynamicNumber(comp.value, dataModel, ctx);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const val = resolveDynamicNumber(value, dataModel, ctx);
         const step = typeof comp.steps === "number" && comp.steps > 0 ? (max - min) / comp.steps : Math.max(1, Math.round((max - min) / 10));
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
         const clamp = (n: number) => Math.max(min, Math.min(max, Math.round(n * 100) / 100));
         const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
@@ -6536,8 +6537,8 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
       }
       case "DateTimeInput": {
         const label = comp.label !== undefined ? resolveDynamicString(comp.label, dataModel, ctx) : "";
-        const val = resolveDynamicString(comp.value, dataModel, ctx);
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const val = resolveDynamicString(value, dataModel, ctx);
         const placeholder = comp.enableTime && !comp.enableDate ? "HH:MM" : comp.enableTime ? "YYYY-MM-DDTHH:MM" : "YYYY-MM-DD";
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (

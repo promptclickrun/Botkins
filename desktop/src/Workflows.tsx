@@ -882,8 +882,10 @@ export function WorkflowsView({
             try {
               const r = await api.workflowRespondApproval(runId, nodeId, decision, note);
               setSelectedRunId(r.id);
+              return true;
             } catch (err) {
               fail(err);
+              return false;
             }
           }}
           onCancelRun={async (runId) => {

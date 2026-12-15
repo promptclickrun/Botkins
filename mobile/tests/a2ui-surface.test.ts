@@ -459,6 +459,29 @@ test("chat shows the complete review before opening, with one sheet title and on
   assert.deepEqual(calls.actions, []);
 });
 
+test("literal initial values stay editable and separate in the mobile form", async t => {
+  const calls=makeCalls();
+  const {A2uiSurface}=loadSurface(calls);
+  const surface=makeSurface({dataModel:{},components:[
+    {id:'root',component:'Column',children:['a','b','c','d']},
+    {id:'a',component:'TextField',label:'Note',value:'Initial'},
+    {id:'b',component:'CheckBox',label:'Include',value:true},
+    {id:'c',component:'Slider',label:'Count',min:0,max:10,value:4},
+    {id:'d',component:'DateTimeInput',label:'Day',value:'2026-12-06',enableDate:true},
+  ]});
+  const screen=await mount(el(A2uiSurface,{surface,chatId:'test',rich:true}));t.after(screen.unmount);
+  const field=(name:string)=>screen.root.root.findByProps({accessibilityLabel:name}).props;
+  await act(async()=>field('Note').onChangeText('Changed'));
+  await act(async()=>field('Include').onPress());
+  await act(async()=>field('Increase Count').onPress());
+  await act(async()=>field('Day').onChangeText('2026-12-10'));
+  assert.equal(field('Note').value,'Changed');
+  assert.equal(field('Include').accessibilityState.checked,false);
+  assert.equal(field('Day').value,'2026-12-10');
+  assert.ok(screen.root.root.findAllByType('T' as never).some(item=>item.props.children==='5'));
+  assert.deepEqual(calls.actions,[]);
+});
+
 function makeSurface(overrides: Partial<A2uiSurfaceData> = {}): A2uiSurfaceData {
   return {
     surfaceId: "deploy-ui",

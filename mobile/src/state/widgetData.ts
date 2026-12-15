@@ -3,6 +3,8 @@
 // widgets again; nothing in it leaves the phone. Each paired computer keeps its own part, so a widget
 // for a Botkin on another computer still shows it. No React Native imports: tests/widgets.test.ts runs it.
 import type { Bot, ChatSummary, ModelInfo, PanelBlock, PanelView, ProviderUsage, RunSummary, SpaceSummary } from "@/link/types";
+import { currentRequest } from "../../../desktop/src/shared/inboxDecisions";
+import { inboxDay } from "../../../desktop/src/shared/inboxUpdates";
 import { activityLabel, type AvatarState, botActivity, chatActivity } from "./sessionActivity";
 import type { QuietLive } from "./store";
 import type { HomeWidget } from "../../../desktop/src/shared/homeWidgets";
@@ -25,6 +27,8 @@ export type WidgetBot = {
   chat?: { id: string; title: string; startedAt?: number };
   /** What the Botkin asks the person, when it does. */
   ask?: string;
+  /** The live non-node request id to open directly when tapped. */
+  requestId?: string;
 };
 /** One of a Botkin's newest chats. Times are Unix seconds. */
 export type WidgetChat = { id: string; title: string; provider?: string; state: "working" | "needs-you" | "done" | "failed" | "idle"; label: string; startedAt?: number; finishedAt?: number };
@@ -241,8 +245,9 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
   // Pinned first, then the computer's own order (shared with the desktop app).
   const ordered = [...shown.filter((bot) => bot.pinned), ...shown.filter((bot) => !bot.pinned)];
   const own = ownChats(chats, ordered.map((bot) => bot.id));
+  const day = inboxDay(now);
   const out: WidgetBot[] = ordered.map((bot) => {
-    const state = botActivity(live, chats, bot.id);
+    const state = botActivity(live, chats, bot.id, day);
     // All of the bot's chats: the widget previews three, but the chat at work may be further down.
     const mine = own.get(bot.id)!;
     chatParts[bot.id] = mine.slice(0, 3).map((chat) => {
@@ -262,7 +267,8 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
         ...(run?.finished && run.status !== "Working" && { finishedAt: secs(run.finished) }),
       };
     });
-    const request = live?.requests.find((item) => item.botId === bot.id);
+    const request = live?.requests.find((item) => item.botId === bot.id && currentRequest(item, day));
+    const ask = request ? (request.kind === "secure" ? "Open Botkins for secure input." : request.title) : undefined;
     const busy = request ? chats.find((chat) => chat.id === request.chatId) : mine.find((chat) => live?.active.includes(chat.id));
     const busyRun = busy ? latest.get(busy.id) : undefined;
     const lookNow = look(bot);
@@ -281,7 +287,8 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
       label: activityLabel(state) || bot.role,
       ...(bot.pinned && { pinned: true as const }),
       ...(busy && (request || state !== "idle") && { chat: { id: busy.id, title: busy.title || "New chat", ...(busyRun?.status === "Working" && { startedAt: secs(busyRun.time) }) } }),
-      ...(request && { ask: request.title }),
+      ...(ask && { ask }),
+      ...(request && !request.nodeJob && { requestId: request.id }),
     };
   });
   const names: Record<string, string> = {};

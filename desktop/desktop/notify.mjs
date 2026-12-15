@@ -2,6 +2,7 @@
 // `Notifier` connects it to workspace events and a Notification class supplied by main.mjs.
 import { resolveRoutineTargets } from "./link/notify-targets.mjs";
 import { allowsBot, isCreatorReviewedWorkerRun } from "./link/push.mjs";
+import { isSilent } from "./link/silent-reply.mjs";
 import { defaultSettings } from "./preferences.mjs";
 import { mentionTitle } from "./human-mentions.mjs";
 
@@ -114,7 +115,7 @@ export function decide(event, { settings, focused, now = new Date(), timeZone, m
   const { chat, run } = event;
   if (!run || run.notify === false || run.status === "Stopped" || run.status === "Working" || chat?.temporary) return null;
   if (state && isCreatorReviewedWorkerRun(run, chat, state)) return null;
-  const reply = chat?.messages?.findLast((m) => m.runId === run.id && m.role !== "user" && !m.interim);
+  const reply = chat?.messages?.findLast((m) => m.runId === run.id && m.role !== "user" && !m.interim && !isSilent(m.text));
   const botId = reply?.botId ?? event.bot?.id ?? chat?.botId ?? null;
   if (botId && !allowsBot(prefs, botId)) return null;
   const failed = run.status !== "Completed";

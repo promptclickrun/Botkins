@@ -39,6 +39,7 @@ import { proactiveSees } from "./proactive-rules.mjs";
 import { resolveRoutineTargets } from "./notify-targets.mjs";
 import { inboxWaits, waitTitle } from "./task-factory.mjs";
 import { DEFAULT_RELAY_URL, signWithRelayKey } from "./relay.mjs";
+import { isSilent } from "./silent-reply.mjs";
 import { Failure } from "./tools.mjs";
 
 export const PUSH_INFO = "botkins/push/v1";
@@ -467,7 +468,7 @@ export class Push {
           this.onFinish(sends, targets, state, run, chats, bots, mentionedRuns);
           const finishKind = this.kindOf(run, chat, state);
           if (run.status !== "Stopped" && run.notify !== false && finishKind !== null) {
-            const reply = [...(chat?.messages ?? [])].reverse().find((message) => message.runId === run.id && message.role !== "user" && !message.interim);
+            const reply = [...(chat?.messages ?? [])].reverse().find((message) => message.runId === run.id && message.role !== "user" && !message.interim && !isSilent(message.text));
             ended.set(run.chatId, reply?.botId ?? chat?.botId ?? null);
           }
         }
@@ -690,7 +691,7 @@ export class Push {
           })
         : null;
     // Text written on the way ("turn-timeline-v1": `interim`) is not the reply.
-    const reply = [...(chat?.messages ?? [])].reverse().find((message) => message.runId === run.id && message.role !== "user" && !message.interim);
+    const reply = [...(chat?.messages ?? [])].reverse().find((message) => message.runId === run.id && message.role !== "user" && !message.interim && !isSilent(message.text));
     const botId = reply?.botId ?? chat?.botId ?? null;
     const bot = bots.get(botId);
     const name = bot?.name ?? "Botkins";

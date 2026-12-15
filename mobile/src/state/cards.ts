@@ -7,6 +7,7 @@
 // follows (the one on screen); for the others a card shows the chat's title and what it is doing.
 // No React Native imports: tests/cards.test.ts runs it.
 import { botCard, type Card, type CardLook, type CardWorld } from "../../link-host/cards.mjs";
+import { isSilent } from "../../link-host/silent-reply.mjs";
 import type { ChatSummary, Run, RunSummary } from "@/link/types";
 import type { PhoneParts } from "./store";
 
@@ -46,7 +47,7 @@ export function cardWorld({ parts, running, texts }: Known): CardWorld {
 /** A turn's reply as the phone knows it: the chat's newest message, when the bot wrote it after the turn began. */
 function replyOf(chat: ChatSummary, run: RunSummary) {
   const last = chat.last;
-  if (!last || last.role !== "assistant" || last.interim) return undefined;
+  if (!last || last.role !== "assistant" || last.interim || isSilent(last.text)) return undefined;
   if ((last.runId && last.runId !== run.id) || (last.time !== undefined && last.time < run.time)) return undefined;
   return last.text;
 }

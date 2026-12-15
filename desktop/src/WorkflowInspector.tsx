@@ -1343,7 +1343,7 @@ interface Props {
   onSelectRun: (runId: string | null) => void;
   onChangeNode: (nodeId: string, updater: (prev: WorkflowNode) => WorkflowNode) => void;
   onRetryRun: (runId: string, nodeId?: string | null, options?: { allowUncertainRetry?: boolean }) => Promise<void>;
-  onRespondApproval: (runId: string, nodeId: string, decision: "approved" | "rejected", note: string) => Promise<void>;
+  onRespondApproval: (runId: string, nodeId: string, decision: "approved" | "rejected", note: string) => Promise<boolean>;
   onCancelRun: (runId: string) => Promise<void>;
   onReplayLastGithubEvent?: (nodeId: string) => Promise<void>;
   webhookPort?: number | null;
@@ -2868,8 +2868,7 @@ export function WorkflowInspector({
                           onClick={async () => {
                             setBusyAction("approve");
                             try {
-                              await onRespondApproval(selectedRun.id, pending.nodeId, "approved", approvalNote);
-                              setApprovalNote("");
+                              if (await onRespondApproval(selectedRun.id, pending.nodeId, "approved", approvalNote)) setApprovalNote("");
                             } finally {
                               setBusyAction(null);
                             }
@@ -2884,8 +2883,7 @@ export function WorkflowInspector({
                           onClick={async () => {
                             setBusyAction("reject");
                             try {
-                              await onRespondApproval(selectedRun.id, pending.nodeId, "rejected", approvalNote);
-                              setApprovalNote("");
+                              if (await onRespondApproval(selectedRun.id, pending.nodeId, "rejected", approvalNote)) setApprovalNote("");
                             } finally {
                               setBusyAction(null);
                             }

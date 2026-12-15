@@ -4281,10 +4281,11 @@ export default function A2uiSurface({
       }
       case "TextField": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        const value = resolveDynamicString(comp.value, dataModel, ctx);
+        const field = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const value = resolveDynamicString(field.value, dataModel, ctx);
         const placeholder = comp.placeholder !== undefined ? resolveDynamicString(comp.placeholder, dataModel, ctx) : "";
         const variant = typeof comp.variant === "string" ? comp.variant : "shortText";
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const pointer = variant === "obscured" ? boundPathOf(comp.value, ctx.scopePath) : field.path;
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <label className="a2ui-field" style={weightStyle}>
@@ -4315,8 +4316,8 @@ export default function A2uiSurface({
       }
       case "CheckBox": {
         const label = resolveDynamicString(comp.label, dataModel, ctx);
-        const checked = resolveDynamicBoolean(comp.value, dataModel, ctx);
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const checked = resolveDynamicBoolean(value, dataModel, ctx);
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <div className="a2ui-field" style={weightStyle}>
@@ -4423,9 +4424,9 @@ export default function A2uiSurface({
         const label = comp.label !== undefined ? resolveDynamicString(comp.label, dataModel, ctx) : "";
         const min = typeof comp.min === "number" ? comp.min : 0;
         const max = typeof comp.max === "number" ? comp.max : 100;
-        const val = resolveDynamicNumber(comp.value, dataModel, ctx);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const val = resolveDynamicNumber(value, dataModel, ctx);
         const step = typeof comp.steps === "number" && comp.steps > 0 ? (max - min) / comp.steps : "any";
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         return (
           <label className="a2ui-field" style={weightStyle}>
@@ -4450,11 +4451,11 @@ export default function A2uiSurface({
       }
       case "DateTimeInput": {
         const label = comp.label !== undefined ? resolveDynamicString(comp.label, dataModel, ctx) : "";
-        const val = resolveDynamicString(comp.value, dataModel, ctx);
+        const { path: pointer, value } = a2uiAnswerField(comp, "value", dataModel, ctx);
+        const val = resolveDynamicString(value, dataModel, ctx);
         const enableDate = comp.enableDate === true;
         const enableTime = comp.enableTime === true;
         const inputType = enableDate && enableTime ? "datetime-local" : enableTime ? "time" : "date";
-        const pointer = boundPathOf(comp.value, ctx.scopePath);
         const min = comp.min !== undefined ? resolveDynamicString(comp.min, dataModel, ctx) : undefined;
         const max = comp.max !== undefined ? resolveDynamicString(comp.max, dataModel, ctx) : undefined;
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
