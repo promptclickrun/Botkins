@@ -296,7 +296,10 @@ test("mobile QuestionCard keeps all questions together and submits only after ex
   const surface = buildQuestionCardSurface();
   const mounted = await mount(el(A2uiSurface as never, { surface, chatId: "c-qc-live", rich: true, inChat: true }));
   const open = () => act(async () => mounted.root.root.findByType("Tap" as never).props.onPress());
-  assert.equal(findTapByText(mounted.root, "Send"), undefined);
+  const inline = collectText(mounted.root.toJSON());
+  assert.ok(inline.includes("Which channel should receive this update first?"));
+  assert.ok(inline.includes("Canary testers") && inline.includes("Short summary card"));
+  assert.ok(!findTapByText(mounted.root, "Send"), "the opener must not present itself as Submit");
   await open();
 
   let text = collectText(mounted.root.toJSON());

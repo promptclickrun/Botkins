@@ -194,6 +194,7 @@ function lookupIcon(name: string): typeof Info | null {
 type RenderCtx = {
   scopePath: string;
   decisionAction?: boolean;
+  decisionPreview?: boolean;
   itemIndex?: number;
   modalOpener?: () => void;
   suppressTriggerAction?: boolean;
@@ -2143,10 +2144,14 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
             {typeof comp.child === "string" && renderNode(comp.child, ctx, depth + 1)}
           </View>
         );
-        return chatCard && comp.id === effectiveRootId && actions ? review(title, body, actions, <>
+        const approvalPreview = <>
+          {ctx.decisionPreview && <T variant="headline">{title}</T>}
           {!!risk && <Badge label={`${risk} risk`} tone={risk === "high" ? "danger" : risk === "medium" ? "warning" : "success"} />}
           {!!summary && <T variant="subhead">{summary}</T>}
-        </>, [comp.approveAction ? approveLabel : "", comp.rejectAction ? rejectLabel : ""].filter(Boolean)) : <>{body}{actions}</>;
+        </>;
+        if (ctx.decisionPreview) return approvalPreview;
+        return chatCard && comp.id === effectiveRootId && actions ? review(title, body, actions, approvalPreview,
+          [comp.approveAction ? approveLabel : "", comp.rejectAction ? rejectLabel : ""].filter(Boolean)) : <>{body}{actions}</>;
       }
       case "ScheduleStrip": {
         const compKey = scopedId(comp.id, ctx.scopePath);
@@ -5849,12 +5854,13 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
             </Tap>}
           </View>;
         });
-        return chatCard && comp.id === effectiveRootId ? review(questions[0].prompt, body, actions,
-          questions.map((question, index) => <View key={question.id} style={{ gap: space.xs }}>
-            {index > 0 && <T variant="subhead" weight="600">{question.prompt}</T>}
-            {!!question.description && <T variant="subhead">{question.description}</T>}
-            <T variant="footnote" color="muted">{question.options.map(option => option.label).join("  ·  ")}</T>
-          </View>)) : <>{body}{actions}</>;
+        const prompts = questions.map((question, index) => <View key={question.id} style={{ gap: space.xs }}>
+          {(ctx.decisionPreview || index > 0) && <T variant="subhead" weight="600">{question.prompt}</T>}
+          {!!question.description && <T variant="subhead">{question.description}</T>}
+          <T variant="footnote" color="muted">{question.options.map(option => option.label).join("  ·  ")}</T>
+        </View>);
+        if (ctx.decisionPreview) return <View style={{ gap: space.md }}>{prompts}</View>;
+        return chatCard && comp.id === effectiveRootId ? review(questions[0].prompt, body, actions, prompts) : <>{body}{actions}</>;
       }
       default:
         return null;
@@ -6659,19 +6665,19 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
         const children = effectiveRootComp.children;
         const depth = effectiveRootId === "root" ? 0 : 1;
         const first = byId.get(children[0]);
-        const hasHeading = first?.component === "Text" && ["h1", "h2", "h3"].includes(String(first.variant)) && !!labelOfChild(first.id, ctx).trim();
+        const hasHeading = first?.component === "Text" && ["h1", "h2", "h3", "eyebrow"].includes(String(first.variant)) && !!labelOfChild(first.id, ctx).trim();
         const ids = hasHeading ? children.slice(1) : children;
         const display = ids.filter(id => {
           const node = byId.get(id);
           if (!node) return false;
           if (node.component === "Row" && Array.isArray(node.children)) return node.children.every(child => ["Badge", "StatusBadge", "Text"].includes(byId.get(child)?.component ?? ""));
-          return ["Text", "Badge", "StatusBadge", "Metric"].includes(node.component);
+          return ["Text", "Badge", "StatusBadge", "Metric", "QuestionCard", "ApprovalCard"].includes(node.component);
         });
         const footer = byId.get(children[children.length - 1]);
         const buttons = footer?.component === "Button" ? [footer.id] : footer?.component === "Row" && Array.isArray(footer.children)
           && footer.children.every(id => byId.get(id)?.component === "Button") ? footer.children : [];
         const links = summary.actions.filter(action => buttons.includes(action.componentId) && action.action?.functionCall?.["@call"] === "openUrl" && !action.confirm);
-        const inline = <>{renderChildren(display, ctx, depth)}
+        const inline = <>{renderChildren(display, { ...ctx, decisionPreview: true }, depth)}
           {links.map(link => <View key={link.componentId}>{renderNode(link.componentId, ctx, depth + 1)}</View>)}
         </>;
         const primary = buttons.filter(id => byId.get(id)?.variant === "primary");
@@ -6692,10 +6698,10 @@ function LiveA2uiSurface({ chatId, surface, rich, inChat, walletCard, preview = 
           </>}
           {!!buttons.length && <View>{renderChildren(buttons.filter(id => id !== pinned), actionCtx, depth)}</View>}
         </>;
-        if (links.length && links.length === buttons.length && bodyIds.every(id => display.includes(id))) return <InlineCard>{content}</InlineCard>;
+        if (links.length && links.length === buttons.length && bodyIds.every(id => display.includes(id) && !isActionable(byId.get(id)!))) return <InlineCard>{content}</InlineCard>;
         return review(hasHeading ? labelOfChild(children[0], ctx) : "Review request", body,
           pinned ? renderNode(pinned, actionCtx, depth + 1) : undefined, inline,
-          summary.actions.filter(action => !links.includes(action)).map(action => action.label), false);
+          summary.actions.filter(action => byId.get(action.componentId)?.component === "Button" && !links.includes(action)).map(action => action.label), false);
       }
       return review(title, content, undefined, summary.lines.slice(1).map((line, index) => <T key={index} variant="subhead">{line}</T>), choices);
     }
