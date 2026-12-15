@@ -371,6 +371,30 @@ test(
   },
 );
 
+test("a single-display X11 node has no inputBounds and uses its own injector", { timeout: 8000 }, async (t) => {
+  const { f, target, start } = await paired(t);
+  const injected = [];
+  target.ws.nodeAdapters = {
+    platform: "linux",
+    get screen() { return target.source; },
+    injector: async (id, events) => {
+      injected.push({ id, events });
+      target.state.pixels = "blue";
+    },
+  };
+  const pending = start();
+  const frame = await Promise.race([pending, f.frame()]);
+  await f.start("x11");
+  f.emit("x11", command(frame));
+  const result = await Promise.race([pending, f.answer("x11")]);
+  assert.equal(result.status, "sent");
+  assert.deepEqual(injected, [{ id: "1", events: [{ type: "click", x: 0.25, y: 0.5 }] }]);
+  f.done("x11");
+  await f.start("confirmed");
+  f.emit("confirmed", command(result.frame, "done"));
+  assert.equal(JSON.parse(await pending).status, "completed");
+});
+
 test("an old node cannot receive a live screenshot request or fall back to CUA", { timeout: 5000 }, async (t) => {
   const { f, target, calls, start } = await paired(t);
   target.ws.setPreferences({ computerUse: false });

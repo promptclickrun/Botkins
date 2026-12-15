@@ -2262,21 +2262,9 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     notifier.show({ title: name + " is viewing this screen", body: "Stop it in Settings › Phone." });
   });
   workspace.nodeAdapters = {
-    screen: {
-      displays: () => link.screen.source()?.displays() ?? [],
-      inputBounds: (id) => link.screen.source()?.inputBounds?.(id),
-      capture: async (opts) => {
-        const source = link.screen.source();
-        if (!source || typeof source.capture !== "function") {
-          throw new Error("Screen capture is unavailable on this node host.");
-        }
-        return source.capture(opts);
-      },
-      permissions: async () => {
-        const source = link.screen.source();
-        return source?.permissions ? source.permissions() : {};
-      },
-    },
+    // Preserve optional capabilities: managed X11 intentionally has no
+    // inputBounds method, while a multi-monitor desktop must supply one.
+    get screen() { return link.screen.source(); },
     notify: ({ title, body }) => notifier.show({ title, body }),
   };
   link.on("joinRequest", (request) => notifier.consider({ type: "joinRequest", request }));

@@ -25,6 +25,7 @@ export async function beginNodeView(host, row, signal) {
   liveCheck(host);
   required(!host.computerView);
   const adapters = host.adapters();
+  const source = adapters.screen;
   const controller = new AbortController();
   let device,
     timer,
@@ -52,7 +53,7 @@ export async function beginNodeView(host, row, signal) {
   }
   function check() {
     controller.signal.throwIfAborted();
-    required(host.computerView === view);
+    required(host.computerView === view && host.adapters().screen === source);
     liveCheck(host);
   }
   function touch() {
@@ -63,11 +64,11 @@ export async function beginNodeView(host, row, signal) {
   try {
     signal.throwIfAborted();
     device = await openComputerDisplay(
-      { screenAdapter: adapters.screen, platform: adapters.platform ?? process.platform },
+      { screenAdapter: source, platform: adapters.platform ?? process.platform },
       {
         signal: AbortSignal.any([signal, controller.signal]),
         display: row.params.display,
-        inject: adapters.inject,
+        inject: adapters.inject ?? (adapters.injector && (({ display, events }) => adapters.injector(display.id, events))),
         platform: adapters.platform,
         dirs: adapters.dirs,
         maxWidth: 1100,
