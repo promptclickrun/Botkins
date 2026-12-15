@@ -67,6 +67,8 @@ Errors are `LinkError` with a `code`: `"code"` (wrong code), `"closed"` (the cod
 
 ## Sessions and calls
 
+Staged `link.upload` transfers can resume when the session advertises `uploadOffsets` and a partial receipt returns `acceptsOffset`. Include the acknowledged byte count in `offset`. Only identical numbered continuations may be retried after a lost reply.
+
 ```ts
 const client = new LinkClient(pairing, {
   fetch,                         // or relayFetch(fetch, { WebSocket }) to also reach the host through the relay
@@ -602,7 +604,7 @@ Away from the host's network, a client on the relay route may optionally upgrade
 
 **Authenticated encrypted signaling only.** Every signaling call (`link.peer.config`, `link.peer.offer`, `link.peer.candidate`, `link.peer.close`) runs as a sealed RPC inside an existing paired Link session over the base transport (refused for gadgets and browser extensions). Each host peer connection (`peerId`) is bound to `(session.id, session.deviceId)`.
 
-**ICE, STUN and TURN policy.** Only validated `stun:`, `stuns:`, `turn:`, and `turns:` URLs are accepted; `username` and `credential` are allowed only on `turn:`/`turns:` entries and travel only over sealed sessions. When disabled, neither end creates a peer connection or contacts STUN or TURN. Default `stun:stun.cloudflare.com:3478` applies **only** when enabled on the default Botkins relay (`https://relay.botkins.app`) with no explicit `iceServers`; when relay is off or uses a custom host, default `iceServers` is `[]`.
+**ICE, STUN and TURN policy.** A sealed `link.peer.config` round trip over the candidate channel must succeed before handoff. The host keeps credentialed TURN entries local. Configure authenticated TURN independently on each endpoint. Only the default enabled Botkins relay uses `stun:stun.cloudflare.com:3478` by default. A custom host uses no public STUN service unless explicitly configured. Disabling the relay prevents new relay-based negotiations.
 
 **Preserved E2E Link and grant isolation.** The ordered DataChannel (`"botkins-link"`) carries the exact same ChaCha20-Poly1305 sealed Link RPC requests, answers, and `link.follow` push parts (`0x07`), chunked into <= 16 KiB SCTP frames. Host DataChannel calls dispatch with `via: "peer"`, which `grant.mjs` never treats as LAN (`"http"`). Client `route` remains `"relay"` while `transport` reports `"peer"`. Drops fall back to the relay on the same session; `rest()` and `stop()` close peer immediately.
 

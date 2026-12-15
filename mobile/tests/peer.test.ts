@@ -17,7 +17,7 @@ import {
   peerConfigFromEnv,
   resolveHostIceServers,
 } from "../link-host/index.mjs";
-import { ChunkAssembler as HostAssembler, encodeChunkFrames as hostEncodeChunks } from "../link-host/peer.mjs";
+import { ChunkAssembler as HostAssembler, encodeChunkFrames as hostEncodeChunks, PeerHost } from "../link-host/peer.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import { parsePairingUrl } from "../src/link/pairing";
@@ -178,6 +178,8 @@ test("ICE/STUN/TURN policy: no Cloudflare STUN when disabled, relay off, or cust
   );
 
   // Explicit custom STUN + configured TURN on a custom host -> uses ONLY explicit servers.
+  const host = new PeerHost({ fromEnv: false, iceServers: [{ urls: "turn:turn.example:3478", username: "test", credential: "private" }] });
+  assert.deepEqual(host.config().iceServers, [], "host-only TURN credentials stay local");
   const custom = resolveHostIceServers({
     enabled: true,
     relayEnabled: true,

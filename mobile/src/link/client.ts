@@ -964,6 +964,14 @@ export class LinkClient {
           close: (input) => this.request("link.peer.close", [input], 4_000, undefined, session, undefined, true),
         },
       });
+      // SCTP open is not proof that the paired host can answer a sealed request on this path.
+      try {
+        const proof = await this.request<PeerConfigResponse>("link.peer.config", [], 2500, controller.signal, session, undefined, false, peer);
+        if (!proof.enabled || !peer.open) throw new PeerDisabledError("Peer path unavailable");
+      } catch (error) {
+        peer.close("verification-failed");
+        throw error;
+      }
       if (this.peerNegotiating?.controller === controller) this.peerNegotiating = null;
       if (this.lifetime !== lifetime || !this.running || this.resting || this.session !== session || routeOf(session) !== "relay" || controller.signal.aborted) {
         peer.close("superseded", true);
@@ -979,10 +987,7 @@ export class LinkClient {
       if (this.wakeCheck === null) this.poll?.abort();
     } catch (error) {
       if (this.peerNegotiating?.controller === controller) this.peerNegotiating = null;
-      if (this.lifetime !== lifetime || !this.running || this.resting || this.session !== session || controller.signal.aborted) {
-        this.setPeerState("idle");
-        return;
-      }
+      if (this.lifetime !== lifetime || !this.running || this.resting || this.session !== session || controller.signal.aborted) return;
       this.peerRetryAfter = Date.now() + this.peerBackoffMs;
       this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
       this.setPeerState("failed");
@@ -1202,12 +1207,12 @@ export class LinkClient {
     if (backOff) this.probeDelay = Math.min(this.probeDelay * 2, this.probeMaxMs);
     try {
       const direct = this.trusted(this.pairing.hosts.filter((host) => !isRelayHost(host)));
-      if (!direct.length) return false;
+      if (!direct.length || this.activePeer?.peer.hasActiveCalls) return false;
       const started = Date.now();
       const { host } = await findHost(this.options.fetch, direct, { serverId: this.pairing.serverId, serverKey: this.pairing.serverKey }, PROBE_HELLO_MS, undefined, probe.controller.signal);
       if (!current()) return false;
       const candidate = await this.handshake(host, 4000, probe.controller.signal);
-      if (!current()) return false;
+      if (!current() || this.activePeer?.peer.hasActiveCalls) return false;
       // A healthy relay beats a badly degraded direct route. During recovery, take any working path.
       if (backOff && !this.wakeCheck && this.relayOpenMs !== undefined && Date.now() - started > Math.max(500, 2 * this.relayOpenMs)) return false;
       this.adopt(candidate);
@@ -1375,14 +1380,14 @@ export class LinkClient {
     }
   }
 
-  private async request<T>(method: string, args: unknown[], timeout: number, signal: AbortSignal | undefined, session: Session, onNews?: (news: SyncNews) => void, forceBase = false): Promise<T> {
+  private async request<T>(method: string, args: unknown[], timeout: number, signal: AbortSignal | undefined, session: Session, onNews?: (news: SyncNews) => void, forceBase = false, candidate?: PeerClient): Promise<T> {
     if (signal?.aborted) throw new Error("The request was cancelled");
     const seq = ++session.seq;
     const sealed = seal(session.toHost, seqNonce(seq), utf8(JSON.stringify({ m: method, a: args })), "rpc:" + session.id);
     const wire = concat(seqBytes(seq), sealed);
-    const peer = !forceBase && !isBaseOnlyMethod(method) && this.activePeer?.session === session && this.activePeer.peer.open
+    const peer = candidate ?? (!forceBase && !isBaseOnlyMethod(method) && this.activePeer?.session === session && this.activePeer.peer.open
       ? this.activePeer.peer
-      : null;
+      : null);
     let first = true;
     const body = await timed(timeout, signal, async (inner, renew) => {
       const onPart = onNews ? (part: Uint8Array) => {

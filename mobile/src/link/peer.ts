@@ -485,6 +485,11 @@ export class PeerClient {
     return !this.closed && this.isOpen && this.channel.readyState === "open";
   }
 
+  get hasActiveCalls(): boolean {
+    for (const request of this.pending.values()) if (!request.onPart) return true;
+    return false;
+  }
+
   onClose(fn: (reason: string) => void): () => void {
     if (this.closed) {
       fn("closed");
@@ -774,7 +779,7 @@ export class PeerClient {
       .then(async () => {
         for (const chunk of chunks) {
           if (!this.open) return;
-          await this.waitDrain();
+          while (this.open && (this.channel.bufferedAmount ?? 0) > SEND_HIGH_WATER) await this.waitDrain();
           if (!this.open) return;
           this.channel.send(chunk);
         }
