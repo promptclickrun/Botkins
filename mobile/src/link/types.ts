@@ -4637,6 +4637,11 @@ export type Calls = {
   "link.push.test"(): void;
   /** Returns a sealed `{ probe: 1 }` card blob plus the 4-byte SHA-256 push-key fingerprint (never the raw key). */
   "link.push.sealTest"(): { sealed: string; fingerprint: string; aad: string; deviceId: string; serverId: string | null };
+  // ---- Peer-to-peer WebRTC transport signaling ("peer-v1")
+  "link.peer.config"(): { enabled: boolean; iceServers: { urls: string[]; username?: string; credential?: string }[]; iceTransportPolicy?: "all" | "relay"; maxChunkBytes: number; protocol: number };
+  "link.peer.offer"(input: { type: "offer"; sdp: string; candidates?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[] }): { peerId: string; answer: { type: "answer"; sdp: string }; candidates: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done: boolean };
+  "link.peer.candidate"(input: { peerId: string; candidates?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done?: boolean }): { candidates: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }[]; done: boolean };
+  "link.peer.close"(input: { peerId: string }): { closed: boolean };
   /** A bug report or feature request becomes an issue on the Botkins repo ("feedback-v1"). */
   /** With `diagnostics` (default true) the issue lists app, version, platform, Object ID and Device ID; false sends none of them. */
   "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string; diagnostics?: boolean; objectId?: string; deviceId?: string }): { number: number; url: string };

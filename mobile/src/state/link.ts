@@ -51,6 +51,7 @@ import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type Ca
 import { createChatCache } from "./chatCache";
 import { cacheScopeOf, KEEP_RECENT } from "./chatCacheLogic";
 import { nativeChatSql } from "./chatCacheNative";
+import { nativePeerOptions } from "./peerNative";
 import { clearListScrolling, isListScrolling, whenScrollIdle } from "./scrollGate";
 
 // One pairing, as versions before several computers saved it. It is read once and moved to the list.
@@ -313,6 +314,7 @@ function follow(pairing: Pairing) {
     : null;
   const active = new LinkClient(pairing, {
     fetch: demo ? demoTransport(fetcher, pairing.hosts) : fetcher,
+    peer: demo ? false : nativePeerOptions(),
     streamAppends: true,
     separateThinking: true,
     lightSteps: true,
@@ -429,6 +431,7 @@ function followUnified() {
     entry.client = new LinkClient(pairing, {
       fetch: fetcher,
       hedgeOffsetMs: pairing.serverId === primaryId ? 0 : Math.min(250, ++secondary * 40),
+      peer: nativePeerOptions(),
       streamAppends: true,
       separateThinking: true,
       lightSteps: true,

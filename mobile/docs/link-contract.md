@@ -43,6 +43,7 @@ When masks match, the host can include a safe `nickname` in the private reply. R
 | `client.ts` | `pair()`, `findHost()`, `LinkClient` (session, calls, sync), `LinkError`, `Pairing`. |
 | `crypto.ts` | X25519, HKDF-SHA256, ChaCha20-Poly1305 (the `@noble` packages). |
 | `relay.ts` | `relayFetch()`: the same sealed requests over the relay's socket. |
+| `peer.ts` | Optional WebRTC DataChannel peer transport (`peer-v1`) with chunked E2E Link framing and ICE policy. |
 | `pairing.ts` | `parsePairingUrl()` (the QR code's link), `normalizeHost()`, `formatCode()`. |
 | `types.ts` | Every part and every call, typed (`Parts`, `Calls`). |
 
@@ -674,6 +675,25 @@ A new follow or sync replaces the session's follow. On rest, stop or departure f
 A client on a direct (LAN/tailnet) route that receives `sync-stream-v1` in `meta` and has a streaming `fetch` may call `link.follow` with header `x-botkins-stream: frames-v1`. The host responds immediately with `200` and `content-type: application/x-botkins-frames`, streaming frames of `[kind u8][length u32 BE][bytes]`: `0x07` carries the exact same sealed follow part (`[counter u64][sealed news]`, nonces, AAD, heartbeats, and 4-minute renewal) as `sync-push-v1`, and `0x02` carries `[status u16 BE][sealed answer]` and ends the stream. Text-only updates are paced at 250 ms across direct and relay routes. If the response is not `application/x-botkins-frames`, has no readable body, carries no parts, or stalls past the 40-second deadline, the client falls back to `link.sync` long-polling for five minutes before retrying the stream. Older hosts and clients continue to long-poll.
 
 Backpressure: the host never queues parts for a slow reader. Each push reads the newest state, so a reader that falls behind skips the in-between text and steps. While the socket has not drained, the host sends nothing more. It closes the stream when more than 4 MiB is buffered, or when the socket stays undrained for 30 s. The client then opens a new follow from the versions it holds. A client counts the versions of a batch as held (its next `have`) only after its `onParts` applied that batch. If applying fails, the client drops every version and delta base, so the next sync gets a whole snapshot, never a delta against state it does not have.
+
+### Peer-to-peer WebRTC transport (`peer-v1`)
+
+Away from the host's network, a client on the relay route may optionally upgrade its existing paired Link session to a WebRTC DataChannel when the host advertises `peer-v1` in `meta.capabilities` and both ends have peer transport enabled with a WebRTC backend (`react-native-webrtc` on the phone, pure-JS `werift` on Node desktop and host). Direct LAN or tailnet connections are always preferred: a direct session never negotiates peer, and a peer session continues probing direct addresses and switches back to direct LAN as soon as one opens. Older hosts without `peer-v1` never receive `link.peer.*` calls and stay on the relay.
+
+**Authenticated encrypted signaling only.** There are no unauthenticated signaling endpoints. Every signaling step runs as a sealed RPC inside an already-established paired Link session over the base transport (authorized like `link.sync` for paired phones and desktops; refused for gadgets and browser extensions):
+
+| Call | Answer |
+| --- | --- |
+| `link.peer.config()` | `{ enabled, iceServers, iceTransportPolicy?, maxChunkBytes, protocol: 1 }` |
+| `link.peer.offer({ type: "offer", sdp, candidates? })` | `{ peerId, answer: { type: "answer", sdp }, candidates }` |
+| `link.peer.candidate({ peerId, candidates?, done? })` | `{ candidates, done }` |
+| `link.peer.close({ peerId })` | `{ closed }` |
+
+Each host peer connection (`peerId`) is bound to `(session.id, session.deviceId)`. `link.peer.candidate` and `link.peer.close` reject calls from any other session or device. Ending a session, removing a device, or stopping the host closes its peer connections immediately.
+
+**ICE, STUN and TURN policy.** Only validated `stun:`, `stuns:`, `turn:`, and `turns:` URLs are accepted; `username` and `credential` are permitted only on `turn:`/`turns:` entries and travel only inside authenticated sealed Link sessions. When peer transport is disabled, neither end creates a peer connection or contacts STUN or TURN. When no explicit `iceServers` are configured, the default `stun:stun.cloudflare.com:3478` is used **only** while enabled on the default Botkins relay (`https://relay.botkins.app`); when the relay is off or uses a custom host, default `iceServers` is `[]` (no Cloudflare or third-party STUN unless explicitly configured).
+
+**Preserved E2E Link and grant isolation.** The ordered DataChannel (`"botkins-link"`) carries the exact same ChaCha20-Poly1305 sealed Link RPC bytes (`[seq u64 BE][sealed RPC]`), answers, and `link.follow` push parts (`[counter u64 BE][sealed news]` with session nonces and AAD) as HTTP and the relay, chunked into <= 16 KiB SCTP messages (`[flags u8][msgId u32 BE][totalLen u32 BE][0x00][chunk]`). Logical frame types are `0x01` RPC request (bound to `peer.sessionId` only; `hello`, `pair`, `join`, `session` and `profile` are never served over peer), `0x02` RPC answer, `0x03` cancel, `0x07` follow push part, `0x08` ping, `0x09` pong, and `0x0a` graceful close. On the host, every DataChannel call is dispatched with `via: "peer"`, which is **never** treated as LAN (`"http"`) for screen grants (`grant.mjs`) or pairing presence keys. On the client, `route` stays `"relay"` while `transport` reports `"peer"`, so UI grant checks never treat peer as LAN either. If the DataChannel drops, stalls, or closes, the client falls back immediately to the relay on the same Link session with retry backoff. Calling `rest()` (phone background) or `stop()` sends `0x0a` and closes the DataChannel and `RTCPeerConnection` immediately without waking the relay.
 
 ## Upgrades
 

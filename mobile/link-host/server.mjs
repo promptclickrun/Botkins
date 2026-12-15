@@ -37,6 +37,7 @@ import { taskFiltersField } from "./task-factory.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
+import { PEER_CAPABILITY, PeerHost } from "./peer.mjs";
 import { Screen } from "./screen.mjs";
 import { ChatSections } from "./chat-sections.mjs";
 import { MessagePins } from "./message-pins.mjs";
@@ -338,13 +339,20 @@ export class LinkHost extends EventEmitter {
    * @param options.uploadReferences  async (paths) → Set of the paths a chat still names. With it, a phone's
    *   upload older than a week is removed only when no chat names it (uploads.mjs). Without it, by age alone.
    */
-  constructor({ dir, backend, port, protect, reveal, extraHosts = [], searchPath, managerSearchPath, screenInput, relay, fetch, profileFetch, botkins, demoSpaceLinks = false, spaceLinkTiming, chunkTiming, credentialGrants = null, recipientGrants = null, uploadReferences = null, log = () => {} }) {
+  constructor({ dir, backend, port, protect, reveal, extraHosts = [], searchPath, managerSearchPath, screenInput, relay, peer, fetch, profileFetch, botkins, demoSpaceLinks = false, spaceLinkTiming, chunkTiming, credentialGrants = null, recipientGrants = null, uploadReferences = null, log = () => {} }) {
     super();
     Object.assign(this, { backend, log, portOverride: port, extraHosts, credentialGrants, recipientGrants, fetch: fetch ?? globalThis.fetch, profileFetch: profileFetch ?? fetch ?? globalThis.fetch });
     this.botkins = botkins === undefined ? botkinRenderer() : botkins;
     this.chunkTiming = { every: CHUNK_MS, direct: TEXT_PUMP_MS, relay: CHUNK_LIVE_MS, holdMax: CHUNK_HOLD_MAX_MS, ...chunkTiming };
     this.relayOptions = relay === false ? null : relay && typeof relay === "object" ? relay : {};
     this.relayLink = null;
+    const peerOptions = peer === false ? { enabled: false, fromEnv: false } : peer && typeof peer === "object" ? peer : {};
+    this.peer = new PeerHost({
+      ...peerOptions,
+      relay: () => this.relaySettings(),
+      serve: (request) => this.serve({ ...request, via: "peer" }),
+      log: (line) => this.log(line),
+    });
     this.store = new LinkStore(dir, { protect, reveal });
     this.credentials = new Credentials({ dir, protect, reveal, searchPath: managerSearchPath ?? searchPath, onChange: () => this.changed(), protonDemo: backend.protonDemo,
       onProtonFinished: (action, outcome) => this.log("Proton Pass setup: " + action + " (" + outcome + ")") });
@@ -650,6 +658,11 @@ export class LinkHost extends EventEmitter {
       "link.chats.setMessagePin": async (session, a) => this.messagePins.set(personOf(session.principal), a[0], a[1], a[2], a[3], a[4]),
       // Live typing state in a shared chat ("chat-typing-v1").
       "link.chat.typing": async (session, a) => this.setTyping(personOf(session.principal), session.deviceId, a[0], a[1]),
+      // Optional WebRTC peer transport signaling ("peer-v1", peer.mjs): paired phones and desktops only.
+      "link.peer.config": async (session) => this.peerCall(session, () => this.peer.config()),
+      "link.peer.offer": async (session, a) => this.peerCall(session, () => this.peer.offer(session, a[0])),
+      "link.peer.candidate": async (session, a) => this.peerCall(session, () => this.peer.candidate(session, a[0])),
+      "link.peer.close": async (session, a) => this.peerCall(session, () => this.peer.closePeer(session, a[0])),
     };
     // Live typing state per (chatId, sourceId), purely in memory ("chat-typing-v1").
     this.typing = new ChatTyping({ changed: () => { this.changed(); this.emit("typing"); } });
@@ -745,7 +758,7 @@ export class LinkHost extends EventEmitter {
     this.inviteTimers = new Map();
     this.server = null;
     this.port = 0;
-    this.failures = { http: new Failures(FAIL_BACKSTOP.http), relay: new Failures(FAIL_BACKSTOP.relay) };
+    this.failures = { http: new Failures(FAIL_BACKSTOP.http), relay: new Failures(FAIL_BACKSTOP.relay), peer: new Failures(FAIL_BACKSTOP.relay) };
     this.nonces = new Map(); // device id → the last session nonces seen
     this.profileStatus = new Map(); // status key → { active, checkedAt }; 60s positive cache, 64 entries, checked on use and never polled
     this.profileStatusPending = new Map(); // status key → one in-flight check, so active traffic coalesces
@@ -931,6 +944,7 @@ export class LinkHost extends EventEmitter {
   async close() {
     this.relayLink?.stop();
     this.relayLink = null;
+    await this.peer.closeAll();
     const server = this.server;
     if (!server) return;
     this.server = null;
@@ -939,6 +953,13 @@ export class LinkHost extends EventEmitter {
     this.screen.stopAll();
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(() => resolve()));
+  }
+  peerCall(session, fn) {
+    const device = this.store.device(session.deviceId);
+    if (!device || device.kind === "gadget" || device.kind === "browser") {
+      throw new Failure("Peer connections aren't available for this device.");
+    }
+    return fn();
   }
   /** Stops for good (the app is quitting). */
   async stop() {
@@ -1161,6 +1182,7 @@ export class LinkHost extends EventEmitter {
       devices: this.store.data.devices.map(({ publicKey: _key, profile: _profile, ...device }) => ({ ...device, connected: live.has(device.id), canNotify: device.kind !== "gadget" && device.kind !== "browser" && this.push.view(device.id)?.routines === true })),
       pairing: pairing ? { code: pairing.code, expiresAt: pairing.expiresAt, url: this.pairingUrl(pairing.code) } : null,
       relay: { enabled: !!this.relaySettings(), connected: !!this.relayLink?.connected, url: this.relayUrl(), ...(this.relayLink?.taken && { problem: "taken" }) },
+      peer: this.peer.status(),
       // The phones that get notifications, and what each allows bots to use.
       push: this.push.status(),
       sources: Object.fromEntries(this.store.data.devices.map((device) => [device.id, this.store.sources(device.id)])),
@@ -2397,6 +2419,7 @@ export class LinkHost extends EventEmitter {
     this.browser.forget(id);
     this.gadgets.forget(id);
     this.grants.forget(id);
+    this.peer.closeDevice(id);
     this.typing.forgetSource(id);
     for (const [sid, session] of this.sessions) if (session.deviceId === id) this.sessions.delete(sid);
     for (const waiter of [...this.waiters]) if (waiter.session.deviceId === id) waiter.end();
@@ -2554,7 +2577,7 @@ export class LinkHost extends EventEmitter {
         return { status: 200, body: await this.rpc(session, body, gone, via, push), json: false };
       }
       // Each way in has its own failure counts: the relay can never use up HTTP's allowance, or the other way round.
-      const failures = this.failures[via === "relay" ? "relay" : "http"];
+      const failures = this.failures[via === "relay" ? "relay" : via === "peer" ? "peer" : "http"];
       // A source over its limit is told to wait. Pairing says "pair_wait" so a phone can say "too many tries".
       // A session isn't held back up front: one that proves itself is served, so a stranger who shares a
       // source with a real phone (a carrier's NAT, a café) can't keep it out. Only a failing one is held back.
@@ -2595,7 +2618,7 @@ export class LinkHost extends EventEmitter {
     // Through the relay anyone who knows the room can knock, so a hello says only what pairing needs.
     // It doesn't even say whether a code is open: that would let a stranger watch for one.
     const join = this.store.data.team.invites.some((invite) => this.liveInvite(invite));
-    if (via === "relay") return { botkins: PROTOCOL, serverId: this.store.data.serverId, publicKey: b64u(this.store.data.keys.publicKey), ...(join && { join: true }) };
+    if (via !== "http") return { botkins: PROTOCOL, serverId: this.store.data.serverId, publicKey: b64u(this.store.data.keys.publicKey), ...(join && { join: true }) };
     const info = this.backend.info();
     return {
       botkins: PROTOCOL,
@@ -2744,6 +2767,7 @@ export class LinkHost extends EventEmitter {
     this.screen.tab.closeSession(session);
     this.sessions.delete(session.id);
     this.grants.dropSession(session.id);
+    this.peer.closeSession(session.id);
     for (const waiter of [...this.waiters]) if (waiter.session === session) waiter.end();
   }
   async rpc(session, body, gone, via = "http", push) {
@@ -3125,7 +3149,7 @@ export class LinkHost extends EventEmitter {
       protocol: PROTOCOL,
       // The app names what it supports itself (`backend.capabilities`); a look with eyes and its own
       // colors is one of those when the app keeps looks on its bots, and the link's own otherwise.
-      capabilities: [...new Set([...Object.keys(this.backend.extras ?? {}), ...(Array.isArray(this.backend.capabilities) ? this.backend.capabilities : []), ...CAPABILITIES.filter((c) => (c !== "stream-appends-v1" && c !== "reasoning-appends-v1") || this.backend.streamAppends !== false), ...(this.backend.protonSetup === false ? [] : [PROTON_SETUP]), ...(this.headless() ? [GRANT_CAPABILITY, ...(this.ownRelay() ? [GRANT_RELAY_CAPABILITY] : [])] : []), ...(typeof this.backend.frames?.page === "function" ? ["frames-v1"] : []), ...(typeof this.backend.onGeofence === "function" ? ["geofences-v1"] : []), ...(typeof this.backend.setLook === "function" ? [] : ["looks-v2", ...headCapabilities]), ...(this.spaces.on ? [SPACE_ALERTS_CAPABILITY] : []), ...(this.backend.voice?.localModels ? [LOCAL_VOICE_MODELS] : [])])],
+      capabilities: [...new Set([...Object.keys(this.backend.extras ?? {}), ...(Array.isArray(this.backend.capabilities) ? this.backend.capabilities : []), ...CAPABILITIES.filter((c) => (c !== "stream-appends-v1" && c !== "reasoning-appends-v1") || this.backend.streamAppends !== false), ...(this.peer.available ? [PEER_CAPABILITY] : []), ...(this.backend.protonSetup === false ? [] : [PROTON_SETUP]), ...(this.headless() ? [GRANT_CAPABILITY, ...(this.ownRelay() ? [GRANT_RELAY_CAPABILITY] : [])] : []), ...(typeof this.backend.frames?.page === "function" ? ["frames-v1"] : []), ...(typeof this.backend.onGeofence === "function" ? ["geofences-v1"] : []), ...(typeof this.backend.setLook === "function" ? [] : ["looks-v2", ...headCapabilities]), ...(this.spaces.on ? [SPACE_ALERTS_CAPABILITY] : []), ...(this.backend.voice?.localModels ? [LOCAL_VOICE_MODELS] : [])])],
       a2uiRendererCapabilities: getA2uiRendererCapabilities(),
     };
   }

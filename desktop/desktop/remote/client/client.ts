@@ -8,6 +8,19 @@ import type { PairTarget } from "./pairing";
 import type { ProfileHost } from "./profile";
 import { normalizeCode } from "./pairing";
 import { isRelayHost } from "./relay";
+import {
+  PEER_CAPABILITY,
+  PeerClient,
+  PeerDisabledError,
+  PeerTransportError,
+  relayHostOf,
+  type LinkTransport,
+  type PeerCandidateResponse,
+  type PeerConfigResponse,
+  type PeerOfferResponse,
+  type PeerOptions,
+  type PeerState,
+} from "./peer";
 import { StreamUnavailable } from "./stream";
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { ChatDetail, ChatPane, ChatSummary, Message, ReasoningDelta, ReasoningView, Run, RunSummary, Step, Todo } from "./types";
@@ -37,6 +50,7 @@ export type Pairing = {
 
 /** How the phone reaches the computer: on its own network, or through the relay. */
 export type LinkRoute = "direct" | "relay";
+export type { LinkTransport, PeerOptions, PeerState } from "./peer";
 
 /** online: in step with the computer. offline: it can't be reached. revoked: the computer no longer knows this phone. */
 export type LinkState = "connecting" | "online" | "offline" | "revoked";
@@ -457,6 +471,23 @@ const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRel
 type SyncNews = { epoch: string; v: Record<string, number> | null; parts: Record<string, unknown> };
 class Retry extends Error {}
 class SessionExpired extends Retry {}
+class PeerFallback extends Retry {
+  readonly beforeSend: boolean;
+  constructor(beforeSend = false) {
+    super("Peer fallback");
+    this.beforeSend = beforeSend;
+  }
+}
+
+// Signaling and non-streaming screen admin calls always ride the base session transport, never peer.
+const PEER_SCREEN_METHODS = new Set(["info", "tab", "frame", "input", "stop"]);
+function isBaseOnlyMethod(method: string): boolean {
+  if (method.startsWith("link.peer.")) return true;
+  if (method.startsWith("link.screen.") && !method.startsWith("link.screen.video.") && !PEER_SCREEN_METHODS.has(method.slice(12))) return true;
+  return false;
+}
+const DEFAULT_PEER_RETRY_MS = 15_000;
+const DEFAULT_PEER_MAX_RETRY_MS = 120_000;
 
 // A dropped reply doesn't tell us whether the computer already acted. Only these reads can be
 // sent again after a transport failure. A new method needs an explicit entry to be replayed.
@@ -597,6 +628,10 @@ export type LinkOptions = {
   onHosts?(hosts: string[]): void;
   /** How the phone is connected changed: null while there is no session. */
   onRoute?(route: LinkRoute | null): void;
+  /** Active wire transport changed ("direct", "peer", "relay", or null). */
+  onTransport?(transport: LinkTransport | null): void;
+  /** Optional WebRTC peer transport ("peer-v1"); `false` or omitted keeps relay-only away from LAN. */
+  peer?: PeerOptions | false;
   /** While connected through the relay, the first wait before looking for a direct address (default 5 s). Each wait after doubles. */
   probeMs?: number;
   /** The longest wait between direct probes (default 60 s). */
@@ -656,9 +691,21 @@ export class LinkClient {
   private supportsPush = false;
   /** Whether the computer streams a follow on a direct address ("sync-stream-v1"), once it has said. */
   private supportsStream = false;
+  /** Whether the computer supports optional WebRTC peer transport ("peer-v1"), once it has said. */
+  private supportsPeer = false;
   /** Until when a direct follow is not tried: a stream that could not open or went silent polls instead. */
   private streamOffUntil = 0;
   private pushSession: Session | null = null;
+  /** Active wire transport for the current session ("direct", "peer", "relay", or null). */
+  transport: LinkTransport | null = null;
+  peerState: PeerState = "idle";
+  private activePeer: { session: Session; peer: PeerClient; unsub: () => void } | null = null;
+  private peerNegotiating: { session: Session; controller: AbortController } | null = null;
+  private peerRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  private peerRetryAfter = 0;
+  private peerBackoffMs: number;
+  private readonly peerRetryMs: number;
+  private readonly peerMaxRetryMs: number;
   /** Whether the computer sends text in chunks ("text-chunks-v1"), once it has said. */
   private supportsChunks: boolean | undefined;
   private supportsTextWatch = false;
@@ -696,6 +743,161 @@ export class LinkClient {
     this.probeMs = options.probeMs ?? 5_000;
     this.probeMaxMs = Math.max(this.probeMs, options.probeMaxMs ?? 60_000);
     this.probeDelay = this.probeMs;
+    const peerOpt = options.peer && typeof options.peer === "object" ? options.peer : null;
+    this.peerRetryMs = peerOpt?.retryMs ?? DEFAULT_PEER_RETRY_MS;
+    this.peerMaxRetryMs = Math.max(this.peerRetryMs, peerOpt?.maxRetryMs ?? DEFAULT_PEER_MAX_RETRY_MS);
+    this.peerBackoffMs = this.peerRetryMs;
+  }
+
+  private get peerConfig(): PeerOptions | null {
+    const peer = this.options.peer;
+    if (!peer || peer.enabled === false || !peer.adapter) return null;
+    return peer;
+  }
+
+  private setTransport(next: LinkTransport | null) {
+    if (this.transport === next) return;
+    this.transport = next;
+    this.options.onTransport?.(next);
+  }
+
+  private setPeerState(next: PeerState) {
+    if (this.peerState === next) return;
+    this.peerState = next;
+    this.peerConfig?.onState?.(next);
+  }
+
+  private syncTransport() {
+    const next: LinkTransport | null = !this.session
+      ? null
+      : this.route === "direct"
+        ? "direct"
+        : this.activePeer?.session === this.session && this.activePeer.peer.open
+          ? "peer"
+          : "relay";
+    this.setTransport(next);
+  }
+
+  private clearPeerRetry() {
+    if (this.peerRetryTimer) {
+      clearTimeout(this.peerRetryTimer);
+      this.peerRetryTimer = undefined;
+    }
+  }
+
+  private schedulePeerRetry() {
+    this.clearPeerRetry();
+    if (!this.running || this.resting || !this.session || this.route !== "relay" || !this.supportsPeer || !this.peerConfig) return;
+    if (this.activePeer || this.peerNegotiating) return;
+    const delay = Math.max(0, this.peerRetryAfter - Date.now());
+    this.peerRetryTimer = setTimeout(() => {
+      this.peerRetryTimer = undefined;
+      this.maybeUpgradePeer(this.session);
+    }, delay);
+    if (typeof this.peerRetryTimer === "object" && this.peerRetryTimer && "unref" in this.peerRetryTimer) {
+      (this.peerRetryTimer as { unref?: () => void }).unref?.();
+    }
+  }
+
+  private closePeer(reason: string, backOff = false) {
+    this.clearPeerRetry();
+    if (this.peerNegotiating) {
+      const pending = this.peerNegotiating;
+      this.peerNegotiating = null;
+      pending.controller.abort();
+    }
+    if (this.activePeer) {
+      const current = this.activePeer;
+      this.activePeer = null;
+      current.unsub();
+      current.peer.close(reason, true);
+    }
+    if (backOff) {
+      this.peerRetryAfter = Date.now() + this.peerBackoffMs;
+      this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
+      this.setPeerState("failed");
+      this.syncTransport();
+      this.schedulePeerRetry();
+    } else {
+      this.setPeerState("idle");
+      this.syncTransport();
+    }
+  }
+
+  private handlePeerDrop(peer: PeerClient, backOff: boolean) {
+    if (this.activePeer?.peer !== peer) return;
+    const current = this.activePeer;
+    this.activePeer = null;
+    current.unsub();
+    if (backOff) {
+      this.peerRetryAfter = Date.now() + this.peerBackoffMs;
+      this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
+      this.setPeerState("failed");
+      this.syncTransport();
+      this.schedulePeerRetry();
+    } else {
+      this.setPeerState("idle");
+      this.syncTransport();
+    }
+  }
+
+  private maybeUpgradePeer(session: Session | null = this.session) {
+    const cfg = this.peerConfig;
+    if (!cfg || !this.running || this.resting || !session || this.session !== session) return;
+    // Direct LAN/tailnet is always preferred; peer only upgrades a relay session.
+    if (routeOf(session) !== "relay" || !this.supportsPeer) return;
+    if (this.activePeer?.session === session && this.activePeer.peer.open) return;
+    if (this.peerNegotiating?.session === session) return;
+    if (Date.now() < this.peerRetryAfter) {
+      this.schedulePeerRetry();
+      return;
+    }
+    void this.upgradePeer(session, this.lifetime, cfg);
+  }
+
+  private async upgradePeer(session: Session, lifetime: object | null, cfg: PeerOptions) {
+    if (!lifetime || !cfg.adapter) return;
+    const controller = new AbortController();
+    this.peerNegotiating = { session, controller };
+    this.clearPeerRetry();
+    this.setPeerState("connecting");
+    try {
+      const peer = await PeerClient.connect({
+        adapter: cfg.adapter,
+        relayHost: relayHostOf(session.host),
+        options: cfg,
+        signal: controller.signal,
+        signaling: {
+          config: (sig) => this.request<PeerConfigResponse>("link.peer.config", [], 8_000, sig, session, undefined, true),
+          offer: (input, sig) => this.request<PeerOfferResponse>("link.peer.offer", [input], 12_000, sig, session, undefined, true),
+          candidate: (input, sig) => this.request<PeerCandidateResponse>("link.peer.candidate", [input], 8_000, sig, session, undefined, true),
+          close: (input) => this.request("link.peer.close", [input], 4_000, undefined, session, undefined, true),
+        },
+      });
+      if (this.peerNegotiating?.controller === controller) this.peerNegotiating = null;
+      if (this.lifetime !== lifetime || !this.running || this.resting || this.session !== session || routeOf(session) !== "relay" || controller.signal.aborted) {
+        peer.close("superseded", true);
+        return;
+      }
+      this.peerBackoffMs = this.peerRetryMs;
+      this.peerRetryAfter = 0;
+      const unsub = peer.onClose(() => this.handlePeerDrop(peer, true));
+      this.activePeer = { session, peer, unsub };
+      this.setPeerState("open");
+      this.syncTransport();
+      // Move the waiting relay follow onto the open WebRTC DataChannel immediately.
+      if (this.wakeCheck === null) this.poll?.abort();
+    } catch (error) {
+      if (this.peerNegotiating?.controller === controller) this.peerNegotiating = null;
+      if (this.lifetime !== lifetime || !this.running || this.resting || this.session !== session || controller.signal.aborted) {
+        this.setPeerState("idle");
+        return;
+      }
+      this.peerRetryAfter = Date.now() + this.peerBackoffMs;
+      this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
+      this.setPeerState("failed");
+      if (!(error instanceof PeerDisabledError)) this.schedulePeerRetry();
+    }
   }
 
   /** Starts following the computer. Keeps trying while it can't be reached. */
@@ -715,7 +917,9 @@ export class LinkClient {
   }
 
   stop() {
-    this.endPush();
+    if (this.activePeer && this.pushSession === this.activePeer.session) this.pushSession = null;
+    else this.endPush();
+    this.closePeer("stop", false);
     this.running = false;
     this.wakeCheck = null;
     this.lifetime = null;
@@ -731,6 +935,7 @@ export class LinkClient {
     this.wakeUp?.();
     this.session = null;
     this.setRoute(null);
+    this.syncTransport();
   }
   /**
    * Try again now: the app came to the front, the network changed, or the user tapped refresh. The
@@ -742,7 +947,14 @@ export class LinkClient {
   wake(reason?: "network" | "retry") {
     if (!this.lifetime) return;
     // On another network, or a manual retry, an address that failed gets a fresh try.
-    if (reason === "network" || reason === "retry") this.distrusted.clear();
+    if (reason === "network" || reason === "retry") {
+      this.distrusted.clear();
+      this.peerBackoffMs = this.peerRetryMs;
+      this.peerRetryAfter = 0;
+    }
+    if (reason === "network" && (this.activePeer || this.peerNegotiating)) {
+      this.closePeer("network-change", false);
+    }
     // A manual retry while offline shows as connecting again until the next attempt settles.
     if (reason === "retry" && this.state === "offline") this.setState("connecting");
     // A burst of lifecycle events must not keep aborting the check and moving its deadline.
@@ -765,8 +977,10 @@ export class LinkClient {
    */
   rest() {
     if (!this.lifetime || this.resting) return;
-    this.endPush();
+    if (this.activePeer && this.pushSession === this.activePeer.session) this.pushSession = null;
+    else this.endPush();
     this.resting = true;
+    this.closePeer("rest", false);
     this.wakeCheck = null;
     this.cancelFollowOpen();
     this.probing = null;
@@ -835,9 +1049,16 @@ export class LinkClient {
   private useSession(session: Session | null) {
     // A concurrent call can renew the session while the old follow is still waiting.
     if (this.session && this.session !== session) this.poll?.abort();
+    if (this.activePeer && this.activePeer.session !== session) {
+      if (this.pushSession === this.activePeer.session) this.pushSession = null;
+      this.closePeer("session-change", false);
+    } else if (this.peerNegotiating && this.peerNegotiating.session !== session) {
+      this.closePeer("session-change", false);
+    }
     if (this.pushSession && this.pushSession !== session) this.endPush();
     this.session = session;
     this.setRoute(routeOf(session));
+    this.syncTransport();
   }
 
   private setRoute(route: LinkRoute | null) {
@@ -1008,6 +1229,7 @@ export class LinkClient {
       this.supportsChatPageDeltas = undefined;
       this.supportsPush = false;
       this.supportsStream = false;
+      this.supportsPeer = false;
       this.supportsChunks = undefined;
     }
     this.useSession(candidate.session);
@@ -1020,39 +1242,57 @@ export class LinkClient {
     }
   }
 
-  private async request<T>(method: string, args: unknown[], timeout: number, signal: AbortSignal | undefined, session: Session, onNews?: (news: SyncNews) => void): Promise<T> {
+  private async request<T>(method: string, args: unknown[], timeout: number, signal: AbortSignal | undefined, session: Session, onNews?: (news: SyncNews) => void, forceBase = false): Promise<T> {
     if (signal?.aborted) throw new Error("The request was cancelled");
     const seq = ++session.seq;
     const sealed = seal(session.toHost, seqNonce(seq), utf8(JSON.stringify({ m: method, a: args })), "rpc:" + session.id);
+    const wire = concat(seqBytes(seq), sealed);
+    const peer = !forceBase && !isBaseOnlyMethod(method) && this.activePeer?.session === session && this.activePeer.peer.open
+      ? this.activePeer.peer
+      : null;
     let first = true;
     const body = await timed(timeout, signal, async (inner, renew) => {
-      const response = await this.options.fetch("http://" + session.host + PREFIX + "rpc", {
-        method: "POST",
-        headers: { "content-type": "application/octet-stream", "x-botkins-session": session.id },
-        body: concat(seqBytes(seq), sealed),
-        signal: inner,
-        ...(onNews && { onPart: (part: Uint8Array) => {
-          if (inner.aborted || this.session !== session) return;
-          if (part.length < 24) throw new Retry();
-          const view = new DataView(part.buffer, part.byteOffset, 8);
-          const counter = view.getUint32(0) * 0x100000000 + view.getUint32(4);
-          if (!Number.isSafeInteger(counter) || counter <= session.pushCounter || (!first && counter !== session.pushCounter + 1)) throw new Retry();
-          const aad = "push:" + session.id + ":" + seq + ":" + (first ? "first" : "more");
-          let news: SyncNews;
-          try {
-            count("linkMessages");
-            count("linkBytes", part.length);
-            const plain = measure("decryptMs", () => openText(session.toPhone, pushNonce(counter), part.subarray(8), aad));
-            news = measure("parseMs", () => JSON.parse(plain));
-          } catch {
-            throw new Retry();
+      const onPart = onNews ? (part: Uint8Array) => {
+        if (inner.aborted || this.session !== session) return;
+        if (part.length < 24) throw new Retry();
+        const view = new DataView(part.buffer, part.byteOffset, 8);
+        const counter = view.getUint32(0) * 0x100000000 + view.getUint32(4);
+        if (!Number.isSafeInteger(counter) || counter <= session.pushCounter || (!first && counter !== session.pushCounter + 1)) throw new Retry();
+        const aad = "push:" + session.id + ":" + seq + ":" + (first ? "first" : "more");
+        let news: SyncNews;
+        try {
+          count("linkMessages");
+          count("linkBytes", part.length);
+          const plain = measure("decryptMs", () => openText(session.toPhone, pushNonce(counter), part.subarray(8), aad));
+          news = measure("parseMs", () => JSON.parse(plain));
+        } catch {
+          throw new Retry();
+        }
+        session.pushCounter = counter;
+        first = false;
+        renew();
+        onNews(news);
+      } : undefined;
+      let response: FetchResponse;
+      if (peer) {
+        try {
+          response = await peer.request(session.id, wire, inner, onPart);
+        } catch (error) {
+          if (error instanceof PeerTransportError) {
+            this.handlePeerDrop(peer, true);
+            throw new PeerFallback(error.beforeSend);
           }
-          session.pushCounter = counter;
-          first = false;
-          renew();
-          onNews(news);
-        } }),
-      });
+          throw error;
+        }
+      } else {
+        response = await this.options.fetch("http://" + session.host + PREFIX + "rpc", {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream", "x-botkins-session": session.id },
+          body: wire,
+          signal: inner,
+          ...(onPart && { onPart }),
+        });
+      }
       // Only a caller that still owns this request can retire its session.
       if (response.status === 401) throw new SessionExpired();
       if (response.status === 403) {
@@ -1092,6 +1332,11 @@ export class LinkClient {
         if (error instanceof LinkError) throw error;
         if (!signal?.aborted) {
           const canRetry = this.lifetime === lifetime && attempt < 2;
+          if (error instanceof PeerFallback) {
+            // Peer DataChannel dropped; keep the underlying relay session intact and retry only if safe.
+            if ((error.beforeSend || replayable) && canRetry) continue;
+            throw new LinkError("offline", "The computer's reply was lost. Your action may have gone through.");
+          }
           if (error instanceof SessionExpired) {
             if (this.session === session) this.useSession(null);
             // The host refused the session before dispatch.
@@ -1456,14 +1701,17 @@ export class LinkClient {
             }
           }
         }
-        // Pushed parts on one channel: the relay's socket, or on a direct address a streamed answer
-        // ("sync-stream-v1"). A wake's quick check always polls, and so does a direct path whose stream failed.
+        // Pushed parts on one channel: an open WebRTC peer DataChannel, the relay's socket, or on a
+        // direct address a streamed answer ("sync-stream-v1"). A wake's quick check always polls.
         const transport = this.options.fetch as { supportsPush?: boolean; supportsStream?: boolean };
         const route = routeOf(session);
-        const push = !quick && (route === "relay"
-          ? this.supportsPush && transport.supportsPush === true
-          : this.supportsStream && transport.supportsStream === true && Date.now() >= this.streamOffUntil);
-        const streaming = push && route === "direct";
+        const onPeer = this.activePeer?.session === session && this.activePeer.peer.open;
+        const push = !quick && (onPeer
+          ? true
+          : route === "relay"
+            ? this.supportsPush && transport.supportsPush === true
+            : this.supportsStream && transport.supportsStream === true && Date.now() >= this.streamOffUntil);
+        const streaming = push && route === "direct" && !onPeer;
         let streamed = false;
         const accept = (news: SyncNews) => {
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
@@ -1484,6 +1732,7 @@ export class LinkClient {
             if (meta) {
               this.supportsPush = meta.capabilities?.includes("sync-push-v1") === true;
               this.supportsStream = meta.capabilities?.includes("sync-stream-v1") === true;
+              this.supportsPeer = meta.capabilities?.includes(PEER_CAPABILITY) === true;
               this.supportsTextWatch = meta.capabilities?.includes("text-watch-v1") === true;
               this.supportsChunks = meta.capabilities?.includes("text-chunks-v1") === true;
               this.supportsStepDeltas = meta.capabilities?.includes("run-step-deltas-v1") === true;
@@ -1514,6 +1763,7 @@ export class LinkClient {
           failures = 0;
           retried = false;
           this.options.onSync?.();
+          this.maybeUpgradePeer(session);
         };
         const args = { epoch: this.epoch, have: ackedHave, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(requestChatPageDeltas && { chatPages: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
         if (push) this.pushSession = session;
@@ -1538,6 +1788,11 @@ export class LinkClient {
           // stream. Poll on this path for a while. A stream that worked and then broke is a lost
           // connection, handled below like any other.
           const stalled = error instanceof Error && error.name === "AbortError";
+          if (onPeer && !poll.signal.aborted && stalled) {
+            this.closePeer("follow-stalled", true);
+            if (this.pushSession === session) this.pushSession = null;
+            throw new PeerFallback(false);
+          }
           if (streaming && !poll.signal.aborted && !(error instanceof Retry) && (error instanceof StreamUnavailable || !streamed || stalled)) {
             this.streamOffUntil = Date.now() + STREAM_RETRY_MS;
             if (this.pushSession === session) this.pushSession = null;
@@ -1555,6 +1810,10 @@ export class LinkClient {
         if (this.lifetime !== lifetime) break;
         // Cut short on purpose (the watched chats changed, or the app went to rest), or a session to renew: go again.
         if (poll.signal.aborted || this.resting) continue;
+        if (error instanceof PeerFallback) {
+          this.pushSession = null;
+          continue;
+        }
         if (error instanceof SessionExpired) this.pushSession = null;
         // Renew a forgotten session or repair a missing delta once. Repeated refusals must back off.
         if (error instanceof Retry && !retried) {
