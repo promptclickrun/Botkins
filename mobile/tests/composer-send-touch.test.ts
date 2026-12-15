@@ -12,11 +12,11 @@ import * as rail from "../src/features/chat/rail";
 import { mount, phoneModule } from "./render-phone";
 
 type RenderedProps = Record<string, unknown>;
+const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
 // Reanimated's chainable layout animation builder, as a stand-in.
 const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn });
 
 function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown>; suggestions?: Record<string, unknown> } = {}) {
-  const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   const hapticCalls = { tap: 0, select: 0 };
 
   const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
@@ -149,6 +149,32 @@ function flattenStyle(style: unknown): Record<string, unknown> {
   if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
   return typeof style === "object" ? (style as Record<string, unknown>) : {};
 }
+
+test("picking an external agent inserts a leading Inbox address, never a record attachment", async t => {
+  const { botOptions } = phoneModule("../src/features/chat/Suggestions", {
+    "lucide-react-native": iconProxy, "react-native": { StyleSheet: {} }, "react-native-gesture-handler": {},
+    "./compose": compose, "@/state/link": { api: {} }, "@/ui": {},
+  });
+  const { ComposerMod } = loadComposer({ suggestions: {
+    botOptions, useMentionables: () => ({ data: { externalNames: ["Gus", "Pat"] } }),
+  } });
+  const inputRef = createRef();
+  let current = "";
+  function Draft() {
+    const [value, onChange] = useState("");
+    current = value;
+    return el(ComposerMod.Composer, { chatId: "test", botId: "pip", bots: new Map(), model: { name: "Model", provider: "copilot" }, value, onChange, inputRef, onSend: async () => true, keyboardProgress: { value: 1 } });
+  }
+  const screen = await mount(el(Draft));
+  t.after(screen.unmount);
+  const input = () => screen.root.root.findByProps({ testID: "composer-input" });
+  await act(async () => input().props.onFocus());
+  await act(async () => input().props.onChangeText("@gu"));
+  const menu = screen.root.root.findByType("SuggestionList" as never).props;
+  assert.equal(menu.options.length, 1);
+  await act(async () => menu.onPick(menu.options[0]));
+  assert.equal(current, "@Gus ");
+});
 
 test("typed and picked skills share one native run, offer options and delete in one edit", async t => {
   const alarm = { name: "alarm", command: "alarm", kind: "Skill", options: [{ name: "at", hint: "<time>", description: "Schedule" }] };
@@ -414,7 +440,6 @@ test("attachment chips stay clipped inside the glass when many files are attache
 });
 
 test("SuggestionList rows use RNGH ScrollView and Touchable so first tap attaches /, @, and # items immediately", async (t) => {
-  const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   let haptics = 0;
   const SuggestionsMod = phoneModule("../src/features/chat/Suggestions", {
     "lucide-react-native": iconProxy,

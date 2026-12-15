@@ -131,6 +131,12 @@ export function buildMentionOptions({
     }
   }
 
+  if (sigil === "@") {
+    for (const name of data?.externalNames ?? []) {
+      if (hit(name)) out.push({ key: "external:" + name, group: "Teammates", name: "@" + name,
+        hint: "External agent", token: "@" + name, kind: "bot" });
+    }
+  }
   const projects = (data?.projects ?? []).filter((p) => hit(p.name, p.hint));
   for (const p of ranked(projects).sort((a, b) => Number(!!b.current) - Number(!!a.current))) {
     out.push({

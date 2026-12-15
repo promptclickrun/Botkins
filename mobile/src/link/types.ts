@@ -666,6 +666,7 @@ export type ChatCardActionResult = {
 export type MentionInput = { kind: "project" | "board" | "task"; id: string } | { kind: "file" | "wiki"; path: string };
 /** What can be mentioned in a chat (the computer's own list). Files are the bot's workspace and the project folder. */
 export type Mentionables = {
+  externalNames?: string[];
   projects: { id: string; name: string; hint: string; current?: boolean }[];
   tasks?: { id: string; title: string; kind: TaskKind; status: TaskStatus | "archived"; priority: TaskPriority; projectId?: string; hint: string }[];
   wiki: { path: string; title: string; hint: string; modified: number }[];
