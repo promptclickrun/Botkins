@@ -26,6 +26,11 @@ const line = { variantId, quantity: 2 };
 const secret = /privateCart|privateCheckout|privateBuyer|https?:\/\/[^"/]+\/|secret@example|CartLine|access_token/;
 const ucp = (...caps) => ({ version, capabilities: Object.fromEntries(caps.map((c) => [`dev.ucp.shopping.${c}`, [{ version }]])) });
 
+test("Shopify agent profile declares an empty handler map for catalog negotiation", () => {
+  // Shopify rejects even search_catalog with 422 profile_malformed if this key is absent.
+  assert.deepEqual(profile.ucp.payment_handlers, {});
+});
+
 // Wire fixtures use Shopify's Storefront Catalog, Cart MCP and Checkout MCP
 // envelopes, including the two simultaneous messages in checkout-errors.md.
 function fixture(t) {
