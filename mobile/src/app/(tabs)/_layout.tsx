@@ -1,8 +1,9 @@
 import { useWaitingCount } from "@/features/home/useWorkAccess";
+import { InboxTabPress } from "@/features/home/inboxTab";
 import { type Href, Tabs, router, useSegments } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
@@ -29,7 +30,7 @@ const icons = {
   all: { sf: { default: "square.grid.2x2", selected: "square.grid.2x2.fill" }, md: "apps" },
 } as const;
 
-type BarTab = { id: TabId; title: string; hidden: boolean; count: number; icon: (typeof icons)[keyof typeof icons] };
+type BarTab = { id: TabId; title: string; hidden: boolean; count: number; icon: (typeof icons)[keyof typeof icons]; listeners?: { tabPress: () => void } };
 const routeName = (id: TabId) => id === "projects" ? "studio" : id;
 
 /** A floating bottom bar on tablets: on iPad UIKit would place native regular-width tabs at the top, and Android tablets and foldables get the same bar. */
@@ -59,8 +60,8 @@ function IPadTabs({ tabs }: { tabs: BarTab[] }) {
         borderTopWidth: 0, backgroundColor: "transparent",
       },
     }}>
-      {tabs.map(({ id, title, hidden, count, icon }) => (
-        <Tabs.Screen key={id} name={routeName(id)} options={{
+      {tabs.map(({ id, title, hidden, count, icon, listeners }) => (
+        <Tabs.Screen key={id} name={routeName(id)} listeners={listeners} options={{
           title, hidden, tabBarBadge: count || undefined,
           tabBarIcon: ({ focused, color }) => (
             <SymbolView name={{ ios: icon.sf[focused ? "selected" : "default"], android: icon.md }} size={22} tintColor={color} />
@@ -103,6 +104,7 @@ export default function TabsLayout() {
   // Pins sync with the sidebar. The start screen and All have phone-only positions.
   const layout = usePrefs((prefs) => prefs.barLayout);
   const brief = usePrefs((prefs) => prefs.mainChat === "brief");
+  const [inboxPress, pressInbox] = useState(0);
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   // The Main tab is named for the bot it shows, when that is one short word (botTabLabel).
   const homeBot = usePrefs((prefs) => prefs.homeBot);
@@ -129,13 +131,13 @@ export default function TabsLayout() {
   const tabs = order.map(id => ({
     id, title: titles[id], count: counts[id] ?? 0,
     icon: icons[id === "index" && brief ? "brief" : id],
+    listeners: id === "index" && brief ? { tabPress: () => pressInbox(n => n + 1) } : undefined,
     hidden: id !== "index" && id !== "all" && !on(id),
   }));
-  if (tablet) return <IPadTabs tabs={tabs} />;
-  return (
+  const barView = tablet ? <IPadTabs tabs={tabs} /> : (
     <NativeTabs key={order.join()} tintColor={colors.accent} backgroundColor={hasBackdrop ? undefined : colors.canvas} badgeBackgroundColor={badge.background} badgeTextColor={badge.text}>
-      {tabs.map(({ id, title, hidden, count, icon }) => (
-        <NativeTabs.Trigger key={id} name={routeName(id)} hidden={hidden} disableScrollToTop>
+      {tabs.map(({ id, title, hidden, count, icon, listeners }) => (
+        <NativeTabs.Trigger key={id} name={routeName(id)} hidden={hidden} listeners={listeners} disableScrollToTop>
           <NativeTabs.Trigger.Label>{title}</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon {...icon} />
           {count > 0 && <NativeTabs.Trigger.Badge>{String(count)}</NativeTabs.Trigger.Badge>}
@@ -143,4 +145,5 @@ export default function TabsLayout() {
       ))}
     </NativeTabs>
   );
+  return <InboxTabPress value={inboxPress}>{barView}</InboxTabPress>;
 }

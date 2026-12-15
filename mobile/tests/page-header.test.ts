@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, createContext, createElement as el } from "react";
+import { act, createContext, createElement as el, useImperativeHandle } from "react";
 import { mount, phoneModule } from "./render-phone";
 
 test("discarding a draft defers follow-up navigation and cannot pop a different screen", async t => {
@@ -29,13 +29,13 @@ test("discarding a draft defers follow-up navigation and cannot pop a different 
   assert.deepEqual(events, ["disable", "back", "chat"]);
 });
 
-function page(backdrop: string, pushedTab = false) {
+function page(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "KeyboardScroll") {
   return phoneModule("../src/ui/Screen", {
     "expo-router": { useScrollToTop() {}, Stack: { Screen: "NativeOptions" } },
     "./pageRoot": { usePageRoot: () => pushedTab },
     "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
     "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" } },
-    "react-native-keyboard-controller": { KeyboardAwareScrollView: "KeyboardScroll" },
+    "react-native-keyboard-controller": { KeyboardAwareScrollView },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
     "./useShape": { useShape: () => ({ left: 0, right: 0, tabRoom: 64 }) },
     "./List": { WrapRows: createContext(false) }, "./Backdrop": { BackdropLayer: "Backdrop" },
@@ -79,4 +79,19 @@ test("a pinned picker clears only a transparent native bar and leaves the list f
     assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
     assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
   }
+});
+
+test("a new Inbox tab press scrolls the mounted keyboard-aware page to zero, while refresh preserves position", async t => {
+  const moves: object[] = [];
+  const Page = page("clean", false, ({ ref, children }) => {
+    useImperativeHandle(ref, () => ({ scrollTo: (target: object) => moves.push(target) }));
+    return children;
+  });
+  const render = (press: number) => el(Page, { tab: true, keyboard: true, quietLink: true, viewKey: String(press) }, el("Rows"));
+  const screen = await mount(render(0));
+  t.after(screen.unmount);
+  await act(async () => screen.root.update(render(0)));
+  assert.deepEqual(moves, []);
+  await act(async () => screen.root.update(render(1)));
+  assert.deepEqual(moves, [{ y: 0, animated: false }]);
 });
