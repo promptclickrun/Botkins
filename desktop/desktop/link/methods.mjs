@@ -178,6 +178,12 @@ export const CHANNEL_METHODS = [
   "channelPairList", "channelPairApprove", "channelPairDeny",
   "channelTest", "channelLogs", "channelNotifyDestinations",
 ];
+/** Personal contact and addresses ("wallet-profile-v1"), independent of Stripe Link. */
+export const WALLET_PROFILE_METHODS = ["walletProfile", "walletSaveProfile"];
+/** Native shop checkout permissions and orders ("shop-wallet-v1", desktop/src/shared/shopWallet.ts). Owner devices only. */
+export const SHOP_WALLET_METHODS = ["shopWalletStatus", "shopWalletAction"];
+const SHOP_WALLET_ACTIONS = ["connect", "disconnect", "refresh", "grant", "revoke", "verify"];
+const SHOP_PERIODS = ["week", "month", "total"];
 /** Link Agent Wallet & payments ("payments-v1", desktop/link-wallet.mjs). Strictly owner-only; tokens never leave the host. */
 export const PAYMENT_METHODS = [
   "linkWalletStatus",
@@ -271,6 +277,8 @@ export const REMOTE_METHODS = new Set([
   ...WORKFLOW_METHODS,
   // Channel Hooks ("channels-v1"): strictly owner-only.
   ...CHANNEL_METHODS,
+  ...WALLET_PROFILE_METHODS,
+  ...SHOP_WALLET_METHODS,
   // Link Agent Wallet & payments ("payments-v1"): strictly owner-only.
   ...PAYMENT_METHODS,
   "saveTask", "moveTask", "startTask", "deleteTask", "reviewTask", "interjectTask", "taskNotes",
@@ -1174,6 +1182,45 @@ export function remoteArgs(method, args, context = {}) {
           : [];
     }
     return [repo.trim().toLowerCase(), out];
+  }
+  if (method === "walletProfile") {
+    if (args.length) refuse("walletProfile takes no arguments.");
+    return [];
+  }
+  if (method === "walletSaveProfile") {
+    const [profile] = args;
+    if (args.length !== 1 || !plain(profile) || !only(profile, ["revision", "contact", "addresses", "defaultAddressId"]) ||
+        !Number.isSafeInteger(profile.revision) || profile.revision < 0 ||
+        !plain(profile.contact) || !only(profile.contact, ["name", "email", "phone"]) ||
+        !Object.values(profile.contact).every(value => typeof value === "string") ||
+        !Array.isArray(profile.addresses) || !profile.addresses.every(address => plain(address) &&
+          only(address, ["id", "label", "name", "line1", "line2", "city", "region", "postalCode", "country"]) &&
+          Object.values(address).every(value => typeof value === "string")) ||
+        !(profile.defaultAddressId === null || typeof profile.defaultAddressId === "string")) {
+      refuse("Send one complete Wallet profile.");
+    }
+    return [profile];
+  }
+  if (method === "shopWalletStatus") {
+    if (args.length) refuse("shopWalletStatus takes no arguments.");
+    return [];
+  }
+  if (method === "shopWalletAction") {
+    const [input] = args;
+    const word = (value, max) => typeof value === "string" && value.trim() !== "" && value.length <= max && !value.includes("\0");
+    const amount = (value) => Number.isSafeInteger(value) && value > 0;
+    if (args.length !== 1 || !plain(input) || !SHOP_WALLET_ACTIONS.includes(input.action) ||
+        !Object.keys(input).every((key) => ["action", "id", "shop", "currency", "limit", "perOrder", "period", "intent"].includes(key)) ||
+        (input.id !== undefined && !word(input.id, 200)) ||
+        (input.shop !== undefined && !word(input.shop, 200)) ||
+        (input.currency !== undefined && !/^[A-Za-z]{3}$/.test(input.currency)) ||
+        (input.limit !== undefined && !amount(input.limit)) ||
+        (input.perOrder !== undefined && !amount(input.perOrder)) ||
+        (input.period !== undefined && !SHOP_PERIODS.includes(input.period)) ||
+        (input.intent !== undefined && !word(input.intent, 2000))) {
+      refuse("Send one Wallet shop action.");
+    }
+    return [{ ...input }];
   }
   if (method === "linkWalletStatus") {
     const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};

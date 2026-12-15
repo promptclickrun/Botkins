@@ -26,6 +26,7 @@ import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences, syncRemotePrefere
 import { remoteWindow } from "./remote-window.mjs";
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
 import { qrPath } from "./link/index.mjs";
+import { SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
 import {
   activeSettingsHostId,
   checkSettingsTarget,
@@ -1671,6 +1672,7 @@ else
           DICTATION_IPC_ALLOWLIST.has(name);
         if (!isMainSender && !isQuickChatSender && !isDictationSender)
           throw new Error("Unknown window");
+        if (!isMainSender && (WALLET_PROFILE_METHODS.includes(name) || SHOP_WALLET_METHODS.includes(name))) throw new Error("Open Wallet in the main window.");
         // While another computer is in use, the window's calls go there. Calls about this window
         // itself stay here; synced settings update both local and remote hosts.
         const here = await remoteHere.call(name, args, settingsHost);

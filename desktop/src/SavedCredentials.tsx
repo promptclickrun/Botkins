@@ -42,6 +42,7 @@ import type {
   RecipientGrant,
   SavedCredential,
   SavedCredentialInput,
+  State,
 } from "./types";
 import { connectorShortLabel, recipientChannelLabel } from "./shared/permissions";
 import { useAsk } from "./Pages";
@@ -51,6 +52,10 @@ import { ProtonManagerRow, ProtonPassSheet, protonCalls } from "./ProtonPassSetu
 import { isUnsharedProtonVault, useProtonSetup } from "./proton-pass";
 import { LinkWalletSection } from "./LinkWalletSection";
 import { splitWallet } from "./shared/wallet";
+import { walletProfileAccess } from "./shared/walletProfile";
+import { WalletProfileRows } from "./WalletProfileRows";
+import { ShopWalletRows } from "./ShopWalletRows";
+import { shopCapability } from "./shared/shopWalletForm";
 import "./savedcredentials.css";
 
 const api = window.botkins;
@@ -173,7 +178,7 @@ export function CredentialsIntro() {
   );
 }
 
-export default function SavedCredentials({ remote }: { remote?: { id: string; name: string } } = {}) {
+export default function SavedCredentials({ remote, owner }: { remote?: NonNullable<State["remote"]>["using"]; owner: boolean }) {
   const [managers, setManagers] = useState<PasswordManagerStatus[] | null>();
   const [checking, setChecking] = useState(false);
   const [list, setList] = useState<{ locked?: boolean; entries: SavedCredential[] }>();
@@ -308,6 +313,7 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
     }
   }
   const locked = !!list?.locked;
+  const profileAccess = remote ? walletProfileAccess(!!remote.member, remote.capabilities) : "open";
   const { cards, remaining } = splitWallet(list?.entries ?? []);
   return (
     <>
@@ -443,6 +449,16 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
               </div>
             );
           })
+        )}
+        {wallet && list && !locked && profileAccess !== "hidden" && (!remote || remote.state === "online") && (
+          remote && profileAccess === "update"
+            ? <UpdateHost name={remote.name} hostId={remote.id} what="manage contact and shipping addresses" />
+            : <WalletProfileRows />
+        )}
+        {wallet && list && !locked && owner && !remote?.member && (!remote || remote.state === "online") && (
+          remote && !remote.capabilities?.includes(shopCapability)
+            ? <UpdateHost name={remote.name} hostId={remote.id} what="manage Shop orders" />
+            : <ShopWalletRows />
         )}
       </Group>
       ))}

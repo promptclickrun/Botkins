@@ -2,6 +2,7 @@ import { A2UI_BOTKINS_CATALOG_ID, A2UI_VERSION } from "./link/a2ui.mjs";
 import { formatMinorUnits, normalizeCardBrand } from "./link-wallet.mjs";
 
 const badges = {
+  scheduled: ["Approved for later", "accent"],
   approved: ["Link approved", "accent"], requires_action: ["Action needed", "warning"],
   submitting: ["Submitting", "accent"], submitted: ["Checking order", "warning"],
   ordered: ["Ordered", "positive"], filled: ["Filled", "accent"], uncertain: ["Check with merchant", "warning"],
@@ -13,7 +14,7 @@ const badges = {
 // errors, approval URLs, request ids, or the virtual credential into the card.
 export function buildPaymentApprovalA2uiMessages({
   surfaceId, order, amount, currency, merchant, fundingSource, intent, test, status, note,
-  isUpdate = false, canReview, canCancel, orderId, acp, localCard,
+  isUpdate = false, canReview, canCancel, orderId, acp, localCard, plan,
 }) {
   const money = (value) => formatMinorUnits(value, currency);
   const [label, tone] = badges[status] ?? ["Waiting for approval", "accent"];
@@ -46,9 +47,10 @@ export function buildPaymentApprovalA2uiMessages({
   add({ id: "amount_metric", component: "Metric", label: `Total · ${currency.toUpperCase()}${test ? " · Test mode" : ""}`, value: money(amount) });
   if (!localCard) text("funding", funding, "caption");
   if (orderId) text("receipt", `Order ${orderId}`);
+  if (orderId && !localCard && !test) text("protections", "Check Link Activity or your confirmation email for purchase protection eligibility and claim deadlines.", "caption");
   if (note) text("note", note, "caption");
   if (localCard && canCancel && status === "created") {
-    text("intent", "Would you like to buy this order? Choose a card and approve in Wallet to pay.");
+    text("intent", plan ? plan.notice : "Would you like to buy this order? Choose a card and approve in Wallet to pay.");
     button("payment_wallet", "Yes, review in Wallet", "primary");
   } else if (canReview) {
     const prompt = intent === "purchase"
@@ -57,10 +59,10 @@ export function buildPaymentApprovalA2uiMessages({
     text("intent", prompt);
     button("payment_review", "Review in Link", "primary", { prompt, confirmLabel: "Review in Link", cancelLabel: "Back", tone: "warning" });
   }
-  if (canCancel) button("payment_cancel", localCard ? "No, cancel" : "Cancel", "default", {
+  if (canCancel) button("payment_cancel", status === "scheduled" ? "Cancel plan" : localCard ? "No, cancel" : "Cancel", "default", {
     prompt: "Cancel this payment request?", confirmLabel: "Cancel request", cancelLabel: "Keep request", tone: "negative",
   });
-  if (!acp && order?.checkoutId && !["ordered", "canceled", "expired", "denied", "superseded"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
+  if (!acp && order?.checkoutId && !["ordered", "canceled", "expired", "denied", "superseded", "scheduled"].includes(status)) button("payment_show_browser", "Show browser", "borderless");
   return [
     ...(!isUpdate ? [{ version: A2UI_VERSION, createSurface: { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID } }] : []),
     { version: A2UI_VERSION, updateComponents: { surfaceId, components } },
@@ -73,7 +75,7 @@ export function missingWalletField(required, card) {
   if (required.includes("postalCode") && !card.postalCode?.trim()) return "Add the billing postal code in Wallet or choose another card.";
 }
 
-export function walletReview({ bot, order, currency, amount, requiredCardFields }, review, cards) {
+export function walletReview({ bot, order, currency, amount, requiredCardFields, plan }, review, cards) {
   const money = value => formatMinorUnits(value, currency);
   const choices = cards.map(({ key, entry, cvv }) => {
     const { brand, last4, cardholderName, billingZip } = entry.card;
@@ -99,7 +101,8 @@ export function walletReview({ bot, order, currency, amount, requiredCardFields 
     if (!repeated.has(`${choice.brand}:${choice.last4}`)) delete choice.nickname;
   }
   return {
-    review, agent: bot.name, merchant: order.merchantName, origin: order.origin, delivery: order.delivery,
+    review, agent: bot.name, merchant: order.merchantName, origin: order.origin,
+    delivery: plan ? `${order.delivery}\n${plan.notice}` : order.delivery, ...(plan && { scheduled: true }),
     total: `${money(amount)} ${currency.toUpperCase()}`,
     items: order.lineItems.map(item => ({
       label: [item.name, item.variant, item.sku].filter(Boolean).join(" · "),

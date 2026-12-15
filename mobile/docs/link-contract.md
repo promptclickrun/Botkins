@@ -8,6 +8,18 @@ A host serves many clients at once. Each client has its own credential. Pairing 
 
 Owner-only `simulators.frame` can include `inputMode` (`touch`, `actions`, `preparing`, or `unavailable`) and `inputError` from the computer running the device. Missing mode means legacy tap/swipe. Only when the Link host advertises `simulator-touch-v1` and the frame says `touch`, send `simulators.input` actions `{kind:"touch", phase:"begin"|"move"|"end"|"cancel", gestureId, x, y}`. Use a fresh 1-64 character ASCII alphanumeric, dash or underscore ID per contact and normalized coordinates in the displayed image. Serialize each contact, coalesce pending moves, and release on cancellation or disconnect. A successful frame does not acknowledge input.
 
+### Private Wallet profile
+
+Only the owner's phone or desktop can call `walletProfile()` and `walletSaveProfile(profile)` on the selected Settings computer. Require `wallet-profile-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` covers Stripe Link and does not imply profile support. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.
+
+Both calls return `WalletProfile` from `desktop/src/shared/walletProfile.ts`: `revision`, `contact`, `addresses`, and `defaultAddressId`. Save the complete profile with the revision you read. If the revision is stale, reload before saving again. Send these details only in the sealed call and reply. Keep them out of sync parts, logs, chat, agent tools, and the terminal control socket.
+
+### Shop wallet
+
+Only the owner's phone or desktop can call `shopWalletStatus()` and `shopWalletAction(input)` on the selected Settings computer. Require `shop-wallet-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` and `wallet-profile-v1` do not imply it. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.
+
+Both calls return `ShopWalletStatus` from `desktop/src/shared/shopWallet.ts`. `input` is one `ShopWalletAction`: `action` is `connect`, `disconnect`, `refresh`, `grant`, `revoke`, or `verify`, with `id`, `shop`, `currency`, `limit`, `perOrder`, `period`, and `intent` as that action needs. Amounts are positive integers in minor units. Open `approvalUrl` only on the owner's tapping device, and never copy it to chat, surfaces, or the model. Tokens never leave the host. Keep both calls out of agent tools and the terminal control socket.
+
 ### Private Link checkout reviews
 
 Only the owner can act on a host-issued payment review. On an explicit Review in Link tap, a client that can open Link locally sends `context: { openOnDevice: true }` with the existing `chat.a2uiAction` event. Only the matching `route: "payment"` reply may carry `reviewUrl`. The client checks the Link origin and opens the URL on the tapping device. Never copy that URL to chat, a surface, history, analytics, or the model. Clients that do not request a local link keep the host opening behavior. A tap is not approval: the host verifies the spend with Link and checks the order again before any purchase.

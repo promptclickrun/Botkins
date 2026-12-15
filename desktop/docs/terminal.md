@@ -1402,6 +1402,7 @@ This does not protect against a person who is root on the computer while it runs
 The terminal host runs the workspace without an Electron window. These features depend on the host and its display.
 
 - Viewing and controlling the screen from a phone, unless the service has an X11 display. See [A screen without Docker](#a-screen-without-docker).
+- Only the owner's desktop app or paired phone can read or change Wallet contact details and addresses. Neither `botkins payments` nor the control socket gives agents or terminal users access to the profile.
 - Unlocking a password manager, choosing one of its items, linking a saved credential to a field of it, attaching saved credentials to a workflow step (`workflowCredentialChoices` / `config.credentials`), and using a saved credential by reference. The owner agreed to this on 2026-11-21: "nothing that reaches a saved secret runs from the command line, so unlocking a password manager and using a saved credential by reference stay in the window and on the phone." These need a person at the app, because the terminal host's socket cannot know that a person is there.
 - The app window draws side panes, HTML apps and the website viewer. A phone draws its own side panes. On a Linux host with Chromium and an X11 display, the bot can fill an approved credential into the browser on that screen.
 - File and folder dialogs, opening a file or a link on the computer, and the clipboard. A phone uses the calls that need no dialog.

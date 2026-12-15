@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AgentPayments } from "../desktop/agent-payments.mjs";
+import { Vault } from "../desktop/vault.mjs";
+import { walletSaveProfile } from "../desktop/wallet-profile.mjs";
 import { deviceCall } from "../desktop/device-call.mjs";
 import { createServer } from "node:http";
 import { Credentials } from "../desktop/link/credentials.mjs";
@@ -237,6 +239,39 @@ test("review opens only on the tapping device without embedding a URL or implici
   assert.equal(f.seen.fills.length, 0);
 });
 
+test('Shopify native checkout waits for the Wallet sheet and submits exactly once',async t=>{
+  const f=fixture(t);
+  const {ShopWallet}=await import('../desktop/shop-wallet.mjs');
+  const service=f.ws.shopWallet=new ShopWallet(f.ws);
+  t.after(()=>service.close());
+  f.ws.vault=new Vault(f.dir); f.ws.canControlBrowser=()=>false; f.ws.browser={source:()=>f.bridge};
+  const ops=[];
+  const doc={id:'gid://shopify/Checkout/456',status:'ready_for_complete',currency:'USD',totals:[{type:'total',amount:3500}],
+    payment:{instruments:[{id:'chosen',type:'card',selected:true,display:{brand:'Visa',last_digits:'9876'}}]},
+    line_items:[{item:{title:'Book',price:3500,id:'gid://shopify/ProductVariant/555'},quantity:1}]};
+  f.bridge.paymentShopCheckout=async(device,p)=>{
+    assert.equal(device,'native'); assert.equal(p.tabId,7);ops.push(p.operation);
+    if(p.operation==='get_checkout')return doc;
+    assert.deepEqual(p.expected,doc);
+    return {...doc,status:'completed',order:{id:'gid://shopify/Order/17'}};
+  };
+  const request=f.tools.payment_request({...f.args,currency:'usd',credentialType:'shop_pay'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(ops,['get_checkout']);
+  const second=await f.tools.payment_request({...f.args,currency:'usd',credentialType:'shop_pay'});
+  assert.equal(JSON.parse(second).status,'review_in_progress');
+  await assert.rejects(f.tools.payment_request(f.args),/current Shop review/);
+  const event=context=>f.act('payment_wallet','owner',{context});
+  const view=event({openWallet:true}).walletReview;
+  assert.equal(view.cards[0].last4,'9876');
+  const approval={review:view.review,decision:'approve',card:view.cards[0].key};
+  event(approval);
+  assert.throws(()=>event(approval));
+  assert.equal(JSON.parse(await request).orderId,'17');
+  assert.deepEqual(ops,['get_checkout','get_checkout','get_checkout','complete_checkout']);
+  assert.equal((await service.status()).orders[0].status,'ordered');
+});
+
 async function withWallet(f) {
   const store = new Credentials({ dir: f.dir, searchPath: [] });
   const card = { brand: "Visa", expiryMonth: "12", expiryYear: "2099" };
@@ -250,6 +285,123 @@ async function withWallet(f) {
   const approve = (view, actor) => event({ review: view.review, decision: "approve", card: view.cards[1].key }, actor);
   return { open, approve, event, store, id, other };
 }
+
+async function planned(t, agent = false) {
+  const f = fixture(t);
+  const { open, approve, store, id } = await withWallet(f);
+  f.ws.vault = new Vault(f.dir);
+  f.chat.botId = f.bot.id;
+  f.ws.state.chats = [f.chat]; f.ws.state.bots = [f.bot];
+  f.ws.notify = () => {}; f.ws.policyFor = () => "always";
+  const principal = { id: "agent1", status: "active", credentials: [{status:"active"}], profile: {name:"Courier"} };
+  f.ws.inbox = { principals: { principal: () => principal, mayReceive: () => ({ ok:true }) }, service: {host: {canRequest: () => true}} };
+  const plans = f.payments.plans;
+  let now = Date.now(); plans.now = f.payments.now = () => now;
+  t.after(() => { plans.close(); f.payments.receipts.close(); });
+  const plan = { maxAmount: 3500, ...(agent ? { principalId: principal.id } : { executeAt: new Date(now + 60000).toISOString() }) };
+  const pending = f.tools.payment_request({ ...f.args, plan });
+  await new Promise(resolve => setImmediate(resolve));
+  const view = open();
+  assert.equal(view.scheduled, true);
+  assert.match(view.delivery, agent ? /Courier/ : /Submit once/);
+  approve(view);
+  const result = JSON.parse(await pending);
+  assert.equal(result.status, "scheduled"); assert.equal(result.ordered, false);
+  assert.equal(f.seen.fills.length, 0);
+  f.ws.active.clear();
+  return { ...f, plans, result, principal, store, id, advance: ms => { now += ms; } };
+}
+
+test("Wallet executes only the exact scheduled purchase once after the requesting turn ends", async t => {
+  const f = await planned(t);
+  await f.plans.drain(); assert.equal(f.seen.fills.length, 0);
+  f.advance(60001);
+  await Promise.all([f.plans.drain(), f.plans.drain()]);
+  assert.equal(f.seen.fills.length, 1);
+  assert.match(f.chat.messages.at(-1).text, /order-17/);
+  assert.equal(f.plans.jobs.size, 0);
+  await assert.rejects(f.plans.run(f.result.planId));
+});
+
+test("changed terms, card edits, cancellation and expiry stop a planned purchase", async t => {
+  for (const change of ["order", "card", "cancel", "expire"]) {
+    const f = await planned(t);
+    if (change === "order") f.checkout.delivery = "Changed";
+    if (change === "card") await f.store.save({ id: f.id, name: "Edited" });
+    if (change === "cancel") f.act("payment_cancel");
+    f.advance(change === "expire" ? 3600000 : 60001);
+    await f.plans.drain();
+    assert.equal(f.seen.fills.length, 0, change);
+    assert.equal(f.plans.jobs.size, 0);
+  }
+});
+
+test("only the named external principal may trigger the one reviewed order", async t => {
+  const f = await planned(t, true);
+  const api = { principalId: "agent1", authorize: () => ({ok:true}) };
+  const other = { ...api, principalId: "agent2" };
+  assert.deepEqual(f.plans.list(other).plans, []);
+  assert.equal(f.plans.list(api).plans.length, 1);
+  await assert.rejects(f.plans.run(f.result.planId, other));
+  const result = await f.plans.run(f.result.planId, api);
+  assert.equal(result.status, "ordered");
+  await assert.rejects(f.plans.run(f.result.planId, api));
+  assert.equal(f.seen.fills.length, 1);
+});
+
+test("merchant-saved card refusal opens the existing tab and never starts a spend", async t => {
+  const f = fixture(t);
+  const panel = { id: "screen1", kind: "screen" };
+  f.ws.sidepane = { pane: () => ({panels:[]}), add: () => panel, front: () => ({opened:true}) };
+  f.ws.canControlBrowser = () => true;
+  f.ws.policyFor = () => "always";
+  f.ws.workingTab = { target(browser,tabId){this.source={browser,tabId,page:{live:()=>true}};}, pause: async target => target };
+  f.bridge.paymentInspect = async () => ({supported:false,refusalCode:"saved_card_only",tabId:7});
+  const result = JSON.parse(await f.tools.payment_request(f.args));
+  assert.equal(result.status,"manual_step"); assert.equal(result.handoff.tabId,7);
+  assert.equal(f.seen.created.length,0); assert.equal(f.seen.fills.length,0);
+});
+
+test("payment_profile uses only the selected contact, tab, origin and current revision", async t => {
+  const f = fixture(t);
+  f.ws.vault = new Vault(f.dir);
+  const profile = walletSaveProfile(f.ws, { revision:0, contact:{name:"Example Buyer",email:"person@example.test",phone:""}, addresses:[],defaultAddressId:null });
+  const check = JSON.parse(await f.tools.payment_profile({action:"check"}));
+  assert.equal(check.revision, profile.revision);
+  assert.doesNotMatch(JSON.stringify(check), /person@example/);
+  let calls = 0;
+  f.bridge.paymentProfileFill = async (id, payload) => {
+    assert.equal(id,"native"); assert.equal(payload.contact.name, "Example Buyer"); assert.equal(payload.address,null);
+    calls++; return { contactFilled:2, addressFilled:0 };
+  };
+  const args = {action:"fill",fields:"contact", origin:f.args.merchantUrl, tabId:7, revision:check.revision};
+  await assert.rejects(f.tools.payment_profile({...args, revision:0}));
+  await assert.rejects(f.tools.payment_profile({...args, origin:"https://other.example"}));
+  const result = JSON.parse(await f.tools.payment_profile(args));
+  assert.equal(result.contactFilled,2); assert.equal(result.submitted,false); assert.equal(calls,1);
+});
+
+test("scheduled plans survive recreation and revoked agents cannot purchase", async t => {
+  const f = await planned(t);
+  f.plans.close();
+  const recovered = new AgentPayments(f.ws, { linkWallet: f.wallet, browserTools: f.bridge, now: f.payments.now });
+  t.after(() => { recovered.plans.close(); recovered.receipts.close(); });
+  recovered.plans.recover(); assert.equal(recovered.plans.jobs.size, 1);
+  f.advance(61000); await recovered.plans.drain();
+  assert.equal(f.seen.fills.length, 1);
+  const delegated = await planned(t, true);
+  delegated.principal.status = "revoked";
+  const result = await delegated.plans.run(delegated.result.planId, { principalId: "agent1", authorize: () => ({ ok:true }) });
+  assert.equal(result.ordered, false); assert.equal(delegated.seen.fills.length, 0);
+});
+
+test("Link preserves JPY minor units and only compares limits in the same currency", () => {
+  const info = { agent_wallet_spend_limits: { currency: "USD", daily: { remaining: 100 } } };
+  assert.doesNotThrow(() => link.checkSpendEligibility(info, 1000, "jpy"));
+  assert.throws(() => link.checkSpendEligibility(info, 1000, "usd"), {code:"daily_limit_exceeded"});
+  info.agent_wallet_spend_limits.daily.currency = "JPY";
+  assert.throws(() => link.checkSpendEligibility(info, 1000, "jpy"), {code:"daily_limit_exceeded"});
+});
 
 test("Wallet blocks indistinguishable cards and keeps nicknames private", async t => {
   const f = fixture(t);

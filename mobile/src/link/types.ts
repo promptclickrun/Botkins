@@ -11,6 +11,10 @@ import type {
   ExternalSetupPrefs,
 } from "../../../desktop/src/shared/externalAgents";
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
+import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+export type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { ShopWalletAction, ShopWalletStatus } from "../../../desktop/src/shared/shopWallet";
+export type { ShopOrder, ShopPeriod, ShopPermission, ShopWalletAction, ShopWalletStatus } from "../../../desktop/src/shared/shopWallet";
 import type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "../../../desktop/src/shared/recipeDrafts";
 export type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftInstallOptions, MarketRecipeDraftInstallResult } from "../../../desktop/src/shared/recipeDrafts";
 import type { InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
@@ -2546,6 +2550,8 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
+ * "wallet-profile-v1" (the owner's contact details and addresses, independent of Stripe Link),
+ * "shop-wallet-v1" (owner-only native shop checkout: per-shop spending permissions and orders, in minor units),
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
  * "pr-panel-v2" (the same details with mergeability, labels, reviewers, totals, check links and a timeline),
  * "screen-v1", "prs-v1", "uploads-v1", "relay-v1" (the computer keeps a relay open, so a phone away
@@ -4574,6 +4580,13 @@ export type Calls = {
   spaceToolScopes(spaceId?: string): Record<string, unknown>;
   /** Sets or clears one Space's connector scope (inherit, off, read, write). */
   setSpaceToolScope(spaceId: string, target: string, level: "inherit" | "off" | "read" | "write"): Record<string, unknown>;
+  /** Owner devices only. The profile travels in these calls, never in a sync part. */
+  walletProfile(): WalletProfile;
+  walletSaveProfile(profile: WalletProfile): WalletProfile;
+  /** Owner devices only ("shop-wallet-v1"). Native shop checkout status, spending permissions and recent orders (never tokens). */
+  shopWalletStatus(): ShopWalletStatus;
+  /** Owner devices only ("shop-wallet-v1"). Connects, grants, revokes or verifies, then returns the new status. */
+  shopWalletAction(input: ShopWalletAction): ShopWalletStatus;
   /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
   linkWalletStatus(options?: { refresh?: boolean }): LinkWalletStatus;
   /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */

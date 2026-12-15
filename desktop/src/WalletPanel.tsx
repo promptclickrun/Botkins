@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CreditCard, LockKeyhole } from "lucide-react";
 import { Sheet } from "./SettingsRows";
 import { DecisionPages } from "./DecisionPages";
+import { RichText } from "./RichText";
 import { initialWalletCard, type WalletSheet } from "./shared/paymentReview";
 import "./wallet.css";
 
@@ -17,7 +18,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
         <strong className="wallet-total">Total <span>{view.total}</span></strong>
         <button type="button" className="set-button" onClick={deny}>Deny</button>
         <button type="button" className="set-button primary" disabled={!selected || !last} onClick={() => decide(selected)}>
-          <LockKeyhole size={15} aria-hidden /> Pay {view.total}
+          <LockKeyhole size={15} aria-hidden /> {view.scheduled ? "Approve for later" : "Pay"} {view.total}
         </button>
       </>
     }>
@@ -27,12 +28,13 @@ export function WalletPanel({ view, decide }: WalletSheet) {
           <strong>{view.merchant}</strong>
           <span>{view.origin}</span>
         </div>
-        <DecisionPages onLastPage={setLast} label="Order details">
+        <DecisionPages review={!!view.disclosures?.length} onLastPage={setLast} label="Order details">
           {view.items.length > 1 && <button type="button" aria-expanded={items} onClick={() => showItems(!items)}>{items ? "Hide" : "Show"} items ({view.items.length})</button>}
           {items && view.items.map((item, index) => (
             <div key={index} className="decision-item"><span>{item.label}<small>{item.detail}</small></span><b>{item.amount}</b></div>
           ))}
         <section className="decision-summary"><small>Delivery or pickup</small>{view.delivery}</section>
+        {view.disclosures?.map((text, index) => <RichText key={index} text={text} />)}
         <div data-page-group="" role="radiogroup" aria-label="Pay with Wallet">
           {view.cards.map(card => (
             <label className="decision-item" key={card.key}>

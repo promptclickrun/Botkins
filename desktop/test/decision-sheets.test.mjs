@@ -118,9 +118,13 @@ test("desktop decision sheets", async (t) => {
       merchant: "Field Press", origin: "fieldpress.example", total: "$48.20", agent: "Alfie", delivery: "Pickup",
       cards: [{ key: "first", brand: "visa", last4: "4242" }, { key: "second", brand: "visa", last4: "2222" }],
       items: [{ label: "Trail print", detail: "Oak", amount: "$48.20" }], costs: [],
+      disclosures: ["**Final sale** ![Logo](https://example.invalid/logo.png)", "*Pickup only*"],
     }));
     const pay = button("Pay $48.20");
     await pay.waitFor();
+    assert.equal(await page.locator(".wallet-review strong").filter({ hasText: "Final sale" }).count(), 1);
+    assert.equal(await page.locator(".wallet-review em").textContent(), "Pickup only");
+    assert.equal(await page.locator(".wallet-review img").count(), 0);
     assert.ok(await pay.isDisabled());
     const card = page.getByRole("radio", { name: /4242/ });
     if (!await card.isVisible()) await button("Next page").click();

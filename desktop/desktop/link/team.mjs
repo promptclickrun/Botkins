@@ -684,6 +684,10 @@ const POLICY = {
   channelTest: "owner",
   channelLogs: "owner",
   channelNotifyDestinations: "owner",
+  walletProfile: "owner",
+  walletSaveProfile: "owner",
+  shopWalletStatus: "owner",
+  shopWalletAction: "owner",
   // Link Agent Wallet & payments ("payments-v1"): strictly owner-only.
   linkWalletStatus: "owner",
   linkWalletConnectStart: "owner",
@@ -1659,6 +1663,7 @@ export const OWNER_DEVICE_ONLY = new Set([
   "link.credentials.protonPassInstall", "link.credentials.protonPassSignInStart", "link.credentials.protonPassSignInRead",
   "link.credentials.protonPassSignInInput", "link.credentials.protonPassSignInCancel", "link.credentials.protonPassDisconnect",
   "credentials", "removeCredential", "workflowCredentialChoices",
+  "walletProfile", "walletSaveProfile", "shopWalletStatus", "shopWalletAction",
   // A provider's key for image generation: set from the owner's phone or computer.
   "images.setKey",
   "nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeSetWholeComputer", "nodeSetExecMode",

@@ -3,7 +3,7 @@ import { Modal, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CheckCircle2, ChevronDown, ChevronRight, Circle, CreditCard, Package, ShoppingBag } from "lucide-react-native";
 import { Frame, Pair } from "./request/parts";
-import { Button, radius, space, T, Tap, useTheme } from "@/ui";
+import { Button, Markdown, radius, space, T, Tap, useTheme } from "@/ui";
 import { initialWalletCard, type WalletSheet } from "../../../../desktop/src/shared/paymentReview";
 
 export function WalletPanel({ view, decide }: WalletSheet) {
@@ -16,7 +16,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
   const amountRow = fontScale > 1.35 ? styles.stacked : styles.row;
   const labelStyle = fontScale > 1.35 ? undefined : styles.flex;
   const inset = { backgroundColor: colors.sunken, borderRadius: radius.lg, paddingHorizontal: space.md, paddingVertical: space.sm };
-  const pay = `Pay ${view.total}`;
+  const pay = `${view.scheduled ? "Approve for later" : "Pay"} ${view.total}`;
   const [fees, showFees] = useState(false);
   const deny = () => decide(null);
   const disclosure = (title: string, expanded: boolean, toggle: () => void) => {
@@ -58,6 +58,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
               </View>
             ))}
             <View style={[styles.row, inset]}><Package size={20} color={colors.ink} /><View style={styles.flex}><T variant="subhead" color="muted">Delivery or pickup</T><T>{view.delivery}</T></View></View>
+            {view.disclosures?.map((text, index) => <Markdown key={index} text={text} />)}
             {view.cards.length > 1 && <T variant="headline">Pay with Wallet</T>}
             {view.cards.map(card => {
               const checked = selected === card.key;

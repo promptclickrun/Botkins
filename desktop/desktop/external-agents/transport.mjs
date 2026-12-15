@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { z } from "zod";
-import { INBOX_VERSION, parse } from "../external-inbox/contract.mjs";
+import { INBOX_VERSION, InboxError, parse } from "../external-inbox/contract.mjs";
 import { failure, registerInbox } from "./inbox-api.mjs";
 import { mcp, parseError } from "./mcp.mjs";
 import { registerNotifications } from "./notifications.mjs";
@@ -57,6 +57,17 @@ export async function listenExternal(workspace, port, install, peers) {
     routes.set(key, handle);
   };
   registerInbox(register);
+  if (workspace.agentPayments?.plans) {
+    register("POST", "/v1/purchases/plans", ({ api, body }) => {
+      parse(z.strictObject({}), body);
+      return workspace.agentPayments.plans.list(api);
+    });
+    register("POST", "/v1/purchases/execute", async ({ api, body }) => {
+      const { id } = parse(z.strictObject({ id: z.uuidv4() }), body);
+      try { return await workspace.agentPayments.plans.run(id, api); }
+      catch { throw new InboxError("FORBIDDEN", "This order plan is unavailable."); }
+    });
+  }
   register("POST", endpoints.mcp, mcp);
   registerA2A(register);
   const principals = workspace.inbox.principals.externalApi();

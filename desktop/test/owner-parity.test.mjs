@@ -285,12 +285,16 @@ test("a member's window is refused the owner's calls here, before anything is se
   assert.equal((await remote.checkTeamJoin(pending.id)).status, "approved");
   remote.use(remote.list()[0].id);
   await until("the member's view", () => remote.state === "online" && remote.parts.meta);
-  for (const name of ["passwordManagers", "unlockPasswordManager", "saveSavedCredential", "team", "startPhonePairing", "nodeSetup", "resetVault", "setVoiceKey"])
+  for (const name of ["passwordManagers", "unlockPasswordManager", "saveSavedCredential", "team", "startPhonePairing", "nodeSetup", "resetVault", "setVoiceKey", "walletProfile", "walletSaveProfile", "shopWalletStatus", "shopWalletAction"])
     await assert.rejects(remote.call(name, []), { message: "Only the owner can do that." }, name);
   // Sent around the window's guard, the computer refuses as well.
   await assert.rejects(remote.client.call("link.credentials.unlock", "bitwarden", { password: "x" }), /Only the owner/);
   await assert.rejects(remote.client.call("nodeSetup", {}), /Only the owner/);
   await assert.rejects(remote.client.call("link.host.status"), /Only the owner/);
+  await assert.rejects(remote.client.call("walletProfile"), /Only the owner/);
+  await assert.rejects(remote.client.call("walletSaveProfile", {}), /Only the owner/);
+  await assert.rejects(remote.client.call("shopWalletStatus"), /Only the owner/);
+  await assert.rejects(remote.client.call("shopWalletAction", { action: "grant", shop: "example.com", currency: "USD", limit: 100, perOrder: 100, period: "total" }), /Only the owner/);
 });
 
 test("an owner's computer manages the other computer's phones, relay and team, and an older computer says to update it", async (t) => {
@@ -317,6 +321,18 @@ test("an owner's computer manages the other computer's phones, relay and team, a
   // A computer that doesn't name a call's capability: the window says to update it, never "only on that computer".
   remote.parts.meta = { ...remote.parts.meta, capabilities: remote.parts.meta.capabilities.filter((c) => c !== "owner-host-v1") };
   await assert.rejects(remote.call("phoneLink", []), { message: /^Update .+ to do this from here\.$/ });
+  for (const capabilities of [["payments-v1", "credentials-v1", "wallet-profile-v1"], undefined]) {
+    remote.parts.meta = { ...remote.parts.meta, capabilities };
+    for (const name of ["shopWalletStatus", "shopWalletAction"]) {
+      await assert.rejects(remote.call(name, []), { message: /^Update .+ to do this from here\.$/ });
+    }
+  }
+  for (const capabilities of [["payments-v1", "credentials-v1"], undefined]) {
+    remote.parts.meta = { ...remote.parts.meta, capabilities };
+    for (const name of ["walletProfile", "walletSaveProfile"]) {
+      await assert.rejects(remote.call(name, []), { message: /^Update .+ to do this from here\.$/ });
+    }
+  }
   await assert.rejects(remote.call("openChatPath", []), { message: /^Choose This computer to do that here, or do it on .+\.$/ });
   await assert.rejects(remote.call("noSuchCallYet", []), { message: /^Update .+ to do this from here\.$/ });
 });

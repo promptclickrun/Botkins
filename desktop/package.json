@@ -2,6 +2,10 @@
   "license": "MIT",
   "name": "botkins-desktop",
   "productName": "Botkins",
+  "botkinsShop": {
+    "clientId": "dba38688ae3a6a9f075169e6c0086802",
+    "exchangeUrl": "https://auth.botkins.app/shop/v1"
+  },
   "version": "0.17.77",
   "private": true,
   "type": "module",

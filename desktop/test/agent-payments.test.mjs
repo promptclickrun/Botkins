@@ -528,7 +528,7 @@ test("Payment tools are strictly withheld in routines, tasks, workflows, helpers
   const offered = payments.tools(bot, privateChat, {}, privateTask);
   assert.deepEqual(
     offered.map((t) => t.name).sort(),
-    ["payment_cancel", "payment_fill", "payment_request", "payment_status"],
+    ["payment_cancel", "payment_fill", "payment_profile", "payment_request", "payment_status"],
   );
 
   // Withheld contexts

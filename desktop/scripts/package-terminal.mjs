@@ -53,8 +53,9 @@ export function build({ out, only = TARGETS, npm = process.env.npm_execpath, log
       // A gadget's Botkin is drawn from the design kit beside the link (desktop/link/botkin-svg.mjs).
       for (const item of ["customize.js", "motion", "avatars"]) cpSync(join(root, "design", "botkins-kit", item), join(stage, "design", "botkins-kit", item), { recursive: true });
       // The command line's own package: what it is, how it starts, and what it needs.
-      const { name: packageName, version, license, type, bin, dependencies, repository, description } = pkg;
-      writeFileSync(join(stage, "package.json"), JSON.stringify({ name: packageName.replace(/-desktop$/, "-terminal"), version, description, license, private: true, type, bin, dependencies, repository }, null, 2) + "\n");
+      const { name: packageName, version, license, type, bin, dependencies, repository, description, botkinsShop } = pkg;
+      writeFileSync(join(stage, "package.json"), JSON.stringify({ name: packageName.replace(/-desktop$/, "-terminal"), version, description, license, private: true, type, bin, dependencies, repository,
+        ...(botkinsShop && { botkinsShop: { clientId: botkinsShop.clientId, exchangeUrl: botkinsShop.exchangeUrl } }) }, null, 2) + "\n");
       copyFileSync(join(root, "package-lock.json"), join(stage, "package-lock.json"));
       copyFileSync(join(root, "install", "botkins"), join(stage, "bin", "botkins"));
       chmodSync(join(stage, "bin", "botkins"), 0o755);

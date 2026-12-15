@@ -46,7 +46,9 @@ standIn("../src/state/keep", {
   },
 });
 standIn("../src/link/client", {
-  LinkError: class extends Error {},
+  LinkError: class extends Error {
+    constructor(readonly code: string, message: string) { super(message); }
+  },
   LinkClient: class {
     constructor(private pairing: { serverId: string }, options: Options) { clients.set(pairing.serverId, options); }
     async call(method: string) {
@@ -134,6 +136,23 @@ test("All computers reads only owner reports and a named member gets no usage ca
   assert.equal(result.report.totals.turns, 1);
   await assert.rejects(loadUnifiedUsage(7, undefined, "h2"));
   assert.deepEqual(usageReads, ["h1"]);
+});
+
+test("Wallet calls require the selected computer's own capability before sending profile data", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const { boot, api, callHost } = load("../src/state/link");
+  await boot();
+  const profile = { revision: 0, contact: { name: "Example", email: "", phone: "" }, addresses: [], defaultAddressId: null };
+  clients.get("h1")!.onParts({ meta: { serverId: "h1", capabilities: ["wallet-profile-v1"] } });
+  Object.assign(prefs, { settingsHost: "h2" });
+  t.after(() => { prefs.settingsHost = null; });
+  for (const capabilities of [undefined, ["payments-v1"]]) {
+    clients.get("h2")!.onParts({ meta: { serverId: "h2", capabilities } });
+    const update = { code: "remote", message: /Update.*Wallet/ };
+    await assert.rejects(api.walletProfile(), update);
+    await assert.rejects(api.walletSaveProfile(profile), update);
+    await assert.rejects(callHost("h2", "walletSaveProfile", profile), update);
+  }
 });
 
 test("late route and address callbacks cannot update a replacement pool", async () => {
