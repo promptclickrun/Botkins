@@ -243,7 +243,8 @@ that the whole queue is clear.
 The optional `mission` field contains display labels, titles, counts and local navigation IDs.
 Private chat titles can appear on the Home Screen. Message bodies, answers and task results
 are not copied into this field. WidgetKit privacy redaction hides the details. After 15 minutes
-without a fresh snapshot the timeline replaces activity with a sync prompt. Open Botkins to
+without a fresh snapshot the timeline drops live claims and shows the last sync time and any
+completed outcome. On disconnect only a still-paired owner's outcome can remain. Open Botkins to
 refresh it. iOS controls reload timing; the extension never connects to the host itself.
 
 A tap opens the featured chat, card, task, workflow run or node approval via `open/mission`.

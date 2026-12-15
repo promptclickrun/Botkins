@@ -11,10 +11,18 @@ type Signal = {
   target: Target; time: number;
 };
 export type Mission = {
-  at: number; state: "needs-you" | "working" | "completed" | "idle";
+  at: number; state: "needs-you" | "working" | "completed" | "idle" | "offline";
   waiting: number; working: number; partial: boolean;
   focus?: Signal; outcome?: Signal; computer: string;
 };
+
+/** Disconnects retire live claims immediately. Only a still-paired owner's completed work survives. */
+export function offlineMission(previous: Mission | undefined, eligible: ReadonlySet<string>): Mission | undefined {
+  if (!previous) return;
+  const outcome = previous.state === "completed" ? previous.focus : previous.outcome;
+  if (!outcome || !eligible.has(outcome.host)) return;
+  return { at: previous.at, state: "offline", waiting: 0, working: 0, partial: true, outcome, computer: outcome.computer };
+}
 
 const line = (value: string) => Array.from(value.replace(/\s+/g, " ").trim()).slice(0, 80).join("");
 type Source = { host: string; member: boolean; parts: Partial<PhoneParts> };

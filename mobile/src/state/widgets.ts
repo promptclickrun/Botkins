@@ -13,7 +13,7 @@ import { createCoalescedPacer, WIDGET_MIN_INTERVAL_MS, WIDGET_QUIET_MS } from ".
 import { isSavedStorageLocked, isUnifiedActive, pooledEntries } from "./link";
 import { loadProviderUsage, providerUsageNow, watchProviderUsage } from "./providerUsage";
 import { type QuietLive, useApp } from "./store";
-import { missionSnapshot } from "./mission";
+import { missionSnapshot, offlineMission } from "./mission";
 import { hostOfId, unscopeId, unscopeValueForHost } from "./unified";
 import { changedKinds, computerPart, panelParts, type WidgetPrints, type WidgetSnapshot, widgetPrints, widgetWrite, withComputer } from "./widgetData";
 
@@ -122,7 +122,9 @@ function snapshotNow(): WidgetSnapshot | undefined {
       if (!keepIds.includes(id)) delete computers[id];
       else if (!owners.has(id) && part.widgets) computers[id] = { ...part, widgets: undefined };
     }
-    kept = { ...kept, computers, mission: undefined };
+    const eligible = isUnifiedActive() ? pooledEntries().map(e => e.pairing.serverId) : pairing ? [pairing.serverId] : [];
+    const history = offlineMission(kept.mission, new Set(eligible.filter(id => owners.has(id) && keepIds.includes(id))));
+    kept = { ...kept, computers, mission: history };
   }
   if (!pairing || !state.synced) return kept;
   if (isUnifiedActive()) {
@@ -152,7 +154,7 @@ function snapshotNow(): WidgetSnapshot | undefined {
       next = withComputer(next, entry.pairing.serverId, part, keepIds, now, pairing.serverId);
     }
     const mission = missionSnapshot(sources, state.unifiedHosts.filter(host => host.included !== false).length, now);
-    return next ? { ...next, inUse: pairing.serverId, mission } : next;
+    return next ? { ...next, inUse: pairing.serverId, mission: sources.length ? mission : kept?.mission } : next;
   }
   const bots = state.parts.bots ?? [];
   // A panel's widget ("spaces-v1"): the panels of the person's spaces, as the phone last read them.
@@ -173,6 +175,7 @@ function snapshotNow(): WidgetSnapshot | undefined {
   });
   if (state.link === "revoked") return kept;
   const next = withComputer(kept, pairing.serverId, part, keepIds, now);
+  next.mission = kept?.mission;
   if (state.link === "online") next.mission = missionSnapshot([{ host: pairing.serverId, member: !!pairing.member, parts: state.parts }], 1, now);
   return next;
 }

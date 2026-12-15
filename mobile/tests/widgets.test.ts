@@ -2,7 +2,7 @@
 // newest chats, plans and limits, and one part for each paired computer.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { missionSnapshot } from "../src/state/mission";
+import { missionSnapshot, offlineMission } from "../src/state/mission";
 import { missionRoute } from "../src/features/open/missionRoute";
 import { scopeId } from "../src/state/unified";
 import { changedKinds, computerPart, PANEL_WIDGET, panelHeadline, panelParts, sameSnapshot, widgetPrints, withComputer } from "../src/state/widgetData";
@@ -24,6 +24,14 @@ test("Mission ranks a private Main chat outside the previews over recent tasks, 
   assert.equal(active.focus?.target.id, main.id);
   assert.equal(active.focus?.bot, first.parts.bots[0].name);
   assert.equal(active.outcome?.target.id, task.id);
+  const history = offlineMission(active, new Set(['a']));
+  assert.equal(history?.at, active.at);
+  assert.equal(history?.state, 'offline');
+  assert.equal(history?.focus, undefined);
+  assert.equal(history?.outcome?.target.id, task.id);
+  assert.equal(history?.working, 0);
+  assert.equal(offlineMission(history, new Set()), undefined);
+  assert.deepEqual(offlineMission(history, new Set(['a'])), history);
   assert.ok(!JSON.stringify(active).includes(task.result));
   const second = source("b", { live: input().live });
   const pending = missionSnapshot([first, second], 2, NOW)!;
