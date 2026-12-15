@@ -138,7 +138,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", ALARM_CAPABILITY, BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "team-controls-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", ALARM_CAPABILITY, BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "team-controls-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "text-versions-v1", "widget-wakes-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
@@ -3661,7 +3661,7 @@ export class LinkHost extends EventEmitter {
         }
         if (delta !== undefined) {
           parts.push(JSON.stringify("text:" + chat) + ":" + JSON.stringify(delta));
-          if (advance) deliveredText.push([chat, delta]);
+          if (advance || runBases?.reuseTextVersions) deliveredText.push([chat, delta]);
         }
       }
       if (!followsReasoning) continue;
@@ -3714,10 +3714,18 @@ export class LinkHost extends EventEmitter {
     else if (deliveredChats === null) chatBases.delete("chats");
     for (const [name, sent] of deliveredChatPages) rememberChatPageBase(chatPageBases, name, sent);
     for (const [chat, sent] of deliveredReasoning) session.reasoningSent.set(chat, sent);
+    // Reuse the acknowledged map on this follow, including when another chat
+    // made progress. Dropping a key always needs a complete replacement.
+    let changes;
+    if (runBases?.reuseTextVersions && deliveredText.length && Object.keys(known).every(key => Object.hasOwn(versions, key))) {
+      changes = Object.create(null);
+      for (const name in versions) if (known[name] !== versions[name]) changes[name] = versions[name];
+    }
     advance?.(versions, deliveredText);
     session.lastNews = Date.now();
     session.watchUntil = session.lastNews + MAX_WAIT;
-    return new Json('{"epoch":' + JSON.stringify(this.epoch) + ',"v":' + JSON.stringify(versions) + ',"parts":{' + parts.join(",") + "}}", Number.isFinite(pending) ? pending : undefined);
+    const versionFields = changes ? '"v":null,"versionChanges":' + JSON.stringify(changes) : '"v":' + JSON.stringify(versions);
+    return new Json('{"epoch":' + JSON.stringify(this.epoch) + ',' + versionFields + ',"parts":{' + parts.join(",") + "}}", Number.isFinite(pending) ? pending : undefined);
   }
   follow(session, push, read, pumpMs = FOLLOW_PUMP_MS) {
     const quiet = { epoch: this.epoch, v: null, parts: {} };
@@ -3824,6 +3832,8 @@ export class LinkHost extends EventEmitter {
     this.refresh(watching, session.reasoningWatch);
     const sameEpoch = typeof epoch === "string" && epoch === this.epoch;
     let known = sameEpoch ? cleanHave(have, this.version) : Object.create(null);
+    runBases.reuseTextVersions = sameEpoch && acceptsAppends && request.reuseTextVersions === true &&
+      isPlainObject(have) && Object.keys(known).length === Object.keys(have).length;
     const cursors = acceptsAppends ? Object.assign(Object.create(null), sameEpoch ? appends : {}) : null;
     // Both routes support follows and long polls. Recompute pacing on each flush so it adapts to pressure mid-follow.
     const replyMs = () => this.replyPaceMs(via, session, push);

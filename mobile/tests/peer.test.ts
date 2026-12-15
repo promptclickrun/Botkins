@@ -23,6 +23,8 @@ import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import { parsePairingUrl } from "../src/link/pairing";
 import {
   ChunkAssembler,
+  PeerClient,
+  FRAME_PONG,
   type DataChannelLike,
   type LinkTransport,
   type PeerAdapter,
@@ -38,6 +40,47 @@ import { FakeRelay } from "./fake-relay";
 const phone = { name: "Peer phone", platform: "ios" };
 const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 const folders: string[] = [];
+test("an idle peer probes only after inactivity and stops on close", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"] });
+  let receive!: (event: unknown) => void;
+  let pings = 0;
+  const channel: DataChannelLike = {
+    readyState: "open",
+    addEventListener(type, listener) { if (type === "message") receive = listener; },
+    send() { pings++; },
+    close() {},
+  };
+  const peer = await PeerClient.connect({
+    relayHost: null,
+    adapter: { createPeerConnection: () => ({
+      iceGatheringState: "complete", addEventListener() {}, close() {},
+      createDataChannel: () => channel,
+      async createOffer() { return { type: "offer", sdp: "offer" }; },
+      async setLocalDescription() {}, async setRemoteDescription() {}, async addIceCandidate() {},
+    }) },
+    signaling: {
+      async config() { return { enabled: true, iceServers: [] }; },
+      async offer() { return { peerId: "test", answer: { type: "answer", sdp: "reply" }, done: true }; },
+      async candidate() { return { done: true }; }, async close() {},
+    },
+  });
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  const heard = () => receive({ data: encodeChunkFrames(1, new Uint8Array([FRAME_PONG, 0, 0, 0, 1]))[0] });
+  await tick(16_000);
+  assert.equal(pings, 0);
+  heard();
+  await tick(10_000);
+  assert.equal(pings, 0, "a recent incoming message proves the connection is live");
+  await tick(15_000);
+  assert.equal(pings, 1);
+  heard();
+  peer.close("rest", false);
+  await tick(60_000);
+  assert.equal(pings, 1);
+});
 after(() => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true });
 });

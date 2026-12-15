@@ -5,6 +5,28 @@ import { createFollowing, LINGER_MS } from "../src/state/following";
 import { useApp } from "../src/state/store";
 import { setup, settle } from "./smooth-link";
 
+test("a working relay rests after repeated peer failures and retries on a network change", async t => {
+  const attempts: number[] = [];
+  const { client, start, advance } = await setup(t, true, { peer: {
+    adapter: { async createPeerConnection() {
+      attempts.push(Date.now());
+      throw new Error("peer connection unavailable");
+    } },
+  } });
+  await start();
+  for (let second = 0; second < 600; second++) await advance(1000);
+  assert.equal(client.state, "online");
+  assert.ok(attempts.length >= 2 && attempts.length <= 3, "bounded retries on the same network, got " + attempts.length);
+  const before = attempts.length;
+  await client.call("models");
+  client.wake("network");
+  await advance(1000);
+  assert.equal(attempts.length, before + 1, "a new network gets an immediate attempt");
+  client.rest();
+  await advance(3_600_000);
+  assert.equal(attempts.length, before + 1);
+});
+
 for (const relay of [false, true]) {
   const route = relay ? "pushed relay updates" : "pushed direct updates";
   test("three bots on other chats produce ten " + route + " during ten seconds on Home", async (t) => {

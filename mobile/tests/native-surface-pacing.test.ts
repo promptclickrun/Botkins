@@ -441,7 +441,7 @@ test("a cold widget-only push waits for the saved offline computer and reports o
   standIn("react-native", { AppState: { currentState: "background", addEventListener() {} }, Platform: { OS: "ios" } });
   standIn("expo-application", {});
   standIn("expo-router", { router: {} });
-  let wake!: () => Promise<string>;
+  let wake!: (event?: unknown) => Promise<string>;
   standIn("expo-task-manager", { defineTask: (_name: string, handler: typeof wake) => { wake = handler; } });
   standIn("expo-notifications", { BackgroundNotificationTaskResult: { NewData: "new", NoData: "none" } });
   standIn("../src/state/keep", {});
@@ -471,16 +471,18 @@ test("a cold widget-only push waits for the saved offline computer and reports o
   const parts = { meta, bots: [], chats: [], runs: [] };
   useApp.setState({ booted: true, synced: true, pairing, pairings: [pairing, { serverId: "offline" }], parts });
   let revision = 1;
+  const prefetch: boolean[] = [];
   standIn("../src/state/link", {
     holdBackgroundLink: () => () => {}, restIfAway() {}, isSavedStorageLocked: () => false, isUnifiedActive: () => false,
-    syncForPush: async () => {
+    syncForPush: async (_ms: number, { prefetchChats = true } = {}) => {
+      prefetch.push(prefetchChats);
       useApp.setState({ parts: { ...parts, homeWidgets: [{ id: "agenda", revision }] } });
       return true;
     },
   });
   load("../src/state/push");
   const starting = load("../src/state/widgets").startWidgets();
-  const first = wake();
+  const first = wake({ data: { notification: null, data: { w: 2 }, aps: { "content-available": 1 } } });
   await flush();
   const offline = { name: "Away", at: 1, bots: [], chats: {}, models: {}, widgets: [{ id: "saved" }] };
   restore.resolve(JSON.stringify({ v: 1, computers: { offline } }));
@@ -490,6 +492,7 @@ test("a cold widget-only push waits for the saved offline computer and reports o
   assert.deepEqual(JSON.parse(written[0]!).computers.offline, offline);
   assert.equal(result, "new");
   assert.equal(await wake(), "none");
+  assert.deepEqual(prefetch, [false, true], "only an explicitly widget-only push skips chat downloads");
   revision++;
   assert.equal(await wake(), "new", "the store subscription can finish the write during sync");
   t.mock.method(console, "warn", () => {});

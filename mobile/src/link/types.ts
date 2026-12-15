@@ -2608,6 +2608,8 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * "sync-stream-v1" (sealed follow updates on one streamed direct HTTP response with x-botkins-stream: frames-v1),
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
  * "text-watch-v1" (restrict text to the conversations that display replies).
+ * "text-versions-v1" (omit unchanged version entries alongside text appends).
+ * "widget-wakes-v1" (skip custom widget content pushes when none is installed).
  * "run-summary-deltas-v1" (incremental visible run summaries with runSummaries: "delta").
  * "chat-summary-deltas-v1" (only the changed chat rows with chatSummaries: "delta", rows without `context`,
  * and a watched chat's context window alone in "context:<chatId>").
@@ -3472,7 +3474,7 @@ export type AppUpdate = {
  * "activity-all-v1". `cards: "bots"`: one per Botkin, for a computer that names only
  * "activity-bots-v1" (docs/live-cards.md).
  */
-export type PushTarget = { token: string; env: "production" | "sandbox"; start?: string; cards?: "bots" | "all" };
+export type PushTarget = { token: string; env: "production" | "sandbox"; start?: string; cards?: "bots" | "all"; customWidget?: boolean };
 /** A paired phone as the computer knows it. Tokens stay on the computer and are not in here. */
 /**
  * A device paired with the computer (`devices-v1`, "link.devices.list"): a phone, or another

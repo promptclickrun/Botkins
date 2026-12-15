@@ -35,6 +35,10 @@ async function readInstalled() {
   try {
     const next = await Activities.installedWidgets();
     const added = next.filter((kind) => !installed?.includes(kind) && missed.has(kind));
+    const custom = next.includes("BotkinsCustom");
+    if (custom !== installed?.includes("BotkinsCustom")) {
+      void import("./push").then(push => push.reportCustomWidget(custom));
+    }
     installed = next;
     if (missionRefresh) clearInterval(missionRefresh);
     missionRefresh = next.includes("BotkinsMission") ? setInterval(() => {
