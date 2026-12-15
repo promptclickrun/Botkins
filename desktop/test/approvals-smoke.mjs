@@ -59,7 +59,7 @@ try {
       (b) => b.getBoundingClientRect(),
     );
     return {
-      paged: !!el.querySelector(".decision-nav") && scroller.scrollHeight <= scroller.clientHeight,
+      scrollable: !!el.closest("dialog:modal") && scroller.scrollHeight > scroller.clientHeight,
       contained:
         rect.left >= 0 &&
         rect.right <= innerWidth &&
@@ -74,13 +74,14 @@ try {
         ),
     };
   });
-  assert.ok(geometry.paged && geometry.contained, JSON.stringify(geometry));
+  assert.ok(geometry.scrollable && geometry.contained, JSON.stringify(geometry));
   if (process.env.BOTKINS_QA_DIR) {
     mkdirSync(process.env.BOTKINS_QA_DIR, { recursive: true });
     await page.screenshot({
       path: join(process.env.BOTKINS_QA_DIR, "approval.png"),
     });
   }
+  await page.keyboard.press("Escape");
   await send("/btw Is the pending note synthetic? Respond with Yes or No.");
   await expect(page.getByRole("region", { name: "Side answer" })).toContainText(
     /yes[.!]?$/i,
@@ -88,8 +89,8 @@ try {
   );
   assert.equal((await snap()).requests.length, 1);
   await button("Dismiss side answer").click();
-  const next = r.getByRole("button", { name: "Next page" });
-  while (await next.isVisible()) await next.click();
+  await page.locator(".composewrap .frost-trigger").click();
+  await r.locator(".request-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
   const remember = r.getByRole("checkbox", { name: /allow/i });
   if (await remember.isVisible()) {
     await remember.check();

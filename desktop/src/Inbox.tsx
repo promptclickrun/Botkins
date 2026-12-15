@@ -9,6 +9,7 @@ import InboxBots, { useInboxList } from "./InboxBots";
 import { inboxSession, resumeChats, updateRef } from "./inboxView";
 import { useMenu, type MenuItem } from "./Pages";
 import RequestPanel from "./RequestPanel";
+import { FrostSheet } from "./FrostSheet";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
 import { reviewGroup, reviewGroups, reviewStep } from "./shared/inboxDecisions";
@@ -76,7 +77,7 @@ function Face({ row, size }: { row: InboxRow; size: number }) {
 function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask" | "fail"> & { row: InboxRow }) {
   const { request, task, run, chat } = row;
   if (row.workflow?.pendingApproval) return <WorkflowDecision key={row.workflow.id + row.workflow.pendingApproval.nodeId} run={row.workflow} fail={fail} />;
-  if (request) return <RequestPanel req={request} count={1} bot={nameOf(row)} botInfo={row.bot} />;
+  if (request) return <RequestPanel embedded req={request} count={1} bot={nameOf(row)} botInfo={row.bot} />;
 
   const live = row.group === "working";
   const Icon = live ? Activity : run ? CircleCheck : ClipboardCheck;
@@ -197,6 +198,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
   const day = useInboxDay();
   const root = useRef<HTMLDivElement>(null);
   const decisions = useRef<HTMLElement>(null);
+  const reviewEntry = useRef<HTMLDivElement>(null);
   const optional = useRef<HTMLElement>(null);
   const reader = useRef<HTMLElement>(null);
   const { needs, cards, updates, working } = useMemo(() => {
@@ -224,8 +226,6 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
   useLayoutEffect(() => {
     if (!review) return;
     if (!step) return done();
-    const panel = decisions.current?.querySelector<HTMLElement>(".inbox-reader");
-    if (document.activeElement === document.body || decisions.current?.contains(document.activeElement)) panel?.focus();
   }, [review, step?.item.key]);
   useLayoutEffect(() => {
     if (detail && !items.length) setDetail(undefined);
@@ -242,7 +242,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
   }
   function done() {
     setReview(undefined);
-    if (document.activeElement !== document.body && !decisions.current?.contains(document.activeElement)) return;
+    if (document.activeElement !== document.body && !decisions.current?.contains(document.activeElement) && !reviewEntry.current?.closest("dialog")?.contains(document.activeElement)) return;
     requestAnimationFrame(() => {
       const section = decisions.current;
       const trigger = review?.group && section?.querySelector<HTMLButtonElement>(`[data-category="${review.group}"]`);
@@ -271,12 +271,13 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     if (sheetOpen || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     const target = e.target;
     if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest("input,textarea,select,[role=textbox]")) return;
-    if (!root.current || root.current.closest("[inert]") || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return;
+    const inReview = reviewEntry.current?.closest("dialog")?.contains(target);
+    if (!root.current || root.current.closest("[inert]") || (!inReview && document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]'))) return;
     const k = e.key.toLowerCase();
     const back = k === "escape" || k === "arrowleft";
     const onRow = target.closest<HTMLButtonElement>(".inbox-item, .inbox-category");
     const move = k === "j" || k === "k";
-    if (review && (decisions.current?.contains(target) || target === document.body)) {
+    if (review && (inReview || decisions.current?.contains(target) || target === document.body)) {
       if (back) done();
       else if (k === "j") skip();
       else if (k === "k") setReview({ ...review, skipped: review.skipped.slice(0, -1) });
@@ -382,13 +383,12 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       <div className="inbox-wrap inbox-columns">
         <div className="inbox-primary">
           {!!needs.length && <section className="inbox-queue" aria-label="Needs you" ref={decisions}>
-            {step ? <>
+            {step ? <FrostSheet key={step.item.key} title={titleOf(step.item)} close={done}>
               <div className="inbox-title"><h2>Review</h2>
-                <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>
-                <button type="button" className="inbox-link" onClick={done}>Done</button>
+                {step.total > 1 && <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>}
               </div>
-              <div className="inbox-entry" data-expanded="true">{result(step.item)}</div>
-            </> : <>
+              <div className="inbox-entry" ref={reviewEntry} data-expanded="true">{result(step.item)}</div>
+            </FrostSheet> : <>
               <div className="inbox-title"><h2>Needs you{navigation && <span className="brief-total">{needs.length}</span>}</h2>
                 <span className="inbox-keys"><kbd>J</kbd><kbd>K</kbd> Move</span>
                 <button type="button" className="inbox-link" onClick={() => start(needs)}>Review {needs.length}</button>

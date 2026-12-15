@@ -61,35 +61,46 @@
   color: var(--ink);
   white-space: pre-wrap;
 }
-.ask-topic,
-.ask-default {
+.ask-topic {
   display: block;
   color: var(--muted);
   margin-bottom: 4px;
 }
 
-.ask-steps {
+.ask-question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.decision-content .ask-question + .ask-question {
+  margin-top: 14px;
+}
+.ask-question :is(.ask-option, textarea) {
+  scroll-margin-block: 72px;
+}
+.ask-question :is(.request-title, .ask-summary) {
+  margin: 0;
+}
+.ask-question [role="alert"] {
+  color: var(--danger);
+}
+.ask-optional {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 6px;
+  gap: 8px;
   color: var(--muted);
 }
-.ask-step-dots {
-  display: flex;
-  gap: 4px;
+.ask-optional button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 99px;
+  color: var(--accent-text);
+  background: var(--decision-inset);
+  font-size: calc(13px * var(--text-scale));
 }
-.ask-step-dots span {
-  width: 18px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--line);
-}
-.ask-step-dots span.done {
-  background: var(--line-strong);
-}
-.ask-step-dots span.on {
-  background: var(--accent);
+.ask-optional button[aria-pressed="true"] {
+  background: var(--accent-soft);
 }
 
 .ask-context-toggle {

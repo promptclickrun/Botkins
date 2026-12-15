@@ -1755,6 +1755,7 @@ function ChatViewBody({
       {!!m.a2uiSurfaces?.length &&
         m.a2uiSurfaces.map((surface) => (
           <A2uiSurface
+            inChat
             key={surface.surfaceId}
             chatId={chat.id}
             surface={surface}
@@ -2142,6 +2143,7 @@ function ChatViewBody({
                 {!!m.a2uiSurfaces?.length &&
                   m.a2uiSurfaces.map((surface) => (
                     <A2uiSurface
+                      inChat
                       key={surface.surfaceId}
                       chatId={chat.id}
                       surface={surface}
@@ -2193,6 +2195,7 @@ function ChatViewBody({
               {!!m.a2uiSurfaces?.length &&
                 m.a2uiSurfaces.map((surface) => (
                   <A2uiSurface
+                    inChat
                     key={surface.surfaceId}
                     chatId={chat.id}
                     surface={surface}
@@ -2572,6 +2575,7 @@ function ChatViewBody({
                   {!!message.a2uiSurfaces?.length &&
                     message.a2uiSurfaces.map((surface) => (
                       <A2uiSurface
+                        inChat
                         key={surface.surfaceId}
                         chatId={chat.id}
                         surface={surface}
@@ -2778,6 +2782,7 @@ function ChatViewBody({
         )}
         {canSend && requests[0] && (
           <RequestPanel
+            autoOpen
             key={requests[0].id}
             req={requests[0]}
             count={requests.length}
@@ -2785,13 +2790,7 @@ function ChatViewBody({
             botInfo={state.bots.find((b) => b.id === requests[0].botId) ?? bot}
           />
         )}
-        {/* One slot over the box (shared/composerStack.ts): while a request waits, the side answer folds to a line. */}
-        {side && requests[0] && (
-          <div className="stack-foot">
-            <span className="stack-line">Side answer</span>
-          </div>
-        )}
-        {side && !requests[0] && (
+        {side && (
           <section className="side-answer" aria-label="Side answer">
             <div>
               <strong>Side question</strong>

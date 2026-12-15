@@ -2,6 +2,7 @@
 // gate's approve / send back controls, and the pipeline picker used by the drawer, the project's settings and Epics.
 // The plain logic is shared with the phone in src/shared/taskPipelines.ts.
 import { useId, useState } from "react";
+import { FrostCard } from "./FrostSheet";
 import { Check, CircleDot, GitMerge, RotateCcw, Send, Workflow } from "lucide-react";
 import { Switch } from "glisse";
 const api = window.botkins;
@@ -126,7 +127,9 @@ export function TaskPipelinePanel({
         ))}
       </ol>
       {task.gate && words && (
+        <FrostCard title={words.prompt} key={`${task.id}:${task.stageId}`}>
         <div className="task-gate-box" role="group" aria-label="Stage gate">
+          <h2>{task.title}</h2>
           <p>
             {words.prompt}
             {task.gate.waitingOn.length > 0 && (
@@ -161,6 +164,7 @@ export function TaskPipelinePanel({
             </div>
           )}
         </div>
+        </FrostCard>
       )}
       {history.length > 0 && (
         <details className="task-stage-history">

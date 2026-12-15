@@ -120,7 +120,7 @@
 
 /* Dialogs, including custom confirmation sheets, detached menus and portalled
    pickers. Keep the existing focus traps, placement math and scrolling roots. */
-:root dialog:not(.space-opened-panel,.media-gallery,.computer-screen,.fullscreen,.screen-dialog),
+:root dialog:not(.space-opened-panel,.media-gallery,.computer-screen,.fullscreen,.screen-dialog,.frost-sheet,.studio-review),
 :root :is(.md-sheet,.canvas-drawer,.task-drawer,.board-provenance-drawer,.a2ui-modal-dialog,.a2ui-triage-drawer,.model-dialog,.int-sheet,.space-sheet,.pick-dialog,.daybreak-sheet,.wiki-dialog,.app-catalog-sheet,.team-detail,.chat-confirm,.alert-dialog,.live-panel) {
   border-radius: 23px;
   border: 1px solid var(--desk-line);
@@ -128,8 +128,8 @@
   background-color: var(--raised);
   color: var(--ink);
 }
-:root dialog::backdrop { background: #11152240; backdrop-filter: blur(5px) saturate(.94); }
-:root[data-mode=dark] dialog::backdrop { background: #0008; }
+:root dialog:not(.frost-sheet,.studio-review)::backdrop { background: #11152240; backdrop-filter: blur(5px) saturate(.94); }
+:root[data-mode=dark] dialog:not(.frost-sheet,.studio-review)::backdrop { background: #0008; }
 :root dialog :is(h1,h2,.title):not(.md *, .visually-hidden), :root .decision-sheet .request-title { font-weight: 675; letter-spacing: -.032em; }
 :root :is(section,div).decision-sheet { border: 1px solid var(--desk-line); background: var(--desk-popup); box-shadow: var(--desk-lift); backdrop-filter: var(--glass-blur); }
 :root .decision-sheet :is(.decision-option,.ask-option,.request-choice) { border-color: var(--desk-line); border-radius: 15px; }

@@ -27,6 +27,8 @@ import { Folded, WorkBar, type WorkNav } from "./WorkBar";
 import { currentTaskInbox } from "./shared/inboxDecisions";
 import { useInboxDay } from "./useInboxDay";
 import { ActorChip, TaskDrawer, type TaskDraft } from "./TaskDrawer";
+import { FrostCard } from "./FrostSheet";
+import { Review } from "./TaskReview";
 import {
   actorDisplayName,
   actorKey,
@@ -221,6 +223,15 @@ export default function TasksPage({
   function openTask(t: BotTask, askChanges = false) {
     setAskChangesOnOpen(askChanges);
     setEditing(t);
+  }
+
+  function reviewCard(task: BotTask) {
+    if (task.gate) return <button type="button" className="btn soft" onClick={() => openTask(task)}>Review stage</button>;
+    return <FrostCard title={task.title} key={task.runId || task.id}>
+      <h2 className="inbox-subject">{task.title}</h2>
+      {task.result && <p className="inbox-output">{task.result}</p>}
+      <Review task={task} fail={fail} />
+    </FrostCard>;
   }
 
   function openNew(draft: TaskDraft) {
@@ -441,17 +452,7 @@ export default function TasksPage({
           </div>
         ) : t.status === "review" ? (
           <div className="task-tile-actions">
-            <button type="button" className="btn soft small" aria-label={"Request changes for " + t.title} onClick={() => openTask(t, true)}>
-              Request changes
-            </button>
-            <button
-              type="button"
-              className="btn soft small"
-              aria-label={"Approve " + t.title}
-              onClick={() => void act(() => (t.gate && api.taskStageGate ? api.taskStageGate(t.id, "approve") : api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
-            >
-              {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
-            </button>
+            {reviewCard(t)}
           </div>
         ) : t.status === "blocked" && isOwner && canOfferEnableBypassAndRetry(t, project) ? (
           <div className="task-tile-actions">
@@ -1338,28 +1339,7 @@ export default function TasksPage({
                       <small>{item.summary} · {actorDisplayName(assignee, state.bots, people)}</small>
                     </button>
                     <div className="tasks-inbox-actions">
-                      {item.reason === "review" && (
-                        <>
-                          <button type="button" className="btn soft small" onClick={() => openTask(t, true)}>
-                            <RotateCcw size={13} aria-hidden="true" /> {t.gate ? "Send back" : "Request changes"}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn primary small"
-                            onClick={() =>
-                              void act(() =>
-                                t.gate && api.taskStageGate
-                                  ? api.taskStageGate(t.id, "approve")
-                                  : api.reviewTask
-                                    ? api.reviewTask(t.id, "approved")
-                                    : api.moveTask(t.id, "done"),
-                              )
-                            }
-                          >
-                            <Check size={13} aria-hidden="true" /> {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
-                          </button>
-                        </>
-                      )}
+                      {item.reason === "review" && reviewCard(t)}
                       {item.reason === "blocked" && (
                         <>
                           {t.chatId && (

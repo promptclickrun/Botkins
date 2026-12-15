@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertCircle, ArrowUpRight, CheckCircle2, ExternalLink, Send, X } from "lucide-react";
 import { RichText } from "./RichText";
+import { FrostCard } from "./FrostSheet";
 import { Block } from "./Today";
 import { errorText } from "./SettingsRows";
 import type { WorkflowActionCard as ActionCardData } from "./types";
@@ -92,7 +93,7 @@ export default function WorkflowActionCard({
     );
   }
 
-  return (
+  const content = (
     <section
       className={"wf-action-card" + (card.needsYou ? " needs-you" : "")}
       data-card-capture="true"
@@ -172,4 +173,6 @@ export default function WorkflowActionCard({
       )}
     </section>
   );
+  return !readOnly && card.state !== "dispatched" && (card.dispatch?.prompt || card.needsYou)
+    ? <FrostCard title={card.title}>{content}</FrostCard> : content;
 }

@@ -69,6 +69,7 @@ try {
   await page.getByRole("button", { name: /Clock/ }).first().click();
 
   const card = page.locator("section.mcp-app-card");
+  await page.locator(".frost-trigger").filter({ hasText: "Open" }).click();
   await card.waitFor({ timeout: 20000 });
   const frame = page.frameLocator("section.mcp-app-card iframe");
   // The handshake, then the tool's result as it was: no call is made to show it.

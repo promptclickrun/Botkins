@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { todoLabel } from "../desktop/link/session-todos";
 import A2uiSurface from "./A2uiSurface";
+import { FrostCard } from "./FrostSheet";
 import type { ChatFiles } from "./ChatFileLink";
 import { toolKind } from "../desktop/tool-kind.mjs";
 import "./apps.css";
@@ -1190,14 +1191,16 @@ export function RunCards({
         <ConnectCard key={card.id} chatId={run.chatId} card={card} />
       ))}
       {run.mcpApps?.map((card) => (
-        <McpAppCard key={card.id} chatId={run.chatId} card={card} />
+        <FrostCard key={card.id} title={card.title || card.tool} action="Open">
+          <McpAppCard chatId={run.chatId} card={card} />
+        </FrostCard>
       ))}
       {run.a2uiSurfaces?.map((surface) => (
-        <A2uiSurface key={surface.surfaceId} chatId={run.chatId} surface={surface} spaces={spaces} openSpace={openSpace} />
+        <A2uiSurface inChat key={surface.surfaceId} chatId={run.chatId} surface={surface} spaces={spaces} openSpace={openSpace} />
       ))}
       {run.cards?.map((card) => {
         const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
-        return (
+        const content = (close?: () => void) => (
           <section
             className={`chat-card${singleHtml ? " chat-card-html-only" : ""}`}
             key={card.id}
@@ -1215,7 +1218,7 @@ export function RunCards({
             {!!card.replies.length && (
               <div className="actionrow">
                 {card.replies.map((r, i) => (
-                  <button key={i} onClick={() => prefill(r)}>
+                  <button key={i} onClick={() => { close?.(); prefill(r); }}>
                     {r}
                   </button>
                 ))}
@@ -1223,6 +1226,8 @@ export function RunCards({
             )}
           </section>
         );
+        return card.replies.length || card.blocks.some(block => block.type === "html")
+          ? <FrostCard key={card.id} title={card.title || "Interactive card"}>{content}</FrostCard> : content();
       })}
       {!!run.options?.length && (
         <div className="actionrow">

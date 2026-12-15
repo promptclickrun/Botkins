@@ -114,6 +114,7 @@ import A2uiQuestionCard, {
 } from "./A2uiQuestionCard";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { DecisionPages } from "./DecisionPages";
+import { FrostCard, FrostSheet } from "./FrostSheet";
 import { errorText } from "./SettingsRows";
 import type {
   A2uiActionPayload,
@@ -306,6 +307,7 @@ type AccessibleSpace = {
 };
 
 type Props = {
+  inChat?: boolean;
   chatId: string;
   surface: A2uiSurfaceData;
   bots?: BotRecord[];
@@ -441,6 +443,7 @@ function InlineMediaPlayer({
 }
 
 export default function A2uiSurface({
+  inChat = false,
   chatId,
   surface,
   bots,
@@ -562,16 +565,17 @@ export default function A2uiSurface({
   }, [surface.updatedAt, surface.surfaceId, preview, previewResetKey]);
 
   useEffect(() => {
-    if ((!openModalId && !openOptionSheetId) || typeof window === "undefined") return;
+    if (inChat || (!openModalId && !openOptionSheetId) || typeof window === "undefined") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         setOpenModalId(null);
         setOpenOptionSheetId(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openModalId, openOptionSheetId]);
+  }, [inChat, openModalId, openOptionSheetId]);
 
   const byId = useMemo(() => {
     const m = new Map<string, A2uiComponent>();
@@ -987,7 +991,7 @@ export default function A2uiSurface({
   const unsupported = hasUnsupportedA2uiComponent(surface);
   if (!rich || unsupported) {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
-    return (
+    const fallback = (
       <section className="a2ui-fallback" aria-label={`Interactive UI ${surface.surfaceId}`}>
         {panel}
         {summary.lines.length > 0 ? (
@@ -1090,6 +1094,9 @@ export default function A2uiSurface({
         )}
       </section>
     );
+    return inChat && !readOnly && summary.actions.length
+      ? <FrostCard title={summary.lines[0] || "Review request"} onMinimize={() => setArmedConfirm({})}>{fallback}</FrostCard>
+      : fallback;
   }
 
   const unwrapCardId = (startId: string): string => {
@@ -2788,11 +2795,7 @@ export default function A2uiSurface({
           if (patches.length) persistPointerPatches(patches);
         };
 
-        const activeStep = steps[activeIdx];
-        const activeSub =
-          activeStep?.subtitle !== undefined
-            ? resolveDynamicString(activeStep.subtitle, dataModel, ctx)
-            : deckSubtitle;
+        const activeSub = deckSubtitle;
         const resolvedCompleteSub =
           completeSubtitle || `${steps.length} ${steps.length === 1 ? "step" : "steps"} handled cleanly.`;
 
@@ -2802,17 +2805,6 @@ export default function A2uiSurface({
             style={weightStyle}
             tabIndex={0}
             aria-label={a11yLabel || heading || "Card deck"}
-            onKeyDown={(e) => {
-              const tag = (e.target as HTMLElement | null)?.tagName;
-              if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-              if (e.key === "ArrowLeft" && activeIdx > 0) {
-                e.preventDefault();
-                goToStep(activeIdx - 1);
-              } else if (e.key === "ArrowRight" && activeIdx < steps.length - 1) {
-                e.preventDefault();
-                goToStep(activeIdx + 1);
-              }
-            }}
           >
             {(heading || activeSub || steps.length > 1) && (
               <div className="a2ui-deck-header">
@@ -2822,67 +2814,11 @@ export default function A2uiSurface({
                 </div>
                 <div className="a2ui-deck-controls">
                   <span className="a2ui-deck-counter" aria-live="polite">
-                    {showAllDone ? `${resolvedCount}/${steps.length}` : `${activeIdx + 1} of ${steps.length}`}
+                    {resolvedCount} of {steps.length} complete
                   </span>
-                  {!showAllDone && steps.length > 1 && (
-                    <div className="a2ui-deck-arrows">
-                      <button
-                        type="button"
-                        className="a2ui-deck-arrow"
-                        aria-label="Previous card"
-                        disabled={activeIdx <= 0}
-                        onClick={() => goToStep(activeIdx - 1)}
-                      >
-                        <ArrowLeft size={14} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="a2ui-deck-arrow"
-                        aria-label="Next card"
-                        disabled={activeIdx >= steps.length - 1}
-                        onClick={() => goToStep(activeIdx + 1)}
-                      >
-                        <ArrowRight size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
                 </div>
               </div>
             )}
-
-            <div className="a2ui-deck-rail" role="tablist" aria-label={heading || "Deck steps"}>
-              {steps.map((step, idx) => {
-                const stepId = String(step.id ?? idx);
-                const lbl = resolveDynamicString(step.label, dataModel, ctx);
-                const iconStr = step.icon !== undefined ? resolveDynamicString(step.icon, dataModel, ctx) : "";
-                const IconComp = lookupIcon(iconStr);
-                const st = statuses[idx];
-                const isResolved = isCardDeckStepResolved(st);
-                const isActive = !showAllDone && idx === activeIdx;
-                return (
-                  <button
-                    key={stepId}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    aria-label={`${lbl}${isResolved ? " (completed)" : ""}`}
-                    className={`a2ui-deck-pill${isActive ? " is-active" : ""}${isResolved ? " is-done" : ""}`}
-                    onClick={() => goToStep(idx)}
-                  >
-                    <span className="a2ui-deck-pill-icon" aria-hidden="true">
-                      {IconComp ? <IconComp size={14} /> : iconStr ? iconGlyph(iconStr) : String(idx + 1)}
-                    </span>
-                    <span className="a2ui-deck-pill-label">{lbl}</span>
-                    {isActive && <span className="a2ui-deck-live-dot" aria-hidden="true" />}
-                    {isResolved && (
-                      <span className="a2ui-deck-check-badge" aria-hidden="true">
-                        <Check size={10} />
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
 
             {showAllDone ? (
               <div className="a2ui-deck-done-card" role="status" aria-live="polite">
@@ -2990,16 +2926,7 @@ export default function A2uiSurface({
                 </div>
               </div>
             ) : (
-              <div className="a2ui-deck-viewport">
-                <div
-                  className="a2ui-deck-track"
-                  style={{
-                    transform:
-                      steps.length > 1
-                        ? `translateX(calc(-${activeIdx} * (var(--a2ui-deck-slide-w) + var(--a2ui-deck-gap))))`
-                        : undefined,
-                  }}
-                >
+              <div className="a2ui-deck-list">
                   {steps.map((step, idx) => {
                     const stepId = String(step.id ?? idx);
                     const childId = typeof step.child === "string" ? step.child : "";
@@ -3018,18 +2945,18 @@ export default function A2uiSurface({
                     return (
                       <div
                         key={stepId}
-                        role="tabpanel"
-                        aria-hidden={!isActive}
-                        className={`a2ui-deck-slide${isActive ? " is-active" : " is-peek"}${isResolved ? " is-resolved" : ""}`}
-                        onClick={() => {
-                          if (!isActive) goToStep(idx);
-                        }}
+                        role="group"
+                        aria-label={resolveDynamicString(step.label, dataModel, ctx)}
+                        className="a2ui-deck-entry"
+                        aria-current={isActive ? "step" : undefined}
                       >
-                        <div className="a2ui-deck-slide-body" {...(!isActive ? { inert: true as any } : {})}>
+                        <strong>{resolveDynamicString(step.label, dataModel, ctx)}</strong>
+                        {step.subtitle !== undefined && <small>{resolveDynamicString(step.subtitle, dataModel, ctx)}</small>}
+                        <div>
                           {renderNode(unwrapCardId(childId), stepCtx, depth + 1)}
                         </div>
                         {(canSkip || isResolved) && (
-                          <div className="a2ui-deck-slide-foot" {...(!isActive ? { inert: true as any } : {})}>
+                          <div className="a2ui-deck-slide-foot">
                             {isResolved ? (
                               <span className="a2ui-deck-resolved-pill">
                                 <Check size={12} aria-hidden="true" />
@@ -3069,7 +2996,6 @@ export default function A2uiSurface({
                       </div>
                     );
                   })}
-                </div>
               </div>
             )}
           </div>
@@ -3648,16 +3574,8 @@ export default function A2uiSurface({
         const stagedConfirmCfg = stagedOpt ? getOptionConfirmCfg(stagedOpt) : null;
         const isSheetConfirmArmed = Boolean(stagedOpt && stagedConfirmCfg && armedConfirm[compKey] === stagedOpt.id);
 
-        const sheetOverlay = isOpen ? (
-          <div
-            className="a2ui-option-sheet-backdrop"
-            role="dialog"
-            aria-modal="true"
-            aria-label={heading || a11yLabel || "Choose an option"}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) closeSheet();
-            }}
-          >
+        const pickerTitle = heading || a11yLabel || "Choose an option";
+        const picker = isOpen ? (
             <div className="a2ui-option-sheet-panel">
               <div className="a2ui-option-sheet-handle" aria-hidden="true" />
               <div className="a2ui-option-sheet-head">
@@ -3762,11 +3680,14 @@ export default function A2uiSurface({
                 </button>
               )}
             </div>
-          </div>
         ) : null;
-
-        const portal =
-          sheetOverlay && typeof document !== "undefined" && document.body
+        const sheetOverlay = picker && !inChat && (
+          <div className="a2ui-option-sheet-backdrop" role="dialog" aria-modal="true" aria-label={pickerTitle}
+            onClick={e => { if (e.target === e.currentTarget) closeSheet(); }}>{picker}</div>
+        );
+        const portal = inChat && picker
+          ? <FrostSheet title={pickerTitle} close={closeSheet}>{picker}</FrostSheet>
+          : sheetOverlay && typeof document !== "undefined" && document.body
             ? createPortal(sheetOverlay, document.body)
             : sheetOverlay;
 
@@ -4564,7 +4485,7 @@ export default function A2uiSurface({
         const triggerComp = byId.get(triggerId);
         const triggerCtx: RenderCtx = { ...ctx, modalOpener: openModal };
         const contentCtx: RenderCtx = { ...ctx, modalOpener: undefined };
-        const modalBackdrop = isOpen ? (
+        const modalBackdrop = isOpen && !inChat ? (
           <div
             className="a2ui-modal-backdrop"
             role="dialog"
@@ -4587,8 +4508,11 @@ export default function A2uiSurface({
             </div>
           </div>
         ) : null;
-        const portal =
-          modalBackdrop && typeof document !== "undefined" && document.body
+        const portal = inChat && isOpen
+          ? <FrostSheet title={a11yLabel || "Dialog"} close={() => setOpenModalId(null)}>
+              <div className="a2ui-modal-body">{renderNode(contentId, contentCtx, depth + 1)}</div>
+            </FrostSheet>
+          : modalBackdrop && typeof document !== "undefined" && document.body
             ? createPortal(modalBackdrop, document.body)
             : modalBackdrop;
         return (
@@ -4613,7 +4537,7 @@ export default function A2uiSurface({
     }
   }
 
-  return (
+  const content = (
     <section
       className={`a2ui-surface${isFramelessRoot ? " is-frameless" : ""}${preview ? " a2ui-surface-preview" : ""}`}
       data-card-capture="true"
@@ -4649,4 +4573,26 @@ export default function A2uiSurface({
       )}
     </section>
   );
+  if (!inChat || preview || readOnly || surface.state === "dispatched") return content;
+  const ctx = { scopePath: "" };
+  const interactive = surface.components.some(comp => {
+    switch (comp.component) {
+      case "QuestionCard": return resolveQuestionCardState(surface, comp, dataModel, ctx).status === "pending";
+      case "ApprovalCard": return resolveDecisionStatus(surface, comp, dataModel, ctx) === "pending" &&
+        optimisticApprovals[comp.id]?.syncing !== false && Boolean(comp.approveAction || comp.rejectAction);
+      case "Button": return !a2uiActionReceipt(surface, comp.id, comp.action, ctx);
+      case "TextField": case "CheckBox": case "ChoicePicker": case "DateTimeInput": case "Slider":
+      case "Modal": case "ControlGrid": case "Checklist": case "CardDeck": case "OptionList":
+      case "CompareCards": case "SlotGrid": case "TriageList": case "ScheduleStrip": return true;
+      case "ActionRow": return resolveDecisionStatus(surface, comp, dataModel, ctx) === "pending" && !localRowStatus[scopedId(comp.id, "")];
+      default: return Boolean(comp.action);
+    }
+  });
+  if (!interactive && !checkout) return content;
+  const title = rootA11yLabel || summarizeA2uiSurface({ ...surface, dataModel }).lines[0] || (checkout ? "Checkout" : "Interactive card");
+  return <FrostCard title={title} key={surface.surfaceId} onMinimize={() => {
+    setOpenModalId(null);
+    setOpenOptionSheetId(null);
+    setArmedConfirm({});
+  }}>{content}</FrostCard>;
 }

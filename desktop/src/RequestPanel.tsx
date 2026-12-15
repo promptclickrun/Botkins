@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { DecisionCode, DecisionPages, RequestDetails } from "./DecisionPages";
+import { FrostCard } from "./FrostSheet";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
 import type { AgentRequest, FormField, SavedCredential, SecureFieldKind } from "./types";
@@ -146,7 +147,14 @@ function richCard(req: AgentRequest): "question" | "approval" | null {
   return null;
 }
 
-export default function RequestPanel({ req, count, bot, botInfo }: { req: AgentRequest; count: number; bot: string; botInfo?: Bot }) {
+export default function RequestPanel({ req, count, bot, botInfo, embedded, autoOpen }: { req: AgentRequest; count: number; bot: string; botInfo?: Bot; embedded?: boolean; autoOpen?: boolean }) {
+  if (!embedded) {
+    const privateFields = req.kind === "secure" || (req.kind === "question" && looksSecret(req.title, req.label)) ||
+      (req.kind === "form" && Object.entries(req.schema?.properties ?? {}).some(([name, field]) => isSecretField(name, field)));
+    return <FrostCard key={req.id} title={`${bot} · ${privateFields ? "Secure input" : decisionText(req.title)}`} autoOpen={autoOpen} keepDraft={!privateFields}>
+      <RequestPanel embedded req={req} count={count} bot={bot} botInfo={botInfo} />
+    </FrostCard>;
+  }
   const card = richCard(req);
   if (card === "question") return <QuestionCard key={req.id} req={req} bot={botInfo} botName={bot} count={count} />;
   if (card === "approval") return <ApprovalCard key={req.id} req={req} bot={botInfo} botName={bot} count={count} />;
@@ -211,7 +219,7 @@ function PlainRequestPanel({
     if (busy) return;
     setBusy(true);
     try {
-      // Only this panel presents the required full script, through its last page.
+      // Only this panel presents the full script and checks that its end is visible.
       await window.botkins.respond(req.id, req.review && ["approve", "today", "remember"].includes(payload.action) ? { ...payload, reviewed: true } : payload);
     } catch (e) {
       setError(secure ? "Couldn't send that. Check the fields and try again." : String(e));
