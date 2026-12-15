@@ -10,8 +10,8 @@ import { DEFAULT_HARNESS, HARNESSES, harnessField } from "../desktop/harness/ind
 import { changeSettings, DEFAULT_HARNESS_ENGINE, defaultSettings, HARNESS_DEFAULTS_VERSION } from "../desktop/preferences.mjs";
 import { Providers } from "../desktop/providers/index.mjs";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
-import { NextEngine } from "../desktop/providers/botkins/next/index.mjs";
-import { ENGINE, EngineInstall } from "../desktop/providers/botkins/next/install.mjs";
+import { BotkinsEngine } from "../desktop/providers/botkins/default/index.mjs";
+import { ENGINE, EngineInstall } from "../desktop/providers/botkins/default/install.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { ModelProvider, ProviderSession } from "../desktop/providers/provider.mjs";
 import { migrateChatSessions } from "../desktop/providers/sessions.mjs";
@@ -61,7 +61,7 @@ class CaptureProvider extends ModelProvider {
   }
 }
 
-function openWithNext(
+function openWithBotkins(
   dir,
   settings,
   {
@@ -82,43 +82,43 @@ function openWithNext(
   }
   let ws;
   const install = new EngineInstall({
-    dir: join(dir, "botkins-harness", "next", "bin"),
+    dir: join(dir, "botkins-harness", "default", "bin"),
     platform,
     arch,
     download,
     onPath,
     versionOf,
   });
-  const next = new NextEngine({ dataDir: join(dir, "botkins-harness"), install });
+  const mainEngine = new BotkinsEngine({ dataDir: join(dir, "botkins-harness"), install });
   const botkins = new BotkinsHarnessProvider({
     dataDir: join(dir, "botkins-harness"),
     engine: () => ws?.state?.settings?.harnessEngine ?? DEFAULT_HARNESS_ENGINE,
-    next,
+    mainEngine,
   });
   const copilot = new CopilotProvider({ connect: fakeClient().client });
   const codex = new CaptureProvider("codex");
   const providers = new Providers([copilot, codex, botkins]);
   ws = new Workspace(dir, providers, () => {});
-  return { ws, botkins, next, install, providers };
+  return { ws, botkins, mainEngine, install, providers };
 }
 
-test("workspace saved with omp migrates to botkins+next when Next is downloadable, with only ompMigrated", (t) => {
+test("workspace saved with omp migrates to Botkins when Botkins is downloadable, with only ompMigrated", (t) => {
   for (const [label, settings] of [
     ["picked true", { harness: "omp", harnessPicked: true }],
     ["picked false", { harness: "omp", harnessPicked: false }],
     ["picked omitted", { harness: "omp" }],
   ]) {
     const dir = folder(t);
-    const { ws } = openWithNext(dir, settings, { download: true });
+    const { ws } = openWithBotkins(dir, settings, { download: true });
     assert.equal(ws.state.settings.harness, DEFAULT_HARNESS, label + ": harness migrates to default");
-    assert.equal(ws.state.settings.harnessEngine, "next", label + ": migrated OMP workspace gets Next engine default");
+    assert.equal(ws.state.settings.harnessEngine, "botkins", label + ": migrated OMP workspace gets Botkins harness default");
     assert.equal(ws.state.settings.harnessDefaultsVersion, HARNESS_DEFAULTS_VERSION, label + ": version stamped");
     assert.equal(ws.state.settings.ompMigrated, true, label + ": ompMigrated notice flag is set");
     assert.equal(ws.state.settings.harnessMigrationNotice, undefined, label + ": only one Settings notice is shown");
     // Reloading after migration keeps the notice flag and default harness.
-    const { ws: reloaded } = openWithNext(dir, undefined, { download: true });
+    const { ws: reloaded } = openWithBotkins(dir, undefined, { download: true });
     assert.equal(reloaded.state.settings.harness, DEFAULT_HARNESS, label + ": stays on default after reload");
-    assert.equal(reloaded.state.settings.harnessEngine, "next", label + ": stays on Next engine after reload");
+    assert.equal(reloaded.state.settings.harnessEngine, "botkins", label + ": stays on Botkins harness after reload");
     assert.equal(reloaded.state.settings.ompMigrated, true, label + ": notice persists after reload");
     assert.equal(reloaded.state.settings.harnessMigrationNotice, undefined, label + ": no second notice after reload");
   }
@@ -132,10 +132,10 @@ test("workspace saved with omp migrates to botkins+next when Next is downloadabl
   }
 });
 
-test("OMP workspace with Next unavailable moves to botkins+standard (unstamped), runs turns, and upgrades later with no second notice", async (t) => {
+test("OMP workspace with Botkins unavailable moves to Botkins legacy (unstamped), runs turns, and upgrades later with no second notice", async (t) => {
   const dir = folder(t);
   let localBin = null;
-  const { ws, botkins } = openWithNext(
+  const { ws, botkins } = openWithBotkins(
     dir,
     { harness: "omp", harnessPicked: true, model: { provider: "codex", model: "m1" } },
     {
@@ -150,34 +150,34 @@ test("OMP workspace with Next unavailable moves to botkins+standard (unstamped),
   );
   t.after(() => botkins.stop());
   assert.equal(ws.state.settings.harness, DEFAULT_HARNESS);
-  assert.equal(ws.state.settings.harnessEngine, "standard");
-  assert.equal(ws.state.settings.harnessDefaultsVersion, undefined, "unstamped until Next is available");
+  assert.equal(ws.state.settings.harnessEngine, "legacy");
+  assert.equal(ws.state.settings.harnessDefaultsVersion, undefined, "unstamped until Botkins is available");
   assert.equal(ws.state.settings.ompMigrated, true);
   assert.equal(ws.state.settings.harnessMigrationNotice, undefined);
 
-  // Turns run cleanly on the Standard engine while Next is unavailable.
+  // Turns run cleanly on the Botkins legacy harness while Botkins is unavailable.
   const enginesUsed = [];
   botkins.openSession = async (spec) => {
     enginesUsed.push(ws.state.settings.harnessEngine);
     return new class extends ProviderSession {
-      async send() { return { text: "standard:ok" }; }
+      async send() { return { text: "legacy:ok" }; }
       async currentModel() { return { model: spec.model.model }; }
     }();
   };
   ws.harness.session = async (selection) => ({ model: { model: selection.model, source: "codex" }, inference: { providers: [] } });
-  await ws.send("c-std", "Hello on standard");
+  await ws.send("c-std", "Hello on legacy");
   assert.equal(ws.state.runs.at(-1)?.status, "Completed", ws.state.runs.at(-1)?.error);
-  assert.ok(enginesUsed.length >= 1 && enginesUsed.every((engine) => engine === "standard"), "turns ran on standard engine");
+  assert.ok(enginesUsed.length >= 1 && enginesUsed.every((engine) => engine === "legacy"), "turns ran on legacy engine");
 
-  // Later, a verified local Next binary appears: async migration upgrades to Next with no second notice.
-  localBin = join(dir, "fake-next-bin");
+  // Later, a verified local Botkins binary appears: async migration upgrades to Botkins with no second notice.
+  localBin = join(dir, "fake-botkins-bin");
   writeFileSync(localBin, "#!/bin/sh\necho 1.0.0\n");
   ws.harnessMigrationPending = true;
   ws.harnessMigrationCheck = null;
   const upgraded = await ws.migrateHarnessDefaults();
   assert.equal(upgraded, true);
   assert.equal(ws.state.settings.harness, DEFAULT_HARNESS);
-  assert.equal(ws.state.settings.harnessEngine, "next");
+  assert.equal(ws.state.settings.harnessEngine, "botkins");
   assert.equal(ws.state.settings.harnessDefaultsVersion, HARNESS_DEFAULTS_VERSION);
   assert.equal(ws.state.settings.ompMigrated, true);
   assert.equal(ws.state.settings.harnessMigrationNotice, undefined, "no second notice queued behind ompMigrated");
@@ -493,16 +493,16 @@ test("wire compatibility: harnessField and setPreferences/changeSettings map omp
   assert.equal(switched.harness, "pi");
   assert.equal(switched.harnessPicked, true);
   assert.equal(switched.ompMigrated, undefined);
-  const switchedEngine = changeSettings(mapped, { harnessEngine: "standard" });
-  assert.equal(switchedEngine.harnessEngine, "standard");
+  const switchedEngine = changeSettings(mapped, { harnessEngine: "legacy" });
+  assert.equal(switchedEngine.harnessEngine, "legacy");
   assert.equal(switchedEngine.harnessEnginePicked, true);
   assert.equal(switchedEngine.ompMigrated, undefined);
 
-  // On pre-v1 settings, changeSettings("omp") does not force Next or stamp version unconditionally.
-  const preV1 = changeSettings({ ...defaultSettings, harness: "pi", harnessPicked: true, harnessEngine: "standard", harnessDefaultsVersion: undefined }, { harness: "omp" });
+  // On pre-v1 settings, changeSettings("omp") does not force Botkins or stamp version unconditionally.
+  const preV1 = changeSettings({ ...defaultSettings, harness: "pi", harnessPicked: true, harnessEngine: "legacy", harnessDefaultsVersion: undefined }, { harness: "omp" });
   assert.equal(preV1.harness, DEFAULT_HARNESS);
   assert.equal(preV1.harnessPicked, false);
-  assert.equal(preV1.harnessEngine, "standard");
+  assert.equal(preV1.harnessEngine, "legacy");
   assert.equal(preV1.harnessDefaultsVersion, undefined);
   assert.equal(preV1.ompMigrated, true);
 
@@ -512,30 +512,30 @@ test("wire compatibility: harnessField and setPreferences/changeSettings map omp
   }
 
   // Workspace.setPreferences maps incoming "omp" cleanly without interrupting an active turn,
-  // and promotes to Next only when Next is available on this host.
+  // and promotes to Botkins only when Botkins is available on this host.
   const dir = folder(t);
-  const { ws } = openWithNext(dir, { harness: "pi", harnessPicked: true, harnessEngine: "standard" }, { download: true });
+  const { ws } = openWithBotkins(dir, { harness: "pi", harnessPicked: true, harnessEngine: "legacy", harnessEnginePicked: false }, { download: true });
   ws.active.set("in-flight-chat", { abort() { assert.fail("setPreferences must not interrupt an active turn"); } });
   ws.setPreferences({ harness: "omp" });
   assert.equal(ws.state.settings.harness, DEFAULT_HARNESS);
-  assert.equal(ws.state.settings.harnessEngine, "next");
+  assert.equal(ws.state.settings.harnessEngine, "botkins");
   assert.equal(ws.state.settings.harnessDefaultsVersion, HARNESS_DEFAULTS_VERSION);
   assert.equal(ws.state.settings.ompMigrated, true);
   assert.equal(ws.state.settings.harnessMigrationNotice, undefined);
   ws.active.delete("in-flight-chat");
 
   const unavailableDir = folder(t);
-  const { ws: wsNoNext, botkins: botkinsNoNext } = openWithNext(
+  const { ws: wsNoBotkins, botkins: botkinsNoBotkins } = openWithBotkins(
     unavailableDir,
-    { harness: "pi", harnessPicked: true, harnessEngine: "standard" },
+    { harness: "pi", harnessPicked: true, harnessEngine: "legacy", harnessEnginePicked: false },
     { download: false },
   );
-  t.after(() => botkinsNoNext.stop());
-  wsNoNext.setPreferences({ harness: "omp" });
-  assert.equal(wsNoNext.state.settings.harness, DEFAULT_HARNESS);
-  assert.equal(wsNoNext.state.settings.harnessEngine, "standard");
-  assert.equal(wsNoNext.state.settings.harnessDefaultsVersion, undefined);
-  assert.equal(wsNoNext.state.settings.ompMigrated, true);
+  t.after(() => botkinsNoBotkins.stop());
+  wsNoBotkins.setPreferences({ harness: "omp" });
+  assert.equal(wsNoBotkins.state.settings.harness, DEFAULT_HARNESS);
+  assert.equal(wsNoBotkins.state.settings.harnessEngine, "legacy");
+  assert.equal(wsNoBotkins.state.settings.harnessDefaultsVersion, undefined);
+  assert.equal(wsNoBotkins.state.settings.ompMigrated, true);
 });
 
 test("older host reporting omp is hidden by shared desktop/phone harness helpers", async () => {

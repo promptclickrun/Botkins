@@ -171,23 +171,23 @@ export function harnessRead(definition) {
   };
 }
 
-const NEXT_READ_HEADER_RE = /^(Read file .+, lines )(\d+)-(\d+)$/;
-const NEXT_READ_NOTICE_RE = /\n\[Output truncated\. Continue reading with offset: \d+\]$/;
+const BOTKINS_READ_HEADER_RE = /^(Read file .+, lines )(\d+)-(\d+)$/;
+const BOTKINS_READ_NOTICE_RE = /\n\[Output truncated\. Continue reading with offset: \d+\]$/;
 
 /**
- * The Next engine's `read` result cut to the Standard engine's read caps. The engine keeps up to
+ * The Botkins harness's `read` result cut to the Botkins legacy harness's read caps. The engine keeps up to
  * 2,000 lines or 50 KB of a file per read, and its `tool_output` limits don't reach its read, so its
  * result is cut here, on its way to the model. The default is 500 lines or 20 KB;
  * a read that names its own `limit` gets up to that many lines (at most 2,000) within 50 KB, the
  * engine's read having no maxBytes. Anything that isn't a file's lines (a folder, an image, an
  * error) is left as it is.
  */
-export function capNextRead(text, input = {}) {
+export function capBotkinsRead(text, input = {}) {
   if (typeof text !== "string") return text;
-  const notice = NEXT_READ_NOTICE_RE.exec(text);
+  const notice = BOTKINS_READ_NOTICE_RE.exec(text);
   const full = notice ? text.slice(0, notice.index) : text;
   const newline = full.indexOf("\n");
-  const header = NEXT_READ_HEADER_RE.exec(newline === -1 ? full : full.slice(0, newline));
+  const header = BOTKINS_READ_HEADER_RE.exec(newline === -1 ? full : full.slice(0, newline));
   if (!header || newline === -1) return text;
   const start = Number(header[2]);
   const body = full.slice(newline + 1);
@@ -211,17 +211,17 @@ export function capNextRead(text, input = {}) {
 // What the engine's shell puts after its output, last first: an exit code or a timeout line (the
 // Chat Completions form), a note that its output file stopped early, and its own truncation notice
 // in one of three forms. The cut keeps all of them, and the engine's saved file.
-const NEXT_SHELL_EXIT_RE = /\n(?:Exit code: [^\n]*|Command timed out[^\n]*)$/;
-const NEXT_SHELL_STOPPED_RE = /\n\[output file [^\n]* stopped early: [^\n]*\]$/;
-const NEXT_SHELL_NOTICE_RE = /\n\n?\[showing (?:lines \d+-(\d+) of (\d+)|the last \d+ lines|the last [^\n]*? of (?:the last line|line \d+) \([^\n]*\))(?:; full output saved to ([^\n\]]+))?\]$/;
+const BOTKINS_SHELL_EXIT_RE = /\n(?:Exit code: [^\n]*|Command timed out[^\n]*)$/;
+const BOTKINS_SHELL_STOPPED_RE = /\n\[output file [^\n]* stopped early: [^\n]*\]$/;
+const BOTKINS_SHELL_NOTICE_RE = /\n\n?\[showing (?:lines \d+-(\d+) of (\d+)|the last \d+ lines|the last [^\n]*? of (?:the last line|line \d+) \([^\n]*\))(?:; full output saved to ([^\n\]]+))?\]$/;
 
 /**
- * The Next engine's `shell` result cut to the Standard engine's bash cap (the last 500 lines or
+ * The Botkins harness's `shell` result cut to the Botkins legacy harness's bash cap (the last 500 lines or
  * 20 KB). The engine keeps the last 2,000 lines or 50 KB; its `tool_output` setting would cut every
- * tool, MCP results too, which Standard leaves whole, so only shell is cut, here. The engine's own
+ * tool, MCP results too, which Botkins legacy leaves whole, so only shell is cut, here. The engine's own
  * notes after the output (exit code, timeout, its saved file) stay as they were.
  */
-export function capNextShell(text) {
+export function capBotkinsShell(text) {
   if (typeof text !== "string") return text;
   let body = text;
   const peel = (re) => {
@@ -232,9 +232,9 @@ export function capNextShell(text) {
   };
   // A timeout line can come with an exit code after it: every such line is kept, in order.
   let after = "";
-  for (let found = peel(NEXT_SHELL_EXIT_RE); found; found = peel(NEXT_SHELL_EXIT_RE)) after = found[0] + after;
-  const stopped = peel(NEXT_SHELL_STOPPED_RE);
-  const notice = peel(NEXT_SHELL_NOTICE_RE);
+  for (let found = peel(BOTKINS_SHELL_EXIT_RE); found; found = peel(BOTKINS_SHELL_EXIT_RE)) after = found[0] + after;
+  const stopped = peel(BOTKINS_SHELL_STOPPED_RE);
+  const notice = peel(BOTKINS_SHELL_NOTICE_RE);
   // The engine puts a blank line before its notice when the output ended in a newline: kept as it was.
   const gap = notice?.[0].startsWith("\n\n") ? "\n" : "";
   const cut = truncateTailText(body, { maxLines: BASH_DEFAULT_MAX_LINES, maxBytes: BASH_DEFAULT_MAX_BYTES });

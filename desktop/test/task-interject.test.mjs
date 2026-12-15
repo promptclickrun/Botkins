@@ -729,7 +729,7 @@ test("9. failed steer u1 followed by successful steer u2 delivers both u1 and u2
   await until("finished", () => task.status === "review");
 });
 
-test("10. Botkins Standard (interruptsForSteering: true) steers live, while standalone Pi queues with 'Delivered at the next turn.'", async (t) => {
+test("10. Botkins legacy (interruptsForSteering: true) steers live, while standalone Pi queues with 'Delivered at the next turn.'", async (t) => {
   const dir = makeTempDir(t);
   const fake = makeSteerableClient();
   const ws = new Workspace(dir, fake.client, () => {});
@@ -742,13 +742,13 @@ test("10. Botkins Standard (interruptsForSteering: true) steers live, while stan
   await until("steerable", () => !!ws.active.get(task.chatId)?.deliverSteer);
 
   const active = ws.active.get(task.chatId);
-  // Botkins Standard sets `session.interruptsForSteering = true` and routes via "botkins": must STILL steer live.
+  // Botkins legacy sets `session.interruptsForSteering = true` and routes via "botkins": must STILL steer live.
   active.route = { via: "botkins", runner: "botkins" };
   active.session = { interruptsForSteering: true };
-  const botkinsRes = await ws.tasks.interject(taskId, "Botkins Standard live steer", { by: "person" });
+  const botkinsRes = await ws.tasks.interject(taskId, "Botkins legacy live steer", { by: "person" });
   assert.equal(botkinsRes.delivery, "steered");
   assert.equal(fake.allSteers.length, 1);
-  assert.match(fake.allSteers[0].prompt, /Botkins Standard live steer/);
+  assert.match(fake.allSteers[0].prompt, /Botkins legacy live steer/);
 
   // Standalone Pi routes via "pi": must queue with "Delivered at the next turn.".
   active.route = { via: null, runner: "pi" };

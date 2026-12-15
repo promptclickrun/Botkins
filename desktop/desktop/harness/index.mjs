@@ -2,8 +2,8 @@
 //
 // Four choices (settings.harness). Settings shows Botkins first, then "Other harnesses": Provider
 //   default, Copilot, Pi (HARNESS_MENU). The order below (HARNESSES) is the fallback order.
-//   Botkins (on the Next engine) is the default for new workspaces and for defaulted workspaces
-//   that move once via settings.harnessDefaultsVersion when Next is available here (Workspace's
+//   Botkins is the default for new workspaces and for defaulted workspaces
+//   that move once via settings.harnessDefaultsVersion when Botkins is available here (Workspace's
 //   loader). Deliberate harness or engine picks stay intact. While nobody chose, a harness whose
 //   program isn't on this computer gives way to the next in the order (Harness.effective). Botkins
 //   ships with the app, so it never gives way.
@@ -17,9 +17,8 @@
 //   "pi"        Pi (pi.dev, desktop/providers/pi) runs the turns of ChatGPT and Claude plan
 //               models, GitHub Copilot's models and OpenCode's models, each answered through the
 //               same gateway.
-//   "botkins"   Botkins built-in (desktop/providers/botkins) runs the same models inside the
-//               Botkins app itself using Pi's libraries, with no separate program to install,
-//               each answered through the same gateway.
+//   "botkins"   The Botkins harness runs a customized OpenCode V2 engine by default. The
+//               Botkins legacy harness uses the bundled Pi libraries. Both use the same gateway.
 //
 // How the gateway reaches each provider's models (no sign-in ever reaches a harness):
 //   ChatGPT   the person's ChatGPT plan, with Codex's sign-in (chatgpt.mjs)
@@ -39,6 +38,8 @@
 // the Agent Client Protocol carries prompts and tool calls of the agent's own loop, never one
 // model request, so they always run themselves, whichever is chosen.
 import { join } from "node:path";
+import { COPILOT_CONNECTIONS, GATEWAY_PLANS, keyConnection } from "./connections.mjs";
+export { COPILOT_CONNECTIONS, GATEWAY_PLANS, keyConnection };
 import { Gateway } from "./gateway.mjs";
 import { OpenCodeRelay } from "./opencode.mjs";
 import { chatgptSignIn } from "./chatgpt.mjs";
@@ -63,7 +64,7 @@ export const HOST = "copilot";
 export const PI = "pi";
 /** The built-in Botkins harness (desktop/providers/botkins). */
 export const BOTKINS = "botkins";
-const PI_COMPATIBLE = new Set([PI, BOTKINS]);
+const GATEWAY_RUNNERS = new Set([PI, BOTKINS]);
 /**
  * The plans the Copilot runtime can use for model requests, by the provider whose plan it is:
  * the name the runtime knows the connection by, and the format it speaks to the gateway.
@@ -111,34 +112,6 @@ export function planModel(provider, model) {
 }
 
 /**
- * The plans as Pi is told of them (desktop/providers/pi/extension.mjs registers each): the name Pi
- * knows the connection by, and Pi's API for the gateway's path. Pi sends the bot's instructions on
- * the ChatGPT path as a system message, and the gateway sends each on as a developer message
- * (chatgpt.mjs planRequest).
- */
-// Pi keeps a conversation's prompt cache for an hour (Settings › Keep prompt cache longer, which
-// sets PI_CACHE_RETENTION) on a connection whose models don't say `supportsLongCacheRetention:
-// false`. Measured live (2026-11-25): GitHub Copilot takes the longer cache on all three of its
-// APIs; ChatGPT's plan endpoint refuses the request ("Unsupported parameter:
-// prompt_cache_retention"); Claude Code decides a Claude plan's cache itself. A key provider's
-// host may not know the field, and on a key a longer cache costs more to write: they keep the default.
-export const PI_PLANS = {
-  codex: { name: "botkins-chatgpt", title: "ChatGPT", api: "openai-responses", path: "/chatgpt", compat: { supportsDeveloperRole: false, supportsLongCacheRetention: false }, speed: true },
-  claude: { name: "botkins-claude", title: "Claude", api: "anthropic-messages", path: "/claude", speed: true },
-  // The relay reads every system message, and OpenCode keeps no store: Pi is told so. The relay
-  // names its session after the cache key, which OpenCode makes its own cache key (opencode.mjs).
-  opencode: { name: "botkins-opencode", title: "OpenCode", api: "openai-completions", path: "/opencode", compat: { supportsDeveloperRole: false, supportsStore: false, promptCacheKeyMode: "enabled" } },
-};
-/**
- * GitHub Copilot's connections for Pi: one for each API Copilot's models speak, since a
- * connection has one (copilotApi in providers/copilot/relay.mjs says which a model speaks).
- */
-export const COPILOT_CONNECTIONS = {
-  messages: { name: "botkins-copilot-claude", title: "GitHub Copilot (Claude)", api: "anthropic-messages" },
-  responses: { name: "botkins-copilot", title: "GitHub Copilot", api: "openai-responses", authHeader: true },
-  completions: { name: "botkins-copilot-chat", title: "GitHub Copilot (Chat Completions)", api: "openai-completions", authHeader: true, compat: { supportsDeveloperRole: false, supportsStore: false } },
-};
-/**
  * Extended thinking levels for Pi (`pi-ai`'s `clampThinkingLevel` treats `xhigh` and `max` as
  * unsupported unless `thinkingLevelMap` names them, and maps `off` to `"none"` when offered).
  */
@@ -151,11 +124,11 @@ function piThinkingLevelMap(efforts) {
   return Object.keys(map).length ? map : undefined;
 }
 /**
- * A plan's model as Pi is told of it. Pi needs a window and a reply size; a model that states
+ * The model record shared by Botkins harnesses and Pi. Pi needs a window and a reply size; a model that states
  * neither gets Pi's own defaults. Pi reads `compat` from each model, not from its connection. A
  * model that thinks only adaptively says so, or Pi asks it for a thinking budget it refuses.
  */
-export function piModel(model, compat) {
+export function gatewayModel(model, compat) {
   const told = model.adaptiveThinking ? { ...compat, forceAdaptiveThinking: true } : compat;
   const thinkingLevelMap = piThinkingLevelMap(model.efforts);
   return {
@@ -172,13 +145,7 @@ export function piModel(model, compat) {
   };
 }
 
-/**
- * The connections of the key providers (desktop/providers/keyed): one for each API a provider's
- * models speak, since a connection has one. Chat Completions keeps the provider's own name and
- * the Responses API adds "-responses" (`botkins-foundry`, `botkins-foundry-responses`).
- */
-export const keyConnection = (id, api) => (api === "responses" ? id + "-responses" : id);
-/** What Pi is told of each key provider's models: the system role (every host takes it), and OpenRouter's reasoning format. */
+/** Compatibility settings for key providers: the system role (every host takes it), and OpenRouter's reasoning format. */
 const keyCompat = (id) => ({ supportsDeveloperRole: false, supportsLongCacheRetention: false, ...(id === "openrouter" && { thinkingFormat: "openrouter" }) });
 
 export class Harness {
@@ -281,12 +248,12 @@ export class Harness {
     if (owner.id === HOST) return this.copilotVia(choice, selection);
     if (!Object.hasOwn(PLANS, owner.id)) return null;
     if (choice === "copilot" && this.host && owner !== this.host) return HOST;
-    if (PI_COMPATIBLE.has(choice) && this.providers.byId.has(choice)) return choice;
+    if (GATEWAY_RUNNERS.has(choice) && this.providers.byId.has(choice)) return choice;
     return null;
   }
   /** GitHub Copilot's models go to Pi or Botkins built-in when one is chosen and the runtime can lend its sign-in. */
   copilotVia(choice, selection) {
-    if (!PI_COMPATIBLE.has(choice) || !this.providers.byId.has(choice)) return null;
+    if (!GATEWAY_RUNNERS.has(choice) || !this.providers.byId.has(choice)) return null;
     if (selection.model === COPILOT_AUTO || typeof this.host?.relay !== "function" || !this.host.relay()) return null;
     return choice;
   }
@@ -297,13 +264,13 @@ export class Harness {
    */
   keyedVia(choice) {
     const here = (id) => this.providers.byId.has(id);
-    if (PI_COMPATIBLE.has(choice)) return here(choice) ? choice : null;
+    if (GATEWAY_RUNNERS.has(choice)) return here(choice) ? choice : null;
     if (choice === "copilot") return this.host ? HOST : null;
     return here(PI) ? PI : null;
   }
   /** The provider that runs a selection's turns (`route` as via() says, when known). */
   runner(selection, route = this.via(selection)) {
-    return PI_COMPATIBLE.has(route) ? this.providers.byId.get(route) : route === HOST ? this.host : this.providers.for(selection);
+    return GATEWAY_RUNNERS.has(route) ? this.providers.byId.get(route) : route === HOST ? this.host : this.providers.for(selection);
   }
   /**
    * What the Copilot runtime is given to run a selection of another provider's plan:
@@ -345,7 +312,7 @@ export class Harness {
       });
     /** The connection that serves the selected model, when its provider is a key provider. */
     const keySource = () => keyConnection(owner.id, owner.apiFor?.(selection.model) ?? listed(owner.id).find((model) => model.id === selection.model)?.api ?? "completions");
-    if (PI_COMPATIBLE.has(route)) {
+    if (GATEWAY_RUNNERS.has(route)) {
       // GitHub Copilot's models, by the API each speaks (COPILOT_CONNECTIONS). The selected model's
       // API is looked up in GitHub's own list when it is a Copilot model; the others go by what was
       // last looked up, else by their names.
@@ -355,28 +322,28 @@ export class Harness {
       const apiOf = (id) => apis.get(id) ?? copilotApi(id);
       // Pi and Botkins built-in are given a connection for each plan that has models, with those models.
       const providers = [
-        ...Object.entries(PI_PLANS)
+        ...Object.entries(GATEWAY_PLANS)
           .map(([id, each]) => ({ id, each, models: listed(id) }))
           .filter(({ models }) => models.length)
           .map(({ id, each, models }) => ({
             name: each.name,
-            config: { name: each.title, baseUrl: base + each.path + (id === "claude" ? claudeSessionPath : "") + (each.speed ? speedPath : ""), api: each.api, apiKey: this.gateway.secret, ...(each.api !== "anthropic-messages" && { authHeader: true }), models: models.map((model) => piModel(model, each.compat)) },
+            config: { name: each.title, baseUrl: base + each.path + (id === "claude" ? claudeSessionPath : "") + (each.speed ? speedPath : ""), api: each.api, apiKey: this.gateway.secret, ...(each.api !== "anthropic-messages" && { authHeader: true }), models: models.map((model) => gatewayModel(model, each.compat)) },
           })),
-        // Copilot's connections: Pi's own header carries this run's secret; the gateway signs the request.
+        // Copilot's connections: the harness header carries this run's secret; the gateway signs the request.
         ...Object.entries(COPILOT_CONNECTIONS)
           .map(([api, each]) => ({ each, models: copilotModels.filter((model) => apiOf(model.id) === api) }))
           .filter(({ models }) => models.length)
           .map(({ each, models }) => ({
             name: each.name,
-            config: { name: each.title, baseUrl: base + "/copilot", api: each.api, apiKey: this.gateway.secret, ...(each.authHeader && { authHeader: true }), models: models.map((model) => piModel(model, each.compat)) },
+            config: { name: each.title, baseUrl: base + "/copilot", api: each.api, apiKey: this.gateway.secret, ...(each.authHeader && { authHeader: true }), models: models.map((model) => gatewayModel(model, each.compat)) },
           })),
-        // A key provider's connection to the gateway: Pi's own Bearer header carries this run's secret, never the key.
+        // A key provider's connection to the gateway: the Bearer header carries this run's secret, never the key.
         ...keyed().map((group) => ({
           name: "botkins-" + group.connection,
-          config: { name: group.title, baseUrl: base + "/key/" + group.id, api: group.api === "responses" ? "openai-responses" : "openai-completions", apiKey: this.gateway.secret, authHeader: true, models: group.models.map((model) => piModel(model, keyCompat(group.id))) },
+          config: { name: group.title, baseUrl: base + "/key/" + group.id, api: group.api === "responses" ? "openai-responses" : "openai-completions", apiKey: this.gateway.secret, authHeader: true, models: group.models.map((model) => gatewayModel(model, keyCompat(group.id))) },
         })),
       ];
-      const source = keyedOwner ? "botkins-" + keySource() : owner.id === HOST ? COPILOT_CONNECTIONS[apiOf(selection.model)].name : PI_PLANS[owner.id].name;
+      const source = keyedOwner ? "botkins-" + keySource() : owner.id === HOST ? COPILOT_CONNECTIONS[apiOf(selection.model)].name : GATEWAY_PLANS[owner.id].name;
       return {
         model: { model: selection.model, source, ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) },
         inference: { providers },

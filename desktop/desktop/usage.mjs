@@ -10,6 +10,7 @@
 // `cost` is USD. Earlier Copilot runs stored the SDK's non-USD model multiplier in `cost`, so
 // Copilot runs only count toward USD totals when recorded with `aiCredits` ($0.01 per credit).
 import { ACP_AGENTS } from "./providers/acp/agents.mjs";
+import { normalizeHarnessEngine } from "./harness/engines.mjs";
 import { decisionSummary } from "./decision-savings.mjs";
 import { canonicalModelId, isFamilyAlias, modelFamily } from "./model-ids.mjs";
 import { pricer } from "./pricing/index.mjs";
@@ -257,6 +258,7 @@ export const providerOf = (run) => (typeof run.model?.provider === "string" ? ru
 // Claude Code, OpenCode). An ACP agent goes by its own name (providers/acp/agents.mjs).
 const HARNESS_LABELS = {
   botkins: "Botkins",
+  legacy: "Botkins legacy",
   copilot: "Copilot",
   pi: "Pi",
   claude: "Claude Code",
@@ -267,7 +269,7 @@ const HARNESS_LABELS = {
 /** A harness id that no run records: the turns whose runner can't be told. */
 export const UNKNOWN_HARNESS = "unknown";
 /** A harness's name as people read it. */
-export const harnessLabel = (id) => (id === UNKNOWN_HARNESS ? "Unknown" : (HARNESS_LABELS[id] ?? id));
+export const harnessLabel = (id) => (id === UNKNOWN_HARNESS ? "Unknown" : (HARNESS_LABELS[normalizeHarnessEngine(id) ?? id] ?? id));
 /**
  * The runner a turn went through. A run records it as `model.harness`; an older one that ran on
  * its own provider's program recorded that program as `model.provider`, and an older turn of a
@@ -275,7 +277,7 @@ export const harnessLabel = (id) => (id === UNKNOWN_HARNESS ? "Unknown" : (HARNE
  */
 export function harnessOf(run) {
   const recorded = run?.model?.harness;
-  if (typeof recorded === "string" && recorded) return recorded;
+  if (typeof recorded === "string" && recorded) return normalizeHarnessEngine(recorded) ?? recorded;
   const provider = providerOf(run);
   return Object.hasOwn(HARNESS_LABELS, provider) ? provider : UNKNOWN_HARNESS;
 }
@@ -283,7 +285,7 @@ export function harnessOf(run) {
 function harnessFilter(harness) {
   if (harness === undefined || harness === null || harness === "") return undefined;
   if (typeof harness !== "string" || harness.length > 64) throw new Error("Choose a harness");
-  return harness;
+  return normalizeHarnessEngine(harness) ?? harness;
 }
 
 /** Runs in the last `days` calendar days, ending today, in `timeZone`. */

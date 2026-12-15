@@ -496,6 +496,7 @@
             "type": "enum",
             "values": [
               "botkins",
+              "legacy",
               "copilot",
               "claude",
               "codex",
@@ -805,6 +806,7 @@
             "type": "enum",
             "values": [
               "botkins",
+              "legacy",
               "copilot",
               "claude",
               "codex",

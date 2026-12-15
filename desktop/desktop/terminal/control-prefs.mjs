@@ -11,7 +11,7 @@
 //    person gives the mark itself.
 import { MAX_CHANGES } from "../hill-climber.mjs";
 import { backgroundField } from "../startup.mjs";
-import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, CONTINUITY_PARTS_VALUES, DEFAULT_HARNESS_ENGINE, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, THINKING_STYLES, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
+import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, CONTINUITY_PARTS_VALUES, DEFAULT_HARNESS_ENGINE, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, normalizeHarnessEngine, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, THINKING_STYLES, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
@@ -71,8 +71,8 @@ export const PREFERENCES = {
   deviceSimulators: switches("Allow running, viewing, and controlling local and paired Node Host iOS Simulators and Android Emulators"),
   deviceSimulatorAgentControl: switches("Allow attended owner-chat bots to inspect, screenshot, and send input to running device simulators"),
   selfImprovementMaxChanges: { type: "count", min: 1, max: 10, about: "Changes one self-improvement review may make, for bots without their own number (`botkins bots learning <bot> --max-changes`): 1 to 10, or default (3)" },
-  codeMode: switches("Let Botkins Latest use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"),
-  cacheWarming: switches("Keep Latest chats warm with a model request every 5 minutes for up to an hour (uses tokens)"),
+  codeMode: switches("Let the Botkins harness (not Botkins legacy) use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"),
+  cacheWarming: switches("Keep Botkins harness chats (not Botkins legacy) warm with a model request every 5 minutes for up to an hour (uses tokens)"),
   longPromptCache: switches("Keep a chat's prompt cache for about an hour where the provider supports it"),
   toolCallTimeoutMinutes: { type: "minutes", min: 1, max: TOOL_CALL_TIMEOUT_MAX, about: "Stop a tool that runs longer than this many minutes without progress: off, or 1 to " + TOOL_CALL_TIMEOUT_MAX },
   compactOnResumeMinutes: { type: "minutes", min: COMPACT_ON_RESUME_MIN, max: COMPACT_ON_RESUME_MAX, about: "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model): off, or " + COMPACT_ON_RESUME_MIN + " to " + COMPACT_ON_RESUME_MAX },
@@ -128,7 +128,7 @@ export const PREFERENCES = {
   "workspacePrune.keepDays": { type: "int", min: MIN_KEEP_DAYS, max: MAX_KEEP_DAYS, about: "Days of run history to keep before auto-pruning (1 to 3650)" },
   "workspacePrune.mode": choice(PRUNE_MODES, "How auto-pruning compacts old runs: trim (drop tool inputs/outputs) or delete (remove old runs)"),
   modelMeter: choice(MODEL_METER_VALUES, "The Botkins harness's model meter, a line about context, tokens and API price after each tool round: auto (on for frontier models, the default), on or off"),
-  harnessEngine: choice(HARNESS_ENGINE_VALUES, "The engine that runs the Botkins harness: Latest (next, the default) or Legacy (standard). A chat's next turn uses the new one"),
+  harnessEngine: choice(HARNESS_ENGINE_VALUES, "The engine that runs the Botkins harness: botkins (Botkins, the default) or legacy (Botkins legacy, the older Pi-based engine). The old names next and standard still work. A chat's next turn uses the new one"),
   toolLoading: choice(TOOL_LOADING_VALUES, "How tools load on a turn: auto (the default: on demand behind tool_search on the Botkins harness, all up front on other harnesses), always (all allowed tools up front on every harness) or deferred (on-demand tools behind tool_search on every harness)"),
   "timezones.home": { type: "timezone", about: "Owner home IANA time zone (for example America/Chicago, or clear)" },
   "timezones.work": { type: "timezone", about: "Optional owner work IANA time zone (for example America/New_York, or clear)" },
@@ -137,8 +137,18 @@ export const PREFERENCES = {
 export const HARNESS_ABOUT = {
   copilot: "One harness runs every chat, and each plan answers its own model requests",
   provider: "Each provider's own tool runs its chats",
-  botkins: "Botkins runs the chats itself on the Latest engine, every model and plan (the default)",
+  botkins: "Botkins runs the chats itself, every model and plan (the default). Its engine is the preference harnessEngine: Botkins or Botkins legacy",
   pi: "The Pi program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models",
+};
+/**
+ * What each engine of the Botkins harness (the preference `harnessEngine`) is called, the same words as the app's
+ * Settings › Harness. The ids are canonical; the old ids next and standard are read as botkins and legacy.
+ */
+export const HARNESS_ENGINE_NAMES = { botkins: "Botkins", legacy: "Botkins legacy" };
+/** What each engine of the Botkins harness is, in a sentence. */
+export const HARNESS_ENGINE_ABOUT = {
+  botkins: "The Botkins harness (default)",
+  legacy: "The Botkins legacy harness, the older Pi-based engine",
 };
 /** The levels of "approval", from the one that asks the most to the one that asks nothing: a later one is looser. */
 export const APPROVAL_ORDER = ["ask", "read", "assisted", "all"];
@@ -186,7 +196,8 @@ function wholeSettings(settings = {}) {
     modelMeter: MODEL_METER_VALUES.includes(settings.modelMeter) ? settings.modelMeter : "auto",
     continuityShare: ["off", "people", "all"].includes(settings.continuityShare) ? settings.continuityShare : "off",
     continuityParts: CONTINUITY_PARTS_VALUES.includes(settings.continuityParts) ? settings.continuityParts : "on",
-    harnessEngine: HARNESS_ENGINE_VALUES.includes(settings.harnessEngine) ? settings.harnessEngine : DEFAULT_HARNESS_ENGINE,
+    // A saved old id (next, standard) reads as its canonical engine (botkins, legacy); anything else is the default.
+    harnessEngine: normalizeHarnessEngine(settings.harnessEngine) ?? DEFAULT_HARNESS_ENGINE,
     // The limits in force: the person's setting, else the environment's, else unlimited (0).
     tasksMax: taskLimits(settings).tasksMax,
     tasksPerBot: taskLimits(settings).tasksPerBot,
@@ -231,6 +242,12 @@ function parsePreference(key, spec, value) {
     case "choice": {
       const word = typeof value === "string" ? value.trim().toLowerCase() : "";
       if (key === "harness" && word === "omp") return "omp";
+      // An engine takes its canonical id (botkins, legacy) or an old one (next, standard) from an older script or client.
+      if (key === "harnessEngine") {
+        const engine = normalizeHarnessEngine(word);
+        if (!engine) throw refuse("one of " + spec.values.join(", ") + " (the old names next and standard still work)");
+        return engine;
+      }
       const found = spec.values.find((item) => item.toLowerCase() === word);
       if (!found) throw refuse("one of " + spec.values.join(", "));
       return found;
@@ -385,14 +402,19 @@ export function prefsApi({ workspace, handlers }) {
     },
 
     /**
-     * What can run a bot's turn: { chosen, choices: [{ id, about }], programs: [...] }. `programs` are the harnesses that are a
+     * What can run a bot's turn: { chosen, choices: [{ id, about }], engines, programs: [...] }. `programs` are the harnesses that are a
      * program of their own (Pi), each with whether it is installed. The choice is the preference `harness`.
+     * `engines` is { chosen, choices: [{ id, name, about }] }: the engines of the Botkins harness, the preference `harnessEngine`.
      */
     async "preferences.harnesses"() {
       const programs = await handlers.harnesses();
       return {
         chosen: lookup(settings(), "harness"),
         choices: HARNESSES.map((id) => ({ id, about: HARNESS_ABOUT[id] ?? "" })),
+        engines: {
+          chosen: lookup(settings(), "harnessEngine"),
+          choices: HARNESS_ENGINE_VALUES.map((id) => ({ id, name: HARNESS_ENGINE_NAMES[id] ?? id, about: HARNESS_ENGINE_ABOUT[id] ?? "" })),
+        },
         programs: (Array.isArray(programs) ? programs : []).map((entry) => ({
           id: entry.id,
           name: entry.name,

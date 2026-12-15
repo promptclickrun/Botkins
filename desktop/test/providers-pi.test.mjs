@@ -7,7 +7,8 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EXTRA_USAGE, PiProvider, PiRpc, bundledPi, errorText, launcher, parsePiMcpNotify, pluginAlias, summarizePiStderr } from "../desktop/providers/pi/index.mjs";
+import { PiProvider, PiRpc, bundledPi, launcher, summarizePiStderr } from "../desktop/providers/pi/index.mjs";
+import { EXTRA_USAGE, errorText, parsePiMcpNotify, pluginAlias } from "../desktop/providers/shared/runtime.mjs";
 import { INVENTORY } from "../desktop/providers/pi/extension-shared.mjs";
 import { execFileSync } from "node:child_process";
 import { Providers } from "../desktop/providers/index.mjs";

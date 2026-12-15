@@ -57,14 +57,14 @@ test("the harness marks a turn's first model request and first response once, an
   assert.equal(await handlers.before_provider_request({ payload: { a: 1 } }), undefined);
 });
 
-test("Next turn.timing phases (host, session, request, response) merge into turnClock and persist to turn-timing-*.jsonl", (t) => {
+test("Botkins turn.timing phases (host, session, request, response) merge into turnClock and persist to turn-timing-*.jsonl", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "timing-next-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let now = Date.UTC(2026, 11, 9, 12, 0, 0);
   const clock = turnClock(() => now);
   now += 5; clock.mark("opened");
   now += 10; clock.mark("sent");
-  // Next emits host -> session -> request -> response on its own timestamps; duplicate phases keep first.
+  // Botkins emits host -> session -> request -> response on its own timestamps; duplicate phases keep first.
   clock.merge({ host: now + 2 });
   clock.merge({ session: now + 8 });
   clock.merge({ request: now + 25 });

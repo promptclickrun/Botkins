@@ -3,9 +3,9 @@ import { join, resolve } from "node:path";
 import { cliEnv } from "../cli.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { serversWithTokens } from "../sessions.mjs";
-import { pluginAlias } from "../pi/index.mjs";
-import { DirectMcpOAuth, needsDirectMcpProxy } from "../pi/direct-mcp-oauth.mjs";
-import { PiSse } from "../pi/sse.mjs";
+import { pluginAlias } from "../shared/runtime.mjs";
+import { DirectMcpOAuth, needsDirectMcpProxy } from "../shared/direct-mcp-oauth.mjs";
+import { McpSse } from "../shared/sse.mjs";
 
 // PiSession.describe and piServer. Only these fields go to pi-mcp.
 function record(config) {
@@ -77,7 +77,7 @@ export async function mcpServers(spec, session) {
     });
   }
   if (session.mcpSse || entries.some(([, config]) => config.type === "sse")) {
-    session.mcpSse ??= new PiSse();
+    session.mcpSse ??= new McpSse();
     records = await session.mcpSse.records(records, () => ({
       spec: { mcpServers: Object.fromEntries([...session.mcpRecords.keys()].filter(admitted).map(shown => {
         const name = realServerName(shown);
