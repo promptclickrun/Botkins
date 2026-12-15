@@ -1,8 +1,16 @@
 import { phoneModule } from "./render-phone";
-import type { ReactNode } from "react";
 
-export function stagedSurface({ surface, stagedDecision }: { surface: { components: { id: string; component: string }[] }; stagedDecision: (id: string) => ReactNode }) {
-  return surface.components.filter(c => c.component === "QuestionCard" || c.component === "ApprovalCard").map(c => stagedDecision(c.id));
+export function requestPanel(imports: Record<string, unknown>) {
+  const controls = {};
+  const surface = phoneModule("../src/features/chat/A2uiSurface", {
+    "./WalletPanel": {}, "@/ui/HtmlFrame": {}, "@/features/voice/native": {}, "expo-clipboard": {},
+    "react-native-svg": {}, "@/state/hooks": { usePart: () => [], useBots: () => [] }, "@/ui/LinkHold": {}, "./navigate": {},
+    ...imports, "./RequestPanel": controls,
+    "react-native": { ...imports["react-native"] as object, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
+  });
+  const panel = phoneModule("../src/features/chat/RequestPanel", { ...imports, "./A2uiSurface": surface });
+  Object.assign(controls, panel);
+  return panel;
 }
 
 /** Exercise the actual sheet and accessibility fallback with native host elements. */

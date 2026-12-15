@@ -32,6 +32,7 @@ export type WatchBot = {
 export type WatchMessage = { id: string; who: "you" | "bot"; text: string; at?: number; final: boolean };
 export type WatchChat = {
   id: string;
+  requestId?: string;
   botId: string;
   title: string;
   updatedAt: number;
@@ -131,6 +132,10 @@ function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMe
   }];
 }
 
+export function watchRequestId(live: AppState["parts"]["live"], chatId: string) {
+  return live?.requests?.find(r => r.chatId === chatId && !r.nodeJob && r.id && r.id.length <= 200 && (!r.expiresAt || r.expiresAt > Date.now()))?.id;
+}
+
 /** One bounded Watch view, with no pairing fields or unrelated host data. */
 export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId }: WatchSnapshotInput): WatchSnapshot {
   const pairing = state.pairing;
@@ -143,6 +148,7 @@ export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId
   const view = summary ? state.chats[summary.id] : undefined;
   const chat: WatchChat | null = chatBot && summary ? {
     id: summary.id,
+    requestId: watchRequestId(state.parts.live, summary.id),
     botId: summary.botId,
     title: clip(summary.title, 300) || chatBot.name,
     updatedAt: summary.time,
@@ -220,7 +226,7 @@ export type WatchCommand =
   | { command: "release" }
   | { command: "endVoice" }
   | { command: "refresh" }
-  | { command: "openOnPhone"; chatId?: string };
+  | { command: "openOnPhone"; chatId?: string; requestId?: string };
 
 /** Only known controls with bounded IDs enter application code. */
 export function parseWatchCommand(value: unknown): WatchCommand | null {
@@ -230,6 +236,10 @@ export function parseWatchCommand(value: unknown): WatchCommand | null {
   if (command === "mute") return typeof input.value === "boolean" ? { command, value: input.value } : null;
   if (command === "openOnPhone") {
     const chatId = typeof input.chatId === "string" && input.chatId.length <= 200 ? input.chatId : undefined;
+    if (input.requestId !== undefined) {
+      if (!chatId || typeof input.requestId !== "string" || !input.requestId || input.requestId.length > 200) return null;
+      return { command, chatId, requestId: input.requestId };
+    }
     return { command, ...(chatId && { chatId }) };
   }
   if (command === "startVoice") {

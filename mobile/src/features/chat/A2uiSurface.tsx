@@ -62,7 +62,7 @@ import * as Clipboard from "expo-clipboard";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Image, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
-import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData } from "@/link/types";
+import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData, AgentRequest } from "@/link/types";
 import { type AvatarState, useBots, usePart } from "@/state/hooks";
 import { chatA2uiAction, chatA2uiFunction, chatA2uiPatchData, walletActions } from "@/state/link";
 import { showToast } from "@/state/store";
@@ -73,6 +73,7 @@ import { cardTagTone } from "../../../../desktop/src/shared/cardTone";
 import { Badge, BotAvatar, Button, DecisionModal, FullTextScale, InlineCard, ReviewSheet, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
+import { bindGroupCard, type GroupBinding } from "../../../../desktop/src/shared/interactionGroup";
 import {
   A2UI_BASIC_CATALOG_ID,
   A2UI_BOTKINS_CATALOG_ID,
@@ -255,8 +256,13 @@ type AccessibleSpace = {
   can?: string | null;
 };
 
+// Load the native request controls only for a live panel, after its surface module has initialized.
+function requestControls(): typeof import("./RequestPanel") {
+  return require("./RequestPanel");
+}
+type DirectDecision = { mode: "direct"; danger: boolean; room: number; bot?: string; onPrivate: () => void; onSent: () => void };
 type Props = {
-  stagedDecision?: (id: string) => ReactNode;
+  decision?: { request: AgentRequest } & (GroupBinding | DirectDecision);
   closePurchaseReview?: () => void;
   chatId: string;
   surface: A2uiSurfaceData;
@@ -684,7 +690,7 @@ export function pendingPurchase(surface: A2uiSurfaceData) {
     surface.components.some(c => c.component === "Button" && (c.id === "payment_review" || c.id === "payment_wallet") && c.action);
 }
 
-function LiveA2uiSurface({ stagedDecision, closePurchaseReview, chatId, surface, rich, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+function LiveA2uiSurface({ decision, closePurchaseReview, chatId, surface, rich, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
   const liveCard = useContext(LiveCard);
   const autoClose = liveCard?.id === surface.surfaceId && inChat && !preview ? liveCard.close : closePurchaseReview;
   const { colors, dark, type } = useTheme();
@@ -1315,10 +1321,9 @@ function LiveA2uiSurface({ stagedDecision, closePurchaseReview, chatId, surface,
       {!!error && <T variant="footnote" color="danger">{error}</T>}
     </ReviewSheet>
   );
-  // Rich-cards-off mode or unknown component: keep confirmation and host routing intact.
+  // Older hosts can send a catalog the phone cannot draw. Keep its confirmations and routing.
   const unsupported = hasUnsupportedA2uiComponent(surface);
-  const hasQuestions = surface.components.some(c => c.component === "QuestionCard");
-  if ((!rich && !hasQuestions) || unsupported) {
+  if (unsupported) {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     const plain = (
       <View
@@ -1504,7 +1509,6 @@ function LiveA2uiSurface({ stagedDecision, closePurchaseReview, chatId, surface,
   };
 
   const renderBotkinsComponent = (comp: A2uiComponent, ctx: RenderCtx, depth: number, flexStyle: any, a11yLabel?: string): ReactNode => {
-    if (stagedDecision && (comp.component === "ApprovalCard" || comp.component === "QuestionCard")) return stagedDecision(comp.id);
     switch (comp.component) {
       case "BotAvatar": {
         const botId = comp.botId !== undefined ? resolveDynamicString(comp.botId, dataModel, ctx).trim() : "";
@@ -2090,6 +2094,16 @@ function LiveA2uiSurface({ stagedDecision, closePurchaseReview, chatId, surface,
         );
       }
       case "ApprovalCard": {
+        if (decision) {
+          const { Permission, DecisionFields } = requestControls();
+          const { request } = decision;
+          if (decision.mode === "group") {
+            const card = bindGroupCard(decision, comp.id, "permission");
+            return card && <DecisionFields request={request} {...card} />;
+          }
+          return comp.id === "root" && request.kind === "permission" &&
+            <Permission key={JSON.stringify([request.id, request.review, request.detail, request.preview])} request={request} danger={decision.danger} room={decision.room} />;
+        }
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
         const rawStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
@@ -5501,6 +5515,14 @@ function LiveA2uiSurface({ stagedDecision, closePurchaseReview, chatId, surface,
         );
       }
       case "QuestionCard": {
+        if (decision) {
+          const { Question, DecisionFields } = requestControls();
+          if (decision.mode === "group") {
+            const card = bindGroupCard(decision, comp.id, "question");
+            return card && <DecisionFields request={decision.request} {...card} />;
+          }
+          return comp.id === "root" && decision.request.kind === "question" && <Question {...decision} />;
+        }
         const rawQuestionsVal = resolveDynamicValue(comp.questions, dataModel, ctx);
         const rawQuestions = Array.isArray(rawQuestionsVal) ? rawQuestionsVal : [];
         const questions: Array<{

@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { todoLabel } from "../desktop/link/session-todos";
 import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import { FrostCard, FrostSheet } from "./FrostSheet";
 import type { ChatFiles } from "./ChatFileLink";
 import { toolKind } from "../desktop/tool-kind.mjs";
@@ -1174,11 +1175,12 @@ export function RunCards({
           <span className="app-card-icon" aria-hidden="true">
             <AppWindow size={20} />
           </span>
-          <span className="app-card-text">
-            <strong>{app.title}</strong>
-            <small>{app.description}</small>
-            {app.sendsAnswers && <em>Sends answers</em>}
-          </span>
+          <div className="app-card-text">
+            <A2uiSurface chatId={run.chatId} surface={statusSurface({
+              id: `chat-app-${app.id}`, title: app.title, summary: app.description,
+              badge: app.sendsAnswers ? { label: "Sends answers", tone: "accent" } : undefined,
+            })} />
+          </div>
           <button className="secondary" onClick={() => void window.botkins.openApp(app.id)}>
             Open app
           </button>
@@ -1189,13 +1191,13 @@ export function RunCards({
           <span className="app-card-icon" aria-hidden="true">
             <Sparkles size={20} />
           </span>
-          <span className="app-card-text">
-            <strong>{artifact.title}</strong>
-            <small>
-              {artifact.action === "update" ? "Updated Claude artifact" : "Claude artifact"}
-              {artifact.private ? " · Private on claude.ai" : " · On claude.ai"}
-            </small>
-          </span>
+          <div className="app-card-text">
+            <A2uiSurface chatId={run.chatId} surface={statusSurface({
+              id: `claude-artifact-${artifact.id}`, title: artifact.title,
+              caption: (artifact.action === "update" ? "Updated Claude artifact" : "Claude artifact") +
+                (artifact.private ? " · Private on claude.ai" : " · On claude.ai"),
+            })} />
+          </div>
           <button className="secondary" onClick={() => void window.botkins.openLink(artifact.url)}>
             <ExternalLink size={14} aria-hidden="true" /> Open on claude.ai
           </button>

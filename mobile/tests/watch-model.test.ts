@@ -50,6 +50,19 @@ test("Watch sees the first visible Botkin, its latest one-to-one chat and a boun
   assert.equal(watchSnapshotOf({ state: state(), revision: 5, chatId: older.id }).chat?.id, older.id);
 });
 
+test("Watch handoff names only the live request in the selected chat and omits response data", () => {
+  const input = state();
+  input.parts.live.requests = [{ id: "other", chatId: older.id }, { id: "expired", chatId: chat.id, expiresAt: 1 },
+    { id: "group1", chatId: chat.id, kind: "permission", group: { draft: "never transmitted" } }];
+  const snapshot = watchSnapshotOf({ state: input, revision: 6 });
+  assert.equal(snapshot.chat?.requestId, "group1");
+  assert.doesNotMatch(encodeWatchSnapshot(snapshot), /never transmitted/);
+  const command = { command: "openOnPhone", chatId: chat.id, requestId: snapshot.chat?.requestId };
+  assert.deepEqual(parseWatchCommand(command), command);
+  assert.equal(parseWatchCommand({ ...command, requestId: "x".repeat(201) }), null);
+  assert.equal(parseWatchCommand({ ...command, chatId: undefined }), null);
+});
+
 test("the picked primary Watch Botkin wins while visible and sessions span every visible Botkin", () => {
   const input = state();
   const second = { ...bot, id: "bot-second", name: "Gordie" };

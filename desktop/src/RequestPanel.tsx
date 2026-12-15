@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { DecisionCode, DecisionPages, RequestDetails } from "./DecisionPages";
 import { FrostCard } from "./FrostSheet";
 import A2uiSurface from "./A2uiSurface";
-import { requestSurface } from "./shared/interactionGroup";
+import { groupSurface, requestSurface, type Group } from "./shared/interactionGroup";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
 import type { AgentRequest, FormField, SavedCredential, SecureFieldKind } from "./types";
@@ -46,7 +46,7 @@ function secureInputAttrs(kind: SecureFieldKind): {
       return { type: "password", autoComplete: "off" };
   }
 }
-import { ApprovalCard, QuestionCard, RequestHeader, GroupCard } from "./AskCards";
+import { RequestHeader, useGroupDecision } from "./AskCards";
 import type { Bot } from "./types";
 
 function SchemaInput({
@@ -160,10 +160,22 @@ export default function RequestPanel({ req, count, bot, botInfo, embedded, autoO
   if (req.group) return <GroupCard key={req.id} req={req} group={req.group} bot={botInfo} botName={bot} />;
   const card = richCard(req);
   if (card) return <A2uiSurface key={req.id} chatId={req.chatId} surface={requestSurface({ ...req, kind: card === "approval" ? "permission" : "question" })}
-    stagedDecision={() => card === "question"
-      ? <QuestionCard req={req} bot={botInfo} botName={bot} count={count} />
-      : <ApprovalCard req={req} bot={botInfo} botName={bot} count={count} />} />;
+    decision={{ mode: "direct", req, bot: botInfo, botName: bot, count }} />;
   return <PlainRequestPanel key={req.review ? JSON.stringify([req.id, req.detail, req.preview]) : req.id} req={req} count={count} bot={bot} botInfo={botInfo} />;
+}
+
+function GroupCard({ req, group, bot, botName }: { req: AgentRequest; group: Group; bot?: Bot; botName: string }) {
+  const { binding, progress, error, send } = useGroupDecision(req, group);
+  return <section className="request-panel decision-sheet" aria-label={req.title}>
+    <RequestHeader bot={bot} title={`${botName} asks for ${group.items.length} responses`} count={1} expiresAt={req.expiresAt} />
+    <div className="group-scroll">
+      <A2uiSurface chatId={req.chatId} surface={groupSurface(group)} decision={binding} />
+    </div>
+    {error && <small role="alert">{error}</small>}
+    <div className="request-controls"><span role="status">{progress.label}</span>
+      <button className="primary" type="button" disabled={binding.busy || !progress.complete} onClick={send}>Send</button>
+    </div>
+  </section>;
 }
 
 function PlainRequestPanel({

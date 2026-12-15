@@ -46,7 +46,7 @@ test("render_card history becomes catalog components without rewriting saved blo
   assert.equal(content[7].valueLabel, "75%");
   assert.deepEqual(content[9].series, card.blocks[6].series);
   assert.deepEqual(content[10].rows, [["Alex"]]);
-  assert.equal(byId.get(content[11].child).text, "Respond");
+  assert.equal(byId.get(content[11].child).text, "Open preview");
   assert.equal(content[11].variant, "primary");
   assert.match(content[12].text, /Read this/);
   await onAction("chat", { surfaceId, sourceComponentId: content[11].id });
@@ -64,6 +64,15 @@ test("duplicate quick reply labels still route to the correct local prompt", asy
 });
 
 test("both chat clients route history and suggestions through A2UI without a legacy Review row", () => {
+  for (const file of ["../src/TaskPipeline.tsx", "../../mobile/src/features/work/TaskPipeline.tsx", "../src/ChatActivity.tsx", "../../mobile/src/features/chat/Messages.tsx"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(source, /statusSurface\(/, file);
+    assert.doesNotMatch(source, /!rich\s*\?\s*<T\b|rich\s*&&\s*latest\s*&&/, file);
+  }
+  for (const file of ["../src/A2uiSurface.tsx", "../../mobile/src/features/chat/A2uiSurface.tsx"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /stagedDecision\s*\(|!rich\s*&&\s*!hasQuestions/, file);
+  }
   for (const file of ["ConnectCard", "McpAppCard", "WidgetPreview", "ProjectResultCard", "TaskMessageCard", "WorkflowActionCard"]) {
     const folder = file === "ProjectResultCard" ? "projects" : "chat";
     for (const path of [`../src/${file}.tsx`, `../../mobile/src/features/${folder}/${file}.tsx`]) {

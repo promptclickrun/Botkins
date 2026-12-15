@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
-import { groupSurface } from "../../desktop/src/shared/interactionGroup";
+import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
@@ -58,6 +58,7 @@ function loadSurface(
     },
   );
   return phoneModule("../src/features/chat/A2uiSurface", {
+    "./RequestPanel": { DecisionFields: "DecisionFields" },
     "./WalletPanel": wallet?.panel ?? { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": {
@@ -164,7 +165,7 @@ function loadSurface(
   }) as {
     pendingPurchase: (surface: A2uiSurfaceData) => boolean;
     A2uiSurface: (props: {
-      stagedDecision?: (id: string) => React.ReactNode;
+      decision?: GroupBinding & { request: { id: string } };
       closePurchaseReview?: () => void;
       chatId: string;
       surface: A2uiSurfaceData;
@@ -180,13 +181,25 @@ function loadSurface(
 test("a mixed group routes the ordered catalog cards to staged controls without A2UI actions", async t => {
   const calls = makeCalls();
   const { A2uiSurface } = loadSurface(calls);
-  const surface = groupSurface({ groupId: "g", revision: 2, items: [
+  const group: Group = { groupId: "g", revision: 2, items: [
     { id: "permission", kind: "permission", title: "Send file?" },
     { id: "question", kind: "question", title: "Which file?", choices: ["One", "Two"] },
-  ] });
-  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, stagedDecision: id => el("Staged", { id }) }));
+  ] };
+  const surface = groupSurface(group);
+  const changes: unknown[] = [];
+  const decision = { mode: "group" as const, request: { id: "g" }, group, busy: false,
+    draft: { '["question",""]': { picked: ["One"] } }, edit: () => assert.fail(), sync: (change: unknown) => changes.push(change) };
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, decision }));
   t.after(screen.unmount);
-  assert.deepEqual(screen.root.root.findAllByType("Staged" as never).map(node => node.props.id), ["permission", "question"]);
+  const cards = () => screen.root.root.findAllByType("DecisionFields" as never);
+  assert.deepEqual(cards().map(node => node.props.item.id), ["permission", "question"]);
+  const question = cards()[1].props.fields[0];
+  assert.deepEqual(question.picked, ["One"]);
+  question.choose("Two");
+  assert.deepEqual(changes, [{ action: "draftGroup", groupId: "g", revision: 2, requestId: "question", stepId: "", indices: [1], skipped: false }]);
+  const mismatched = { ...surface, components: surface.components.map(c => c.id === "permission" ? { ...c, component: "QuestionCard" } : c) };
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "test", surface: mismatched, rich: true, decision })));
+  assert.deepEqual(cards().map(node => node.props.item.id), ["question"]);
   assert.deepEqual(calls.actions, []);
 });
 
@@ -489,7 +502,7 @@ test("Mobile A2uiSurface renders Basic Catalog inputs, updates bound dataModel, 
   assert.deepEqual(calls.openedLinks, ["https://botkins.app/faq"]);
 });
 
-test("Mobile A2uiSurface rich-cards-off mode renders text summary plus interactive action buttons", async (t) => {
+test("a stale rich-cards-off preference cannot strip native controls or action routing", async (t) => {
   const calls = makeCalls();
   const { A2uiSurface } = loadSurface(calls);
 
@@ -497,10 +510,8 @@ test("Mobile A2uiSurface rich-cards-off mode renders text summary plus interacti
   t.after(screen.unmount);
 
   const tree = screen.root.root;
-  // No TextInput / Switch in plain fallback
-  assert.equal(tree.findAllByType("TextInput" as never).length, 0);
-  assert.equal(tree.findAllByType("Switch" as never).length, 0);
-  // Action buttons remain clickable
+  assert.ok(tree.findAllByType("TextInput" as never).length);
+  assert.ok(tree.findAllByType("Tap" as never).some(node => node.props.accessibilityRole === "checkbox"));
   const buttons = tree.findAllByType("Button" as never);
   assert.equal(buttons.length, 2);
   assert.equal(buttons[0].props.title, "Deploy now");
@@ -1493,7 +1504,7 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
   assert.deepEqual(lockCalls.patches.at(-1)?.[1], { surfaceId: "mob-lock-confirm", path: "/selectedPlan", value: "pro_plan" });
   assert.ok(tree1.findAllByType("Button" as never).some((b) => b.props.title === "Select pro_plan"));
 
-  // 2) Fallback (rich: false) enforces two-step confirmation for ActionRow unlock
+  // 2) An unknown component still has to use the safe action fallback.
   const fbCalls = makeCalls();
   const { A2uiSurface: FbSurface } = loadSurface(fbCalls);
   const fbData: A2uiSurfaceData = {
@@ -1501,7 +1512,8 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
     version: "1.0",
     catalogId: "https://botkins.app/a2ui/catalog/v1.json",
     components: [
-      { id: "root", component: "Column", children: ["arow"] },
+      { id: "root", component: "Column", children: ["arow", "future"] },
+      { id: "future", component: "FutureWidget" },
       {
         id: "arow",
         component: "ActionRow",

@@ -115,6 +115,8 @@ import A2uiQuestionCard, {
 } from "./A2uiQuestionCard";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { DecisionPages } from "./DecisionPages";
+import { ApprovalCard, DecisionFields, QuestionCard } from "./AskCards";
+import { bindGroupCard, type GroupBinding } from "./shared/interactionGroup";
 import { FrostCard, FrostSheet } from "./FrostSheet";
 import { errorText } from "./SettingsRows";
 import type {
@@ -308,7 +310,7 @@ type AccessibleSpace = {
 };
 
 type Props = {
-  stagedDecision?: (id: string) => ReactNode;
+  decision?: GroupBinding | ({ mode: "direct" } & Parameters<typeof ApprovalCard>[0]);
   inChat?: boolean;
   chatId: string;
   surface: A2uiSurfaceData;
@@ -445,7 +447,7 @@ function InlineMediaPlayer({
 }
 
 export default function A2uiSurface({
-  stagedDecision,
+  decision,
   inChat = false,
   chatId,
   surface,
@@ -1178,7 +1180,6 @@ export default function A2uiSurface({
   }
 
   function renderBotkinsComponent(comp: A2uiComponent, ctx: RenderCtx, depth: number, weightStyle: CSSProperties, a11yLabel?: string): ReactNode {
-    if (stagedDecision && (comp.component === "ApprovalCard" || comp.component === "QuestionCard")) return stagedDecision(comp.id);
     const tone = typeof comp.tone === "string" ? comp.tone : "neutral";
     switch (comp.component) {
       case "BotAvatar": {
@@ -1535,6 +1536,11 @@ export default function A2uiSurface({
         );
       }
       case "ApprovalCard": {
+        if (decision?.mode === "group") {
+          const card = bindGroupCard(decision, comp.id, "permission");
+          return card && <DecisionFields {...card} />;
+        }
+        if (decision) return comp.id === "root" && decision.req.kind === "permission" && <ApprovalCard {...decision} />;
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
         const serverStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
@@ -3870,6 +3876,11 @@ export default function A2uiSurface({
         );
       }
       case "QuestionCard": {
+        if (decision?.mode === "group") {
+          const card = bindGroupCard(decision, comp.id, "question");
+          return card && <DecisionFields {...card} />;
+        }
+        if (decision) return comp.id === "root" && decision.req.kind === "question" && <QuestionCard {...decision} />;
         const compKey = scopedId(comp.id, ctx.scopePath);
         const rawQuestionsVal = resolveDynamicValue(comp.questions, dataModel, ctx);
         const rawQuestions = Array.isArray(rawQuestionsVal) ? rawQuestionsVal : [];

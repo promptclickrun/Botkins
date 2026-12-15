@@ -94,6 +94,7 @@ struct WatchBot: Codable {
 
 struct WatchChat: Codable {
   let id: String
+  let requestId: String?
   let botId: String?
   let title: String
   let updatedAt: Double

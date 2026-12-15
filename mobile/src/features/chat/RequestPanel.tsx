@@ -40,7 +40,7 @@ import { isKnownKind, secureFieldsOf, UNKNOWN_LINE } from "./request/secure";
 import { SecureInput } from "./request/SecureInput";
 import { randomUUID } from "expo-crypto";
 import { A2uiSurface } from "./A2uiSurface";
-import { draftChange, groupField, groupProgress, groupSteps, groupSurface, requestSurface, sharedDraft, type Draft, type Group } from "../../../../desktop/src/shared/interactionGroup";
+import { groupProgress, groupSurface, requestSurface, sharedDraft, type BoundGroupCard, type Draft, type Group, type GroupBinding } from "../../../../desktop/src/shared/interactionGroup";
 
 export { looksDangerous, looksSecret } from "./request/logic";
 
@@ -107,7 +107,7 @@ function GroupCard({ request, group, room }: { request: AgentRequest; group: Gro
   const busy = sending || syncing === group.revision;
   const progress = groupProgress(group, draft);
   const edit = (next: Draft) => { setDraft(next); setId(randomUUID()); };
-  const sync = async (change: ReturnType<typeof draftChange>, next: Draft) => {
+  const sync: GroupBinding["sync"] = async (change, next) => {
     setSyncing(group.revision);
     edit(next);
     if (!await attempt(api.respond(request.id, change).then(() => true))) setSyncing(undefined);
@@ -116,44 +116,44 @@ function GroupCard({ request, group, room }: { request: AgentRequest; group: Gro
     <T accessibilityLiveRegion="polite">{progress.label}</T>
     <Button title="Send" wide variant="accent" loading={!!busy} disabled={!!busy || !progress.complete} onPress={() => void respond(progress.submission(submissionId), "send")} />
   </View>}>
-    <A2uiSurface rich chatId={request.chatId} surface={groupSurface(group)} stagedDecision={id => {
-      const item = group.items.find(child => child.id === id);
-      if (!item) return null;
-      const child = { ...item, chatId: request.chatId, botId: request.botId };
-      return <View key={id} style={{ gap: space.sm, paddingVertical: space.md }}>
-        <Head request={child} />
-        {!!item.summary && <T>{item.summary}</T>}
-        {!!item.risk && <T>{item.risk} risk</T>}
-        {approvalRows(item).map(([label, value]) => <T key={label}>{label}: {shownText(value)}</T>)}
-        {!!item.preview && <Code>{shownText(item.preview, { lines: true })}</Code>}
-        <Detail request={child} />
-        {hasContext(child) && <Context request={child} />}
-        {groupSteps(item).map(step => {
-          const field = groupField(item, step, draft);
-          const select = (next: Draft) => void sync(draftChange(group, item, step, next), next);
-          return <View key={step.id} style={{ gap: space.sm }}>
-            {!!step.id && <T weight="600">{step.prompt}</T>}
-            {!!step.description && <T>{step.description}</T>}
-            <ChoiceGroup multiple={step.multiSelect}>
-              {step.options.map(option => <ChoiceRow key={option.label} parts={{ label: shownText(option.label), description: option.description }}
-                badges={option.recommended || option.badge ? <Badge tone="accent" label={option.badge ?? "Recommended"} /> : undefined}
-                multiple={!!step.multiSelect} disabled={!!busy} selected={field.picked.includes(option.label)} onPress={() => select(field.choose(option.label))} />)}
-            </ChoiceGroup>
-            {step.allowCustom && <AnswerField inputRef={null} label="Your answer" disabled={!!busy} text={field.typed} onChangeText={value => (field.picked.length || field.skipped ? select : edit)(field.type(value))} />}
-            {step.skippable && <Button title={field.skipped ? "Undo skip" : "Skip"} variant="ghost" disabled={!!busy} onPress={() => select(field.skip())} />}
-            {!field.value && !field.skipped && <T variant="footnote" color="muted">{step.skippable ? "Answer or skip" : "Answer required"}</T>}
-          </View>;
-        })}
-      </View>;
-    }} />
+    <A2uiSurface rich chatId={request.chatId} surface={groupSurface(group)}
+      decision={{ mode: "group", group, draft, busy: !!busy, edit, sync, request }} />
   </Frame>;
+}
+
+export function DecisionFields({ request, item, fields, busy }: BoundGroupCard & { request: AgentRequest }) {
+  const child = { ...item, chatId: request.chatId, botId: request.botId };
+  return <View style={{ gap: space.sm, paddingVertical: space.md }}>
+    <Head request={child} />
+    {!!item.summary && <T>{shownText(item.summary, { lines: true })}</T>}
+    {!!item.risk && <T>{item.risk} risk</T>}
+    {approvalRows(item).map(([label, value]) => <T key={label}>{label}: {shownText(value)}</T>)}
+    {!!item.preview && <Code>{shownText(item.preview, { lines: true })}</Code>}
+    <Detail request={child} />
+    <Context request={child} />
+    {fields.map(field => {
+      const { step } = field;
+      return <View key={step.id} style={{ gap: space.sm }}>
+        {!!step.id && <T weight="600">{step.prompt}</T>}
+        {!!step.description && <T>{step.description}</T>}
+        <ChoiceGroup multiple={step.multiSelect}>
+          {step.options.map(option => <ChoiceRow key={option.label} parts={{ label: shownText(option.label), description: option.description }}
+            badges={option.recommended || option.badge ? <Badge tone="accent" label={option.badge ?? "Recommended"} /> : undefined}
+            multiple={!!step.multiSelect} disabled={busy} selected={field.picked.includes(option.label)} onPress={() => field.choose(option.label)} />)}
+        </ChoiceGroup>
+        {step.allowCustom && <AnswerField inputRef={null} label="Your answer" disabled={busy} text={field.typed} onChangeText={field.type} />}
+        {step.skippable && <Button title={field.skipped ? "Undo skip" : "Skip"} variant="ghost" disabled={busy} onPress={field.skip} />}
+        {!field.value && !field.skipped && <T variant="footnote" color="muted">{step.skippable ? "Answer or skip" : "Answer required"}</T>}
+      </View>;
+    })}
+  </View>;
 }
 
 // --- The kinds ---------------------------------------------------------------------------------
 
 const BADGE_TONE = { positive: "success", warning: "warning", negative: "danger", neutral: "neutral", accent: "accent" } as const;
 
-function Permission({ request, danger, room }: { request: AgentRequest; danger: boolean; room: number }) {
+export function Permission({ request, danger, room }: { request: AgentRequest; danger: boolean; room: number }) {
   const { colors } = useTheme();
   const { busy, respond } = useRespond(request);
   const words = wordsFor(
@@ -357,7 +357,7 @@ function Context({ request }: { request: AgentRequest }) {
   );
 }
 
-function Question({ request, room, bot, onPrivate, onSent }: { request: AgentRequest; room: number; bot?: string; onPrivate: () => void; onSent: () => void }) {
+export function Question({ request, room, bot, onPrivate, onSent }: { request: AgentRequest; room: number; bot?: string; onPrivate: () => void; onSent: () => void }) {
   const { busy, respond } = useRespond(request);
   const steps = questionSteps(request);
   const many = steps.length > 1;
@@ -750,9 +750,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
         <View style={{ flexShrink: 1 }}>
           {request.group ? <GroupCard key={request.id} request={request} group={request.group} room={room} /> : kind === "permission" || kind === "question" ? (
             <A2uiSurface key={request.id} rich chatId={request.chatId} surface={requestSurface({ ...request, kind })}
-              stagedDecision={() => kind === "permission"
-                ? <Permission key={JSON.stringify([request.id, request.review, request.detail, request.preview])} request={request} danger={danger} room={room} />
-                : <Question request={request} room={room} bot={bot?.name} onPrivate={() => setSent("Sent privately")} onSent={() => setSent("Sent")} />} />
+              decision={{ mode: "direct", request, danger, room, bot: bot?.name, onPrivate: () => setSent("Sent privately"), onSent: () => setSent("Sent") }} />
           ) : kind === "form" ? (
             <Form key={request.id} request={request} room={room} onPrivate={() => setSent("Sent privately")} />
           ) : secure && secureFields.length > 0 ? (

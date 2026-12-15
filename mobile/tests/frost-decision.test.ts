@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
-import { decisionKit, stagedSurface } from "./decision-kit";
+import { decisionKit, requestPanel } from "./decision-kit";
 
 test("Inbox script renders intact and every affirmative route waits for the bottom of this revision", async t => {
   const native = { View: "View", Text: "Text", ScrollView: "ScrollView", AccessibilityInfo: { announceForAccessibility() {} },
@@ -16,8 +16,8 @@ test("Inbox script renders intact and every affirmative route waits for the bott
     "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
   });
   const calls: unknown[] = [];
-  const { RequestPanel } = phoneModule("../src/features/chat/RequestPanel", {
-    "expo-crypto": {}, "./A2uiSurface": { A2uiSurface: stagedSurface },
+  const { RequestPanel } = requestPanel({
+    "expo-crypto": {},
     "react-native": native, "@/ui": ui, "lucide-react-native": icons, "./request/parts": parts, "./request/SecureInput": {},
     "@/ui/shownText": { shownText: String }, "./request/focus": { useRequestFocus: () => 0 },
     "@/state/store": { useApp: (select: (s: object) => unknown) => select({}) },

@@ -603,7 +603,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   // The newest thought paragraph streams in the chat whenever the Thinking switch is on.
   const liveThinking = rowsOf.prefs.showThinking !== false;
   // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
-  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: prefs.richCards, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
+  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: true, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const me = myself(usePart("meta"));
@@ -873,6 +873,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   }, []);
   // Only the working run can introduce a checkout. History and recycled transcript rows cannot.
   const purchases = useMemo(() => turnRun?.a2uiSurfaces?.filter(pendingPurchase) ?? [], [turnRun?.a2uiSurfaces]);
+  const launchers = useMemo(() => [
+    ...requests.map(r => ({ id: r.id, botId: r.botId, title: r.kind === "secure" ? "Secure input" : shownText(r.title) })),
+    ...purchases.map(surface => ({ id: `purchase:${surface.surfaceId}`, botId: chat?.botId ?? "", title: "Purchase confirmation" })),
+  ], [requests, purchases, chat?.botId]);
   const decisions = useMemo(() => [...requests, ...purchases.map(surface => ({ id: `purchase:${surface.surfaceId}` })),
     ...(turnRun?.connects ?? []).filter(c => c.status === "needed").map(c => ({ id: `surface:connect:${c.id}` })),
     ...(turnRun?.a2uiSurfaces ?? []).filter(surface => !pendingPurchase(surface) && pendingDecision(surface)).map(surface => ({ id: `surface:${surface.surfaceId}` }))], [requests, purchases, turnRun?.a2uiSurfaces, turnRun?.connects]);
@@ -1398,13 +1402,13 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? todoHeight + space.sm : 0;
-  const folded = canChat && !requests.some(request => request.id === openRequest) && requests.length > 0;
+  const folded = canChat && !openRequest && launchers.length > 0;
   const foldRequest = (id: string) => {
     returnToRequest.current = id;
     if (!input.current?.isFocused()) Keyboard.dismiss();
     setOpenRequest(undefined);
   };
-  const slotCounts = { requests: folded ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
+  const slotCounts = { requests: folded ? launchers.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
   const room = { top: topBar + banners, dock: listDock + todoRoom, bottom: dock + todoRoom };
@@ -1507,9 +1511,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 parts={{
                   request: folded ? (
                     <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: ledgerMaxHeight }} contentContainerStyle={{ paddingHorizontal: space.md, gap: space.sm }}>
-                      {requests.length > 1 && <T variant="footnote" color="ink2">{requests.length} requests</T>}
-                      {requests.map(request => {
-                        const title = request.kind === "secure" ? "Secure input" : shownText(request.title);
+                      {launchers.length > 1 && <T variant="footnote" color="ink2">{launchers.length} requests</T>}
+                      {launchers.map(request => {
+                        const title = request.title;
                         return <View key={request.id} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, backgroundColor: colors.raised, borderRadius: radius.lg }}>
                           <View style={{ flex: 1 }}>
                             <T variant="footnote" color="ink2">{(bots.get(request.botId) ?? bot)?.name}</T>
@@ -1594,7 +1598,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             source={requestSource} folded={openRequest !== request.id} onFold={() => foldRequest(request.id)} onReveal={() => setOpenRequest(request.id)}
             fallbackHeight={visibleChatHeight} topInset={insets.top} />
         ))}
-        {canChat && purchase && <A2uiSurface inChat rich chatId={chatId} surface={purchase} closePurchaseReview={() => setOpenRequest(undefined)} />}
+        {canChat && purchase && <A2uiSurface key={purchase.surfaceId} inChat rich chatId={chatId} surface={purchase} closePurchaseReview={() => foldRequest(`purchase:${purchase.surfaceId}`)} />}
       </View>
       <Animated.View style={spacer} />
     </View>

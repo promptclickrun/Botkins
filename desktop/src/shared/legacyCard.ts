@@ -86,7 +86,7 @@ function localSurface(surfaceId: string, choices: Choice[], reply: (prompt: stri
         break;
       case "html": {
         if (!children.length) add("Text", { text: "Chat card", variant: "h3" });
-        const id = button("Respond", { event: { name: "open_frame" } }, "primary");
+        const id = button("Open preview", { event: { name: "open_frame" } }, "primary");
         actions.set(id, () => card.openFrame(block));
         break;
       }

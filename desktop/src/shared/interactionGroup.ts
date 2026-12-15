@@ -23,6 +23,35 @@ export function draftChange(group: Group, item: GroupItem, step: AskQuestion, ne
     indices: field.picked.map(label => step.options.findIndex(o => o.label === label)), skipped: field.skipped };
 }
 
+// Only a live request panel supplies these controls. Surface data cannot grant response authority.
+export type GroupBinding = {
+  mode: "group";
+  group: Group;
+  draft: Draft;
+  busy: boolean;
+  edit: (next: Draft) => void;
+  sync: (change: ReturnType<typeof draftChange>, next: Draft) => void;
+};
+
+export function bindGroupCard(binding: GroupBinding, id: string, kind: GroupItem["kind"]) {
+  const { group, draft, busy, edit, sync } = binding;
+  const item = group.items.find(child => child.id === id && child.kind === kind);
+  if (!item) return null;
+  const fields = groupSteps(item).map(step => {
+    const field = groupField(item, step, draft);
+    const select = (next: Draft) => sync(draftChange(group, item, step, next), next);
+    return {
+      step, picked: field.picked, typed: field.typed, skipped: field.skipped, value: field.value,
+      choose: (label: string) => select(field.choose(label)),
+      // Clear any shared selection, but keep free text on this device until Send.
+      type: (text: string) => (field.picked.length || field.skipped ? select : edit)(field.type(text)),
+      skip: () => select(field.skip()),
+    };
+  });
+  return { item, fields, busy };
+}
+export type BoundGroupCard = NonNullable<ReturnType<typeof bindGroupCard>>;
+
 export function groupReceipt(requestId: string, text: string) {
   const [label, ...lines] = text.split("\n");
   return {
