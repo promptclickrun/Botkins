@@ -105,7 +105,13 @@ function surfaceActions(surface, at, time, rows, superseded, historical) {
     }
   }
   visit("root", { scopePath: "" }, 0);
-  for (const { ctx, form, buttons } of scopes.values()) if (form) pending(ctx, "form", "root", buttons);
+  for (const { ctx, form, buttons } of scopes.values()) {
+    if (form) pending(ctx, "form", "root", buttons);
+    else if (surface.hostPayment) {
+      const pay = buttons.filter(([, action]) => ["payment_wallet", "payment_review"].includes(action?.event?.name?.trim()));
+      if (pay.length) pending(ctx, "approval", "root", pay);
+    }
+  }
 }
 
 // Only index message positions. Reread the actual cards every time: resolution and data-model

@@ -105,10 +105,99 @@ export function collectChatSurfaces(chat, runs = []) {
 
 // Only generated summaries follow bot-authored updates. Never snapshot the person's
 // draft edits from data patches into the transcript or notification preview.
-function refreshCardSummary(message) {
+export function refreshCardSummary(message) {
   if (!message?.textFromCards) return;
-  const visible = message.a2uiSurfaces?.filter(s => s && !s.deleted) ?? [];
-  if (visible.length) message.text = visible.map(s => summarizeA2uiSurface(s).text).filter(Boolean).join("\n\n") || "Interactive UI";
+  const visible = message.a2uiSurfaces?.filter((s) => s && !s.deleted) ?? [];
+  if (visible.length) {
+    message.text = visible.map((s) => summarizeA2uiSurface(s).text).filter(Boolean).join("\n\n") || "Interactive UI";
+    return;
+  }
+  const hasOtherContent = Boolean(message.actionCard || message.attachments?.length || message.mentions?.length);
+  if (!hasOtherContent && Array.isArray(message.a2uiSurfaces)) {
+    message.text = SILENT;
+    delete message.textFromCards;
+  }
+}
+
+/** Concise plain-text summary of a legacy `render_card` / `render_widget` card for compact surfaces. */
+export function summarizeLegacyCard(card) {
+  if (!card || typeof card !== "object") return "";
+  const lines = [];
+  const title = typeof card.title === "string" ? card.title.trim() : "";
+  if (title) lines.push(title);
+  for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+    if (!block || typeof block !== "object") continue;
+    let line = "";
+    switch (block.type) {
+      case "metric":
+        line = [block.label, block.value].map((v) => String(v ?? "").trim()).filter(Boolean).join(": ");
+        if (block.note && String(block.note).trim()) line += ` (${String(block.note).trim()})`;
+        break;
+      case "progress":
+        line = `${String(block.label ?? "").trim()}: ${block.value}/${block.max}`.replace(/^:\s*/, "");
+        break;
+      case "markdown":
+        line = String(block.text ?? "").split("\n").map((s) => s.trim()).find(Boolean) ?? "";
+        break;
+      case "list":
+        line = Array.isArray(block.items) && block.items.length ? String(block.items[0] ?? "").trim() : "";
+        break;
+      case "badges":
+        line = Array.isArray(block.items) ? block.items.map((item) => String(item?.label ?? "").trim()).filter(Boolean).join(" · ") : "";
+        break;
+      case "table":
+        line = Array.isArray(block.rows) && Array.isArray(block.rows[0]) ? block.rows[0].map((v) => String(v ?? "").trim()).filter(Boolean).join(" · ") : "";
+        break;
+      case "bars": {
+        const top = Array.isArray(block.items) ? [...block.items].sort((a, b) => (b?.value ?? 0) - (a?.value ?? 0))[0] : null;
+        if (top) line = [top.label, top.value].map((v) => String(v ?? "").trim()).filter(Boolean).join(": ");
+        break;
+      }
+      case "line": {
+        const last = Array.isArray(block.series) ? block.series[0]?.values?.at(-1) : undefined;
+        if (last !== undefined) line = [block.label, last].map((v) => String(v ?? "").trim()).filter(Boolean).join(": ");
+        break;
+      }
+      default:
+        break;
+    }
+    if (line) {
+      lines.push(line);
+      break;
+    }
+  }
+  return lines.join("\n") || "Card";
+}
+
+/**
+ * Ensures a legacy `render_card` / `render_widget` turn without prose still commits a generated
+ * `textFromCards` summary message so compact surfaces (Gadget, Watch, Live Activity, Notify, Push,
+ * Link summaries, and Export) project the card instead of dropping the turn.
+ */
+export function attachRunLegacyCards(chat, run, botId, fromIndex = 0) {
+  if (!Array.isArray(run?.cards) || !run.cards.length) return;
+  const startAt = Number.isInteger(fromIndex) && fromIndex > 0 ? fromIndex : 0;
+  for (let i = chat.messages.length - 1; i >= startAt; i--) {
+    const m = chat.messages[i];
+    if (
+      m.runId === run.id &&
+      m.role === "assistant" &&
+      !m.interim &&
+      !isSilentMessage(m) &&
+      (!botId || !m.botId || m.botId === botId)
+    ) {
+      return;
+    }
+  }
+  const fallback = run.cards.map(summarizeLegacyCard).filter(Boolean).join("\n\n");
+  chat.messages.push({
+    role: "assistant",
+    text: fallback || "Card",
+    textFromCards: true,
+    time: Date.now(),
+    runId: run.id,
+    ...(botId ? { botId } : {}),
+  });
 }
 
 /** Finds a single surface by surfaceId in a chat's messages or runs. */
@@ -322,7 +411,7 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
       const list = prev.container.a2uiSurfaces;
       const idx = list.findIndex((s) => s.surfaceId === id);
       if (idx >= 0) list[idx] = next;
-      if (prev.kind === "message" && !next.deleted) refreshCardSummary(prev.container);
+      if (prev.kind === "message") refreshCardSummary(prev.container);
       if (!next.deleted) {
         if (prev.kind === "message" || prev.container !== run) {
           const updated = (run.a2uiUpdatedIds ??= []);

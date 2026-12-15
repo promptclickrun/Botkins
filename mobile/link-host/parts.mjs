@@ -6,6 +6,7 @@ import { interned } from "./json-cache.mjs";
 import { isBackgroundStep } from "./activity-steps.mjs";
 import { formatFeedWork } from "./activityModel.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
+import { isSilentMessage } from "./silent-reply.mjs";
 
 const PREVIEW = 160;
 const STEP_TEXT = 4000;
@@ -33,7 +34,7 @@ function jobSummary(job) {
 /** A chat without its messages: what lists and headers need. */
 function chatSummary(chat) {
   const messages = chat.messages ?? [];
-  const last = messages[messages.length - 1];
+  const last = messages.findLast((m) => m && !isSilentMessage(m) && !m.receipt && !m.answer);
   return {
     id: chat.id,
     botId: chat.botId,

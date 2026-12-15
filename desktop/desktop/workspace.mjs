@@ -336,7 +336,7 @@ import { SessionSearch } from "./session-search.mjs";
 import { HowToBotkins } from "./how-to-botkins.mjs";
 import { turnGrants, agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
-import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
+import { a2uiTools, attachRunA2uiSurfaces, attachRunLegacyCards, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { canUseRecipeLibrary, recipeSuggestions } from "./recipe-agent.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 import { enrichUsageBreakdown, specContextBreakdown, toolSchemaField } from "./tool-schema-size.mjs";
@@ -7521,6 +7521,9 @@ export class Workspace {
       } else {
         delete run.a2uiUpdatedIds;
       }
+      if (!run.noOutput && !hiddenRun(run) && run.cards?.length) {
+        attachRunLegacyCards(chat, run, lastSpeaker, task?.replyFrom ?? 0);
+      }
       for (const step of run.steps ?? [])
         if (step.status === "Running") step.status = "Interrupted";
       finishCanvas(run);
@@ -9210,6 +9213,7 @@ export class Workspace {
     const wasInterim = !!beforeLast?.interim;
     finishReply(chat, run, task, safeFinal);
     attachRunA2uiSurfaces(chat, run, task?.speaker || bot?.id, task?.replyFrom ?? 0);
+    attachRunLegacyCards(chat, run, task?.speaker || bot?.id, task?.replyFrom ?? 0);
     if (chat?.channel) {
       const committedMsg = chat.messages.at(-1);
       if (committedMsg?.role === "assistant" && typeof committedMsg.text === "string") {

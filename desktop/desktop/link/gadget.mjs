@@ -15,6 +15,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { POSES } from "./botkin-svg.mjs";
 import { agree } from "./crypto.mjs";
+import { isSilent } from "./silent-reply.mjs";
 import { Failure } from "./tools.mjs";
 import { wavFromPcm } from "./voice.mjs";
 import { stripCitationLinks } from "./voice-citations.mjs";
@@ -141,7 +142,7 @@ function lastReply(chat) {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (message?.role === "user") return null;
-    if (message?.role === "assistant" && !message.interim && !message.voicePartial && typeof message.text === "string" && message.text.trim()) return { index, message };
+    if (message?.role === "assistant" && !message.interim && !message.voicePartial && typeof message.text === "string" && message.text.trim() && !isSilent(message.text)) return { index, message };
   }
   return null;
 }
@@ -150,11 +151,12 @@ function lastReply(chat) {
  * The part "gadget": everything one gadget shows, in one small object. Pure.
  * `chat` is the gadget's chat with its messages (or undefined), `live` the owner's `live` part.
  */
-export function gadgetPart({ device, bots = [], chat, live = {}, voice = {}, words = (text) => ({ text: speakable(text), parts: splitForSpeech(speakable(text)).length }), steps = 0, face, wifi = [], restart }) {
+export function gadgetPart({ device, bots = [], chat, live = {}, voice = {}, words = (text) => ({ text: speakable(text), parts: splitForSpeech(speakable(text)).length }), steps = 0, face, wifi = [], restart, now = Date.now() }) {
   const mine = device.gadget ?? {};
   const bot = bots.find((item) => item.id === (chat?.botId ?? mine.botId)) ?? bots.find((item) => !item.hidden) ?? bots[0];
   const chatId = chat?.id;
-  const request = chatId ? (live.requests ?? []).find((item) => !item.dispatch && !item.review && item.chatId === chatId) : undefined;
+  const request = chatId ? (live.requests ?? []).find((item) => !item.dispatch && !item.review && item.chatId === chatId && (!item.expiresAt || item.expiresAt > now)) : undefined;
+  const openOnly = !!(request?.group || (Array.isArray(request?.questions) && request.questions.length > 1));
   const working = !!chatId && ((live.active ?? []).includes(chatId) || Object.hasOwn(live.streams ?? {}, chatId));
   const writing = working && !!(live.streams ?? {})[chatId];
   const reply = lastReply(chat);
@@ -168,7 +170,8 @@ export function gadgetPart({ device, bots = [], chat, live = {}, voice = {}, wor
     ...(working && typeof live.intents?.[chatId] === "string" && live.intents[chatId] && { doing: line(live.intents[chatId], 60) }),
     ...(working && steps > 0 && { steps }),
     ...(request && {
-      request: request.group ? { id: request.id, kind: "open", title: line(request.title, 120) } : {
+      request: request.kind === "secure" ? { id: request.id, kind: "secure", title: "Open Botkins for secure input." } :
+      openOnly ? { id: request.id, kind: "open", title: line(request.title, 120) } : {
         id: request.id,
         kind: request.kind,
         title: line(request.title, 120),

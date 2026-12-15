@@ -1,0 +1,182 @@
+import React, { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { applyAppearance } from "../src/appearance";
+import { WorkNeeds } from "../src/WorkBar";
+import { HomePage } from "../src/Pages";
+import { WorkerInspectorPanel, WorkerThread } from "../src/ChildWork";
+import { TaskDrawer } from "../src/TaskDrawer";
+import { WorkflowInspector } from "../src/WorkflowInspector";
+import { StudioReview } from "../src/desk/StudioReview";
+import { ConnectCard } from "../src/ConnectCard";
+import WorkflowActionCard from "../src/WorkflowActionCard";
+import { inboxNeeds } from "../src/inboxQueue";
+import "glisse/styles.css";
+import "../src/style.css";
+import "../src/glisse.css";
+import "../src/ui/liquid-glass/liquid-glass.css";
+import "../src/ui.css";
+import "../src/sidebar.css";
+import "../src/redo.css";
+import "../src/desk/desktop.css";
+import "../src/desk/studio.css";
+import "../src/home.css";
+import "../src/work.css";
+import "../src/tasks.css";
+import "../src/childwork.css";
+import "../src/workflows.css";
+import "../src/apps.css";
+import "../src/workflowActionCard.css";
+import "../src/frost.css";
+
+window.theme = (theme, scale = 1) => {
+  applyAppearance({ theme, colorTheme: "ink", textSize: "default", bubble: "theme" });
+  document.documentElement.style.setProperty("--text-scale", String(scale));
+};
+
+const root = createRoot(document.getElementById("root"));
+const noop = () => {};
+const actions = {
+  open: (id) => window.altEvents.push({ kind: "openChat", id }),
+  openFresh: (id) => window.altEvents.push({ kind: "openFresh", id }),
+  openBot: (id) => window.altEvents.push({ kind: "openBot", id }),
+  addBot: () => window.altEvents.push({ kind: "addBot" }),
+  showChats: noop,
+  newChat: async () => "",
+  rename: async () => {},
+  remove: async () => {},
+  archive: async () => {},
+  pin: async () => {},
+  markRead: noop,
+  markAllRead: noop,
+  fail: (e) => window.altEvents.push({ kind: "fail", error: e instanceof Error ? e.message : String(e) }),
+};
+
+function Scene({ initial }) {
+  const [spec, setSpec] = useState(initial);
+  const [selectedWorker, setSelectedWorker] = useState(initial.worker?.id);
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  window.updateAlt = (next) => setSpec((prev) => ({ ...prev, ...next }));
+  const fail = (e) => window.altEvents.push({ kind: "fail", error: e instanceof Error ? e.message : String(e) });
+  const openChat = (id) => window.altEvents.push({ kind: "openChat", id });
+  const openTask = (t) => window.altEvents.push({ kind: "openTask", id: typeof t === "string" ? t : t?.id });
+  const state = spec.state;
+
+  if (spec.host === "workbar") {
+    return (
+      <div className="page work-page" style={{ padding: 12 }}>
+        <WorkNeeds state={state} openChat={openChat} openTask={openTask} fail={fail} />
+      </div>
+    );
+  }
+  if (spec.host === "pages-home") {
+    const decisions = inboxNeeds(state, spec.now);
+    return (
+      <div className="content">
+        <HomePage
+          state={state}
+          actions={actions}
+          composer={null}
+          decisions={decisions}
+          openInbox={() => window.altEvents.push({ kind: "openInbox" })}
+          openTask={(id) => openTask(id)}
+        />
+      </div>
+    );
+  }
+  if (spec.host === "childwork") {
+    return (
+      <div className="chat-with-list" style={{ height: "100dvh" }}>
+        <WorkerThread state={state} row={spec.worker} back={() => window.altEvents.push({ kind: "back" })} />
+      </div>
+    );
+  }
+  if (spec.host === "childwork-compact") {
+    return (
+      <div className="side-pane" style={{ width: "100%", height: "100dvh", padding: 8, boxSizing: "border-box" }}>
+        <WorkerInspectorPanel state={state} rows={state.childWork ?? []} selectedId={selectedWorker} select={setSelectedWorker} />
+      </div>
+    );
+  }
+  if (spec.host === "task-drawer-pipeline" || spec.host === "task-drawer-review") {
+    return (
+      <div className="page work-page">
+        <TaskDrawer
+          state={state}
+          people={[{ id: "owner", name: "You" }]}
+          projects={state.projects ?? []}
+          epics={[]}
+          epicMap={new Map()}
+          editing={drawerOpen ? spec.task : null}
+          initialAskChanges={!!spec.initialAskChanges}
+          onClose={() => {
+            setDrawerOpen(false);
+            window.altEvents.push({ kind: "closeDrawer" });
+          }}
+          onOpenTask={noop}
+          onOpenNew={noop}
+          openChat={openChat}
+          fail={fail}
+        />
+        {!drawerOpen && <p role="status">Drawer closed</p>}
+      </div>
+    );
+  }
+  if (spec.host === "workflow-inspector") {
+    return (
+      <div className="wf-workspace" style={{ height: "100dvh" }}>
+        <WorkflowInspector
+          workflow={spec.workflow}
+          node={null}
+          analysis={undefined}
+          bots={state.bots}
+          chats={state.chats}
+          models={[]}
+          runs={state.workflowRuns ?? []}
+          selectedRunId={state.workflowRuns?.[0]?.id ?? null}
+          isOwner
+          canRun
+          canManage
+          canApprove
+          tab="runs"
+          onTab={noop}
+          onSelectRun={noop}
+          onChangeNode={noop}
+          onRetryRun={async () => {}}
+          onRespondApproval={async (runId, nodeId, decision, note) => {
+            await window.botkins.workflowRespondApproval(runId, nodeId, decision, note);
+          }}
+          onCancelRun={async () => {}}
+        />
+      </div>
+    );
+  }
+  if (spec.host === "studio-review") {
+    return (
+      <header className="desk-bar studio-titlebar" style={{ padding: 12 }}>
+        <div className="desk-end">
+          <StudioReview state={state} chatId={spec.chatId} />
+        </div>
+      </header>
+    );
+  }
+  if (spec.host === "connect-card") {
+    return (
+      <main className="chat-main" style={{ padding: 12 }}>
+        <ConnectCard chatId={spec.chatId} card={spec.card} />
+      </main>
+    );
+  }
+  if (spec.host === "workflow-action-card") {
+    return (
+      <main className="chat-main" style={{ padding: 12 }}>
+        <WorkflowActionCard chatId={spec.chatId} card={spec.actionCard} openChat={openChat} />
+      </main>
+    );
+  }
+  return <p>Unknown host</p>;
+}
+
+window.mountAlt = (spec) => {
+  window.altEvents = [];
+  root.render(<Scene key={crypto.randomUUID()} initial={spec} />);
+};

@@ -109,6 +109,7 @@ struct Snapshot: Decodable {
     let pinned: Bool?
     let chat: BusyChat?
     let ask: String?
+    let requestId: String?
 
     struct BusyChat: Decodable, Hashable {
       let id: String
@@ -117,8 +118,8 @@ struct Snapshot: Decodable {
     }
 
     /// At work: anything but resting or waiting for the person.
-    var working: Bool { !["idle", "waiting", "sleeping", "happy", "completed", "error", "pending"].contains(state) }
-    var needsYou: Bool { state == "waiting" }
+    var working: Bool { !["idle", "waiting", "needs-input", "sleeping", "happy", "completed", "error", "pending"].contains(state) }
+    var needsYou: Bool { state == "waiting" || state == "needs-input" }
   }
 
   struct Chat: Decodable, Hashable {
