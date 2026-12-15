@@ -462,7 +462,7 @@ function copyPlainTree(source, destination, prompts) {
     const from = join(source, ...parts);
     let entries;
     try {
-      entries = readdirSync(from);
+      entries = readdirSync(from).sort();
     } catch {
       return;
     }

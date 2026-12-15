@@ -5368,6 +5368,10 @@ export class Workspace {
     const pluginSpec = allowPlugins
       ? await this.plugins.session(bot, chat, { skillsOnly: !fullPlugins, liveOAuth, collectPrompts: latest && !chat.helper })
       : { directories: [], mcpServers: {}, hooks: undefined };
+    // Reserve saved script names, not every disabled skill. This index belongs to this turn.
+    if (pluginSpec.prompts?.commands.size) {
+      for (const name of Object.keys(this.integrations.skillState.scripts ?? {})) pluginSpec.prompts.commands.delete(name.toLowerCase());
+    }
     // A subagent_run child runs its plugins' hooks as a child (childHooks); the turn keeps its own
     // for the subagentStart and subagentStop that Botkins runs around each child (desktop/subagents.mjs).
     // A child has hooks only when its parent's turn has them: a turn with no plugin access gives its children none.

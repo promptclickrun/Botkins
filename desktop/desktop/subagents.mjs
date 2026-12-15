@@ -290,7 +290,7 @@ export class Subagents {
     const specs = isBatch
       ? args.tasks
       : typeof args.task === "string" && args.task.trim()
-        ? [{ task: args.task, label: args.label, model: args.model, cwd: args.cwd, readonly: args.readonly, expecting: args.expecting, constraints: args.constraints, reasoning_effort: args.reasoning_effort, pattern: args.pattern }]
+        ? [{ task: args.task, profile: args.profile, label: args.label, model: args.model, cwd: args.cwd, readonly: args.readonly, expecting: args.expecting, constraints: args.constraints, reasoning_effort: args.reasoning_effort, pattern: args.pattern }]
         : null;
     if (!specs) throw new Error("Provide `task` (for one subagent) or a non-empty `tasks` array (for parallel subagents).");
     if (specs.length > MAX_PARALLEL) throw new Error(`You can launch at most ${MAX_PARALLEL} parallel subagents in one call.`);
@@ -307,7 +307,7 @@ export class Subagents {
       const body = typeof item.task === "string" ? item.task.trim() : "";
       if (!body) throw new Error(`Subagent #${i + 1} is missing a non-empty task.`);
       if (body.length > TASK_MAX) throw new Error(`Keep each subagent task under ${TASK_MAX.toLocaleString("en-US")} characters.`);
-      const requested = item.profile ?? args.profile;
+      const requested = item.profile;
       let profile;
       if (requested !== undefined) {
         profile = typeof requested === "string" && task.pluginAgents?.get(requested.toLowerCase());
@@ -318,9 +318,9 @@ export class Subagents {
       }
       const label = cleanLine(item.label, LABEL_MAX) || profile?.name.slice(0, LABEL_MAX) || (isBatch ? `Subagent ${i + 1}` : "Subagent");
       if (item.pattern !== undefined && !ROUTER_PATTERNS.includes(item.pattern)) throw new Error(`Subagent #${i + 1}: pattern is single, cascade or critique.`);
-      // A router draft runs in a separate session without this profile's tool ceiling.
-      if (profile?.tools && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: use a single worker for a tool-limited plugin profile.`);
-      const pattern = profile?.tools ? "single" : item.pattern;
+      // A router draft would run in a separate session without this profile.
+      if (profile && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: use a single worker for a plugin profile.`);
+      const pattern = profile ? "single" : item.pattern;
       const effort = optionalText(item.reasoning_effort, 20);
       // Precedence (docs/router-effort-policy.md): a model named on this dispatch wins; otherwise in a routed job
       // the router picks the best pool model, reasoning effort and pattern for this subagent task; outside a routed
@@ -338,6 +338,15 @@ export class Subagents {
       if (plan?.selection && !named) modelOverride = plan.selection;
       // An effort with no model named: the routed, default or parent model must offer it, else say so (never claim it ran).
       if (effort && !named) modelOverride = await withEffort(this.ws, modelOverride ?? this.ws.effectiveModel(chat), effort);
+      if (profile) {
+        // Validate the route without opening a session. Workspace checks again at open
+        // in case the person changes harnesses while the batch is being prepared.
+        modelOverride ??= this.ws.effectiveModel(chat);
+        const runner = this.ws.harness.runner(modelOverride);
+        if (runner?.id !== "botkins" || runner.engineFor?.() !== "next") {
+          throw new Error(`Subagent #${i + 1}: choose a model that runs on Botkins Latest for this plugin profile.`);
+        }
+      }
       if (!plan && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: pattern needs a Botkins Router chat. Leave it out here.`);
       const folderOverride = resolveSubagentFolder(this.ws, chat, item.cwd);
       prepared.push({
@@ -539,7 +548,7 @@ export class Subagents {
         // is not readonly, while Critique reviewers stay strictly read-only. Tag nested Router workers with
         // `parentAgentId: id` so the Workers list rolls them into this task's single row instead of showing
         // duplicate rows with the parent stuck on "Starting".
-        const prepared = spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments, readonly: spec.readonly === true, parentAgentId: id }).catch(() => "") : "";
+        const prepared = !spec.profile && spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments, readonly: spec.readonly === true, parentAgentId: id }).catch(() => "") : "";
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + prepared;
         if (spec.profile && !task.pluginAuthorized?.()) throw new Error("This plugin profile is no longer available.");

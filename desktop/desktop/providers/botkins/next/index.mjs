@@ -54,6 +54,7 @@ const MAX_WARM = 8;
  */
 /** The engine's own tools that a plugin pre-tool hook sees before they run. */
 export const NATIVE_TOOLS = ["read", "grep", "glob", "list", "shell", "edit", "patch", "write"];
+const FILE_CHANGES = ["edit", "write", "patch"];
 
 /** Native read-only file inspection tools that ask in "ask" mode (matching Standard Gate). */
 const NATIVE_READ_TOOLS = ["read", "grep", "glob", "list"];
@@ -184,12 +185,10 @@ export class NextSession extends OpenCodeSession {
   }
   async inventory(options) {
     const menu = await super.inventory(options);
-    const { pluginCommands, pluginAuthorized, sourcesOnly, skills, unattended } = this.spec;
+    const { pluginCommands, pluginAuthorized, sourcesOnly, unattended } = this.spec;
     if (sourcesOnly || !pluginCommands?.size || !pluginAuthorized?.()) return menu;
     const taken = commandNames(menu.choices);
     taken.add("models"); // The desktop also answers this spelling of /model before sending.
-    // Disabled skills include the names of the person's script commands.
-    for (const name of skills?.disabled ?? []) taken.add(name.toLowerCase());
     for (const [key, { name, description, hint, manual }] of pluginCommands) {
       if (taken.has(key) || (manual && unattended)) continue;
       menu.choices.push({ name, command: name, aliases: [], kind: "Command", source: "plugin", description, ...(hint && { hint }), duringTurn: false });
@@ -536,13 +535,21 @@ export class NextSession extends OpenCodeSession {
     // "opencode_*" is the engine's own namespace (worktrees, sessions, artifacts, automations, models).
     // Patch uses the engine's edit permission on some versions. Intercept the
     // permit even on approve-all. Never replace a denied action with an ask.
-    const check = this.spec.sourcesOnly || this.mode === "plan" || !usesPatch(this.model?.model) || hasPreToolHook(this.spec) ? [] : ["patch", "edit"]
-      .filter(action => this.baseEffect(action) === "allow").map(ask);
+    // The engine may report any of three different tools as an edit. For a profile,
+    // always inspect the actual call before granting that shared permission.
+    const guarded = this.spec.profileTools ? FILE_CHANGES : usesPatch(this.model?.model) ? ["patch", "edit"] : [];
+    const check = this.spec.sourcesOnly || this.mode === "plan" || hasPreToolHook(this.spec) ? [] : guarded
+      .filter(action => this.spec.profileTools ? this.baseEffect(action) !== "deny" : this.baseEffect(action) === "allow").map(ask);
     return [...super.rules(), ...readAsks, ...check, ...this.hookRules(), ...this.deniedTools().map(deny)];
   }
   deniedTools() {
     const allowed = this.spec.profileTools;
-    return allowed ? [...ENGINE_DENIED, ...NATIVE_TOOLS.filter(name => !allowed.has(name))] : ENGINE_DENIED;
+    if (!allowed) return ENGINE_DENIED;
+    const changes = FILE_CHANGES.some(name => allowed.has(name));
+    return [...ENGINE_DENIED, ...NATIVE_TOOLS.filter(name => {
+      if (FILE_CHANGES.includes(name) && (this.mode === "plan" || this.spec.sourcesOnly)) return true;
+      return name === "edit" ? !changes : !allowed.has(name);
+    })];
   }
   bridgeTools() {
     const plan = !this.spec.temporary && !this.spec.sourcesOnly ? [updatePlanTool(this)] : [];
@@ -613,7 +620,8 @@ export class NextSession extends OpenCodeSession {
     return index >= 0;
   }
   async permission(request) {
-    const guard = request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
+    const profileChange = this.spec.profileTools && FILE_CHANGES.includes(request.action);
+    const guard = profileChange || request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
     if (!guard && !hasPreToolHook(this.spec)) return super.permission(request);
     // Explicit cancellation while the hook runs voids this request (openAsk).
     const epoch = this.askEpoch ?? 0;
@@ -625,6 +633,10 @@ export class NextSession extends OpenCodeSession {
     if (!call) return void reply("reject", "Could not verify the tool arguments before running it. Please try again.");
     const [tool, server] = this.toolName(call.name ?? this.tools.get(request.source?.id)?.name ?? request.action);
     const args = call.input;
+    if (profileChange && (!FILE_CHANGES.includes(call.name) || !this.spec.profileTools.has(call.name) ||
+      (request.action !== "edit" && request.action !== call.name) || (args?.patchText !== undefined && call.name !== "patch"))) {
+      return void reply("reject", "This file tool isn't available to this profile.");
+    }
     if (!server && (tool === "patch" || request.action === "patch" || args?.patchText !== undefined)) {
       if (this.mode === "plan" || this.spec.sourcesOnly || this.baseEffect("edit") === "deny") return void reply("reject", "This tool isn't available here.");
       const problem = await patchProblem(args, this.location?.directory ?? this.spec.folder, effect === "allow" && !hasPreToolHook(this.spec));
@@ -731,6 +743,8 @@ export class NextSession extends OpenCodeSession {
       owner: this, bridge: this.bridgeName, prompt: this.prompt(), compactionPrompt: COMPACTION_SYSTEM,
       codeMode: codeModeEnabled(this.spec), routes: connectionRoutes(this.spec.inference), maxOutputTokens: this.spec.maxOutputTokens,
       outputSchema: this.spec.outputSchema,
+      // Filter by tool name here, not by the engine's shared permission action.
+      ...(this.spec.profileTools && { deniedNativeTools: new Set(NATIVE_TOOLS.filter(name => !this.spec.profileTools.has(name))) }),
       canWarm: () => this.canWarmCache(),
       onWarm: this.spec.onCacheWarm,
     });

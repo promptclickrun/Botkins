@@ -14,7 +14,7 @@ import { fileTools, usesPatch } from "../desktop/providers/botkins/next/config.m
 import { ENGINE_DENIED } from "../desktop/providers/botkins/next/index.mjs";
 import { hookedTool } from "../desktop/providers/botkins/next/hooks.mjs";
 import { Interactions } from "../desktop/interactions.mjs";
-import { ENGINE_ONLY_TOOLS } from "../desktop/harness/next-scrub.mjs";
+import { ENGINE_ONLY_TOOLS, scrubNextRequest } from "../desktop/harness/next-scrub.mjs";
 import { AGENT, BUILT_IN_AGENTS, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, sessionPrompt, shellEnv } from "../desktop/providers/botkins/next/config.mjs";
 import { NextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER } from "../desktop/harness/next-sessions.mjs";
 import { ENGINE, EngineInstall, assetFor, compareVersions } from "../desktop/providers/botkins/next/install.mjs";
@@ -1160,6 +1160,54 @@ test("switching a chat from Next back to Standard drops Standard's stale Pi sess
   await provider.openSession(spec({ handlers: {}, established: true, hasReplies: true, history: () => [] })).catch(() => {});
   assert.deepEqual(deleted, ["chat-1"]);
   assert.equal(provider.engines.get("chat-1").engine, "standard");
+});
+
+for (const selected of ["edit", "write", "patch"]) {
+  test(`${selected} profile keeps only its own file tool under the shared edit permission`, async t => {
+    const changes = ["edit", "write", "patch"];
+    const replies = [];
+    const { provider, next, log } = await nextSetup(t, async turn => {
+      for (const name of changes) {
+        const input = name === "patch" ? { patchText: "*** Begin Patch\n*** Add File: note.txt\n+test\n*** End Patch" } : { path: "note.txt" };
+        turn.emit("session.tool.called", { id: name, name, input });
+        replies.push(await turn.ask("permission.asked", { id: `check-${name}`, action: "edit", resources: ["note.txt"], source: { type: "tool", id: name } }));
+      }
+      replies.push(await turn.ask("permission.asked", { id: "unverified", action: "edit", resources: ["note.txt"] }));
+      turn.say("done");
+    });
+    const session = await provider.openSession(spec({
+      approval: "all", profileTools: new Set(["read", selected]),
+      ...(selected === "patch" && { model: { model: "gpt-5.5", source: "botkins-chatgpt" } }),
+    }));
+    await session.send({ prompt: "Go" });
+    const [created] = log.sessions.values();
+    assert.equal(created.permissions.filter(rule => rule.action === "edit").at(-1)?.effect, "ask");
+    assert.deepEqual(replies, [...changes.map(name => name === selected ? "once" : "reject"), "reject"]);
+    const body = { messages: [], tools: ["read", "shell", ...changes].map(name => ({ type: "function", function: { name } })) };
+    scrubNextRequest(body, "chat", undefined, registered(next, created.id));
+    assert.deepEqual(body.tools.map(t => t.function.name), ["read", selected].sort());
+    await session.close();
+  });
+}
+
+test("the profile edit check still honors a person's refusal and plan mode", async t => {
+  const prompts = [], replies = [];
+  const { provider } = await nextSetup(t, async turn => {
+    for (const name of ["write", "edit"]) {
+      turn.emit("session.tool.called", { id: name, name, input: { path: "note.txt" } });
+      replies.push(await turn.ask("permission.asked", { id: `check-${name}`, action: "edit", resources: ["note.txt"], source: { type: "tool", id: name } }));
+    }
+    turn.say("done");
+  });
+  const session = await provider.openSession(spec({
+    approval: "ask", profileTools: new Set(["write"]), handlers: { permission: async card => (prompts.push(card.kind), { allow: false }) },
+  }));
+  await session.send({ prompt: "Go" });
+  assert.deepEqual(prompts, ["write"]);
+  assert.deepEqual(replies, ["reject", "reject"]);
+  session.mode = "plan";
+  assert.equal(session.rules().filter(rule => rule.action === "edit").at(-1).effect, "deny");
+  await session.close();
 });
 
 test("approve-all still checks GPT patch targets without prompting for normal text", async (t) => {

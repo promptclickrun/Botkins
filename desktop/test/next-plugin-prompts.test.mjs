@@ -39,6 +39,7 @@ async function setup(t, { manifest = "plugin.json", extra = {}, respond } = {}) 
     };
     return session;
   };
+  ws.harness.runner = () => provider;
   ws.runnerFor = async () => ({ provider, hosted: { model: { model: "test", source: "test" } }, via: "botkins" });
   t.after(() => next.stop());
   return { ws, plugin, sent, provider, chat: ws.createChat("pip") };
@@ -118,7 +119,7 @@ test("validate every profile before launching a batch; never silently run a gene
         try { await run.handler({ tasks: [{ task: "first" }, { task: "second", profile }] }); }
         catch (error) { errors.push(error.message); }
       }
-      await run.handler({ tasks: [{ task: "Check", profile: "plain" }, { task: "Other" }] });
+      await run.handler({ profile: "checker", tasks: [{ task: "Check", profile: "plain" }, { task: "Other" }] });
     },
   });
   await ws.send(chat, "Run a batch");
@@ -126,7 +127,50 @@ test("validate every profile before launching a batch; never silently run a gene
   for (const error of errors) assert.match(error, /profile/i);
   assert.equal(sent.length, 3);
   assert.match(sent.find(s => s.prompt.endsWith("Task:\nCheck")).prompt, /An extra profile/);
-  assert.doesNotMatch(sent.find(s => s.prompt.endsWith("Task:\nOther")).prompt, /An extra profile/);
+  assert.doesNotMatch(sent.find(s => s.prompt.endsWith("Task:\nOther")).prompt, /An extra profile|Check the sources first/);
+});
+
+test("a missing channel profile does not inherit the owner's cached commands", async t => {
+  const { ws, chat } = await setup(t);
+  assert.equal((await commands(ws, "pip", chat)).length, 1);
+  ws.chat(chat).channel = { id: "unconfigured" };
+  ws.channels.toolProfileForChat = () => undefined;
+  assert.deepEqual(await commands(ws, "pip", chat), []);
+});
+
+test("profiles skip unprofiled router drafts and reject a non-Latest child before launching the batch", async t => {
+  let drafts = 0, refused;
+  const { ws, chat, sent, provider } = await setup(t, {
+    extra: { "agents/plain.md": "Only this worker should see this." },
+    respond: async session => {
+      if (session.spec.temporary) return;
+      const run = launch(session);
+      await run.handler({ task: "With profile", profile: "plain" });
+      provider.engineFor = () => "standard";
+      provider.openSession = spec => provider.next.openSession(spec);
+      try { await run.handler({ tasks: [{ task: "First" }, { task: "Second", profile: "plain" }] }); }
+      catch (error) { refused = error.message; }
+    },
+  });
+  ws.router.planDispatch = async () => ({ pattern: "cascade" });
+  ws.router.preWork = async () => { drafts++; return "draft"; };
+  await ws.send(chat, "Check profiles");
+  assert.equal(drafts, 0);
+  assert.match(refused, /Latest/);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].prompt, /Only this worker should see this/);
+  assert.equal(ws.state.runs[0].agents.length, 1);
+});
+
+test("a disabled skill does not hide a plugin command, and the first sorted file wins a duplicate", async t => {
+  const { ws, chat, sent } = await setup(t, { extra: {
+    "commands/z.md": "---\nname: dup\n---\nSecond prompt.",
+    "commands/a.md": "---\nname: DUP\n---\nFirst prompt.",
+  } });
+  ws.bot("pip").skillsOff = ["cmd"];
+  assert.deepEqual((await commands(ws, "pip", chat)).map(c => c.name).sort(), ["DUP", "cmd"]);
+  await ws.send(chat, "/dup");
+  assert.match(sent[0].prompt, /First prompt/);
 });
 
 test("a cached owner menu cannot lend a plugin to a member; revocation also stops live calls", async t => {
