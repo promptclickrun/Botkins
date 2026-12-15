@@ -34,17 +34,14 @@ const TOOL_NAME_RE = /^[a-zA-Z0-9:._/-]{1,120}$/;
 const TRACE_WAKE_REASONS = new Set(["signal", "signals", "context", "review", "sweep", "check", "brief", "scheduled", "manual", "retry"]);
 const TRACE_OUTCOMES = new Set(["alerted", "held", "silenced", "silent", "deferred", "failed"]);
 const TRACE_CANDIDATE_STATUSES = new Set(["selected", "held", "silenced", "deduped", "outranked", "rejected"]);
-const TRACE_CANDIDATE_METHODS = new Set(["prepare", "connect", "discover", "unblock", "alert"]);
 const TRACE_VERIFICATION_STATUSES = new Set(["verified", "secondary_lead", "gentle_check", "secondary_only", "unverified", "failed"]);
 const TRACE_FILTER_NAMES = new Set([
   "verification",
-  "coverage",
+  "declined",
   "dedupe",
   "hard_silence",
   "rate_limit",
   "freshness",
-  "retired_recipe",
-  "weak_priority",
   "invalid",
   "ranking",
   "run",
@@ -57,6 +54,7 @@ const VERIFICATION_DETAILS = new Set([
   "missing_anchor", "claim_coverage", "upkeep_disabled", "packet_too_large", "no_model", "empty_reply", "invalid_json", "primary_available",
 ]);
 export const TRACE_REASON_CODES = new Set([
+  "unsupported_evidence",
   "secondary_only",
   "unverified",
   "failed",
@@ -284,7 +282,6 @@ function sanitizeCandidate(entry, validSourceIds) {
   const id = cleanOpaqueId(entry.id);
   if (!id) return null;
   const status = TRACE_CANDIDATE_STATUSES.has(entry.status) ? entry.status : "rejected";
-  const method = TRACE_CANDIDATE_METHODS.has(entry.method) ? entry.method : "";
   const filter = TRACE_FILTER_NAMES.has(entry.filter) ? entry.filter : "";
   const reason = cleanReasonCode(entry.reason);
   const refs = Array.isArray(entry.refs)
@@ -303,13 +300,10 @@ function sanitizeCandidate(entry, validSourceIds) {
     };
     if (!Object.keys(verification).length) verification = undefined;
   }
-  const score = typeof entry.score === "number" && Number.isFinite(entry.score) ? Math.round(entry.score) : undefined;
   return {
     id,
     status,
-    ...(method && { method }),
     ...(refs.length && { refs }),
-    ...(score !== undefined && { score }),
     ...(verification && { verification }),
     ...(entry.refIssue === "uncited_evidence_id" && { refIssue: entry.refIssue }),
     ...(REPAIRS.has(entry.repair) && { repair: entry.repair }),

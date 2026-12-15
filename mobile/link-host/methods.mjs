@@ -20,6 +20,7 @@
 // This file checks the shape of a mention, that its path never climbs with "..", that a wiki page is
 // named from the wiki's own top, and what a message may attach (see remoteArgs).
 import { basename } from "node:path";
+import { normalizeRecordTypes } from "./proactive-rules.mjs";
 import { safeName } from "./uploads.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { templateBundle } from "./template-bundle.mjs";
@@ -1398,18 +1399,7 @@ export function remoteArgs(method, args, context = {}) {
     if (kind !== "mcp" && kind !== "composio" && kind !== "mac") throw new Error("Choose mcp, mac or composio for record types.");
     const id = typeof args[1] === "string" ? args[1].trim() : "";
     if (!id || id.length > 200 || /[\u0000-\u001f]/.test(id)) throw new Error("Name the connector for record types.");
-    const raw = args[2];
-    if (raw === null || raw === undefined || raw === "auto") return [kind, id, null];
-    const allowed = ["calendar", "task", "order", "billing", "home", "travel", "issue"];
-    if (!Array.isArray(raw) || raw.length > allowed.length) throw new Error("Choose record types from: " + allowed.join(", ") + ".");
-    const picked = new Set();
-    for (const item of raw) {
-      if (typeof item !== "string" || !allowed.includes(item.trim().toLowerCase())) {
-        throw new Error("Choose record types from: " + allowed.join(", ") + ".");
-      }
-      picked.add(item.trim().toLowerCase());
-    }
-    return [kind, id, allowed.filter((t) => picked.has(t))];
+    return [kind, id, normalizeRecordTypes(args[2]) ?? null];
   }
   if (method === "proactiveTraces") {
     const botId = clean(args[0]) && args[0].length <= 200 ? args[0] : null;

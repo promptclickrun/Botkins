@@ -6,6 +6,83 @@ import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { verdictFor } from "./fixtures/proactive-verdicts.mjs";
 import { readPersistedWorkspace, Workspace } from "./starter.mjs";
 
+test("a scheduled interest search reaches chat once and stays out of Feed after restart", async t => {
+  const dir = tempDir(t);
+  const story = { title: "A moonlit pottery trail opens", publisher: "Studio weekly", publishedAt: Date.now(),
+    url: "https://example.org/trail", feedUrl: "https://example.org/news" };
+  const calls = [];
+  const { client } = fakeClient(async (_, { prompt }, session) => {
+    assert.match(prompt, /authorized web search/);
+    assert.match(prompt, /night photography/);
+    const result = await session.tool("board_search_headlines", { query: "moonlit" });
+    assert.match(result, /moonlit pottery trail/);
+    calls.push(result);
+    const idea = { method: "After-dark clay walks", factKey: story.url, refs: [result.split(" ")[0]],
+      title: "A new place for a night shoot", why: story.title, next: "Pack a tripod and try a long exposure." };
+    return { data: { content: JSON.stringify({ candidates: [idea] }) } };
+  });
+  const open = () => {
+    const ws = new Workspace(dir, client, () => {}, { onBattery: () => false, fetchHeadlines: async args => {
+      assert.deepEqual(Object.keys(args), ["signal"]);
+      return [story];
+    } });
+    ws.memory.entries = () => ["I enjoy night photography"];
+    ws.state.settings.notifications = {};
+    ws.upkeep.resolveModel = async () => ({ model: "test" });
+    ws.upkeep.runPassModel = async ({ pass }, { prompt }) => {
+      if (pass.id === "feed-discovery") return { text: '{"stories":[0]}' };
+      const { candidates: [c] } = JSON.parse(prompt);
+      return { text: JSON.stringify({ verdicts: [{ id: c.id, notify: true, claims: [], sources: [] }] }) };
+    };
+    return ws;
+  };
+  const ws = open();
+  ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, watch: ["context"], sweepHours: 3 });
+  const { chat, entry } = ws.proactive.routine("pip");
+  const gate = ws.proactive.gate("pip");
+  gate.lastFeedAt = Date.now();
+  await dispatch(ws, chat, entry, "scheduled");
+  assert.equal(gate.log[0]?.outcome, "alerted", JSON.stringify([gate.log, ws.state.runs[0].detail]));
+  assert.equal(gate.learning.history[0].method, "After-dark clay walks");
+  await dispatch(ws, chat, entry, "scheduled");
+  assert.equal(calls.length, 1);
+  await ws.close();
+  const reopened = open();
+  t.after(() => reopened.close());
+  await reopened.proactive.feed.refresh(reopened.proactive.routine("pip").chat, "brief");
+  assert.equal(reopened.state.board.length, 0);
+  assert.equal(reopened.state.chats.flatMap(c => c.messages).filter(m => m.alert).length, 1);
+});
+
+test("a fresh read replaces a changed event or drops a resolved one before delivery", async t => {
+  for (const latest of ["Moved to Sunday", "Resolved"]) {
+    let reads = 0;
+    const { client } = fakeClient(async (_, { prompt }, session) => {
+      const update = prompt.startsWith("The following reads changed");
+      const result = update ? JSON.parse(prompt.split("\n").at(-1))[0].refreshed : await session.tool("studio_read", {});
+      const [id] = result.split(" ");
+      const title = result.split("\n").at(-1);
+      return { data: { content: JSON.stringify({ candidates: title === "Resolved" ? [] : [{ title, refs: [id], why: title, next: "Adjust the route" }] }) } };
+    });
+    const ws = new Workspace(tempDir(t), client, () => {});
+    t.after(() => ws.stop());
+    ws.mac.tools = () => [{ name: "studio_read", parameters: { type: "object" }, sourceMeta: { connector: "studio", operation: "read", readOnly: true },
+      handler: async () => ++reads === 1 ? "Saturday" : latest }];
+    ws.upkeep.resolveModel = async () => ({ model: "test" });
+    ws.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates, evidence } = JSON.parse(prompt);
+      return { text: JSON.stringify({ verdicts: [verdictFor(candidates[0], evidence)] }) };
+    };
+    ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, sweepHours: 3 });
+    const { chat, entry } = ws.proactive.routine("pip");
+    await dispatch(ws, chat, entry, "scheduled");
+    assert.equal(reads, 2);
+    const log = ws.proactive.gate("pip").log[0];
+    assert.equal(log.outcome, latest === "Resolved" ? "silent" : "alerted");
+    assert.equal(log.said, latest === "Resolved" ? undefined : latest);
+  }
+});
+
 function setup(t) {
   const { client } = fakeClient(async () => ({ data: { content: "[SILENT]" } }));
   const ws = new Workspace(tempDir(t), client, () => {});

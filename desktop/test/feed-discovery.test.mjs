@@ -30,7 +30,8 @@ function setup(t, person = "owner") {
   ws.upkeep.runPassModel = async ({ pass }, { prompt }) => {
     assert.equal(pass.tools, "none");
     packets.push(JSON.parse(prompt));
-    return { text: JSON.stringify({ topics: 0, interests: 1, title: "Invented", url: "https://wrong.invalid" }) };
+    const input = packets.at(-1);
+    return { text: JSON.stringify({ stories: input.topics ? input.interests.evidence.length ? [0, 1] : [0] : [1], title: "Invented", url: "https://wrong.invalid" }) };
   };
   ws.proactive.setBot("pip", { enabled: true, setUp: true, sweepHours: 3, deliver: "chat", people: { [person]: { on: true } } });
   const { chat, entry } = ws.proactive.routine("pip", person);
@@ -56,6 +57,19 @@ test("an ordinary silent sweep can add two private reading suggestions without p
   await refresh("brief");
   assert.equal(requests.length, 1);
   assert.equal(packets.length, 1);
+});
+
+test("a quiet choice does not start another selection model for unchanged headlines and context", async t => {
+  const { ws, refresh } = setup(t);
+  let decisions = 0;
+  ws.upkeep.runPassModel = async () => { decisions++; return { text: '{"stories":[]}' }; };
+  await refresh();
+  ws.proactive.gate("pip").lastFeedAt = 0;
+  await refresh();
+  assert.equal(decisions, 1);
+  ws.memory.entries = () => ["I follow new missions now"];
+  await refresh();
+  assert.equal(decisions, 2);
 });
 
 test("learned interests work without a brief and explicit topics work on a fresh profile", async t => {
@@ -110,14 +124,16 @@ test("paused, disabled, budget-limited and empty checks do not fetch or infer", 
 test("stale decisions, never rules, failures and fabricated story IDs cannot create cards", async t => {
   const { ws, refresh } = setup(t);
   for (const change of [() => { ws.state.feedBriefs.owner.text = "New topics"; }, () => { ws.memory.entries = () => []; }]) {
-    ws.upkeep.runPassModel = async () => { change(); return { text: '{"topics":0}' }; };
+    ws.upkeep.runPassModel = async () => { change(); return { text: '{"stories":[0]}' }; };
     await refresh("brief");
   }
   ws.proactive.learn("pip", "never", "lunar mission");
-  ws.upkeep.runPassModel = async () => ({ text: '{"topics":0}' });
+  ws.upkeep.runPassModel = async () => ({ text: '{"stories":[0]}' });
   await refresh("brief");
-  ws.upkeep.runPassModel = async () => ({ text: '{"topics":42}' });
+  ws.state.feedBriefs.owner.text = "Something different";
+  ws.upkeep.runPassModel = async () => ({ text: '{"stories":[42]}' });
   await refresh("brief");
+  ws.state.feedBriefs.owner.text = "A different topic";
   ws.upkeep.runPassModel = async () => { throw Error("unavailable"); };
   await refresh("brief");
   assert.equal(ws.state.board.length, 0);

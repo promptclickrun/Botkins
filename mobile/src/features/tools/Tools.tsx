@@ -67,7 +67,7 @@ export default function Tools() {
                 key={server.id}
                 leading={<IconTile icon={server.type === "stdio" ? Terminal : Globe} color={brand.clay} size={36} />}
                 title={server.name}
-                subtitle={showTrust ? ["Source trust: " + trustSummary(server.recordTypes), subtitle].filter(Boolean).join("\n") : subtitle}
+                subtitle={showTrust ? ["Source guidance: " + trustSummary(server.recordTypes), subtitle].filter(Boolean).join("\n") : subtitle}
                 subtitleLines={showTrust ? 3 : 1}
                 trailing={attention ? <Badge label={attention} tone="warning" /> : undefined}
                 toggled={canManage ? (pending[server.id] ?? server.enabled) : undefined}

@@ -88,6 +88,7 @@ export const VERIFIED_READ_ONLY_TOOLS = new Set([
   "space_list",
   "side_pane_list",
   "board_list",
+  "board_search_headlines",
   "feed_brief_get",
   "routine_list",
   "routine_notify_targets",
@@ -349,6 +350,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // board
   ["board_post", "board"],
   ["board_list", "board"],
+  ["board_search_headlines", "board"],
   ["board_update", "board"],
   ["feed_brief_get", "board"],
   ["feed_brief_update", "board"],

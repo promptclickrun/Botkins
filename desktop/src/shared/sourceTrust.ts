@@ -1,57 +1,32 @@
-const RECORD_TYPES = [
-  { id: "calendar", label: "Calendar" },
-  { id: "task", label: "Tasks" },
-  { id: "order", label: "Orders" },
-  { id: "billing", label: "Billing" },
-  { id: "home", label: "Smart home" },
-  { id: "travel", label: "Travel" },
-  { id: "issue", label: "Issues" },
-] as const;
-
-export type SourceRecordType = (typeof RECORD_TYPES)[number]["id"];
-export type SourceTrust = { mode: "auto" | "lead" | "primary"; types: SourceRecordType[] };
+export type SourceRecordType = string;
+export type SourceTrust = { mode: "auto" | "caution" | "guide"; types: string[] };
 export const TRUST_OPTIONS: { value: SourceTrust["mode"]; label: string }[] = [
   { value: "auto", label: "Auto" },
-  { value: "lead", label: "Lead only" },
-  { value: "primary", label: "Primary" },
+  { value: "caution", label: "Use caution" },
+  { value: "guide", label: "Add hints" },
 ];
 
 export function sourceTrust(types?: SourceRecordType[] | null): SourceTrust {
-  return { mode: types == null ? "auto" : types.length ? "primary" : "lead", types: types ?? [] };
+  return { mode: types == null ? "auto" : types.length ? "guide" : "caution", types: types ?? [] };
 }
 
-/** An unfinished Primary choice is not an instruction to save Lead only. */
 export function recordTypesFor({ mode, types }: SourceTrust): SourceRecordType[] | null | undefined {
   if (mode === "auto") return null;
-  if (mode === "lead") return [];
-  return types.length ? types : undefined;
-}
-
-export function toggleRecordType(types: SourceRecordType[], target: SourceRecordType | "all", on: boolean) {
-  return RECORD_TYPES.map(({ id }) => id).filter((id) => (target === "all" || id === target ? on : types.includes(id)));
+  if (mode === "caution") return [];
+  const labels = types.map(s => s.trim()).filter(Boolean);
+  return labels.length ? labels : undefined;
 }
 
 export function connectionTrust(mode: SourceTrust["mode"]) {
-  return mode === "auto" ? null : toggleRecordType([], "all", mode === "primary");
+  return mode === "auto" ? null : [];
 }
 
-export function primaryChoices(types: SourceRecordType[]) {
-  return [
-    { id: "all" as const, label: "All record types", checked: types.length === RECORD_TYPES.length },
-    ...RECORD_TYPES.map(({ id, label }) => ({ id, label, checked: types.includes(id) })),
-  ];
-}
-
-export function trustHint({ mode, types }: SourceTrust) {
-  if (mode === "auto") return "The upkeep model decides whether this source can confirm an alert.";
-  if (mode === "lead") return "This source can suggest what to check, but can't confirm an alert.";
-  if (!types.length) return "Choose at least one record type to trust this source as primary.";
-  return "This source can confirm alerts for the selected types. Other types are leads only.";
+export function trustHint({ mode }: SourceTrust) {
+  if (mode === "auto") return "Your bot weighs each finding in context.";
+  if (mode === "caution") return "Ask your bot to double-check this source. Access stays the same.";
+  return "Describe what this source is useful for. Separate hints with commas. This doesn't change access.";
 }
 
 export function trustSummary(types?: SourceRecordType[] | null) {
-  if (types == null) return "Auto: upkeep model decides";
-  if (!types.length) return "Lead only";
-  if (types.length === RECORD_TYPES.length) return "Primary for all types";
-  return "Primary for " + types.map((id) => RECORD_TYPES.find((t) => t.id === id)?.label ?? id).join(", ");
+  return types?.length ? types.join(", ") : trustHint(sourceTrust(types));
 }

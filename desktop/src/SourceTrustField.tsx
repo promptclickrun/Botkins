@@ -1,13 +1,13 @@
 import { useId, type ReactNode } from "react";
-import { Group, SwitchRow } from "./SettingsRows";
-import { primaryChoices, type SourceTrust, toggleRecordType, TRUST_OPTIONS, trustHint } from "./shared/sourceTrust";
+import { Group } from "./SettingsRows";
+import { type SourceTrust, TRUST_OPTIONS, trustHint } from "./shared/sourceTrust";
 
 export default function SourceTrustField({ value, onChange, actions }: { value: SourceTrust; onChange: (next: SourceTrust) => void; actions?: ReactNode }) {
   const hint = useId();
   return (
-    <Group title="Proactive source trust" actions={actions}>
+    <Group title="Proactive source guidance" actions={actions}>
       <div className="set-row stacked">
-        <div className="segmented" role="radiogroup" aria-label="Proactive source trust" aria-describedby={hint}>
+        <div className="segmented" role="radiogroup" aria-label="Proactive source guidance" aria-describedby={hint}>
           {TRUST_OPTIONS.map(({ value: mode, label }) => (
             <button key={mode} type="button" role="radio" aria-checked={value.mode === mode} onClick={() => onChange({ ...value, mode })}>
               {label}
@@ -16,9 +16,9 @@ export default function SourceTrustField({ value, onChange, actions }: { value: 
         </div>
         <small id={hint}>{trustHint(value)}</small>
       </div>
-      {value.mode === "primary" && primaryChoices(value.types).map(({ id, label, checked }) => (
-        <SwitchRow key={id} label={label} checked={checked} onChange={(on) => onChange({ ...value, types: toggleRecordType(value.types, id, on) })} />
-      ))}
+      {value.mode === "guide" && <label className="set-row stacked">Source hints
+        <input aria-describedby={hint} value={value.types.join(",")} onChange={e => onChange({ ...value, types: e.target.value.split(",") })} />
+      </label>}
     </Group>
   );
 }

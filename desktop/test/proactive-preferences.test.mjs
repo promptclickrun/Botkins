@@ -132,6 +132,20 @@ test("the old rules string moves under Tell me about word for word, once, and me
   assert.equal(readProfile(ws, "pip", FILE), after);
 });
 
+test("startup removes the factory evidence restriction, not personal verification rules or silences", (t) => {
+  const old = DEFAULT_PREFERENCES.replace("## Verification bar for alerts\n", "## Verification bar for alerts\n- Alert only on facts checked at their source (the calendar, the inbox, the account), never on a guess or an earlier reply.\n- Say where each fact came from.\n");
+  const own = setSection(DEFAULT_PREFERENCES, "Never tell me about", "- Storm photos");
+  const customized = setSection(own, "Verification bar for alerts", "- Ask for two witnesses for meteor sightings.");
+  const { ws } = setup(t, { before(dir) {
+    for (const [id, data] of [["pip", setSection(old, "Never tell me about", "- Storm photos")], ["scout", customized]]) {
+      mkdirSync(join(dir, "files", id), { recursive: true });
+      writeFileSync(join(dir, "files", id, FILE), data);
+    }
+  } });
+  assert.equal(readProfile(ws, "pip", FILE), own);
+  assert.equal(readProfile(ws, "scout", FILE), customized);
+});
+
 test("an older phone that sends `instructions` writes Tell me about, and reads it back as the field", (t) => {
   const { ws } = setup(t);
   const before = readProfile(ws, "pip", FILE);

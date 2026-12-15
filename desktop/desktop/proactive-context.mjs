@@ -42,19 +42,26 @@ function workingNotes(ws, bot) {
     ws.notes.reads(bot, note, {}) && !isPreciseLocationText(note.text)).map((note) => ws.notes.view(note)).reverse();
 }
 
-// Use the same scoped inputs for proposal and ranking. Only a cited fact in
-// the evidence packet can prove a claim. This context has no citation IDs.
+// A conversation can settle an issue even before it goes quiet enough to trigger a wake.
+export function currentContext(ws, botId, person) {
+  return personalEvidence(ws, botId, person, { includeActive: true });
+}
+
 export function decisionContext(ws, bot, check, gate, { deciding = false } = {}) {
   const owner = check.person === "owner";
   const history = gate.learning?.history ?? [];
-  const recipes = skillCatalog(history).filter((r) => r.status !== "trial");
+  const recipes = skillCatalog(history).filter((r) => r.up || r.down).map(({ label, up, down }) => ({ label, up, down }));
   const outcomes = gate.log.filter((l) => l.outcome === "alerted" || l.outcome === "held").map((l) => {
     const row = history.find((h) => h.runId === l.runId);
     const alert = gate.alerts?.find((a) => a.runId === l.runId);
+    const item = alert?.itemId && ws.state.board.find((i) => i.id === alert.itemId);
     return { at: l.at, outcome: l.outcome, said: l.said, reason: l.outcome === "held" ? l.detailCode ?? l.reason : undefined,
+      ...(alert?.result && { result: alert.result }), ...(item && { status: item.status }),
+      ...(item?.reason && row?.vote && !isPreciseLocationText(item.reason) && { feedback: item.reason }),
       method: row?.method ?? l.method, vote: row?.vote, chosen: alert?.chosen, until: alert?.until };
   });
-  const context = { recipes, outcomes, personal: check.evidence.filter((e) => e.kind !== "signal").map(({ kind, text }) => ({ kind, text })) };
+  const personal = deciding && ws.proactive.config(bot.id).watch.includes("context") ? currentContext(ws, bot.id, check.person) : check.evidence.filter((e) => e.kind !== "signal");
+  const context = { recipes, outcomes, personal: personal.map(({ kind, text }) => ({ kind, text })) };
   if (!owner) return context;
   const chat = ws.proactive.routine(bot.id, check.person)?.chat;
   const enabled = (name) => ["always", "deferred"].includes(ws.policyFor(bot, chat, { proactive: true }, null, name));
@@ -82,7 +89,7 @@ export function fact(kind, origin, value, at, source) {
   return { id, kind, key: id, text, ...(Number.isFinite(at) && Math.abs(at) <= 8.64e15 && { at }), ...(source && { source }) };
 }
 
-export function personalEvidence(ws, botId, person) {
+export function personalEvidence(ws, botId, person, { includeActive = false } = {}) {
   const facts = [];
   const pushFact = (item) => {
     if (item && item.text && !isPreciseLocationText(item.text)) facts.push(item);
@@ -133,7 +140,7 @@ export function personalEvidence(ws, botId, person) {
   for (const chat of chats) {
     if (ws.chatPeople(chat.id).invited.length) continue;
     // A conversation the person is still in belongs to that chat's turn: the check waits until it goes quiet.
-    if (now - (chat.messages.at(-1)?.time ?? 0) < LIVE_CHAT) continue;
+    if (!includeActive && now - (chat.messages.findLast(m => !m.proactiveRunId)?.time ?? 0) < LIVE_CHAT) continue;
     const baseOffset = Math.max(0, chat.messages.length - 24);
     const tail = chat.messages.slice(-24);
     const recent = tail
@@ -143,7 +150,7 @@ export function personalEvidence(ws, botId, person) {
         if (m.role !== "user" || m.from || m.answer || !m.text?.trim() || (m.author?.memberId ?? "owner") !== person) return false;
         const id = m.runId ?? m.steeredRunId;
         const run = runs.get(id);
-        return !id || (run?.status === "Completed" && !run.proactive && run.scheduleId == null && !run.taskId && !run.panelId);
+        return !id || ((run?.status === "Completed" || (includeActive && run?.status === "Working")) && !run.proactive && run.scheduleId == null && !run.taskId && !run.panelId);
       });
     if (!recent.length) continue;
     for (const { m: message, index } of recent.slice(-2)) {
@@ -155,7 +162,7 @@ export function personalEvidence(ws, botId, person) {
         : undefined;
       pushFact(fact("chat", chat.id, text, message.time, source));
     }
-    if (++used === 6) break;
+    if (!includeActive && ++used === 6) break;
   }
   return [...new Map(facts.map((e) => [e.id, e])).values()];
 }

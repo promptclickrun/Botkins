@@ -227,7 +227,7 @@ export default function BotProactive({
                   </option>
                 ))}
               </select>
-              <small>Each check uses the model. With Personal context on, your bot also picks news for your private Feed.</small>
+              <small>{WIZARD.lookAroundNote}</small>
             </label>
           )}
           <label>
@@ -298,22 +298,13 @@ export default function BotProactive({
         </button>
       )}
       {p.nextReviewAt && <p className="muted">Planned follow-up · {new Date(p.nextReviewAt).toLocaleString()}</p>}
-      {owner && !!p.coverageGaps?.length && (
-        <>
-          <h3>Verification coverage</h3>
-          <ul className="muted">
-            {p.coverageGaps.map((gap) => (
-              <li key={gap.domain}>{gap.message}.</li>
-            ))}
-          </ul>
-        </>
-      )}
       {p.learning && p.learning.rated > 0 && (
         <>
           <h3>What helped</h3>
           <p>{p.learning.rated} {p.learning.rated === 1 ? "rated suggestion" : "rated suggestions"}</p>
           {p.learning.preferred.length > 0 && <p>Preferred approaches · {p.learning.preferred.join(", ")}</p>}
-          {p.learning.retired.length > 0 && <p>Set aside · {p.learning.retired.join(", ")}</p>}
+          {p.learning.retired.length > 0 && <p>Less helpful · {p.learning.retired.join(", ")}</p>}
+          <p>Ratings guide future suggestions. To silence a topic, add it to Never tell me about.</p>
         </>
       )}
       {routine && (

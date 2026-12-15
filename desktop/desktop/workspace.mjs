@@ -117,7 +117,7 @@ import {
   prepareUpkeepTools,
 } from "./background-sync.mjs";
 import { findTrace, pruneAllTraces, queryTraces } from "./proactive-traces.mjs";
-import { normalizeRecordTypes } from "./source-record-types.mjs";
+import { normalizeRecordTypes } from "./link/proactive-rules.mjs";
 import { PhoneTools } from "./phonetools.mjs";
 import { BrowserExtensionTools } from "./browsertools.mjs";
 import { DEVICE_TOOLS } from "./link/device.mjs";
@@ -8266,6 +8266,10 @@ export class Workspace {
           if (followUp && !task.stopped && !this.closing) {
             const answer = await session.send({ prompt: followUp });
             proposals = proposalsFrom(answer.text);
+          }
+          const update = await this.proactive.refreshSources(chat, check, proposals);
+          if (update && !task.stopped && !this.closing && this.proactive.current(chat, check.person)) {
+            proposals = proposalsFrom((await session.send({ prompt: update })).text);
           }
         }
         proposals ??= { candidates: [] };

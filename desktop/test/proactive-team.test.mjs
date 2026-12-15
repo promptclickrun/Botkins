@@ -556,7 +556,7 @@ test("taking an alert starts a fresh private turn, and Not now brings an alert b
   failedRun(ws, "a2", averysChat, "Avery backups");
   seen.reply = proposal("Your backups failed.", { offer: { label: "Check the backups", prompt: "Look at why my backups failed." } });
   await tick(ws, "pip", "m_avery");
-  assert.ok(decisions[0].packet.context.outcomes.some((row) => row.chosen === "take"));
+  assert.ok(decisions[0].packet.context.outcomes.some((row) => row.chosen === "take" && row.result === "Completed"));
   const delivered = (prefix) => ws.state.chats.flatMap((chat) => chat.messages).find((message) => message.alert && message.text.startsWith(prefix));
   const second = delivered("Your backups failed.");
   assert.match(second.text, /^Your backups failed\./);

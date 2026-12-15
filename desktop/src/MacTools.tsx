@@ -142,12 +142,12 @@ export default function MacTools({ state }: { state: State }) {
           {canBgSync && trust && levels[tool.id] !== "off" && (
             <div className="set-row">
               <div className="set-label">
-                <span className="set-name">{tool.name} proactive source trust</span>
+                <span className="set-name">{tool.name} proactive source guidance</span>
                 <small>{trustSummary(trust[tool.id])}</small>
               </div>
               <div className="set-control">
-                <Choices label={tool.name + " proactive source trust"} value={sourceTrust(trust[tool.id]).mode}
-                  options={TRUST_OPTIONS.map(({ value, label }) => ({ id: value, name: label }))}
+                <Choices label={tool.name + " proactive source guidance"} value={sourceTrust(trust[tool.id]).mode}
+                  options={TRUST_OPTIONS.filter(o => o.value !== "guide").map(({ value, label }) => ({ id: value, name: label }))}
                   onChange={(mode) => void api.setSourceRecordTypes("mac", tool.id, connectionTrust(mode)).catch((e) => setError(errorText(e)))} />
               </div>
             </div>

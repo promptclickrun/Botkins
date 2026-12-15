@@ -17,7 +17,7 @@ import {
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, THINKING_STYLES, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
 import { BACKGROUND_SYNC_MAC_SOURCES, backgroundSyncField, defaultBackgroundSync } from "./background-sync.mjs";
-import { normalizeRecordTypes } from "./source-record-types.mjs";
+import { normalizeRecordTypes } from "./link/proactive-rules.mjs";
 import { DEFAULT_TIMEZONES, timezonesField } from "./time-location.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };

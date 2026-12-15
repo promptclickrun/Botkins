@@ -1,31 +1,10 @@
 // A proactive skill is a reusable way to turn particular sources into a suggestion.
-// Recipes contain only known operations and source types. Feedback can change which
-// ones the bot tries, without writing to its profile, installed skills or permissions.
+// Recipe labels are feedback data, never executable steps or permissions.
 import { createHash } from "node:crypto";
-import { SOURCE_RECORD_TYPES } from "./source-record-types.mjs";
 import { verifySuggestions } from "./proactive-verifier.mjs";
 import { parseModelJson } from "./model-json.mjs";
 
-export const METHODS = {
-  prepare: "Work back from a commitment to something the person can prepare ahead of time.",
-  connect: "Connect two facts the person encountered separately and explain the implication.",
-  discover: "Find an opportunity to pursue a stated interest or goal, including one they haven't asked about.",
-  unblock: "Identify a dependency and suggest the smallest next step that would unblock it.",
-  alert: "Identify a material change or deadline and what the person can do about it.",
-};
-// The model may compose a short procedure out of these checks. Only the step IDs
-// survive a run, so fetched text can never become instructions in a learned skill.
-export const SKILL_STEPS = {
-  window: "Find a usable window before a commitment.",
-  prerequisite: "Identify a prerequisite and verify that it is still outstanding.",
-  recurrence: "Check whether a pattern recurs on separate occasions.",
-  fit: "Test an opportunity against the person's stated constraints.",
-  alternatives: "Compare feasible options against the person's priorities.",
-  change: "Find what has changed since the person last considered this.",
-};
 const SOURCES = { goal: "open goals", memory: "saved memory", chat: "past conversations", signal: "Botkins activity", live: "a connected source" };
-const METHOD_LABELS = { prepare: "Preparation", connect: "Connections", discover: "Discovery", unblock: "Unblocking work", alert: "Alerts" };
-export const VERIFICATION_STATUSES = Object.freeze(["verified", "secondary_lead", "gentle_check", "secondary_only", "unverified", "failed"]);
 export const digest = (value) => createHash("sha256").update(value).digest("hex").slice(0, 20);
 const normalized = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const probability = (p) => Math.min(.98, Math.max(.02, p));
@@ -35,7 +14,7 @@ const WINDOW = 80; // Delivered suggestions. Quiet checks do not evict feedback.
 
 function loss(examples, weights) {
   return examples.reduce((sum, row) => {
-    const prediction = row.features.reduce((p, name) => p + (weights[name] ?? 0) * .05, .5);
+    const prediction = row.features.reduce((p, name) => p + (Object.hasOwn(weights, name) ? weights[name] : 0) * .05, .5);
     return sum + (probability(prediction) - Number(row.vote === "up")) ** 2;
   }, 0) / examples.length;
 }
@@ -58,7 +37,7 @@ export function fitPolicy(history, incumbent = {}) {
     let next = weights;
     for (const name of axes) {
       for (const delta of [-1, 1]) {
-        const n = (weights[name] ?? 0) + delta;
+        const n = (Object.hasOwn(weights, name) ? weights[name] : 0) + delta;
         if (Math.abs(n) > 4) continue;
         const candidate = { ...weights, [name]: n };
         const value = objective(candidate);
@@ -82,15 +61,16 @@ export function fitPolicy(history, incumbent = {}) {
   };
 }
 
-const recipeKey = (method, sources, steps) => [method, sources.join("+"), steps.join(">")].join(":");
+const recipeKey = (method, sources, steps) => digest(JSON.stringify([method, sources, steps]));
 const recipeLabel = (method, sources, steps) =>
-  METHOD_LABELS[method] + " from " + sources.map((s) => SOURCES[s]).join(" and ") + (steps.length ? " · " + steps.join(" → ") : "");
+  method + (sources.length ? " from " + sources.map((s) => SOURCES[s] ?? s).join(" and ") : "") + (steps.length ? " · " + steps.join(" → ") : "");
 
 /** Identical recipes merge across runs. Two independent votes with a two-vote lead
  * promote or retire one. A changed vote or an aging example can bring it back to trial. */
 export function skillCatalog(history) {
   const recipes = new Map();
   for (const { method, sources, steps = [], vote } of history) {
+    if (!method) continue;
     const key = recipeKey(method, sources, steps);
     if (!recipes.has(key)) recipes.set(key, { key, method, sources, steps, label: recipeLabel(method, sources, steps), up: 0, down: 0 });
     if (vote) recipes.get(key)[vote]++;
@@ -103,9 +83,9 @@ const shortText = (value, limit) => typeof value === "string" && value.trim().le
 /** A malformed answer is a failed check. Its inputs may be tried again on the next tick. */
 export function proposalsFrom(reply) {
   if (reply == null || (typeof reply === "string" && ["", "[SILENT]"].includes(reply.trim()))) return { candidates: [] };
-  if (typeof reply === "string" && reply.length <= 16000) {
+  if (typeof reply === "string") {
     const { candidates, revisit } = parseModelJson(reply) ?? {};
-    if (Array.isArray(candidates) && candidates.length <= 4) return { candidates, revisit };
+    if (Array.isArray(candidates)) return { candidates, revisit };
   }
   throw new Error("The model didn't return a list of proactive suggestions. The next check can try again.");
 }
@@ -117,7 +97,7 @@ export function reviewFrom(revisit, evidence, now) {
   const at = Date.parse(revisit.at);
   if (!Number.isFinite(at) || at < now + 3600_000 || at > now + 30 * 86400_000) return null;
   const refs = revisit.refs;
-  if (!Array.isArray(refs) || !refs.length || refs.length > 4) return null;
+  if (!Array.isArray(refs) || !refs.length) return null;
   const personal = new Set(evidence.filter((e) => ["chat", "memory", "goal"].includes(e.kind)).map((e) => e.id));
   if (refs.some((id) => !personal.has(id))) return null;
   const ids = [...new Set(refs)].sort();
@@ -134,76 +114,25 @@ export function offerFrom(offer) {
   return label && prompt && !label.includes("\n") ? { label, prompt } : null;
 }
 
-/**
- * Normalizes optional primary-source verification metadata attached to a proactive candidate.
- * Returns null when a proposal omits verification metadata (preserving existing non-factual candidates).
- */
+// A proposal may point to evidence or flag a pending item, but never certify it.
 export function normalizeVerification(proposal) {
   if (!proposal || typeof proposal !== "object") return null;
   const raw = proposal.verification;
-  const hasTopLevel =
-    proposal.verified !== undefined ||
-    proposal.primarySourceVerified !== undefined ||
-    proposal.pending !== undefined ||
-    proposal.rechecked !== undefined ||
-    proposal.sourceKind !== undefined ||
-    proposal.primaryEvidenceId !== undefined;
-  if (raw == null && !hasTopLevel) return null;
-  const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  let status = typeof obj.status === "string" ? obj.status.trim().toLowerCase() : "";
-  if (!VERIFICATION_STATUSES.includes(status)) {
-    const sourceKind = String(obj.sourceKind ?? proposal.sourceKind ?? "").trim().toLowerCase();
-    if (sourceKind === "secondary" || sourceKind === "notification" || sourceKind === "secondary_only") {
-      status = "secondary_only";
-    } else if (obj.verified === false || proposal.verified === false || obj.primarySourceVerified === false || proposal.primarySourceVerified === false) {
-      status = "unverified";
-    } else if (obj.verified === true || proposal.verified === true || obj.primarySourceVerified === true || proposal.primarySourceVerified === true) {
-      status = "verified";
-    } else if (typeof raw === "boolean") {
-      status = raw ? "verified" : "unverified";
-    } else if (obj.pending === true || proposal.pending === true) {
-      status = obj.rechecked === true || proposal.rechecked === true ? "verified" : "unverified";
-    } else {
-      status = "unverified";
-    }
-  }
-  const pending = obj.pending === true || proposal.pending === true;
-  const rechecked = obj.rechecked === true || proposal.rechecked === true;
-  const rawEvidenceId = obj.evidenceId ?? obj.primaryEvidenceId ?? obj.primary_evidence_id ?? obj.primaryRef ?? proposal.primaryEvidenceId;
-  const evidenceId = typeof rawEvidenceId === "string" ? rawEvidenceId.trim() : "";
-  return {
-    status,
-    ...(evidenceId && { evidenceId }),
-    ...(pending && { pending: true }),
-    ...(rechecked && { rechecked: true }),
-  };
-}
-
-// A single rating should matter before there are enough examples to train
-// the policy. Use the latest close match, never a method-wide penalty or veto.
-function recentAdjustment(title, outcomes) {
-  const topic = new Set(normalized(title).split(" "));
-  for (const { said, vote, chosen } of outcomes ?? []) {
-    if (!said || (!vote && chosen !== "take")) continue;
-    const prior = new Set(normalized(said).split(" "));
-    const common = [...prior].filter((word) => topic.has(word)).length;
-    if (common >= 2 && 2 * common > Math.max(prior.size, topic.size)) return vote === "down" ? -5 : 5;
-  }
-  return 0;
+  const pending = raw?.pending === true || proposal.pending === true;
+  const evidenceId = raw?.evidenceId ?? proposal.primaryEvidenceId;
+  if (raw == null && !pending && !evidenceId) return null;
+  return { status: "unverified", ...(typeof evidenceId === "string" && { evidenceId: evidenceId.trim() }), ...(pending && { pending }) };
 }
 
 export async function evaluateSuggestions(proposals, evidence, learning, recent = [], options = {}) {
   const byId = new Map(evidence.map((e) => [e.id, e]));
   const history = learning?.history ?? [];
   const catalog = new Map(skillCatalog(history).map((r) => [r.key, r]));
-  const pending = [];
-  const verifiedDomains = new Set();
+  const pending = new Map();
   let budgetReached = false;
-  let winner = null;
-  let winnerIndex = -1;
+  const ordered = [];
   const candidates = [];
   const counts = { verificationHeld: 0, deduped: 0, weak: 0, invalid: 0 };
-  const unverifiedDomains = new Set();
   let firstHold;
 
   const hold = (trace, reason, detailCode, diagnostics) => {
@@ -216,145 +145,102 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     counts.deduped++;
     Object.assign(trace, { status: "deduped", filter: "dedupe" });
   };
-  const list = Array.isArray(proposals) && proposals.length <= 4 ? proposals : [];
+  const list = Array.isArray(proposals) ? proposals : [];
   for (let i = 0; i < list.length; i++) {
     const proposal = list[i];
-    const refsRaw = Array.isArray(proposal?.refs) ? proposal.refs.filter((id) => typeof id === "string") : [];
-    const validRefs = [...new Set(refsRaw.filter((id) => byId.has(id)))].slice(0, 4);
-    const validMethod = typeof proposal?.method === "string" && Object.hasOwn(METHODS, proposal.method) ? proposal.method : "";
-    const candidateId = "cand_" + digest(String(i) + "\n" + validMethod + "\n" + validRefs.join(","));
+    const { refs = [], steps = [] } = proposal ?? {};
+    const validRefs = Array.isArray(refs) ? [...new Set(refs.filter((id) => typeof id === "string" && byId.has(id)))] : [];
+    const method = shortText(proposal?.method, 120);
+    const candidateId = "cand_" + digest(JSON.stringify([i, method, validRefs]));
     const verification = normalizeVerification(proposal);
     // The proposer can suggest which of its refs to inspect first. It can't add
     // another source, veto a good binding or certify a claim with that hint.
     const validEvidenceId = validRefs.includes(verification?.evidenceId) ? verification.evidenceId : "";
     const traceEntry = {
       id: candidateId,
-      ...(validMethod && { method: validMethod }),
       refs: validRefs,
       status: "rejected",
       ...(verification?.evidenceId && !validEvidenceId && { refIssue: "uncited_evidence_id" }),
       ...(verification && {
         verification: {
-          // Only a matching independent verdict below may mark a trace verified.
-          status: verification.status === "verified" ? "unverified" : verification.status,
+          status: "unverified",
           ...(validEvidenceId && { evidenceId: validEvidenceId }),
           ...(verification.pending && { pending: true }),
-          ...(verification.rechecked && { rechecked: true }),
         },
       }),
     };
     candidates.push(traceEntry);
 
-    if (!validMethod) {
+    if (!proposal || (proposal.method !== undefined && !method) || !Array.isArray(steps) || steps.some((s) => !shortText(s, 300)) ||
+        !Array.isArray(refs) || refs.some((id) => typeof id !== "string" || !byId.has(id))) {
       counts.invalid++;
       traceEntry.filter = "invalid";
       continue;
     }
-    const { method, refs, steps = [] } = proposal;
-    if (!Array.isArray(steps) || steps.length > 3 || steps.some((s) => typeof s !== "string" || !Object.hasOwn(SKILL_STEPS, s)) || new Set(steps).size !== steps.length) {
-      counts.invalid++;
-      traceEntry.filter = "invalid";
-      continue;
-    }
-    if (!Array.isArray(refs) || !refs.length || refs.length > 4 || refs.some((id) => !byId.has(id))) {
-      counts.invalid++;
-      traceEntry.filter = "invalid";
-      continue;
-    }
-    const facts = [...new Set(refs)].map((id) => byId.get(id));
-    if (method === "connect" && facts.length < 2) {
-      counts.invalid++;
-      traceEntry.filter = "invalid";
-      continue;
-    }
+    const facts = validRefs.map((id) => byId.get(id));
     const sources = [...new Set(facts.map((e) => e.kind))].sort();
     traceEntry.sources = sources;
     const recipe = catalog.get(recipeKey(method, sources, steps));
-    const isLead = verification?.status === "secondary_lead" || verification?.status === "gentle_check";
     const title = shortText(proposal.title, 120);
     const why = shortText(proposal.why, 600);
     const next = shortText(proposal.next, 300);
-    const offer = isLead || sources.includes("live") ? null : offerFrom(proposal.offer);
+    const offer = offerFrom(proposal.offer);
     if (!title || !why || !next || title.includes("\n")) {
       counts.invalid++;
       traceEntry.filter = "invalid";
       continue;
     }
-    const pendingCheck = verification?.pending && !verification.rechecked && !isLead;
-    const fresh = facts.some((e) => e.kind === "live" && e.at >= options.check?.at && e.at <= options.now);
-    if (pendingCheck && !fresh) {
-      hold(traceEntry, "pending_unrechecked");
-      continue;
-    }
-    if (verification?.status === "failed" || (!fresh && ["secondary_only", "unverified"].includes(verification?.status))) {
-      hold(traceEntry, verification.status);
-      continue;
-    }
-    // Don't pay to verify an explicitly factual preparation idea from notes.
-    // Keep personal advice rankable and let alerts identify missing source domains.
-    if (!sources.includes("live") && !sources.includes("signal") &&
-        (isLead || (method === "prepare" && (verification?.status === "verified" || proposal.deadlineAt != null || proposal.timeSensitive === true)))) {
-      hold(traceEntry, isLead ? "unverified_lead" : "missing_primary_evidence", "personal_only");
-      continue;
-    }
-    // A live read may contain many records. Wait for the verifier to bind the one in the alert.
-    const localKey = sources.includes("live") ? null : digest(facts.map((e) => e.key).sort().join("\n"));
-    const wording = digest(normalized(title + " " + why + " " + next));
+    const pendingCheck = verification?.pending;
+    const factKey = typeof proposal.factKey === "string" ? proposal.factKey.trim() : "";
+    const revision = typeof proposal.revision === "string" ? proposal.revision.trim() : "";
+    const identity = { ...(factKey && { factKey }), ...(revision && { revision }) };
+    // Delivery compares both fingerprints again after concurrent checks finish.
+    const factId = factKey && "fact-" + digest(JSON.stringify([factKey, revision]));
+    const words = normalized(title + " " + why + " " + next);
+    const wording = digest(factId ? JSON.stringify([factId, words]) : words);
+    let localKey = factId;
+    if (!localKey && !sources.includes("live")) localKey = sources.includes("signal") ? digest(facts.map((e) => e.key).sort().join("\n")) : wording;
     if (recent.some((row) => (localKey && row.key === localKey) || row.wording === wording)) {
       dedupe(traceEntry);
       continue;
     }
-    const features = [method, ...steps];
+    const features = [...new Set([method, ...steps].filter(Boolean))];
     if (sources.some((s) => ["memory", "chat", "goal"].includes(s))) features.push("personal");
     for (const e of facts) if (e.kind === "memory" || e.kind === "goal") features.push(e.id);
     if (sources.length > 1) features.push("combined");
     if (sources.includes("signal") || (sources.includes("live") && proposal.timeSensitive === true)) features.push("timely");
-    const rationale = isLead ? "" : shortText(proposal.rationale, 400);
+    const rationale = shortText(proposal.rationale, 400);
     const rawDeadline = typeof proposal.deadlineAt === "string" ? Date.parse(proposal.deadlineAt) : proposal.deadlineAt;
-    const deadlineAt = !isLead && Number.isFinite(rawDeadline) && rawDeadline > 0 && rawDeadline <= 8.64e15 ? Math.trunc(rawDeadline) : undefined;
+    const deadlineAt = Number.isFinite(rawDeadline) && rawDeadline > 0 && rawDeadline <= 8.64e15 ? Math.trunc(rawDeadline) : undefined;
     const fields = { title, why, next, ...(rationale && { rationale }), ...(offer && { offer: offer.label, request: offer.prompt }),
       ...(deadlineAt && { deadline: new Date(deadlineAt).toISOString() }) };
-    const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => weight);
-    const input = { id: candidateId, method, refs: validRefs, fields, lead: isLead, ...(pendingCheck && { pending: true }),
-      evidenceId: validEvidenceId && (!sources.includes("live") || byId.get(validEvidenceId).kind === "live") ? validEvidenceId : undefined,
-      recipe: recipe?.status, feedback: Object.fromEntries(feedback) };
-    pending.push({ i, input, traceEntry, offer, deadlineAt, steps, features, localKey, wording });
+    const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => Number.isFinite(weight));
+    const input = { id: candidateId, method, steps, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
+      evidenceId: validEvidenceId || undefined,
+      recipe: recipe && { up: recipe.up, down: recipe.down }, feedback: Object.fromEntries(feedback) };
+    pending.set(candidateId, { input, identity, traceEntry, offer, deadlineAt, steps, features, localKey, wording });
   }
 
-  const decisions = await verifySuggestions(pending.map((entry) => entry.input), byId, options);
-  for (const decision of decisions.values()) {
-    if (!decision.lead && byId.get(decision.evidenceId)?.kind === "live") verifiedDomains.add(decision.domain);
-  }
-  for (const { i, input, traceEntry, offer, deadlineAt, steps, features, localKey, wording } of pending) {
+  const decisions = await verifySuggestions([...pending.values()].map((entry) => entry.input), byId, options);
+  for (const [id, decision] of decisions) {
+    const { input, identity, traceEntry, offer, deadlineAt, steps, features, localKey, wording } = pending.get(id);
     const { id: candidateId, method, refs, fields: { title, why, next, rationale } } = input;
     const { sources } = traceEntry;
-    const decision = decisions.get(candidateId);
     if (decision?.repair) traceEntry.repair = decision.repair;
     if (!decision || decision.error) {
       hold(traceEntry, decision?.error ?? "verifier_unavailable", decision?.detailCode, decision?.diagnostics);
       if (decision?.budgetReached) budgetReached = true;
-      if (decision?.missingDomain) unverifiedDomains.add(decision.missingDomain);
       continue;
     }
     if (decision.declined) {
       counts.weak++;
-      traceEntry.filter = "weak_priority";
-      traceEntry.score = decision.priority;
+      traceEntry.filter = "declined";
       continue;
     }
-    const { lead, evidenceId, domain } = decision;
+    const { evidenceId } = decision;
     const anchor = byId.get(evidenceId);
-    if (input.pending && !(anchor?.kind === "live" && anchor.at >= options.check.at && anchor.at <= options.now)) {
-      hold(traceEntry, "pending_unrechecked");
-      continue;
-    }
-    if (lead && (verifiedDomains.has(domain) || options.availablePrimaryDomains?.has(domain))) {
-      hold(traceEntry, "missing_primary_evidence", "primary_available");
-      continue;
-    }
-    if (lead) unverifiedDomains.add(domain);
-    if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: lead ? "secondary_lead" : "verified", evidenceId,
-      ...(input.pending && { rechecked: true }) };
+    if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: "verified", evidenceId,
+      ...(input.pending && anchor?.at >= options.check?.at && anchor.at <= options.now && { rechecked: true }) };
     else delete traceEntry.verification;
     let key = localKey;
     if (!key) {
@@ -365,43 +251,24 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
         if (fact.kind === "signal") parts.add(fact.key);
       }
       const keys = [...parts].sort();
-      key = keys.length === 1 ? keys[0] : "records-" + digest(JSON.stringify(keys));
+      // A result list can support unrelated ideas. Without a bound row use the idea, not the list.
+      key = !keys.length ? wording : keys.length === 1 ? keys[0] : "records-" + digest(JSON.stringify(keys));
     }
     if (!localKey && recent.some((row) => row.key === key)) {
       dedupe(traceEntry);
       continue;
     }
-    const score = Math.max(0, Math.min(100, decision.priority + recentAdjustment(title, options.context?.outcomes)));
-    const priority = score / 100;
-    traceEntry.score = score;
-    if (!decision.notify) {
-      counts.weak++;
-      traceEntry.filter = "weak_priority";
-      continue;
-    }
-    if (winner && priority <= winner.priority) {
-      traceEntry.status = "outranked";
-      traceEntry.filter = "ranking";
-      continue;
-    }
-    if (winnerIndex >= 0) {
-      candidates[winnerIndex].status = "outranked";
-      candidates[winnerIndex].filter = "ranking";
-    }
-    winnerIndex = i;
-    traceEntry.status = "selected";
-    const headline = lead ? `Unconfirmed lead: ${title}` : title;
-    const detail = lead ? `${why} Not verified against a primary source.` : why;
-    winner = {
-      candidateId,
-      priority, text: [headline, detail, next].join("\n\n"), refs, offer,
+    traceEntry.status = ordered.length ? "outranked" : "selected";
+    if (ordered.length) traceEntry.filter = "ranking";
+    ordered.push({
+      candidateId, ...identity, text: [title, why, next].join("\n\n"), refs, offer,
       ...(traceEntry.verification && { verification: traceEntry.verification }),
       ...(rationale && { rationale }),
       ...(deadlineAt !== undefined && { deadlineAt }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
-      candidate: { title: headline, why: detail, next, ...(offer && { offer: { label: offer.label } }) },
-      example: { method, sources, steps, features, key, wording, score },
-    };
+      candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }) },
+      example: { method, sources, steps, features, key, wording },
+    });
   }
 
   const filters = [];
@@ -416,21 +283,21 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       result: counts.deduped > 0 ? "drop" : "pass",
       ...(counts.deduped > 0 && { count: counts.deduped }),
     });
-    if (counts.weak > 0) filters.push({ name: "weak_priority", result: "drop", count: counts.weak });
+    if (counts.weak > 0) filters.push({ name: "declined", result: "drop", count: counts.weak });
     if (counts.invalid > 0) filters.push({ name: "invalid", result: "drop", count: counts.invalid });
   }
 
+  const winner = ordered[0] ?? null;
   const held = !winner && counts.verificationHeld > 0
     ? { count: counts.verificationHeld, ...firstHold, ...(budgetReached && { budgetReached }) }
     : null;
 
   return {
     winner,
+    ordered,
     candidates,
     filters,
     held,
-    verifiedDomains,
-    unverifiedDomains: SOURCE_RECORD_TYPES.filter((d) => unverifiedDomains.has(d) && !verifiedDomains.has(d)),
   };
 }
 

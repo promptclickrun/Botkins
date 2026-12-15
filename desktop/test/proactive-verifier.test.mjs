@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { evaluateSuggestions } from "../desktop/proactive-learning.mjs";
+import { rememberRead } from "../desktop/proactive-verifier.mjs";
+import { verdictFor } from "./fixtures/proactive-verdicts.mjs";
+
+const idea = { title: "Reply to Jo", why: "Jo asks for a reply.", next: "Draft a response.", factKey: "thread:jo", revision: "reply-requested" };
+const check = {};
+const mail = { kind: "live", id: "mail" };
+const body = "Please reply. I heard the train was cancelled.";
+rememberRead(check, mail, { connector: "inbox", operation: "open" }, { body });
+
+function evaluate(proposals, decide, facts = [mail], recent = []) {
+  const upkeep = {
+    enabledFor: () => true, resolveModel: () => ({}),
+    runPassModel: async (_, { prompt }) => {
+      const { candidates, evidence } = JSON.parse(prompt);
+      return { text: JSON.stringify({ verdicts: decide(candidates, evidence) }) };
+    },
+  };
+  return evaluateSuggestions(proposals, facts, null, recent, { now: Date.now(), check, upkeep });
+}
+
+test("one email supports a direct request and an attributed report, not confirmation of the reported event", async () => {
+  const request = { ...idea, refs: [mail.id] };
+  for (const confirmed of [false, true]) {
+    const why = confirmed ? "The train was cancelled." : "Jo heard the train was cancelled.";
+    const result = await evaluate([{ ...request, why }], ([candidate], evidence) => {
+      const v = verdictFor(candidate, evidence, { quote: "Please reply" });
+      Object.assign(v.claims[1], { quote: "I heard the train was cancelled", verdict: confirmed ? "unsupported" : "reported" });
+      return [v];
+    });
+    if (confirmed) assert.equal(result.held.detailCode, "unsupported_claim");
+    else assert.equal(result.winner.text, [idea.title, why, idea.next].join("\n\n"));
+  }
+});
+
+test("a decision without row citations distinguishes neighboring events in one result", async () => {
+  const list = { kind: "live", id: "list" };
+  rememberRead(check, list, { connector: "ledger", operation: "open" }, [{ id: "19" }, { id: "20" }]);
+  const decide = ([{ id }]) => [{ id, notify: true, sources: [], claims: [] }];
+  const pick = (why, recent) => evaluate([{ title: "Invoice due", why, next: "Review it", refs: [list.id] }], decide, [list], recent);
+  const first = (await pick("Invoice 19")).winner.example;
+  assert.ok((await pick("Invoice 20", [first])).winner);
+  assert.equal((await pick("Invoice 19", [first])).winner, null);
+});
+
+test("the agent compares winners across packet splits without transferring the oversized records again", async () => {
+  const facts = ["A", "B"].map(id => ({ kind: "signal", id, key: id, text: id.repeat(45000) }));
+  const candidates = facts.map(({ id }) => ({ ...idea, factKey: id, refs: [id] }));
+  const upkeep = { enabledFor: () => true, resolveModel: () => ({}), runPassModel: async (_, { prompt }) => {
+    const { candidates, evidence } = JSON.parse(prompt);
+    if (evidence) return { text: JSON.stringify({ verdicts: [verdictFor(candidates[0], evidence)] }) };
+    return { text: JSON.stringify({ first: candidates[1].id }) };
+  } };
+  assert.equal((await evaluateSuggestions(candidates, facts, null, [], { now: Date.now(), upkeep })).winner.factKey, "B");
+});
+
+test("model order wins without scores; omitted refs allow advice but never uncited citations", async () => {
+  const tip = { title: "Try a sketch", why: "A sketch might help.", next: "Draw a few options." };
+  const decide = (candidates, evidence) => candidates.map((c) => verdictFor(c, evidence, c.refs.length ? { quote: "Please reply" } : {})).reverse();
+  const result = await evaluate([tip, { ...idea, refs: [mail.id] }], decide);
+  assert.deepEqual(result.ordered.map((x) => x.candidate.title), [idea.title, tip.title]);
+  assert.equal(result.winner.factKey, idea.factKey);
+  assert.equal(result.winner.revision, idea.revision);
+  assert.doesNotMatch(JSON.stringify([result.candidates, result.winner.example]), /thread:jo|reply-requested/);
+  const missing = await evaluate([idea], ([c], evidence) => {
+    const v = verdictFor(c, evidence);
+    v.claims[0].verdict = "supported";
+    return [v];
+  });
+  assert.equal(missing.winner, null);
+});
+
+test("a changed revision survives identical wording, and a paraphrase of the same revision does not", async () => {
+  const pick = (patch, recent) => evaluate([{ ...idea, refs: [mail.id], ...patch }],
+    ([c], evidence) => [verdictFor(c, evidence, { quote: "Please reply" })], [mail], recent);
+  const recent = [(await pick({})).winner.example];
+  assert.equal((await pick({ title: "Answer Jo" }, recent)).winner, null);
+  const changed = (await pick({ revision: "reply-overdue" }, recent)).winner;
+  assert.notEqual(changed.example.wording, recent[0].wording, "the delivery race check compares wording too");
+});
+
+test("free procedures and all cited sources reach the verifier intact", async () => {
+  const facts = Array.from({ length: 7 }, (_, i) => ({ id: `g${i}`, kind: "goal", text: "Finish layout" }));
+  const proposal = { ...idea, method: "Explore alternatives", steps: ["Map", "Sketch", "Compare", "Sketch"], refs: facts.map((f) => f.id) };
+  const result = await evaluate([proposal], ([c], evidence) => [verdictFor(c, evidence)], facts);
+  assert.deepEqual(result.winner.refs, proposal.refs);
+  assert.deepEqual(result.winner.example.steps, proposal.steps);
+});
+
+test("a long citation still checks every literal and cannot borrow from another candidate", async () => {
+  const quotes = Array.from({ length: 10 }, (_, i) => `part-${i}`);
+  const facts = [{ id: "a", kind: "signal", text: quotes.join(" ") }, { id: "b", kind: "signal", text: "unrelated" }];
+  const proposals = facts.map(({ id }) => ({ ...idea, factKey: id, refs: [id] }));
+  for (const extra of [[], ["unrelated"]]) {
+    const result = await evaluate(proposals, ([a, b], evidence) => [
+      verdictFor(a, evidence, { quote: [...quotes, ...extra] }), verdictFor(b, evidence),
+    ], facts);
+    assert.equal(result.winner.factKey, extra.length ? "b" : "a");
+  }
+});
