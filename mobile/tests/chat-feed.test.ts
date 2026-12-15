@@ -133,6 +133,23 @@ test("a chat of 2,000 messages mounts a bounded number of rows, each through the
   assert.equal(props.contentContainerStyle.paddingBottom, 14 + 80 - 20, "the last row rests clear of the message box");
 });
 
+test("the transcript opts out of iOS header taps at latest and in history, including targeted opens", async (t) => {
+  for (const target of [false, true]) {
+    const { list, screen, Screen, asked } = await open(100, { target });
+    t.after(screen.unmount);
+    await act(async () => list.now.props.onReady());
+    // A guard on an individual button cannot cover the gaps in the native navigation bar.
+    assert.equal(list.now.props.scrollsToTop, false, "UIKit must not select this transcript for scroll-to-top");
+    await act(async () => list.scrollTo(8700));
+    const calls = list.calls.length;
+    await act(async () => screen.root.update(el(Screen, { position: "history" })));
+    assert.equal(list.now.props.scrollsToTop, false);
+    assert.equal(list.now.scroll, 8700);
+    assert.equal(list.calls.length, calls, "no compensating scroll after a header update");
+    assert.equal(asked.earlier, 0);
+  }
+});
+
 test("the list is hidden until it has landed at its end, and never stays hidden", async (t) => {
   const { list, screen } = await open(40);
   t.after(screen.unmount);
