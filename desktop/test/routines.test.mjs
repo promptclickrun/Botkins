@@ -591,7 +591,7 @@ test("notification decisions follow the toggles, focus, quiet hours and run kind
   assert.ok(decide({ ...panel, run: { ...panel.run, status: "Needs you", detail: "x" } }, ctx()));
 
   const request = { type: "request", bot, request: { id: "q", chatId: "c1", botId: "pip", kind: "permission", title: "Run git status" } };
-  assert.deepEqual(decide(request, ctx()), { title: "Pip needs your approval", body: "Run git status", chatId: "c1" });
+  assert.deepEqual(decide(request, ctx()), { title: "Pip needs your approval", body: "Run git status", chatId: "c1", requestId: "q" });
   assert.equal(decide(request, ctx({ focused: true })), null);
   assert.equal(decide({ ...request, request: { ...request.request, kind: "question" } }, ctx()).title, "Pip has a question");
 

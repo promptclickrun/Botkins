@@ -1395,7 +1395,7 @@ export function BotAvatar({ bot, state, size, animated }) {
   };
   const kvHtml = renderToStaticMarkup(React.createElement(mod.A2uiSurface, { chatId: "chat-1", surface: kvTableSurface, rich: true }));
   assert.match(kvHtml, /class="a2ui-table compact-first"/);
-  assert.match(kvHtml, /<th>Area<\/th><th>Detail<\/th>/);
+  assert.match(kvHtml, /<th scope="col">Area<\/th><th scope="col">Detail<\/th>/);
   assert.match(kvHtml, /<td>Changed<\/td>/);
   assert.match(kvHtml, /<td>Remaining<\/td>/);
   assert.doesNotMatch(kvHtml, /\[object Object\]/);

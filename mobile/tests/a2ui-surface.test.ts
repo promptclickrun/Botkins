@@ -131,6 +131,7 @@ function loadSurface(
       openLink: (url: string) => calls.openedLinks.push(url),
     },
     "@/ui": {
+      FullTextScale: phoneModule("../src/ui/Text", { "react-native": {}, "./theme": {} }).FullTextScale,
       Markdown: "Markdown",
       Badge: "Badge",
       ...decisionKit(),
