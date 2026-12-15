@@ -1,0 +1,262 @@
+From 483f63566eef27035a4c175386b02109792dcced Mon Sep 17 00:00:00 2001
+From: Botkins Agent Maintainer <thebots@botkins.app>
+Date: Tue, 15 Dec 2026 11:36:43 -0600
+Subject: [PATCH] Keep Send reachable in tall direct phone requests
+
+Let the request frame shrink its scrolling body inside the overlay. The extra catalog wrapper measured at content height and clipped the footer. Exercise a live approval, direct ask_person, custom answers and grouped responses through the rendered phone controls and host.
+
+Refs #1056
+---
+ mobile/DEVELOPMENT.md                    |   2 +
+ mobile/src/features/chat/A2uiSurface.tsx |   3 +
+ mobile/tests/frost-decision.test.ts      | 129 +++++++++++++++++++++--
+ mobile/tests/yoga-layout.ts              |  25 ++++-
+ 4 files changed, 149 insertions(+), 10 deletions(-)
+
+diff --git a/mobile/DEVELOPMENT.md b/mobile/DEVELOPMENT.md
+index ee18355c..7c9bc2fb 100644
+--- a/mobile/DEVELOPMENT.md
++++ b/mobile/DEVELOPMENT.md
+@@ -144,6 +144,8 @@ Where the app on the computer opens a file or folder dialog, the phone has its o
+ 
+ New requests in the visible, focused chat open without a tap. **Respond** returns to a dismissed request. Dismissal leaves ordinary edits in place and clears secure fields. The working turn owns live catalog forms outside virtualized rows, so scrolling cannot reopen them. Check a group with three approvals and two questions: edit a choice, decline one and verify Send stays disabled until all required answers are present. Verify that opening a checkout sends no payment action.
+ 
++Also check one approval followed by one `ask_person` with two required questions, four options each and custom answers. Direct requests own their scrolling frame inside the catalog renderer. Groups put the renderer inside the scrolling body. On a compact phone, check that Send stays above the keyboard while the questions scroll. Minimize, reopen with Respond and send once. Both answers must reach the waiting turn together.
++
+ A short tap in the chat outside the composer blurs the focused message field, including when a message or card handles the tap. `composerOutsideTap.ts` observes touches without claiming them. Check that a single tap on a message or gap closes the keyboard, card controls still work on that tap, and picking a suggestion keeps the field focused.
+ 
+ Inbox chats share one floating glass row for the sheet controls, title, context ring and menus. Drag the header to expand or dismiss. The measured header offsets the feed and banners. Scroll to latest uses a 32-point face inside a 44-point target above the measured dock and to-do chip. The timeline leaves that target clear even while the button fades.
+diff --git a/mobile/src/features/chat/A2uiSurface.tsx b/mobile/src/features/chat/A2uiSurface.tsx
+index 562a1c68..556f1913 100644
+--- a/mobile/src/features/chat/A2uiSurface.tsx
++++ b/mobile/src/features/chat/A2uiSurface.tsx
+@@ -6692,6 +6692,9 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
+   }
+ 
+   const content = renderRootContent();
++  // Direct requests already own a scrolling Frame. A content-sized surface
++  // between it and RequestPanel prevents the body from shrinking above Send.
++  if (decision?.mode === "direct") return content;
+   if (panel && effectiveRootComp?.component === "Text") return content;
+   if (chatCard && effectiveRootComp) {
+     const rootKind = effectiveRootComp.component;
+diff --git a/mobile/tests/frost-decision.test.ts b/mobile/tests/frost-decision.test.ts
+index 6e51d87e..3a30b074 100644
+--- a/mobile/tests/frost-decision.test.ts
++++ b/mobile/tests/frost-decision.test.ts
+@@ -3,26 +3,38 @@ import { test } from "node:test";
+ import { act, createContext, createElement as el } from "react";
+ import { mount, phoneModule } from "./render-phone";
+ import { decisionKit, requestPanel } from "./decision-kit";
++import { layoutBoxes } from "./yoga-layout";
++import { EventEmitter } from "node:events";
++import { Interactions } from "../../desktop/desktop/interactions.mjs";
++import { askPersonTool } from "../../desktop/desktop/ask.mjs";
+ 
+-test("Inbox script renders intact and every affirmative route waits for the bottom of this revision", async t => {
+-  const native = { View: "View", Text: "Text", ScrollView: "ScrollView", AccessibilityInfo: { announceForAccessibility() {} },
++function requestViews(respond: (...args: unknown[]) => Promise<unknown>) {
++  const native = { View: "View", Text: "Text", ScrollView: "ScrollView", Pressable: "Pressable", TextInput: "TextInput", AccessibilityInfo: { announceForAccessibility() {} },
+     StyleSheet: { hairlineWidth: 1 }, useWindowDimensions: () => ({ fontScale: 1 }) };
+-  const ui = { ...decisionKit(), FullTextScale: createContext(false), Button: "Button", T: "T", Badge: "Badge", Tap: "Tap", space: { sm: 8, md: 12, lg: 16 },
+-    radius: { md: 14 }, haptic: { success() {} }, useTheme: () => ({ colors: {}, type: { mono: {}, headline: { fontSize: 16 } }, control: { row: 44 } }) };
++  const ui = { ...decisionKit(), FullTextScale: createContext(false), FrostLayer: "FrostLayer", Button: "Button", T: "T", Badge: "Badge", Tap: "Tap", space: { xs: 4, sm: 8, md: 12, lg: 16 },
++    radius: { md: 14 }, haptic: { success() {}, select() {} }, useTheme: () => ({ colors: {}, type: { mono: {}, callout: { lineHeight: 22 }, headline: { fontSize: 16 } }, control: { row: 44, field: 46 } }) };
+   const icons = new Proxy({}, { get: (_, key) => String(key) });
+   const parts = phoneModule("../src/features/chat/request/parts", {
+     "react-native": native, "@/ui": ui, "lucide-react-native": icons,
+     "react-native-reanimated": { createAnimatedComponent: (component: string) => component },
+     "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
+   });
+-  const calls: unknown[] = [];
+   const { RequestPanel } = requestPanel({
+-    "expo-crypto": {},
++    "expo-crypto": { randomUUID: () => crypto.randomUUID() },
+     "react-native": native, "@/ui": ui, "lucide-react-native": icons, "./request/parts": parts, "./request/SecureInput": {},
+     "@/ui/shownText": { shownText: String }, "./request/focus": { useRequestFocus: () => 0 },
+     "@/state/store": { useApp: (select: (s: object) => unknown) => select({}) },
+-    "@/state/link": { api: { respond: async (...args: unknown[]) => { calls.push(args); } }, attempt: (p: Promise<boolean>) => p },
++    "@/state/link": { api: { respond }, attempt: (p: Promise<boolean>) => p },
++  });
++  const { RequestOverlay } = phoneModule("../src/features/chat/RequestOverlay", {
++    "react-native": native, "@/ui": ui, "./RequestPanel": { RequestPanel },
+   });
++  return { RequestPanel, RequestOverlay };
++}
++
++test("Inbox script renders intact and every affirmative route waits for the bottom of this revision", async t => {
++  const calls: unknown[] = [];
++  const { RequestPanel } = requestViews(async (...args) => { calls.push(args); });
+   const render = (detail: string) => el(RequestPanel, { request: { kind: "permission", id: "r", title: "Run script", review: true, dispatch: true, detail }, maxHeight: 640 });
+   const script = "a".repeat(219) + "🌊" + "line\n".repeat(93);
+   const screen = await mount(render(script));
+@@ -48,6 +60,109 @@ test("Inbox script renders intact and every affirmative route waits for the bott
+   assert.deepEqual(calls, []);
+ });
+ 
++test("live approval then one ask_person keeps Send inside the sheet and resumes once", async t => {
++  const chat = { id: "chat", botId: "bot", messages: [] };
++  const task = { run: { id: "turn" } };
++  const ws = { events: new EventEmitter(), active: new Map([[chat.id, task]]), notify() {}, save() {}, state: { chats: [chat], settings: {} } };
++  const host = new Interactions(ws);
++  t.after(() => host.cancel(chat.id));
++  const calls: unknown[] = [];
++  const { RequestOverlay } = requestViews(async (id, answer) => {
++    calls.push(answer);
++    return host.respond(id, answer);
++  });
++  const draw = (folded = false) => {
++    const [request] = host.snapshot();
++    return el(RequestOverlay, { key: request.id, request, count: 1, folded, fallbackHeight: 610, topInset: 44, onFold() {} });
++  };
++  const approval = host.permission(chat, task, { title: "Check cards?", kind: "tool" });
++  const screen = await mount(draw());
++  t.after(screen.unmount);
++  const nodes = (type: string) => screen.root.root.findAllByType(type as never);
++  const button = (pattern: RegExp) => nodes("Button").find(b => pattern.test(b.props.title))!.props;
++  const layout = (height: number) => ({ nativeEvent: { layout: { height } } });
++  await act(async () => {
++    const body = nodes("ScrollView")[0].props;
++    body.onLayout(layout(400));
++    body.onContentSizeChange(320, 150);
++  });
++  await act(async () => button(/^(Allow|Approve)/).onPress());
++  assert.equal((await approval).allow, true);
++  const [ask] = askPersonTool(ws, {}, chat, task.run, task, request => host.question(chat, task, request));
++  const options = ["Both cards", "Approval only", "Question only", "Neither"].map(label => ({ label }));
++  let continued = 0;
++  const questions = [
++    { id: "design", prompt: "Which cards should use this design?", options },
++    { id: "opening", prompt: "Which cards should open automatically?", options },
++  ];
++  const pending = ask.handler({ question: "Card preferences", questions }).then(result => { continued++; return JSON.parse(result).answers; });
++  await act(async () => screen.root.update(draw()));
++  const choices = () => nodes("Pressable").filter(n => n.props.accessibilityRole === "radio");
++  assert.equal(choices().length, 8);
++  await act(async () => choices()[0].props.onPress());
++  assert.ok(button(/^Send/).disabled);
++  await act(async () => choices()[6].props.onPress());
++  await act(async () => screen.root.update(draw(true)));
++  await act(async () => screen.root.update(draw()));
++  assert.deepEqual(choices().filter(n => n.props.accessibilityState.checked).map(n => n.props.accessibilityLabel), ["Both cards", "Question only"]);
++  async function checkSend(width: number, height: number, scrolls = true) {
++    await act(async () => {
++      screen.root.root.findByProps({ accessibilityViewIsModal: true }).props.onLayout(layout(height));
++      nodes("View").find(n => n.props.onLayout && n.props.style?.flexDirection)?.props.onLayout({ nativeEvent: { layout: { width: width - 32 } } });
++    });
++    const boxes = await layoutBoxes(screen.root.toJSON(), width, height);
++    const [body, footer] = boxes.filter(b => b.label.endsWith(":ScrollView"));
++    const send = boxes.find(b => b.label.includes('Button("Send'))!;
++    assert.ok(send.y >= 44 && send.y + send.height <= height && send.height >= 44, `Send at ${send.y} + ${send.height} outside ${height}`);
++    assert.ok(send.x >= 0 && send.width >= 44 && send.x + send.width <= width);
++    assert.ok(body.height > 0 && body.y + body.height <= footer.y + 1);
++    assert.equal(body.contentHeight! > body.height + 1, scrolls);
++    assert.ok(send.y >= footer.y && send.y + send.height <= footer.y + footer.height + 1);
++    assert.equal(button(/^Send/).disabled, false);
++  }
++  await checkSend(430, 898);
++  await checkSend(390, 610);
++  await checkSend(320, 360);
++  assert.equal(calls.length, 1);
++  assert.equal(continued, 0);
++  await act(async () => { button(/^Send/).onPress(); button(/^Send/).onPress(); });
++  const answers = { design: "Both cards", opening: "Question only" };
++  assert.deepEqual(calls.slice(1), [{ action: "answer", answers }]);
++  assert.deepEqual(await pending, answers);
++  assert.equal(continued, 1);
++  assert.deepEqual(host.snapshot(), []);
++
++  const short = ask.handler({ question: "Check?", options: [{ label: "Yes" }, { label: "No" }], allowCustom: false });
++  await act(async () => screen.root.update(draw()));
++  await act(async () => choices()[0].props.onPress());
++  await checkSend(390, 610, false);
++  await act(async () => button(/^Send/).onPress());
++  assert.equal(await short, "Yes");
++
++  const rich = { question: "Card preferences", topic: "Cards", summary: "Choose the design and opening behavior.", questions };
++  const custom = ask.handler(rich);
++  await act(async () => screen.root.update(draw()));
++  await act(async () => choices()[1].props.onPress());
++  await act(async () => nodes("TextInput")[1].props.onChangeText("Only on request"));
++  await checkSend(320, 360);
++  await act(async () => button(/^Send/).onPress());
++  assert.deepEqual(JSON.parse(await custom).answers, { design: "Approval only", opening: "Only on request" });
++
++  const grouped = host.stage(chat, task, [{ kind: "question", request: rich }, { kind: "question", request: { question: "Why?" } }]);
++  await act(async () => screen.root.update(draw()));
++  for (const i of [0, 6]) {
++    await act(async () => choices()[i].props.onPress());
++    await act(async () => screen.root.update(draw()));
++  }
++  assert.ok(button(/^Send/).disabled);
++  await act(async () => nodes("TextInput")[2].props.onChangeText("Easier to read"));
++  await checkSend(320, 390);
++  await act(async () => button(/^Send/).onPress());
++  const [first, second] = await grouped;
++  assert.deepEqual(first.answers, answers);
++  assert.equal(second.answer, "Easier to read");
++});
++
+ test("Frost affects only the background and a staged choice shares one native review sheet", async () => {
+   for (const android of [false, true]) for (const reduced of [false, true]) {
+     const { DecisionBackdrop, ReviewSheet, DecisionModal } = decisionKit(reduced, android);
+diff --git a/mobile/tests/yoga-layout.ts b/mobile/tests/yoga-layout.ts
+index 9ebc5a49..d97b32e6 100644
+--- a/mobile/tests/yoga-layout.ts
++++ b/mobile/tests/yoga-layout.ts
+@@ -186,7 +186,7 @@ function hostBox(Y: Yoga, el: ReactTestRendererJSON, n: YNode, rowHeight: (size:
+ 
+ let config: ReturnType<Yoga["Config"]["create"]> | null = null;
+ 
+-function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => number): Info | null {
++function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => number, measureScroll = false): Info | null {
+   if (typeof el === "string") return null;
+   if (!config) {
+     config = Y.Config.create();
+@@ -231,7 +231,8 @@ function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => num
+     const content = Y.Node.create(config!);
+     applyStyle(Y, content, flatStyle(p.contentContainerStyle));
+     if (horizontalScroll) content.setFlexDirection((Y as any).FlexDirection.Row);
+-    content.setPositionType((Y as any).PositionType.Absolute);
++    if (measureScroll) n.setOverflow(YogaEnums.Overflow.Scroll);
++    else content.setPositionType((Y as any).PositionType.Absolute);
+     if (!horizontalScroll) {
+       content.setPosition((Y as any).Edge.Left, 0);
+       content.setPosition((Y as any).Edge.Right, 0);
+@@ -242,7 +243,7 @@ function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => num
+   const info: Info = { node: n, label, skip: false, children: [] };
+   let i = 0;
+   for (const child of el.children ?? []) {
+-    const c = build(Y, child, path + ">" + el.type, rowHeight);
++    const c = build(Y, child, path + ">" + el.type, rowHeight, measureScroll);
+     if (!c) continue;
+     if (horizontalScroll) c.skip = true;
+     parent.insertChild(c.node, i++);
+@@ -257,6 +258,24 @@ function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => num
+   return info;
+ }
+ 
++/** Keep scroll content in flow so its intrinsic height competes with the footer. */
++export async function layoutBoxes(tree: ReactTestRendererJSON, width: number, height: number) {
++  const Y = await yoga();
++  const root = build(Y, tree, "", () => 46, true)!;
++  const boxes: { label: string; x: number; y: number; width: number; height: number; contentHeight?: number }[] = [];
++  function visit(info: Info, left: number, top: number) {
++    const rect = info.node.getComputedLayout();
++    const x = left + rect.left, y = top + rect.top;
++    const content = info.label.endsWith(":ScrollView") ? info.node.getChild(0).getComputedLayout() : undefined;
++    boxes.push({ label: info.label, x, y, width: rect.width, height: rect.height, contentHeight: content?.height });
++    for (const child of info.children) visit(child, x + (content?.left ?? 0), y + (content?.top ?? 0));
++  }
++  root.node.calculateLayout(width, height);
++  visit(root, 0, 0);
++  root.node.freeRecursive();
++  return boxes;
++}
++
+ function firstText(info: Info): string {
+   const m = info.label.match(/\("([^"]*)"\)$/);
+   if (m && m[1]) return "";
+-- 
+2.53.0
+

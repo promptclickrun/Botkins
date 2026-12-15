@@ -186,7 +186,7 @@ function hostBox(Y: Yoga, el: ReactTestRendererJSON, n: YNode, rowHeight: (size:
 
 let config: ReturnType<Yoga["Config"]["create"]> | null = null;
 
-function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => number): Info | null {
+function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => number, measureScroll = false): Info | null {
   if (typeof el === "string") return null;
   if (!config) {
     config = Y.Config.create();
@@ -231,7 +231,8 @@ function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => num
     const content = Y.Node.create(config!);
     applyStyle(Y, content, flatStyle(p.contentContainerStyle));
     if (horizontalScroll) content.setFlexDirection((Y as any).FlexDirection.Row);
-    content.setPositionType((Y as any).PositionType.Absolute);
+    if (measureScroll) n.setOverflow(YogaEnums.Overflow.Scroll);
+    else content.setPositionType((Y as any).PositionType.Absolute);
     if (!horizontalScroll) {
       content.setPosition((Y as any).Edge.Left, 0);
       content.setPosition((Y as any).Edge.Right, 0);
@@ -242,7 +243,7 @@ function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => num
   const info: Info = { node: n, label, skip: false, children: [] };
   let i = 0;
   for (const child of el.children ?? []) {
-    const c = build(Y, child, path + ">" + el.type, rowHeight);
+    const c = build(Y, child, path + ">" + el.type, rowHeight, measureScroll);
     if (!c) continue;
     if (horizontalScroll) c.skip = true;
     parent.insertChild(c.node, i++);
@@ -255,6 +256,24 @@ function build(Y: Yoga, el: Json, path: string, rowHeight: (size: string) => num
     }
   }
   return info;
+}
+
+/** Keep scroll content in flow so its intrinsic height competes with the footer. */
+export async function layoutBoxes(tree: ReactTestRendererJSON, width: number, height: number) {
+  const Y = await yoga();
+  const root = build(Y, tree, "", () => 46, true)!;
+  const boxes: { label: string; x: number; y: number; width: number; height: number; contentHeight?: number }[] = [];
+  function visit(info: Info, left: number, top: number) {
+    const rect = info.node.getComputedLayout();
+    const x = left + rect.left, y = top + rect.top;
+    const content = info.label.endsWith(":ScrollView") ? info.node.getChild(0).getComputedLayout() : undefined;
+    boxes.push({ label: info.label, x, y, width: rect.width, height: rect.height, contentHeight: content?.height });
+    for (const child of info.children) visit(child, x + (content?.left ?? 0), y + (content?.top ?? 0));
+  }
+  root.node.calculateLayout(width, height);
+  visit(root, 0, 0);
+  root.node.freeRecursive();
+  return boxes;
 }
 
 function firstText(info: Info): string {

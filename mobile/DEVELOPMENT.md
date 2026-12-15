@@ -144,6 +144,8 @@ Where the app on the computer opens a file or folder dialog, the phone has its o
 
 New requests in the visible, focused chat open without a tap. **Respond** returns to a dismissed request. Dismissal leaves ordinary edits in place and clears secure fields. The working turn owns live catalog forms outside virtualized rows, so scrolling cannot reopen them. Check a group with three approvals and two questions: edit a choice, decline one and verify Send stays disabled until all required answers are present. Verify that opening a checkout sends no payment action.
 
+Also check one approval followed by one `ask_person` with two required questions, four options each and custom answers. Direct requests own their scrolling frame inside the catalog renderer. Groups put the renderer inside the scrolling body. On a compact phone, check that Send stays above the keyboard while the questions scroll. Minimize, reopen with Respond and send once. Both answers must reach the waiting turn together.
+
 A short tap in the chat outside the composer blurs the focused message field, including when a message or card handles the tap. `composerOutsideTap.ts` observes touches without claiming them. Check that a single tap on a message or gap closes the keyboard, card controls still work on that tap, and picking a suggestion keeps the field focused.
 
 Inbox chats share one floating glass row for the sheet controls, title, context ring and menus. Drag the header to expand or dismiss. The measured header offsets the feed and banners. Scroll to latest uses a 32-point face inside a 44-point target above the measured dock and to-do chip. The timeline leaves that target clear even while the button fades.
