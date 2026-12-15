@@ -149,6 +149,27 @@ test("busy reactions wait for idle, recheck preferences and do not repeat", asyn
   assert.doesNotMatch(script.prompts.at(-1), /reacted 👍/);
 });
 
+test("retried writes cannot restore a replaced or removed reaction across restart", async t => {
+  const { ws, script, restart } = setup(t);
+  const { chat, index, time } = await greeted(ws);
+  ws.setPreferences({ chatDisplay: { realtimeReactions: false } });
+  const write = (host, emoji, seq) => host.reactToMessage(chat, index, time, emoji, "owner", `c8dcb19d-1a6d-48c8-b0ba-f6278da8da91:${seq}`);
+  write(ws, "👍", 1);
+  write(ws, "😂", 2);
+  assert.deepEqual(write(ws, "👍", 1), [{ actor: "owner", emoji: "😂" }]);
+  await ws.send(chat, "First");
+  assert.match(script.prompts.at(-1), /reacted 😂/);
+  assert.doesNotMatch(script.prompts.at(-1), /reacted 👍/);
+  write(ws, "", 4);
+  const next = restart();
+  assert.deepEqual(write(next, "😂", 2), []);
+  assert.deepEqual(write(next, "👍", 3), []);
+  await next.send(chat, "Second");
+  assert.doesNotMatch(script.prompts.at(-1), /reacted/);
+  assert.deepEqual(write(next, "👍", 5), [{ actor: "owner", emoji: "👍" }]);
+  assert.deepEqual(write(next, "", 4), [{ actor: "owner", emoji: "👍" }]);
+});
+
 test("a member's deferred reaction does not join the owner's quiet turn", async (t) => {
   const { ws, script } = setup(t);
   const { chat, index, time } = await greeted(ws);

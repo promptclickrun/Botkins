@@ -1,6 +1,7 @@
 // The active link, or one link per included computer in Unified view.
 import * as Crypto from "expo-crypto";
 import { recipeWorkflowPrompt } from "../../../desktop/src/shared/recipeDrafts";
+import { reactionWrite } from "../../../desktop/src/shared/reactionWrites";
 import * as Device from "expo-device";
 import { fetch as expoFetch } from "expo/fetch";
 import { forget, keep, readKept } from "@/state/keep";
@@ -2064,7 +2065,12 @@ export function screenInputSender(computer?: string) {
 /** Also update an older loaded page, outside the live chat subscription. */
 export async function reactToMessage(chatId: string, index: number, time: number | null, emoji: string) {
   const host = client;
-  const reactions = await api.reactToMessage(chatId, index, time, emoji);
+  const write = reactionWrite(chatId, index, time, Crypto.randomUUID);
+  const reactions = await api.reactToMessage(chatId, index, time, emoji, write.id).catch(error => {
+    write.finish();
+    throw error;
+  });
+  if (!write.finish()) return;
   useApp.setState(state => {
     const view = state.chats[chatId];
     if (client !== host || !view) return {};

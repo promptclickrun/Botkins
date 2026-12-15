@@ -1661,7 +1661,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     unqueue: (id, itemId) => workspace.unqueue(id, itemId),
     sendNow: (id, itemId, options) => workspace.sendNow(id, itemId, options),
-    reactToMessage: (id, index, time, emoji, person = "owner") => workspace.reactToMessage(id, index, time, emoji, person === "owner" ? person : "member:" + person),
+    reactToMessage: (id, index, time, emoji, writeId, person = "owner") => workspace.reactToMessage(id, index, time, emoji, person === "owner" ? person : "member:" + person, writeId),
     "chat.cardAction": (chatId, target, action, payloadOrPerson = "owner", maybePerson = "owner") => {
       if (action === "a2ui") {
         const person = typeof maybePerson === "string" ? maybePerson : "owner";

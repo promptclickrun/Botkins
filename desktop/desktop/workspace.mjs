@@ -3403,14 +3403,16 @@ export class Workspace {
     this.setCompaction(chat.id, "compacting", { startedAt, promise: work });
     return work;
   }
-  reactToMessage(chatId, index, time, emoji, actor = "owner") {
+  reactToMessage(chatId, index, time, emoji, actor = "owner", writeId) {
     const chat = this.chat(chatId);
     const message = chat.messages[index];
     if (!Number.isSafeInteger(index) || !message || (message.time ?? null) !== time)
       throw new Error("The message changed. Choose it again.");
-    const previous = message.reactions?.find(r => r.actor === actor);
-    if ((previous?.emoji ?? "") === emoji) return message.reactions ?? [];
-    setReaction(message, emoji, actor);
+    const result = setReaction(message, emoji, actor, writeId);
+    if (result !== "changed") {
+      if (result === "unchanged" && writeId) this.save();
+      return message.reactions ?? [];
+    }
     const mapped = emoteFromEmoji(emoji);
     if (mapped) {
       const targetBotId = actor.startsWith("bot:") ? actor.slice(4) : (message.botId ?? chat.botId);

@@ -536,7 +536,7 @@ export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(c
   const all = chat.messages ?? [];
   const end = Number.isInteger(before) ? Math.max(0, Math.min(before, all.length)) : all.length;
   const from = Math.max(0, end - limit);
-  const rawMessages = all.slice(from, end).map((message) => interned(message, ({ context: _context, location: _loc, ...rest }) => rest));
+  const rawMessages = all.slice(from, end).map((message) => interned(message, ({ context: _context, location: _loc, reactionCursors: _cursors, ...rest }) => rest));
   const messages = member ? rawMessages.map(sanitizeMessageForMember) : rawMessages;
   const ids = new Set(messages.map((m) => m.runId).filter(Boolean));
   // Older group chats kept the task list on the run alone.
