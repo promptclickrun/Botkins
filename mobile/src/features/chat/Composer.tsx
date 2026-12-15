@@ -668,12 +668,18 @@ export function Composer({
   )) : [];
   const labels = tagLabels(segments);
   const tagIcon = useTagIcon();
-  const taggedText = labels.length ? segments.map((part, i) => part.kind === "text" ? part.text : (
-    <Text key={i} style={{ color: tagInk(colors) }}>
+  const tagColor = tagInk(colors);
+  const taggedText = labels.length ? segments.map((part, i) => part.kind === "text" ? (
+    <Text key={i} style={{ color: colors.ink }}>{part.text}</Text>
+  ) : (
+    <Text key={i} style={{ color: tagColor }}>
       <Text style={tagIcon}>{part.text[0]}</Text>{part.text.slice(1)}
     </Text>
   )) : null;
   const hasInlineTags = taggedText !== null;
+  // iOS keeps the last run's typing attributes when clear() leaves no character to sample.
+  // Give tagged drafts their own default so removing the last tag reinstalls the body ink.
+  const inputColor = Platform.OS === "ios" && hasInlineTags ? tagColor : colors.ink;
   const activeMentions = mentions.filter(m => labels.includes("#" + m.label));
   const activeRefs = refs.filter(ref => labels.includes(refLabel(ref)));
   useEffect(() => {
@@ -1190,7 +1196,7 @@ export function Composer({
                   maxFontSizeMultiplier={1.3}
                   accessibilityLabel={placeholder}
                   textAlignVertical="top"
-                  style={[StyleSheet.absoluteFill, type.body, { color: colors.ink, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
+                  style={[StyleSheet.absoluteFill, type.body, { color: inputColor, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
                 >
                   {value ? taggedText ?? (plain || null) : null}
                 </TextInput>

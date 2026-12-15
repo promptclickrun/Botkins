@@ -290,6 +290,68 @@ test("typed and picked skills share one native run, offer options and delete in 
   }
 });
 
+test("clearing a skill or script resets the iOS typing color before the next plain edit", async t => {
+  const skill = { name: "review", command: "/review", kind: "Skill", source: "Botkins" };
+  const script = { name: "report", command: "/report", kind: "Command", source: "Script" };
+  const { ComposerMod } = loadComposer({ suggestions: {
+    useCatalog: () => ({ items: [skill, script] }),
+    slashOptions: () => [{ capability: skill, slashCommand: skill.name }],
+    optionRows: () => [],
+  } });
+  const { createStore } = await import("zustand");
+  const draft = createStore<string>(() => "");
+  const sent: { text: string; tags?: string[] }[] = [];
+  const screen = await mount(el(ComposerMod.ComposerWithDraft, {
+    draft, chatId: "tint", botId: "test", bots: new Map(), inputRef: createRef(),
+    model: { name: "Model" }, keyboardProgress: { value: 1 },
+    onSend: async (text: string, options: { promptTags?: string[] }) => {
+      sent.push({ text, tags: options.promptTags });
+      draft.setState("");
+      return true;
+    },
+  }));
+  t.after(screen.unmount);
+  const field = () => screen.root.root.findByProps({ testID: "composer-input" });
+  const input = field();
+  const ink = () => flattenStyle(field().props.style).color;
+  const body = ink();
+  const type = (text: string) => act(async () => field().props.onChangeText(text));
+  const send = () => act(async () => screen.root.root.findByProps({ testID: "composer-send" }).props.onPress());
+  await act(async () => field().props.onFocus());
+  for (const command of [skill, script]) {
+    if (command === skill) {
+      await type("/re");
+      const menu = screen.root.root.findByType("SuggestionList" as never).props;
+      await act(async () => menu.onPick(menu.options[0]));
+    } else {
+      await type(command.command);
+    }
+    const tag = field().children[0];
+    assert.notEqual(flattenStyle(tag.props.style).color, body);
+    // iOS keeps the last run's typing attributes on clear. RCTUITextView only
+    // installs the defaults again when the field's own attributes change.
+    const beforeClear = ink();
+    await send();
+    assert.deepEqual(sent.at(-1)?.tags, [command.command]);
+    assert.equal(field(), input, "do not remount the keyboard");
+    assert.equal(field().children.length, 0);
+    assert.notEqual(ink(), beforeClear, "reset the native default even though the field is empty");
+    assert.equal(ink(), body);
+    await type("H");
+    await type("Hello again");
+    assert.equal(field().props.value, undefined);
+    assert.equal(field().children.length, 0, "leave ordinary typing to the native field");
+    await send();
+    assert.deepEqual(sent.at(-1), { text: "Hello again", tags: undefined });
+  }
+  await type("/report this week");
+  const [command, words] = field().children;
+  assert.notEqual(flattenStyle(command.props.style).color, body);
+  assert.equal(flattenStyle(words.props.style).color, body, "arguments stay plain in a tagged draft");
+  await type("");
+  assert.equal(ink(), body, "deleting the draft also resets the color");
+});
+
 test("Send button uses an unclipped >=44x44 native Touchable with zero model-button overlap", async (t) => {
   const { ComposerMod, hapticCalls } = loadComposer();
   const sent: string[] = [];
