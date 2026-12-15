@@ -27,9 +27,9 @@ export const DECISION_SAVINGS = "decision-savings-v1";
 export const MAX_CALLS = 5000;
 export const MAX_AGE_DAYS = 120;
 /** What a call was for. */
-export const DECISION_KINDS = ["route", "wake", "workflow", "router", "test"];
+export const DECISION_KINDS = ["route", "wake", "workflow", "router", "test", "computer"];
 /** Where a call happened: the Project Coordinator (route, wake, test), a Workflow (workflow) or Botkins Router (router). */
-export const surfaceOf = (kind) => (kind === "workflow" ? "workflow" : kind === "router" ? "router" : "coordinator");
+export const surfaceOf = (kind) => (kind === "computer" ? "computer" : kind === "workflow" ? "workflow" : kind === "router" ? "router" : "coordinator");
 /**
  * A conservative turn of a model with no observed turns yet: a small prompt and a short reply, under what a real
  * Coordinator triage or agent turn reads (system prompt, tools, history). Documented so the estimate can be checked.
@@ -259,7 +259,8 @@ export function decisionSummary(calls) {
   const byKind = {};
   for (const call of calls) {
     addCall(totals, call);
-    addCall(bySurface[call.surface === "workflow" || call.surface === "router" ? call.surface : "coordinator"], call);
+    if (call.surface === 'computer') addCall(bySurface.computer ??= blankSide(), call);
+    else addCall(bySurface[call.surface === "workflow" || call.surface === "router" ? call.surface : "coordinator"], call);
     addCall((byKind[call.kind] ??= blankSide()), call);
   }
   return { estimated: true, ...totals, bySurface, byKind };

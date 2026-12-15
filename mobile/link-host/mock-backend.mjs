@@ -36,7 +36,7 @@ import { RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } fro
 import { byFolderThenName, firstAfter, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
-import { carouselOrderField, chatChipOrderField, CHAT_DISPLAY_SWITCHES_CAP, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP, THINKING_STYLES, WORK_IN_CHAT_CAP } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, CHAT_DISPLAY_SWITCHES_CAP, chatDisplayField, COMPUTER_USE_MODEL_CAP, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP, THINKING_STYLES, WORK_IN_CHAT_CAP } from "./settings-sync.mjs";
 import { TASK_FACTORY_CAPABILITY, taskFiltersField } from "./task-factory.mjs";
 
 const now = () => Date.now();
@@ -528,6 +528,8 @@ export function seed() {
     proactive: { enabled: true, bots: {} },
     settings: {
       model: { model: "auto" },
+      computerUse: false,
+      realtimeComputerUse: false,
       appearance: { theme: "system", lightBackground: "cream", darkBackground: "charcoal", bubble: "theme", agentMessages: "canvas", agentBubble: "theme", colorTheme: "ink", themePicked: false, font: "system", fontPicked: false, textSize: "default", avatarAnimations: true, thinkingStyle: "coast" },
       foldTools: true,
       showThinking: true,
@@ -1730,7 +1732,7 @@ export class MockBackend {
     });
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
     this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1", "external-agents-v1");
-    this.capabilities.push("wallet-profile-v1", "shop-wallet-v1");
+    this.capabilities.push("wallet-profile-v1", "shop-wallet-v1", COMPUTER_USE_MODEL_CAP);
     // Demo shop checkout: no store, no approval link, no money. Amounts are minor units.
     this.demoShopWallet = { connected: false, permissions: [], orders: [] };
     this.demoWalletProfile = { revision: 0, contact: { name: "", email: "", phone: "" }, addresses: [], defaultAddressId: null };
@@ -3146,6 +3148,20 @@ export class MockBackend {
     },
     setPreferences(patch) {
       const { appearance, ...rest } = patch ?? {};
+      const settings = this.state.settings;
+      if ("computerUseModel" in rest) throw new Error("Choose a computer-use model with setModel.");
+      for (const key of ["computerUse", "realtimeComputerUse"]) {
+        if (key in rest && typeof rest[key] !== "boolean") throw new Error("Choose on or off");
+      }
+      if (rest.realtimeComputerUse === true) {
+        if ((rest.computerUse ?? settings.computerUse) !== true) throw new Error("Turn on Computer use on this computer first.");
+        const decision = settings.decisionModel;
+        if (!decision) throw new Error("Choose a Decision model in Settings before turning on live computer use.");
+        if (!Object.hasOwn(KEYED, decision.provider) || !settings.providers[decision.provider]?.enabled || keyedNeeds(this, decision.provider)) {
+          throw new Error("Switch on and set up " + decision.provider + " in Settings first.");
+        }
+      }
+      if (rest.computerUse === false) rest.realtimeComputerUse = false;
       if ("ompMigrated" in rest) {
         if (rest.ompMigrated !== null && rest.ompMigrated !== false) throw new Error("Invalid OMP migration notice.");
         delete rest.ompMigrated;
@@ -3203,7 +3219,6 @@ export class MockBackend {
       if (appearance?.agentBubble !== undefined && !(appearance.agentBubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.agentBubble))) throw new Error("Invalid appearance choice");
       if (appearance?.avatarAnimations !== undefined && typeof appearance.avatarAnimations !== "boolean") throw new Error("Invalid appearance choice");
       if (appearance?.thinkingStyle !== undefined && !THINKING_STYLES.includes(appearance.thinkingStyle)) throw new Error("Invalid appearance choice");
-      const settings = this.state.settings;
       // The side menu and Background take part of their setting, as the desktop's do (its desktop/preferences.mjs).
       if (rest.sidebar) {
         const named = [...new Set((rest.sidebar.order ?? settings.sidebar.order).filter((place) => SIDEBAR.includes(place)))];
@@ -5127,6 +5142,20 @@ export class MockBackend {
       return PROVIDERS.filter((p) => keyed || !KEYED[p.id]).map((p) => keyedStatus(this, p, { ...this.signIns.status(p, capable), enabled: !!this.state.settings.providers[p.id]?.enabled, ...(capable && KEYED[p.id] && { signInWays: { guided: false, token: true } }) }));
     },
     setModel(scope, id, value, fastMode) {
+      if (scope === "computerUse") {
+        if (id !== null || value === undefined) throw new Error("Choose a computer-use model or clear it with null.");
+        if (fastMode !== undefined) throw new Error("Unknown fast mode or scope");
+        if (value === null) delete this.state.settings.computerUseModel;
+        else {
+          if (value.provider === "botkins-router" || (value.model === "router" && !value.provider)) throw new Error("Botkins Router can't be the computer-use model.");
+          const model = this.handlers.models.call(this, { computerUse: true }).find((entry) => entry.id === value.model && (!value.provider || entry.provider === value.provider) && (!value.source || entry.source === value.source));
+          if (!model?.available) throw new Error("That model is unavailable in your account.");
+          const effort = value.reasoningEffort;
+          if (effort != null && !model.efforts.includes(effort)) throw new Error("That thinking level is unavailable for " + model.name + ".");
+          this.state.settings.computerUseModel = { model: model.id, provider: model.provider, ...(model.source && { source: model.source }), ...(effort && { reasoningEffort: effort }) };
+        }
+        return;
+      }
       if (fastMode !== undefined && !["routines", "subagents", "compaction", "backup", "botBackup"].includes(scope)) {
         const target = scope === "global" ? this.state.settings : scope === "bot" ? this.bot(id) : this.chat(id);
         if (fastMode === null) delete target.fastMode;
@@ -5153,7 +5182,10 @@ export class MockBackend {
         else delete this.state.settings.upkeepModel;
       } else if (scope === "decision") {
         if (value) this.state.settings.decisionModel = { provider: value.provider, model: value.model };
-        else delete this.state.settings.decisionModel;
+        else {
+          delete this.state.settings.decisionModel;
+          this.state.settings.realtimeComputerUse = false;
+        }
       } else {
         const target = scope === "bot" ? this.bot(id) : this.chat(id);
         if (value) target.model = value;

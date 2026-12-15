@@ -1385,11 +1385,15 @@ export function remoteArgs(method, args, context = {}) {
   }
   if (method === "models") {
     if (args.length === 0 || (args.length === 1 && (args[0] === undefined || args[0] === null))) return [];
-    if (args.length !== 1 || !plain(args[0]) || !within(args[0], ["refresh", "provider"])) {
+    if (args.length !== 1 || !plain(args[0]) || !within(args[0], ["refresh", "provider", "computerUse"])) {
       throw new Error("Invalid model list options.");
     }
     const opts = args[0];
     const out = {};
+    if (opts.computerUse !== undefined) {
+      if (typeof opts.computerUse !== "boolean") throw new Error("Choose whether to list computer-use models.");
+      if (opts.computerUse) out.computerUse = true;
+    }
     if (opts.refresh !== undefined) {
       if (typeof opts.refresh !== "boolean") throw new Error("Choose whether to refresh models.");
       if (opts.refresh) out.refresh = true;

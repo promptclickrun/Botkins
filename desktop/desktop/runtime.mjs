@@ -120,7 +120,7 @@ import { DEFAULT_RELAY_URL } from "./link/relay.mjs";
 import { env } from "./home.mjs";
 import { phonePage } from "./phonepage.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
-import { CHAT_DISPLAY_SWITCHES_CAP, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP } from "./link/settings-sync.mjs";
+import { CHAT_DISPLAY_SWITCHES_CAP, COMPUTER_USE_MODEL_CAP, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP } from "./link/settings-sync.mjs";
 import { botkinRenderer } from "./link/botkin-svg.mjs";
 import { headCapabilities, LOOKS_CAPABILITY } from "./looks.mjs";
 import { SCRIPT_COMMANDS_CAPABILITY } from "./script-commands.mjs";
@@ -257,7 +257,7 @@ export const INBOX_TODOS = "inbox-todos-v1";
 export const HOME_WIDGETS = "home-widgets-v1";
 export const EXTERNAL_AGENTS_CAPABILITY = "external-agents-v1";
 const SIMULATOR_TOUCH = "simulator-touch-v1";
-CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, "install-bots-v1");
+CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
@@ -267,6 +267,7 @@ export const linkCapabilities = (methods = REMOTE_METHODS) =>
     (name !== "install-bots-v1" || ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"].every(call => methods.has(call))) &&
     (name !== WALLET_PROFILE_CAPABILITY || WALLET_PROFILE_METHODS.every(call => methods.has(call))) &&
     (name !== SHOP_WALLET_CAPABILITY || SHOP_WALLET_METHODS.every(call => methods.has(call))) &&
+    (name !== COMPUTER_USE_MODEL_CAP || (methods.has("models") && methods.has("setModel") && methods.has("setPreferences"))) &&
     (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
@@ -583,7 +584,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     computerUse: {
       hasScreenViewer: () => (link?.screen?.viewing?.size ?? 0) > 0,
       onActivity: (activity, frame) => link?.screen?.noteBotActivity?.(activity, frame),
-      screenAdapter: () => host.screen,
+      screenAdapter: () => host.screen ?? link?.screen?.source(),
     },
     ...(keys && {
       vaultKey: keys,
@@ -867,6 +868,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
         options && typeof options === "object" && !Array.isArray(options)
           ? {
               ...(options.refresh === true && { refresh: true }),
+              ...(options.computerUse === true && { computerUse: true }),
               ...(options.provider !== undefined && { provider: options.provider }),
             }
           : undefined,
@@ -2194,6 +2196,9 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     onGeofence: (payload, meta) => workspace.geofences.receive(payload, meta),
     screen: screens,
+    beforeScreenInput: async () => {
+      await Promise.all([workspace.nodeHost?.cancelComputerJobs?.(), workspace.computerUse.sessions.takeOver()]);
+    },
     // The app's own speech helpers for voice.mjs (desktop/link/VOICE.md): local models run by the
     // bundled ptts and sherpa-onnx (`local`), their install and preview (`localModels`), and Codex live voice.
     voice: {
@@ -2258,7 +2263,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   });
   workspace.nodeAdapters = {
     screen: {
-      displays: () => link.screen.displays(),
+      displays: () => link.screen.source()?.displays() ?? [],
+      inputBounds: (id) => link.screen.source()?.inputBounds?.(id),
       capture: async (opts) => {
         const source = link.screen.source();
         if (!source || typeof source.capture !== "function") {

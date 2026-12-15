@@ -11,6 +11,9 @@
 
 export const KEYED_IDS = ["openrouter", "foundry", "openai-api"];
 
+// Realtime speech-only and transcription models cannot read an image.
+export const isRealtimeVision = id => /^gpt-realtime(?:-mini|-2(?:\.1)?(?:-mini)?)?(?:-\d{4}-\d{2}-\d{2})?$/.test(id);
+
 export const OPENROUTER_BASE = "https://openrouter.ai/api/v1";
 
 export const KEYED = {

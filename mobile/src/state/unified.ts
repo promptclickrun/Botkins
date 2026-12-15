@@ -7,6 +7,7 @@
 // task, run, project, panel, and space carries `hostId` and `hostName` metadata so the UI can
 // badge them cleanly and `api` calls route directly to the right computer without switching hosts.
 import type { LinkState, Pairing } from "@/link/client";
+import { COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "../../link-host/settings-sync.mjs";
 import type {
   AgentRequest,
   BoardItem,
@@ -555,6 +556,14 @@ export function mergeUnifiedParts(
     hosts[0]!;
 
   const merged: Partial<Parts> = { ...target.parts };
+  if (settingsHostId && settingsHostId !== target.pairing.serverId) {
+    // A fallback host can supply general display settings, but not another computer's computer-use controls.
+    if (merged.settings) {
+      const { computerUseModel: _model, realtimeComputerUse: _live, ...settings } = merged.settings;
+      merged.settings = settings;
+    }
+    if (merged.meta?.capabilities) merged.meta = { ...merged.meta, capabilities: merged.meta.capabilities.filter(name => name !== COMPUTER_USE_MODEL_CAP) };
+  }
   const bots: Bot[] = [];
   const sections: Section[] = [];
   const chatSections: ChatSection[] = [];
@@ -1267,7 +1276,7 @@ export function routeMobileCall(
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
   // Private forms stay on the selected computer. Form text is never a route.
-  if (INSTALL_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method)) {
+  if (INSTALL_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;

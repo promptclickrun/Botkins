@@ -90,6 +90,7 @@ export type McpCatalogAdded = { serverId: string; next: "sign-in" | "done" };
 export type ModelChoice = { model: string; provider?: string; source?: string; reasoningEffort?: string };
 export type FastMode = "off" | "fast" | "ultrafast";
 export type ModelInfo = {
+  computerDuplex?: boolean;
   fastModes?: Partial<Record<Exclude<FastMode, "off">, string>>;
   id: string;
   /** For a family alias ("opus"), the concrete model it stands for today ("claude-opus-5-5"). */
@@ -2268,6 +2269,8 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** Owner-only Default computer-use model ("computer-use-model-v1"); otherwise follows the current chat's model. */
+  computerUseModel?: ModelChoice;
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
@@ -2282,6 +2285,8 @@ export type Preferences = {
   appearance: Appearance;
   /** Off by default: lets bots in owner chats inspect and click native apps on this computer via CUA driver. */
   computerUse?: boolean;
+  /** Owner-only live computer use ("computer-use-model-v1"). Off by default; requires Computer use and a Decision model. */
+  realtimeComputerUse?: boolean;
   /** Off by default: lets bots in interactive owner chats browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
   /** Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless". */
@@ -2558,6 +2563,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
+ * "computer-use-model-v1" (owner-only computer-use model and live toggle on the selected computer),
  * "wallet-profile-v1" (the owner's contact details and addresses, independent of Stripe Link),
  * "shop-wallet-v1" (owner-only native shop checkout: per-shop spending permissions and orders, in minor units),
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
@@ -3827,7 +3833,7 @@ export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_N
 
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
-  setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
+  setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
   telemetryStatus(): TelemetryStatus;
@@ -3996,9 +4002,9 @@ export type Calls = {
   /** A value (or a form field's value) may be a CredentialRef: the computer fills the secret in. */
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
-  models(options?: { refresh?: boolean; provider?: string }): ModelInfo[];
+  models(options?: { refresh?: boolean; provider?: string; computerUse?: boolean }): ModelInfo[];
   /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
+  setModel(scope: "global" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
   /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
   modelHolds(): ModelHold[];
   /** Ends one hold early, by its key (the owner's); answers the holds left. */

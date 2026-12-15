@@ -3,7 +3,7 @@ import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember, withoutWidgetCards } from "./parts.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { memberCanAccessTask, memberCanInterjectTask } from "./task-roles.mjs";
 
@@ -1721,7 +1721,11 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (lookups.browser) {
     return BROWSER_ALLOWED_METHODS.has(method) ? "" : "A browser extension can only sync its browser tasks and send browser results.";
   }
+  if (isComputerUseSettingsCall(method, args) && (principal?.kind !== "owner" || lookups.gadget)) return "Change computer-use settings on the owner's phone or computer.";
   if (lookups.gadget) {
+    if (method === "setModel" && args[0] === "decision") {
+      return "Change computer-use settings on the owner's phone or computer.";
+    }
     // The readers stringify the chat id. Check exactly the chat they would open.
     const chatId = ["link.messages", "link.step", "link.push.activity"].includes(method) ? String(args[0]) : chatIdOf(method, args, lookups);
     if ((method === "respond" && (lookup("request", args[0], lookups)?.group || lookup("request", args[0], lookups)?.dispatch || lookup("request", args[0], lookups)?.review)) || lookup("chat", chatId, lookups)?.hostDispatch)
@@ -2317,6 +2321,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.team.people = out.team.people.filter((person) => known.has(person.id));
   }
   const ownAvatar = avatarOf(team, principal.memberId);
-  out.meta = { ...(parts.meta ?? {}), you: { kind: "member", memberId: principal.memberId, name: principal.name, ...(ownAvatar && { avatar: ownAvatar }) } };
+  const capabilities = parts.meta?.capabilities?.filter((name) => name !== COMPUTER_USE_MODEL_CAP);
+  out.meta = { ...(parts.meta ?? {}), ...(capabilities && { capabilities }), you: { kind: "member", memberId: principal.memberId, name: principal.name, ...(ownAvatar && { avatar: ownAvatar }) } };
   return out;
 }

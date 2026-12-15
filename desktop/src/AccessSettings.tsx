@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { Bot as BotIcon, CalendarClock, ChevronRight, Globe, KeyRound, Layers, MailCheck, Monitor, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
 import { Switch } from "glisse";
 import { BotAvatar } from "./Avatar";
+import { ComputerUseModes, computerUseHost, openSettingsPage } from "./ComputerUseModes";
 import { globalAccess, grantOf, grantSummary, openBotPage } from "./access";
 import { DeviceSimulatorsSection } from "./SimulatorSettings";
 import { NavList, NavPage } from "./NavRows";
@@ -209,7 +210,8 @@ export function NativeBrowserSection({
   );
 }
 
-export function ComputerUseSection({ enabled, remote }: { enabled: boolean; remote?: boolean }) {
+/** `modes` (ComputerUseModes) shows under the switch while Computer use is on. */
+export function ComputerUseSection({ enabled, remote, modes }: { enabled: boolean; remote?: boolean; modes?: ReactNode }) {
   const id = useId();
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -259,6 +261,8 @@ export function ComputerUseSection({ enabled, remote }: { enabled: boolean; remo
           onCheckedChange={(on) => void window.botkins.setPreferences({ computerUse: on }).catch(() => {})}
         />
       </div>
+
+      {enabled && modes}
 
       {enabled && status && (
         <div className="access-cua-card">
@@ -906,7 +910,9 @@ export default function AccessSettings({ state }: { state: State }) {
     return (
       <NavPage back="Permissions" title="This computer" onBack={() => setSection(null)}>
         <div className="access-settings">
-          <ComputerUseSection enabled={state.settings.computerUse === true} remote={!!state.remote?.using} />
+          <ComputerUseSection enabled={state.settings.computerUse === true} remote={!!state.remote?.using} modes={
+            <ComputerUseModes settings={state.settings} host={computerUseHost(state)} openDefaults={openSettingsPage("Default models")} openDecision={openSettingsPage("Decision")} />
+          } />
           <DeviceSimulatorsSection
             enabled={state.settings.deviceSimulators === true}
             agentControl={state.settings.deviceSimulatorAgentControl === true}
@@ -948,7 +954,7 @@ export default function AccessSettings({ state }: { state: State }) {
             leading: <Monitor size={16} aria-hidden="true" />,
             title: "This computer",
             subtitle: [
-              state.settings.computerUse ? "Computer use on" : "Computer use off",
+              state.settings.computerUse ? (state.settings.realtimeComputerUse ? "Computer use on · Real-time" : "Computer use on") : "Computer use off",
               state.settings.deviceSimulators ? "Simulators on" : "Simulators off",
             ].join(" · "),
           },

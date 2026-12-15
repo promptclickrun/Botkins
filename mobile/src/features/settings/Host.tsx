@@ -15,6 +15,8 @@ import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, 
 import { switchTo } from "@/features/home/computers";
 import { ScreenAccess } from "@/features/remote/ScreenAccess";
 import { Devices } from "./Devices";
+import { modelPicker } from "./directory";
+import { HostComputerUse } from "./HostComputerUse";
 import { hostLine, resultLine, stateLabel, stateTone, updateBadge } from "./fleet";
 import { HostConnection, HostRunning } from "./HostRunning";
 import { PairDeviceSheet } from "./PairDeviceSheet";
@@ -69,12 +71,13 @@ export function HostPage({ id }: { id: string }) {
   const canInstall = owner && online && update?.status === "available" && update.canInstall && !busy;
   const hostsSettings = settingsFor === host.id;
   /** Opens a page of this computer's settings, pointing Settings at it first when it is for another one. */
-  const openFor = (pathname: "/settings/storage") => {
+  // Pages of a computer's Settings open only for it, so Settings points at this computer first.
+  const openFor = (href: "/settings/storage" | "/models/decision" | ReturnType<typeof modelPicker>) => {
     if (!hostsSettings) {
       if (unified) setSettingsHost(host.id);
       else switchTo(host.id);
     }
-    router.push(pathname);
+    router.push(href);
   };
   const stateText = inUse && host.state !== "away" ? linkLabel(link, route) : stateLabel(host.state);
 
@@ -185,6 +188,9 @@ export function HostPage({ id }: { id: string }) {
       {owner && <ScreenAccess key={"screen:" + host.id} serverId={host.id} />}
 
       {owner && <HostRunning key={"running:" + host.id} serverId={host.id} name={host.name} />}
+
+      {owner && host.state !== "away" && <HostComputerUse key={"computer-use:" + host.id} serverId={host.id} name={host.name}
+        open={(page) => openFor(page === "model" ? modelPicker("computerUse") : "/models/decision")} />}
 
       {owner && host.state !== "away" && (
         <Group>

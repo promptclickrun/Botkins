@@ -705,6 +705,7 @@ export const CHANGES = {
   "models.speed": ([scope, id]) => id ?? scope,
   "models.routines": null,
   "models.subagents": null,
+  "models.computerUse": null,
   "models.decision": null,
   "models.router": null,
   "models.compaction": null,

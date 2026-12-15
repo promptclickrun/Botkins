@@ -7,7 +7,7 @@ import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "reac
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot, FastMode, ModelChoice, ModelInfo } from "@/link/types";
-import { refreshModels, useBot, useChat, useItemListHost, useListHostMeta, useModelsFor, useProvidersFor } from "@/state/hooks";
+import { refreshComputerModels, refreshModels, useBot, useChat, useItemListHost, useListHostMeta, useModelsFor, useProvidersFor } from "@/state/hooks";
 import { unscopeId } from "@/state/unified";
 import { favoriteKey, pickerChange, pickerScopes, pickerTarget, routerAllowed, sameChoice, scopeNames, supports, validSelection, type PickerScope as Scope, type PickerTarget } from "../../../../desktop/src/shared/modelPicker";
 import { usePickerHost } from "./ModelPickerHost";
@@ -105,7 +105,7 @@ const modelSubtitle = (model: ModelInfo) => (model.available ? [contextFact(mode
 /** Pickers for one bot, chat, routine or message: they list the models of the computer it runs on. */
 const ITEM_SCOPES: ReadonlyArray<Scope> = ["chat", "bot", "botBackup", "routine", "message"];
 const openInfo = (model: ModelInfo, hostId?: string | null) =>
-  router.push({ pathname: "/chat/model-info", params: { model: model.id, provider: model.provider ?? "", ...(hostId ? { hostId } : {}) } });
+  router.push({ pathname: "/chat/model-info", params: { model: model.id, provider: model.provider ?? "", ...(model.computerDuplex && { computerUse: "1" }), ...(hostId ? { hostId } : {}) } });
 
 /**
  * One model's row. Memoized, with callbacks that take the model, so a keystroke in the search
@@ -200,7 +200,7 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
   const speed = speedEdit === undefined ? savedSpeed : speedEdit;
   const effectiveSpeed = speed ?? (scope === "global" ? "off" : inheritedSpeed);
   const listHost = useItemListHost(itemHost);
-  const modelsState = useModelsFor(itemHost);
+  const modelsState = useModelsFor(itemHost, scope === "computerUse");
   const providersState = useProvidersFor(itemHost);
   const hostMeta = useListHostMeta(listHost, listHost ? itemHostName : undefined);
   const catalog = modelsState.value;
@@ -284,6 +284,7 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
   const refresh = async () => {
     setRefreshing(true);
     if (host.access.member || !supports(host.access, "models-refresh-v1")) await modelsState.reload();
+    else if (scope === "computerUse") await attempt(refreshComputerModels(host.id));
     else await attempt(refreshModels({ hostId: host.id }));
     setRefreshing(false);
   };
@@ -430,7 +431,7 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
                 <Choice
                   leading={<ProviderIcon provider={fallback.provider} name={fallback.providerLabel} size={16} />}
                   title={inheritTitle}
-                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "upkeep" ? "The cheap model chosen from each bot's model" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
+                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "computerUse" ? "Whichever model the chat that asks for computer use runs on" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "upkeep" ? "The cheap model chosen from each bot's model" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
                   selected={choice === null}
                   onPress={() => pick()}
                 />
