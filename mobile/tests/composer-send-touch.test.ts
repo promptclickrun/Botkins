@@ -16,13 +16,13 @@ const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
 // Reanimated's chainable layout animation builder, as a stand-in.
 const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn });
 
-function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown>; suggestions?: Record<string, unknown> } = {}) {
+function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown>; suggestions?: Record<string, unknown>; picker?: object; upload?: (uri: string, name: string) => Promise<{ path: string }> } = {}) {
   const hapticCalls = { tap: 0, select: 0 };
 
   const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
   for (const [id, draft] of overrides.drafts ?? []) split.drafts.set(id, draft);
   const ComposerMod = phoneModule("../src/features/chat/Composer", {
-    "./GifMedia": { GifSheet: "GifSheet", GifPreview: "GifPreview", LocalGif: "LocalGif", MediaInView: createContext(true) },
+    "./GifMedia": { LocalGif: "LocalGif", MediaInView: createContext(true) },
     "./SketchSheet": { SketchSheet: "SketchSheet" },
     "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", p, p.children as never) },
     "expo-router": { router: { push() {} } },
@@ -122,7 +122,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
     },
     "./compose": compose,
     "./rail": rail,
-    "./native": { documentPickerModule: () => null, imagePickerModule: () => null, NEEDS_UPDATE: "" },
+    "./native": { documentPickerModule: () => null, imagePickerModule: () => overrides.picker ?? null, NEEDS_UPDATE: "" },
     // The paste package (expo-paste-input) and the clipboard need native code: stand-ins that pass the field through.
     "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children, useClipboardImage: () => false, clipboardAttachment: async () => ({ error: "" }) },
     "./Suggestions": {
@@ -140,14 +140,24 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
       usePullRequests: () => ({ pulls: [], loading: false }),
       ...overrides.suggestions,
     },
-    "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => 100, upload: async () => ({ path: "/uploads/Sketch.png" }) },
+    "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => 100, upload: overrides.upload ?? (async (_: string, name: string) => ({ path: `/uploads/${name}` })) },
   });
 
   return { ComposerMod, hapticCalls, drafts: split.drafts };
 }
 
-test("GIFs stay in the draft by ID, count toward the file limit and return with a sketch after a failed send", async t => {
-  const { ComposerMod, drafts } = loadComposer();
+test("Photo library sends a photo, video and animated GIF together and restores the files if send fails", async t => {
+  const assets = [
+    { uri: "file:///IMG_031.HEIC", type: "image", mimeType: "image/heic" },
+    { uri: "content://media/2", fileName: "Clip", type: "video", mimeType: "video/quicktime" },
+    { uri: "file:///cache/3.gif?original=1", fileName: "Wave.jpg", type: "image", mimeType: "image/gif" },
+  ];
+  const picker = {
+    UIImagePickerPreferredAssetRepresentationMode: { Current: "current" }, VideoExportPreset: { Passthrough: 0 },
+    launchImageLibraryAsync: t.mock.fn(async (_options: object) => ({ canceled: false, assets })),
+  };
+  const upload = t.mock.fn(async (_uri: string, name: string) => ({ path: `/uploads/${name}` }));
+  const { ComposerMod, drafts } = loadComposer({ picker, upload });
   const sends: unknown[] = [];
   const props = { chatId: "gif", bots: new Map(), model: { name: "Model" }, value: "", onChange() {}, inputRef: createRef(),
     onSend: async (options: unknown) => { sends.push(options); return false; }, keyboardProgress: { value: 0 } };
@@ -155,23 +165,27 @@ test("GIFs stay in the draft by ID, count toward the file limit and return with 
   t.after(screen.unmount);
   const menu = () => screen.root.root.findByType("MenuView" as never).props;
   const open = (event: string) => act(async () => menu().onPressAction({ nativeEvent: { event } }));
-  for (const id of ["abc", "two", "three"]) {
-    await open("gif");
-    await act(async () => screen.root.root.findByType("GifSheet" as never).props.onPick(id));
-  }
-  assert.deepEqual(drafts.get("gif").files[0], { key: "gif:abc", name: "GIF", gifId: "abc" });
+  await open("library");
+  assert.deepEqual(picker.launchImageLibraryAsync.mock.calls[0].arguments[0], {
+    mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: 4,
+    quality: 1, allowsEditing: false, preferredAssetRepresentationMode: "current", videoExportPreset: 0,
+  });
+  const names = ["IMG_031.HEIC", "Clip.mov", "Wave.gif"];
+  assert.deepEqual(upload.mock.calls.map(call => call.arguments.slice(0, 2)), assets.map((asset, index) => [asset.uri, names[index]]));
+  assert.deepEqual(drafts.get("gif").files.map((file: {kind: string}) => file.kind), ["image", "video", "image"]);
   await act(async () => screen.root.update(el(ComposerMod.Composer, { ...props, key: "restored" })));
-  assert.equal(screen.root.root.findAllByType("GifPreview" as never).length, 3);
+  assert.equal(screen.root.root.findByType("LocalGif" as never).props.uri, assets[2].uri);
+  assert.deepEqual(sends, []);
+  await act(async () => screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress());
+  assert.deepEqual(sends, [{ attachments: names.map(name => ({ name, path: `/uploads/${name}` })) }]);
+  assert.equal(drafts.get("gif").files.length, 3);
   await open("sketch");
   await act(async () => screen.root.root.findByType("SketchSheet" as never).props.onAdd("file:///Sketch.png"));
   assert.ok(menu().actions.every((action: { attributes: { disabled: boolean } }) => action.attributes.disabled));
-  assert.deepEqual(sends, []);
-  await act(async () => screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress());
-  assert.deepEqual(sends, [{ gifIds: ["abc", "two", "three"], attachments: [{ name: "Sketch.png", path: "/uploads/Sketch.png" }] }]);
   assert.equal(drafts.get("gif").files.length, 4);
 });
 
-test("text-only group chats cannot open a GIF or sketch picker", async t => {
+test("text-only group chats cannot open the photo library or sketch picker", async t => {
   const { ComposerMod } = loadComposer();
   const screen = await mount(el(ComposerMod.Composer, { group: true, chatId: "team", bots: new Map(), model: { name: "Model" }, value: "", inputRef: createRef(), keyboardProgress: { value: 0 } }));
   t.after(screen.unmount);

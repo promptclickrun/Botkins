@@ -8,7 +8,8 @@
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import type { ImagePickerAsset } from "expo-image-picker";
 import { createStore, type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -19,9 +20,9 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
-import { drafts, keepDraft, type DraftFile } from "./split";
+import { drafts, keepDraft } from "./split";
 import { isGif } from "../../../../desktop/src/shared/chatGif";
-import { GifPreview, GifSheet, LocalGif, MediaInView } from "./GifMedia";
+import { LocalGif, MediaInView } from "./GifMedia";
 import { SketchSheet } from "./SketchSheet";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
@@ -232,9 +233,9 @@ function UploadBadge({ file, compact }: { file: Attachment; compact?: boolean })
 const fileState = (file: Attachment) => (file.status === "failed" ? ", failed" + (file.error ? ": " + file.error : "") : file.status === "uploading" ? ", uploading, " + Math.round(file.progress * 100) + "%" : "");
 
 /** One attached file as a square: the picture itself, or a file's mark and name. */
-function Thumbnail({ file, size, corner, compact }: { file: DraftFile; size: number; corner: number; compact?: boolean }) {
+function Thumbnail({ file, size, corner, compact }: { file: Attachment; size: number; corner: number; compact?: boolean }) {
   const { colors } = useTheme();
-  if ("gifId" in file) return <GifPreview id={file.gifId} size={size} />;
+  const Icon = file.kind === "video" ? Film : FileText;
   const box = { width: size, height: size, borderRadius: corner };
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={file.name + fileState(file)} style={box}>
@@ -242,7 +243,7 @@ function Thumbnail({ file, size, corner, compact }: { file: DraftFile; size: num
         <Image source={{ uri: file.uri }} resizeMode="cover" style={[box, { backgroundColor: colors.sunken }]} />
       ) : (
         <View style={[box, { alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: compact ? 0 : space.sm, backgroundColor: colors.sunken }]}>
-          <FileText size={compact ? 15 : 22} color={colors.muted} strokeWidth={2} />
+          <Icon size={compact ? 15 : 22} color={colors.muted} strokeWidth={2} />
           {!compact && (
             <T variant="caption" color="ink2" numberOfLines={1} style={{ fontSize: 10, lineHeight: 12, fontWeight: "400", textAlign: "center", alignSelf: "stretch" }}>
               {file.name}
@@ -257,18 +258,18 @@ function Thumbnail({ file, size, corner, compact }: { file: DraftFile; size: num
 }
 
 /** The files going with the message, as removable thumbnails above the focused field (T3 Code's strip). */
-function AttachmentStrip({ files, onRemove }: { files: DraftFile[]; onRemove: (key: string) => void }) {
+function AttachmentStrip({ files, onRemove }: { files: Attachment[]; onRemove: (key: string) => void }) {
   const { colors } = useTheme();
   const [width, setWidth] = useState(0);
-  const [first, setFirst] = useState(0);
+  const [offset, setOffset] = useState(0);
   const stride = THUMB.size + 10;
   return (
     <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={STRIP_ROW} contentContainerStyle={{ gap: 10 }}
       onLayout={event => setWidth(event.nativeEvent.layout.width)} scrollEventThrottle={64}
-      onScroll={event => setFirst(Math.max(0, Math.floor(event.nativeEvent.contentOffset.x / stride)))}>
+      onScroll={event => setOffset(event.nativeEvent.contentOffset.x)}>
       {files.map((file, index) => (
         <View key={file.key}>
-          <MediaInView.Provider value={index >= first && index <= first + Math.ceil(width / stride)}>
+          <MediaInView.Provider value={index * stride + THUMB.size > offset && index * stride < offset + width}>
             <Thumbnail file={file} size={THUMB.size} corner={THUMB.radius} />
           </MediaInView.Provider>
           <Tap
@@ -288,7 +289,7 @@ function AttachmentStrip({ files, onRemove }: { files: DraftFile[]; onRemove: (k
 }
 
 /** The files as small squares inside the one-row composer while the field isn't focused; "+2" for the rest. */
-function CompactThumbnails({ files, limit }: { files: DraftFile[]; limit: number }) {
+function CompactThumbnails({ files, limit }: { files: Attachment[]; limit: number }) {
   const { colors } = useTheme();
   const rest = files.length - limit;
   return (
@@ -351,7 +352,7 @@ function ComposerSurface({ chrome, children }: { chrome: Chrome; children: React
 }
 
 export type ModelPill = { provider?: string; name: string; effort?: string };
-export type SendOptions = { mentions?: MentionInput[]; promptTags?: string[]; refs?: RailRef[]; gifIds?: string[]; attachments?: { name: string; path: string }[]; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
+export type SendOptions = { mentions?: MentionInput[]; promptTags?: string[]; refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
 
 const BOARD_ICON = { feed: Newspaper, idea: Lightbulb, goal: Target } as const;
 
@@ -404,7 +405,34 @@ function QuoteBar({ text, onRemove }: { text: string; onRemove: () => void }) {
   );
 }
 
-const nameFromUri = (uri: string, fallback: string) => decodeURIComponent(uri.split("/").pop() || "") || fallback;
+const nameFromUri = (uri: string, fallback: string) => decodeURIComponent(uri.split(/[?#]/)[0].split("/").pop() || "") || fallback;
+
+const videoExtension = /\.(mp4|mov|m4v|webm|mkv|avi|ogv|3gp)$/i;
+const imageExtension = /\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?)$/i;
+const mediaExtensions: Record<string, string> = {
+  "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif", "image/avif": "avif",
+  "video/mp4": "mp4", "video/quicktime": "mov", "video/x-m4v": "m4v", "video/webm": "webm", "video/3gpp": "3gp",
+};
+
+/** Link identifies uploads by filename. The system picker can supply just a display name or a content URI. */
+function libraryFile(asset: ImagePickerAsset): Pick<Attachment, "name" | "uri" | "size" | "kind"> {
+  const { uri } = asset;
+  const mime = asset.mimeType?.toLowerCase().split(";")[0] ?? "";
+  const leaf = nameFromUri(uri, "");
+  const name = asset.fileName?.trim() || leaf;
+  const video = asset.type === "video" || asset.type === "pairedVideo" || mime.startsWith("video/") ||
+    (!asset.type && !mime.startsWith("image/") && (videoExtension.test(leaf) || videoExtension.test(name)));
+  const extension = video ? videoExtension : imageExtension;
+  const fallback = video ? "Video" : "Photo";
+  const format = mime.startsWith(video ? "video/" : "image/") ? mediaExtensions[mime] : undefined;
+  const ext = format ?? extension.exec(leaf)?.[1] ?? extension.exec(name)?.[1] ?? (video ? "mp4" : "jpg");
+  const suffix = extension.exec(name)?.[1]?.toLowerCase();
+  const matches = suffix && (suffix === ext.toLowerCase() || (suffix === "jpeg" && ext === "jpg"));
+  return {
+    name: matches ? name : `${name.replace(/\.[^.]+$/, "") || fallback}.${ext}`,
+    uri, size: asset.fileSize ?? sizeOf(uri), kind: video ? "video" : "image",
+  };
+}
 
 /** One store for the lifetime of this chat screen, including when the voice dock covers the field.
  * Only the composer follows each edit. The header cares when typing starts or stops. */
@@ -571,10 +599,10 @@ export function Composer({
   // Carried over when the chat moves between the pane and its own page (folding the phone).
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
   const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
-  const [files, setFiles] = useState<DraftFile[]>(() => drafts.get(chatId)?.files ?? []);
-  const [sheet, setSheet] = useState<"gif" | "sketch" | null>(null);
+  const [files, setFiles] = useState<Attachment[]>(() => drafts.get(chatId)?.files ?? []);
+  const [sketch, setSketch] = useState(false);
   useEffect(() => {
-    keepDraft(chatId, { mentions, refs, files: files.filter((file) => "gifId" in file || file.status === "done") });
+    keepDraft(chatId, { mentions, refs, files: files.filter((file) => file.status === "done") });
   }, [chatId, mentions, refs, files]);
   const removed = useRef(new Set<string>());
   const placeCaret = useRef<number | null>(null);
@@ -762,7 +790,7 @@ export function Composer({
   };
 
   // --- Files
-  const update = (key: string, patch: Partial<Attachment>) => setFiles((list) => list.map((file) => (file.key === key && !("gifId" in file) ? { ...file, ...patch } : file)));
+  const update = (key: string, patch: Partial<Attachment>) => setFiles((list) => list.map((file) => (file.key === key ? { ...file, ...patch } : file)));
   const addFiles = (picked: { name: string; uri: string; size: number; kind: Attachment["kind"] }[]) => {
     let room = MAX_FILES - files.length;
     const accepted: Attachment[] = [];
@@ -804,13 +832,14 @@ export function Composer({
   const pickPhotos = async () => {
     const ImagePicker = imagePickerModule();
     if (!ImagePicker) return showToast(NEEDS_UPDATE, "error");
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_FILES - files.length), quality: 1, allowsEditing: false, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current });
+    // Android flattens GIFs when editing or compressing. iOS can copy the current asset directly.
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_FILES - files.length),
+      quality: 1, allowsEditing: false, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+      videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
+    });
     if (result.canceled) return;
-    addFiles(result.assets.map((asset) => {
-      const name = asset.fileName || nameFromUri(asset.uri, "Photo.jpg");
-      const gif = isGif({ name: asset.uri, mime: asset.mimeType });
-      return { name: gif && !isGif({ name }) ? name + ".gif" : name, uri: asset.uri, size: asset.fileSize ?? sizeOf(asset.uri), kind: "image" as const };
-    }));
+    addFiles(result.assets.map(libraryFile));
   };
   const takePhoto = async () => {
     const ImagePicker = imagePickerModule();
@@ -849,9 +878,9 @@ export function Composer({
   };
   const attachAction = (id: string) => {
     if (attachBlocked || files.length >= MAX_FILES) return;
-    if (id === "gif" || id === "sketch") {
+    if (id === "sketch") {
       inputRef.current?.blur();
-      setSheet(id);
+      setSketch(true);
       return;
     }
     if (id === "paste") {
@@ -863,15 +892,12 @@ export function Composer({
   };
   const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !uploadAllowed ? "Your team role doesn't allow uploads." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
   const clipboardHasPicture = useClipboardImage(!attachBlocked);
-  useEffect(() => {
-    if (attachBlocked) setSheet(null);
-  }, [attachBlocked]);
+  useEffect(() => { if (attachBlocked) setSketch(false); }, [attachBlocked]);
 
   // --- Send
-  const uploading = files.some((file) => "status" in file && file.status === "uploading");
-  const ready = files.filter((file): file is Attachment => "status" in file && file.status === "done" && !!file.path);
-  const gifIds = files.flatMap(file => "gifId" in file ? [file.gifId] : []);
-  const empty = !value.trim() && ready.length === 0 && !gifIds.length && !pinned;
+  const uploading = files.some((file) => file.status === "uploading");
+  const ready = files.filter((file) => file.status === "done" && file.path);
+  const empty = !value.trim() && ready.length === 0 && !pinned;
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
   const stop = mayStop && working && empty && files.length === 0;
@@ -890,7 +916,7 @@ export function Composer({
   const submit = async (delivery?: Delivery) => {
     if (empty || uploading) return;
     if (files.length && attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
-    if (files.some(file => "status" in file && file.status === "failed")) return showToast("Remove the failed attachment before sending.", "error");
+    if (ready.length !== files.length) return showToast("Remove the failed attachment before sending.", "error");
     if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
     stopTyping();
     const sentMentions = activeMentions;
@@ -904,7 +930,6 @@ export function Composer({
       ...(labels.length ? { promptTags: labels } : {}),
       ...(sentMentions.length ? { mentions: sentMentions.map(toInput) } : {}),
       ...(sentRefs.length ? { refs: sentRefs } : {}),
-      ...(gifIds.length ? { gifIds } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
       ...(sentDelivery ? { delivery: sentDelivery } : {}),
     }, sentMentions);
@@ -964,7 +989,7 @@ export function Composer({
   }));
   // The expanded controls take the row the text is leaving; they show once the text has lifted.
   const controlsEntering = animate && expanded ? FadeIn.delay(COMPOSER_TRANSITION_MS / 2).duration(COMPOSER_TRANSITION_MS / 2).reduceMotion(ReduceMotion.System) : undefined;
-  const compactThumbs = !focused && files.length > 0 && !files.some(file => "gifId" in file || isGif(file) || file.name === "Sketch.png");
+  const compactThumbs = !focused && files.length > 0 && !files.some(file => isGif(file) || file.name === "Sketch.png" || file.status === "failed");
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
   const plus = (
@@ -1011,15 +1036,9 @@ export function Composer({
 
   return (
     <View hitSlop={COMPOSER_EDGE_SLOP} style={{ gap: space.sm }}>
-      {!attachBlocked && sheet === "gif" && <GifSheet close={() => setSheet(null)} onPick={id => {
-        setSheet(null);
-        if (files.length >= MAX_FILES) return showToast(`Up to ${MAX_FILES} files in one message.`, "error");
-        if (gifIds.includes(id)) return showToast("That GIF is already attached.", "error");
-        setFiles(list => [...list, { key: `gif:${id}`, name: "GIF", gifId: id }]);
-      }} />}
-      {!attachBlocked && sheet === "sketch" && <SketchSheet close={() => setSheet(null)} onAdd={uri => {
+      {!attachBlocked && sketch && <SketchSheet close={() => setSketch(false)} onAdd={uri => {
         addFiles([{ uri, name: "Sketch.png", size: sizeOf(uri), kind: "image" }]);
-        setSheet(null);
+        setSketch(false);
       }} />}
       {listOpen && (
         <SuggestionList
@@ -1058,7 +1077,6 @@ export function Composer({
                   { id: "camera", title: "Take photo", image: "camera", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "library", title: "Photo library", image: "photo", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "file", title: "Choose files", image: "folder", attributes: { disabled: files.length >= MAX_FILES } },
-                  { id: "gif", title: "Add a GIF", image: "rectangle.stack", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "sketch", title: "Draw a sketch", image: "pencil.tip", attributes: { disabled: files.length >= MAX_FILES } },
                   // Only while the clipboard holds a picture.
                   ...(showPasteRow(clipboardHasPicture, attachBlocked) ? [{ id: "paste", title: "Paste", subtitle: "The picture you copied", image: "doc.on.clipboard", attributes: { disabled: files.length >= MAX_FILES } }] : []),
@@ -1147,7 +1165,7 @@ export function Composer({
                       setFocused(false);
                     }, 150);
                   }}
-                  placeholder={gifIds.length ? "Add a caption" : placeholder}
+                  placeholder={placeholder}
                   placeholderTextColor={colors.faint}
                   keyboardAppearance={dark ? "dark" : "light"}
                   selectionColor={colors.accent}

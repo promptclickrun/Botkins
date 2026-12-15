@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Maximize2, Pause, Play } from "lucide-react";
 import "./gif.css";
 
-export function useGifVisibility() {
+function useGifVisibility() {
   const ref = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -23,7 +23,7 @@ export function useGifVisibility() {
   return { ref, visible };
 }
 
-export function useGifMotion() {
+function useGifMotion() {
   const [reduced, setReduced] = useState(() => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   useEffect(() => {
     const query = matchMedia("(prefers-reduced-motion: reduce)");
@@ -57,11 +57,11 @@ function StillFrame({ src, alt, onError }: { src: string; alt: string; onError: 
 }
 
 type Props = {
-  src: string; alt: string; still?: string; active?: boolean; open?: () => void; onError: () => void;
+  src: string; alt: string; active?: boolean; open?: () => void; onError: () => void;
   className?: string; onDoubleClick?: () => void;
 };
 
-export function GifPlayer({ src, alt, still, active = true, open, onError, className = "", onDoubleClick }: Props) {
+export function GifPlayer({ src, alt, active = true, open, onError, className = "", onDoubleClick }: Props) {
   const { ref, visible } = useGifVisibility();
   const motion = useGifMotion();
   const [play, setPlay] = useState<boolean>();
@@ -69,7 +69,7 @@ export function GifPlayer({ src, alt, still, active = true, open, onError, class
   const playing = active && visible && (play ?? motion);
   const label = playing ? "Pause GIF" : "Play GIF";
   return <span ref={ref} className={"gif-player " + className} onDoubleClick={onDoubleClick}>
-    {playing || still ? <img src={playing ? src : still} alt={alt} draggable={false} onError={onError} referrerPolicy="no-referrer" />
+    {playing ? <img src={src} alt={alt} draggable={false} onError={onError} />
       : <StillFrame src={src} alt={alt} onError={onError} />}
     <button type="button" aria-label={label} title={label} onClick={() => setPlay(!playing)}>
       {playing ? <Pause size={15} /> : <Play size={15} />}

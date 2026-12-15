@@ -123,7 +123,7 @@ test("CSP and network policy restrict station forecasts and regional warnings to
   const connect = page.match(/connect-src ([^;]+)/)[1].split(" ");
   const { url } = weatherRequest({ latitude: 51.5, longitude: -0.1 });
   assert.equal(WEATHER_URL, "https://api.brightsky.dev/weather");
-  assert.deepEqual(connect.filter((v) => v.startsWith("https:")), ["https://api.giphy.com/v1/gifs/", WEATHER_URL, ...['points/', 'gridpoints/', 'alerts/active',
+  assert.deepEqual(connect.filter((v) => v.startsWith("https:")), [WEATHER_URL, ...['points/', 'gridpoints/', 'alerts/active',
     'zones/forecast/', 'zones/county/'].map(path => NWS_ORIGIN + path)]);
   const request = { url, method: "GET", resourceType: "xhr", webContents: sender.sender, frame: sender.senderFrame };
   assert.equal(policy.allowsForecast(request), false);

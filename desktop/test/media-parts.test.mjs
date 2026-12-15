@@ -7,7 +7,6 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { findPathSpans } from "../desktop/path-detector.mjs";
 import { INLINE_PICTURE_MAX, isPicture, isVisualMedia, mediaPlaces, pathMarkup, readsWhole, visualMediaFromFound } from "../src/mediaParts.ts";
-import { chatGif, splitGiphy, withGiphy } from "../src/shared/chatGif.ts";
 
 test("GIFs within the upload limit keep their animation when a thumbnail would be static", () => {
   const size = 25 * 1024 * 1024;
@@ -15,25 +14,6 @@ test("GIFs within the upload limit keep their animation when a thumbnail would b
   assert.ok(readsWhole(artifact("/untitled", { mime: "image/gif", size })));
   assert.ok(!readsWhole(artifact("/large.gif", { size: size + 1 })));
   assert.ok(!readsWhole(artifact("/photo.png", { size })));
-});
-
-test("GIF-only and captioned drafts round trip as public links, without converting prose or arbitrary URLs", () => {
-  assert.equal(withGiphy("", ["abc123"]), "https://giphy.com/gifs/abc123");
-  const text = "Keep https://giphy.com/gifs/example in this caption.";
-  const ids = ["abc123", "xyzABC"];
-  assert.deepEqual(splitGiphy(withGiphy(text, ids)), { text, ids });
-  for (const line of ["https://giphy.com/gifs/id?key=abc", "https://giphy.com.example/gifs/id", "`https://giphy.com/gifs/id`", "https://giphy.com/gifs/../file"]) {
-    assert.deepEqual(splitGiphy(line), { text: line, ids: [] });
-  }
-  assert.throws(() => withGiphy("", ["invalid/path"]));
-});
-
-test("GIPHY renditions preserve signed URLs and reject invalid media origins and sizes", () => {
-  const url = "https://media2.giphy.com/media/sample/200.gif?cid=example&rid=200.gif";
-  const gif = (image) => chatGif({ id: "x12", username: "artist", images: { fixed_height: image } });
-  assert.deepEqual(gif({ url, width: "320", height: 200 }), { id: "x12", title: "GIF", creator: "@artist", width: 320, height: 200, url, still: "" });
-  assert.equal(gif({ url, width: 0, height: 10 }), null);
-  assert.equal(gif({ url: "https://media.giphy.com.example/media/x.gif", width: 20, height: 10 }), null);
 });
 
 const artifact = (path, more = {}) => ({ id: "a:" + path, botId: "pip", path, name: path.split("/").at(-1), kind: "image", mime: "image/png", size: 1000, time: 1, source: "media", ...more });

@@ -1,38 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el, type Ref, useImperativeHandle } from "react";
-import { gifById, gifPage } from "../src/features/chat/giphy";
 import { inlineOriginal } from "../src/features/artifacts/logic";
 import { mount, phoneModule } from "./render-phone";
-
-const item = { id: "abc", images: { fixed_height: { width: "200", height: "100", url: "https://media.giphy.com/media/abc/giphy.gif" } } };
-
-test("trending and search page by server entries, including unsupported renditions", async t => {
-  const signal = new AbortController().signal;
-  const urls: URL[] = [];
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    urls.push(new URL(url));
-    assert.equal(init.signal, signal);
-    assert.equal(init.cache, "no-store");
-    return Response.json({ data: [item, { id: "missing" }], pagination: { total_count: 4 } });
-  });
-  const trending = await gifPage("test", "", 0, signal);
-  assert.equal(urls[0].pathname, "/v1/gifs/trending");
-  assert.deepEqual(trending.items.map(entry => entry.id), ["abc"]);
-  assert.equal(trending.next, 2);
-  const search = await gifPage("test", "dogs & cats", 2, signal);
-  assert.equal(urls[1].pathname, "/v1/gifs/search");
-  assert.equal(urls[1].searchParams.get("q"), "dogs & cats");
-  assert.equal(urls[1].searchParams.get("offset"), "2");
-  assert.equal(search.next, null);
-});
-
-test("lookup rejects mismatched IDs and rate limits are not empty results", async t => {
-  const signal = new AbortController().signal;
-  t.mock.method(globalThis, "fetch", async (url: string) => url.includes("trending") ? new Response(null, { status: 429 }) : Response.json({ data: item }));
-  await assert.rejects(gifById("test", "other", signal), /unavailable/);
-  await assert.rejects(gifPage("test", "", 0, signal), /Try again later/);
-});
 
 test("GIF originals bypass the still thumbnail thresholds but not large download consent", () => {
   const mb = 1024 * 1024;
@@ -42,37 +12,32 @@ test("GIF originals bypass the still thumbnail thresholds but not large download
   assert.equal(inlineOriginal(8 * mb, false, false), true);
 });
 
-test("a visible GIF uses a direct ID lookup, stops offscreen and respects Reduce Motion", async t => {
-  const previous = process.env.EXPO_PUBLIC_GIPHY_IOS_KEY;
-  process.env.EXPO_PUBLIC_GIPHY_IOS_KEY = "test";
-  t.after(() => { if (previous === undefined) delete process.env.EXPO_PUBLIC_GIPHY_IOS_KEY; else process.env.EXPO_PUBLIC_GIPHY_IOS_KEY = previous; });
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ data: item }));
+test("a GIF stops offscreen and allows explicit playback with Reduce Motion", async t => {
   let reduced = false;
-  const { GifPreview, MediaInView } = phoneModule("../src/features/chat/GifMedia", {
+  const { GifControl, MediaInView, useGifMotion } = phoneModule("../src/features/chat/GifMedia", {
     "lucide-react-native": { Play: "Play", Pause: "Pause" },
-    "expo-image": { Image: "Image" }, "react-native": { Platform: { OS: "ios" }, View: "View", Pressable: "Pressable" },
-    "react-native-safe-area-context": {}, "@/state/store": {}, "@/state/useAppActive": { useAppActive: (active: boolean) => active },
-    "@/ui": { T: "T", radius: { md: 12 }, useOnShow: () => true, useTheme: () => ({ colors: {} }) },
+    "expo-image": { Image: "Image" }, "react-native": { View: "View", Pressable: "Pressable" },
+    "@/state/useAppActive": { useAppActive: (active: boolean) => active },
+    "@/ui": { useOnShow: () => true },
     "@/ui/liquid-glass/useReducedMotion": { useReducedMotion: () => reduced },
   });
-  const row = (value: boolean) => el(MediaInView.Provider, { value }, el(GifPreview, { id: "abc" }));
+  function Preview() { return el(GifControl, useGifMotion()); }
+  const row = (value: boolean) => el(MediaInView.Provider, { value }, el(Preview));
   const screen = await mount(row(false));
   t.after(screen.unmount);
-  assert.equal(fetch.mock.calls.length, 0);
+  const playing = () => screen.root.root.findByType(GifControl).props.play;
+  assert.equal(playing(), false);
   await act(async () => screen.root.update(row(true)));
-  assert.equal(new URL(String(fetch.mock.calls[0].arguments[0])).pathname, "/v1/gifs/abc");
-  const image = () => screen.root.root.findByType("Image" as never).props;
-  assert.equal(image().autoplay, true);
-  assert.equal(image().cachePolicy, "none");
+  assert.equal(playing(), true);
   await act(async () => screen.root.update(row(false)));
-  assert.equal(screen.root.root.findAllByType("Image" as never).length, 0);
+  assert.equal(playing(), false);
   reduced = true;
   await act(async () => screen.root.update(row(true)));
-  assert.equal(image().autoplay, false);
+  assert.equal(playing(), false);
   await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Play GIF" }).props.onPress());
-  assert.equal(image().autoplay, true);
+  assert.equal(playing(), true);
   await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Pause GIF" }).props.onPress());
-  assert.equal(image().autoplay, false);
+  assert.equal(playing(), false);
 });
 
 test("the sketch waits for ink, confirms destructive actions and adds only the exported PNG", async t => {

@@ -4,7 +4,7 @@
 import type { Attachment } from "./types";
 import { useCallback, useSyncExternalStore } from "react";
 
-export type DraftAttachment = (Attachment & { preview?: string }) | { kind: "giphy"; id: string; name: string; path: string };
+export type DraftAttachment = Attachment & { preview?: string };
 const noFiles: DraftAttachment[] = [];
 type Drafts = Record<string, string>;
 

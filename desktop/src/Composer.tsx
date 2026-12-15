@@ -1,11 +1,9 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { dropRecipe } from "./recipeStudio";
-import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Wrench, Film, PencilLine } from "lucide-react";
+import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Wrench, PencilLine } from "lucide-react";
 import type { DraftAttachment } from "./draftStore";
 import { useAsk, useMenu } from "./Pages";
-import { GiphyPicker, GiphyPreview } from "./Giphy";
-import { giphyLink } from "./shared/chatGif";
 import { SketchDialog } from "./SketchDialog";
 import { Glass } from "glisse";
 import {
@@ -68,7 +66,7 @@ type Props = {
   busyDelivery?: "steer" | "queue" | "interrupt";
   sending: boolean;
   change: (value: string) => void;
-  send: (options?: { gifIds?: string[]; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) => Promise<boolean | void> | void;
+  send: (options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) => Promise<boolean | void> | void;
   stop?: () => void;
   canUpload?: boolean;
   canVoice?: boolean;
@@ -212,11 +210,10 @@ export default function Composer({
   const show = showCatalog;
   const side = isSideCommand(draft);
   const localFiles = useState<DraftAttachment[]>([]);
-  const attachButton = useRef<HTMLButtonElement>(null);
   const menu = useMenu();
   const dialogs = useAsk();
-  const [picker, setPicker] = useState<"gif" | "sketch">();
-  useEffect(() => setPicker(undefined), [selection, chatId]);
+  const [sketch, setSketch] = useState(false);
+  useEffect(() => setSketch(false), [selection, chatId]);
   const [files, setFiles] = attachments ?? localFiles;
   const [attachError, setAttachError] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -403,21 +400,12 @@ export default function Composer({
       setAttachError(noFiles || (!canUpload ? "Your team role doesn’t allow uploads." : `Attach up to ${PASTE_MAX_FILES} files at a time.`));
       return;
     }
-    const uploads: Attachment[] = [];
-    const gifIds: string[] = [];
-    for (const file of submittedFiles) {
-      if (file.kind === "giphy") gifIds.push(file.id);
-      else {
-        const { preview, ...attachment } = file;
-        uploads.push(attachment);
-      }
-    }
+    const uploads = submittedFiles.map(({ preview, ...file }) => file);
     let dispatched = false;
     try {
       const sent = await send({
         delivery: override ?? busyDelivery,
         ...(uploads.length && { attachments: uploads }),
-        ...(gifIds.length && { gifIds }),
         ...(quote && { quote }),
         ...(activeMentions.length && { mentions: activeMentions.map(toInput) }),
         ...(labels.length && { promptTags: labels }),
@@ -578,15 +566,9 @@ export default function Composer({
       {dialogs.node}
       {canUpload && !noFiles && <>
         {menu.node}
-        {picker === "gif" && <GiphyPicker anchor={attachButton.current} close={() => setPicker(undefined)} pick={id => {
-          if (files.some(f => f.kind === "giphy" && f.id === id)) setAttachError("That GIF is already attached.");
-          else addFiles([{ kind: "giphy", id, name: "GIF", path: giphyLink(id) }]);
-          setPicker(undefined);
-          input.current?.focus();
-        }} />}
-        {picker === "sketch" && <SketchDialog close={() => setPicker(undefined)} add={file => {
+        {sketch && <SketchDialog close={() => setSketch(false)} add={file => {
           addFiles([file]);
-          setPicker(undefined);
+          setSketch(false);
           input.current?.focus();
         }} />}
       </>}
@@ -626,7 +608,7 @@ export default function Composer({
           <ul className="composer-tiles" aria-label="Attachments">
             {files.map((f) => (
               <li key={f.path} className="composer-tile" title={f.path}>
-                {f.kind === "giphy" ? <GiphyPreview id={f.id} draft /> : f.preview ? <img src={f.preview} alt="Sketch" /> : <>
+                {f.preview ? <img src={f.preview} alt="Sketch" /> : <>
                   {f.kind === "directory" ? <Folder size={18} aria-hidden="true" /> : <File size={18} aria-hidden="true" />}
                   <span className="composer-tile-name">{f.name}</span>
                 </>}
@@ -800,14 +782,11 @@ export default function Composer({
               className="composer-icon-button composer-attach"
               aria-label="Attach files"
               title="Attachments"
-              ref={attachButton}
               aria-haspopup="menu"
               aria-expanded={!!menu.node}
               onClick={event => menu.show(event, "Attachments", [
                 { label: "Choose files", icon: Folder, run: () => void window.botkins.chooseFiles().then(addFiles).catch(e => setAttachError(String(e.message || e))) },
-                "separator",
-                { label: "Add a GIF", icon: Film, disabled: files.length >= PASTE_MAX_FILES, run: () => setPicker("gif") },
-                { label: "Draw a sketch", icon: PencilLine, disabled: files.length >= PASTE_MAX_FILES, run: () => setPicker("sketch") },
+                { label: "Draw a sketch", icon: PencilLine, disabled: files.length >= PASTE_MAX_FILES, run: () => setSketch(true) },
               ])}
             >
               <Paperclip size={16} strokeWidth={2.2} aria-hidden="true" />

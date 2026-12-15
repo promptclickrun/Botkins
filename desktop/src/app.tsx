@@ -42,7 +42,6 @@ import { MOD, menuPlaces, placeLabel, placeOrder, type Arranged, type Place } fr
 import { PlaceIcon } from "./PlaceIcon";
 import DraftComposer from "./DraftComposer";
 import { DraftStore } from "./draftStore";
-import { withGiphy } from "./shared/chatGif";
 import { useStableFunctions } from "./stable";
 import Today from "./Today";
 import BoardPanel from "./Board";
@@ -1072,15 +1071,13 @@ function App() {
     open(id);
     return id;
   }
-  async function send(key: string, { gifIds = [], ...options }: { gifIds?: string[]; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" } = {}, onDispatch?: () => void) {
+  async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) {
     const fresh = key === "home" || key === briefKey;
     const fileCount = options?.attachments?.length ?? 0;
-    const caption = withRail(drafts.get(key).trim(), draftRefs[key]);
-    if ((fileCount || gifIds.length) && /^\/(?:config|settings|theme|login|agents?|resume|new|clear|btw|ask|copy|compact)(?:\s|$)/i.test(caption)) {
+    const rawPrompt = withRail(drafts.get(key).trim(), draftRefs[key]);
+    if (fileCount && /^\/(?:config|settings|theme|login|agents?|resume|new|clear|btw|ask|copy|compact)(?:\s|$)/i.test(rawPrompt)) {
       throw new Error("Send attachments separately from this command.");
     }
-    const rawPrompt = withGiphy(caption, gifIds);
-    if (gifIds.length && rawPrompt.length > 32000) throw new Error("Shorten your message to include the GIF.");
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);
@@ -1204,7 +1201,7 @@ function App() {
       void api.snapshot().then(receiveSnapshot).catch(fail);
       return true;
     } catch (e) {
-      if (fileCount || gifIds.length) throw e;
+      if (fileCount > 0) throw e;
       fail(e);
     } finally {
       setSending(false);
