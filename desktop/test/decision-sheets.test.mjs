@@ -102,7 +102,8 @@ test("desktop decision sheets", async (t) => {
     if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/sheetA-question.png` });
     assert.equal(await page.locator(".request-scroll").evaluate(el => el.scrollHeight > el.clientHeight), false);
     await page.evaluate(() => window.quiz());
-    await page.getByRole("radio").first().focus();
+    // The preceding sheet also has radios until React commits the quiz.
+    await page.getByRole("radio", { name: "Album 0", exact: true }).focus();
     await page.keyboard.press("9");
     assert.equal(await page.locator(".a2ui-qc-key").filter({ hasText: /^10$/ }).count(), 0);
     assert.equal(await page.getByRole("radio", { checked: true }).inputValue(), "8");
