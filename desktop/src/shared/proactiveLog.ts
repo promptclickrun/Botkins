@@ -4,7 +4,7 @@ export const OUTCOME = { alerted: "Told you", silent: "Nothing to say", silenced
 // Held entries carry a verification reason instead of the reason the bot woke up.
 export type ProactiveLog = {
   at: number;
-  score?: number;
+  decision?: string;
   signals: number;
   runId: string;
   said?: string;
@@ -63,6 +63,6 @@ export function verificationWarning(line?: ProactiveLog) {
 }
 
 export function logWords(line: ProactiveLog) {
-  if (line.outcome === "held") return { title: OUTCOME.held, detail: verificationWarning(line) ?? holdDetail(line) ?? "Couldn't confirm the alert with a primary source." };
-  return { title: REASON[line.reason], detail: OUTCOME[line.outcome] + (line.score == null ? "" : " · Score " + line.score + "/100") };
+  if (line.outcome === "held") return { title: OUTCOME.held, detail: verificationWarning(line) ?? holdDetail(line) ?? "The bot couldn't reconcile the available information." };
+  return { title: REASON[line.reason], detail: line.decision ?? OUTCOME[line.outcome] };
 }

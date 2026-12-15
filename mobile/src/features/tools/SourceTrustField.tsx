@@ -1,19 +1,15 @@
 import { View } from "react-native";
-import { Group, Label, Row, Segmented, space, T } from "@/ui";
-import { primaryChoices, type SourceTrust, toggleRecordType, TRUST_OPTIONS, trustHint } from "./shared";
+import { Field, Label, Segmented, space, T } from "@/ui";
+import { type SourceTrust, TRUST_OPTIONS, trustHint } from "./shared";
 
 export default function SourceTrustField({ value, onChange }: { value: SourceTrust; onChange: (next: SourceTrust) => void }) {
   return (
     <View style={{ gap: space.sm }}>
-      <Label>Proactive source trust</Label>
+      <Label>Proactive source guidance</Label>
       <Segmented options={TRUST_OPTIONS} value={value.mode} onChange={(mode) => onChange({ ...value, mode })} />
       <T variant="footnote" color="muted">{trustHint(value)}</T>
-      {value.mode === "primary" && (
-        <Group>
-          {primaryChoices(value.types).map(({ id, label, checked }) => (
-            <Row key={id} title={label} toggled={checked} onToggle={(on) => onChange({ ...value, types: toggleRecordType(value.types, id, on) })} />
-          ))}
-        </Group>
+      {value.mode === "guide" && (
+        <Field label="Source hints" value={value.types.join(",")} onChangeText={text => onChange({ ...value, types: text.split(",") })} />
       )}
     </View>
   );

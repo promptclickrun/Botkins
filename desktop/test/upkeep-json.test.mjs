@@ -47,7 +47,8 @@ test("two quotes for the same title still need exact evidence and complete cover
       },
     };
     const result = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now: Date.now() });
-    assert.equal(result.candidates[0].status, mode === "valid" ? "selected" : "held", mode);
+    assert.equal(result.candidates[0].status, mode === "unsupported" ? "held" : "selected", mode);
+    assert.equal(result.winner?.verification?.evidenceId, mode === "valid" ? fact.id : undefined, mode);
   }
 });
 
@@ -82,11 +83,12 @@ test("a second literal citation of a complete title's suffix cannot replace a mi
       },
     };
     const result = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now: Date.now() });
-    assert.equal(result.candidates[0].status, mode === "duplicate suffix" ? "selected" : "held", mode);
+    assert.equal(result.candidates[0].status, mode === "unsupported" ? "held" : "selected", mode);
+    assert.equal(result.winner?.verification?.evidenceId, mode === "duplicate suffix" ? fact.id : undefined, mode);
   }
 });
 
-test("a verified status summary can carry a Feed deadline without reviving an old window or overriding a timestamp", async () => {
+test("deadline judgments apply to both delivery surfaces without a one-minute cutoff", async () => {
   const now = Date.parse("2026-12-13T12:00:00Z");
   const deadlineAt = now + 2 * 3600000;
   const idea = { method: "alert", refs: ["s"], title: "Release check failed", why: "Review needed.", next: "Inspect the step.", deadlineAt };
@@ -105,7 +107,7 @@ test("a verified status summary can carry a Feed deadline without reviving an ol
       },
     };
     const result = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now, destination: mode === "chat" ? "chat" : "feed" });
-    if (mode === "fresh") assert.equal(result.winner?.deadlineAt, deadlineAt);
+    if (mode !== "unsupported") assert.equal(result.winner?.deadlineAt, deadlineAt);
     else {
       assert.equal(result.winner, null, mode);
       assert.equal(result.held.detailCode, "unsupported_claim", mode);
@@ -126,7 +128,8 @@ test("an old run's relative retry window cannot become a new deadline at check t
       assert.equal(data.evidence[0].ageMinutes, 240);
       assert.equal(data.evidence[0].at, undefined);
       const stamp = data.evidence[0].result.split("until ")[1];
-      return { text: JSON.stringify({ verdicts: [verdictFor(data.candidates[0], data.evidence, { quotes: { deadline: stamp } })] }) };
+      const unsupported = !stamp || !/(Z|[+-]\d\d:\d\d)$/.test(stamp) || Date.parse(stamp) !== Date.parse(deadlineAt);
+      return { text: JSON.stringify({ verdicts: [verdictFor(data.candidates[0], data.evidence, { unsupported: unsupported ? "deadline" : null, quotes: { deadline: stamp } })] }) };
     },
   };
   const expired = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now });
@@ -167,7 +170,7 @@ test("large replies never salvage the first complete verdict in a cut-off batch"
   }
 });
 
-test("a wrapped four-candidate batch still needs independent evidence, priority, consent to notify and full coverage", async () => {
+test("a wrapped batch follows model order and excludes declined and unsupported claims", async () => {
   const evidence = ["Printer queued", "Build failed", "Build finished", "Report overdue"].map((text, i) => ({
     kind: "signal", id: `s${i}`, key: `k${i}`, text,
   }));
@@ -181,7 +184,7 @@ test("a wrapped four-candidate batch still needs independent evidence, priority,
       assert.equal(outputSchema.properties.verdicts.type, "array");
       const data = JSON.parse(prompt);
       const verdicts = data.candidates.map((candidate, i) => verdictFor(candidate, data.evidence,
-        { priority: [2, 80, 99, 100][i], notify: i !== 2, unsupported: i === 3 ? "why" : null }));
+        { notify: i !== 2, unsupported: i === 3 ? "why" : null }));
       return { text: '[1] Results:\n```json\n' + JSON.stringify({ verdicts: verdicts.reverse() }) + '\n```\nEnd.' };
     },
   };

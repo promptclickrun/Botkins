@@ -482,16 +482,15 @@ test("a past conversation and a goal surface preparation without an inbox event,
   chat.messages.push({ role: "user", text: "I have twenty minutes between trains in York.", time: Date.now() - HOUR });
   ws.memory.save("pip", "Interested in railway photography.");
   ws.board.post("pip", { kind: "goal", title: "Build my station photo portfolio" });
-  stubVerifier(ws, (candidate) => ({ priority: candidate.method === "prepare" ? 69 : 42 }));
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 0 });
   seen.reply = (prompt) => {
     const facts = packet(prompt);
     const from = (type) => facts.find((e) => e.id.startsWith(type + "-")).id;
     return JSON.stringify({ candidates: [
-      candidate("Browse photography books", [from("memory")], "discover"),
       { method: "prepare", refs: [from("goal"), from("chat"), from("memory")], title: "Use your York stop for one portfolio shot",
         why: "Your train change gives you twenty minutes to work on the station portfolio.", next: "Pick one platform detail to photograph before you board." },
+      candidate("Browse photography books", [from("memory")], "discover"),
       candidate("A festival is on this weekend", ["made-up-event"], "discover"),
     ] });
   };
@@ -502,7 +501,7 @@ test("a past conversation and a goal surface preparation without an inbox event,
   assert.match(alert.text, /twenty minutes.*\n\nPick one platform detail/s);
   assert.doesNotMatch(alert.text, /candidates|festival|books/);
   const view = ws.proactive.view("pip");
-  assert.equal(view.log[0].score, 69);
+  assert.equal("score" in view.log[0], false);
   assert.equal(view.pings, 1);
   assert.equal(alert.proactiveRunId, view.log[0].runId);
   assert.ok(!JSON.stringify(view).includes("memory-"));
@@ -556,20 +555,20 @@ test("chat and Feed feedback train only the recipient, survive restart, and cura
   assert.equal(ws.proactive.view("pip").learning.rated, 1);
   react(ws, "👎🏽", "owner");
   react(ws, "👎", "owner");
-  assert.deepEqual(ws.proactive.view("pip").learning, { rated: 2, retired: ["Discovery from saved memory"], preferred: [] });
+  assert.deepEqual(ws.proactive.view("pip").learning, { rated: 2, retired: ["discover from saved memory"], preferred: [] });
 
   const restarted = setup(t, { dir });
   addInterest(restarted.ws, "Drawing with pastels");
   restarted.seen.reply = discover;
   await tick(restarted.ws, "pip");
-  assert.match(restarted.seen.prompts[0], /retired: Discovery from saved memory/);
-  assert.equal(restarted.ws.proactive.view("pip").log[0].outcome, "silent");
+  assert.match(restarted.seen.prompts[0], /discover from saved memory.*"down":2/);
+  assert.equal(restarted.ws.proactive.view("pip").log[0].outcome, "alerted", "prior votes do not veto a neighboring idea");
   react(restarted.ws, "👍", "owner");
   restarted.ws.board.act(card.id, "up", undefined, "owner");
-  assert.deepEqual(restarted.ws.proactive.view("pip").learning, { rated: 2, preferred: ["Discovery from saved memory"], retired: [] });
+  assert.deepEqual(restarted.ws.proactive.view("pip").learning, { rated: 2, preferred: ["discover from saved memory"], retired: [] });
   await tick(restarted.ws, "pip", "manual");
-  assert.match(restarted.seen.prompts.at(-1), /preferred: Discovery from saved memory/);
-  assert.equal(restarted.ws.proactive.view("pip").log[0].outcome, "alerted");
+  assert.match(restarted.seen.prompts.at(-1), /discover from saved memory.*"up":2/);
+  assert.equal(restarted.ws.proactive.view("pip").log[0].outcome, "silent", "a vote correction does not redeliver the idea");
   react(restarted.ws, "🎨", "owner");
   restarted.ws.board.act(card.id, "up", undefined, "owner");
   assert.equal(restarted.ws.proactive.view("pip").learning.rated, 0, "neutral/retracted reactions undo both training labels");
@@ -615,7 +614,7 @@ test("a held alert tells the next judge which procedure failed without repeating
     { ...rule, id: "private", text: "OTHER BOT", bots: ["scout"], sensitivity: "sensitive" }]);
   failedRun(ws, "one", ws.createChat("pip"), "Kiln report");
   seen.reply = proposal("Unverified suggestion");
-  stubVerifier(ws, () => ({ role: "secondary" }));
+  stubVerifier(ws, () => ({ unsupported: "title" }));
   await tick(ws, "pip", "manual");
   const calls = stubVerifier(ws);
   failedRun(ws, "two", ws.createChat("pip"), "New kiln report");
@@ -624,7 +623,7 @@ test("a held alert tells the next judge which procedure failed without repeating
   const { context } = calls[0].packet;
   assert.ok(context.memory.includes(rule.text));
   assert.doesNotMatch(JSON.stringify(context), /ERASED|OTHER BOT|Unverified suggestion/);
-  assert.ok(context.outcomes.some((row) => row.outcome === "held" && row.method === "alert" && row.reason));
+  assert.ok(context.outcomes.some((row) => row.outcome === "held" && row.reason === "unsupported_claim"));
 });
 
 test("a local wake uses routine tools and shares topic recall without polling linked accounts", async (t) => {
@@ -667,10 +666,32 @@ test("a built-in task read can ground a proactive suggestion without treating re
   assert.equal(calls[0].packet.evidence[0].transport, "builtin");
 });
 
+test("a week after dismissal, the bot can use the feedback and still deliver a meaningful neighbor", async t => {
+  const { ws, seen } = setup(t);
+  t.after(() => ws.stop());
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  on(ws, "pip", { sweepHours: 0, watch: ["context"] });
+  ws.memory.entries = () => ["I make pottery."];
+  seen.reply = proposal("Buy a pottery kit", "Studio experiments");
+  await tick(ws, "pip");
+  const first = ws.proactive.view("pip").log[0];
+  ws.proactive.feedback("pip", first.runId, "owner", "down");
+  t.mock.timers.tick(7 * 86400000);
+  seen.reply = prompt => {
+    const refs = [packet(prompt)[0].id];
+    const titles = ["Buy a pottery kit", "Try a different kit", "Try a free workshop"];
+    return JSON.stringify({ candidates: titles.map(title => candidate(title, refs, "Studio experiments")) });
+  };
+  const calls = stubVerifier(ws, (c, _, data) => ({ notify: !(c.fields.title.endsWith("kit") && data.context.outcomes.some(o => o.vote === "down")) }));
+  await tick(ws, "pip", "manual");
+  assert.deepEqual(calls[0].packet.candidates.map(c => c.fields.title), ["Try a different kit", "Try a free workshop"]);
+  assert.equal(ws.proactive.view("pip").log[0].said, "Try a free workshop");
+});
+
 test("recent reactions and Not now steer the next decision without waiting for six votes", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 0 });
-  const calls = stubVerifier(ws, () => ({ priority: 80 }));
+  const calls = stubVerifier(ws, (c, _, packet) => ({ notify: !(c.fields.title.includes("Kiln") && packet.context?.outcomes?.some(o => o.vote === "down")) }));
   const send = async (title, id) => {
     failedRun(ws, id, ws.createChat("pip"), title);
     seen.reply = proposal(title);
@@ -683,13 +704,13 @@ test("recent reactions and Not now steer the next decision without waiting for s
   const second = await send("Kiln inspection status", "two");
   const history = calls[1].packet.context.outcomes;
   assert.ok(history.some((h) => h.said === "Kiln inspection report" && h.vote === "down" && h.chosen === "later"));
-  assert.ok(second.score < first.score);
+  assert.equal(second.outcome, "silent");
   ws.proactive.feedback("pip", first.runId, "owner", "up");
   const third = await send("Kiln inspection update", "three");
-  assert.ok(third.score > second.score);
+  assert.equal(third.outcome, "alerted");
   assert.ok(calls[2].packet.context.outcomes.some((h) => h.vote === "up"));
   const other = await send("Parcel ready", "four");
-  assert.equal(other.score, 80);
+  assert.equal(other.outcome, "alerted");
 });
 
 test("prior-session grounding and delivery stay inside the recipient and bot boundaries", async (t) => {
@@ -777,7 +798,7 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
     parameters: { type: "object" },
     handler: async () => { calls.push("mail_search"); return "The next train departs 30 minutes early."; },
   }];
-  stubVerifier(ws, () => ({ role: "secondary", domain: "travel" }));
+  stubVerifier(ws);
   seen.reply = async (_prompt, options) => {
     const names = options.tools.definitions.map((d) => d.name);
     assert.ok(names.includes("memory_search") && names.includes("wiki_search") && names.includes("note_list"));
@@ -786,17 +807,17 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
     const ref = result.split(" ")[0];
     return JSON.stringify({ candidates: [
       { ...candidate("Check gate seven", ["live-unknown"]), timeSensitive: true },
-      { ...candidate("Train departs 30 minutes early", [ref]), why: "An email says the next train departs 30 minutes early.", timeSensitive: true, verification: { status: "secondary_lead" } },
+      { ...candidate("Reported train change", [ref]), why: "An email says the next train departs 30 minutes early.", timeSensitive: true },
     ] });
   };
   await tick(ws, "pip");
-  assert.deepEqual(calls, ["mail_search"]);
+  assert.deepEqual(calls, ["mail_search", "mail_search"], "read once, then refresh before delivery");
   assert.equal(ws.board.items.length, 0);
   const run = ws.state.runs[0];
   assert.equal(run.delivery?.to, "chat");
   const deliveredText = ws.chat(run.delivery.chatId).messages.at(-1).text;
-  assert.match(deliveredText, /^Unconfirmed lead: Train departs 30 minutes early/);
-  assert.match(deliveredText, /An email says.*Not verified against a primary source\./);
+  assert.match(deliveredText, /^Reported train change/);
+  assert.match(deliveredText, /An email says the next train departs 30 minutes early/);
   assert.doesNotMatch(deliveredText, /Could you confirm the current status/i);
   assert.equal(ws.proactive.view("pip").pings, 1);
 });

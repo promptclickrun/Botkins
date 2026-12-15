@@ -1,9 +1,18 @@
 ---
 name: hill-climb-retro
-description: Use when the person corrects you, states a standing preference ("from now on", "always", "never"), asks how you can improve, or says "retro", "lessons learned" or "hill climb". Turns evidence into small, measured changes to your memory, profile and learned skills, each with how to undo it.
+description: Use when the person asks to improve toward a goal, corrects you, states a standing preference, or says "retro", "lessons learned" or "hill climb". Measure one reversible change at a time.
 ---
 
-A hill climb: make one small change, measure whether friction drops, keep it if it helped and take it back if it didn't. Botkins does the counting with no model: `hill_pending`, `hill_score`, `hill_digest`, `hill_log`, `hill_verdict` and `hill_reviewed`. If those tools are missing, self-improvement is off for you: say so and stop. When the person asks to change how many changes a review may make, or to switch self-improvement, use `hill_settings`.
+A hill climb: make one small change, measure whether friction drops, keep it if it helped and take it back if it didn't. Botkins does the counting with no model: `hill_pending`, `hill_score`, `hill_digest`, `hill_log`, `hill_verdict` and `hill_reviewed`. If a tool is missing, check `hill_settings` without arguments if available. Report the restriction. Never enable learning or schedule background work to run an experiment. Only change settings at the person's explicit request.
+
+## On-demand goal
+
+For an explicit request in the owner's chat, start now. Read `hill_settings` without arguments. If `hostOn` or `on` is false, automatic collection and reviews are off. Leave them off. Use the tools for the requested experiment only. Do not start a quick capture from an incidental correction or review unrelated history.
+
+1. State the goal, success measure and stopping condition. Establish a baseline on representative examples. Reserve separate examples for the final check.
+2. Try one reversible change within the person's scope. Repeat the baseline under the same conditions. Check for regressions as well as improvements.
+3. For a persistent change, call `hill_log` with the baseline and undo steps. Keep an improvement or undo the change and verify the restoration. Record the before and after measurements in `hill_verdict.note` for this trial. `hill_score` measures recorded friction, not your direct experiment. A new trial can show `wait` even when you can measure the goal directly. Never fabricate turns or close unrelated changes.
+4. If the goal is unmet, use the miss to choose the next change and repeat. Stop at the agreed limit, a pre-existing open change on the same target, or a concrete blocker. If the goal requires future usage and collection is off, explain why you cannot measure it. Never enable collection yourself. Report the results and what remains. Never use a score to decide what the person may hear about.
 
 ## Pick the mode
 

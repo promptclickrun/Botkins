@@ -25,8 +25,6 @@ What I tell you about on my own, and what I never bring up. Edit it in your own 
 ## ${NEVER}
 
 ## Verification bar for alerts
-- Alert only on facts checked at their source (the calendar, the inbox, the account), never on a guess or an earlier reply.
-- Say where each fact came from.
 
 ## Validate pending records before surfacing
 - Before raising something pending (an order, a booking, a request), check that it is still open.
@@ -41,6 +39,12 @@ What I tell you about on my own, and what I never bring up. Edit it in your own 
 ## How
 - Short: what happened, why it matters now, and one next step.
 `;
+
+// Only replace the intact, factory-written section. A customized verification rule is the person's choice.
+export function upgradePreferences(text) {
+  const old = '## Verification bar for alerts\n- Alert only on facts checked at their source (the calendar, the inbox, the account), never on a guess or an earlier reply.\n- Say where each fact came from.\n\n## Validate pending records before surfacing';
+  return text.replace(old, '## Verification bar for alerts\n\n## Validate pending records before surfacing');
+}
 
 const fold = (value) => String(value ?? "").normalize("NFKC").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\s+/g, " ").trim().toLowerCase();
 const HEADING = /^(#{1,2})[ \t]+(.*?)[ \t]*#*[ \t]*$/;
@@ -121,7 +125,7 @@ function itemPattern(item) {
 
 /** The first "never" item an alert's words name outright (its title, why, next step and offer label), or null. */
 export function termMatch(items, candidate) {
-  const text = fold([candidate?.title, candidate?.why, candidate?.next, candidate?.offer?.label ?? candidate?.offer].filter((v) => typeof v === "string").join("\n"));
+  const text = fold([candidate?.title, candidate?.why, candidate?.next, candidate?.rationale, candidate?.offer?.label ?? candidate?.offer].filter((v) => typeof v === "string").join("\n"));
   for (const item of items ?? []) {
     const pattern = itemPattern(item);
     if (pattern && pattern.test(text)) return item;
@@ -135,7 +139,7 @@ export function silencePrompt(items, candidate) {
     "The person asked never to be told about these topics:",
     items.map((item, i) => i + 1 + ". " + item).join("\n"),
     "An alert is about to be sent to them:",
-    JSON.stringify({ title: candidate.title ?? "", why: candidate.why ?? "", next: candidate.next ?? "", ...(candidate.offer?.label && { offer: candidate.offer.label }) }),
+    JSON.stringify({ title: candidate.title ?? "", why: candidate.why ?? "", next: candidate.next ?? "", rationale: candidate.rationale, ...(candidate.offer?.label && { offer: candidate.offer.label }) }),
     'Is this alert about any of those topics? Answer "no", or "yes" and the topic\'s number, such as "yes 2". Nothing else.',
   ].join("\n\n");
 }

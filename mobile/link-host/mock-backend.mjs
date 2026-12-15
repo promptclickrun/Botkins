@@ -25,7 +25,7 @@ import { isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
 import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
 import { TASK_INTERJECT_CAPABILITY } from "./task-roles.mjs";
-import { proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
+import { normalizeRecordTypes, proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
 import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, changeCanvas, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
@@ -6057,10 +6057,7 @@ export class MockBackend {
       throw new Error("Choose mcp, mac, or composio.");
     },
     setSourceRecordTypes(kind, target, recordTypes) {
-      const allowed = ["calendar", "task", "order", "billing", "home", "travel", "issue"];
-      const normalized = recordTypes === null || recordTypes === undefined
-        ? null
-        : allowed.filter((t) => Array.isArray(recordTypes) && recordTypes.includes(t));
+      const normalized = normalizeRecordTypes(recordTypes) ?? null;
       if (kind === "mcp") {
         const srv = this.server(target);
         if (normalized === null) delete srv.recordTypes;

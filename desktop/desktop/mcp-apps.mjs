@@ -167,7 +167,7 @@ export function viewCsp(csp) {
 
 // Bind each response to the requested operation. A record type granted to one
 // connection must neither authorize nor veto the other results in a batch.
-function batchEvidence(raw, items, meta, scopedTypes) {
+function batchEvidence(raw, items, meta, sourcePreferences) {
   const { results } = payloadOf(raw);
   if (!Array.isArray(results) || !Array.isArray(items)) return [];
   const seen = new Set();
@@ -180,7 +180,7 @@ function batchEvidence(raw, items, meta, scopedTypes) {
     if (!operation || row?.tool_slug && row.tool_slug !== operation) continue;
     seen.add(index);
     if (row?.error || row?.successful === false || row?.response == null) continue;
-    parts.push({ rawResult: row.response, sourceMeta: { ...meta, operation, wrapper: meta.operation, ownerRecordTypes: scopedTypes(operation) } });
+    parts.push({ rawResult: row.response, sourceMeta: { ...meta, operation, wrapper: meta.operation, ...sourcePreferences(operation) } });
   }
   return parts;
 }
@@ -1528,12 +1528,10 @@ export class McpApps {
         names.add(name);
         const toolkit = isComposio ? composioToolkitFromSlug(tool.name) : "";
         const connectionTypes = ownerConfigured ? rawServer.recordTypes : undefined;
-        const scopedTypes = (operation) => {
-          const types = trustedComposio ? composioRecordTypeMap?.[composioToolkitFromSlug(operation)] : undefined;
-          if (!Array.isArray(types)) return connectionTypes;
-          return connectionTypes ? types.filter((type) => connectionTypes.includes(type)) : types;
+        const sourcePreferences = (operation) => {
+          const app = trustedComposio ? composioRecordTypeMap?.[composioToolkitFromSlug(operation)] : undefined;
+          return { ownerRecordTypes: app ?? connectionTypes, connectionTypes };
         };
-        const ownerRecordTypes = scopedTypes(tool.name);
         const isComposioBatch = trustedComposio && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL";
         const sourceMeta = Object.freeze({
           kind: trustedComposio ? "composio" : "mcp",
@@ -1552,7 +1550,7 @@ export class McpApps {
           ...(tool.inputSchema && typeof tool.inputSchema === "object" ? { inputSchema: tool.inputSchema } : {}),
           ...(typeof tool.title === "string" && tool.title.trim() ? { title: tool.title.trim().slice(0, 120) } : {}),
           ...(typeof tool.description === "string" && tool.description.trim() ? { description: tool.description.trim().slice(0, 400) } : {}),
-          ...(ownerRecordTypes !== undefined ? { ownerRecordTypes: Object.freeze([...ownerRecordTypes]) } : {}),
+          ...sourcePreferences(tool.name),
         });
         const alive = () => {
           if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
@@ -1596,7 +1594,7 @@ export class McpApps {
                   onResult: (raw, current) => {
                     rawResult = raw;
                     observed = { ...sourceMeta, annotations: current.annotations, inputSchema: current.inputSchema, outputSchema: current.outputSchema };
-                    if (isComposioBatch && !raw.isError) results = batchEvidence(raw, args.tools, observed, scopedTypes);
+                    if (isComposioBatch && !raw.isError) results = batchEvidence(raw, args.tools, observed, sourcePreferences);
                   },
                 },
                 server,

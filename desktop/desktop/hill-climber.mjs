@@ -769,9 +769,9 @@ export class HillClimber {
   }
   /** Runs one retro and keeps its outcome. Never throws. Shares the per-bot lock with Upkeep. */
   async retro(botId, plan, now = Date.now()) {
-    if (this.running.has(botId) || this.ws.closing) return null;
+    if (!this.enabled(botId) || this.running.has(botId) || this.ws.closing) return null;
     const execute = async () => {
-      if (this.running.has(botId) || this.ws.closing) return null;
+      if (!this.enabled(botId) || this.running.has(botId) || this.ws.closing) return null;
       const state = this.state(botId);
       if (plan.mode === "quick") {
         state.quick = [...(state.quick ?? []).filter((t) => now - t < DAY), now];
@@ -806,6 +806,7 @@ export class HillClimber {
       let error;
       try {
         await this.runRetro(botId, { ...plan, runId, job });
+        if (!this.enabled(botId)) throw new Error("Automatic self-improvement was switched off.");
         if (job.staged.size > 0) {
           const targets = [...job.staged.entries()].map(([path, item]) => ({
             path,
@@ -935,7 +936,7 @@ export class HillClimber {
     const { provider, hosted } = await ws.runnerFor(model);
     const folder = join(this.root, ".session");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const live = () => !ws.closing && this.running.get(botId) === plan.job;
+    const live = () => this.enabled(botId) && !ws.closing && this.running.get(botId) === plan.job;
     // Keep the provider session disposable while its requests use a real chat.
     const id = "hill-" + randomUUID();
     const { chat, run, task, close } = ws.backgroundTurn(botId, id, { hillClimber: true });
@@ -973,7 +974,7 @@ export class HillClimber {
   // ── 5. Tools ──
   /**
    * The hill_* tools. In an owner's own turn (not a helper, a panel, a routine, a task, a proactive check,
-   * a member's or a channel's turn) while the bot's self-improvement is on, and in the bot's own retro, which
+   * a member's or a channel's turn) independently of automatic learning, and in the bot's enabled retro, which
    * also gets memory, profile and learned-skill tools held to the unattended rules. `hill_settings` is the
    * owner's turn's alone: a retro never sees it, so it can't raise its own limit.
    */
@@ -985,10 +986,14 @@ export class HillClimber {
     }
     const botId = bot.id;
     const job = retro?.job;
+    const automatic = this.enabled(botId);
+    if (retro && !automatic) return [];
     const active = () => (retro ? live() : !task.stopped && !this.ws.closing && turnLive(this.ws, chat, task));
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
-        description,
+        description: !automatic && name !== "hill_settings"
+          ? "Automatic learning is off. Use only for an explicit owner request. " + description
+          : description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {
           if (!active()) throw new Error("This turn is no longer active");
@@ -1012,7 +1017,7 @@ export class HillClimber {
             },
           ),
         ];
-    if (!this.enabled(botId)) return settings;
+    if (!automatic && !isOwnerOnlyChat(this.ws, chat)) return settings;
     // A review's limit is read once, when it starts.
     const limit = job ? job.limit : this.maxChanges(botId).value;
     // Each changed target counts once against the limit; undoing a change scored "revert" counts nothing.
@@ -1028,7 +1033,7 @@ export class HillClimber {
     const list = [
       tool("hill_pending", "Your unreviewed friction signals, one group per pattern: corrections and rules the person stated, tool failures and failed turns, with counts, chats and samples.", {}, [], () => ({ patterns: this.pending(botId).slice(0, 30) })),
       tool("hill_digest", "A compact digest of one of your chats: the person's messages, your replies and failed tools, capped.", { chatId: str, max: { type: "integer" } }, ["chatId"], ({ chatId, max }) => ({ digest: this.digest(botId, chatId, max) })),
-      tool("hill_score", "Score your open self-improvement changes: friction per 100 turns before and after each, with a keep, revert or wait verdict.", {}, [], () => ({ changes: this.score(botId) })),
+      tool("hill_score", "Score open changes using recorded friction per 100 turns. When automatic collection is off, measure an explicit experiment directly and record the result in hill_verdict.note. Do not invent turns.", {}, [], () => ({ changes: this.score(botId) })),
       tool(
         "hill_log",
         "Record a change you just made to improve: target (memory, AGENTS.md, USER.md, skill:<name> for a learned skill, or what it is), change (one line), why (the evidence), watch (a case-insensitive regex for the signals it should stop), undo (how to reverse it), revalidate (when the lesson may stop holding, such as \"if the person moves\"), pattern (the hill_pending key it answers).",
@@ -1066,7 +1071,7 @@ export class HillClimber {
       ),
       tool(
         "hill_verdict",
-        "Close a scored change after acting on its verdict: kept, or reverted once you undid it. A learned skill's change is put back by Botkins itself when reverted.",
+        "Close a measured change: kept, or reverted once you undid it. For an on-demand experiment include the before and after measurements in note. A learned skill's change is put back by Botkins itself when reverted.",
         { id: str, verdict: { type: "string", enum: ["kept", "reverted"] }, note: str },
         ["id", "verdict"],
         ({ id, verdict, note }) => {
@@ -1081,7 +1086,7 @@ export class HillClimber {
           if (verdict === "reverted" && change) this.revertSkill(botId, change);
           const record = this.decide(botId, id, verdict, note, Date.now(), extra);
           job?.verdicts.push({ ...record, change: change?.change, target: change?.target });
-          if (verdict === "kept" && change) this.maybePromote(botId, change);
+          if (verdict === "kept" && change && this.enabled(botId)) this.maybePromote(botId, change);
           return record;
         },
       ),

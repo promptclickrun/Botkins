@@ -147,7 +147,7 @@ test("sanitizes titles to plain text <= 120 chars and guards entities, scripts, 
   assert.equal(emojiClipped.isWellFormed(), true, "must not split a UTF-16 surrogate pair");
 });
 
-test("enforces last-72h date window with no future or undated items and prefers Atom published over updated", async () => {
+test("keeps older stories, skips future or undated items and prefers Atom published over updated", async () => {
   const feeds = [
     { publisher: "RSS Paper", url: "https://feeds.rsspaper.example/rss.xml", domains: ["rsspaper.example"] },
     { publisher: "Atom Paper", url: "https://feeds.atompaper.example/atom.xml", domains: ["atompaper.example"] },
@@ -184,7 +184,7 @@ test("enforces last-72h date window with no future or undated items and prefers 
 
   assert.deepEqual(
     stories.map((s) => s.title),
-    ["Exact now", "Fresh Atom entry", "Exact 72h edge"],
+    ["Exact now", "Fresh Atom entry", "Exact 72h edge", "Too old", "Old article freshly edited"],
   );
   assert.equal(stories[0].publishedAt, NOW);
   assert.equal(stories[2].publishedAt, NOW - 72 * HOUR);
@@ -424,7 +424,7 @@ test("live public feed smoke (opt-in via BOTKINS_LIVE=1)", { skip: process.env.B
     assert.ok(story.title.length > 0 && story.title.length <= 120);
     assert.equal(/<\/?[a-z][^>]*>/i.test(story.title), false);
     assert.ok(Number.isInteger(story.publishedAt));
-    assert.ok(story.publishedAt >= before - 72 * HOUR - 5000 && story.publishedAt <= after);
+    assert.ok(Number.isFinite(story.publishedAt) && story.publishedAt <= after);
 
     const parsed = new URL(story.url);
     assert.equal(parsed.protocol, "https:");

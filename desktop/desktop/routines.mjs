@@ -991,6 +991,9 @@ export class Routines {
         if (run.proactive) Object.assign(item, { proactiveRunId: run.id, alert: this.ws.proactive.alertOf(run, proactiveCheck) });
         run.delivery = { to, itemId: item.id };
       }
+      if (run.proactive && proactiveCheck?.receiptKeys) {
+        this.ws.proactive.receipt(chat.botId, personOf(maker), proactiveCheck.receiptKeys, Date.now());
+      }
     } catch (error) {
       run.detail = "Not delivered: " + error.message;
     }

@@ -373,6 +373,7 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
       assert.deepEqual(await owner.call("setSourceRecordTypes", "mac", "mail", []), { kind: "mac", id: "mail", recordTypes: [] });
       assert.deepEqual(await owner.call("setBackgroundSync", "composio", "gmail", "deny"), { kind: "composio", id: "gmail", setting: "deny" });
       assert.deepEqual(await owner.call("setSourceRecordTypes", "composio", "customcal", ["calendar"]), { kind: "composio", id: "customcal", slug: "customcal", recordTypes: ["calendar"] });
+      assert.deepEqual(await owner.call("setSourceRecordTypes", "composio", "skies", [" Eclipse windows ", "Eclipse windows"]), { kind: "composio", id: "skies", slug: "skies", recordTypes: ["Eclipse windows"] });
       await until(() => ownerParts.settings?.backgroundSync?.composio?.gmail === "deny", "composio backgroundSync deny");
       assert.equal(ownerParts.settings?.backgroundSync?.mac?.imessage, "deny");
       assert.deepEqual(ownerParts.settings?.sourceRecordTypes?.mac?.mail, []);

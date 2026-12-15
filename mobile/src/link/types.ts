@@ -2122,14 +2122,13 @@ export type BackgroundSyncSettings = {
   composio?: Record<string, BackgroundSyncSetting>;
 };
 export type SourceRecordType = import("../../../desktop/src/shared/sourceTrust").SourceRecordType;
-export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
 export type McpServer = {
   id: string;
   name: string;
   type: "stdio" | "http" | "sse";
   enabled: boolean;
   backgroundSync?: BackgroundSyncSetting;
-  /** Owner's primary record types (omitted = upkeep model decides, empty = lead only). */
+  /** Source hints (omitted = automatic, empty = use caution). */
   recordTypes?: SourceRecordType[];
   command?: string;
   args?: string[];
@@ -2705,7 +2704,6 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   day?: string;
   log?: ProactiveLog[];
   nextReviewAt?: number;
-  coverageGaps?: ProactiveCoverageGap[];
   learning?: { rated: number; preferred: string[]; retired: string[];
     evaluation?: { trained: number; tested: number; baseline: number; previous: number; challenger: number; promoted: boolean };
   };
@@ -3860,7 +3858,7 @@ export type Calls = {
   proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
   /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
   setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): void;
-  /** Sets or resets per-connection proactive verification record types (owner only). */
+  /** Sets or resets per-connection source guidance (owner only). */
   setSourceRecordTypes(kind: "mcp" | "mac" | "composio", target: string, recordTypes: SourceRecordType[] | null): void;
   /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
   proactiveTraces(botId: string, query?: ProactiveTraceQuery): ProactiveTrace[];
