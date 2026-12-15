@@ -358,14 +358,47 @@ function Context({ request }: { request: AgentRequest }) {
   );
 }
 
+// The chat and Inbox mount separate trees for the same live question. Keep ordinary
+// edits only in memory. Never put an answer into persisted app state or a host snapshot.
+type QuestionDraft = { picked: Record<string, string[]>; typed: Record<string, string>; skipped: Record<string, boolean> };
+const questionDrafts = new Map<string, QuestionDraft>();
+function draftKey(r: AgentRequest, server?: string) {
+  return JSON.stringify([r.hostId ?? server, r.chatId, r.id, r.time, r.title, r.questions, r.options, r.choices]);
+}
+useApp.subscribe?.((state, previous) => {
+  if (!questionDrafts.size) return;
+  if (state.pairing?.deviceId !== previous.pairing?.deviceId || state.pairing?.serverId !== previous.pairing?.serverId || state.unified !== previous.unified) {
+    questionDrafts.clear();
+    return;
+  }
+  const requests = state.parts.live?.requests;
+  if (requests === previous.parts.live?.requests) return;
+  const live = new Set(requests?.filter(r => r.kind === 'question' && (!r.expiresAt || r.expiresAt > Date.now())).map(r => draftKey(r, state.pairing?.serverId)));
+  for (const key of questionDrafts.keys()) if (!live.has(key)) questionDrafts.delete(key);
+});
+
 export function Question({ request, room, bot, onPrivate, onSent }: { request: AgentRequest; room: number; bot?: string; onPrivate: () => void; onSent: () => void }) {
   const { busy, respond } = useRespond(request);
   const steps = questionSteps(request);
   const many = steps.length > 1;
-  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const server = useApp(s => s.pairing?.serverId);
+  const privateInput = looksSecret(request.title, request.label) || steps.some(s => looksSecret(s.prompt));
+  const key = privateInput || request.detached || (request.expiresAt && request.expiresAt <= Date.now()) ? undefined : draftKey(request, server);
+  const saved = key && questionDrafts.get(key);
+  const [picked, setPicked] = useState<Record<string, string[]>>(() => saved ? saved.picked : {});
   // What is typed per question, or a secret while it is being typed (cleared when it is sent).
-  const [typed, setTyped] = useState<Record<string, string>>({});
-  const [skipped, setSkipped] = useState<Record<string, boolean>>({});
+  const [typed, setTyped] = useState<Record<string, string>>(() => saved ? saved.typed : {});
+  const [skipped, setSkipped] = useState<Record<string, boolean>>(() => saved ? saved.skipped : {});
+  useEffect(() => {
+    if (!key || !(Object.keys(picked).length || Object.keys(typed).length || Object.keys(skipped).length)) return;
+    questionDrafts.set(key, {picked, typed, skipped});
+    if (questionDrafts.size > 32) questionDrafts.delete(questionDrafts.keys().next().value!);
+  }, [key, picked, typed, skipped]);
+  const reply = async (answer: RequestAnswer, which: string) => {
+    const sent = await respond(answer, which);
+    if (key && sent) questionDrafts.delete(key);
+    return sent;
+  };
   const [credential, setCredential] = useState<Picked>();
   const fields = useRef(new Map<string, TextInputInstance>());
   const secret = !many && looksSecret(request.title, request.label);
@@ -396,7 +429,7 @@ export function Question({ request, room, bot, onPrivate, onSent }: { request: A
         const value = valueOf(s);
         if (value) answers[s.id] = value;
       }
-      if (await respond({ action: "answer", answers }, "send")) onSent();
+      if (await reply({ action: "answer", answers }, "send")) onSent();
       return;
     }
     if (!current) return;
@@ -405,7 +438,7 @@ export function Question({ request, room, bot, onPrivate, onSent }: { request: A
       setTyped({});
       setCredential(undefined);
       if (await respond({ action: "answer", value: current }, "send")) onPrivate();
-    } else if (await respond({ action: "answer", value: current }, "send")) onSent();
+    } else if (await reply({ action: "answer", value: current }, "send")) onSent();
   };
   const mainLabel = sendLabel(bot);
   const quietLabel = "Dismiss";
@@ -426,7 +459,7 @@ export function Question({ request, room, bot, onPrivate, onSent }: { request: A
           <Pair
             quiet={{
               label: quietLabel,
-              render: (style) => <Button title={quietLabel} variant="secondary" style={style} loading={busy === "cancel"} disabled={!!busy} onPress={() => void respond({ action: "cancel" }, "cancel")} />,
+              render: (style) => <Button title={quietLabel} variant="secondary" style={style} loading={busy === "cancel"} disabled={!!busy} onPress={() => void reply({ action: "cancel" }, "cancel")} />,
             }}
             main={{
               label: mainLabel,

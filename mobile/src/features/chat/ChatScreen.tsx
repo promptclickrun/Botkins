@@ -1565,6 +1565,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
                   {!docked && <ComposerWithDraft
                     key={chatId}
+                    coveredByDecision={!!openRequest}
                     chatId={chatId}
                     botId={chat.botId}
                     group={group || projectChat}
