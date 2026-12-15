@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawnAgent as spawn } from '../../agent-work.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

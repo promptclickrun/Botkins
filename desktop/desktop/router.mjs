@@ -1520,10 +1520,15 @@ export class Router {
     let status = "failed";
     let runner;
     let failure = null;
-    const helper = { abort: async () => session?.abort?.().catch(() => {}) };
+    const helper = { abort: async () => {
+      ws.agentWork.cancelWaiting(helper);
+      await session?.abort?.().catch(() => {});
+    } };
     try {
       task?.helpers?.add?.(helper);
       if (task?.stopped || task?.ended) throw new Error("stopped");
+      await ws.agentWork.acquire(helper, "router");
+      if (task?.stopped || task?.ended || ws.closing) throw new Error("stopped");
       const { provider, hosted } = await ws.runnerFor(selection);
       runner = provider?.id;
       if (!provider?.openSession) throw new Error("no provider");
@@ -1575,6 +1580,7 @@ export class Router {
       task?.helpers?.delete?.(helper);
       off?.();
       await session?.close?.({ discard: true }).catch(() => {});
+      ws.agentWork.release(helper);
       let input = 0;
       let output = 0;
       for (const data of usage) {

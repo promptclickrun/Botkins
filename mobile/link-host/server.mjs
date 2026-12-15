@@ -38,6 +38,8 @@ import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
 import { PEER_CAPABILITY, PeerHost } from "./peer.mjs";
+import { WorkerPeerHost } from "./peer-worker.mjs";
+import { RelaySocket } from "./relay-socket.mjs";
 import { Screen } from "./screen.mjs";
 import { ChatSections } from "./chat-sections.mjs";
 import { MessagePins } from "./message-pins.mjs";
@@ -373,7 +375,8 @@ export class LinkHost extends EventEmitter {
     this.relayOptions = relay === false ? null : relay && typeof relay === "object" ? relay : {};
     this.relayLink = null;
     const peerOptions = peer === false ? { enabled: false, fromEnv: false } : peer && typeof peer === "object" ? peer : {};
-    this.peer = new PeerHost({
+    const Peer = peerOptions.RTCPeerConnection || peerOptions.timers ? PeerHost : WorkerPeerHost;
+    this.peer = new Peer({
       ...peerOptions,
       relay: () => this.relaySettings(),
       serve: (request) => this.serve({ ...request, via: "peer" }),
@@ -1087,7 +1090,7 @@ export class LinkHost extends EventEmitter {
       getGithubAuthProof: this._githubAuthProofProvider ?? null,
       githubAllowUserTokenProof: this._githubAllowUserTokenProof === true,
       log: (line) => this.log(line),
-      WebSocket: this.relayOptions.WebSocket,
+      WebSocket: this.relayOptions.WebSocket ?? RelaySocket,
       timers: this.relayOptions.timers,
     });
     next.url = wanted.url;

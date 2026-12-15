@@ -40,14 +40,14 @@
 // run is still one request's, and what the model is asked is the same to the byte (measured
 // against a model endpoint on this computer; only Claude Code's own session id differs, as it
 // does between any two runs).
-import { spawn } from "node:child_process";
+import { spawnAgent as spawn } from "../agent-work.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, disk, isWriteFailure } from "../disk-health.mjs";
 import { ClaudeRelay } from "./claude-relay.mjs";
 import { extractToolReferences, isAnthropicToolSearch, isSearchToolName, isServerTool } from "./claude-defer.mjs";
-import { createInterface } from "node:readline";
+import { providerLines } from "../providers/lines.mjs";
 
 /** The name Claude Code knows the runtime's tools under: "mcp__botkins__<tool>". */
 export const TOOL_SERVER = "botkins";
@@ -443,7 +443,7 @@ export function runEnvironment(env, tmp) {
  * runtime hanging up (the person's Stop) ends the run, and so does the process exiting.
  */
 function reader(child) {
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const lines = providerLines(child.stdout);
   let timer;
   return {
     /** With a `limit`, silence past it throws a 504. */
@@ -463,7 +463,12 @@ function reader(child) {
         clearTimeout(timer);
       }
     },
-    stop: () => clearTimeout(timer),
+    stop() {
+      clearTimeout(timer);
+      // message_stop can precede the CLI's trailing logs. A paused iterator would
+      // leave the pipe open and prevent ChildProcess from ever emitting close.
+      child.stdout.destroy();
+    },
   };
 }
 

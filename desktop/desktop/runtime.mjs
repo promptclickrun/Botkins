@@ -2462,7 +2462,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     workspace,
     telemetry,
     /** Event-loop stalls (desktop/perf-monitor.mjs) and the sentinel's last pass, for `botkins doctor`. */
-    health: () => ({ eventLoop: perfHealth(), sentinel: sentinel?.status() ?? null, disk: disk.problems() }),
+    health: () => ({ eventLoop: perfHealth(), agentWork: workspace.agentWork.status(), sentinel: sentinel?.status() ?? null, disk: disk.problems() }),
     // Used only by the desktop/service profile manager to protect its hosted session and browser
     // verifier.  It never enters a renderer snapshot or the phone link.
     secretStore: keys,
@@ -2545,6 +2545,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       sentinel?.stop();
       stopDiskNotices();
       workspace.closing = true;
+      workspace.agentWork.close();
       workspace.proactive.feed?.close();
       void workspace.channels.stopAll().catch(() => {});
       workspace.reactionTurns?.close();

@@ -384,12 +384,13 @@ function encodePong(pingId) {
 }
 
 class HostPeerSession {
-  constructor({ id, sessionId, deviceId, pc, serve, onClosed, timers, handshakeMs, disconnectGraceMs, log }) {
+  constructor({ id, sessionId, deviceId, pc, serve, onOpen, onClosed, timers, handshakeMs, disconnectGraceMs, log }) {
     this.id = id;
     this.sessionId = sessionId;
     this.deviceId = deviceId;
     this.pc = pc;
     this.serve = serve;
+    this.onOpen = onOpen;
     this.onClosed = onClosed;
     this.timers = timers;
     this.disconnectGraceMs = disconnectGraceMs;
@@ -487,6 +488,7 @@ class HostPeerSession {
     const markOpen = () => {
       if (this.closed || this.open) return;
       this.open = true;
+      this.onOpen?.(this);
       this.timers.clearTimeout(this.handshakeTimer);
       this.handshakeTimer = null;
     };
@@ -570,7 +572,7 @@ class HostPeerSession {
       return;
     }
     if (kind === FRAME_PING) {
-      if (frame.length === 5) this.sendFrame(encodePong(frame.readUInt32BE(1)));
+      if (frame.length === 5) this.sendFrame(encodePong(frame.readUInt32BE(1)), true);
       return;
     }
     if (kind === FRAME_PONG) return;
@@ -784,6 +786,7 @@ export class PeerHost {
     this.allowDefaultStun = options.allowDefaultStun !== undefined ? options.allowDefaultStun !== false : envCfg.allowDefaultStun !== false;
     this.relay = typeof options.relay === "function" ? options.relay : () => null;
     this.serve = options.serve;
+    this.onPeer = options.onPeer;
     this.RTCPeerConnection = options.RTCPeerConnection ?? null;
     this.gatherMs = Number.isFinite(options.gatherMs) ? Math.max(0, options.gatherMs) : DEFAULT_GATHER_MS;
     this.handshakeMs = Number.isFinite(options.handshakeMs) ? Math.max(50, options.handshakeMs) : DEFAULT_HANDSHAKE_MS;
@@ -874,8 +877,10 @@ export class PeerHost {
       deviceId: session.deviceId,
       pc,
       serve: this.serve,
+      onOpen: this.onPeer,
       onClosed: (closedPeer) => {
         if (this.peers.get(closedPeer.id) === closedPeer) this.peers.delete(closedPeer.id);
+        this.onPeer?.(closedPeer);
       },
       timers: this.timers,
       handshakeMs: this.handshakeMs,
@@ -883,6 +888,7 @@ export class PeerHost {
       log: this.log,
     });
     this.peers.set(peerId, peer);
+    this.onPeer?.(peer);
 
     try {
       await pc.setRemoteDescription({ type: "offer", sdp: parsed.sdp });

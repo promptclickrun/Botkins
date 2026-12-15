@@ -15,6 +15,7 @@ export function missingText(streamed, final) {
 export async function readEvents(body, receive, oversized, limit = EVENT_BYTES) {
   let bytes = Buffer.allocUnsafe(Math.min(8192, limit));
   let used = 0, line = 0, last = -1, drained = 0, skipping = false;
+  let dispatched = 0;
   for await (const chunk of body) {
     for (let start = 0; start < chunk.length;) {
       const nl = chunk.indexOf(10, start);
@@ -29,7 +30,11 @@ export async function readEvents(body, receive, oversized, limit = EVENT_BYTES) 
           const data = text.startsWith("data:") && text.indexOf("\n") === text.length - 1
             ? text.slice(5).trim()
             : text.split("\n").filter(s => s.startsWith("data:")).map(s => s.slice(5).trim()).join("");
-          if (data) receive(data);
+          if (data) {
+            receive(data);
+            // Thousands of tiny events can fit in one read, well below the byte budget.
+            if (++dispatched === 64) { dispatched = 0; await yieldLoop(); }
+          }
         }
         skipping = false;
         used = 0;
