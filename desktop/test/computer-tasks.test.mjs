@@ -51,6 +51,7 @@ async function fixture(t) {
       const event = JSON.parse(bytes);
       events.push(event);
       if (event.type === "session.update") socket.send(JSON.stringify({ type: "session.updated" }));
+      if (event.setup) socket.send(JSON.stringify({ setupComplete: {} }));
       for (const notify of waiters.splice(0)) notify();
     });
   });
@@ -106,6 +107,14 @@ async function fixture(t) {
     },
   );
   ws.providers = ws.harness.providers = providers;
+  state.gemini = {
+    hasKey: (name) => name === "gemini",
+    options: async () => ({ models: [{ id: "test-gemini", name: "Test Gemini" }] }),
+    liveGemini: async ({ model, tools }) => ({
+      url: endpoint.replace("http:", "ws:") + "/live",
+      setup: { setup: { model: "models/" + model, tools: [{ functionDeclarations: tools }] } },
+    }),
+  };
   providers.configure({ enabled: () => true });
   ws.coordinator.fetch = fetch;
   ws.computerUse.sessions.adapters.openDisplay = (computer, options) =>
@@ -298,6 +307,44 @@ test(
   },
 );
 
+test(
+  "Gemini selected through Default Models runs in the actual workspace, waits for fresh pixels and never opens CUA",
+  { timeout: 9000 },
+  async (t) => {
+    const f = await fixture(t);
+    const choice = { provider: "gemini-live", model: "test-gemini" };
+    f.ws.computerConnections = { voice: f.state.gemini };
+    assert.equal(
+      (await f.ws.models()).some((m) => m.id === choice.model),
+      false,
+    );
+    await f.ws.setModel("computerUse", null, choice);
+    await f.ws.setModel("decision", null, decision);
+    f.ws.setPreferences({ realtimeComputerUse: true });
+    const pending = f.invoke();
+    const next = (predicate) => Promise.race([pending, f.incoming(predicate)]);
+    const event = await next((e) => e.realtimeInput?.text);
+    assert.equal(JSON.parse(event.realtimeInput.text).frame, 1);
+    assert.equal(f.state.url, "/v1/live");
+    f.send({ toolCall: { functionCalls: [{ id: "gem-1", name: "computer_command", args: command(1) }] } });
+    const response = (await next((e) => e.toolResponse)).toolResponse.functionResponses[0];
+    assert.equal(response.id, "gem-1");
+    assert.equal(response.response.status, "sent");
+    const changed = await next((e) => e.realtimeInput?.text && JSON.parse(e.realtimeInput.text).frame > 1);
+    const number = JSON.parse(changed.realtimeInput.text).frame;
+    f.send({ toolCall: { functionCalls: [{ id: "gem-2", name: "computer_command", args: command(number, "done") }] } });
+    const outcome = JSON.parse(await pending);
+    assert.equal(outcome.mode, "duplex");
+    assert.equal(outcome.status, "completed");
+    assert.equal(outcome.provider, choice.provider);
+    assert.equal(f.inputs.length, 1);
+    assert.deepEqual(f.native, []);
+    f.state.gemini.hasKey = () => false;
+    await assert.rejects(f.invoke(), /unavailable/);
+    assert.deepEqual(f.ws.state.settings.computerUseModel, choice);
+  },
+);
+
 async function paired(t) {
   const f = await fixture(t),
     target = await fixture(t);
@@ -376,7 +423,9 @@ test("a single-display X11 node has no inputBounds and uses its own injector", {
   const injected = [];
   target.ws.nodeAdapters = {
     platform: "linux",
-    get screen() { return target.source; },
+    get screen() {
+      return target.source;
+    },
     injector: async (id, events) => {
       injected.push({ id, events });
       target.state.pixels = "blue";

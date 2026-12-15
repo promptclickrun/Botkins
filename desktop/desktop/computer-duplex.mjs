@@ -3,9 +3,11 @@
 import WebSocket from "ws";
 import { recordComputerUsage } from "./computer-inference.mjs";
 import { validateSelection } from "./preferences.mjs";
-import { isRealtimeVision } from "./providers/keyed/config.mjs";
+import { computerProtocol } from "./computer-models.mjs";
+export { computerProtocol };
+import { openGeminiComputer, geminiComputerText } from "./computer-gemini.mjs";
 
-export const supportsComputerDuplex = (_ws, choice) => choice?.provider === "openai-api" && isRealtimeVision(choice.model);
+export const supportsComputerDuplex = (ws, choice) => !!computerProtocol(ws, choice);
 
 const unavailable = () => new Error("The selected real-time model is unavailable. Check its connection in Model providers.");
 const interrupted = () => new Error("The real-time connection ended. Check the screen before continuing.");
@@ -33,14 +35,19 @@ function connection(ws, choice) {
 
 export async function checkRealtimeModel(ws, choice, signal) {
   signal.throwIfAborted();
-  if (!supportsComputerDuplex(ws, choice) || choice.reasoningEffort) throw unavailable();
+  const protocol = computerProtocol(ws, choice);
+  if (!protocol || choice.reasoningEffort || ws.holds?.heldFor(choice)) throw unavailable();
   const catalog = await ws.models({ computerUse: true });
   signal.throwIfAborted();
   const selected = validateSelection(
-    catalog.filter((m) => m.id === choice.model && m.vision !== false),
+    catalog.filter(
+      (m) => m.id === choice.model && m.provider === choice.provider && m.vision && m.tools && m.computerDuplex,
+    ),
     choice,
   );
-  connection(ws, selected);
+  if (protocol === "realtime-events") connection(ws, selected);
+  if (protocol === "gemini-live" && !ws.computerConnections?.voice?.hasKey("gemini")) throw unavailable();
+  if (protocol === "chatgpt-rtc" && !ws.computerConnections?.chatgpt?.computer) throw unavailable();
   return selected;
 }
 
@@ -75,26 +82,43 @@ const commandTool = {
 // Never follow redirects, reconnect, log a provider event or replay an input.
 async function connect(ws, choice, { signal, system, chatId, botId, live, onEvent, onError }) {
   signal.throwIfAborted();
-  const { url, headers } = connection(ws, choice);
+  const protocol = computerProtocol(ws, choice);
+  const subscription = protocol === "chatgpt-rtc";
+  if (!subscription && protocol !== "realtime-events") throw unavailable();
+  const { url, headers } = subscription ? {} : connection(ws, choice);
   const parent = ws.active.get(chatId)?.run;
-  const socket = new WebSocket(url, {
-    headers,
-    followRedirects: false,
-    perMessageDeflate: false,
-    maxPayload: 6_000_000,
-    handshakeTimeout: 12000,
-  });
+  const rtc = subscription && (await import("./computer-rtc.mjs"));
+  signal.throwIfAborted();
+  const socket = subscription
+    ? rtc.chatGPTEvents(ws.computerConnections.chatgpt, { signal, system })
+    : new WebSocket(url, {
+        headers,
+        followRedirects: false,
+        perMessageDeflate: false,
+        maxPayload: 6_000_000,
+        handshakeTimeout: 12000,
+      });
   const ready = Promise.withResolvers();
   let closed = false,
     configured = false,
     time = Date.now();
-  const timer = setTimeout(() => fail(), 15000);
+  const timer = setTimeout(() => fail(), subscription ? 60000 : 15000);
+  let probing = false;
   function close() {
     if (closed) return;
     closed = true;
     clearTimeout(timer);
     signal.removeEventListener("abort", close);
-    if (!configured) ready.reject(signal.aborted ? signal.reason : unavailable());
+    if (!configured)
+      ready.reject(
+        signal.aborted
+          ? signal.reason
+          : subscription
+            ? new Error(
+                "This ChatGPT session didn't confirm screen input and command support. Choose another computer-use model.",
+              )
+            : unavailable(),
+      );
     socket.terminate();
   }
   function fail() {
@@ -137,6 +161,32 @@ async function connect(ws, choice, { signal, system, chatId, botId, live, onEven
       const event = JSON.parse(bytes.toString());
       if (event.type === "error") throw interrupted();
       if (event.type === "session.updated" && !configured) {
+        if (subscription) {
+          if (probing) return;
+          // The app server can publish the initial voice configuration before
+          // acknowledging our update. Wait for the matching tools or timeout.
+          if (
+            !event.session?.output_modalities?.includes("text") ||
+            (live && !event.session?.tools?.some((t) => t.name === commandTool.name))
+          )
+            return;
+          // A voice SDP answer alone proves nothing about images. Probe with a
+          // synthetic pixel before the display loop is allowed to capture.
+          probing = true;
+          socketProbe(send);
+          return;
+        }
+        configured = true;
+        clearTimeout(timer);
+        ready.resolve({ send, item, close });
+      } else if (
+        probing &&
+        !configured &&
+        ["conversation.item.added", "conversation.item.created", "conversation.item.done"].includes(event.type) &&
+        event.item?.id === "image_probe"
+      ) {
+        if (!event.item.content?.some((part) => part.type === "input_image")) throw interrupted();
+        send({ type: "conversation.item.delete", item_id: "image_probe" });
         configured = true;
         clearTimeout(timer);
         ready.resolve({ send, item, close });
@@ -161,8 +211,16 @@ async function connect(ws, choice, { signal, system, chatId, botId, live, onEven
 
 const text = (value) => ({ type: "input_text", text: value });
 const image = (mime, data) => ({ type: "input_image", image_url: `data:${mime};base64,${data}` });
+function socketProbe(send) {
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  send({
+    type: "conversation.item.create",
+    item: { id: "image_probe", type: "message", role: "user", content: [image("image/png", pixel)] },
+  });
+}
 
 export async function openComputerDuplex(ws, choice, options) {
+  if (computerProtocol(ws, choice) === "gemini-live") return openGeminiComputer(ws, choice, options, commandTool);
   const { signal, onCommand, onError } = options;
   let active,
     pending,
@@ -210,7 +268,10 @@ export async function openComputerDuplex(ws, choice, options) {
       )
         throw interrupted();
       const command = JSON.parse(event.arguments);
-      if (command.frame !== active.frameId) throw interrupted();
+      // A provider may use a newer frame received during this response.
+      // The shared consumer checks it against the current actual display.
+      if (!Number.isSafeInteger(command.frame) || command.frame < active.frameId || command.frame > frameId)
+        throw interrupted();
       active.called = true;
       pending = event.call_id;
       Promise.resolve(onCommand(pending, command)).catch(onError);
@@ -260,6 +321,10 @@ export async function openComputerDuplex(ws, choice, options) {
 // A real-time-only default must still work with standard native tools. Ask for
 // the standard loop's JSON on that same model, without opening a live display.
 export async function* realtimeComputerText(ws, choice, options) {
+  // Standard tasks can start with a cold catalog after a restart.
+  if (!computerProtocol(ws, choice)) await ws.models({ computerUse: true });
+  await checkRealtimeModel(ws, choice, options.signal);
+  if (computerProtocol(ws, choice) === "gemini-live") return yield* geminiComputerText(ws, choice, options);
   const { signal, prompt, images = [] } = options;
   const reply = Promise.withResolvers();
   let output = "";

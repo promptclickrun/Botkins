@@ -672,7 +672,7 @@ export function controlApi(service) {
         providerName: model.providerName,
         ...(model.group && { group: model.group }),
         available: model.available !== false,
-        ...(computerUse && { computerDuplex: !!model.computerDuplex, vision: model.vision }),
+        ...(computerUse && { computerDuplex: !!model.computerDuplex, computerProbe: !!model.computerProbe, vision: model.vision }),
         ...(model.recommended && { recommended: true }),
         ...(model.fastModes && { fastModes: Object.keys(model.fastModes) }),
         efforts: model.efforts ?? [],

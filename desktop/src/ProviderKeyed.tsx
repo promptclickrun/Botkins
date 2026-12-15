@@ -245,7 +245,7 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
                 onChange={(e) => setRow(r.row, { id: e.target.value })}
               />
               <input aria-label={words.models.name + ", model " + (i + 1)} placeholder={words.models.namePlaceholder} value={r.name} autoComplete="off" onChange={(e) => setRow(r.row, { name: e.target.value })} />
-              {parts.modelApi && (
+              {parts.modelApi && r.api !== "realtime" && (
                 <select aria-label={"API, model " + (i + 1)} value={r.api} onChange={(e) => setRow(r.row, { api: e.target.value as KeyModelApi })}>
                   {MODEL_API_CHOICES.map((c) => (
                     <option key={c.value} value={c.value}>
@@ -262,7 +262,13 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
               >
                 <X size={14} />
               </button>
-              {r.api !== "decisions" && (
+              {keyed.realtime && r.api !== "decisions" && (
+                <label style={{gridColumn: "1 / -1"}}>
+                  <input type="checkbox" checked={r.api === "realtime"} onChange={e => setRow(r.row, {api: e.target.checked ? "realtime" : "completions"})} />
+                  Realtime API for screen and commands
+                </label>
+              )}
+              {r.api !== "decisions" && r.api !== "realtime" && (
                 <div className="keyed-model-efforts" role="group" aria-label={words.models.reasoning + ", model " + (i + 1)}>
                   <small>{words.models.reasoning}</small>
                   <div className="keyed-effort-chips">

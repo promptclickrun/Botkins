@@ -597,7 +597,7 @@ export const workspace = {
               const at = entry.indexOf("=");
               const model = at < 0 ? entry : entry.slice(0, at);
               const api = at < 0 ? undefined : entry.slice(at + 1);
-              if (api !== undefined && !["responses", "completions", "decisions"].includes(api)) throw usage("A model's api is responses, completions or decisions: --model " + shownText(model) + "=decisions.");
+              if (api !== undefined && !["responses", "completions", "decisions", "realtime"].includes(api)) throw usage("A model's api is responses, completions, realtime or decisions: --model " + shownText(model) + "=realtime.");
               return { id: model, ...(names.has(model) && { name: names.get(model) }), ...(effortsMap.has(model) && { efforts: effortsMap.get(model) }), ...(api && { api }) };
             });
             for (const name of names.keys()) if (!patch.models.some((model) => model.id === name)) throw usage("--model-name names " + shownText(name) + ", which no --model gives.");
@@ -723,7 +723,7 @@ export const workspace = {
         if (o["computer-use"] === "list") {
           if (o.effort !== undefined) throw usage("--effort goes with a model, not with list.");
           return void context.print(await context.client.call("models", { computerUse: true }), (models) =>
-            models.length ? table(["MODEL", "SCREEN"], models.map(m => [m.ref, !m.available ? "Unavailable" : m.computerDuplex ? "Two-way live stream" : m.vision === false ? "Standard only" : m.vision ? "Latest frame per request" : "Image support unconfirmed"])) : "No computer-use models available.");
+            models.length ? table(["MODEL", "SCREEN"], models.map(m => [m.ref, !m.available ? "Unavailable" : m.computerProbe ? "Checks on connection" : m.computerDuplex ? "Two-way live stream" : m.vision === false ? "Standard only" : m.vision ? "Latest frame per request" : "Image support unconfirmed"])) : "No computer-use models available.");
         }
         const cleared = o["computer-use"] === "none";
         if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");

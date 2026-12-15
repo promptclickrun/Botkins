@@ -224,10 +224,24 @@ export class ComputerTasks {
         const inference = adapters.inference ?? (await import("./computer-inference.mjs"));
         const transport = adapters.duplex ?? (await import("./computer-duplex.mjs"));
         const duplex = transport.supportsComputerDuplex(ws, selection);
+        const protocol = duplex && transport.computerProtocol?.(ws, selection);
+        const providerConnection =
+          protocol === "gemini-live" ? ws.computerConnections?.voice : ws.providers.byId.get(selection.provider);
+        const checkConnection = () => {
+          if (!protocol) return;
+          const available =
+            protocol === "gemini-live"
+              ? ws.computerConnections?.voice === providerConnection && providerConnection?.hasKey("gemini")
+              : ws.providers.byId.get(selection.provider) === providerConnection &&
+                ws.providers.isEnabled(providerConnection);
+          if (!available || ws.holds?.heldFor(selection))
+            throw new Error("The computer-use connection changed. Restart the task.");
+        };
         if (duplex) await transport.checkRealtimeModel(ws, selection, signal);
         else await inference.checkComputerModel(ws, selection, { vision: live, signal });
         const stream = (options) => {
           active();
+          checkConnection();
           return (duplex ? transport.realtimeComputerText : inference.streamComputerModel)(ws, selection, {
             ...options,
             botId: bot.id,
@@ -333,6 +347,7 @@ export class ComputerTasks {
             : await (adapters.openDisplay ?? (await import("./computer-display.mjs")).openComputerDisplay)(computer, {
                 signal,
                 display,
+                ...(protocol === "chatgpt-rtc" && { maxWidth: 896, quality: 43 }),
               });
           const epoch = ws.workingTab?.epoch;
           const controlled = remote
@@ -369,7 +384,10 @@ export class ComputerTasks {
             signal,
             goal,
             remote,
-            check: active,
+            check: (name) => {
+              active(name);
+              checkConnection();
+            },
             report,
             subscribe: (fn) => {
               owner.listener = fn;
@@ -378,10 +396,14 @@ export class ComputerTasks {
                 owner.listener = null;
               };
             },
-            open: (options) =>
-              duplex
+            open: (options) => {
+              active();
+              if (duplex && protocol !== transport.computerProtocol?.(ws, selection))
+                throw new Error("The live connection changed.");
+              return duplex
                 ? transport.openComputerDuplex(ws, selection, { ...options, chatId: chat.id, botId: bot.id })
-                : incrementalComputerChannel({ ...options, stream }),
+                : incrementalComputerChannel({ ...options, stream });
+            },
             judge: (state, gate) => (adapters.judge ?? judgeComputerStep)(ws, decision, bot.id, state, gate),
             approve: async (c, gate) => {
               active();

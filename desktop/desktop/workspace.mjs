@@ -214,6 +214,7 @@ import { AgentWork } from "./agent-work.mjs";
 import { NodeHost } from "./node-host.mjs";
 import { createGoalStudyPass } from "./goal-study.mjs";
 import { ComputerUse } from "./computer-use.mjs";
+import { computerCatalog, GEMINI } from "./computer-models.mjs";
 import { DeviceSimulators } from "./simulators.mjs";
 import { Interactions } from "./interactions.mjs";
 import { MAX_CONTINUATIONS, mergedPrompt, nextMove, openSteps, senderKey, takeBatch } from "./keep-moving.mjs";
@@ -1580,11 +1581,7 @@ export class Workspace {
   /** The models of every provider that is on and connected, in one list. Each entry names its provider. */
   models(options) {
     return this.providers.models(options).then((catalog) => {
-      if (options?.computerUse === true) {
-        const endpoint = this.providers.enabled().find(p => p.id === "openai-api");
-        const extra = endpoint?.snapshot?.().connected ? endpoint.computerModels?.() : null;
-        return extra?.length ? [...extra, ...catalog] : catalog;
-      }
+      if (options?.computerUse === true) return computerCatalog(this, catalog);
       return routerReady(this.state.settings) ? [...catalog, this.routerEntry(catalog)] : catalog;
     });
   }
@@ -1977,6 +1974,10 @@ export class Workspace {
   async resolveComputerUseModel(chatModel) {
     const choice = this.state.settings.computerUseModel ?? chatModel;
     const unavailable = () => new Error("That computer-use model is unavailable in your account.");
+    if (choice?.provider === GEMINI) {
+      const catalog = await this.models({ computerUse: true });
+      return validateSelection(catalog.filter(m => m.provider === GEMINI && m.id === choice.model && m.computerDuplex), choice);
+    }
     const provider = this.providers.byId.get(choice?.provider ?? this.providers.default.id);
     if (!choice?.model || !provider || !this.providers.isEnabled(provider)) throw unavailable();
     const catalog = await this.models({ computerUse: true });

@@ -27,8 +27,9 @@ export const LIVE_HELP = "Shares the selected display with the computer-use mode
 /** Shown wherever the switch is, so the model requirement is never a surprise. */
 export const LIVE_CAVEAT =
   "Needs a streaming model that reads images: the Default computer-use model, or the current chat's model when none is set. Two-way models receive changes while they respond. Other models get the latest frame with each request. Botkins never switches to another model.";
-export function computerTransport(info?: { computerDuplex?: boolean; vision?: boolean }) {
+export function computerTransport(info?: { computerDuplex?: boolean; computerProbe?: boolean; vision?: boolean }) {
   if (!info) return "";
+  if (info.computerProbe) return "Checks two-way screen support on connection";
   if (info.vision === false) return "Standard only. This model can't read images.";
   return info.computerDuplex ? "Two-way live stream" : info.vision ? "Latest frame per request" : "Image support unconfirmed";
 }

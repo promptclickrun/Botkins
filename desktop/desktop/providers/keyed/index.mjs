@@ -174,6 +174,7 @@ export class KeyedProvider extends ModelProvider {
       ...(missing && { message: missing }),
       keyed: {
         fields: [...this.spec.fields],
+        ...(this.id !== "openrouter" && { realtime: true }),
         hasKey,
         keyOptional: this.spec.keyOptional,
         config,
@@ -207,8 +208,8 @@ export class KeyedProvider extends ModelProvider {
   // Discover these on the same /models read. Never offer a WebSocket-only
   // model to chats, routing, automatic failover or the global default picker.
   computerModels() {
-    if (this.id !== "openai-api") return [];
-    const configured = (this.config().models ?? []).filter(m => m.api !== "decisions" && isRealtimeVision(m.id));
+    if (this.id !== "openai-api" && this.id !== "foundry") return [];
+    const configured = (this.config().models ?? []).filter(m => m.api === "realtime" || (m.api !== "decisions" && isRealtimeVision(m.id)));
     return [...new Set([...configured.map(m => m.id), ...(this.realtimeIds ?? [])])].map(id => ({
       id, name: configured.find(m => m.id === id)?.name || id, efforts: [], vision: true, tools: true, available: true,
       provider: this.id, providerName: this.name, computerDuplex: true, description: "Two-way live screen and commands",
@@ -219,7 +220,7 @@ export class KeyedProvider extends ModelProvider {
     const config = this.config();
     // Decision models (`api: "decisions"` or known decision-only names) never hold a chat: they belong in the Decision model picker only.
     const configured = (config.models ?? [])
-      .filter((model) => model.api !== "decisions" && !DECISION_ID.test(model.id) && !(this.id === "openai-api" && isRealtimeVision(model.id)))
+      .filter((model) => model.api !== "decisions" && model.api !== "realtime" && !DECISION_ID.test(model.id) && !isRealtimeVision(model.id))
       .map((model) => this.entry(model.id, model, config));
     if (this.id === "foundry") return configured;
     // The server's own list (ids only), with the configured models over it.
@@ -265,11 +266,19 @@ export class KeyedProvider extends ModelProvider {
     // A decision model (`output_modalities` naming decisions, "decision-routing-v1") never holds a chat: it is offered in the Decision model picker only.
     const raw = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
     if (this.id === "openai-api" && config.baseUrl === this.config().baseUrl) {
-      this.realtimeIds = raw.filter(m => typeof m === "string" || (m && !decisionOnly(m) && m.capabilities?.vision !== false &&
-        !(Date.parse(m.deprecation?.inference ?? "") < Date.now()) && (!Array.isArray(m.input_modalities) || m.input_modalities.includes("image"))))
-        .map(m => typeof m === "string" ? m : m.id).filter(isRealtimeVision).slice(0, 32);
+      this.realtimeIds = raw.filter(m => {
+        if (typeof m === "string") return isRealtimeVision(m);
+        if (!m || typeof m.id !== "string" || !/^[\w.:/@+~-]{1,128}$/.test(m.id) || decisionOnly(m) || Date.parse(m.deprecation?.inference ?? "") < Date.now()) return false;
+        const inputs = m.input_modalities ?? m.architecture?.input_modalities;
+        const caps = m.capabilities ?? {};
+        if (caps.vision === false || caps.tools === false || caps.function_calling === false || caps.realtime === false || (Array.isArray(inputs) && !inputs.includes("image")) || (caps.protocol && caps.protocol !== "openai-realtime")) return false;
+        // Compatible endpoints can advertise their own deployment IDs. A name
+        // or a streaming text flag alone cannot confer image or tool support.
+        return isRealtimeVision(m.id) || (caps.realtime === true && (caps.vision === true || (Array.isArray(inputs) && inputs.includes("image"))) &&
+          (caps.function_calling === true || caps.tools === true));
+      }).map(m => typeof m === "string" ? m : m.id).slice(0, 32);
     }
-    const items = raw.filter((item) => typeof item === "string" || (chats(item) && !decisionOnly(item)));
+    const items = raw.filter((item) => typeof item === "string" || (chats(item) && !decisionOnly(item) && (!this.realtimeIds?.includes(item.id) || item.capabilities?.chat_completion === true)));
     const seen = new Map();
     for (const item of items) {
       const id = typeof item === "string" ? item : item?.id;

@@ -237,6 +237,9 @@ export async function runComputerStream({
     if (upload) return;
     upload = (async () => {
       while (queued && !live.aborted) {
+        // Select pixels after the pacing delay so overwritten frames never
+        // leave the host and a permission change can still stop this upload.
+        if (channel.waitForFrame) await channel.waitForFrame();
         const next = queued;
         queued = null;
         guard();
@@ -278,9 +281,15 @@ export async function runComputerStream({
   };
   const reply = async (id, value) => {
     if (changing) await steering;
-    if (upload) await upload;
+    // A paced video uploader may still be sending changes. A function reply
+    // is independent of video and should never queue behind a moving screen.
+    if (upload && !channel.paced) await upload;
     guard();
-    await channel.result(id, { ...value, frame: published });
+    await channel.result(id, {
+      ...value,
+      frame: published,
+      ...(channel.paced && published !== latest?.id && { waitForNextFrame: true }),
+    });
   };
   const run = async (id, c, rev) => {
     guard();
@@ -394,6 +403,8 @@ export async function runComputerStream({
         .then(async () => {
           if (rev !== revision) return;
           await fresh(true);
+          // Pause only the observer while the correction is being paired
+          // with its frame. No command can use pre-correction observations.
           await upload;
           guard();
           if (rev !== revision) return;
@@ -408,6 +419,7 @@ export async function runComputerStream({
       while (!live.aborted) {
         const ms = unchanged >= 4 ? idleInterval : interval;
         await delay(remote ? Math.max(ms, 450) : ms, undefined, { signal: live });
+        if (changing) continue;
         await capture();
       }
     })().catch(fail);

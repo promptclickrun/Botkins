@@ -2203,6 +2203,11 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // bundled ptts and sherpa-onnx (`local`), their install and preview (`localModels`), and Codex live voice.
     voice: {
       local: localSpeech,
+      onGeminiConnectionChanged: () => {
+        workspace.computerUse.sessions.providerChanged("gemini-live");
+        workspace.providerRevision++;
+        workspace.notify();
+      },
       localModels: {
         list: () => localSpeech.store.list(),
         plan: (id) => localSpeech.store.plan(id),
@@ -2261,6 +2266,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     const name = link.status().devices.find((d) => d.id === device)?.name ?? "A phone";
     notifier.show({ title: name + " is viewing this screen", body: "Stop it in Settings › Phone." });
   });
+  workspace.computerConnections = { voice: link.voice, chatgpt: codexVoice };
   workspace.nodeAdapters = {
     // Preserve optional capabilities: managed X11 intentionally has no
     // inputBounds method, while a multi-monitor desktop must supply one.

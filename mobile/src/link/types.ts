@@ -91,6 +91,7 @@ export type ModelChoice = { model: string; provider?: string; source?: string; r
 export type FastMode = "off" | "fast" | "ultrafast";
 export type ModelInfo = {
   computerDuplex?: boolean;
+  computerProbe?: boolean;
   fastModes?: Partial<Record<Exclude<FastMode, "off">, string>>;
   id: string;
   /** For a family alias ("opus"), the concrete model it stands for today ("claude-opus-5-5"). */
@@ -143,13 +144,14 @@ export type HarnessStatus = {
 /** Which of OpenAI's APIs a model is spoken to in ("keyed-providers-v1"). */
 export type KeyApi = "responses" | "completions";
 /** Per-model API mode, including "decisions" for System One / Decisions models. */
-export type KeyModelApi = KeyApi | "decisions";
+export type KeyModelApi = KeyApi | "decisions" | "realtime";
 /** A model a person names for Azure Foundry (a deployment) or an OpenAI endpoint. */
 export type KeyedModel = { id: string; name?: string; api?: KeyModelApi; contextWindow?: number; maxOutput?: number; efforts?: string[] };
 /** The settings of OpenRouter (none), Azure Foundry and an OpenAI endpoint. Never a key. */
 export type KeyedConfig = { name?: string; endpoint?: string; baseUrl?: string; api?: KeyApi; apiVersion?: string; models?: KeyedModel[] };
 /** What the app shows for a provider that answers on a key (`ProviderStatus.keyed`; its `signIn` is "key"). */
 export type KeyedProvider = {
+  realtime?: boolean;
   /** The settings this provider takes. OpenRouter: none; Azure Foundry: name, endpoint, apiVersion, models; an OpenAI endpoint: name, baseUrl, api, models. */
   fields: Array<"name" | "endpoint" | "baseUrl" | "api" | "apiVersion" | "models">;
   /** A key is kept on the computer (it is never sent back). */

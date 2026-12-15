@@ -1875,6 +1875,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
   // Manual model refresh ("models-refresh-v1") probes the owner's configured providers: owner only.
   if (method === "models" && args[0] && typeof args[0] === "object" && Boolean(args[0].refresh)) return "Only the owner can refresh models.";
+  if (method === "models" && args[0]?.computerUse) return "Only the owner can list computer-use connections.";
   if (method === "setModel" && args[0] === "decision") return "Only the owner can choose a decision model.";
   if (method === "setModel" && args[0] === "upkeep") return "Only the owner can choose an upkeep model.";
   // Botkins Router ("model-router-v1") spends the owner's whole pool: a member may choose it for a chat or a bot they can see, never as a host default.

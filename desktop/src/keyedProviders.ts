@@ -139,8 +139,8 @@ export function configFromForm(keyed: Pick<KeyedProvider, "fields">, form: Keyed
       .map((r) => ({
         id: r.id.trim(),
         ...(r.name.trim() && { name: r.name.trim() }),
-        ...(parts.modelApi && { api: r.api }),
-        ...(r.api !== "decisions" && r.efforts.length > 0 && { efforts: [...r.efforts] }),
+        ...((parts.modelApi || r.api === "realtime") && { api: r.api }),
+        ...(r.api !== "decisions" && r.api !== "realtime" && r.efforts.length > 0 && { efforts: [...r.efforts] }),
         ...r.extra,
       }));
   return config;
