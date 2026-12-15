@@ -612,6 +612,7 @@ for (const [label, ScreenClass] of [["link-host", HostScreen], ["desktop", Deskt
     let level = 0;
     const seenSizes: { maxWidth: number; quality: number }[] = [];
     const screen = new ScreenClass({
+      dirs: [],
       mode: () => "view",
       paired: () => true,
       pressure: () => ({ level, congested }),
