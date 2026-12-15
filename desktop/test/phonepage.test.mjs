@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LinkHost, qrPath, REMOTE_METHODS } from "../desktop/link/index.mjs";
-import { DEFAULT_RELAY_URL, hostOffer } from "../desktop/link/relay.mjs";
+import { hostOffer } from "../desktop/link/relay.mjs";
 import { phonePage } from "../desktop/phonepage.mjs";
 
 const folders = [];
@@ -91,17 +91,19 @@ const saved = (dir) => {
 /** True while a computer's socket sits in a place on the relay. */
 const seated = (relay, room) => !!relay.hostOf(room);
 
-test("away from home is off until the person turns it on, and the page is told nothing about a key", async (t) => {
+test("a new computer advertises the relay with phone access and honors opt-out after a restart", async (t) => {
   const { page, link, dir } = computer(t);
   assert.deepEqual(page.phoneLink().relay, { enabled: false, connected: false });
   await page.setPhoneLink(true);
-  assert.deepEqual(page.phoneLink().relay, { enabled: false, connected: false }, "turning phone access on doesn't turn it on");
-  assert.notEqual(saved(dir).relay?.enabled, true);
-  // The real relay's address is the link's own default, so the app passes none.
-  assert.equal(DEFAULT_RELAY_URL, "https://relay.botkins.app");
-  // With it off, a pairing code is for a phone on this network: it carries no relay entry.
-  assert.ok(!page.startPhonePairing().pairing.url.includes("relay"));
+  await until(() => page.phoneLink().relay.connected, "the default relay connection");
+  assert.ok(decodeURIComponent(page.startPhonePairing().pairing.url).includes("relay!"));
   link.cancelPairing();
+  page.setPhoneRelay(false);
+  await link.stop();
+  const again = computer(t, dir);
+  await again.link.start();
+  assert.deepEqual(again.page.phoneLink().relay, { enabled: false, connected: false });
+  assert.ok(!again.page.startPhonePairing().pairing.url.includes("relay"));
 });
 
 test("on connects and says so, off closes it, and both are saved", async (t) => {
@@ -135,9 +137,8 @@ test("on connects and says so, off closes it, and both are saved", async (t) => 
 
 test("while the relay can't be reached the page is told it is on and not connected, and the link keeps trying", async (t) => {
   const { page, relay, time } = computer(t);
-  await page.setPhoneLink(true);
   relay.down = true;
-  page.setPhoneRelay(true);
+  await page.setPhoneLink(true);
   await tick(30);
   assert.deepEqual(page.phoneLink().relay, { enabled: true, connected: false }, "Connecting…");
   relay.down = false;
@@ -209,6 +210,7 @@ test("another computer in this computer's place shows as taken, and Reset gives 
 test("Reset with away from home off still makes a new place, and connects nothing", async (t) => {
   const { page, link, relay } = computer(t);
   await page.setPhoneLink(true);
+  page.setPhoneRelay(false);
   const before = link.store.relayKey().publicKey;
   const status = page.resetPhoneRelay();
   assert.deepEqual(status.relay, { enabled: false, connected: false });
