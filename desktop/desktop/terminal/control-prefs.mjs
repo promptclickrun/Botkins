@@ -117,6 +117,7 @@ export const PREFERENCES = {
   "chatDisplay.highlight": switches("Syntax highlight code blocks"),
   "chatDisplay.wrapCode": switches("Wrap long lines in code blocks"),
   "chatDisplay.timestamps": switches("Show timestamps under messages"),
+  "chatDisplay.realtimeReactions": switches("Deliver emoji reactions immediately instead of with the next message"),
   "chatDisplay.usageLine": switches("Show a faint line of tokens and cost under each finished reply"),
   "chatDisplay.usageLineShows": choice(CHAT_USAGE_LINES, "What the usage line under a reply shows: tokens, or cost (tokens and cost)"),
   carouselOrder: { type: "ids", about: "Synced agent carousel order (bot IDs or hostId::botId refs), comma-separated or none" },

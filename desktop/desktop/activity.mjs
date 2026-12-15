@@ -50,6 +50,29 @@ export function markBridgeManaged(run) {
 export function isLookupToolName(name) {
   return LOOKUP_TOOLS.has(String(name || "").toLowerCase());
 }
+export function isReactionStep({ name, source }) {
+  return (!source || source === "botkins") && /^(?:mcp__botkins__|botkins[_-])?react$/.test(name);
+}
+
+export function isReactionCall(data) {
+  const name = data.mcpToolName || data.toolName;
+  if (!isToolCallWrapper(name, data.mcpServerName)) return isReactionStep({ name, source: data.mcpServerName });
+  const calls = unpackToolCallArgs(data.arguments);
+  return calls.length > 0 && calls.every(isReactionStep);
+}
+
+export function visibleActivity(run) {
+  const strip = item => {
+    if (!item.steps?.some(isReactionStep)) return item;
+    const steps = item.steps.filter(step => !isReactionStep(step));
+    const usedTools = item.usedTools?.filter(name => !isReactionStep({ name }) || steps.some(step => step.name === name));
+    return { ...item, steps, usedTools };
+  };
+  const visible = strip(run);
+  if (!run.teamwork?.some(ask => ask.steps?.some(isReactionStep))) return visible;
+  return { ...visible, teamwork: run.teamwork.map(strip) };
+}
+
 function isToolCallWrapper(name, source) {
   return !source && String(name || "").toLowerCase() === "tool_call";
 }

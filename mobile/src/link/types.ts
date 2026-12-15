@@ -2326,6 +2326,7 @@ export type Preferences = {
     highlight?: boolean;
     wrapCode?: boolean;
     timestamps?: boolean;
+    realtimeReactions?: boolean;
     /** The usage line under each reply ("usage-cost-v2"): off by default. */
     usageLine?: boolean;
     usageLineShows?: "tokens" | "cost";

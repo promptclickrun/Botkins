@@ -108,6 +108,16 @@ async function chatSettings(t, projects = []) {
   return { screen, open, chat, changes };
 }
 
+test("Chat settings explain deferred reactions and undo the switch", async t => {
+  const { screen, changes } = await chatSettings(t);
+  const row = () => screen.root.root.findByProps({ title: "Real-time emoji reactions" }).props;
+  assert.match(row().subtitle, /with your next message/);
+  await act(async () => { row().onToggle(false); await settle(); });
+  assert.equal(row().toggled, false);
+  await act(async () => { changes.undoChange(changes.useChanges.getState().items[0]); await settle(); });
+  assert.equal(row().toggled, true);
+});
+
 test("Chat settings save one computer-qualified default on this phone and let No project clear it", async t => {
   const projects = ["A", "B"].map(host => ({ id: "p", name: "Work", ref: scopeId(host, "p"), hostName: host }));
   const { screen, open, changes } = await chatSettings(t, projects);

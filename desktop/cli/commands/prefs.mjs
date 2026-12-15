@@ -104,6 +104,7 @@ const KEYS = [
   ["chatDisplay.highlight", "on | off", "Syntax highlight code blocks"],
   ["chatDisplay.wrapCode", "on | off", "Wrap long lines in code blocks"],
   ["chatDisplay.timestamps", "on | off", "Show timestamps under messages"],
+  ["chatDisplay.realtimeReactions", "on | off", "Deliver emoji reactions immediately instead of with the next message"],
   ["chatDisplay.usageLine", "on | off", "Show a faint line of tokens and cost under each finished reply"],
   ["chatDisplay.usageLineShows", "tokens | cost", "What the usage line under a reply shows: tokens, or cost (tokens and cost)"],
   ["carouselOrder", "id,id | none", "Synced agent carousel order (bot IDs or hostId::botId refs)"],

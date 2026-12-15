@@ -2239,6 +2239,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     }),
     log: (message) => console.log(message),
   });
+  workspace.reactionTurns.memberPreference = id => link.store.data.team?.views?.[id]?.chatDisplay?.realtimeReactions;
+  link.on("reactionPreference", id => workspace.reactionTurns.resume("member:" + id));
   // A phone that starts watching this screen is always announced, whatever the notification settings.
   // The link's key was opened with the earlier keychain entry: saved now, it is under Botkins' own,
   // and the next start needs no help. (A link that is locked saves nothing.)

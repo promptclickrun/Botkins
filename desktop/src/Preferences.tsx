@@ -923,6 +923,12 @@ export function ChatDisplaySettings({
         onChange={syncTools}
       />
       <SwitchRow
+        label="Real-time emoji reactions"
+        help="When off, your bot sees reactions with your next message."
+        checked={settings.chatDisplay?.realtimeReactions !== false}
+        onChange={(realtimeReactions) => void change({ chatDisplay: { realtimeReactions } }).catch(fail)}
+      />
+      <SwitchRow
         label="Show routine chats"
         help="List chats that routines start."
         checked={!!settings.showRoutineChats}
