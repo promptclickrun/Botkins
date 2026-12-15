@@ -972,6 +972,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const hasTodos = !!todos?.length;
 
   const clearSentDraft = (fromComposer: boolean) => {
+    if (fromComposer) input.current?.clear();
     setText("");
     if (fromComposer && !useChatPrefs.getState().keepKeyboardOpenAfterSend) input.current?.blur();
   };
