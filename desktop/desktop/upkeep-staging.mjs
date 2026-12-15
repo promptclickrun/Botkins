@@ -2319,8 +2319,9 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
 
       // Rule 5: Profile files through unattendedWrite + BUDGET (never IDENTITY.md, already blocked in classifyTarget).
       if (meta.isProfile) {
-        const added = addedLinesByBot?.(meta.botId) ?? (ws?.hillClimber?.ledger?.(meta.botId, Infinity)?.map((c) => c.change) ?? []);
-        const err = unattendedWrite(meta.profileFile, before, text, added);
+        // A historical ledger entry is not permission to delete it. Only this retro's confirmed undo qualifies.
+        const undoLines = addedLinesByBot?.(meta.botId, meta.profileFile, before) ?? [];
+        const err = unattendedWrite(meta.profileFile, before, text, undoLines);
         if (err) {
           const code = /Only .* may change/.test(err)
             ? "disallowed-file"

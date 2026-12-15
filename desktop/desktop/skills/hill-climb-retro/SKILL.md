@@ -19,18 +19,20 @@ For an explicit request in the owner's chat, start now. Read `hill_settings` wit
 - **Quick capture**: the person just stated a rule or corrected you. Finish their request first. Check `hill_score` and `memory_read`. Use `profile_read` as needed to check for duplicates. If memory or a profile file already covers the rule, skip it. If the single right target file already has an open change being watched, leave it for the next review instead of writing into a different file. Otherwise make that one change in the right file, read it back, and `hill_log` it. Never more than one capture per correction.
 - **Full retro**: the person asked, or a review was started for you. Run the loop below.
 
+`profile_write` replaces the whole file. Pass `file` and the complete `text`, not just the new line. If your copy is partial, use `profile_read` to see the rest. In an unattended review, preserve all current lines, including kept lines, except the exact line scored `revert` for that file. Leave out anything the person removed, even during an undo. If a write is refused, skip it or propose the edit with `hill_propose`. Never log a refused write or mark it reverted.
+
 ## Full retro
 
 1. **Score what's open.** `hill_score`. For each verdict:
    - `keep`: `hill_verdict` kept.
-   - `revert`: undo it with its `undo` field (put back the old text, take out the line, `memory_forget`), read the target back, then `hill_verdict` reverted with a short note. A learned skill (`skill:<name>`) is put back by Botkins itself when you record the revert.
+   - `revert`: follow `undo`. For an unattended profile edit, remove only the logged line and verify the result. If the person already removed it, skip `profile_write`. In either case, call `hill_verdict` with that change's ID, `reverted` and a short note. If Botkins cannot safely identify an older line, leave the file unchanged and close the trial as `kept` with a note explaining why. Never guess from a shortened description. Botkins restores a learned skill (`skill:<name>`) when you record its revert.
    - `wait`: leave it. Never stack a second change on a target that is still being watched, and never route a lesson into a different file to work around a watched target.
 2. **Gather.** `hill_pending` lists unreviewed signals grouped by pattern, with counts, chats and samples. Read at most three chats with `hill_digest`. Check `memory_read` and `skill_list`, then use `skill_read` for skills that touch the lesson. Use `profile_read` if you need a file's current text.
 3. **Find lessons.** A lesson is a pattern, not an incident. Keep it when at least one holds: the person stated it as a rule; the same correction or failure came back (3 times in 2 chats is the bar); one mistake was costly (wrong recipient, lost work). Drop one-offs, moods and anything about a single task.
 4. **Route each lesson** (below). If the lesson is already stored in any file, do not copy it into another file: update the existing entry in place if it needs sharpening, or skip it if it already covers the case.
-5. **Change it.** Short and concrete, written as an instruction you could follow cold: "Give times in Central" beats "the person cares about time zones". For a profile file, pass `file` and the full `text` to `profile_write`, including every line you want to keep.
+5. **Change it.** Short and concrete, written as an instruction you could follow cold: "Give times in Central" beats "the person cares about time zones".
 6. **Verify.** Read the target back. Check it doesn't contradict or duplicate another line across `memory` and your profile files.
-7. **Log.** `hill_log` with target, change, why (quote the person), watch and undo.
+7. **Log.** `hill_log` with target, change, why (quote the person), watch and undo. For a profile addition, use the exact new line, including its bullet, as `change`.
    - `watch` is a case-insensitive regex for the signals this change should stop (`gmail.*401`, `central|time ?zone`). It makes the score specific. Skip it only when there is no clear signal.
    - `undo` restores the old state: the exact text replaced, "remove the line starting 'Give times'", or "memory_forget 'Central'".
    - `pattern` is the `hill_pending` key the change answers. For a learned skill it lets Botkins offer the skill to every bot once it has helped and other bots hit the same pattern.
