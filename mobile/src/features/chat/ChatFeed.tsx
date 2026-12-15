@@ -242,6 +242,9 @@ export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, o
           <EdgeFree>
             <LegendList<FeedRow>
               ref={list}
+              // UIKit treats empty navigation-bar space as a scroll-to-top target too.
+              // Opt out on the transcript itself, including sheets and split panes.
+              scrollsToTop={false}
               data={rows}
               extraData={extra}
               renderItem={renderItem}

@@ -153,6 +153,9 @@ function TypingRow({ label }: { label: string }) {
   );
 }
 
+// Outside iOS the guard is a Fragment, so use a View to preserve title layout.
+const ChatTitleSlot = Platform.OS === "ios" ? ScrollToTopGuard : View;
+
 // UIKit can give a long title a slot that starts under the glass Back button.
 // Keep clearance inside the slot so the text, not the face, yields to the meter.
 const nativeChatTitleStyle = {
@@ -1347,15 +1350,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   ) : (
     <Stack.Screen
       options={{
-        // Keep control taps out of the iOS scroll-to-top gesture, leaving empty bar space active.
-        headerTitle: () => {
-          // The title slot shrinks as the context label grows. iOS also insets the buttons inside their glass.
-          return (
-              <View style={nativeChatTitleStyle}>
-              {bot && !group ? <ScrollToTopGuard>{title}</ScrollToTopGuard> : title}
-            </View>
-          );
-        },
+        headerTitle: () => <ChatTitleSlot style={nativeChatTitleStyle}>{title}</ChatTitleSlot>,
         headerRight: () => <ScrollToTopGuard>{barEnd}</ScrollToTopGuard>,
         headerTransparent: false,
         headerStyle: { backgroundColor: colors.canvas },

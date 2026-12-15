@@ -82,15 +82,16 @@ test("the native chat header guards the bot name and right-hand controls from sc
   const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
   assert.ok(headerTitle);
   // The native title must leave space on both sides before live usage arrives.
-  assert.match(headerTitle, /<View style=\{nativeChatTitleStyle\}>/);
+  assert.match(headerTitle, /<ChatTitleSlot style=\{nativeChatTitleStyle\}>\{title\}<\/ChatTitleSlot>/);
   const slot = screen.match(/const nativeChatTitleStyle = \{(.*?)\} as const/s)?.[1];
   assert.ok(slot);
   assert.match(slot, /flexShrink: 1/);
   assert.match(slot, /paddingStart: Platform.OS === "ios" \? space.md : 0/);
   assert.match(slot, /paddingEnd: Platform.OS === "ios" \? space.xxl : space.sm/);
   assert.match(screen, /const title = <ChatTitle\b/);
-  // A project chat with one bot also opens its bot page.
-  assert.match(headerTitle, /bot && !group\s*\?\s*<ScrollToTopGuard>\{title\}<\/ScrollToTopGuard>\s*:\s*title/);
+  // The entire slot, including its padding, is protected for groups and single bots alike.
+  assert.match(screen, /const ChatTitleSlot = Platform.OS === "ios" \? ScrollToTopGuard : View/);
+  assert.doesNotMatch(headerTitle, /bot && !group/);
 });
 
 test("the header countdown leaves room for the title and names the cache for screen readers", async (t) => {
