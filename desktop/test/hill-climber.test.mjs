@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
+import { readProfile, setBotProfileFile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { classify, crossFileDuplicate, errorClass, judge, learnedSkillText, patternKey, scrub, unattendedWrite } from "../desktop/hill-climber.mjs";
 
@@ -1058,6 +1058,120 @@ function directProfileRetro(t, existing) {
   const call = (name, args) => JSON.parse(tools.find(tool => tool.name === name).handler(args));
   return { ws, hc, job, call };
 }
+
+// Log a real addition, then score it in a second review. The fallback has no session to call report for it.
+async function occurrenceTrial(t, mode, original, written) {
+  const file = "AGENTS.md";
+  let body;
+  const fixture = profileRetro(t, call => body(call));
+  const { ws, hc, path, run } = fixture;
+  const review = async (fn) => {
+    if (mode === "staged") {
+      body = fn;
+      return run();
+    }
+    const { call, job } = directProfileRetro(t, fixture);
+    await fn(async (...args) => call(...args));
+    hc.report("pip", job);
+    return job;
+  };
+  const feed = () => ws.board.items.filter(item => item.kind === "feed" && item.botId === "pip").map(item => item.body);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() - 3 * DAY });
+  writeFileSync(path, original);
+  const first = await review(async (call) => {
+    await call("profile_write", { file, text: written });
+    await call("hill_log", { target: file, change: "- Verify dates.", why: "test", watch: "dates" });
+  });
+  if (mode === "staged") assert.ok(first.promoteId);
+  assert.equal(readFileSync(path, "utf8"), written);
+  assert.equal(feed().length, 1);
+  t.mock.timers.tick(3 * DAY);
+  scoreForDates(hc);
+  const [trial] = hc.score("pip");
+  assert.equal(trial.verdict, "revert");
+  return { ws, hc, path, review, feed, id: trial.id };
+}
+
+for (const mode of ["staged", "direct"]) {
+  const file = "AGENTS.md";
+  const drafts = "## Drafts\n";
+  const final = "## Final reports\n";
+  const line = "- Verify dates.\n";
+  const both = drafts + line + final + line;
+
+  for (const lostCopy of [false, true]) {
+    const scenario = lostCopy ? "a copy disappeared after profile_read" : "identical rules occupy different sections";
+    test(`${mode} undo leaves the profile, ledger and Feed intact when ${scenario}`, async (t) => {
+      const initial = lostCopy ? drafts + final : drafts + line + final;
+      const logged = lostCopy ? drafts + line + final : both;
+      const { ws, hc, path, review, feed, id } = await occurrenceTrial(t, mode, initial, logged);
+      const before = hc.ledgerRows("pip");
+      const posts = feed();
+      const remaining = drafts + final + line;
+      if (lostCopy) setBotProfileFile(ws, "pip", file, logged, both);
+      const errors = [];
+      const job = await review(async (call) => {
+        assert.equal((await call("profile_read", { file })).text, both);
+        if (lostCopy) {
+          setBotProfileFile(ws, "pip", file, both, remaining);
+          assert.equal((await call("profile_read", { file })).text, remaining);
+        }
+        // Let the session finish even on refusal so the test observes what promotion actually persisted.
+        await call("profile_write", { file, text: lostCopy ? drafts + final : remaining }).catch(e => errors.push(e.message));
+        await call("hill_verdict", { id, verdict: "reverted" }).catch(e => errors.push(e.message));
+      });
+      assert.equal(readFileSync(path, "utf8"), lostCopy ? remaining : both);
+      assert.deepEqual(hc.ledgerRows("pip"), before);
+      assert.deepEqual(feed(), posts);
+      assert.equal(job.promoteId, undefined);
+      assert.deepEqual(job.writes, []);
+      assert.equal(errors.length, 2);
+      assert.match(errors[0], /kept/);
+      assert.match(errors[1], /kept/);
+      await review(async (call) => {
+        if (!lostCopy) await assert.rejects(call("profile_write", { file, text: drafts + line + final }), /kept/);
+        await call("hill_verdict", { id, verdict: "kept", note: "Cannot distinguish identical copies." });
+      });
+      assert.equal(hc.ledger("pip")[0].verdict, "kept");
+      assert.equal(readFileSync(path, "utf8"), lostCopy ? remaining : both);
+      assert.deepEqual(feed(), posts);
+      assert.equal(hc.gate("pip", Date.now() + DAY), null);
+    });
+  }
+
+  test(`${mode} undo removes one equivalent adjacent copy without moving the other lines`, async (t) => {
+    const original = drafts + line + final;
+    const written = drafts + line + line + final;
+    const { hc, path, review, feed, id } = await occurrenceTrial(t, mode, original, written);
+    const job = await review(async (call) => {
+      await assert.rejects(call("profile_write", { file, text: final + drafts + line }), /undo/);
+      await assert.rejects(call("hill_verdict", { id, verdict: "reverted" }), /undo/);
+      await call("profile_write", { file, text: original });
+      await call("hill_verdict", { id, verdict: "reverted" });
+      await assert.rejects(call("profile_write", { file, text: final + drafts + line }), /undo/, "a second write cannot reorder the surviving copy");
+    });
+    if (mode === "staged") assert.ok(job.promoteId);
+    assert.equal(readFileSync(path, "utf8"), original);
+    assert.equal(hc.ledger("pip")[0].verdict, "reverted");
+    assert.equal(feed().length, 2);
+    assert.equal(feed().filter(body => body.includes("Took back: - Verify dates.")).length, 1);
+  });
+}
+
+test("single-line undo preserves blank rows, line terminators and the position of a unique trial", () => {
+  const line = "- Verify dates.";
+  const check = (before, after) => unattendedWrite("AGENTS.md", before, after, [line]);
+  const head = "## Drafts\r\n\r\n";
+  const end = "## Final reports\r\n";
+  const before = head + line + "\r\n" + end;
+  assert.equal(check(before, head + end), null);
+  assert.match(check(before, end + head), /undo/);
+  assert.match(check(before, (head + end).replaceAll("\r", "")), /undo/);
+  assert.match(check(before, head.trimEnd() + "\r\n" + end), /undo/);
+  assert.match(check(line + "\r\n" + line + "\n", line + "\n"), /kept/);
+  assert.equal(check(line + "\n" + line, line), null);
+  assert.equal(check(head + (line + "\r\n").repeat(3) + end, head + (line + "\r\n").repeat(2) + end), null);
+});
 
 test("the direct retro fallback protects kept and owner-deleted lines without requiring a read", (t) => {
   const { ws, hc, job, call } = directProfileRetro(t);

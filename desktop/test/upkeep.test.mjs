@@ -2335,6 +2335,26 @@ test("profile promotion without an explicit undo cannot use a historical ledger 
   assert.deepEqual(result.ledgerRow.changes, []);
 });
 
+test("profile promotion independently refuses ambiguous or reordered removals even with an authorized line", async (t) => {
+  const { ws } = setupWorkspace(t);
+  const path = "files/pip/AGENTS.md";
+  const line = "- Verify dates.";
+  mkdirSync(join(ws.dir, "files", "pip"), { recursive: true });
+  for (const [original, content] of [
+    [`## Drafts\n${line}\n## Final\n${line}\n`, `## Drafts\n## Final\n${line}\n`],
+    [`## Drafts\n${line}\n\n${line}\n`, `## Drafts\n${line}\n\n`],
+    [`## Drafts\n${line}\n## Final\n`, "## Final\n## Drafts\n"],
+  ]) {
+    writeFileSync(join(ws.dir, path), original);
+    const { runDir } = stageChangeSet(ws, { passId: "hill-climber", botId: "pip", targets: [{ path, content }] });
+    const result = await promoteStaged(ws, runDir, { addedLinesByBot: () => [line] });
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /profile-unattended/);
+    assert.equal(readFileSync(join(ws.dir, path), "utf8"), original);
+    assert.deepEqual(result.ledgerRow.changes, []);
+  }
+});
+
 test("Sentinel 7: mixed stale/fresh Hill Climber retro rejects atomically with zero partial writes or side effects", async (t) => {
   const dir = join(tempDir(t), "data");
   let ws;

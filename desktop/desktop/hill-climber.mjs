@@ -365,22 +365,22 @@ function addedProfileLine(additions, change) {
   if (matches.length === 1) return matches[0];
 }
 
-// Return the one removable line, or undefined if the owner already removed it. An ambiguous old
-// description is neither evidence of absence nor permission to remove the closest-looking line.
+const UNCERTAIN_UNDO = "Cannot safely undo this profile change. Leave the file unchanged and use hill_verdict kept with a note explaining why.";
+
+// Resolve the trial text, not its position. No match means the owner already removed it.
 function profileUndoLine(change, lines, ledger = [], seen) {
-  const uncertain = "Cannot safely undo this profile change. Leave the file unchanged and use hill_verdict kept with a note explaining why.";
   if (Object.hasOwn(change, "profileIdentity")) {
     const { hash, bodyHash, copies } = change.profileIdentity ?? {};
-    if (!/^[a-f0-9]{64}$/.test(hash) || !Number.isInteger(copies) || copies < 1) throw new Error(uncertain);
+    if (!/^[a-f0-9]{64}$/.test(hash) || !Number.isInteger(copies) || copies < 1) throw new Error(UNCERTAIN_UNDO);
     const matches = lines.filter((line) => profileLineHash(change, line) === hash);
     // If a copy disappeared, the remaining identical lines could all belong to the owner.
-    if (matches.length && matches.length < copies) throw new Error(uncertain);
+    if (matches.length && matches.length < Math.max(copies, seen?.get(matches[0]) ?? 0)) throw new Error(UNCERTAIN_UNDO);
     // A marker-only edit can veto an absence verdict. It never authorizes a removal.
-    if (!matches.length && lines.some((line) => profileLineHash(change, withoutBullet(line)) === (bodyHash ?? hash))) throw new Error(uncertain);
+    if (!matches.length && lines.some((line) => profileLineHash(change, withoutBullet(line)) === (bodyHash ?? hash))) throw new Error(UNCERTAIN_UNDO);
     return matches[0];
   }
   const label = change.change;
-  if (!label || label.length >= 600 || label.includes("[redacted]")) throw new Error(uncertain);
+  if (!label || label.length >= 600 || label.includes("[redacted]")) throw new Error(UNCERTAIN_UNDO);
   // Normalization can rule out a legacy undo, but can never authorize one. Compare the body
   // before clipping so a missing list marker doesn't consume two characters of the old label.
   const body = withoutBullet(label);
@@ -390,15 +390,35 @@ function profileUndoLine(change, lines, ledger = [], seen) {
   const [candidate] = candidates;
   const literal = candidates.every((line) => line === label);
   const missingBullet = body === label && candidates.length === 1 && candidate === "- " + label;
-  if (!literal && !missingBullet) throw new Error(uncertain);
+  if (!literal && !missingBullet) throw new Error(UNCERTAIN_UNDO);
   // A lone match is still unsafe if it was kept or if we saw the person replace the original.
   const file = targetKey(change.target);
-  if (ledger.some((c) => c.verdict === "kept" && targetKey(c.target) === file && withoutBullet(c.change) === body)) throw new Error(uncertain);
+  if (ledger.some((c) => c.verdict === "kept" && targetKey(c.target) === file && withoutBullet(c.change) === body)) throw new Error(UNCERTAIN_UNDO);
   if (seen) {
-    if ((missingBullet && !seen.has(candidate)) || seen.get(candidate) > candidates.length) throw new Error(uncertain);
-    for (const line of seen.keys()) if (line !== candidate && resembles(line)) throw new Error(uncertain);
+    if ((missingBullet && !seen.has(candidate)) || seen.get(candidate) > candidates.length) throw new Error(UNCERTAIN_UNDO);
+    for (const line of seen.keys()) if (line !== candidate && resembles(line)) throw new Error(UNCERTAIN_UNDO);
   }
   return candidate;
+}
+
+// Deleting any matching occurrence must leave the same document. Only an uninterrupted run
+// of identical rows qualifies. Keep blank lines and line endings, which profileLines drops.
+function profileUndoResult(before, line) {
+  const rows = before.split(/(?<=\n)/);
+  let first = -1;
+  for (const [i, row] of rows.entries()) {
+    if (row.replace(/\r?\n$/, "") !== line) continue;
+    if (first === -1) {
+      first = i;
+      continue;
+    }
+    if (rows[i - 1] !== rows[first]) return; // A gap creates two different survivors.
+    if (row !== rows[first] && row !== line) return; // Mixed line endings.
+  }
+  if (first === -1) return;
+  // Removing the first equivalent copy also preserves a final row without a newline.
+  rows.splice(first, 1);
+  return rows.join("");
 }
 
 function lineCounts(lines) {
@@ -421,7 +441,7 @@ function unmatchedLines(lines, against) {
 function profileDelta(before, after) {
   const current = profileLines(before);
   const proposed = profileLines(after);
-  return { current, proposed, added: unmatchedLines(proposed, current), removed: unmatchedLines(current, proposed) };
+  return { before, after, current, proposed, added: unmatchedLines(proposed, current), removed: unmatchedLines(current, proposed) };
 }
 
 /** The tool and promotion both check the actual replacement, never the caller's `previous`. */
@@ -429,7 +449,7 @@ export function unattendedWrite(file, before, after, undoLines = [], existingByT
   return profileRefusal(file, profileDelta(before, after), undoLines, existingByTarget);
 }
 
-function profileRefusal(file, { current, proposed, added, removed }, undoLines, existingByTarget, seen) {
+function profileRefusal(file, { before, after, current, proposed, added, removed }, undoLines, existingByTarget, seen) {
   if (!Object.hasOwn(BUDGET, file)) return "Only " + Object.keys(BUDGET).join(", ") + " may change with nobody watching. Propose " + file + " changes to the person (hill_propose).";
   if (proposed.length > BUDGET[file]) return file + " would have " + proposed.length + " lines, over its budget of " + BUDGET[file] + ". Merge or cut first, with the person (hill_propose).";
   if (file === "AGENTS.md") {
@@ -438,6 +458,11 @@ function profileRefusal(file, { current, proposed, added, removed }, undoLines, 
   }
   const protectedLines = unmatchedLines(removed, undoLines);
   if (protectedLines.length) return "That would remove lines Hill Climber did not add or is not reverting. Propose it to the person instead (hill_propose).";
+  if (removed.length) {
+    const expected = profileUndoResult(before, removed[0]);
+    if (expected === undefined) return UNCERTAIN_UNDO;
+    if (after !== expected) return "Only undo the scored line in " + file + ". Leave all other lines in place.";
+  }
   if (seen?.size && added.length) {
     const counts = lineCounts(current);
     if (added.some((line) => (counts.get(line) ?? 0) < (seen.get(line) ?? 0)))
@@ -1188,7 +1213,10 @@ export class HillClimber {
           const change = ledger.find((c) => c.id === id);
           const file = targetKey(change?.target);
           if (job && verdict === "reverted" && REVIEW_FILES.includes(file) && !job.profileUndoIds?.has(id)) {
-            if (revertFor(file, ledger)?.id !== id || profileUndoLine(change, profileLines(readStagedProfile(file)), ledger, seenProfileLines.get(file)))
+            const current = readStagedProfile(file);
+            const line = profileUndoLine(change, profileLines(current), ledger, seenProfileLines.get(file));
+            if (line && profileUndoResult(current, line) === undefined) throw new Error(UNCERTAIN_UNDO);
+            if (revertFor(file, ledger)?.id !== id || line)
               throw new Error("First undo this change in " + file + " with profile_write, then record its verdict.");
           }
           if (job?.pendingLedger) {
@@ -1343,8 +1371,10 @@ export class HillClimber {
           const result = { saved: file, ...(job.staged && { bytes: Buffer.byteLength(text) }) };
           if (text === files[file]) return { ...result, unchanged: true };
           const ledger = effectiveLedger();
+          // Closing the verdict must not let a second write replace the checked undo in this review.
+          if (job.profileUndoIds?.size && ledger.some((c) => job.profileUndoIds.has(c.id) && targetKey(c.target) === file))
+            throw new Error("This undo is complete. Leave " + file + " unchanged for the rest of this review.");
           const undo = revertFor(file, ledger);
-          if (undo && job.profileUndoIds?.has(undo.id)) throw new Error("This undo is complete. Record its verdict with hill_verdict.");
           const delta = profileDelta(files[file], text);
           const undoLine = undo && profileUndoLine(undo, delta.current, ledger, seenProfileLines.get(file));
           const refused = profileRefusal(file, delta, undoLine ? [undoLine] : [], files, seenProfileLines.get(file));
