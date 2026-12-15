@@ -180,6 +180,20 @@ function validCursors(value, watching) {
 function validReasoningWatch(value) {
   return Array.isArray(value) && value.length <= MAX_WATCH && value.every((id) => typeof id === "string" && id.length > 0 && id.length <= 128);
 }
+const MAX_HAVE_KEYS = 256;
+const MAX_HAVE_KEY_LENGTH = 160;
+/** Copies only bounded, valid part acknowledgements for the current host epoch into a null-prototype map. */
+function cleanHave(value, maxVersion) {
+  const out = Object.create(null);
+  if (!isPlainObject(value)) return out;
+  const entries = Object.entries(value);
+  if (entries.length > MAX_HAVE_KEYS) return out;
+  for (const [key, version] of entries) {
+    if (!key || key.length > MAX_HAVE_KEY_LENGTH) continue;
+    if (Number.isSafeInteger(version) && version >= 0 && version <= maxVersion) out[key] = version;
+  }
+  return out;
+}
 
 function profileText(value, limit = PROFILE_MAX_TEXT) {
   return typeof value === "string" && value.length > 0 && value.length <= limit && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
@@ -3369,7 +3383,10 @@ export class LinkHost extends EventEmitter {
     // Before `live`, so a full `live` is always newer than its indicators (see refresh).
     put("quietLive", JSON.stringify(quietLive(values.live) ?? null));
     for (const name of this.names(watching)) {
-      if (!(name in values)) continue;
+      if (!(name in values)) {
+        previous.delete(name);
+        continue;
+      }
       let json;
       if (whole(name) && values[name] === true) json = hasReasoning && name.startsWith("run:") ? this.compactJson(this.parts.get(name), session.light) : this.parts.get(name).json;
       else if (hasReasoning && name.startsWith("run:")) json = JSON.stringify(compactWorkingRun(values[name], session.light));
@@ -3437,7 +3454,13 @@ export class LinkHost extends EventEmitter {
       if (name.startsWith("context:") && !chatBases) continue;
       if (name === "templates" && session.templateVersion !== 2) part = this.plainTemplates(part);
       versions[name] = part.v;
-      if (known[name] === part.v) continue;
+      if (known[name] === part.v) {
+        if (name === "chats" && chatBases && chatBases.get(name)?.version !== part.v) {
+          const snapshot = chatRowsFor(part, undefined, undefined).snapshot;
+          if (snapshot) chatBases.set(name, snapshot);
+        }
+        continue;
+      }
       const legacyTextOnly = name === "live" && !quiet && known.live > (values.get("quietLive")?.v ?? Infinity);
       // A chat's page and its run with light steps ("step-details-v1"), made once for each version.
       const light = session.light && (name.startsWith("chat:") || name.startsWith("run:"));
@@ -3658,9 +3681,10 @@ export class LinkHost extends EventEmitter {
     // Capture the negotiation for this request. A concurrent full-snapshot reader cannot opt in an older wait.
     const runBases = { steps: session.runStepBases, summaries: session.runSummaryBases, chats: session.chatSummaryBases, chatPages: session.chatPageBases, paceSummaries: !!push || Number(wait) > 0 };
     session.watchUntil = Date.now() + MAX_WAIT;
-    let known = epoch === this.epoch && have && typeof have === "object" ? have : {};
     this.refresh(watching, session.reasoningWatch);
-    const cursors = acceptsAppends ? Object.assign(Object.create(null), epoch === this.epoch ? appends : {}) : null;
+    const sameEpoch = typeof epoch === "string" && epoch === this.epoch;
+    let known = sameEpoch ? cleanHave(have, this.version) : Object.create(null);
+    const cursors = acceptsAppends ? Object.assign(Object.create(null), sameEpoch ? appends : {}) : null;
     // Both routes support follows and long polls. Use the transport of this request, not the sync mode.
     const replyMs = via === "relay" ? this.chunkTiming.relay : this.chunkTiming.direct;
     if (push) {

@@ -47,7 +47,7 @@ import { findNearby } from "./nearby";
 import { type BackgroundReason, createBackgroundController } from "./backgroundRelay";
 import { refreshInboxDay } from "./useInboxDay";
 import { forgetBootCache, readBootCache, writeBootCache } from "./bootCache";
-import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type CachedChat, type ChatSummaryMark, homeChatIdOf, hydrationOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
+import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type CachedChat, type ChatSummaryMark, homeChatIdOf, hostMatchesPairing, type HostResumeInput, hydrationOf, RESUME_KEYS, resumeStateOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
 import { createChatCache } from "./chatCache";
 import { cacheScopeOf, KEEP_RECENT } from "./chatCacheLogic";
 import { nativeChatSql } from "./chatCacheNative";
@@ -69,6 +69,18 @@ setRandomSource((length) => Crypto.getRandomBytes(length));
 setCipher(nativeCipher);
 
 let client: LinkClient | null = null;
+type HostCheckpoint = { epoch: string; versions: Record<string, number>; chatSummaryDeltas: boolean };
+/** Latest live host epoch and version map per serverId, updated in lockstep with `onParts`. */
+const checkpoints = new Map<string, HostCheckpoint>();
+const HOST_TAGGED_RESUME_KEYS = ["bots", "chats", "spaces", "projects"] as const;
+function retagUnifiedHostName(parts: Partial<Parts>, keep: ReadonlySet<string>, scoped: Record<string, unknown>, hostName: string) {
+  for (const key of HOST_TAGGED_RESUME_KEYS) {
+    if (!keep.has(key) || key in scoped) continue;
+    const rows = parts[key];
+    if (!Array.isArray(rows)) continue;
+    (parts as Record<string, unknown>)[key] = rows.map((row) => ({ ...row, hostName }));
+  }
+}
 type PooledHost = {
   pairing: Pairing;
   client: LinkClient;
@@ -76,6 +88,8 @@ type PooledHost = {
   synced: boolean;
   /** `parts` are this computer's boot cache: it hasn't synced live since launch (unified.ts isUsableHost). */
   cached: boolean;
+  /** The `hostName` baked into `parts` when the boot cache was written, so a rename refreshes kept rows. */
+  cachedHostName?: string;
   parts: Partial<Parts>;
 };
 const pool = new Map<string, PooledHost>();
@@ -83,6 +97,7 @@ const allClients = (): LinkClient[] => (pool.size > 0 ? [...pool.values()].map((
 const stopFollowing = () => {
   const retiring = allClients();
   pool.clear();
+  checkpoints.clear();
   client = null;
   for (const c of retiring) c.stop();
 };
@@ -288,8 +303,14 @@ function follow(pairing: Pairing) {
   partsBatcher.clear();
   // A chat kept from the computer followed until now is not one of this computer's.
   watched.release();
-  seed = null;
   const demo = activeDemo;
+  const cachedSlice = !demo && !activeProfilePairing
+    ? seed?.hosts.find((host) => host.serverId === pairing.serverId)
+    : undefined;
+  seed = null;
+  const resume = cachedSlice
+    ? resumeStateOf(cachedSlice, pairing, { unified: false, primaryId: null, chatSummaryDeltas: true })
+    : null;
   const active = new LinkClient(pairing, {
     fetch: demo ? demoTransport(fetcher, pairing.hosts) : fetcher,
     streamAppends: true,
@@ -300,20 +321,45 @@ function follow(pairing: Pairing) {
     chatSummaryDeltas: true,
     chatPageDeltas: true,
     hasChatPage: holdsComputersPage,
+    resume,
     textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && followedReplies().length > 0,
       route, useApp.getState().parts.meta?.capabilities),
-    onParts: (incoming) => {
+    onParts: (incoming, info) => {
       if (client !== active) return;
       if (!demo && incoming.meta) adoptName(pairing.serverId, incoming);
-      partsBatcher.push(incoming);
+      const prevCheckpoint = checkpoints.get(pairing.serverId);
+      const epochChanged = !!info && !!prevCheckpoint && prevCheckpoint.epoch !== info.epoch;
+      if (info) checkpoints.set(pairing.serverId, { epoch: info.epoch, versions: info.versions, chatSummaryDeltas: info.chatSummaryDeltas });
+      const keep =
+        info?.resumed && !useApp.getState().synced
+          ? new Set(info.resumedKeys.filter((key) => Object.hasOwn(info.versions, key)))
+          : undefined;
+      try {
+        if (keep) {
+          partsBatcher.flush();
+          applyParts(incoming, { live: true, keep });
+        } else {
+          partsBatcher.push(incoming);
+        }
+      } catch (error) {
+        if (prevCheckpoint) checkpoints.set(pairing.serverId, prevCheckpoint);
+        else checkpoints.delete(pairing.serverId);
+        throw error;
+      }
+      if (epochChanged) saveTimer ??= setTimeout(saveBootCacheWhenIdle, SAVE_DELAY_MS);
     },
     onState: (link) => {
       if (client !== active) return;
       if (demo && link === "revoked") return expireDemo(demo);
+      if (link === "revoked") {
+        // This phone was removed: nothing the computer showed it stays readable on it.
+        checkpoints.delete(pairing.serverId);
+        forgetCached(pairing.serverId);
+        useApp.setState({ link, unified: false, unifiedHosts: [], ...EMPTY });
+        return;
+      }
       useApp.setState({ link, unified: false, unifiedHosts: [] });
       if (link === "online") nearbyPace.get(active)?.reset();
-      // This phone was removed: nothing the computer showed it stays readable on it.
-      if (link === "revoked") void chatCache.forgetServer(pairing.serverId);
     },
     onUnreachable: demo ? undefined : () => void lookNearby(pairing.serverId, active),
     onRoute: (route) => { if (client === active) useApp.setState({ route }); },
@@ -363,12 +409,21 @@ function followUnified() {
   for (const pairing of targets) {
     // A computer's boot cache stands in for it until it syncs live (unified.ts isUsableHost).
     const cachedSlice = seed?.hosts.find((host) => host.serverId === pairing.serverId);
+    const resume = cachedSlice
+      ? resumeStateOf(cachedSlice, pairing, { unified: true, primaryId, chatSummaryDeltas: true })
+      : null;
+    const cachedHostName =
+      (cachedSlice?.parts.bots?.[0] as { hostName?: string } | undefined)?.hostName ??
+      (cachedSlice?.parts.chats?.[0] as { hostName?: string } | undefined)?.hostName ??
+      cachedSlice?.parts.meta?.name ??
+      pairing.name;
     const entry: PooledHost = {
       pairing,
       client: null as unknown as LinkClient,
       link: "connecting",
       synced: false,
       cached: !!cachedSlice,
+      cachedHostName: cachedSlice ? cachedHostName : undefined,
       parts: cachedSlice ? { ...cachedSlice.parts } : {},
     };
     entry.client = new LinkClient(pairing, {
@@ -382,6 +437,7 @@ function followUnified() {
       chatSummaryDeltas: true,
       chatPageDeltas: true,
       hasChatPage: (chatId) => holdsComputersPage(idForHost(pairing.serverId, chatId, primaryId)),
+      resume,
       textStreaming: (route) =>
         textMode(
           useChatPrefs.getState().textStreaming &&
@@ -390,7 +446,7 @@ function followUnified() {
           route,
           entry.parts.meta?.capabilities,
         ),
-      onParts: (incoming) => {
+      onParts: (incoming, info) => {
         if (pool.get(pairing.serverId) !== entry || entry.link === "revoked") return;
         if (incoming.meta) adoptName(pairing.serverId, incoming);
         const name = (incoming.meta as { name?: string } | undefined)?.name || entry.parts.meta?.name || entry.pairing.name || "Computer";
@@ -405,25 +461,46 @@ function followUnified() {
             listed = true;
           }
         }
-        // Words, a watched chat or a watched run of one computer: push just those, as one computer
-        // would, so the text pacing holds. The merged lists change only with this host's lists.
-        if (!listed && entry.synced && Object.keys(extra).length) {
-          partsBatcher.push(extra);
-          return;
-        }
-        // Only chat pages or cleared reasoning: not this computer's first sync, so its cache still stands in.
-        if (!listed && entry.cached) {
+        const prevCheckpoint = checkpoints.get(pairing.serverId);
+        const epochChanged = !!info && !!prevCheckpoint && prevCheckpoint.epoch !== info.epoch;
+        if (info) checkpoints.set(pairing.serverId, { epoch: info.epoch, versions: info.versions, chatSummaryDeltas: info.chatSummaryDeltas });
+        try {
+          // Words, a watched chat or a watched run of one computer: push just those, as one computer
+          // would, so the text pacing holds. The merged lists change only with this host's lists.
+          if (!listed && entry.synced && Object.keys(extra).length) {
+            partsBatcher.push(extra);
+            if (epochChanged) saveTimer ??= setTimeout(saveBootCacheWhenIdle, SAVE_DELAY_MS);
+            return;
+          }
+          // Only chat pages or cleared reasoning: not this computer's first sync, so its cache still stands in.
+          if (!listed && entry.cached) {
+            pushMergedUnifiedParts(extra);
+            return;
+          }
+          if (entry.cached) {
+            // The first live sync replaces the boot cache: keep only parts the host sent or verified
+            // unchanged via a matching cold-resume checkpoint; anything else goes.
+            entry.cached = false;
+            const keep = info?.resumed
+              ? new Set(info.resumedKeys.filter((key) => Object.hasOwn(info.versions, key)))
+              : null;
+            for (const key of Object.keys(entry.parts)) {
+              if (key in scoped || keep?.has(key)) continue;
+              delete (entry.parts as Record<string, unknown>)[key];
+            }
+            if (keep?.size && entry.cachedHostName && entry.cachedHostName !== name) {
+              retagUnifiedHostName(entry.parts, keep, scoped, name);
+            }
+          }
+          entry.synced = true;
+          refreshUnifiedStatus();
           pushMergedUnifiedParts(extra);
-          return;
+          if (epochChanged) saveTimer ??= setTimeout(saveBootCacheWhenIdle, SAVE_DELAY_MS);
+        } catch (error) {
+          if (prevCheckpoint) checkpoints.set(pairing.serverId, prevCheckpoint);
+          else checkpoints.delete(pairing.serverId);
+          throw error;
         }
-        if (entry.cached) {
-          // The first live sync carries every part: nothing of the cache is left to stand in.
-          entry.cached = false;
-          for (const key of Object.keys(entry.parts)) if (!(key in scoped)) delete (entry.parts as Record<string, unknown>)[key];
-        }
-        entry.synced = true;
-        refreshUnifiedStatus();
-        pushMergedUnifiedParts(extra);
       },
       onState: (link) => {
         if (pool.get(pairing.serverId) !== entry || entry.link === link) return;
@@ -433,6 +510,7 @@ function followUnified() {
           entry.synced = false;
           entry.cached = false;
           entry.parts = {};
+          checkpoints.delete(pairing.serverId);
           forgetCached(pairing.serverId);
         }
         refreshUnifiedStatus();
@@ -517,10 +595,10 @@ let seed: BootCache | null = null;
 /** The last cache read or written for the topology in use: a computer that hasn't synced keeps its slice. */
 let lastCache: BootCache | null = null;
 
-/** Which cache the computers in use read and write, or null (none in use, or a profile pairing). */
+/** Which cache the computers in use read and write, or null (none in use, demo, or a profile pairing). */
 function currentTopology(): { key: string; primaryId: string | null } | null {
   const primary = currentOf(kept);
-  if (!primary || activeProfilePairing) return null;
+  if (!primary || activeProfilePairing || activeDemo) return null;
   if (shouldUseUnified()) return { key: topologyKey({ unified: true, serverIds: includedPairings().map((p) => p.serverId) }), primaryId: primary.serverId };
   return { key: topologyKey({ unified: false, serverId: primary.serverId }), primaryId: null };
 }
@@ -543,8 +621,13 @@ function hydrateFromCache(): Partial<ReturnType<typeof useApp.getState>> {
     excluded: usePrefs.getState().excludedUnifiedHosts,
   });
   if (!patch) return {};
-  seed = lastCache = cache;
-  if (cache.activeChat) prime(cache.activeChat.chatId, patch.chats[cache.activeChat.chatId]);
+  const matchedHosts = cache.hosts.filter((host) => {
+    const pairing = kept.list.find((item) => item.serverId === host.serverId);
+    return !!pairing && hostMatchesPairing(host, pairing);
+  });
+  const usable = matchedHosts.length === cache.hosts.length ? cache : { ...cache, hosts: matchedHosts };
+  seed = lastCache = usable;
+  if (cache.activeChat && patch.chats[cache.activeChat.chatId]) prime(cache.activeChat.chatId, patch.chats[cache.activeChat.chatId]);
   return { ...patch, fromDevice: Object.fromEntries(Object.keys(patch.chats).map((id) => [id, cache.savedAt])) };
 }
 
@@ -613,6 +696,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 function sameRefs(a: unknown[] | null, b: unknown[]): boolean {
   return !!a && a.length === b.length && a.every((item, at) => item === b[at]);
 }
+function hostResumeInput(pairing: Pairing, cp: HostCheckpoint | undefined): HostResumeInput | null {
+  if (!cp || !pairing.deviceId) return null;
+  return {
+    epoch: cp.epoch,
+    deviceId: pairing.deviceId,
+    member: pairing.member === true,
+    chatSummaryDeltas: cp.chatSummaryDeltas,
+    versions: cp.versions,
+  };
+}
 /** Writes the cache now, when the store holds live state worth keeping. */
 function saveBootCacheNow() {
   clearTimeout(saveTimer);
@@ -622,9 +715,17 @@ function saveBootCacheNow() {
   if (!state.synced || !topology) return;
   const live =
     pool.size > 0
-      ? [...pool.values()].filter((entry) => entry.synced).map((entry) => ({ serverId: entry.pairing.serverId, parts: entry.parts }))
+      ? [...pool.values()].filter((entry) => entry.synced).map((entry) => ({
+          serverId: entry.pairing.serverId,
+          parts: entry.parts,
+          resume: hostResumeInput(entry.pairing, checkpoints.get(entry.pairing.serverId)),
+        }))
       : state.pairing && client
-        ? [{ serverId: state.pairing.serverId, parts: state.parts }]
+        ? [{
+            serverId: state.pairing.serverId,
+            parts: state.parts,
+            resume: hostResumeInput(state.pairing, checkpoints.get(state.pairing.serverId)),
+          }]
         : [];
   if (!live.length) return;
   const chatId = homeChatIdOf(state.parts, usePrefs.getState().homeBot);
@@ -655,8 +756,9 @@ function saveBootCacheNow() {
   const now = Date.now();
   const from: unknown[] = [topology.key, topology.primaryId, Math.floor(now / DAY_MS), activeChat?.chatId, activeChat?.view];
   for (const host of live) {
-    from.push(host.serverId);
+    from.push(host.serverId, host.resume?.epoch, host.resume?.deviceId, host.resume?.chatSummaryDeltas);
     for (const key of CACHED_KEYS) from.push((host.parts as Record<string, unknown>)[key]);
+    for (const key of RESUME_KEYS) from.push(host.resume?.versions[key]);
   }
   for (const chat of recentChats) from.push(chat.chatId, chat.view);
   if (sameRefs(savedFrom, from)) return;
@@ -696,8 +798,8 @@ function startBootCacheSaves() {
     if (primed?.kind === "boot" && state.chats !== prev.chats && state.chats[primed.chatId] !== primed.cached) unprime();
     // The chat cache let go of chats it holds on the device: not a deletion, and not a new page.
     if (releasingChats) return;
-    if (!state.synced || (state.parts === prev.parts && state.chats === prev.chats)) return;
-    if (state.parts.chats !== prev.parts.chats) pruneDeviceSoon();
+    if (!state.synced || (prev.synced && state.parts === prev.parts && state.chats === prev.chats)) return;
+    if (state.parts.chats !== prev.parts.chats || (!prev.synced && state.synced)) pruneDeviceSoon();
     let evicted = false;
     if (state.chats !== prev.chats) {
       // Made only when a page changed, and then once: with a thousand chats this list is long.
@@ -727,6 +829,7 @@ function startBootCacheSaves() {
 /** Deletes a computer's caches once any write in flight has finished. */
 function forgetCached(serverId: string) {
   savedFrom = null;
+  checkpoints.delete(serverId);
   // The next save carries forward unsynced computers. Removal must also retire that in-memory slice.
   if (lastCache) {
     const { primaryId, hosts, activeChat, recentChats } = lastCache;
@@ -1198,7 +1301,8 @@ export function checkTeamJoin(attempt: JoinAttempt) {
 export async function joinWithPairing(pairing: Pairing) {
   if (activeDemo || startingDemo) throw new LinkError("closed", "End the demo before pairing a computer.");
   if (!hasRoom(kept, pairing.serverId)) throw new LinkError("closed", TOO_MANY);
-  removePresenceKey(kept.list.find((item) => item.serverId === pairing.serverId)?.presenceTag);
+  const previous = kept.list.find((item) => item.serverId === pairing.serverId);
+  removePresenceKey(previous?.presenceTag);
   const next = withPairing(kept, pairing);
   savingLocal = true;
   try {
@@ -1207,6 +1311,9 @@ export async function joinWithPairing(pairing: Pairing) {
     await saveIndex();
   } finally {
     savingLocal = false;
+  }
+  if (previous && (previous.deviceId !== pairing.deviceId || Boolean(previous.member) !== Boolean(pairing.member))) {
+    forgetCached(pairing.serverId);
   }
   startOver();
   void import("@/state/profile").then((profile) => profile.onLocalPairing(pairing)).catch(() => {});
@@ -1270,6 +1377,7 @@ export function activateProfilePairing(pairing: Pairing) {
   if (activeProfilePairing?.serverId === pairing.serverId && activeProfilePairing.secretKey === pairing.secretKey) return;
   stopFollowing();
   activeProfilePairing = pairing;
+  seed = null;
   unprime();
   // A profile pairing keeps nothing on the device, as the boot cache keeps nothing of it.
   chatCache.setScope(null);

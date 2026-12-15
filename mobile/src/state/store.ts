@@ -244,16 +244,21 @@ function normalizeLive(live: Live | QuietLive, previous?: QuietLive): QuietLive 
 /**
  * Takes in the parts the computer sent. `live` false is for parts that are not the computer's word
  * yet (unified mode's merge while every computer still shows its boot cache): they are drawn, and
- * `synced` stays as it was.
+ * `synced` stays as it was. `keep` names hydrated part keys that the host verified unchanged on
+ * an incremental cold resume (present in the host's live version map).
  */
-export function applyParts(incoming: Record<string, unknown>, { live = true }: { live?: boolean } = {}) {
+export function applyParts(
+  incoming: Record<string, unknown>,
+  { live = true, keep }: { live?: boolean; keep?: ReadonlySet<string> } = {},
+) {
   const gone: string[] = [];
   useApp.setState((state) => {
     let parts = state.parts;
-    // The first live sync (it always carries `meta`) is the whole state: a part only the boot cache had goes.
+    // The first live sync (it always carries `meta`) replaces the boot cache: keep only parts the
+    // host sent or verified unchanged via a matching cold-resume checkpoint; anything else goes.
     if (live && !state.synced && state.hydrated && "meta" in incoming) {
       for (const key of Object.keys(parts)) {
-        if (key in incoming || key === "live") continue;
+        if (key in incoming || key === "live" || keep?.has(key)) continue;
         if (parts === state.parts) parts = { ...parts };
         delete (parts as Record<string, unknown>)[key];
       }
@@ -323,10 +328,16 @@ export function applyParts(incoming: Record<string, unknown>, { live = true }: {
       }
     }
     // Evict cached/loaded chat pages whose chat disappeared from the authorized live list (deleted or revoked).
-    // Only when the list is new: a list that says what it said before takes no chat away, and in
-    // unified view the whole list comes with every change of any computer, several times a second.
-    if (live && Array.isArray(incoming.chats) && (state.synced ? parts.chats !== state.parts.chats : "meta" in incoming)) {
-      const listed = new Set((incoming.chats as Array<{ id?: unknown }>).map((row) => row?.id).filter((id): id is string => typeof id === "string"));
+    // Only when the list is new (or verified unchanged on the first live resumed sync): a list that
+    // says what it said before takes no chat away, and in unified view the whole list comes with every
+    // change of any computer, several times a second.
+    const liveChats = Array.isArray(incoming.chats)
+      ? (incoming.chats as Array<{ id?: unknown }>)
+      : !state.synced && keep?.has("chats") && Array.isArray(parts.chats)
+        ? (parts.chats as Array<{ id?: unknown }>)
+        : null;
+    if (live && liveChats && (state.synced ? parts.chats !== state.parts.chats : "meta" in incoming)) {
+      const listed = new Set(liveChats.map((row) => row?.id).filter((id): id is string => typeof id === "string"));
       for (const id of Object.keys(chats)) {
         if (chats[id] === undefined || listed.has(id) || Object.hasOwn(incoming, "chat:" + id)) continue;
         if (chats === state.chats) chats = { ...chats };

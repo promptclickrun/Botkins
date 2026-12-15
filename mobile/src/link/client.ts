@@ -567,6 +567,37 @@ type HeldText = { id: string; stream: string; thinking: string; preview?: Previe
 type Append = { from: number; add: string };
 type TextDelta = { id: string; stream: Append; thinking: Append; preview?: PreviewSource };
 
+/** Whole-part names safe to acknowledge from a persisted cold-resume checkpoint. */
+const RESUMABLE_PARTS = new Set([
+  "bots", "chats", "settings", "spaces", "sections", "chatSections", "projects",
+]);
+
+/**
+ * A persisted per-host sync baseline for cold resume: the host `epoch` it belongs to, the exact
+ * part versions (`have`) whose complete, unmodified values the caller already holds, and the raw
+ * `chats` delta baseline when `chatSummaryDeltas` was negotiated.
+ */
+export type LinkResumeState = {
+  epoch: string;
+  have: Record<string, number>;
+  /** True when the saved `chats` rows came from a `chat-summary-deltas-v1` session (lean rows without `context`). */
+  chatSummaryDeltas?: boolean;
+  /** Raw host `chats` rows at `have.chats`, required to resume `chats` when `chatSummaryDeltas` is enabled. */
+  chatRows?: ChatSummary[];
+};
+
+/** Authoritative epoch and version metadata delivered with each live `onParts` batch. */
+export type SyncBatchInfo = {
+  epoch: string;
+  versions: Record<string, number>;
+  /** True on the first live batch that resumed against a seeded cold-start checkpoint on the same epoch. */
+  resumed: boolean;
+  /** The exact part names acknowledged from that checkpoint (omitted from `parts` when unchanged). */
+  resumedKeys: ReadonlyArray<string>;
+  /** True when `chat-summary-deltas-v1` is active on this session. */
+  chatSummaryDeltas: boolean;
+};
+
 export type LinkOptions = {
   /** Opt in to boolean live indicators and expanded text:<chatId> parts for watched chats. */
   streamAppends?: boolean;
@@ -596,9 +627,14 @@ export type LinkOptions = {
    * Prevents re-acknowledging a retained page version after the store evicted or cleared that chat.
    */
   hasChatPage?(chatId: string): boolean;
+  /**
+   * Optional persisted baseline from a previous launch for this pairing (`serverId` + `deviceId`).
+   * Applied only when the host's session `epoch` matches; an epoch change drops it and syncs full state.
+   */
+  resume?: LinkResumeState | null;
   fetch: FetchLike;
   /** Parts that changed on the computer, by name. A chat's detail is "chat:<id>", its running turn "run:<id>". */
-  onParts(parts: Record<string, unknown>): void;
+  onParts(parts: Record<string, unknown>, info?: SyncBatchInfo): void;
   onState(state: LinkState): void;
   /** Each failed attempt while offline, even when the state stayed the same. */
   onUnreachable?(): void;
@@ -674,6 +710,9 @@ export class LinkClient {
   private supportsChunks: boolean | undefined;
   private supportsTextWatch = false;
   private have: Record<string, number> = {};
+  /** Seeded cold-resume baseline awaiting the first live sync batch on the matching epoch. */
+  private pendingResume: { epoch: string; keys: string[]; chatSummaryDeltas: boolean } | null = null;
+  private hasLiveSync = false;
   private watching: string[] = [];
   private keptPage?: string;
   private replyChats: string[] = [];
@@ -708,6 +747,45 @@ export class LinkClient {
     this.probeMs = options.probeMs ?? 5_000;
     this.probeMaxMs = Math.max(this.probeMs, options.probeMaxMs ?? 60_000);
     this.probeDelay = this.probeMs;
+    this.seedResume(options.resume);
+  }
+
+  /**
+   * The host's current epoch, authoritative part versions, and chat-delta negotiation state for
+   * persisting a cold-resume checkpoint. Returns null until a live sync has succeeded.
+   */
+  checkpoint(): { epoch: string; versions: Record<string, number>; chatSummaryDeltas: boolean } | null {
+    if (!this.hasLiveSync || !this.epoch || !Object.keys(this.have).length) return null;
+    return {
+      epoch: this.epoch,
+      versions: { ...this.have },
+      chatSummaryDeltas: this.supportsChatDeltas === true && this.options.chatSummaryDeltas === true,
+    };
+  }
+
+  private seedResume(resume: LinkResumeState | null | undefined) {
+    if (!resume || typeof resume.epoch !== "string" || !resume.epoch || resume.epoch.length > 64) return;
+    if (!resume.have || typeof resume.have !== "object" || Array.isArray(resume.have)) return;
+    const wantChatDeltas = this.options.chatSummaryDeltas === true;
+    const have: Record<string, number> = {};
+    let chatBase: { version: number; rows: ChatSummary[] } | undefined;
+    for (const [key, version] of Object.entries(resume.have)) {
+      if (!RESUMABLE_PARTS.has(key) || !Number.isSafeInteger(version) || version <= 0) continue;
+      if (key === "chats") {
+        if (Boolean(resume.chatSummaryDeltas) !== wantChatDeltas) continue;
+        if (wantChatDeltas) {
+          if (!Array.isArray(resume.chatRows) || !resume.chatRows.every((row) => row && typeof row.id === "string" && row.id.length > 0)) continue;
+          chatBase = { version, rows: resume.chatRows };
+        }
+      }
+      have[key] = version;
+    }
+    const keys = Object.keys(have);
+    if (!keys.length) return;
+    this.epoch = resume.epoch;
+    this.have = have;
+    this.chatBase = chatBase;
+    this.pendingResume = { epoch: resume.epoch, keys, chatSummaryDeltas: Boolean(chatBase) };
   }
 
   /** Starts following the computer. Keeps trying while it can't be reached. */
@@ -1220,6 +1298,8 @@ export class LinkClient {
   /** Forget every version and delta base, so the next sync asks for a whole snapshot. */
   private dropBaselines() {
     this.have = {};
+    this.pendingResume = null;
+    this.hasLiveSync = false;
     this.runBases.clear();
     this.summaryBase = undefined;
     this.chatBase = undefined;
@@ -1306,7 +1386,8 @@ export class LinkClient {
   private expandChatSummaries(parts: Record<string, unknown>, versions: Record<string, number>) {
     const base = this.chatBase;
     if (!Object.hasOwn(parts, "chats")) {
-      if (base && versions.chats !== undefined && base.version === this.have.chats) this.chatBase = { version: versions.chats, rows: base.rows };
+      if (versions.chats === undefined) this.chatBase = undefined;
+      else if (base && base.version === this.have.chats) this.chatBase = { version: versions.chats, rows: base.rows };
       return;
     }
     const wire = parts.chats as ChatSummary[] | ChatSummaryPatch;
@@ -1361,6 +1442,8 @@ export class LinkClient {
         const held = byId.get(item.id);
         if (item.from !== 0 && (!held || held.text.length !== item.from)) {
           this.have = {};
+          this.pendingResume = null;
+          this.hasLiveSync = false;
           this.texts.clear();
           this.reasonings.clear();
           throw new Retry();
@@ -1419,6 +1502,8 @@ export class LinkClient {
           // Replay the entire answer, including other chats already expanded in this batch. The
           // session is fine, so this asks again from zero and is not a lost connection.
           this.have = {};
+          this.pendingResume = null;
+          this.hasLiveSync = false;
           this.texts.clear();
           throw new Retry();
         }
@@ -1542,11 +1627,7 @@ export class LinkClient {
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
           if (news.epoch !== this.epoch) {
             this.epoch = news.epoch;
-            this.runBases.clear();
-            this.summaryBase = undefined;
-            this.chatBase = undefined;
-            this.chatPageBases.clear();
-            this.have = {};
+            this.dropBaselines();
             ackedHave = {};
           }
           if ((this.options.streamAppends || this.options.runStepDeltas) && (watching !== this.watching || detailed !== this.reasoningWatching)) return;
@@ -1562,6 +1643,9 @@ export class LinkClient {
               this.supportsChatDeltas = meta.capabilities?.includes("chat-summary-deltas-v1") === true;
               this.supportsChatPageDeltas = meta.capabilities?.includes("chat-page-deltas-v1") === true;
             }
+            if (this.pendingResume?.chatSummaryDeltas && this.supportsChatDeltas === false && !Object.hasOwn(news.parts, "chats")) {
+              this.retryRunSync();
+            }
             if (requestChatDeltas && this.supportsChatDeltas) this.expandChatSummaries(news.parts, news.v);
             if (requestSummaryDeltas && this.supportsSummaryDeltas) this.expandRunSummaries(news.parts, news.v);
             if (requestStepDeltas && this.supportsStepDeltas) this.expandRunSteps(news.parts, news.v);
@@ -1571,14 +1655,24 @@ export class LinkClient {
             if (this.options.streamAppends) this.expandText(news.parts, watching.slice(0, 4), requestText);
             if (this.options.streamAppends) this.expandReasoning(news.parts);
             if (requestReasoning && text !== "whole") this.publishThinkingPreviews(news.parts, watching);
+            const resumed = this.pendingResume !== null && this.pendingResume.epoch === news.epoch;
+            const info: SyncBatchInfo = {
+              epoch: news.epoch,
+              versions: { ...news.v },
+              resumed,
+              resumedKeys: resumed ? this.pendingResume!.keys : [],
+              chatSummaryDeltas: this.supportsChatDeltas === true && this.options.chatSummaryDeltas === true,
+            };
             // The versions count as held only once the app has taken the parts. If applying them fails, the
             // next sync starts from nothing, so the computer sends a whole snapshot instead of the next deltas.
             try {
-              this.options.onParts(news.parts);
+              this.options.onParts(news.parts, info);
             } catch (error) {
               this.dropBaselines();
               throw error;
             }
+            this.pendingResume = null;
+            this.hasLiveSync = true;
             if (stagedPages) for (const [chat, entry] of stagedPages) this.rememberChatPage(chat, entry);
             this.have = ackedHave = news.v;
           }
