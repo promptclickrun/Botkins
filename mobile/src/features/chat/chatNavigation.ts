@@ -71,6 +71,13 @@ export function navigateToChat(
     } else nav.dismissTo({ ...href, params: target });
     return "dismissTo";
   }
+  // Native stack inherits modal presentation above an Inbox sheet, without the page's navigation bar.
+  // Use the expanded chat's own header and Close button instead.
+  if (!params.sheet && state?.routes.some((route, index) =>
+    index <= (state.index ?? state.routes.length - 1) && route.name === "chat/[id]" && route.params?.sheet === "1"
+  )) {
+    href.params = { ...params, sheet: "1", expanded: "1" };
+  }
   nav.push(href);
   return "push";
 }

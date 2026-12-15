@@ -221,6 +221,19 @@ test("dangerouslySingular on StackRouter prevents duplicates even when stack sta
   assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
 });
 
+test("a notification over an Inbox chat uses its own closeable header and returns to the mounted chat", () => {
+  for (const expanded of [false, true]) {
+    const stack = createStackHarness([{ name: "(tabs)" }]);
+    navigateToChat({ id: "first", sheet: "1", ...(expanded && { expanded: "1" }) }, stack.nav, stack.state);
+    const first = stack.state.routes[1];
+    navigateToChat({ id: "second" }, stack.nav, stack.state);
+    assert.deepEqual(stack.state.routes[2].params, { id: "second", sheet: "1", expanded: "1" });
+    stack.nav.goBack();
+    assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:first"]);
+    assert.equal(stack.state.routes[1], first);
+  }
+});
+
 test("notification response deduper handles each (identifier, actionIdentifier) once", () => {
   const deduper = createResponseDeduper();
   const tap = response("req-1");
