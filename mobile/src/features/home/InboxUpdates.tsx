@@ -40,17 +40,18 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
   if (pass && step) {
     const need = step.item;
     const request = "request" in need.item ? need.item.request : undefined;
-    const inline = request && request.kind !== "secure" && !isNodeJobRequest(request);
+    const embedded = request && request.kind !== "secure" && !isNodeJobRequest(request);
+    const skip = () => setPass({ ...pass, skipped: [...pass.skipped, need.key] });
+    if (embedded) return <RequestPanel key={need.key} request={request} bot={need.bot} maxHeight={Math.max(240, height - 88)}
+      close={() => setPass(undefined)} skip={step.total > 1 ? skip : undefined} />;
     const action = need.workflow ? "Review workflow" : request?.kind === "secure" ? "Open secure input" : need.chatId ? "Review request" : "Review task";
     return <View style={{ gap: space.sm }}>
       <QueueHeading title={`Review ${step.position} of ${step.total}`} action="Done" onPress={() => setPass(undefined)} />
       <InlineCard key={need.key}>
         <T variant="footnote" color="muted" accessibilityLiveRegion="polite">{need.caption}</T>
-        {inline ? <RequestPanel request={request} bot={need.bot} maxHeight={Math.max(240, height - 88)} /> : <>
-          <T variant="headline">{request?.kind === "permission" ? shownText(need.title) : need.title}</T>
-          <Button title={action} onPress={need.onPress} />
-        </>}
-        <Button title="Skip for now" variant="ghost" onPress={() => setPass({ ...pass, skipped: [...pass.skipped, need.key] })} />
+        <T variant="headline">{request?.kind === "permission" ? shownText(need.title) : need.title}</T>
+        <Button title={action} onPress={need.onPress} />
+        <Button title="Skip for now" variant="ghost" onPress={skip} />
       </InlineCard>
     </View>;
   }
@@ -59,7 +60,7 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
     <QueueHeading title="Needs you" action={`Review ${needs.length}`} onPress={() => start(needs)} />
     <Group>{reviewGroups.map(group => {
       const items = needs.filter(need => reviewGroup(need.item) === group);
-      return items.length ? <Row key={group} title={group} leading={<Dot tone="warning" />} chevron
+      return items.length ? <Row key={group} title={group} leading={<Dot />} chevron
         value={String(items.length)} onPress={() => start(items)} /> : null;
     })}</Group>
   </View>;

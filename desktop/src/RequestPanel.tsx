@@ -158,7 +158,7 @@ export default function RequestPanel({ req, count, bot, botInfo, embedded, autoO
   const card = richCard(req);
   if (card === "question") return <QuestionCard key={req.id} req={req} bot={botInfo} botName={bot} count={count} />;
   if (card === "approval") return <ApprovalCard key={req.id} req={req} bot={botInfo} botName={bot} count={count} />;
-  return <PlainRequestPanel key={req.id} req={req} count={count} bot={bot} botInfo={botInfo} />;
+  return <PlainRequestPanel key={req.review ? JSON.stringify([req.id, req.detail, req.preview]) : req.id} req={req} count={count} bot={bot} botInfo={botInfo} />;
 }
 
 function PlainRequestPanel({

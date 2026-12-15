@@ -269,8 +269,9 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   assert.equal(tree.findByType("RequestPanel").props.request.id, "ask");
   await sync([arrived, ...data.live.requests.slice(1)]);
   assert.equal(tree.findByType("RequestPanel").props.request.id, "later");
-  assert.deepEqual(headings().slice(0, 2), ["Your bots", "Review 2 of 5"]);
-  await act(async () => press("Skip for now"));
+  const panel = tree.findByType("RequestPanel");
+  assert.equal(typeof panel.props.close, "function", "open the decision immediately without another Review button");
+  await act(async () => panel.props.skip());
   assert.equal(tree.findAllByType("RequestPanel").length, 0);
   press("Open secure input");
   await tap("Done");

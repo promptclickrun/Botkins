@@ -589,10 +589,10 @@ function Unknown({ request, room }: { request: AgentRequest; room: number }) {
  * The card for a bot's request. `count` is how many requests wait in the chat ("1 of 3" beside the
  * heading). `maxHeight` is the most room the card may take; past it, its body scrolls.
  */
-export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal, folded, source, close }: {
+export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal, folded, source, close, skip }: {
   request: AgentRequest; bot?: Bot; maxHeight: number; count?: number;
   onFold?: () => void; folded?: boolean; source?: React.RefObject<ComponentRef<typeof View> | null>;
-  onReveal?: () => void; close?: () => void;
+  onReveal?: () => void; close?: () => void; skip?: () => void;
 }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -698,8 +698,9 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
       </View>
   );
   if (onFold) return body;
-  const headingText = [title, hostName, !secure && shownText(request.title)].filter(Boolean).join(" · ");
-  if (close) return <DecisionModal framed title={headingText} close={close}>{body}</DecisionModal>;
+  const headingText = [title, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
+  if (close) return <DecisionModal framed title={headingText} close={close}
+    actions={skip && <Button title="Skip for now" variant="ghost" onPress={skip} />}>{body}</DecisionModal>;
   if (privateDraft) return <ReviewSheet title={headingText} framed>{body}</ReviewSheet>;
   return <RequestRow.Provider value={headingText}>{body}</RequestRow.Provider>;
 }
