@@ -8,8 +8,37 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createContext, createElement as el, createRef, Profiler, useState } from "react";
 import * as compose from "../src/features/chat/compose";
+import { composerOutsideTap } from "../src/features/chat/composerOutsideTap";
 import * as rail from "../src/features/chat/rail";
 import { mount, phoneModule } from "./render-phone";
+
+const touch = (timestamp: number, pageY = 80, fingers = 1) => ({
+  nativeEvent: { timestamp, pageX: 40, pageY, touches: Array.from({ length: fingers }) },
+});
+
+test("the first outside tap blurs only the composer focused at touch down", () => {
+  let blurs = 0;
+  const input = { current: { isFocused: () => true, blur: () => { blurs++; } } };
+  const { chat } = composerOutsideTap(input);
+  chat.onTouchStartCapture(touch(0));
+  chat.onTouchEndCapture(touch(90, 83, 0));
+  assert.equal(blurs, 1);
+  chat.onTouchStartCapture(touch(100));
+  input.current = { ...input.current };
+  chat.onTouchEndCapture(touch(160, 80, 0));
+  assert.equal(blurs, 1);
+});
+
+test("composer controls, cancelled touches, drags, holds and multi-touch leave focus alone", () => {
+  const { chat, cancel } = composerOutsideTap({ current: { isFocused: () => true, blur: () => assert.fail("unexpected blur") } });
+  for (const interrupt of [cancel, chat.onTouchCancelCapture, () => chat.onTouchMoveCapture(touch(30, 120)), () => chat.onTouchStartCapture(touch(30, 80, 2))]) {
+    chat.onTouchStartCapture(touch(0));
+    interrupt();
+    chat.onTouchEndCapture(touch(90, 80, 0));
+  }
+  chat.onTouchStartCapture(touch(0));
+  chat.onTouchEndCapture(touch(500, 80, 0));
+});
 
 type RenderedProps = Record<string, unknown>;
 const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
