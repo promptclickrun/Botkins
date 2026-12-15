@@ -731,9 +731,6 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
   const walletPanel = wallet && walletCard && <WalletPanel {...wallet} />;
   const walletBusy = useRef(false);
   const [walletDone, setWalletDone] = useState(false);
-  useEffect(() => {
-    if (walletDone && !wallet) autoClose?.();
-  }, [walletDone, wallet, autoClose]);
   const confirmButtons = surface.surfaceId.startsWith("payment_approval_") ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
@@ -1318,17 +1315,26 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
     }
   };
 
-  // Replace the review with the protected Wallet flow. Keeping both modals alive
-  // hides Wallet on iOS and can leave the checkout promise waiting forever.
-  if (walletPanel) return walletPanel;
   const chatCard = inChat && !preview && surface.state !== "dismissed" && surface.state !== "dispatched";
-  if (liveReview && (!chatCard || walletDone || !liveReview.open)) return null;
   const needsResponse = chatCard && !walletDone && pendingA2uiDecisions(surface, dataModel).some(({ id, scopePath }) => {
     const key = scopedId(id, scopePath);
     const row = localActionRowStatus[key];
     return !optimisticApprovals[key] && (!row || row === "pending");
   });
-  if (liveReview && !needsResponse) return null;
+  // The live sheet lives outside the chat tree. Release its queue slot even when
+  // an in-place answer finishes before the next host snapshot arrives.
+  const released = useRef(false);
+  useEffect(() => {
+    if (!autoClose || needsResponse) released.current = false;
+    else if (!wallet && !busyId && !released.current) {
+      released.current = true;
+      autoClose();
+    }
+  }, [autoClose, needsResponse, wallet, busyId]);
+  // Replace the review with the protected Wallet flow. Keeping both modals alive
+  // hides Wallet on iOS and can leave the checkout promise waiting forever.
+  if (walletPanel) return walletPanel;
+  if (liveReview && (!liveReview.open || !needsResponse)) return null;
   const review = (title: string, body: ReactNode, actions?: ReactNode, previewContent?: ReactNode, choices?: string[], bodyHasTitle = true) => autoClose ? (
     <DecisionModal title={bodyHasTitle ? "" : title} actions={actions} close={autoClose}>
       {body}
@@ -2135,8 +2141,11 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
               : { bg: colors.sunken, border: status === "pending" ? colors.accent : colors.line, figure: colors.ink, label: colors.muted };
         const runApproval = (decision: "approved" | "rejected", actionObj: unknown) => {
           const decisionId = `${comp.id}:${decision === "approved" ? "approve" : "reject"}`;
-          setOptimisticApprovals((prev) => ({ ...prev, [compKey]: decision }));
+          // Keep the live modal mounted until the host accepts the choice. A
+          // failure must return to this request, not to an obscured chat.
+          if (!liveReview) setOptimisticApprovals((prev) => ({ ...prev, [compKey]: decision }));
           void triggerAction({ ...comp, id: decisionId }, actionObj, ctx).then((ok) => {
+            if (ok && liveReview) setOptimisticApprovals((prev) => ({ ...prev, [compKey]: decision }));
             if (!ok) {
               setOptimisticApprovals((prev) => {
                 if (prev[compKey] !== decision) return prev;
@@ -2545,9 +2554,30 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
             void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx);
             return;
           }
+          const deckOutcome = nextStatus === "dismissed" ? "dismissed" : "confirmed";
+          if (inChat && !preview && (!act.action || isNoopA2uiAction(act.action))) {
+            // Keep/Skip must clear the host's row without sending a chat event.
+            // Do not remove the final live control before the save succeeds.
+            const { path } = a2uiAnswerField(comp, "status", dataModel, ctx);
+            setBusyId(compKey);
+            setError("");
+            void (onPatchData ?? chatA2uiPatchData)(chatId, { surfaceId: surface.surfaceId, path, value: nextStatus }).then(() => {
+              updatePointer(path, nextStatus);
+              ctx.onDeckStepComplete?.(deckOutcome);
+            }).catch(err => setError(err instanceof Error ? err.message : String(err))).finally(() => setBusyId(null));
+            return;
+          }
+          if (liveReview && act.action) {
+            void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then(ok => {
+              if (!ok) return;
+              if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
+              else setLocalActionRowStatus(prev => ({ ...prev, [compKey]: nextStatus }));
+              ctx.onDeckStepComplete?.(deckOutcome);
+            });
+            return;
+          }
           if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
           else setLocalActionRowStatus((prev) => ({ ...prev, [compKey]: nextStatus }));
-          const deckOutcome = nextStatus === "dismissed" ? "dismissed" : "confirmed";
           if (act.action && !isNoopA2uiAction(act.action)) {
             void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then((ok) => {
               if (!ok) {

@@ -14,7 +14,7 @@ import type { PairTarget } from "@/link/pairing";
 import type { ProfileHost } from "@/link/profile";
 import { relayFetch } from "@/link/relay";
 import { streamFetch } from "@/link/stream";
-import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
+import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
 import { loadChatPrefs, textMode, useChatPrefs } from "./chatPrefs";
 import { liveProjectParts, projectForBot } from "./threadProjects";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
@@ -2121,7 +2121,31 @@ export async function chatCardAction(chatId: string, target: number | string, ac
   return result;
 }
 
-/** Sends an A2UI v1.0 surface user action to the host and updates the surface in loaded chat pages. */
+// ChatScreen reads the working run until its card is promoted into the transcript.
+// Both can be present when a receipt arrives. Never revive a retired or newer card.
+function applyCardResult(chatId: string, surface: A2uiSurface) {
+  const matches = (s: A2uiSurface) => s.surfaceId === surface.surfaceId && !s.deleted &&
+    s.createdAt === surface.createdAt && (surface.updatedAt ?? 0) >= (s.updatedAt ?? 0);
+  const replace = (items: A2uiSurface[]) => items.map(s => matches(s) ? surface : s);
+  useApp.setState(state => {
+    const run = state.running[chatId];
+    const view = state.chats[chatId];
+    const index = view?.messages.findLastIndex(message => message.a2uiSurfaces?.some(matches)) ?? -1;
+    let running = state.running;
+    let chats = state.chats;
+    if (run?.a2uiSurfaces?.some(matches)) {
+      running = { ...running, [chatId]: { ...run, a2uiSurfaces: replace(run.a2uiSurfaces) } };
+    }
+    if (view && index >= 0) {
+      const messages = view.messages.slice();
+      messages[index] = { ...messages[index], a2uiSurfaces: replace(messages[index].a2uiSurfaces!) };
+      chats = { ...chats, [chatId]: { ...view, messages } };
+    }
+    return running === state.running && chats === state.chats ? state : { running, chats };
+  });
+}
+
+/** Sends an A2UI v1.0 surface user action to the host and updates the visible card. */
 export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
   confirm?: (prompt: string) => Promise<boolean>) {
   const host = client;
@@ -2134,19 +2158,7 @@ export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
     return started ? result : null;
   }
   if (client !== host && result?.route === "payment") throw new Error("The connected computer changed. Reopen the Link review.");
-  useApp.setState(state => {
-    const view = state.chats[chatId];
-    if (client !== host || !view || !result?.surface) return {};
-    const offset = view.messages.findIndex(m => m.a2uiSurfaces?.some(s => s.surfaceId === result.surface.surfaceId));
-    if (offset < 0 || offset >= view.messages.length) return {};
-    const messages = view.messages.slice();
-    const prevList = messages[offset].a2uiSurfaces ?? [];
-    messages[offset] = {
-      ...messages[offset],
-      a2uiSurfaces: prevList.map(s => (s.surfaceId === result.surface.surfaceId ? result.surface : s)),
-    };
-    return { chats: { ...state.chats, [chatId]: { ...view, messages } } };
-  });
+  if (client === host && result?.surface) applyCardResult(chatId, result.surface);
   return result;
 }
 
@@ -2167,19 +2179,7 @@ export async function chatA2uiFunction(chatId: string, payload: A2uiFunctionRpcP
 export async function chatA2uiPatchData(chatId: string, payload: A2uiPatchDataPayload) {
   const host = client;
   const result = await api["chat.a2uiPatchData"](chatId, payload);
-  useApp.setState(state => {
-    const view = state.chats[chatId];
-    if (client !== host || !view || !result?.surface) return {};
-    const offset = view.messages.findIndex(m => m.a2uiSurfaces?.some(s => s.surfaceId === result.surface.surfaceId));
-    if (offset < 0 || offset >= view.messages.length) return {};
-    const messages = view.messages.slice();
-    const prevList = messages[offset].a2uiSurfaces ?? [];
-    messages[offset] = {
-      ...messages[offset],
-      a2uiSurfaces: prevList.map(s => (s.surfaceId === result.surface.surfaceId ? result.surface : s)),
-    };
-    return { chats: { ...state.chats, [chatId]: { ...view, messages } } };
-  });
+  if (client === host && result?.surface) applyCardResult(chatId, result.surface);
   return result;
 }
 

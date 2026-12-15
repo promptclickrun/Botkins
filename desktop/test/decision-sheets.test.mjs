@@ -271,6 +271,46 @@ test("desktop decision sheets", async (t) => {
     assert.equal(await button("Respond").count(), 0);
     await page.locator("dialog:modal").waitFor({ state: "detached" });
   });
+  await t.test("workflow output stays inline and a local Keep persists without sending a bot action", async () => {
+    const notice = { surfaceId: "output", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {},
+      workflow: { workflowId: "daily", runId: "report" }, components: [
+        { id: "root", component: "QuestionCard", questions: [{ id: "q", prompt: "Report finished", options: [{ id: "ok", label: "Got it" }] }] },
+      ] };
+    await page.evaluate(s => window.pay(s), notice);
+    await page.getByText("Report finished").waitFor();
+    assert.equal(await page.locator(".frost-trigger, dialog[open]").count(), 0);
+    const trigger = { ...notice, workflow: { ...notice.workflow, onAction: "trigger" }, components: [
+      { id: "root", component: "Button", labelTemplate: "Run report", action: { event: { name: "generate" } } },
+    ] };
+    await page.evaluate(s => window.pay(s), trigger);
+    await button("Respond").click();
+    await button("Run report").waitFor();
+    await page.keyboard.press("Escape");
+    const row = { surfaceId: "plan", catalogId: notice.catalogId, dataModel: {}, components: [
+      { id: "root", component: "ActionRow", title: "Plan", actions: [
+        { id: "change", label: "Change", action: { event: { name: "change" } } },
+        { id: "keep", label: "Keep", nextStatus: "dismissed" },
+      ] },
+    ] };
+    await page.evaluate(s => {
+      window.sent = [];
+      window.patches = [];
+      window.botkins["chat.a2uiAction"] = async (_, a) => window.sent.push(a.name);
+      window.botkins["chat.a2uiPatchData"] = async (_, a) => window.patches.push(a);
+      window.pay(s);
+    }, row);
+    await page.getByText("Plan", { exact: true }).first().waitFor();
+    await button("Respond").click();
+    await button("Keep").click();
+    await page.locator("dialog:modal").waitFor({ state: "detached" });
+    assert.equal(await button("Respond").count(), 0);
+    const { sent, patches } = await page.evaluate(() => ({ sent: window.sent, patches: window.patches }));
+    assert.deepEqual(sent, []);
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].value, "dismissed");
+    assert.match(patches[0].path, /^\/_botkinsAnswers\/.+\/status$/);
+    await page.evaluate(() => { delete window.botkins["chat.a2uiPatchData"]; });
+  });
   await t.test("a reference leaves the choice live, and approving a row leaves its sibling live", async () => {
     const card = { surfaceId: "batch", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: { jobs: [{}, {}] }, components: [
       { id: "root", component: "Column", children: ["controls", "jobs"] },

@@ -3061,6 +3061,11 @@ export function a2uiActionReceipt(surface, source, action, ctx) {
 
 export function resolveDecisionStatus(surface, comp, data, ctx) {
   const status = resolveDynamicString(comp.status, data, ctx) || "pending";
+  if (status === "pending" && comp.component === "ActionRow" && !comp.status?.["@path"]) {
+    // A choice such as Keep has no event receipt. Read its scoped data-only answer.
+    const saved = a2uiAnswerField(comp, "status", data, ctx).value;
+    if (saved === "confirmed" || saved === "dismissed") return saved;
+  }
   if (status !== "pending" || !surface.acted) return status;
   if (comp.component === "ApprovalCard") {
     if (a2uiActionReceipt(surface, `${comp.id}:approve`, comp.approveAction, ctx)) return "approved";
@@ -3105,11 +3110,14 @@ const answerEvent = /^(?:submit|answer|accept|decline|choose|select|respond|yes|
 const utilityEvent = /^(?:open|view|copy|refresh|track|show|preview|navigate|mark[._-]read)(?:$|[._:-])/i;
 const acknowledgement = value => /^(?:ok(?:ay)?|got it|understood|noted|thanks|thank you|ack|acknowledged?|dismiss|close|sounds good|👍)[.!\s]*$/i.test(value.trim());
 
+// Plain Output cards also carry workflow provenance. Only these modes handle a response.
+const workflowAction = surface => surface.workflow?.onAction === "resume" || surface.workflow?.onAction === "trigger";
+
 // A legacy FYI encoded as a one-option quiz should not acquire a Send button.
 // Only collapse a pure acknowledgment, never a workflow, custom answer or consent.
 export function isA2uiAcknowledgement(surface, card, data, ctx) {
   const submit = card.submitAction?.event?.name?.trim().toLowerCase() ?? "";
-  if (surface.workflow || surface.dispatch || card.confirm || approvalEvent.test(submit) ||
+  if (workflowAction(surface) || surface.dispatch?.prompt?.trim() || card.confirm || approvalEvent.test(submit) ||
       submit === "dispatch" || isDestructiveA2uiAction({ action: card.submitAction })) return false;
   const questions = resolveDynamicValue(card.questions, data, ctx);
   return Array.isArray(questions) && questions.length > 0 && questions.every(q =>
@@ -3172,7 +3180,7 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
     const optional = control => {
       const name = control.action?.event?.name?.trim().toLowerCase();
       if (!name || name === "noop" || name === "dismiss" || name === "open_frame" || name === "goal_letter_mark_read") return true;
-      if (surface.workflow?.onAction === "resume" || name === "dispatch" || approvalEvent.test(name) || answerEvent.test(name) ||
+      if (workflowAction(surface) || name === "dispatch" || approvalEvent.test(name) || answerEvent.test(name) ||
           isDestructiveA2uiAction(control)) return false;
       const text = control.labelTemplate !== undefined ? interpolateA2uiTemplate(label(control.labelTemplate), data, ctx)
         : label(control.label ?? components.get(control.child)?.text);
@@ -3236,7 +3244,7 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
     const answers = checkout ? buttons : buttons.filter(c => {
       const name = c.action.event.name.trim();
       return approvalEvent.test(name) || answerEvent.test(name) || /^(?:confirm|dispatch)$/i.test(name) ||
-        surface.workflow?.onAction === "resume" || (preference && /^(?:save|send|apply)$/i.test(name));
+        workflowAction(surface) || (preference && /^(?:save|send|apply)$/i.test(name));
     });
     // A "request changes" alternative settles the same form as Approve or Deny.
     // Navigation, dismissal and refresh actions were excluded before grouping.

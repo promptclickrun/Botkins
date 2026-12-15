@@ -17,6 +17,7 @@ function standIn(path: string, exports: unknown) {
 type Options = { onParts(parts: Record<string, unknown>): void; onState(link: string): void; onHosts(hosts: string[]): void; onRoute(route: string): void };
 const clients = new Map<string, Options>();
 const usageReads: string[] = [];
+let cardReply: ((method: string) => unknown) | undefined;
 const pairings = ["h1", "h2"].map((serverId) => ({ serverId, secretKey: "s", serverKey: "k", name: serverId, deviceId: "phone", hosts: ["localhost"] }));
 
 const app = { currentState: "active" as string | null, addEventListener: (_: string, listener: (state: string) => void) => {
@@ -52,6 +53,7 @@ standIn("../src/link/client", {
   LinkClient: class {
     constructor(private pairing: { serverId: string }, options: Options) { clients.set(pairing.serverId, options); }
     async call(method: string) {
+      if (cardReply && (method === "chat.a2uiAction" || method === "chat.a2uiPatchData")) return cardReply(method);
       assert.equal(method, "usage");
       usageReads.push(this.pairing.serverId);
       return { days: 7, totals: { turns: 1, input: 50, output: 10, cacheRead: 0, cost: 0, priced: 0 }, byDay: [], byModel: [], byBot: [], byHarness: [] };
@@ -64,6 +66,35 @@ standIn("../src/link/client", {
     rest() {}
     wake() {}
   },
+});
+
+test("card receipts patch the working run, survive promotion and never overwrite a newer surface", async t => {
+  const { boot, chatA2uiAction, chatA2uiPatchData } = load("../src/state/link");
+  const { useApp } = load("../src/state/store");
+  await boot();
+  const saved = useApp.getState();
+  t.after(() => { cardReply = undefined; useApp.setState(saved); });
+  const surface = { surfaceId: "live", createdAt: 2, updatedAt: 2, dataModel: {}, components: [] };
+  const other = { ...surface, surfaceId: "sibling" };
+  const run = { id: "r", chatId: "c", status: "Working", a2uiSurfaces: [surface, other] };
+  const accepted = { ...surface, updatedAt: 3, acted: { "live:root:approve:approve:0": {} } };
+  const kept = { ...accepted, updatedAt: 4, dataModel: { choice: "dismissed" } };
+  useApp.setState({ chats: {}, running: { c: run, other: { ...run, chatId: "other" } } });
+  cardReply = method => ({ ok: true, surface: method === "chat.a2uiAction" ? accepted : kept });
+  const action = { surfaceId: "live", name: "approve", sourceComponentId: "root:approve", actionId: "live:root:approve:approve:0" };
+  await chatA2uiAction("c", action);
+  assert.deepEqual(useApp.getState().running.c.a2uiSurfaces[0], accepted);
+  assert.equal(useApp.getState().running.c.a2uiSurfaces[1], other);
+  assert.equal(useApp.getState().running.other.a2uiSurfaces[0], surface);
+  const old = { ...surface, createdAt: 1 };
+  useApp.setState({ chats: { c: { messages: [{ a2uiSurfaces: [old] }, { a2uiSurfaces: [accepted] }] } } });
+  await chatA2uiPatchData("c", { surfaceId: "live", path: "/choice", value: "dismissed" });
+  assert.deepEqual(useApp.getState().running.c.a2uiSurfaces[0], kept);
+  assert.deepEqual(useApp.getState().chats.c.messages[1].a2uiSurfaces[0], kept);
+  assert.equal(useApp.getState().chats.c.messages[0].a2uiSurfaces[0], old);
+  const current = useApp.getState();
+  await chatA2uiAction("c", action);
+  assert.equal(useApp.getState(), current);
 });
 
 test("unified text ticks pace like one computer; a message, approval or run status commits at once", async (t) => {
