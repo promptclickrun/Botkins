@@ -26,7 +26,7 @@ cp scripts/ExportOptions.plist "$OUT/ExportOptions.plist"
 /usr/bin/plutil -insert teamID -string "$TEAM_ID" "$OUT/ExportOptions.plist"
 
 npx tsc --noEmit
-npm test
+node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
 # The Live Activity's pictures come from the design kit.
 node scripts/build-widget-assets.mjs
 # The native project follows app.config.ts (fonts, permissions, the build number, and Apple's
