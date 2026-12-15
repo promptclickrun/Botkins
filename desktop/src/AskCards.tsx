@@ -245,7 +245,7 @@ export function QuestionCard({ req, bot, botName, count }: { req: AgentRequest; 
                           <span className="ask-option-label">
                             {option.label}
                             {option.recommended && <span className="ask-badge tone-accent">Recommended</span>}
-                            {option.badge && <span className="ask-badge tone-neutral">{option.badge}</span>}
+                            {option.badge && <span className="ask-badge tone-accent">{option.badge}</span>}
                           </span>
                           {option.description && <small>{option.description}</small>}
                         </span>

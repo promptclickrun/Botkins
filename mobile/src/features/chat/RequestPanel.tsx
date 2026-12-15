@@ -425,7 +425,7 @@ function Question({ request, room, bot, onPrivate, onSent }: { request: AgentReq
             const badges = (option.recommended || option.badge) && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
                 {option.recommended && <Badge label="Recommended" tone="accent" />}
-                {!!option.badge && <Badge label={option.badge} />}
+                {!!option.badge && <Badge label={option.badge} tone="accent" />}
               </View>
             );
             return <ChoiceRow key={step.id + i + ":" + option.label} parts={parts} selected={on} multiple={!!step.multiSelect} badges={badges || undefined} disabled={!!busy} onPress={() => choose(step, option.label)} />;

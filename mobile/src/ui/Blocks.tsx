@@ -2,13 +2,14 @@
 import { ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Polyline } from "react-native-svg";
 import type { PanelBlock } from "@/link/types";
+import { cardTagTone } from "../../../desktop/src/shared/cardTone";
 import { Badge, type Tone } from "./Bits";
 import { type FrameState, HtmlFrame } from "./HtmlFrame";
 import { Markdown } from "./Markdown";
 import { T } from "./Text";
 import { brand, radius, space, useTheme } from "./theme";
 
-const TONES: Record<string, Tone> = { neutral: "neutral", positive: "success", warning: "warning", negative: "danger", accent: "accent" };
+const TONES: Record<ReturnType<typeof cardTagTone>, Tone> = { positive: "success", negative: "danger", accent: "accent" };
 const SERIES = [brand.clay, brand.tide, brand.honey, brand.fern, brand.rose];
 
 function Block({ block, title, onAnswer, state, fill, top, bottom }: { block: PanelBlock; title?: string; onAnswer?: (text: string) => void; state?: FrameState; fill?: boolean; top?: number; bottom?: number }) {
@@ -118,7 +119,7 @@ function Block({ block, title, onAnswer, state, fill, top, bottom }: { block: Pa
       return (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {block.items.map((item, index) => (
-            <Badge key={index} label={item.label} tone={TONES[item.tone] ?? "neutral"} />
+            <Badge key={index} label={item.label} tone={TONES[cardTagTone(item.tone)]} />
           ))}
         </View>
       );

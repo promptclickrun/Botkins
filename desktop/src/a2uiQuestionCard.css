@@ -125,8 +125,8 @@
   overflow-wrap: anywhere;
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--decision-inset);
-  color: var(--muted);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-size: calc(11px * var(--text-scale));
   font-weight: 500;
   line-height: 1.4;

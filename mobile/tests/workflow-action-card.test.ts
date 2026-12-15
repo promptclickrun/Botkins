@@ -110,7 +110,7 @@ test("WorkflowActionCard renders needs-you badge, Dispatch/Dismiss buttons, and 
   const badges = tree.findAllByType("Badge" as never);
   assert.equal(badges.length, 1);
   assert.equal(badges[0].props.label, "Needs your direction");
-  assert.equal(badges[0].props.tone, "warning");
+  assert.equal(badges[0].props.tone, "accent");
 
   // Rich mode renders Blocks + Markdown subtitle
   assert.equal(tree.findAllByType("Blocks" as never).length, 1);

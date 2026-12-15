@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "./shared/paymentReview";
 import { WalletPanel } from "./WalletPanel";
 import { recipeWorkflowPrompt } from "./shared/recipeDrafts";
+import { cardTagTone } from "./shared/cardTone";
 import {
   AlertCircle,
   AlertTriangle,
@@ -1234,7 +1235,7 @@ export default function A2uiSurface({
         const iconName = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
         const IconComp = lookupIcon(iconName);
         return (
-          <span className={`a2ui-badge tone-${tone}`} style={weightStyle} aria-label={a11yLabel || label}>
+          <span className={`a2ui-badge tone-${cardTagTone(tone)}`} style={weightStyle} aria-label={a11yLabel || label}>
             {IconComp && <IconComp size={12} aria-hidden="true" />}
             {label}
           </span>
@@ -1583,7 +1584,7 @@ export default function A2uiSurface({
               </span>
               <div className="a2ui-row" style={{ gap: 6 }}>
                 {risk && <span className={`a2ui-badge tone-${riskTone}`}>{risk} risk</span>}
-                <span className={`a2ui-badge tone-${status === "approved" ? "positive" : status === "rejected" ? "negative" : "warning"}`}>
+                <span className={`a2ui-badge tone-${status === "approved" ? "positive" : status === "rejected" ? "negative" : "accent"}`}>
                   {optimisticApproval?.syncing ? `${status}…` : status}
                 </span>
               </div>
@@ -1711,7 +1712,7 @@ export default function A2uiSurface({
                 const label = resolveDynamicString(item.label, dataModel, ctx);
                 const note = item.note !== undefined ? resolveDynamicString(item.note, dataModel, ctx) : "";
                 const pill = item.pill !== undefined ? resolveDynamicString(item.pill, dataModel, ctx) : "";
-                const pillTone = typeof item.pillTone === "string" ? item.pillTone : "neutral";
+                const pillTone = cardTagTone(item.pillTone);
                 const done = isItemDone(item, srcIdx);
                 const itemAction = item.action || item.pillAction || comp.action;
                 const actionLabel = item.actionLabel !== undefined ? resolveDynamicString(item.actionLabel, dataModel, ctx) : "";
@@ -1772,7 +1773,7 @@ export default function A2uiSurface({
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const subtitle = comp.subtitle !== undefined ? resolveDynamicString(comp.subtitle, dataModel, ctx) : "";
         const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
-        const badgeTone = typeof comp.badgeTone === "string" ? comp.badgeTone : "neutral";
+        const badgeTone = cardTagTone(comp.badgeTone);
         const statusPointer = boundPathOf(comp.status, ctx.scopePath);
         const savedStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
         const status = statusPointer || savedStatus !== "pending" ? savedStatus : localRowStatus[compKey]?.status || savedStatus;
@@ -1988,7 +1989,7 @@ export default function A2uiSurface({
                 const subtitle = item.subtitle !== undefined ? resolveDynamicString(item.subtitle, dataModel, ctx) : "";
                 const meta = item.meta !== undefined ? resolveDynamicString(item.meta, dataModel, ctx) : "";
                 const badge = item.badge !== undefined ? resolveDynamicString(item.badge, dataModel, ctx) : "";
-                const badgeTone = typeof item.badgeTone === "string" ? item.badgeTone : "neutral";
+                const badgeTone = cardTagTone(item.badgeTone);
                 const avatarTone = typeof item.avatarTone === "string" ? item.avatarTone : "accent";
                 const rawAvatar = item.avatar !== undefined ? resolveDynamicString(item.avatar, dataModel, ctx) : "";
                 const initials = item.initials !== undefined
@@ -2595,7 +2596,7 @@ export default function A2uiSurface({
                 const title = resolveDynamicString(opt.title, dataModel, ctx);
                 const price = opt.price !== undefined ? resolveDynamicString(opt.price, dataModel, ctx) : "";
                 const tag = opt.tag !== undefined ? resolveDynamicString(opt.tag, dataModel, ctx) : "";
-                const tagTone = typeof opt.tagTone === "string" ? opt.tagTone : "accent";
+                const tagTone = cardTagTone(opt.tagTone);
                 const note = opt.note !== undefined ? resolveDynamicString(opt.note, dataModel, ctx) : "";
                 const specs = Array.isArray(opt.specs)
                   ? opt.specs.map((s: any) => resolveDynamicString(s, dataModel, ctx)).filter(Boolean)
@@ -3012,7 +3013,7 @@ export default function A2uiSurface({
         const value = comp.value !== undefined ? resolveDynamicString(comp.value, dataModel, ctx) : "";
         const delta = comp.delta !== undefined ? resolveDynamicString(comp.delta, dataModel, ctx) : "";
         const badge = comp.badge !== undefined ? resolveDynamicString(comp.badge, dataModel, ctx) : "";
-        const badgeTone = typeof comp.badgeTone === "string" ? comp.badgeTone : variant === "alert" ? "warning" : "accent";
+        const badgeTone = variant === "alert" ? (comp.badgeTone ?? "warning") : cardTagTone(comp.badgeTone);
         const iconStr = comp.icon !== undefined ? resolveDynamicString(comp.icon, dataModel, ctx) : "";
         const IconComp = lookupIcon(iconStr);
         const additions = comp.additions !== undefined ? resolveDynamicNumber(comp.additions, dataModel, ctx) : null;
