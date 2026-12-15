@@ -411,6 +411,7 @@ export class PeerClient {
   private nextMsgId = 0;
   private nextPingId = 0;
   private sendChain: Promise<void> = Promise.resolve();
+  private queuedBytes = 0;
   private pingTimer: ReturnType<typeof setInterval> | undefined;
   private pongTimer: ReturnType<typeof setTimeout> | undefined;
   private disconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -755,6 +756,10 @@ export class PeerClient {
 
     const reqId = (this.nextReqId = (this.nextReqId + 1) >>> 0 || 1);
     const frame = encodeRpcRequest(reqId, sessionId, sealedBody, !!onPart);
+    if (this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES || this.pending.size >= 16) {
+      this.close("backpressure");
+      return Promise.reject(new PeerTransportError("Peer queue full", true));
+    }
 
     return new Promise<PeerResponse>((resolve, reject) => {
       const onAbort = () => {
@@ -775,6 +780,7 @@ export class PeerClient {
     if (!this.open) return;
     const msgId = (this.nextMsgId = (this.nextMsgId + 1) >>> 0 || 1);
     const chunks = encodeChunkFrames(msgId, frame, this.maxChunk);
+    this.queuedBytes += frame.length;
     this.sendChain = this.sendChain
       .then(async () => {
         for (const chunk of chunks) {
@@ -786,7 +792,7 @@ export class PeerClient {
       })
       .catch(() => {
         this.close("send-error", false);
-      });
+      }).finally(() => { this.queuedBytes -= frame.length; });
   }
 
   private waitDrain(): Promise<void> {

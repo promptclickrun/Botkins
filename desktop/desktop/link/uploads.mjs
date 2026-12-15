@@ -84,6 +84,7 @@ export class Uploads {
     this.log = log;
     this.referenced = typeof referenced === "function" ? referenced : null;
     this.open = new Map(); // "<device>/<id>" → { path, partial?, uploadId?, name, size, reserved?, used }
+    this.receipts = new Map(); // Last acknowledged continuation per transfer, including the final part.
     this.commits = new Map(); // "<device>/<uploadId>" → the last commit of that file, so commits run one at a time
     this.gone = new Set(); // phones that were removed
     this.claimed = new Set(); // files attached to a message while a collection runs: they are kept
@@ -108,6 +109,7 @@ export class Uploads {
   }
   /** A file that was started and then left alone for 10 minutes is dropped: the file and its entry. */
   expire() {
+    for (const [key, receipt] of this.receipts) if (this.now() - receipt.used > this.limits.idle) this.receipts.delete(key);
     for (const [key, entry] of this.open) {
       if (this.now() - entry.used <= this.limits.idle) continue;
       this.open.delete(key);
@@ -204,6 +206,24 @@ export class Uploads {
     if (!input || typeof input !== "object") throw new Failure("That file can't be sent.");
     this.expire();
     const bytes = decode(input.data);
+    if (input.offset !== undefined) {
+      const key = device + "/" + input.id;
+      const entry = this.open.get(key);
+      if (typeof input.id !== "string" || !Number.isSafeInteger(input.offset) || input.offset <= 0 || (!bytes.length && !input.last)) {
+        throw new Failure("Invalid file offset.");
+      }
+      const prior = this.receipts.get(key);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      if (prior?.offset === input.offset && prior.digest === digest && prior.last === input.last && (input.last || entry?.size === prior.result.size)) {
+        return prior.result;
+      }
+      if (!entry?.uploadId || input.offset !== entry.size) throw new UploadFailure("That part doesn't match the upload. Send the file again.", 409);
+      const result = await this.writeStaged(device, input, bytes);
+      this.receipts.delete(key);
+      this.receipts.set(key, { result, digest, offset: input.offset, last: input.last, used: this.now() });
+      if (this.receipts.size > 256) this.receipts.delete(this.receipts.keys().next().value);
+      return result;
+    }
     if (input.id == null && input.uploadId != null) return this.writeStaged(device, input, bytes);
     if (input.id != null && this.open.get(device + "/" + input.id)?.uploadId) return this.writeStaged(device, input, bytes);
     let entry;
@@ -304,7 +324,7 @@ export class Uploads {
     const finished = input.last === true || (input.id == null && input.last !== false);
     if (!finished) {
       this.open.set(device + "/" + id, entry);
-      return { id, uploadId: entry.uploadId, name: entry.name, path: entry.path, size: entry.size };
+      return { id, uploadId: entry.uploadId, name: entry.name, path: entry.path, size: entry.size, acceptsOffset: true };
     }
     this.open.delete(device + "/" + id);
     return this.commit(device, id, entry);
@@ -420,6 +440,7 @@ export class Uploads {
   forget(device) {
     // Remembered, so a part still being written when the phone was removed is thrown away too.
     this.gone.add(device);
+    for (const key of this.receipts.keys()) if (key.startsWith(device + "/")) this.receipts.delete(key);
     if (this.gone.size > 256) this.gone.delete(this.gone.values().next().value);
     for (const key of [...this.open.keys()]) if (key.startsWith(device + "/")) this.open.delete(key);
     try {

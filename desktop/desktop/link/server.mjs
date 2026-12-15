@@ -28,7 +28,7 @@ import { cleanPresenceKey, GRANT_CAPABILITY, GRANT_RELAY_CAPABILITY, ScreenGrant
 import { REMOTE_METHODS, remoteArgs } from "./methods.mjs";
 import { currentBotBundle } from "./template-bundle.mjs";
 import { isNear, reachable } from "./net.mjs";
-import { baseParts, CHAT_PAGE, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, chatPart, chunkDelta, compactWorkingRun, isGeofenceRoutineChat, isGeofenceWorkflow, lightPart, quietLive, reasoningDelta, runPart, runsByChat, stepDetail, textDelta } from "./parts.mjs";
+import { adaptiveReplyPaceMs, baseParts, CHAT_PAGE, CHUNK_DIRECT_MS, CHUNK_HOLD_MAX_MS, CHUNK_LIVE_MS, CHUNK_MS, CHUNK_PRESSURE_DIRECT_MS, CHUNK_PRESSURE_RELAY_MS, chatPart, chunkDelta, compactWorkingRun, isGeofenceRoutineChat, isGeofenceWorkflow, lightPart, quietLive, reasoningDelta, runPart, runsByChat, stepDetail, textDelta } from "./parts.mjs";
 import { chatPageFor, chatRowsFor, rememberChatPageBase, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
@@ -85,9 +85,25 @@ const FOLLOW_QUIET_MS = 25_000;
 const BROWSER_FOLLOW_QUIET_MS = 32_000;
 const FOLLOW_LIFE_MS = 4 * 60_000;
 const SUMMARY_PUMP_MS = 1000;
-// Text alone goes to a phone at most this often: the phone paints text every 250 ms (src/state/partsBatch.ts),
-// so more would be requests and radio time with nothing new on screen. Direct or relay, polled or followed.
-const TEXT_PUMP_MS = 250;
+// Healthy direct reply pacing (100-150 ms); relay and congested links adapt via replyPaceMs().
+const TEXT_PUMP_MS = CHUNK_DIRECT_MS;
+const BULK_OUTBOUND_METHODS = new Set(["artifacts.read", "link.device.file", "exportChatText", "exportChatPdf", "exportChatDocx"]);
+const BULK_PRESSURE_METHODS = new Set([...BULK_OUTBOUND_METHODS, "link.upload", "botMemoryImportUploadChunk"]);
+const SCREEN_OUTBOUND_METHODS = new Set(["link.screen.frame", "link.screen.video.read", "artifacts.thumbnail"]);
+const STREAM_OUTBOUND_METHODS = new Set(["link.sync", "link.follow"]);
+const BULK_FALLBACK_BYTES = 256 * 1024;
+const PRESSURE_DECAY_MS = 3_000;
+const BULK_DECAY_MS = 1_500;
+
+/** Maps a completed RPC call to its outbound transport priority class. */
+function rpcPriority(method, args, sealedBytes) {
+  if (BULK_OUTBOUND_METHODS.has(method)) return "bulk";
+  if (SCREEN_OUTBOUND_METHODS.has(method)) return "screen";
+  if (method === "link.screen.tab" && (args?.[0] === "frame" || args?.[0] === "show")) return "screen";
+  if (STREAM_OUTBOUND_METHODS.has(method)) return "stream";
+  if (sealedBytes >= BULK_FALLBACK_BYTES) return "bulk";
+  return "interactive";
+}
 // A direct follow ("sync-stream-v1"): an rpc that asks with this header may be answered as a stream of
 // frames, each [kind u8][length u32 BE][bytes]. Kind 0x07 is one sealed follow part, the same bytes the
 // relay carries; kind 0x02 is the call's answer, [status u16 BE][sealed answer], and ends the stream.
@@ -181,6 +197,20 @@ function validCursors(value, watching) {
 function validReasoningWatch(value) {
   return Array.isArray(value) && value.length <= MAX_WATCH && value.every((id) => typeof id === "string" && id.length > 0 && id.length <= 128);
 }
+const MAX_HAVE_KEYS = 256;
+const MAX_HAVE_KEY_LENGTH = 160;
+/** Copies only bounded, valid part acknowledgements for the current host epoch into a null-prototype map. */
+function cleanHave(value, maxVersion) {
+  const out = Object.create(null);
+  if (!isPlainObject(value)) return out;
+  const entries = Object.entries(value);
+  if (entries.length > MAX_HAVE_KEYS) return out;
+  for (const [key, version] of entries) {
+    if (!key || key.length > MAX_HAVE_KEY_LENGTH) continue;
+    if (Number.isSafeInteger(version) && version >= 0 && version <= maxVersion) out[key] = version;
+  }
+  return out;
+}
 
 function profileText(value, limit = PROFILE_MAX_TEXT) {
   return typeof value === "string" && value.length > 0 && value.length <= limit && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
@@ -265,8 +295,9 @@ function plain(error) {
 }
 /** A reply that is already JSON text, so a large part isn't serialized twice. */
 class Json {
-  constructor(text) {
+  constructor(text, next) {
     this.text = text;
+    this.next = next;
   }
 }
 
@@ -329,7 +360,16 @@ export class LinkHost extends EventEmitter {
     super();
     Object.assign(this, { backend, log, portOverride: port, extraHosts, credentialGrants, recipientGrants, fetch: fetch ?? globalThis.fetch, profileFetch: profileFetch ?? fetch ?? globalThis.fetch });
     this.botkins = botkins === undefined ? botkinRenderer() : botkins;
-    this.chunkTiming = { every: CHUNK_MS, direct: TEXT_PUMP_MS, relay: CHUNK_LIVE_MS, holdMax: CHUNK_HOLD_MAX_MS, ...chunkTiming };
+    this.chunkTiming = {
+      every: CHUNK_MS,
+      direct: CHUNK_DIRECT_MS,
+      relay: CHUNK_LIVE_MS,
+      maxDirect: CHUNK_PRESSURE_DIRECT_MS,
+      maxRelay: CHUNK_PRESSURE_RELAY_MS,
+      holdMax: CHUNK_HOLD_MAX_MS,
+      ...chunkTiming,
+    };
+    this.activeBulk = 0;
     this.relayOptions = relay === false ? null : relay && typeof relay === "object" ? relay : {};
     this.relayLink = null;
     const peerOptions = peer === false ? { enabled: false, fromEnv: false } : peer && typeof peer === "object" ? peer : {};
@@ -349,6 +389,7 @@ export class LinkHost extends EventEmitter {
       adapter: () => this.backend.screen,
       mode: () => this.store.data.screen,
       paired: (deviceId) => !!this.store.device(deviceId),
+      pressure: (via) => this.screenPressure(via),
       log: (line) => this.log(line),
       inject: screenInput,
       dirs: searchDirs(searchPath),
@@ -604,7 +645,7 @@ export class LinkHost extends EventEmitter {
       "link.screen.video.open": (session, a) => this.screen.openVideo(session.deviceId, a[0], a[1]),
       "link.screen.video.read": (session, a) => this.screen.readVideo(session.deviceId, a[0], a[1]),
       "link.screen.video.close": (session, a) => this.screen.closeVideo(session.deviceId, a[0]),
-      "link.screen.frame": (session, a, gone) => this.screen.frame(session.deviceId, a[0], gone),
+      "link.screen.frame": (session, a, gone, via) => this.screen.frame(session.deviceId, a[0], gone, via),
       "link.screen.input": (session, a) => this.screen.input(session.deviceId, a[0], a[1]),
       "link.screen.stop": async (session) => this.screen.stop(session.deviceId),
       // Setting the level from a phone, on a headless host only (grant.mjs). `via` is how the call arrived.
@@ -2449,6 +2490,7 @@ export class LinkHost extends EventEmitter {
     res.flushHeaders();
     res.socket?.setNoDelay?.(true);
     let stuckSince = null;
+    let lastBackpressureAt = 0;
     const ready = () => {
       if (res.destroyed) return false;
       if (!res.writableNeedDrain) {
@@ -2457,15 +2499,38 @@ export class LinkHost extends EventEmitter {
       }
       const now = Date.now();
       stuckSince ??= now;
+      lastBackpressureAt = now;
       if (res.writableLength > STREAM_MAX_BUFFERED || now - stuckSince >= STREAM_STUCK_MS) res.destroy();
       return false;
+    };
+    const pressure = () => {
+      if (res.destroyed) return 1;
+      const now = Date.now();
+      const buffered = res.writableLength ?? 0;
+      let level = 0;
+      if (res.writableNeedDrain || buffered >= 256 * 1024) {
+        lastBackpressureAt = now;
+        level = Math.max(level, 0.85);
+      } else if (buffered >= 64 * 1024) {
+        level = Math.max(level, 0.5);
+      } else if (buffered >= 16 * 1024) {
+        level = Math.max(level, 0.25);
+      }
+      if (stuckSince !== null) level = Math.max(level, Math.min(1, 0.6 + (now - stuckSince) / 2000));
+      if (lastBackpressureAt > 0) {
+        const age = now - lastBackpressureAt;
+        if (age < PRESSURE_DECAY_MS) level = Math.max(level, 0.5 * (1 - age / PRESSURE_DECAY_MS));
+      }
+      return Math.max(0, Math.min(1, level));
     };
     return {
       closed: closed.signal,
       ready,
+      pressure,
       send: (part) => {
         if (res.destroyed) return;
-        res.write(streamFrame(STREAM_PART, part));
+        const ok = res.write(streamFrame(STREAM_PART, part));
+        if (ok === false || res.writableNeedDrain) lastBackpressureAt = Date.now();
         if (res.writableLength > STREAM_MAX_BUFFERED) res.destroy();
       },
     };
@@ -2560,7 +2625,9 @@ export class LinkHost extends EventEmitter {
         // The phone may have been removed while its call was on the way.
         const session = this.knownSession(sessionId);
         if (body.length > limit) throw new Refused(413, "too_large");
-        return { status: 200, body: await this.rpc(session, body, gone, via, push), json: false };
+        const meta = {};
+        const sealed = await this.rpc(session, body, gone, via, push, meta);
+        return { status: 200, body: sealed, json: false, priority: meta.priority };
       }
       // Each way in has its own failure counts: the relay can never use up HTTP's allowance, or the other way round.
       const failures = this.failures[via === "relay" ? "relay" : via === "peer" ? "peer" : "http"];
@@ -2728,7 +2795,7 @@ export class LinkHost extends EventEmitter {
     this.prune();
     this.store.touch(device.id);
     this.emit("status");
-    return { box: box(key, { session: session.id, eph: b64u(mine.publicKey), nonce: b64u(serverNonce), epoch: this.epoch, hosts: this.hosts() }, "session-ok:" + serverId) };
+    return { box: box(key, { session: session.id, eph: b64u(mine.publicKey), nonce: b64u(serverNonce), epoch: this.epoch, hosts: this.hosts(), uploadOffsets: true }, "session-ok:" + serverId) };
   }
   prune() {
     const now = Date.now();
@@ -2756,7 +2823,7 @@ export class LinkHost extends EventEmitter {
     this.peer.closeSession(session.id);
     for (const waiter of [...this.waiters]) if (waiter.session === session) waiter.end();
   }
-  async rpc(session, body, gone, via = "http", push) {
+  async rpc(session, body, gone, via = "http", push, meta = null) {
     if (session.deviceId !== undefined && !(await this.profileDeviceAllowed(this.store.device(session.deviceId)))) {
       this.dropSession(session);
       throw new Refused(403, "profile_revoked");
@@ -2778,6 +2845,12 @@ export class LinkHost extends EventEmitter {
     this.store.touch(session.deviceId);
     this.push.heard(session.deviceId);
 
+    const method = message?.m;
+    const isBulk = BULK_PRESSURE_METHODS.has(method);
+    if (isBulk) {
+      session.bulkInFlight = (session.bulkInFlight ?? 0) + 1;
+      this.activeBulk++;
+    }
     let text;
     try {
       const result = await this.dispatch(session, message, gone, via, push, seq);
@@ -2786,8 +2859,16 @@ export class LinkHost extends EventEmitter {
       // An upload refused as a conflict (409) or for want of room (507) says so, for a phone that retries.
       const status = error instanceof UploadFailure ? error.status : undefined;
       text = JSON.stringify({ e: { message: plain(error).slice(0, 600), ...(status && { status }) } });
+    } finally {
+      if (isBulk) {
+        session.bulkInFlight = Math.max(0, (session.bulkInFlight ?? 1) - 1);
+        session.lastBulkAt = Date.now();
+        this.activeBulk = Math.max(0, this.activeBulk - 1);
+      }
     }
-    return seal(session.toPhone, seqNonce(seq), Buffer.from(text, "utf8"), "ok:" + session.id);
+    const sealed = seal(session.toPhone, seqNonce(seq), Buffer.from(text, "utf8"), "ok:" + session.id);
+    if (meta) meta.priority = rpcPriority(method, Array.isArray(message?.a) ? message.a : [], sealed.length);
+    return sealed;
   }
 
   // ── Calls ───────────────────────────────────────────────────────────────────────────────────
@@ -3393,7 +3474,10 @@ export class LinkHost extends EventEmitter {
     // Before `live`, so a full `live` is always newer than its indicators (see refresh).
     put("quietLive", JSON.stringify(quietLive(values.live) ?? null));
     for (const name of this.names(watching)) {
-      if (!(name in values)) continue;
+      if (!(name in values)) {
+        previous.delete(name);
+        continue;
+      }
       let json;
       if (whole(name) && values[name] === true) json = hasReasoning && name.startsWith("run:") ? this.compactJson(this.parts.get(name), session.light) : this.parts.get(name).json;
       else if (hasReasoning && name.startsWith("run:")) json = JSON.stringify(compactWorkingRun(values[name], session.light));
@@ -3419,6 +3503,49 @@ export class LinkHost extends EventEmitter {
       part.plainTemplates = plain.length === all.length ? { json: part.json, v: part.v } : { json: JSON.stringify(plain), v: ++this.version };
     }
     return part.plainTemplates;
+  }
+  /** Transport pressure (0..1) for one route/session, combining relay buffer/RTT, stream drain state and active bulk transfers. */
+  trafficPressure(via = "http", session = null, push = null) {
+    const now = Date.now();
+    let level = 0;
+    if (via === "relay") {
+      const relay = this.relayLink?.pressure?.();
+      if (relay && Number.isFinite(relay.level)) level = Math.max(level, relay.level);
+    }
+    const pushLevel = typeof push?.pressure === "function" ? push.pressure() : 0;
+    if (Number.isFinite(pushLevel) && pushLevel > 0) level = Math.max(level, pushLevel);
+    if (session?.lastStallAt > 0) {
+      const age = now - session.lastStallAt;
+      if (age < PRESSURE_DECAY_MS) level = Math.max(level, 0.7 * (1 - age / PRESSURE_DECAY_MS));
+    }
+    if ((session?.bulkInFlight ?? 0) > 0 || (via === "relay" && this.activeBulk > 0)) {
+      level = Math.max(level, via === "relay" ? 0.5 : 0.35);
+    } else if (session?.lastBulkAt > 0) {
+      const age = now - session.lastBulkAt;
+      if (age < BULK_DECAY_MS) level = Math.max(level, (via === "relay" ? 0.35 : 0.25) * (1 - age / BULK_DECAY_MS));
+    }
+    return Math.max(0, Math.min(1, level));
+  }
+  /** Adaptive reply text cadence (ms) for this route and current pressure. */
+  replyPaceMs(via = "http", session = null, push = null) {
+    return adaptiveReplyPaceMs({
+      via,
+      pressure: this.trafficPressure(via, session, push),
+      directMs: this.chunkTiming.direct,
+      relayMs: this.chunkTiming.relay,
+      maxDirectMs: this.chunkTiming.maxDirect,
+      maxRelayMs: this.chunkTiming.maxRelay,
+    });
+  }
+  /** Pressure snapshot for screen capture decisions (late capture, adaptive quality/size). */
+  screenPressure(via = "http") {
+    const relay = via === "relay" ? this.relayLink?.pressure?.() : null;
+    const bulkLevel = this.activeBulk > 0 ? (via === "relay" ? 0.5 : 0.35) : 0;
+    const level = Math.max(relay?.level ?? 0, bulkLevel);
+    return {
+      level: Math.max(0, Math.min(1, level)),
+      congested: Boolean(relay?.congested),
+    };
   }
   /** Missing parts as JSON, null when caught up, or milliseconds until the next eligible flush. */
   news(known, watching, cursors, session, throttle, interval = 0, advance, runBases, replyMs = this.chunkTiming.relay) {
@@ -3461,7 +3588,13 @@ export class LinkHost extends EventEmitter {
       if (name.startsWith("context:") && !chatBases) continue;
       if (name === "templates" && session.templateVersion !== 2) part = this.plainTemplates(part);
       versions[name] = part.v;
-      if (known[name] === part.v) continue;
+      if (known[name] === part.v) {
+        if (name === "chats" && chatBases && chatBases.get(name)?.version !== part.v) {
+          const snapshot = chatRowsFor(part, undefined, undefined).snapshot;
+          if (snapshot) chatBases.set(name, snapshot);
+        }
+        continue;
+      }
       const legacyTextOnly = name === "live" && !quiet && known.live > (values.get("quietLive")?.v ?? Infinity);
       // A chat's page and its run with light steps ("step-details-v1"), made once for each version.
       const light = session.light && (name.startsWith("chat:") || name.startsWith("run:"));
@@ -3563,7 +3696,7 @@ export class LinkHost extends EventEmitter {
       const thinkingOnly = growingThoughtsOnly && deliveredReasoning.length === parts.length;
       const gap = thinkingOnly ? this.chunkTiming.every
         : chunks && textOnly ? (live ? replyMs : this.chunkTiming.every)
-        : textOnly ? Math.max(interval, TEXT_PUMP_MS) : interval || TEXT_PUMP_MS;
+        : textOnly ? Math.max(interval, replyMs) : interval || TEXT_PUMP_MS;
       const last = chunks && live && textOnly ? session.lastWords : session.lastNews;
       const remaining = (last ?? 0) + gap - now;
       if (throttle && (textOnly || interval) && remaining > 0 && !(first && textOnly)) return Math.min(remaining, pending);
@@ -3581,9 +3714,9 @@ export class LinkHost extends EventEmitter {
     advance?.(versions, deliveredText);
     session.lastNews = Date.now();
     session.watchUntil = session.lastNews + MAX_WAIT;
-    return new Json('{"epoch":' + JSON.stringify(this.epoch) + ',"v":' + JSON.stringify(versions) + ',"parts":{' + parts.join(",") + "}}");
+    return new Json('{"epoch":' + JSON.stringify(this.epoch) + ',"v":' + JSON.stringify(versions) + ',"parts":{' + parts.join(",") + "}}", Number.isFinite(pending) ? pending : undefined);
   }
-  follow(session, push, read) {
+  follow(session, push, read, pumpMs = FOLLOW_PUMP_MS) {
     const quiet = { epoch: this.epoch, v: null, parts: {} };
     if (push.closed.aborted) return quiet;
     const seq = session.syncSeq;
@@ -3600,9 +3733,12 @@ export class LinkHost extends EventEmitter {
       const isBrowser = this.store.device(session.deviceId)?.kind === "browser";
       const pump = () => {
         try {
-          if (!push.ready()) return FOLLOW_PUMP_MS;
+          if (!push.ready()) {
+            session.lastStallAt = Date.now();
+            return FOLLOW_PUMP_MS;
+          }
           const now = Date.now();
-          if (last !== null && now < last + FOLLOW_PUMP_MS) return last + FOLLOW_PUMP_MS - now;
+          if (last !== null && pumpMs > 0 && now < last + pumpMs) return last + pumpMs - now;
           const news = read(last !== null);
           const quietMs = isBrowser ? BROWSER_FOLLOW_QUIET_MS : FOLLOW_QUIET_MS;
           const heartbeat = (last ?? started) + quietMs;
@@ -3618,7 +3754,7 @@ export class LinkHost extends EventEmitter {
           push.send(Buffer.concat([nonce.subarray(4), sealed]));
           session.used = last = Date.now();
           this.push.heard(session.deviceId);
-          return FOLLOW_PUMP_MS;
+          return news instanceof Json && typeof news.next === "number" ? Math.max(pumpMs, news.next) : quietMs;
         } catch (error) {
           reject(error);
           end();
@@ -3682,11 +3818,12 @@ export class LinkHost extends EventEmitter {
     // Capture the negotiation for this request. A concurrent full-snapshot reader cannot opt in an older wait.
     const runBases = { steps: session.runStepBases, summaries: session.runSummaryBases, chats: session.chatSummaryBases, chatPages: session.chatPageBases, paceSummaries: !!push || Number(wait) > 0 };
     session.watchUntil = Date.now() + MAX_WAIT;
-    let known = epoch === this.epoch && have && typeof have === "object" ? have : {};
     this.refresh(watching, session.reasoningWatch);
-    const cursors = acceptsAppends ? Object.assign(Object.create(null), epoch === this.epoch ? appends : {}) : null;
-    // Both routes support follows and long polls. Use the transport of this request, not the sync mode.
-    const replyMs = via === "relay" ? this.chunkTiming.relay : this.chunkTiming.direct;
+    const sameEpoch = typeof epoch === "string" && epoch === this.epoch;
+    let known = sameEpoch ? cleanHave(have, this.version) : Object.create(null);
+    const cursors = acceptsAppends ? Object.assign(Object.create(null), sameEpoch ? appends : {}) : null;
+    // Both routes support follows and long polls. Recompute pacing on each flush so it adapts to pressure mid-follow.
+    const replyMs = () => this.replyPaceMs(via, session, push);
     if (push) {
       const advance = (versions, deltas) => {
         known = versions;
@@ -3697,10 +3834,11 @@ export class LinkHost extends EventEmitter {
           };
         }
       };
-      return this.follow(session, push, (throttle) => this.news(known, watching, cursors, session, throttle, FOLLOW_PUMP_MS, advance, runBases, replyMs));
+      const pumpMs = via === "relay" ? FOLLOW_PUMP_MS : 0;
+      return this.follow(session, push, (throttle) => this.news(known, watching, cursors, session, throttle, pumpMs, advance, runBases, replyMs()), pumpMs);
     }
     const interval = via === "relay" ? RELAY_POLL_MS : 0;
-    const news = () => this.news(known, watching, cursors, session, Number(wait) > 0 || interval > 0, interval, undefined, runBases, replyMs);
+    const news = () => this.news(known, watching, cursors, session, Number(wait) > 0 || interval > 0, interval, undefined, runBases, replyMs());
     const now = news();
     const quiet = () => ({ epoch: this.epoch, v: null, parts: {} });
     if (now instanceof Json) return now;

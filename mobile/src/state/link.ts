@@ -314,7 +314,7 @@ function follow(pairing: Pairing) {
     : null;
   const active = new LinkClient(pairing, {
     fetch: demo ? demoTransport(fetcher, pairing.hosts) : fetcher,
-    peer: demo ? false : nativePeerOptions(),
+    get peer() { return !demo && AppState.currentState === "active" && nativePeerOptions(); },
     streamAppends: true,
     separateThinking: true,
     lightSteps: true,
@@ -431,7 +431,7 @@ function followUnified() {
     entry.client = new LinkClient(pairing, {
       fetch: fetcher,
       hedgeOffsetMs: pairing.serverId === primaryId ? 0 : Math.min(250, ++secondary * 40),
-      peer: nativePeerOptions(),
+      get peer() { return AppState.currentState === "active" && nativePeerOptions(); },
       streamAppends: true,
       separateThinking: true,
       lightSteps: true,
@@ -713,6 +713,8 @@ function hostResumeInput(pairing: Pairing, cp: HostCheckpoint | undefined): Host
 function saveBootCacheNow() {
   clearTimeout(saveTimer);
   saveTimer = undefined;
+  // Do not checkpoint a newer acknowledged version against an older, still batched part.
+  partsBatcher.flush();
   const state = useApp.getState();
   const topology = currentTopology();
   if (!state.synced || !topology) return;

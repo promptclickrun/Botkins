@@ -404,6 +404,8 @@ class HostPeerSession {
     this.requests = new Map(); // reqId -> { cancel: () => void, closed: AbortController }
     this.nextMsgId = 0;
     this.sendChain = Promise.resolve();
+    this.queuedBytes = 0;
+    this.urgent = [];
     this.disconnectTimer = null;
 
     this.handshakeTimer = timers.setTimeout(() => {
@@ -626,7 +628,7 @@ class HostPeerSession {
     const push = wantsPush
       ? {
           closed: closed.signal,
-          ready: () => !this.closed && !closed.signal.aborted && this.channel?.readyState === "open" && (this.channel.bufferedAmount ?? 0) <= PEER_PUSH_BUFFER_LIMIT,
+          ready: () => !this.closed && !closed.signal.aborted && this.channel?.readyState === "open" && this.queuedBytes + (this.channel.bufferedAmount ?? 0) <= PEER_PUSH_BUFFER_LIMIT,
           send: (part) => {
             if (this.closed || closed.signal.aborted || this.channel?.readyState !== "open") return;
             this.sendFrame(encodeFollowPart(reqId, part));
@@ -652,7 +654,7 @@ class HostPeerSession {
           this.sendFrame(encodeRpcAnswer(reqId, 413, Buffer.from(JSON.stringify({ error: "too_large" }), "utf8")));
           return;
         }
-        this.sendFrame(encodeRpcAnswer(reqId, done?.status ?? 500, payload));
+        this.sendFrame(encodeRpcAnswer(reqId, done?.status ?? 500, payload), !wantsPush);
       })
       .catch((error) => {
         this.requests.delete(reqId);
@@ -662,22 +664,33 @@ class HostPeerSession {
       });
   }
 
-  sendFrame(frame) {
+  sendFrame(frame, interactive = false) {
     if (this.closed || !this.channel || this.channel.readyState !== "open") return;
+    if (this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES) return void this.close("backpressure");
     const msgId = (this.nextMsgId = (this.nextMsgId + 1) >>> 0 || 1);
     const chunks = encodeChunkFrames(msgId, frame);
+    // Only independent, single-packet answers can pass a bulk transfer. Follow parts and the
+    // response that ends their stream must remain in their original order.
+    if (interactive && chunks.length === 1 && this.draining && this.urgent.length < 64) {
+      this.urgent.push(chunks[0]);
+      return;
+    }
+    this.queuedBytes += frame.length;
     this.sendChain = this.sendChain
       .then(async () => {
-        for (const chunk of chunks) {
+        let i = 0;
+        this.draining = true;
+        while (i < chunks.length || this.urgent.length) {
           if (this.closed || !this.channel || this.channel.readyState !== "open") return;
-          await this.waitDrain();
+          while (!this.closed && this.channel?.readyState === "open" && this.channel.bufferedAmount > SEND_HIGH_WATER) await this.waitDrain();
           if (this.closed || !this.channel || this.channel.readyState !== "open") return;
-          this.channel.send(chunk);
+          this.channel.send(this.urgent.shift() ?? chunks[i++]);
         }
+        this.draining = false;
       })
       .catch(() => {
         if (!this.closed) void this.close("send-error");
-      });
+      }).finally(() => { this.queuedBytes -= frame.length; });
   }
 
   waitDrain() {
@@ -819,7 +832,8 @@ export class PeerHost {
     }
     return {
       enabled: true,
-      iceServers: resolved.iceServers,
+      // Credentials configured on this computer belong to its own TURN client only.
+      iceServers: resolved.iceServers.filter(server => !server.credential && !server.username),
       ...(resolved.iceTransportPolicy && { iceTransportPolicy: resolved.iceTransportPolicy }),
       maxChunkBytes: MAX_PEER_CHUNK,
       protocol: PEER_PROTOCOL,

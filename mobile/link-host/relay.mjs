@@ -146,6 +146,7 @@ export class OutboundScheduler {
     if (!this.hasHigherQueued(rank) && this.buckets[rank].length === 0 && this.canSend(rank, target)) {
       return this.write(target, bytes, rank, onSent);
     }
+    if (this.queuedFrames >= 256 || this.queuedBytes + bytes.length > 3 * MAX_MESSAGE) return false;
     this.buckets[rank].push({ socket: target, conn, id, bytes, priority: PRIORITY_NAMES[rank], rank, enqueuedAt: this.now(), onSent });
     this.queuedBytes += bytes.length;
     this.queuedFrames++;
@@ -665,7 +666,7 @@ export class RelayLink {
       bytes.writeUInt16BE(413, 13);
       priority = "interactive";
     }
-    this.outbound.enqueue({ socket, conn: hex(conn), id, bytes, priority });
+    if (!this.outbound.enqueue({ socket, conn: hex(conn), id, bytes, priority })) this.drop(socket);
   }
 }
 
@@ -1580,7 +1581,7 @@ export class RelayHost {
         item.connBytes.copy(header);
         header[8] = 0x07;
         header.writeUInt32BE(id, 9);
-        this.outbound.enqueue({ socket, conn: item.connBytes.toString("hex"), bytes: Buffer.concat([header, part]), priority: "stream" });
+        if (!this.outbound.enqueue({ socket, conn: item.connBytes.toString("hex"), bytes: Buffer.concat([header, part]), priority: "stream" })) this.finishSocket(socket, 4010);
       },
     };
     state.entries.set(id, { kind: "pending", at: this.timers.now(), socket, isV3 });
@@ -1642,7 +1643,7 @@ export class RelayHost {
       bytes.writeUInt16BE(413, 13);
       priority = "interactive";
     }
-    this.outbound.enqueue({ socket, conn: hex(conn), id, bytes, priority, onSent });
+    if (!this.outbound.enqueue({ socket, conn: hex(conn), id, bytes, priority, onSent })) this.finishSocket(socket, 4010);
   }
 
   leave(conn) {

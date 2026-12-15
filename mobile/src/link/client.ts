@@ -750,9 +750,9 @@ export class LinkClient {
   private peerNegotiating: { session: Session; controller: AbortController } | null = null;
   private peerRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private peerRetryAfter = 0;
-  private peerBackoffMs: number;
-  private readonly peerRetryMs: number;
-  private readonly peerMaxRetryMs: number;
+  private peerBackoffMs = DEFAULT_PEER_RETRY_MS;
+  private peerRetryMs = DEFAULT_PEER_RETRY_MS;
+  private peerMaxRetryMs = DEFAULT_PEER_MAX_RETRY_MS;
   /** Whether the computer sends text in chunks ("text-chunks-v1"), once it has said. */
   private supportsChunks: boolean | undefined;
   private supportsTextWatch = false;
@@ -794,10 +794,6 @@ export class LinkClient {
     this.probeMs = options.probeMs ?? 5_000;
     this.probeMaxMs = Math.max(this.probeMs, options.probeMaxMs ?? 60_000);
     this.probeDelay = this.probeMs;
-    const peerOpt = options.peer || undefined;
-    this.peerRetryMs = peerOpt?.retryMs ?? DEFAULT_PEER_RETRY_MS;
-    this.peerMaxRetryMs = Math.max(this.peerRetryMs, peerOpt?.maxRetryMs ?? DEFAULT_PEER_MAX_RETRY_MS);
-    this.peerBackoffMs = this.peerRetryMs;
     this.seedResume(options.resume);
   }
 
@@ -932,12 +928,19 @@ export class LinkClient {
   }
 
   private maybeUpgradePeer(session: Session | null = this.session) {
-    const cfg = this.peerConfig;
-    if (!cfg || !this.running || this.resting || !session || this.session !== session) return;
+    if (!this.running || this.resting || !session || this.session !== session) return;
     // Direct LAN/tailnet is always preferred; peer only upgrades a relay session.
     if (routeOf(session) !== "relay" || !this.supportsPeer) return;
     if (this.activePeer?.session === session && this.activePeer.peer.open) return;
     if (this.peerNegotiating?.session === session) return;
+    // Loading native WebRTC during a silent push or LAN startup consumes the sync budget.
+    const cfg = this.peerConfig;
+    if (!cfg) return;
+    if (!this.peerRetryAfter) {
+      this.peerRetryMs = cfg.retryMs ?? DEFAULT_PEER_RETRY_MS;
+      this.peerMaxRetryMs = Math.max(this.peerRetryMs, cfg.maxRetryMs ?? DEFAULT_PEER_MAX_RETRY_MS);
+      this.peerBackoffMs = this.peerRetryMs;
+    }
     if (Date.now() < this.peerRetryAfter) {
       this.schedulePeerRetry();
       return;
@@ -1425,7 +1428,10 @@ export class LinkClient {
       } else {
         response = await this.options.fetch("http://" + session.host + PREFIX + "rpc", {
           method: "POST",
-          headers: { "content-type": "application/octet-stream", "x-botkins-session": session.id },
+          headers: {
+            "content-type": "application/octet-stream", "x-botkins-session": session.id,
+            ...(isRelayHost(session.host) && (method === "link.screen.frame" || method === "link.screen.video.read" || method === "artifacts.thumbnail") && { "x-botkins-priority": "screen" }),
+          },
           body: wire,
           signal: inner,
           ...(onPart && { onPart }),

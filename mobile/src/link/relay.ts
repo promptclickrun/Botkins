@@ -454,6 +454,12 @@ class Conn {
   }
 
   add(id: number, pending: Pending) {
+    const limit = pending.rank === 0 ? 3 * MAX_MESSAGE : 2 * MAX_MESSAGE;
+    if (this.pending.size >= 256 || this.queuedBytes + pending.frame.byteLength > limit) {
+      pending.settle();
+      pending.reject(new Error("The relay queue is full. Try again when the connection catches up."));
+      return;
+    }
     this.pending.set(id, pending);
     // Short hellos can expire before the first keepalive on every automatic retry. Check
     // the socket on reuse, not when a faster direct path cancels the relay attempt.

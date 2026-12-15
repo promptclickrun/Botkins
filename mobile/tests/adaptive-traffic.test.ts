@@ -225,6 +225,26 @@ test("RelayHost prevents bulk starvation under continuous screen frames without 
   host.stop();
 });
 
+test("exhausting the outbound queue promotes standby instead of reporting a stolen seat", () => {
+  StubHostSocket.instances = [];
+  const clock = fakeClock();
+  const host = new RelayHost({ url: "https://relay.example.com", key: newRelayKey(), WebSocket: StubHostSocket as unknown as typeof WebSocket, timers: clock });
+  try {
+    host.start();
+    const active = StubHostSocket.instances[0]!;
+    active.open();
+    clock.advance(1);
+    const standby = StubHostSocket.instances[1]!;
+    standby.open();
+    active.bufferedAmount = OUTBOUND_WATER.interactive + 1;
+    for (let i = 0; i <= 256; i++) host.answer(active, Buffer.alloc(8), i, 200, Buffer.from("test"));
+    assert.equal(standby.sent.length, 256);
+    assert.equal(host.pressure().queuedFrames, 0);
+  } finally {
+    host.stop();
+  }
+});
+
 test("RelayHost drops queued frames for a departed phone (0x04), retargets queued frames on v3 standby promotion, and tracks RTT", async () => {
   StubHostSocket.instances = [];
   const clock = fakeClock();
