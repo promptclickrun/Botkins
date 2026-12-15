@@ -591,10 +591,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
         const caption = [request.sourceBotName ?? bot?.name, request.sourceHostName ?? request.hostName, detail].filter(Boolean).join(" · ");
         return {
           key, item, chatId: request.chatId, bot, title: request.title, caption,
-          onPress: () => {
-            if (typeof target !== "object" || target.pathname !== "/chat/[id]") return router.push(target);
-            router.push({ pathname: "/chat/request", params: { id: request.id, chatId: target.params.id } });
-          },
+          onPress: () => router.push(target),
         };
       }
       if ("run" in item) {

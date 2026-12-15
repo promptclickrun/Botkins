@@ -93,7 +93,6 @@ export default function Chat() {
           <Row title="Tool calls" subtitle="Tool calls and code steps in the chat" toggled={prefs.tools} onToggle={(tools) => setChatPrefs({ tools })} />
           <Row title="Real-time emoji reactions" subtitle="When off, your bot sees reactions with your next message." subtitleLines={3} toggled={prefs.realtimeReactions} onToggle={(realtimeReactions) => setChatPrefs({ realtimeReactions })} />
           <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
-          <Row title="Rich cards" subtitle="Charts, tables and suggested replies" toggled={prefs.richCards} onToggle={(richCards) => setChatPrefs({ richCards })} />
           <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
           <Row title="Show usage under replies" subtitle="Tokens and cost of each turn, in small text below the reply" subtitleLines={2} toggled={prefs.usageLine} onToggle={(usageLine) => setChatPrefs({ usageLine })} />
           {/* The second row appears only with the switch on, as on the computer. */}

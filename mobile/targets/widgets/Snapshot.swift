@@ -225,6 +225,7 @@ enum Links {
 
   static func bot(_ id: String, host: String?, opens: String? = nil) -> URL { url("/bot/" + id, ["host": host, "opens": opens]) }
   static func chat(_ id: String, host: String?) -> URL { url("/chat/" + id, ["host": host]) }
+  static func request(_ id: String, host: String) -> URL { url("/mission", ["host": host, "kind": "request", "id": id]) }
   static func answer(request: String, chat: String, host: String?) -> URL { url("/answer", ["request": request, "chat": chat, "host": host]) }
   static func usage(host: String?) -> URL { url("/usage", ["host": host]) }
   static func mission(_ signal: Snapshot.Mission.Signal?) -> URL {

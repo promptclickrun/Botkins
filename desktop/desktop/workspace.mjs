@@ -679,6 +679,8 @@ export class Workspace {
     // Detached questions are kept apart from the live waits of turns, which a restart ends.
     this.interactions.restore(this.state.detachedQuestions);
     delete this.state.detachedQuestions;
+    this.interactions.restoreGroups(this.state.interactionGroups);
+    delete this.state.interactionGroups;
     this.state.panels ??= [];
     // Pages of html blocks in panels and cards (desktop/frames.mjs)
     this.frames = new Frames(this);
@@ -1409,7 +1411,7 @@ export class Workspace {
     const outgoing = this.teamwork?.outgoing.pending;
     const saved = track("workspace.save");
     try {
-      this.writer.save({ ...persisted, ...this.hostDispatch?.persisted(), ...this.nodeHost?.persisted(), ...this.claudeArtifacts?.persisted(), ...this.notes?.persisted(),
+      this.writer.save({ ...persisted, ...this.interactions.groupState(), ...this.hostDispatch?.persisted(), ...this.nodeHost?.persisted(), ...this.claudeArtifacts?.persisted(), ...this.notes?.persisted(),
         ...this.inboxTodos?.persisted(), ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
     } finally {
       saved();
@@ -5284,6 +5286,9 @@ export class Workspace {
     const channelRestricted = !!chat.channel && (this.channels?.toolProfileForChat(chat) ?? "restricted") === "restricted";
     const handlers = run && {
       cancelForSteer: () => this.interactions.cancel(chat.id),
+      ...(!chat.helper && !chat.channel && !task?.author && !access.agent && task?.run && {
+        interactionStage: (items, stageId) => this.interactions.stage(chat, task, items, { stageId }),
+      }),
       liveCheck: (status, startedAt) => {
         if (!task || task.stopped || task.ended || chat.helper || this.active.get(run.chatId) !== task) return;
         // Inner tools can make progress without an event from the provider itself.
@@ -7164,6 +7169,8 @@ export class Workspace {
     if (task.recovering && checkpoint.input && checkpoint.botId === bot.id) {
       const saved = await session.completedReply?.(checkpoint.eventId, onReady);
       if (saved != null) { task.stream = ""; return { text: saved }; }
+      const recovered = await this.interactions.recover(this.chat(run.chatId), task);
+      if (recovered?.terminal) { task.stream = ""; return { text: recovered.terminal }; }
       task.showingDraft = !run.noOutput;
       task.stream = run.noOutput ? "" : checkpoint.draft ?? "";
       // (Botkins' own notes about a plugin are not the bot's work: the model is not told of them.)
@@ -7172,6 +7179,7 @@ export class Workspace {
       // (Messages that started the turn with its first one are already in the saved prompt.)
       const followups = this.chat(run.chatId).messages.filter(m => m.steeredRunId === run.id && !m.joined);
       const context = [
+        recovered?.prompt,
         ...followups.map(m => (agentSpeaker(m.from) || "The person") + " added during this turn: " + quotedPrompt(m.text, m.quote) + (m.context || "") +
           (m.attachments?.length ? "\nAttached: " + m.attachments.map(a => a.path).join(", ") : "")),
         checkpoint.draft && "Earlier partial reply:\n" + checkpoint.draft,
@@ -9253,7 +9261,7 @@ export function deliveryGuidance(folder, ownerChat = true) {
     (ownerChat
       ? "Any file you send with MEDIA: shows from anywhere on this computer."
       : "Files show only from your folders (that one or the chat's project folder), an upload, or a file you wrote.") +
-    (ownerChat ? "\nHome Screen widgets: read the home-screen-widget skill when available before using render_widget." : "") +
+    (ownerChat ? "\nBefore render_widget, read home-screen-widget if available." : "") +
     "\nUse render_card for an inline card, render_ui for interactive A2UI v1.0 in chat (prefer Botkins ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, CardDeck, HeroArtifact, OptionList, Progress tones/valueLabel, Button labelTemplate/confirm). On actions or state changes, reuse the same surfaceId with updateDataModel or updateComponents. Cards appear below your text. Never duplicate them, repeat them in prose or say \"the card above\". Use side_pane_show for a panel beside the chat (Studio on desktop), side_pane_update to revise it, side_pane_close with id to remove it or without id to hide Studio. Use show_app for an interactive app in its own window, today_publish for a panel kept on Today or a space, claude_artifact for a private shareable claude.ai page. Offer side_pane_show kind \"screen\" for visible browser or desktop work, excluding code, shell and fetches. When offered, call simulator_open with platform or device name for a live iOS Simulator or Android Emulator in Studio here or on paired Node Hosts."
   );
 }

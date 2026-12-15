@@ -3,6 +3,8 @@
 // The plain logic is shared with the phone in src/shared/taskPipelines.ts.
 import { useId, useState } from "react";
 import { FrostCard } from "./FrostSheet";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import { Check, CircleDot, GitMerge, RotateCcw, Send, Workflow } from "lucide-react";
 import { Switch } from "glisse";
 const api = window.botkins;
@@ -129,13 +131,11 @@ export function TaskPipelinePanel({
       {task.gate && words && (
         <FrostCard title={words.prompt} key={`${task.id}:${task.stageId}`}>
         <div className="task-gate-box" role="group" aria-label="Stage gate">
-          <h2>{task.title}</h2>
-          <p>
-            {words.prompt}
-            {task.gate.waitingOn.length > 0 && (
-              <span className="task-gate-who"> Waiting on {task.gate.waitingOn.map((a) => actorDisplayName(a, state.bots, people)).join(", ")}.</span>
-            )}
-          </p>
+          <A2uiSurface chatId="" surface={statusSurface({
+            id: `gate-${task.id}-${task.stageId}`, title: task.title,
+            caption: task.gate.waitingOn.length ? `Waiting on ${task.gate.waitingOn.map((a) => actorDisplayName(a, state.bots, people)).join(", ")}.` : undefined,
+            summary: words.prompt,
+          })} />
           {sending ? (
             <div className="task-change-box">
               <label>

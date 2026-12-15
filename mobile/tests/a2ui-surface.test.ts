@@ -1,13 +1,15 @@
 // Mobile A2uiSurface renderer tests (React Compiler enabled via render-phone harness).
 // Covers Basic Catalog rendering, data-model binding + user edits, action dispatch with sendDataModel,
-// rich-cards-off plain-text + action-buttons fallback, unsafe URL blocking, and dispatched/dismissed states.
+// unsupported controls, unsafe URL blocking, and dispatched/dismissed states.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createElement as el, type Context } from "react";
+import { groupSurface, type Group, type GroupBinding } from "../../desktop/src/shared/interactionGroup";
 import type { A2uiSurface as A2uiSurfaceData } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
+import { panelSurface, panelText } from "../../desktop/src/shared/legacyCard";
 
 type Calls = {
   actions: unknown[][];
@@ -57,6 +59,7 @@ function loadSurface(
     },
   );
   return phoneModule("../src/features/chat/A2uiSurface", {
+    "./RequestPanel": { DecisionFields: "DecisionFields" },
     "./WalletPanel": wallet?.panel ?? { WalletPanel: "WalletPanel" },
     "lucide-react-native": iconStubs,
     "expo-blur": {
@@ -128,6 +131,7 @@ function loadSurface(
       openLink: (url: string) => calls.openedLinks.push(url),
     },
     "@/ui": {
+      Markdown: "Markdown",
       Badge: "Badge",
       ...decisionKit(),
       BotAvatar: "BotAvatar",
@@ -161,7 +165,14 @@ function loadSurface(
       openSpace: (spaceId: string, panelKey?: string) => calls.openedSpaces.push({ spaceId, panelKey }),
     },
   }) as {
+    pendingDecision: (surface: A2uiSurfaceData) => boolean;
+    LiveCardIds: Context<ReadonlySet<string> | null>;
+    pendingPurchase: (surface: A2uiSurfaceData) => boolean;
     A2uiSurface: (props: {
+      panel?: "markdown" | "label";
+      decision?: GroupBinding & { request: { id: string } };
+      liveReview?: { open: boolean; close: () => void };
+      workingRow?: boolean;
       chatId: string;
       surface: A2uiSurfaceData;
       rich: boolean;
@@ -172,6 +183,97 @@ function loadSurface(
     }) => ReturnType<typeof el>;
   };
 }
+
+test("a mixed group routes the ordered catalog cards to staged controls without A2UI actions", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const group: Group = { groupId: "g", revision: 2, items: [
+    { id: "permission", kind: "permission", title: "Send file?" },
+    { id: "question", kind: "question", title: "Which file?", choices: ["One", "Two"] },
+  ] };
+  const surface = groupSurface(group);
+  const changes: unknown[] = [];
+  const decision = { mode: "group" as const, request: { id: "g" }, group, busy: false,
+    draft: { '["question",""]': { picked: ["One"] } }, edit: () => assert.fail(), sync: (change: unknown) => changes.push(change) };
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, decision }));
+  t.after(screen.unmount);
+  const cards = () => screen.root.root.findAllByType("DecisionFields" as never);
+  assert.deepEqual(cards().map(node => node.props.item.id), ["permission", "question"]);
+  const question = cards()[1].props.fields[0];
+  assert.deepEqual(question.picked, ["One"]);
+  question.choose("Two");
+  assert.deepEqual(changes, [{ action: "draftGroup", groupId: "g", revision: 2, requestId: "question", stepId: "", indices: [1], skipped: false }]);
+  const mismatched = { ...surface, components: surface.components.map(c => c.id === "permission" ? { ...c, component: "QuestionCard" } : c) };
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "test", surface: mismatched, rich: true, decision })));
+  assert.deepEqual(cards().map(node => node.props.item.id), ["question"]);
+  assert.deepEqual(calls.actions, []);
+});
+
+test("board titles retain heading semantics and only the panel binding interprets Markdown", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  const screen = await mount(el(A2uiSurface, { chatId: "", rich: true, panel: "label", surface: panelText("New notes", "h3") }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  assert.equal(tree.findByType("T" as never).props.accessibilityRole, "header");
+  const surface = panelSurface({ type: "markdown", text: "**Details**" });
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "", rich: true, panel: "markdown", surface })));
+  assert.equal(tree.findByType("Markdown" as never).props.text, "**Details**");
+  await act(async () => screen.root.update(el(A2uiSurface, { chatId: "demo", rich: true, surface })));
+  assert.equal(tree.findAllByType("Markdown" as never).length, 0);
+  assert.equal(calls.actions.length, 0);
+});
+
+test("a live event form owns one sheet outside recycled rows and preserves edits on reopening", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, LiveCardIds, pendingDecision } = loadSurface(calls, { ui: decisionKit() });
+  const surface = makeSurface();
+  assert.equal(pendingDecision(surface), true);
+  assert.equal(pendingDecision({ ...surface, acted: { "deploy-ui:deploy_btn:deploy:0": { state: "accepted" } } }), false);
+  const props = { chatId: "test", surface, rich: true, inChat: true };
+  const draw = (open: boolean, row: boolean) => el("Root", {},
+    el(LiveCardIds.Provider, { value: new Set([surface.surfaceId]) }, row && el(A2uiSurface, { ...props, workingRow: true })),
+    el(A2uiSurface, { ...props, liveReview: { open, close() {} } }));
+  const screen = await mount(draw(true, false));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const input = () => tree.findByType("TextInput" as never);
+  await act(async () => input().props.onChangeText("Edited locally"));
+  await act(async () => screen.root.update(draw(false, true)));
+  assert.equal(tree.findAllByType("Modal" as never).length, 0);
+  assert.equal(tree.findAllByType("TextInput" as never).length, 0);
+  await act(async () => screen.root.update(draw(true, true)));
+  assert.equal(tree.findAllByType("Modal" as never).length, 1);
+  assert.equal(input().props.value, "Edited locally");
+  assert.equal(calls.actions.length, 0);
+});
+
+test("a live checkout opens on order detail without triggering the payment or acting on dismissal", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, pendingPurchase } = loadSurface(calls);
+  const surface = makeSurface({ surfaceId: "payment_approval_test", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "Card", child: "body" },
+    { id: "body", component: "Column", children: ["title", "item_0", "amount_metric", "payment_review"] },
+    { id: "title", component: "Text", text: "Test store" },
+    { id: "item_0", component: "Text", text: "2 test items" },
+    { id: "amount_metric", component: "Metric", label: "Total", value: "$5 USD" },
+    { id: "payment_review", component: "Button", labelTemplate: "Review in Link", action: { event: { name: "payment_review" } } },
+  ] });
+  assert.ok(pendingPurchase(surface));
+  assert.ok(!pendingPurchase({ ...surface, state: "dismissed" }));
+  assert.ok(!pendingPurchase({ ...surface, surfaceId: "ordinary" }));
+  assert.ok(!pendingPurchase({ ...surface, components: surface.components.slice(0, -1) }));
+  let closed = 0;
+  const screen = await mount(el(A2uiSurface, { chatId: "test", surface, rich: true, inChat: true, liveReview: { open: true, close: () => closed++ } }));
+  t.after(screen.unmount);
+  const modal = screen.root.root.findByType("Modal" as never);
+  const labels = modal.findAllByType("T" as never).map(node => node.props.children);
+  for (const text of ["Test store", "2 test items", "$5 USD"]) assert.ok(labels.includes(text), text);
+  await act(async () => { modal.props.onRequestClose(); });
+  assert.equal(closed, 1);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(calls.openedLinks, []);
+});
 
 test("Wallet chat and sheet use full-size controls and send only one explicit decision", async t => {
   const calls = makeCalls();
@@ -211,6 +313,20 @@ test("Wallet chat and sheet use full-size controls and send only one explicit de
     { id: "payment_cancel", component: "Button", child: "no", action: { event: { name: "payment_cancel" } }, confirm: { prompt: "Cancel this payment request?", confirmLabel: "Cancel request", tone: "negative" } },
     { id: "no", component: "Text", text: "No, cancel" },
   ] });
+  const link = makeSurface({ surfaceId: "payment_approval_link", components: [
+    { id: "root", component: "Column", children: ["payment_review", "payment_cancel"] },
+    { id: "payment_review", component: "Button", child: "label", variant: "primary", action: { event: { name: "payment_review" } } },
+    { id: "label", component: "Text", text: "Review in Link" },
+    ...surface.components.slice(3),
+  ] });
+  const checkout = await mount(el(A2uiSurface, { chatId: "test", surface: link, rich: true, inChat: true, liveReview: { open: true, close() {} } }));
+  t.after(checkout.unmount);
+  for (const label of ["Review in Link", "No, cancel"]) {
+    const target = checkout.root.root.findAllByType("Tap" as never).find(node => node.props.accessibilityLabel === label);
+    assert.ok(target && target.props.style[0].minHeight >= 48);
+    assert.equal(target.findByType("Text" as never).props.numberOfLines, undefined);
+  }
+  assert.equal(sent.length, 0);
   for (const rich of [true, false]) {
     const renderOrder = (surfaceId: string) => el(A2uiSurface, { chatId: "test", surface: { ...surface, surfaceId }, rich, inChat: true });
     const screen = await mount(renderOrder(surface.surfaceId));
@@ -326,7 +442,7 @@ test("chat shows the complete review before opening, with one sheet title and on
   assert.equal(tree.findByType("Badge" as never).props.tone, "accent");
   assert.equal(tree.findAllByType("TextInput" as never).length, 0);
   assert.equal(tree.findAllByType("Button" as never).length, 0);
-  await act(async () => tree.findByProps({ accessibilityLabel: `Review: ${title}` }).props.onPress());
+  await act(async () => tree.findByProps({ accessibilityLabel: `Respond: ${title}` }).props.onPress());
   const modal = tree.findByType("Modal" as never);
   const [body, footer] = modal.findAllByType("ScrollView" as never);
   assert.equal(body.findAllByType("T" as never).filter(node => node.props.children === title).length, 1);
@@ -445,7 +561,7 @@ test("Mobile A2uiSurface renders Basic Catalog inputs, updates bound dataModel, 
   assert.deepEqual(calls.openedLinks, ["https://botkins.app/faq"]);
 });
 
-test("Mobile A2uiSurface rich-cards-off mode renders text summary plus interactive action buttons", async (t) => {
+test("a stale rich-cards-off preference cannot strip native controls or action routing", async (t) => {
   const calls = makeCalls();
   const { A2uiSurface } = loadSurface(calls);
 
@@ -453,10 +569,8 @@ test("Mobile A2uiSurface rich-cards-off mode renders text summary plus interacti
   t.after(screen.unmount);
 
   const tree = screen.root.root;
-  // No TextInput / Switch in plain fallback
-  assert.equal(tree.findAllByType("TextInput" as never).length, 0);
-  assert.equal(tree.findAllByType("Switch" as never).length, 0);
-  // Action buttons remain clickable
+  assert.ok(tree.findAllByType("TextInput" as never).length);
+  assert.ok(tree.findAllByType("Tap" as never).some(node => node.props.accessibilityRole === "checkbox"));
   const buttons = tree.findAllByType("Button" as never);
   assert.equal(buttons.length, 2);
   assert.equal(buttons[0].props.title, "Deploy now");
@@ -1449,7 +1563,7 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
   assert.deepEqual(lockCalls.patches.at(-1)?.[1], { surfaceId: "mob-lock-confirm", path: "/selectedPlan", value: "pro_plan" });
   assert.ok(tree1.findAllByType("Button" as never).some((b) => b.props.title === "Select pro_plan"));
 
-  // 2) Fallback (rich: false) enforces two-step confirmation for ActionRow unlock
+  // 2) An unknown component still has to use the safe action fallback.
   const fbCalls = makeCalls();
   const { A2uiSurface: FbSurface } = loadSurface(fbCalls);
   const fbData: A2uiSurfaceData = {
@@ -1457,7 +1571,8 @@ test("Mobile A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallbac
     version: "1.0",
     catalogId: "https://botkins.app/a2ui/catalog/v1.json",
     components: [
-      { id: "root", component: "Column", children: ["arow"] },
+      { id: "root", component: "Column", children: ["arow", "future"] },
+      { id: "future", component: "FutureWidget" },
       {
         id: "arow",
         component: "ActionRow",

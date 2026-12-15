@@ -1,5 +1,18 @@
 import { phoneModule } from "./render-phone";
 
+export function requestPanel(imports: Record<string, unknown>) {
+  const controls = {};
+  const surface = phoneModule("../src/features/chat/A2uiSurface", {
+    "./WalletPanel": {}, "@/ui/HtmlFrame": {}, "@/features/voice/native": {}, "expo-clipboard": {},
+    "react-native-svg": {}, "@/state/hooks": { usePart: () => [], useBots: () => [] }, "@/ui/LinkHold": {}, "./navigate": {},
+    ...imports, "./RequestPanel": controls,
+    "react-native": { ...imports["react-native"] as object, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
+  });
+  const panel = phoneModule("../src/features/chat/RequestPanel", { ...imports, "./A2uiSurface": surface });
+  Object.assign(controls, panel);
+  return panel;
+}
+
 /** Exercise the actual sheet and accessibility fallback with native host elements. */
 export function decisionKit(reduced = false, android = false) {
   return phoneModule("../src/ui/Decision", {
@@ -12,6 +25,6 @@ export function decisionKit(reduced = false, android = false) {
     "expo-blur": { BlurView: "BlurView", BlurTargetView: "BlurTargetView" },
     "lucide-react-native": { X: "X" }, "./Glass": { useReduceTransparency: () => reduced },
     "./Tap": { Tap: "Tap" }, "./Text": { T: "T" },
-    "./theme": { radius: { xl: 24 }, space: { sm: 8, md: 12, lg: 16 }, useTheme: () => ({ colors: { raised: "#012345" } }) },
+    "./theme": { radius: { xl: 24 }, space: { sm: 8, md: 12, lg: 16 }, useTheme: () => ({ colors: { raised: "#012345", accent: "#336699", onAccent: "#ffffff" } }) },
   }, android ? "android" : "ios");
 }

@@ -1,5 +1,7 @@
 import { memo, useContext, useState } from "react";
-import { Check, Plus, SlidersHorizontal, Video } from "lucide-react";
+import { Plus, SlidersHorizontal, Video } from "lucide-react";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import { ModelPickerState } from "./ModelPickerHost";
 import { parseScopedBotId } from "./botRowOrder";
 import { errorText, Row, Sheet, SwitchRow } from "./SettingsRows";
@@ -118,12 +120,9 @@ const WidgetCard = memo(function WidgetCard({ chatId, cardId, widget, hostId, se
   const status = problem || error ? <div className="widget-error" role="alert">{problem || error}</div> : update ? <UpdateHost name={update} hostId={hostId} what="do this from here" /> : null;
   return (
     <section className="chat-card widget-preview" data-card-capture="true" data-card-title={widget.title} aria-label={widget.title}>
-      <div className="widget-head">
-        <strong role="status">{saved ? <><Check size={16} aria-hidden="true" /> Saved</> : "Widget preview"}</strong>
-        <span>{widgetSizes.find(s => s.value === widget.size)?.label}</span>
-      </div>
+      <div role="status"><A2uiSurface chatId={chatId} surface={statusSurface({ id: `widget-${cardId}`, title: widget.title,
+        caption: widgetSizes.find(s => s.value === widget.size)?.label, badge: saved ? { label: "Saved", tone: "positive" } : { label: "Widget preview", tone: "neutral" } })} /></div>
       <Sample widget={widget} options={options} />
-      <bdi>{widget.title}</bdi>
       <Source widget={widget} options={options} />
       {saved && <div>Open this thread on your paired phone to add the widget to your Home Screen.</div>}
       {!draft && status}

@@ -2,6 +2,8 @@
 // description, working notes, linked thread transcript preview/jump, PR summary, review actions, and history.
 import { useEffect, useMemo, useState } from "react";
 import { FrostCard } from "./FrostSheet";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import {
   Bot as BotIcon,
   Check,
@@ -464,12 +466,11 @@ export function TaskDrawer({
           {current?.status === "review" && revState && !current.gate && (
             <FrostCard title={current.title} key={current.runId || current.id} autoOpen={initialAskChanges}>
             <div className="task-review-summary">
-              <h2>{current.title}</h2>
-              {current.result && <p className="inbox-output">{current.result}</p>}
+              <A2uiSurface chatId={current.chatId ?? ""} readOnly surface={statusSurface({
+                id: `review-${current.id}`, title: current.title, summary: current.result,
+                caption: `Review (${revState.rule === "any" ? "any reviewer" : "all reviewers"} · ${revState.approved.length}/${revState.reviewers.length} approved)`,
+              })} />
               <div className="task-review-summary-head">
-                <strong>
-                  Review ({revState.rule === "any" ? "any reviewer" : "all reviewers"} · {revState.approved.length}/{revState.reviewers.length} approved)
-                </strong>
                 <div className="task-review-summary-actions">
                   <button
                     type="button"

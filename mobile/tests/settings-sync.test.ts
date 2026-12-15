@@ -191,6 +191,7 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(chatStore.getState().work, "lines", "an older computer's pair (folded steps, hidden thinking) is Work in chat Lines");
   assert.equal(chatStore.getState().updates, false);
   assert.equal(chatStore.getState().botTap, "new");
+  assert.equal(chatStore.getState().richCards, true, "an old host cannot switch back to title-only history");
   assert.equal(chatStore.getState().timestamps, true);
   assert.equal(chatStore.getState().realtimeReactions, false);
 

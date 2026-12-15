@@ -6,6 +6,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { createPortal } from "react-dom";
 import { AppWindow, ChevronDown, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, Maximize2, Monitor, MonitorUp, Pin, Pencil, RotateCw, Smartphone, Table2, TriangleAlert, Users, WrapText, X } from "lucide-react";
 import { useMenu } from "./Pages";
+import A2uiSurface from "./A2uiSurface";
+import { panelSurface } from "./shared/legacyCard";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
 import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
@@ -1119,27 +1121,7 @@ function TablePanel({ panel }: { panel: PanePanel }) {
   const rows = panel.rows ?? [];
   return (
     <div className="pane-table" tabIndex={0} aria-label={panel.title}>
-      <table>
-        <thead>
-          <tr>
-            {columns.map((c, i) => (
-              <th key={i} scope="col">
-                {c}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr key={i}>
-              {row.map((cell, j) => (
-                <td key={j}>{cell}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {!rows.length && <p className="pane-empty">No rows yet.</p>}
+      <A2uiSurface chatId="" readOnly panel="table" surface={panelSurface({ type: "table", columns, rows })} />
     </div>
   );
 }

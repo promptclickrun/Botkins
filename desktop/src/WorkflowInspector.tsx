@@ -6,6 +6,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FrostCard } from "./FrostSheet";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import { externalActors, workflowTarget } from "./shared/externalActors";
 import { useExternalActors } from "./useExternalActors";
 import {
@@ -1499,6 +1501,10 @@ export function WorkflowInspector({
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const selectedRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
+  const pending = selectedRun?.status === "waiting_approval" ? selectedRun.pendingApproval : undefined;
+  const approvalSummary = pending && selectedRun && <A2uiSurface chatId="" readOnly surface={statusSurface({
+    id: `workflow-${selectedRun.id}-${pending.nodeId}`, title: pending.label, caption: selectedRun.workflowName, summary: pending.message,
+  })} />;
   const directory = useExternalActors(host, isOwner && node?.kind === "agent" ? workflow.id : undefined);
   const targets = externalActors(directory.agents, bots, "workflows", workflow.id, workflow.projectId);
   const externalId = node?.config?.actor?.kind === "external" ? node.config.actor.id : undefined;
@@ -2844,14 +2850,10 @@ export function WorkflowInspector({
                   </div>
 
                   {/* Pending approval box */}
-                  {selectedRun.status === "waiting_approval" && selectedRun.pendingApproval && (
-                    <FrostCard title={selectedRun.pendingApproval.label} key={`${selectedRun.id}:${selectedRun.pendingApproval.nodeId}`}>
+                  {pending && (canApprove ? (
+                    <FrostCard title={pending.label} key={`${selectedRun.id}:${pending.nodeId}`}>
                     <div className="wf-approval-card">
-                      <div className="wf-approval-title">
-                        <ShieldCheck size={15} /> {selectedRun.pendingApproval.label}
-                      </div>
-                      <p className="wf-approval-msg">{selectedRun.pendingApproval.message}</p>
-                      {canApprove && <>
+                      {approvalSummary}
                       <input
                         type="text"
                         placeholder="Optional note…"
@@ -2866,7 +2868,7 @@ export function WorkflowInspector({
                           onClick={async () => {
                             setBusyAction("approve");
                             try {
-                              await onRespondApproval(selectedRun.id, selectedRun.pendingApproval!.nodeId, "approved", approvalNote);
+                              await onRespondApproval(selectedRun.id, pending.nodeId, "approved", approvalNote);
                               setApprovalNote("");
                             } finally {
                               setBusyAction(null);
@@ -2882,7 +2884,7 @@ export function WorkflowInspector({
                           onClick={async () => {
                             setBusyAction("reject");
                             try {
-                              await onRespondApproval(selectedRun.id, selectedRun.pendingApproval!.nodeId, "rejected", approvalNote);
+                              await onRespondApproval(selectedRun.id, pending.nodeId, "rejected", approvalNote);
                               setApprovalNote("");
                             } finally {
                               setBusyAction(null);
@@ -2892,10 +2894,9 @@ export function WorkflowInspector({
                           <X size={13} aria-hidden="true" /> Reject
                         </button>
                       </div>
-                      </>}
                     </div>
                     </FrostCard>
-                  )}
+                  ) : approvalSummary)}
 
                   {selectedRunUncertain && (
                     <div className="wf-uncertain-box" role="alert">

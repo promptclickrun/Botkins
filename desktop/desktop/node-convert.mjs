@@ -3439,6 +3439,7 @@ export async function undoConversion(ws, { snapshotId, peers } = {}) {
   delete restored.hostDispatch;
   delete restored.pendingMessages;
   delete restored.detachedQuestions;
+  delete restored.interactionGroups;
   delete restored.outgoingDispatches;
 
   ws.state = restored;

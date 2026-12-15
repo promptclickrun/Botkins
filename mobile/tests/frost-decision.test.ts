@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
-import { decisionKit } from "./decision-kit";
+import { decisionKit, requestPanel } from "./decision-kit";
 
 test("Inbox script renders intact and every affirmative route waits for the bottom of this revision", async t => {
   const native = { View: "View", Text: "Text", ScrollView: "ScrollView", AccessibilityInfo: { announceForAccessibility() {} },
@@ -16,7 +16,8 @@ test("Inbox script renders intact and every affirmative route waits for the bott
     "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
   });
   const calls: unknown[] = [];
-  const { RequestPanel } = phoneModule("../src/features/chat/RequestPanel", {
+  const { RequestPanel } = requestPanel({
+    "expo-crypto": {},
     "react-native": native, "@/ui": ui, "lucide-react-native": icons, "./request/parts": parts, "./request/SecureInput": {},
     "@/ui/shownText": { shownText: String }, "./request/focus": { useRequestFocus: () => 0 },
     "@/state/store": { useApp: (select: (s: object) => unknown) => select({}) },
@@ -55,7 +56,11 @@ test("Frost affects only the background and a staged choice shares one native re
         el(DecisionModal, { title: "Seat", close() {} }, el("Field")))));
     const tree = screen.root.root;
     assert.equal(tree.findAllByType("Modal" as never).length, 0);
-    await act(async () => tree.findByProps({ accessibilityLabel: "Review: Trip" }).props.onPress());
+    const respond = tree.findByProps({ accessibilityLabel: "Respond: Trip" });
+    assert.equal(respond.props.style.backgroundColor, "#336699");
+    assert.ok(respond.props.style.minHeight >= 48);
+    assert.equal(respond.findByType("T" as never).props.color, "#ffffff");
+    await act(async () => respond.props.onPress());
     const modal = tree.findByType("Modal" as never);
     const blur = modal.findAllByType("BlurView" as never);
     assert.equal(blur.length, reduced ? 0 : 1);

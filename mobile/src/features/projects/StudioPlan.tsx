@@ -1,43 +1,14 @@
-import { ChevronRight, Circle, CircleCheck, MessageCircleQuestion, Plus } from "lucide-react-native";
+import { ChevronRight, Circle, CircleCheck, Plus } from "lucide-react-native";
 import { View } from "react-native";
-import { router } from "expo-router";
+import { NeedsYou } from "@/features/home/NeedsYou";
 import { STATUS_LABEL } from "@/features/work/bits";
 import type { Bot, BotTask, Project } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
-import { BotAvatar, IconButton, radius, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { BotAvatar, IconButton, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
 import { orderedTodos } from "./logic";
 import type { StudioDecision } from "./studio";
 import { StudioPages } from "./StudioPages";
-
-function Decision({ item, bot }: { item: StudioDecision; bot?: Bot }) {
-  const { colors } = useTheme();
-  const { request, todo } = item;
-  const question = request.title || "Open request";
-  const title = todo?.text || question;
-  const subtitle = todo ? "Needs you · " + question : [bot?.name, "Needs you"].filter(Boolean).join(" · ");
-  return (
-    <Tap
-      onPress={() => router.push({ pathname: "/chat/request", params: { id: request.id, chatId: request.chatId } })}
-      accessibilityLabel={["Needs you", bot?.name, todo?.text, question].filter(Boolean).join(", ")}
-      accessibilityHint="Opens this request"
-      sink={1}
-      hitSlop={0}
-      style={{
-        flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 64,
-        paddingHorizontal: space.sm, paddingVertical: space.md, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: colors.warningSoft,
-      }}
-    >
-      <MessageCircleQuestion size={22} color={colors.warning} strokeWidth={2.2} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <T variant="headline" numberOfLines={2}>{title}</T>
-        <T variant="footnote" weight="600" color="warning" numberOfLines={2}>{subtitle}</T>
-      </View>
-      {bot && <BotAvatar bot={bot} size={32} still />}
-      <ChevronRight size={17} color={colors.warning} strokeWidth={2.2} />
-    </Tap>
-  );
-}
 
 type PlanProps = {
   project: Project;
@@ -67,7 +38,7 @@ export function StudioPlan({ project, bots, tasks, waiting, synced, onTodos }: P
       </View>
       {waiting.length > 0 && (
         <StudioPages items={waiting} size={3}>
-          {(page) => page.map((item) => <Decision key={item.request.id} item={item} bot={bots.find((bot) => bot.id === item.request.botId)} />)}
+          {(page) => page.map(({ request, todo }) => <NeedsYou key={request.id} request={request} todo={todo?.text} bot={bots.find((bot) => bot.id === request.botId)} />)}
         </StudioPages>
       )}
       {preview.map((todo) => {

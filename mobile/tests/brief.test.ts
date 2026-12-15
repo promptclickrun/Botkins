@@ -151,6 +151,7 @@ function screens(pool = [], inboxPinView = "half") {
   });
   const updates = phoneModule("../src/features/home/InboxUpdates", {
     ...imports,
+    "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
     "react-native-gesture-handler": { GestureDetector: "GestureDetector", usePanGesture: config => config },
     "react-native-reanimated": { View: "AnimatedView", useSharedValue: value => ({ value }), useAnimatedStyle: () => ({}), withTiming: n => n },
     "react-native-worklets": { scheduleOnRN: fn => fn() },
@@ -172,9 +173,9 @@ test("Needs you opens a pending card at its message and reconnects only from the
   assert.equal(actions()[0].props.value, "2");
   await act(async () => actions()[0].props.onPress());
   const button = title => screen.root.root.findByProps({ title }).props.onPress();
-  button("Review request");
+  button("Respond");
   await act(async () => button("Skip for now"));
-  button("Review request");
+  button("Respond");
   assert.deepEqual(opened, [{ id: "c", params: { at: "0" } }, { id: "c", params: { at: "7" } }]);
   await act(async () => useApp.setState({ parts: { chats: [chat] } }));
   assert.equal(actions().length, 0);
@@ -199,7 +200,7 @@ test("Work keeps assigned tasks reachable without owner controls and opens the e
   assert.equal(tree.findAllByType("Row").some((node) => node.props.title === "New task"), false);
   await act(async () => useApp.setState({ parts: { workflowRuns: [pending], projects: [] } }));
   await act(async () => tree.findByProps({ title: "Approvals" }).props.onPress());
-  tree.findByProps({ title: "Review workflow" }).props.onPress();
+  tree.findByProps({ title: "Respond" }).props.onPress();
   assert.deepEqual(opened, [
     { pathname: "/task/[id]", params: { id: "mine" } },
     { pathname: "/workflow/[id]", params: { id: "wf", runId: "older" } },
@@ -229,7 +230,7 @@ for (const view of ["half", "full"]) test(`Inbox ${view} opens the selected thre
   tree.findAllByType("Tap").find(tap => tap.props.accessibilityLabel?.includes(chat.title)).props.onPress();
   await act(async () => useApp.setState({ parts: { ...data, chats: [{ ...chat, inboxActions: [{ key: "one", kind: "form", at: 0, time }] }] } }));
   await act(async () => tree.findByProps({ title: "Chat cards" }).props.onPress());
-  tree.findByProps({ title: "Review request" }).props.onPress();
+  tree.findByProps({ title: "Respond" }).props.onPress();
   const params = view === "full" ? { sheet: "1", expanded: "1" } : { sheet: "1" };
   assert.deepEqual(opened, [...Array(3).fill({ id: chat.id, params }), { id: chat.id, params: { ...params, at: "0" } }]);
 });
@@ -256,12 +257,12 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   const press = (label: string) => tree.findAllByType("Button").find(node => node.props.title === label)!.props.onPress();
   const row = (title: string) => tree.findAllByType("Row").find((node) => node.props.title === title);
   const headings = () => tree.findAllByType("T").filter(node => node.props.accessibilityRole === "header").map(node => node.props.children);
-  assert.deepEqual(headings().slice(0, 2), ["Your bots", "Needs you"]);
+  assert.deepEqual(headings().slice(0, 2), ["Your bots", "Needs you · 5"]);
   assert.equal(row("Questions")?.props.value, "3");
   assert.equal(row("Approvals")?.props.value, "2");
   assert.ok(tree.findAllByType("BotAvatar").every((node) => node.props.bot.id === "pip" && node.props.still));
   await tap("Pip, Main chat, Needs you");
-  await tap("Review 5");
+  await act(async () => press("Respond"));
   assert.equal(tree.findByType("RequestPanel").props.request.id, "ask");
   const arrived = { ...request, id: "new", time: today + 100 };
   const sync = requests => act(async () => useApp.setState({ parts: { ...data, live: { ...data.live, requests } } }));
@@ -273,19 +274,19 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   assert.equal(typeof panel.props.close, "function", "open the decision immediately without another Review button");
   await act(async () => panel.props.skip());
   assert.equal(tree.findAllByType("RequestPanel").length, 0);
-  press("Open secure input");
+  press("Respond");
   await tap("Done");
   assert.equal(row("Questions")?.props.value, "3");
   await act(async () => row("Approvals").props.onPress());
-  press("Review request");
+  press("Respond");
   await act(async () => press("Skip for now"));
-  press("Review workflow");
+  press("Respond");
   row("Weekend")!.props.onPress();
   assert.equal(row("Last trip"), undefined);
   await act(async () => useApp.setState({ parts: { ...data, live: undefined, workflowRuns: [] } }));
   assert.equal(headings()[0], "Your bots");
   assert.equal(headings().includes("Needs you"), false);
-  assert.equal(tree.findAllByType("Button").some(node => node.props.title === "Review request"), false);
+  assert.equal(tree.findAllByType("Button").some(node => node.props.title === "Respond"), false);
   row("Route home")!.props.onPress();
   assert.deepEqual(opened, ["pip", { pathname: "/chat/request", params: { chatId: "chat", id: "secure" } },
     { pathname: "/node-approval", params: { request: "node", chat: "node-job-1" } },
@@ -543,7 +544,7 @@ test("clear all hides only optional cards and updates across Work and Inbox; Und
   const tap = label => act(async () => tree.findByProps({ accessibilityLabel: label }).props.onPress());
   await tap("Clear all 406");
   assert.equal(inbox.root.root.findAllByProps({ title: "While you were away" }).length, 0);
-  assert.equal(inbox.root.root.findAllByProps({ accessibilityLabel: "Review 2" }).length > 0, true);
+  assert.ok(inbox.root.root.findAllByProps({ title: "Respond", variant: "accent" }).length);
   assert.equal(usePrefs.getState().inboxCleared.length, 407);
   await act(async () => useApp.setState({ parts: { ...parts, board: [...board, { ...feed, id: "new" }] } }));
   assert.equal(tree.findByProps({ title: "While you were away" }).props.value, "1");

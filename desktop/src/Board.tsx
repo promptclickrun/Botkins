@@ -4,7 +4,8 @@ import { Check, ChevronDown, ChevronRight, Clock, ExternalLink, HelpCircle, Mail
 import { BotAvatar } from "./Avatar";
 import GoalWorkspace, { hasGoalWorkspaces } from "./GoalWorkspace";
 import { HostChip } from "./RemoteHosts";
-import { RichText } from "./RichText";
+import A2uiSurface from "./A2uiSurface";
+import { panelSurface, panelText } from "./shared/legacyCard";
 import { formatDeadlineLabel, rankBoardItems } from "./shared/feedRanking";
 import { teamCan } from "./teamAccess";
 import type { BoardItem, CardProvenance, ProvenanceSource, State } from "./types";
@@ -470,7 +471,7 @@ export default function BoardPanel({
                       <button className="board-row goal-list-row" onClick={() => openGoal(item)}>
                         <BotAvatar bot={bot} size={32} />
                         <span className="board-text">
-                          <strong>{item.title}</strong>
+                          <A2uiSurface readOnly panel="label" chatId="" surface={panelText(item.title, "h3")} />
                           <small className="goal-row-meta">
                             <span>{bot.name}</span>
                             {showHost && item.hostName && (
@@ -540,19 +541,15 @@ export default function BoardPanel({
                         </>
                       )}
                     </small>
-                    <strong>{item.title}</strong>
-                    {!open && item.body && <span className="board-preview">{item.body}</span>}
+                    <A2uiSurface readOnly panel="label" chatId="" surface={panelText(item.title, "h3")} />
+                    {!open && item.body && <span className="board-preview"><A2uiSurface readOnly panel="label" chatId="" surface={panelText(item.body, "caption")} /></span>}
                   </span>
                   <time>{ago(item.createdAt)}</time>
                   {!item.read && <i className="board-unread" aria-label="Unread" />}
                 </button>
                 {open && (
                   <div className="board-detail">
-                    {item.body && (
-                      <div className="panel-prose">
-                        <RichText text={item.body} />
-                      </div>
-                    )}
+                    {item.body && <A2uiSurface readOnly panel="markdown" chatId="" surface={panelSurface({ type: "markdown", text: item.body })} />}
                     {!!item.links?.length && (
                       <div className="board-links">
                         {item.links.map((l) => (

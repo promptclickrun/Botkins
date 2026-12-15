@@ -1,7 +1,7 @@
 import { BlurTargetView, BlurView } from "expo-blur";
 import { X } from "lucide-react-native";
-import { createContext, type ReactNode, useContext, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
+import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useReduceTransparency } from "./Glass";
 import { Tap } from "./Tap";
@@ -11,6 +11,37 @@ import { radius, space, useTheme } from "./theme";
 const androidBlur = Platform.OS === "android" && Number(Platform.Version) >= 31;
 const Target = createContext<React.RefObject<ViewInstance | null> | undefined>(undefined);
 const InsideDecision = createContext(false);
+export const ChatDecisionDepth = createContext<React.Dispatch<React.SetStateAction<number>> | null>(null);
+
+/** Only arrivals between two visible, synced snapshots may interrupt the chat. */
+export function useLiveDecisions(chatId: string, visible: boolean, pending: readonly { id: string; expiresAt?: number; detached?: boolean; restored?: boolean }[], windowFocused = true) {
+  const [depth, setDepth] = useState(0);
+  const [active, show] = useState<string>();
+  const queue = useRef({ chatId, visible: false, seen: new Set<string>(), waiting: [] as string[] });
+  useLayoutEffect(() => {
+    const state = queue.current;
+    if (state.chatId !== chatId) {
+      state.chatId = chatId;
+      state.visible = false;
+      state.seen.clear();
+      state.waiting = [];
+      show(undefined);
+    }
+    const now = Date.now();
+    const live = new Set(pending.filter(item => item.expiresAt == null || item.expiresAt > now).map(item => item.id));
+    // Android moves window focus into a native decision modal until it closes.
+    const listening = visible && (windowFocused || depth > 0 || !!active?.startsWith("purchase:") || !!active?.startsWith("surface:") || !!active?.startsWith("connect:"));
+    state.waiting = visible ? state.waiting.filter(id => live.has(id) && id !== active) : [];
+    for (const { id, detached, restored } of pending) {
+      if (!restored && !detached && live.has(id) && listening && state.visible && !state.seen.has(id) && id !== active) state.waiting.push(id);
+      state.seen.add(id);
+    }
+    state.visible = listening;
+    if (visible && active && live.has(active)) return;
+    show(visible && windowFocused && !depth ? state.waiting.shift() : undefined);
+  }, [chatId, visible, windowFocused, pending, active, depth]);
+  return { active, show, setDepth };
+}
 
 /** Android needs an explicit source outside the native modal window. */
 export function DecisionBackdrop({ children }: { children: ReactNode }) {
@@ -44,19 +75,26 @@ export function InlineCard({ children }: { children: ReactNode }) {
 
 type ReviewProps = { title: string; children: ReactNode; actions?: ReactNode; label?: string; framed?: boolean };
 
-export function ReviewSheet({ title, children, actions, label = "Review", framed, preview, choices, bodyHasTitle }: ReviewProps & {
+export function ReviewSheet({ title, children, actions, label = "Respond", framed, preview, choices, bodyHasTitle }: ReviewProps & {
   preview?: ReactNode; choices?: string[]; bodyHasTitle?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const launcher = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (open || !launcher.current) return;
+    AccessibilityInfo.setAccessibilityFocus(launcher.current);
+    launcher.current = null;
+  }, [open]);
+  const respond = label === "Respond";
   const { colors } = useTheme();
   return <>
     <InlineCard>
       <T variant="headline" weight="700">{title}</T>
       {preview}
-      <Tap accessibilityRole="button" accessibilityLabel={`${label}: ${title}`} accessibilityHint={choices?.join(", ")} onPress={() => { Keyboard.dismiss(); setOpen(true); }}
-        style={{ minHeight: 44, justifyContent: "center", alignItems: "center", borderRadius: radius.lg, backgroundColor: colors.accentSoft, padding: space.md, gap: space.xs }}>
-        <T variant="subhead" weight="600" color="accentText">{label === "Review" ? "Respond" : label}</T>
-        {!!choices?.length && <T variant="footnote" color="ink2" center>{choices.join(", ")}</T>}
+      {!!choices?.length && <T variant="footnote" color="ink2" center>{choices.join(", ")}</T>}
+      <Tap accessibilityRole="button" accessibilityLabel={`${label}: ${title}`} accessibilityHint={choices?.join(", ")} onPress={event => { launcher.current = event?.nativeEvent.target ?? null; Keyboard.dismiss(); setOpen(true); }}
+        style={{ minHeight: 48, justifyContent: "center", alignItems: "center", borderRadius: radius.lg, backgroundColor: respond ? colors.accent : colors.accentSoft, padding: space.md }}>
+        <T variant="subhead" weight="600" color={respond ? colors.onAccent : colors.accentText}>{label}</T>
       </Tap>
     </InlineCard>
     {open && <DecisionModal title={bodyHasTitle ? "" : title} actions={actions} framed={framed} close={() => setOpen(false)}>{children}</DecisionModal>}
@@ -67,9 +105,15 @@ export function DecisionModal({ title, children, actions, framed, close, closeLa
   const { colors } = useTheme();
   const safe = useSafeAreaInsets();
   const nested = useContext(InsideDecision);
+  const setDepth = useContext(ChatDecisionDepth);
+  useLayoutEffect(() => {
+    if (nested || !setDepth) return;
+    setDepth(depth => depth + 1);
+    return () => setDepth(depth => depth - 1);
+  }, [nested, setDepth]);
   const heading = <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: nested ? 0 : space.lg, gap: space.sm }}>
     <View style={{ flex: 1 }}>{!!title && <T variant="headline" weight="700">{title}</T>}</View>
-    <Tap accessibilityLabel={closeLabel} accessibilityRole="button" onPress={close} style={{ padding: 12, backgroundColor: colors.sunken, borderRadius: radius.xl }}><X size={20} color={colors.ink} /></Tap>
+    <Tap accessibilityLabel={closeLabel} accessibilityRole="button" onPress={close} style={{ padding: 14, backgroundColor: colors.sunken, borderRadius: radius.xl }}><X size={20} color={colors.ink} /></Tap>
   </View>;
   // Catalog dialogs and staged pickers inside a mixed card share the parent's scroll.
   if (nested) return <View style={{ gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>

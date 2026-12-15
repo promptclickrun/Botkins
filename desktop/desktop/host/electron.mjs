@@ -121,10 +121,10 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
     return win && !win.isDestroyed() ? win : null;
   };
   /** Shows the window and tells its page, once the page can hear. */
-  const tell = (channel, value) => {
+  const tell = (channel, ...values) => {
     showWindow();
     const win = window();
-    const deliver = () => window()?.webContents.send(channel, value);
+    const deliver = () => window()?.webContents.send(channel, ...values);
     if (win.webContents.isLoading()) win.webContents.once("did-finish-load", () => setTimeout(deliver, 300));
     else deliver();
   };
@@ -258,7 +258,7 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
         win.webContents.send(channel, value);
         return true;
       },
-      openChat: (chatId) => tell("open-chat", chatId),
+      openChat: (chatId, requestId) => tell("open-chat", chatId, requestId),
       openSettings: (tab) => tell("open-settings", tab),
       // The system's own dictation, into the focused field (macOS: Edit › Start Dictation).
       dictate() {

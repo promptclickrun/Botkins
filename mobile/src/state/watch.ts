@@ -6,8 +6,8 @@ import { count } from "./ledger";
 import { chatForTap } from "@/features/chat/habits";
 import { chatActivity } from "./sessionActivity";
 import type { ChatSummary } from "@/link/types";
-import { showChat } from "@/features/open/opening";
-import { encodeWatchSnapshot, parseWatchCommand, WATCH_MESSAGE_LIMIT, watchSnapshotOf, type WatchVoice } from "@/features/watch/model";
+import { showChat, showRequest } from "@/features/open/opening";
+import { encodeWatchSnapshot, parseWatchCommand, WATCH_MESSAGE_LIMIT, watchRequestId, watchSnapshotOf, type WatchVoice } from "@/features/watch/model";
 import { usePrefs } from "./prefs";
 import {
   endWatchVoice,
@@ -243,7 +243,12 @@ function onCommand(value: unknown, commandRevision?: number, sessionId?: string)
       return;
     case "openOnPhone": {
       const chatId = command.chatId ?? selectedChat()?.id;
-      if (chatId && chatId === selectedChat()?.id) showChat(chatId);
+      if (!chatId || chatId !== selectedChat()?.id) return;
+      if (command.requestId) {
+        const state = useApp.getState();
+        if (state.synced && state.link === "online" && watchRequestId(state.parts.live, chatId) === command.requestId)
+          showRequest(chatId, command.requestId);
+      } else showChat(chatId);
       return;
     }
   }
@@ -328,7 +333,8 @@ export async function startWatchCompanion() {
       const oldActivity = id && state.parts.live !== before.parts.live ? chatActivity(before.parts.live, id) : undefined;
       const activity = oldActivity !== undefined && id ? chatActivity(state.parts.live, id) : undefined;
       const activityChanged = oldActivity !== activity;
-      const milestone = selectionChanged || state.link !== before.link || state.booted !== before.booted || (activityChanged &&
+      const requestChanged = !!id && state.parts.live?.requests !== before.parts.live?.requests && watchRequestId(state.parts.live, id) !== watchRequestId(before.parts.live, id);
+      const milestone = selectionChanged || requestChanged || state.link !== before.link || state.booted !== before.booted || (activityChanged &&
         (activity === "waiting" || oldActivity === "waiting" || activity === "needs-input" || oldActivity === "needs-input" || activity === "idle" || oldActivity === "idle"));
       const countChanged = selected?.count !== beforeSelected?.count;
       const now = milestone || (countChanged && !voiceOpen());

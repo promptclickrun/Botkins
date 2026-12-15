@@ -17,6 +17,9 @@ import {
   X,
 } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { documentPickerModule } from "@/features/chat/native";
@@ -47,7 +50,6 @@ import {
   EmptyState,
   Field,
   Group,
-  InlineCard,
   ReviewSheet,
   IconTile,
   Label,
@@ -707,12 +709,10 @@ function Editor({
       {reviewing && statusActions}
 
       {!!task?.result && (
-        <InlineCard>
-          <T variant="label" color="muted" style={{ textTransform: "uppercase" }}>
-            Result
-          </T>
+        <View style={{ gap: space.sm }}>
+          <A2uiSurface rich chatId="" surface={statusSurface({ id: `result-${task.id}`, title: "Result", caption: task.title })} />
           <Markdown text={task.result} size="small" />
-        </InlineCard>
+        </View>
       )}
 
       {!reviewing && statusActions}
@@ -1078,18 +1078,15 @@ function Editor({
       {!!task?.history?.length && (
         <View style={{ gap: space.xs }}>
           <Label>History</Label>
-          <InlineCard>
+          <View style={{ gap: space.sm }}>
             {task.history.slice().reverse().map((h, idx) => {
               const outcome = h.from === "review" && h.to === "done" ? "Approved"
                 : h.from === "review" && (h.to === "ready" || h.to === "later") ? "Sent back"
                 : h.to === "review" ? "Ready for review" : STATUS_LABEL[h.to] ?? h.to;
-              return <View key={h.at + "-" + idx} style={{ gap: space.xs, borderTopWidth: idx ? StyleSheet.hairlineWidth : 0, borderColor: colors.lineStrong, paddingTop: idx ? space.md : 0 }}>
-                <T variant="headline" color="accentText">{outcome}</T>
-                <T variant="footnote" color="muted">{[h.byName ?? h.by, ago(h.at), `${h.from} → ${h.to}`].join(" · ")}</T>
-                {!!h.note && <T selectable>{h.note}</T>}
-              </View>;
+              return <A2uiSurface rich key={h.at + "-" + idx} chatId="" surface={statusSurface({ id: `history-${task.id}-${h.at}-${idx}`, title: outcome,
+                caption: [h.byName ?? h.by, ago(h.at), `${h.from} → ${h.to}`].join(" · "), summary: h.note })} />;
             })}
-          </InlineCard>
+          </View>
         </View>
       )}
 
@@ -1159,9 +1156,10 @@ function StatusActions({
     if (task.status !== "archived") return <Button title="Mark epic done" wide onPress={() => move("done", "Epic completed")} />;
     return null;
   }
-  if (task.status === "review")
+  if (task.status === "review") {
+    const result = task.result && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(task.result, "body")} />;
     return (
-      <ReviewSheet title={task.title} preview={!!task.result && <Markdown text={task.result} size="small" />}
+      <ReviewSheet title={task.title} preview={result}
         choices={["Approve", "Request changes"]} actions={askingNote ? <>
         <Button title="Send back" disabled={reviewing || !note.trim()} onPress={() => void submitReview("changes_requested", "Sent back", note.trim())} />
         <Button title="Move to Later" variant="secondary" disabled={reviewing} onPress={() => move("later", "Moved to Later", note.trim() ? { note: note.trim() } : undefined)} />
@@ -1170,10 +1168,11 @@ function StatusActions({
         <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} />
         <Button title="Request changes" variant="secondary" disabled={reviewing} wrapLabel onPress={() => setAskingNote(true)} />
       </>}>
-        {!!task.result && <Markdown text={task.result} />}
+        {result}
         {askingNote && <Field label="Changes requested" placeholder="Tell the assignee what to change" value={note} onChangeText={setNote} area />}
       </ReviewSheet>
     );
+  }
   if (task.status === "done") return <Button title="Reopen" variant="secondary" wide onPress={() => move("ready", "Reopened")} />;
   if (task.status === "blocked") {
     if (canEnableBypass) {

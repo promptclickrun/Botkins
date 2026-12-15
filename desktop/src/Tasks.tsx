@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   GitPullRequest,
   Inbox as InboxIcon,
   Kanban,
@@ -25,7 +24,8 @@ import { BotAvatar } from "./Avatar";
 import type { BotTask, Project, State, TaskActor, TaskPriority, TaskStatus } from "./types";
 import { Folded, WorkBar, type WorkNav } from "./WorkBar";
 import { currentTaskInbox } from "./shared/inboxDecisions";
-import { useInboxDay } from "./useInboxDay";
+import { useInboxDay, useWorkDecisions } from "./useInboxDay";
+import RequestPanel from "./RequestPanel";
 import { ActorChip, TaskDrawer, type TaskDraft } from "./TaskDrawer";
 import { TaskReviewCard } from "./TaskReview";
 import {
@@ -168,16 +168,17 @@ export default function TasksPage({
   );
 
   const day = useInboxDay();
+  const { requests } = useWorkDecisions(state);
   const inboxItems = useMemo(
     () =>
       currentTaskInbox(
         workerTasks.filter(matchesProject),
         currentPersonId,
-        state.requests ?? [],
+        requests,
         epicMap,
         day,
       ),
-    [workerTasks, projectFilter, currentPersonId, state.requests, epicMap, day],
+    [workerTasks, projectFilter, currentPersonId, requests, epicMap, day],
   );
 
   const epicRollups = useMemo(
@@ -1300,19 +1301,15 @@ export default function TasksPage({
             <div className="tasks-inbox-list">
               {inboxItems.map((item) => {
                 if (item.reason === "request") {
-                  const b = state.bots.find((x) => x.id === item.requestBotId);
+                  const req = requests.find((r) => r.id === item.requestId && r.chatId === item.requestChatId && r.botId === item.requestBotId);
+                  if (!req) return null;
+                  const b = state.bots.find((x) => x.id === req.botId);
                   return (
-                    <article key={item.id} className="tasks-inbox-card reason-request">
-                      <div className="tasks-inbox-card-main">
-                        <span className="tasks-inbox-badge reason-request">Approval / Question</span>
-                        <strong>{item.requestTitle}</strong>
-                        <small>{b ? `${b.name} is waiting on you` : item.summary}</small>
-                      </div>
-                      <div className="tasks-inbox-actions">
-                        <button type="button" className="btn primary small" onClick={() => item.requestChatId && openChat(item.requestChatId)}>
-                          <ExternalLink size={13} aria-hidden="true" /> Open chat
-                        </button>
-                      </div>
+                    <article key={JSON.stringify([item.id, req.hostId, req.time])} className="tasks-inbox-card reason-request">
+                      <RequestPanel req={req} count={1} bot={req.sourceBotName || b?.name || req.botName || req.hostName || "Your bot"} botInfo={b} />
+                      {!req.nodeJob && req.chatId && <button type="button" className="btn soft small" onClick={() => openChat(req.chatId)}>
+                        <MessageCircle size={13} aria-hidden="true" /> Open chat
+                      </button>}
                     </article>
                   );
                 }

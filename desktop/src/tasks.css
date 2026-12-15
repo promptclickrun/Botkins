@@ -138,12 +138,6 @@
 .task-actions .primary {
   margin-left: auto;
 }
-.work-needs-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
 .task-reviewer-badge {
   display: inline-flex;
   align-items: center;

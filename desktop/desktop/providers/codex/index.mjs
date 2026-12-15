@@ -650,13 +650,18 @@ class CodexSession extends ProviderSession {
       }
       case "item/tool/requestUserInput": {
         const answers = {};
-        for (const q of params.questions ?? []) {
-          const reply = await handlers.question({
+        const questions = params.questions ?? [];
+        const requests = questions.map(q => ({
             question: [q.header, q.question].filter(Boolean).join(": "),
             choices: (q.options ?? []).map((o) => o.label),
+            ...(q.options?.some(o => o.description) && { options: q.options }),
             allowFreeform: q.isOther !== false || !q.options?.length,
-          });
-          answers[q.id] = { answers: [reply.answer] };
+        }));
+        const replies = requests.length > 1 && handlers.interactionStage && !questions.some(q => q.isSecret)
+          ? await handlers.interactionStage(requests.map(request => ({ kind: "question", request })), params.itemId) : null;
+        for (const [index, request] of requests.entries()) {
+          const reply = replies ? replies[index] : await handlers.question(request);
+          answers[questions[index].id] = { answers: [reply.answer] };
         }
         return { answers };
       }

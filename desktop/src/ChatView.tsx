@@ -16,6 +16,7 @@ import { activeThoughtParagraph } from "./shared/workStory";
 import { cacheNeedsTick, cacheTone, formatCacheStatus } from "./shared/cacheWindow";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
+import { groupReceipt } from "./shared/interactionGroup";
 import { CompactionPill } from "./CompactionPill";
 import { dismissCompaction, triggerCompaction, useCompactionPill } from "./compactionStore";
 import {
@@ -101,6 +102,7 @@ import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isStepCoveredByRail } from "./activityModel";
 import RequestPanel from "./RequestPanel";
+import { useLiveResponses } from "./FrostSheet";
 import { StopExternalTask } from "./StopExternalTask";
 import { LinkPreviewCard, useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
@@ -1514,6 +1516,14 @@ function ChatViewBody({
   };
   const chatDialog = useAsk();
   const target = JSON.stringify([workspace, state.remote?.selection, chatHost, chat.id, chat.activeFork]);
+  const responseHost = state.remote?.using ?? state.remote?.unifiedHosts?.find(host => host.id === chat.hostId);
+  useLiveResponses(main, target, canSend && !focusStudio && (!responseHost || responseHost.state === "online"), [
+    ...requests.filter(r => !r.restored && !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
+    ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
+      ? (run.connects ?? []).filter(c => c.status === "needed").map(c => `connect:${c.id}`) : []),
+    ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
+      ? (run.a2uiSurfaces ?? []).filter(s => !s.deleted && (!s.state || s.state === "open")).map(s => `surface:${s.surfaceId}`) : []),
+  ]);
   const currentTarget = useRef(target);
   currentTarget.current = target;
   const confirm = (action: Parameters<typeof confirmChatAction>[0], run: () => void) =>
@@ -1718,7 +1728,7 @@ function ChatViewBody({
         className="answer-receipt"
         role="note"
       >
-        {answerReceiptLabel(m)}
+        {m.answer?.grouped ? <A2uiSurface chatId={chat.id} surface={groupReceipt(m.answer.requestId, m.text)} /> : answerReceiptLabel(m)}
       </div>
     ) : (
     <article
@@ -2122,7 +2132,7 @@ function ChatViewBody({
               className="answer-receipt"
               role="note"
             >
-              {answerReceiptLabel(m)}
+              {m.answer?.grouped ? <A2uiSurface chatId={chat.id} surface={groupReceipt(m.answer.requestId, m.text)} /> : answerReceiptLabel(m)}
             </div>
           ) : (
           <article
@@ -2551,7 +2561,7 @@ function ChatViewBody({
                   className="answer-receipt"
                   role="note"
                 >
-                  {answerReceiptLabel(message)}
+                  {message.answer?.grouped ? <A2uiSurface chatId={chat.id} surface={groupReceipt(message.answer.requestId, message.text)} /> : answerReceiptLabel(message)}
                 </div>
               ) : (
                 <article key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} className={card ? "task-message" : messageClass(message, historic.messages, i)} onContextMenu={e => messageMenu(e, message, historic.from + i)}>
@@ -2784,16 +2794,15 @@ function ChatViewBody({
         {canSend && chat.externalTaskRequestId && (
           <StopExternalTask key={chat.id} chat={chat} state={state} fail={e => setNotice(e instanceof Error ? e.message : String(e))} />
         )}
-        {canSend && requests[0] && (
+        {canSend && requests.map(request => (
           <RequestPanel
-            autoOpen
-            key={requests[0].id}
-            req={requests[0]}
+            key={request.id}
+            req={request}
             count={requests.length}
-            bot={state.bots.find((b) => b.id === requests[0].botId)?.name ?? bot.name}
-            botInfo={state.bots.find((b) => b.id === requests[0].botId) ?? bot}
+            bot={state.bots.find((b) => b.id === request.botId)?.name ?? bot.name}
+            botInfo={state.bots.find((b) => b.id === request.botId) ?? bot}
           />
-        )}
+        ))}
         {side && (
           <section className="side-answer" aria-label="Side answer">
             <div>

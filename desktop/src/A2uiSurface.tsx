@@ -3,7 +3,7 @@
 // Metric, Progress, Chart, Table, TaskCard, ApprovalCard), real inline HTML5 video/audio players
 // (single active player, https/Botkins-served URLs only, no autoplay with sound), two-way function
 // calls (callRendererFunction <-> rendererFunctionResponse, callAgentFunction <-> agentFunctionResponse),
-// and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off mode.
+// and a catalog summary with guarded actions for unknown components.
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "./shared/paymentReview";
@@ -115,6 +115,10 @@ import A2uiQuestionCard, {
 } from "./A2uiQuestionCard";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { DecisionPages } from "./DecisionPages";
+import { ApprovalCard, DecisionFields, QuestionCard } from "./AskCards";
+import { bindGroupCard, type GroupBinding } from "./shared/interactionGroup";
+import { statusSurface } from "./shared/statusSurface";
+import { RichText } from "./RichText";
 import { FrostCard, FrostSheet } from "./FrostSheet";
 import { errorText } from "./SettingsRows";
 import type {
@@ -308,6 +312,8 @@ type AccessibleSpace = {
 };
 
 type Props = {
+  panel?: "markdown" | "label" | "table";
+  decision?: GroupBinding | ({ mode: "direct" } & Parameters<typeof ApprovalCard>[0]);
   inChat?: boolean;
   chatId: string;
   surface: A2uiSurfaceData;
@@ -444,13 +450,14 @@ function InlineMediaPlayer({
 }
 
 export default function A2uiSurface({
+  panel,
+  decision,
   inChat = false,
   chatId,
   surface,
   bots,
   author,
   spaces,
-  rich = true,
   readOnly = false,
   preview = false,
   previewResetKey,
@@ -476,9 +483,9 @@ export default function A2uiSurface({
   const [choiceFilter, setChoiceFilter] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [wallet, setWallet] = useState<WalletSheet | null>(null);
-  const panel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
+  const walletPanel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
   // Wallet may finish loading after the originating checkout has been minimized.
-  const withWallet = (body: ReactElement) => panel ? <>{body}{panel}</> : body;
+  const withWallet = (body: ReactElement) => walletPanel ? <>{body}{walletPanel}</> : body;
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, { decision: "approved" | "rejected"; syncing: boolean }>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -990,21 +997,12 @@ export default function A2uiSurface({
     }
   };
 
-  // Rich-cards-off mode OR unknown catalog/component fallback: plain text summary + interactive action buttons.
-  const unsupported = hasUnsupportedA2uiComponent(surface);
-  if (!rich || unsupported) {
+  if (hasUnsupportedA2uiComponent(surface)) {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     const fallback = (
       <section className="a2ui-fallback" aria-label={`Interactive UI ${surface.surfaceId}`}>
-        {summary.lines.length > 0 ? (
-          summary.lines.map((line, idx) => (
-            <p className="a2ui-text" key={idx}>
-              {line}
-            </p>
-          ))
-        ) : (
-          <p className="a2ui-text caption">Interactive UI ({surface.surfaceId})</p>
-        )}
+        <A2uiSurface chatId={chatId} readOnly surface={statusSurface({ id: `summary-${surface.surfaceId}`,
+          title: summary.lines[0] || "Interactive card", summary: summary.lines.slice(1).join("\n"), caption: "Some controls need a newer app." })} />
         {summary.actions.length > 0 && (
           <div className="a2ui-fallback-actions" role="group" aria-label="Surface actions">
             {summary.actions.map((act, idx) => {
@@ -1391,12 +1389,15 @@ export default function A2uiSurface({
         const emptyText = comp.emptyText !== undefined ? resolveDynamicString(comp.emptyText, dataModel, ctx) : "No rows";
         const colsRaw = resolveDynamicValue(comp.columns, dataModel, ctx);
         const rowsRaw = resolveDynamicValue(comp.rows, dataModel, ctx);
-        const { columns, rows, compactFirst } = normalizeA2uiTable(colsRaw, rowsRaw);
-        const stacked = stackA2uiTable(columns, rows);
+        // Studio tables retain every supplied column, including intentionally blank ones.
+        const { columns, rows, compactFirst } = panel === "table" && Array.isArray(colsRaw) && Array.isArray(rowsRaw)
+          ? { columns: colsRaw.map(String), rows: rowsRaw.filter(Array.isArray).map(row => row.map(String)), compactFirst: false }
+          : normalizeA2uiTable(colsRaw, rowsRaw);
+        const stacked = panel !== "table" && stackA2uiTable(columns, rows);
         return (
           <div className="a2ui-table-wrap" style={weightStyle} aria-label={a11yLabel || title || "Table"}>
             {title && <div className="a2ui-chart-title">{title}</div>}
-            {rows.length === 0 ? (
+            {rows.length === 0 && panel !== "table" ? (
               <p className="a2ui-text caption">{emptyText}</p>
             ) : (
               <div className={`a2ui-table-frame${stacked ? " has-stacked" : ""}`}>
@@ -1405,7 +1406,7 @@ export default function A2uiSurface({
                     <thead>
                       <tr>
                         {columns.map((c, idx) => (
-                          <th key={`${c}-${idx}`}>{c}</th>
+                          <th key={`${c}-${idx}`} scope="col">{c}</th>
                         ))}
                       </tr>
                     </thead>
@@ -1422,6 +1423,7 @@ export default function A2uiSurface({
                 </table>
               </div>
             )}
+            {!rows.length && panel === "table" && <p className="pane-empty">No rows yet.</p>}
             {rows.length > 0 && stacked && (
               <div className="a2ui-table-stacked">
                 {stacked.map((group, gi) => (
@@ -1532,6 +1534,11 @@ export default function A2uiSurface({
         );
       }
       case "ApprovalCard": {
+        if (decision?.mode === "group") {
+          const card = bindGroupCard(decision, comp.id, "permission");
+          return card && <DecisionFields {...card} />;
+        }
+        if (decision) return comp.id === "root" && decision.req.kind === "permission" && <ApprovalCard {...decision} />;
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
         const serverStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
@@ -3867,6 +3874,11 @@ export default function A2uiSurface({
         );
       }
       case "QuestionCard": {
+        if (decision?.mode === "group") {
+          const card = bindGroupCard(decision, comp.id, "question");
+          return card && <DecisionFields {...card} />;
+        }
+        if (decision) return comp.id === "root" && decision.req.kind === "question" && <QuestionCard {...decision} />;
         const compKey = scopedId(comp.id, ctx.scopePath);
         const rawQuestionsVal = resolveDynamicValue(comp.questions, dataModel, ctx);
         const rawQuestions = Array.isArray(rawQuestionsVal) ? rawQuestionsVal : [];
@@ -4028,6 +4040,8 @@ export default function A2uiSurface({
         const text = resolveDynamicString(comp.text, dataModel, ctx);
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
         const Tag = inline ? "span" : "p";
+        if (panel === "markdown" && depth === 0) return <div className="panel-prose"><RichText text={text} /></div>;
+        if (panel === "label" && depth === 0) return variant === "h3" ? <strong>{text}</strong> : <span>{text}</span>;
         return (
           <Tag
             className={`a2ui-text ${variant}`}
@@ -4539,6 +4553,7 @@ export default function A2uiSurface({
     }
   }
 
+  if (panel && readOnly) return renderNode(rootRenderId, { scopePath: "" }, 0);
   const content = (
     <section
       className={`a2ui-surface${isFramelessRoot ? " is-frameless" : ""}${preview ? " a2ui-surface-preview" : ""}`}
@@ -4581,17 +4596,19 @@ export default function A2uiSurface({
       case "QuestionCard": return resolveQuestionCardState(surface, comp, dataModel, ctx).status === "pending";
       case "ApprovalCard": return resolveDecisionStatus(surface, comp, dataModel, ctx) === "pending" &&
         optimisticApprovals[comp.id]?.syncing !== false && Boolean(comp.approveAction || comp.rejectAction);
-      case "Button": return !a2uiActionReceipt(surface, comp.id, comp.action, ctx);
+      case "Button": return !!comp.action && typeof comp.action === "object" && "event" in comp.action && !a2uiActionReceipt(surface, comp.id, comp.action, ctx);
+      case "Checklist": return !!comp.action || (Array.isArray(comp.items) && comp.items.some(item => item?.action));
+      case "ScheduleStrip": return !!comp.action;
       case "TextField": case "CheckBox": case "ChoicePicker": case "DateTimeInput": case "Slider":
-      case "Modal": case "ControlGrid": case "Checklist": case "CardDeck": case "OptionList":
-      case "CompareCards": case "SlotGrid": case "TriageList": case "ScheduleStrip": return true;
+      case "Modal": case "ControlGrid": case "CardDeck": case "OptionList":
+      case "CompareCards": case "SlotGrid": case "TriageList": return true;
       case "ActionRow": return resolveDecisionStatus(surface, comp, dataModel, ctx) === "pending" && !localRowStatus[scopedId(comp.id, "")];
       default: return Boolean(comp.action);
     }
   });
-  if (!interactive && !checkout) return withWallet(content);
+  if (!interactive) return withWallet(content);
   const title = rootA11yLabel || summarizeA2uiSurface({ ...surface, dataModel }).lines[0] || (checkout ? "Checkout" : "Interactive card");
-  return withWallet(<FrostCard title={title} key={surface.surfaceId} onMinimize={() => {
+  return withWallet(<FrostCard title={title} liveId={`surface:${surface.surfaceId}`} key={surface.surfaceId} onMinimize={() => {
     setOpenModalId(null);
     setOpenOptionSheetId(null);
     setArmedConfirm({});

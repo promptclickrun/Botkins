@@ -2,6 +2,7 @@
 // computer it is about (`host`) when the phone is paired with several: the phone uses that computer
 // first, as a tap on its notification does.
 import { openChat } from "@/features/chat/navigate";
+import { router } from "expo-router";
 import { chatForTap } from "@/features/chat/habits";
 import { attempt, startBotThread, switchComputer } from "@/state/link";
 import { useApp } from "@/state/store";
@@ -41,4 +42,8 @@ export async function lastOrNewChat(botId: string): Promise<string | undefined> 
 /** Returns to Home (clearing any transient `/open/*` screen) and opens the chat without stacking duplicates. */
 export function showChat(id: string) {
   openChat(id, undefined, { resetToHome: true });
+}
+
+export function showRequest(chatId: string, id: string) {
+  router.push({ pathname: "/chat/request", params: { chatId, id } });
 }

@@ -56,7 +56,7 @@ export function decisionAccess(hostId: string | undefined, live: boolean, member
 
 type Viewer = ReturnType<typeof decisionAccess>;
 type Source = { id: string; hostId?: string; hostMember?: boolean };
-type Request = Source & { kind: string; chatId: string; nodeJob?: boolean; time?: number; detached?: boolean; expiresAt?: number;
+type Request = Source & { kind: string; chatId: string; ownerOnly?: boolean; nodeJob?: boolean; time?: number; detached?: boolean; expiresAt?: number;
   choices?: string[]; options?: { label: string }[]; questions?: { options: { label: string }[] }[] };
 type Task = TaskViewTask & Source & { sharedReview?: boolean; runId?: string };
 type Workflow = Source & { status: string; workflowId: string; startedAt?: number; pendingApproval?: { nodeId: string; label: string; requestedAt?: number } | null };
@@ -90,7 +90,7 @@ export function currentRequest(request: Request, day = inboxDay(Date.now())) {
 
 export function canAnswer(request: Request, who?: Viewer) {
   if (!who?.live || !who.chat || !request.id || (!request.nodeJob && !request.chatId)) return false;
-  return who.personId === "owner" ? !request.hostMember : !request.nodeJob && (request.kind === "question" || request.kind === "form");
+  return who.personId === "owner" ? !request.hostMember : !request.ownerOnly && !request.nodeJob && (request.kind === "question" || request.kind === "form");
 }
 
 export function taskDecisionTime(task: Task) {

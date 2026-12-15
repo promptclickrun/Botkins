@@ -3,6 +3,8 @@ import { Check } from "lucide-react";
 import { reviewProgress } from "./shared/taskViews";
 import { teamCan } from "./teamAccess";
 import { FrostCard } from "./FrostSheet";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import type { BotTask, State } from "./types";
 
 export function canReview(state: State, task: BotTask) {
@@ -14,8 +16,7 @@ type ReviewProps = { task: BotTask; fail: (error: unknown) => void };
 export function TaskReviewCard({ task, fail }: ReviewProps) {
   return <FrostCard title={task.title} keepDraft>
     {close => <>
-      <h2 className="inbox-subject">{task.title}</h2>
-      {task.result && <p className="inbox-output">{task.result}</p>}
+      <A2uiSurface chatId="" surface={statusSurface({ id: `review-${task.id}`, title: task.title, summary: task.result, badge: { label: "Needs review", tone: "warning" } })} />
       <Review task={task} fail={fail} onDone={close} />
     </>}
   </FrostCard>;

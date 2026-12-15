@@ -740,7 +740,7 @@ api.subscribeHot = (fn) => {
 };
 // A notification click asks the renderer to open its chat.
 api.onOpenChat = (fn) => {
-  const listener = (_, chatId) => fn(chatId);
+  const listener = (_, chatId, requestId) => fn(chatId, requestId);
   ipcRenderer.on("open-chat", listener);
   return () => ipcRenderer.removeListener("open-chat", listener);
 };

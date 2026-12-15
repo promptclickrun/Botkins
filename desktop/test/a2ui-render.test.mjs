@@ -1092,7 +1092,7 @@ test("Desktop A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallba
     await Promise.resolve();
     assert.deepEqual(lockPatches[1], { version: "1.0", surfaceId: "desk-lock-confirm", path: "/tasks/1/done", value: true });
 
-    // 2) Fallback (rich: false) enforces two-step confirmation for ActionRow destructive actions
+    // 2) An unsupported component must not bypass ActionRow confirmation.
     const fbActions = [];
     const fbSurface = {
       surfaceId: "desk-fb-confirm",
@@ -1100,7 +1100,8 @@ test("Desktop A2uiSurface Phase 2 review fixes: lock-like toggle confirm, fallba
       catalogId: "https://botkins.app/a2ui/catalog/v1.json",
       dataModel: {},
       components: [
-        { id: "root", component: "Column", children: ["arow"] },
+        { id: "root", component: "Column", children: ["arow", "future"] },
+        { id: "future", component: "FutureWidget" },
         {
           id: "arow",
           component: "ActionRow",

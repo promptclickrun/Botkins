@@ -103,6 +103,20 @@ client.watch([chatId]);                                       // at most 4 chats
 - **State arrives by itself.** The client follows named parts (`meta`, `settings`, `bots`, `chats`, `live`, `runs`, `panels`, `board`, `tasks`, `projects`, `mcp`, `skills`, `phones`, `asks`, `voice`, `credentials`, `host`, `proactive` (the Proactive agent: the computer's switch and each proactive bot's settings and log, "proactive-agent-v2"; see below), …). After any change on the host, every connected client is sent the parts that changed. Do not update state by hand after a call.
 - **Every client is served alike.** A streaming reply (`live.streams[chatId]`, `run:<id>`), the task board (`tasks`) and Today (`board`, `panels`) reach every connected client, not only the one that acted.
 - **Calls from two clients at the same moment** are handled one after another by the host's app. Each call is one change; no call spans two requests. A client must not assume it is the only one acting: read the parts after a call, do not keep its own copy as the truth.
+
+### Staged requests
+
+An owner request with `group` advertises staged responses. Its outer `kind: "permission"` keeps the whole group private on older clients. Only the outer ID is actionable. Render `group.items` in order. Never send a single approval, cancellation or answer for a group. Opening and closing it do not respond.
+
+Sync one selection with `respond(id, {action: "draftGroup", groupId, revision, requestId, stepId, indices, skipped})`. `stepId` is empty for a single prompt. Indices refer to displayed options, or Allow once, Decline, then Remember if offered. The host advances `revision` on each accepted edit. Never sync typed text. A draft cannot release a tool.
+
+When `restored` is true, show Respond without opening the sheet automatically. A restored wait keeps its ID and advances its revision. Discard stale responses. An `ownerOnly` recheck is a question, not a permission. Only the owner may choose to request new decisions or stop. A recheck never submits the previous answers.
+
+The Watch snapshot can include `chat.requestId` for **Open on iPhone**. It carries no draft or authorization. The phone accepts the optional ID only for its selected chat and a synchronized, online, unexpired request. Older Watch clients can still open the chat without a request ID. The old `richCards` display field remains readable on the wire for older clients but no longer hides content on this phone.
+
+Group notifications and Live Activities use `k: "open"`. A tap opens the matching pending request on the originating computer. The phone discards a queued single-item answer if the request now requires full review. The Gadget receives only `{id, kind: "open", title}` for a group. Its existing form handoff directs you to the phone or computer. It cannot approve the outer permission or display the individual answers.
+
+Use `respond(id, {action: "submitGroup", groupId, revision, submissionId, responses})`. Use the unscoped `groupId` from the group and a new UUID per submission. Retry the same envelope after a lost acknowledgment. Each response names `requestId` and contains the original `action` and optional `value` or `answers`. A stale revision, missing answer or invalid decision rejects the entire submission. A receipt confirms acceptance, not execution. Ordinary A2UI events cannot submit requests.
 - `LinkClient` reconnects by itself. Call `client.wake()` when the app comes to the front or the network changes.
 - `state === "revoked"` means the host no longer knows this device. Delete the stored `Pairing` and show the pairing screen. Do not retry.
 

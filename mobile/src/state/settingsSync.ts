@@ -3,7 +3,7 @@
 // 2. Appearance (mode, lightTheme, darkTheme, backdrop, thinkingStyle, font, textSize + textSizePicked, agentMessages, agentBubbleColor).
 //    Animations stays per device: the phone's switch never moves the computer's, nor the reverse.
 // 3. Menu layout / All-page arrangement (`bar`, `allOrder` <-> host `settings.sidebar`)
-// 4. Chat display (`work`, `updates`, `completionPosition`, `botTap`, `richCards`, `markdown`, `highlight`, `wrapCode`, `timestamps`).
+// 4. Chat display (`work`, `updates`, `completionPosition`, `botTap`, `markdown`, `highlight`, `wrapCode`, `timestamps`).
 //    Work in chat goes to a computer with "work-in-chat-v1" as `work`, and to an older one as the old
 //    pair (`steps`, `thinking`); either comes back as `work` (syncedWork in desktop/src/shared/workStory.ts).
 // 5. Agent carousel order (single-host and unified cross-host canonical `<serverId>::<rawBotId>` refs)
@@ -138,7 +138,6 @@ export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>, before = use
   if (patch.completionPosition !== undefined) display.completionPosition = patch.completionPosition;
   if (patch.botTap !== undefined) display.botTap = patch.botTap;
   if (patch.busyDelivery !== undefined) display.busyDelivery = patch.busyDelivery;
-  if (patch.richCards !== undefined) display.richCards = patch.richCards;
   if (patch.markdown !== undefined) display.markdown = patch.markdown;
   if (patch.highlight !== undefined) display.highlight = patch.highlight;
   if (patch.wrapCode !== undefined) display.wrapCode = patch.wrapCode;
@@ -337,7 +336,6 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       if (clean.completionPosition !== undefined && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
       if (clean.botTap !== undefined && cur.botTap !== clean.botTap) diff.botTap = clean.botTap;
       if (clean.busyDelivery !== undefined && cur.busyDelivery !== clean.busyDelivery) diff.busyDelivery = clean.busyDelivery;
-      if (typeof clean.richCards === "boolean" && cur.richCards !== clean.richCards) diff.richCards = clean.richCards;
       if (typeof clean.markdown === "boolean" && cur.markdown !== clean.markdown) diff.markdown = clean.markdown;
       if (typeof clean.highlight === "boolean" && cur.highlight !== clean.highlight) diff.highlight = clean.highlight;
       if (typeof clean.wrapCode === "boolean" && cur.wrapCode !== clean.wrapCode) diff.wrapCode = clean.wrapCode;

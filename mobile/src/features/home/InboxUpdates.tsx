@@ -7,6 +7,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-na
 import { scheduleOnRN } from "react-native-worklets";
 import { openChat } from "@/features/chat/navigate";
 import { RequestPanel } from "@/features/chat/RequestPanel";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import type { Need } from "@/features/work/Work";
 import type { Bot, BotTask, ChatSummary } from "@/link/types";
 import { INBOX_CLEAR_LIMIT, setPrefs, usePrefs } from "@/state/prefs";
@@ -21,12 +23,12 @@ import { useInboxDay } from "@/state/useInboxDay";
 import type { AccessFor } from "./briefActivity";
 import { type InboxUpdate, inboxUpdates } from "./inbox";
 
-function QueueHeading({ title, action, onPress }: { title: string; action: string; onPress: () => void }) {
+function QueueHeading({ title, action, onPress, primary }: { title: string; action: string; onPress: () => void; primary?: boolean }) {
   return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, minHeight: 44 }}>
     <T variant="title2" accessibilityRole="header" style={{ flexGrow: 1 }}>{title}</T>
-    <Tap onPress={onPress} accessibilityLabel={action} style={{ minHeight: 44, justifyContent: "center" }}>
+    {primary ? <Button title={action} variant="accent" style={{ minHeight: 48 }} onPress={onPress} /> : <Tap onPress={onPress} accessibilityLabel={action} style={{ minHeight: 44, justifyContent: "center" }}>
       <T variant="subhead" weight="600">{action}</T>
-    </Tap>
+    </Tap>}
   </View>;
 }
 
@@ -44,20 +46,20 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
     const skip = () => setPass({ ...pass, skipped: [...pass.skipped, need.key] });
     if (embedded) return <RequestPanel key={need.key} request={request} bot={need.bot} maxHeight={Math.max(240, height - 88)}
       close={() => setPass(undefined)} skip={step.total > 1 ? skip : undefined} />;
-    const action = need.workflow ? "Review workflow" : request?.kind === "secure" ? "Open secure input" : need.chatId ? "Review request" : "Review task";
+    const action = "task" in need.item && need.item.task.status === "review" ? "Review" : "Respond";
+    const title = request?.kind === "secure" ? "Secure input" : request ? shownText(need.title) : need.title;
     return <View style={{ gap: space.sm }}>
-      <QueueHeading title={`Review ${step.position} of ${step.total}`} action="Done" onPress={() => setPass(undefined)} />
-      <InlineCard key={need.key}>
-        <T variant="footnote" color="muted" accessibilityLiveRegion="polite">{need.caption}</T>
-        <T variant="headline">{request?.kind === "permission" ? shownText(need.title) : need.title}</T>
-        <Button title={action} onPress={need.onPress} />
+      <QueueHeading title={`${action} ${step.position} of ${step.total}`} action="Done" onPress={() => setPass(undefined)} />
+      <View key={need.key} style={{ gap: space.sm }} accessibilityLiveRegion="polite">
+        <A2uiSurface rich chatId={need.chatId ?? ""} surface={statusSurface({ id: `inbox-${need.key}`, title, caption: need.caption })} />
+        <Button title={action} variant="accent" wide onPress={need.onPress} />
         <Button title="Skip for now" variant="ghost" onPress={skip} />
-      </InlineCard>
+      </View>
     </View>;
   }
   const start = (items: Need[]) => setPass({ keys: items.map(item => item.key), skipped: [] });
   return <View>
-    <QueueHeading title="Needs you" action={`Review ${needs.length}`} onPress={() => start(needs)} />
+    <QueueHeading title={`Needs you · ${needs.length}`} action="Respond" primary onPress={() => start(needs)} />
     <Group>{reviewGroups.map(group => {
       const items = needs.filter(need => reviewGroup(need.item) === group);
       return items.length ? <Row key={group} title={group} leading={<Dot />} chevron

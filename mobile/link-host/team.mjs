@@ -1724,7 +1724,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (lookups.gadget) {
     // The readers stringify the chat id. Check exactly the chat they would open.
     const chatId = ["link.messages", "link.step", "link.push.activity"].includes(method) ? String(args[0]) : chatIdOf(method, args, lookups);
-    if ((method === "respond" && (lookup("request", args[0], lookups)?.dispatch || lookup("request", args[0], lookups)?.review)) || lookup("chat", chatId, lookups)?.hostDispatch)
+    if ((method === "respond" && (lookup("request", args[0], lookups)?.group || lookup("request", args[0], lookups)?.dispatch || lookup("request", args[0], lookups)?.review)) || lookup("chat", chatId, lookups)?.hostDispatch)
       return "Open the Teamwork request on the owner's computer or paired phone.";
     // What an owner's own phone or computer may do for the computer itself, a gadget may not.
     if (OWNER_DEVICE_ONLY.has(method)) return "Do that from your phone or computer.";
@@ -1910,7 +1910,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   const request = method === "respond" ? lookup("request", args[0], lookups) : null;
   // An approval can hold what a member is not sent (a plugin's whole description: each command and written value), so only the
   // owner answers one. The app's own test holds this line and the cut in filterParts (desktop/test/plugin-card-member.test.mjs).
-  if (request && (request.kind === "permission" || request.kind === "secure")) return "The owner needs to approve that request.";
+  if (request && (request.ownerOnly || request.kind === "permission" || request.kind === "secure")) return "The owner needs to approve that request.";
   if (method === "setBotFlags" && Object.keys(sharedBotFlags(args[1])).length && !hasAction(role.perms, "agents", "manage")) return "Your team role can't do that.";
   // With spaces ("spaces-v1": the app's snapshot has them), a call also needs the space of what it names.
   if (lookups.space) {
@@ -2238,7 +2238,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     ...(filteredTyping && Object.keys(filteredTyping).length > 0 && { typing: filteredTyping }),
     ...(filteredCompactions && Object.keys(filteredCompactions).length > 0 && { compactions: filteredCompactions }),
     // No approval and no secure input reaches a member's device: see `authorize` ("The owner needs to approve that request.").
-    requests: (live.requests ?? []).filter((request) => ownChats.has(request.chatId) && request.kind !== "permission" && request.kind !== "secure"),
+    requests: (live.requests ?? []).filter((request) => ownChats.has(request.chatId) && !request.ownerOnly && request.kind !== "permission" && request.kind !== "secure"),
     active: (live.active ?? []).filter((id) => ownChats.has(id)),
   };
   out.runs = (parts.runs ?? []).filter((run) => ownChats.has(run.chatId));

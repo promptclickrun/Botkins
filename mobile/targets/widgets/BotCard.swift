@@ -532,14 +532,14 @@ struct AskButtons: View {
   }
 
   var body: some View {
-    let open = Links.chat(chat.id, host: model.host)
-    if let ask, chat.ask == "approve" {
+    let open = model.host.flatMap { host in ask.map { Links.request($0.id, host: host) } } ?? Links.chat(chat.id, host: model.host)
+    if let ask, chat.ask == "approve", ask.k != "open" {
       HStack(spacing: 8) {
         CardButton(words: "Deny", fit: true, intent: answer("deny", "Deny"), link: open)
         CardButton(words: "Allow once", kind: .primary, intent: answer("approve", "Allow once"), link: open)
         if ask.rm == true { CardButton(words: "Allow for this chat", intent: answer("remember", "Allow for this chat"), link: open) }
       }
-    } else if let ask, chat.ask == "risky" {
+    } else if let ask, chat.ask == "risky", ask.k != "open" {
       HStack(spacing: 8) {
         CardButton(words: "Deny", intent: answer("deny", "Deny"), link: open)
         // Never answered from here: the app asks for Face ID first.

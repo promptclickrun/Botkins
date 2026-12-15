@@ -18,6 +18,9 @@ import {
 import { Fragment, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
+import { A2uiSurface } from "@/features/chat/A2uiSurface";
+import { NeedsYou } from "@/features/home/NeedsYou";
+import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import type { Bot, BotTask, Project, TaskActor } from "@/link/types";
 import { useBots, useCapability, useMember, usePart, useReady, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -120,6 +123,8 @@ function NeedCard({
   const offerBypass = !member && canOfferEnableBypassAndRetry(task, project);
 
   const gate = task.gate ? gateActions(task) : null;
+  const reviewText = said || task.body;
+  const result = reviewText && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(reviewText, "body")} />;
   const [feedback, setFeedback] = useState<string>();
   const sendBack = async () => {
     const note = feedback?.trim();
@@ -202,7 +207,7 @@ function NeedCard({
       )}
       <View style={{ flexDirection: review ? "column" : "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
         {review ? (
-          <ReviewSheet title={task.title} preview={<T variant="subhead">{said || task.body}</T>}
+          <ReviewSheet title={task.title} preview={result}
             choices={[gate?.approve ?? "Approve", ...(!gate || gate.sendBack ? [gate?.sendBack ?? "Request changes"] : [])]} actions={feedback !== undefined ? <>
             <Button title="Send back" disabled={!!busy || !feedback.trim()} onPress={() => void sendBack()} />
             <Button title="Cancel" variant="secondary" disabled={!!busy} onPress={() => setFeedback(undefined)} />
@@ -210,8 +215,8 @@ function NeedCard({
             {(!gate || gate.sendBack) && <Button title={gate?.sendBack ?? "Request changes"} variant="secondary" disabled={!!busy} onPress={() => setFeedback("")} />}
             <Button title={gate?.approve ?? "Approve"} loading={busy === "approve"} disabled={!!busy} onPress={() => void approve()} />
           </>}>
-            {!!gate && <T>{gate.prompt}</T>}
-            <T selectable>{said || task.body || task.title}</T>
+            {!!gate && <A2uiSurface rich panel="markdown" chatId="" surface={panelText(gate.prompt, "body")} />}
+            {result}
             {feedback !== undefined && <Field label="What needs to change?" value={feedback} onChangeText={setFeedback} area />}
           </ReviewSheet>
         ) : task.status === "blocked" ? (
@@ -866,18 +871,8 @@ export default function TasksPage() {
                 <Group inset={0}>
                   {inboxItems.map((item) => {
                     if (item.reason === "request") {
-                      const reqBot = item.requestBotId ? bots.get(item.requestBotId) : undefined;
-                      return (
-                        <Row
-                          key={item.id}
-                          leading={reqBot ? <BotAvatar bot={reqBot} size={40} state="waiting" /> : <IconTile icon={CircleDashed} color={colors.warning} size={40} />}
-                          title={item.requestTitle ?? "Approval needed"}
-                          subtitle={item.summary}
-                          trailing={<Badge label="Request" tone="danger" />}
-                          chevron
-                          onPress={() => item.requestChatId && openChat(item.requestChatId)}
-                        />
-                      );
+                      const request = live?.requests.find(req => req.id === item.requestId && req.chatId === item.requestChatId);
+                      return request && <NeedsYou key={item.id} request={request} bot={bots.get(request.botId)} />;
                     }
                     return <NeedCard key={item.id} task={item.task!} project={item.task!.projectId ? projectMap.get(item.task!.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />;
                   })}

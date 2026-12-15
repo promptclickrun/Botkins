@@ -27,8 +27,6 @@ export type ChatPrefs = {
   showThinking: boolean;
   /** Tool calls and code steps in the chat. */
   tools: boolean;
-  /** Cards, charts, tables and suggested replies a bot attaches. Off keeps only a card's title. */
-  richCards: boolean;
   /** Off shows replies as plain text. */
   markdown: boolean;
   /** Colors in code blocks. */
@@ -87,7 +85,6 @@ export const chatPrefDefaults: ChatPrefs = {
   updates: true,
   showThinking: true,
   tools: true,
-  richCards: true,
   markdown: true,
   highlight: true,
   wrapCode: false,
@@ -120,7 +117,7 @@ export function loadChatPrefs(): Promise<void> {
       if (saved) {
         const read = JSON.parse(saved) as Partial<ChatPrefs> & Record<string, unknown>;
         // The old pair (and Fold finished steps) became Work in chat: read once, then saved no more.
-        const { steps: _steps, stepsPicked: _stepsPicked, thinking: _thinking, thinkingPicked: _thinkingPicked, foldFinishedSteps: _fold, ...rest } = read;
+        const { steps: _steps, stepsPicked: _stepsPicked, thinking: _thinking, thinkingPicked: _thinkingPicked, foldFinishedSteps: _fold, richCards: _rich, ...rest } = read;
         const switches = settleWorkSwitches({
           work: isWorkInChat(read.work) ? read.work : undefined,
           showThinking: read.showThinking,

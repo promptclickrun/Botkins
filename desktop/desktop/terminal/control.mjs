@@ -226,7 +226,7 @@ export function controlApi(service) {
       ...(compaction && { compaction }),
       messages,
       count: chat.messages.length,
-      ...(request && { request: { id: request.id, kind: request.kind, title: request.title, ...(externalPermission(workspace, request) && { external: true }), ...(request.dispatch && { dispatch: true }), ...(request.review && { review: true }), ...((request.dispatch || request.review) && { detail: request.detail, label: request.label }) } }),
+      ...(request && { request: { id: request.id, kind: request.kind, title: request.title, ...(request.group && { group: request.group }), ...(externalPermission(workspace, request) && { external: true }), ...(request.dispatch && { dispatch: true }), ...(request.review && { review: true }), ...((request.dispatch || request.review) && { detail: request.detail, label: request.label }) } }),
       run: state().runs.find((run) => run.chatId === chat.id && (!chat.main || run.forkId === chat.activeFork)) ?? null,
     };
   };
@@ -1139,6 +1139,8 @@ export function controlApi(service) {
     // The answer says which chat and which kind of request (never its text or the answer's), for the log line (coverage.mjs). The request is gone once it is answered, so it is read first.
     // A yes to a request (`approve`, `today` or `remember`) needs the mark `{ agreed: true }` as the last argument: a bot's shell must not approve its own request by a quiet call. A no, a cancel and an answer to a question need none.
     "chat.respond": async ([requestId, answer, mark], { signal } = {}) => {
+      if (answer?.action === "submitGroup" && mark?.agreed !== true)
+        throw new ControlError("Review every decision and confirm Send before responding.", "NEEDS_YES");
       if (["approve", "today", "remember"].includes(answer?.action) && !(mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.agreed === true))
         throw new ControlError("A yes to a request that waits in a chat needs a yes of the person. Show the request to the person, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins chat` asks the person at a terminal; no flag gives it).", "NEEDS_YES");
       const parsed = parseScopedId(String(requestId));

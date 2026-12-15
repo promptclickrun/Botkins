@@ -129,7 +129,7 @@
   border: 1px solid var(--line-strong);
   background: var(--raised);
 }
-.brief-decision .inbox-item:is(:hover,:focus-visible) .brief-act { background: var(--accent); color: var(--on-accent); }
+.brief-decision .brief-act { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .brief-progress { display: inline-flex; align-items: center; gap: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
 .brief-progress progress, .work-map progress { height: 6px; width: clamp(80px,14cqi,184px); appearance: none; border: 0; border-radius: 12px; overflow: hidden; }
 .brief-progress progress { width: clamp(80px,17cqi,204px); height: 8px; }

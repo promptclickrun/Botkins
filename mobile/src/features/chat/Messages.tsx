@@ -6,14 +6,15 @@ import { ChatDivider, TurnTag } from "./TurnRoute";
 import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./modelSwitch";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, RotateCcw, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, LayoutGrid, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
-import { memo, useContext, useEffect, useLayoutEffect, useRef, type ComponentRef, type ReactNode, type RefObject } from "react";
-import { findNodeHandle, Platform, ScrollView, Share, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, RotateCcw, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { findNodeHandle, Platform, Share, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { captureViewToFile, exportMessagePdf, hasNativeExport } from "../../../modules/botkins-export";
-import type { Artifact, Bot, Message, Run, Step } from "@/link/types";
+import type { Artifact, Bot, Card, Message, Run, Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useModels, usePart, useWatchedChat } from "@/state/hooks";
+import { useHostMember, useModels, usePart, useWatchedChat } from "@/state/hooks";
+import { parseScopedId } from "@/state/unified";
 import { agentCaption } from "@/features/projects/projectChat";
 import { chatRuns } from "./contextMath";
 import { chatLine, type CostRun, runningApi } from "./costMeter";
@@ -37,6 +38,9 @@ import { McpAppCard } from "./McpAppCard";
 import { WidgetPreview } from "./WidgetPreview";
 import { WorkflowActionCard } from "./WorkflowActionCard";
 import { A2uiSurface } from "./A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { groupReceipt } from "../../../../desktop/src/shared/interactionGroup";
+import { legacyCard, quickReplies, type LegacyFrame } from "../../../../desktop/src/shared/legacyCard";
 import { readAloudText } from "./readAloudText";
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import { taskChatCard } from "../../../../desktop/src/shared/taskChatCard";
@@ -53,7 +57,8 @@ import { type FoldHold, WorkStory } from "./FoldRow";
 import { answerText, type Ending, type Item } from "./turn";
 import { FACE_INDENT, mostIcon } from "./WorkRows";
 import { openLink } from "@/ui/LinkHold";
-import { Blocks, BotAvatar, Button, Chip, IconButton, InlineCard, ReviewSheet, linkChoices, Markdown, MessageHold, type PathLinks, radius, SelectableText, space, T, Tap, useMessageLink, useTheme } from "@/ui";
+import { BotAvatar, Button, DecisionModal, IconButton, InlineCard, linkChoices, Markdown, MessageHold, type PathLinks, radius, SelectableText, space, T, Tap, useMessageLink, useTheme } from "@/ui";
+import { HtmlFrame } from "@/ui/HtmlFrame";
 import type { MessageMenuActions } from "./messageMenu";
 import { reminderExcerpt, type ReminderWhen } from "./messageReminder";
 import { formatAsPlainText, formatForIMessage, shareableMarkdown, type CopyFormat } from "./messageExport";
@@ -219,14 +224,17 @@ function DoubleTap({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-function Replies({ replies, onSend }: { replies: string[]; onSend: (text: string) => void }) {
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}>
-      {replies.map((reply) => (
-        <Chip key={reply} label={reply} onPress={() => onSend(reply)} />
-      ))}
-    </ScrollView>
-  );
+function HistoryCard({ card, chatId, latest, rich, onSend, onDraft }: {
+  card: Card; chatId: string; latest: boolean; rich: boolean; onSend: (text: string) => void; onDraft?: (text: string) => void;
+}) {
+  const [frame, setFrame] = useState<LegacyFrame>();
+  const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
+  return <>
+    <A2uiSurface rich={rich} chatId={chatId} {...legacyCard(latest ? card : { ...card, replies: [] }, onSend, setFrame)} />
+    {frame && <DecisionModal title={singleHtml ? "" : card.title} close={() => setFrame(undefined)}>
+      <HtmlFrame frame={frame.frame} height={frame.height} title={card.title} onAnswer={onDraft} />
+    </DecisionModal>}
+  </>;
 }
 
 function Cards({
@@ -253,7 +261,14 @@ function Cards({
   title: string;
 }) {
   const { colors } = useTheme();
-  // Published Claude artifact link cards show whether rich cards are on or off.
+  const member = useHostMember(parseScopedId(run.chatId)?.hostId);
+  // HTML apps open on the computer. Only project the saved summary here.
+  const apps = !member && run.apps?.map((app) => (
+    <A2uiSurface key={app.id} rich={rich} chatId={run.chatId} surface={statusSurface({
+      id: `chat-app-${app.id}`, title: app.title, summary: app.description,
+      badge: app.sendsAnswers ? { label: "Sends answers", tone: "accent" } : undefined,
+    })} />
+  ));
   const claudeArtifacts = run.claudeArtifacts?.map((artifact) => (
     <InlineCard key={artifact.id}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
@@ -261,20 +276,18 @@ function Cards({
         <Sparkles size={18} color={colors.accent} />
       </View>
       <View style={{ flex: 1, gap: 2 }}>
-        <T variant="callout" weight="600" numberOfLines={1}>
-          {artifact.title}
-        </T>
-        <T variant="footnote" color="muted" numberOfLines={1}>
-          {(artifact.action === "update" ? "Updated Claude artifact" : "Claude artifact") +
-            (artifact.private ? " · Private on claude.ai" : " · On claude.ai")}
-        </T>
+        <A2uiSurface rich={rich} chatId={run.chatId} surface={statusSurface({
+          id: `claude-artifact-${artifact.id}`, title: artifact.title,
+          caption: (artifact.action === "update" ? "Updated Claude artifact" : "Claude artifact") +
+            (artifact.private ? " · Private on claude.ai" : " · On claude.ai"),
+        })} />
       </View>
       <Button title="Open" icon={ExternalLink} variant="secondary" size="sm" onPress={() => openLink(artifact.url)} accessibilityLabel={"Open " + artifact.title + " on claude.ai"} />
       </View>
     </InlineCard>
   ));
   // A Connect card is an action, not a picture: it shows with rich cards off too.
-  const connects = run.connects?.map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
+  const connects = run.connects?.filter(card => run.status !== "Working" || member || card.status !== "needed").map((card) => <ConnectCard key={card.id} chatId={run.chatId} card={card} />);
   // An MCP App's view; with rich cards off, its saved summary.
   const views = run.mcpApps?.map((card) => (
     <CardHold key={card.id} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || card.tool} title={card.title || title}>
@@ -283,49 +296,25 @@ function Cards({
   ));
   const a2uiViews = run.a2uiSurfaces?.map((surface) => (
     <CardHold key={surface.surfaceId} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || ""} title={title}>
-      <A2uiSurface inChat chatId={run.chatId} surface={surface} rich={rich} />
+      <A2uiSurface workingRow={run.status === "Working"} inChat chatId={run.chatId} surface={surface} rich={rich} />
     </CardHold>
   ));
   return (
     <>
+      {apps}
       {claudeArtifacts}
       {connects}
       {views}
       {a2uiViews}
       {run.cards?.map((card) => {
         if (card.widget) return <WidgetPreview key={card.id} chatId={run.chatId} cardId={card.id} widget={card.widget} rich={rich} />;
-        if (!rich) return (
-          <View key={card.id} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <LayoutGrid size={14} color={colors.faint} strokeWidth={2.2} />
-            <T variant="footnote" color="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-              {"Card: " + (card.title || "Untitled")}
-            </T>
-          </View>
-        );
-        const singleHtml = card.blocks.length === 1 && card.blocks[0]?.type === "html";
-        const interactive = card.blocks.some(block => block.type === "html") || (latest && card.replies.length > 0);
-        const content = <Blocks blocks={card.blocks} title={card.title} onAnswer={onDraft} />;
         return (
-          <View key={card.id} style={{ gap: space.md }}>
-            <CardHold message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || ""} title={card.title || title}>
-              {interactive ? (
-                <ReviewSheet title={card.title || "Chat card"} label={singleHtml ? "Open" : "Review"}
-                  preview={!singleHtml && <Blocks blocks={card.blocks.filter(block => block.type !== "html")} title={card.title} />}
-                  choices={latest ? card.replies : undefined}
-                  actions={latest && card.replies.length > 0 && <Replies replies={card.replies} onSend={onSend} />}>
-                  {content}
-                </ReviewSheet>
-              ) : (
-                <InlineCard>
-                  {!!card.title && <T variant="headline">{card.title}</T>}
-                  {content}
-                </InlineCard>
-              )}
-            </CardHold>
-          </View>
+          <CardHold key={card.id} message={message} index={index} actions={actions} activity={activity} copyContent={message.text || card.title || ""} title={card.title || title}>
+            <HistoryCard card={card} chatId={run.chatId} latest={latest} rich={rich} onSend={onSend} onDraft={onDraft} />
+          </CardHold>
         );
       })}
-      {rich && latest && !!run.options?.length && <Replies replies={run.options.map((option) => option.label)} onSend={(label) => onSend(run.options!.find((option) => option.label === label)?.prompt ?? label)} />}
+      {latest && !!run.options?.length && <A2uiSurface rich={rich} chatId={run.chatId} {...quickReplies(run.id, run.options, onSend)} />}
     </>
   );
 }
@@ -773,6 +762,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       return <IncomingAgentMessage message={message} bots={bots} calledBotId={chatBot} />;
     }
     if (!taskCard && (item.receipt || isAnswerReceipt(message))) {
+      if (message.answer?.grouped) return <A2uiSurface rich={rich} chatId={chatId} surface={groupReceipt(message.answer.requestId, message.text)} />;
       const label = answerReceiptLabel(message);
       return (
         <View style={{ alignSelf: "flex-end", paddingVertical: 2, paddingHorizontal: 4 }} accessible accessibilityLabel={label}>
@@ -805,7 +795,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
         {hasSurfaces &&
           message.a2uiSurfaces!.map((surface) => (
             <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} copyContent={message.text || ""} title="Command output">
-              <A2uiSurface inChat chatId={chatId} surface={surface} rich={rich} onOpenChat={onOpenChat} />
+              <A2uiSurface workingRow={run?.status === "Working"} inChat chatId={chatId} surface={surface} rich={rich} onOpenChat={onOpenChat} />
             </CardHold>
           ))}
         <Reactions message={message} />
@@ -839,7 +829,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       {!!message.a2uiSurfaces?.length &&
         message.a2uiSurfaces.map((surface) => (
           <CardHold key={surface.surfaceId} message={message} index={item.index} actions={actions} activity={activityAction} copyContent={message.text || ""} title={exportTitle} speech={message.textFromCards ? { id: chatId + ":" + item.key, botId: speaker } : undefined}>
-            <A2uiSurface inChat
+            <A2uiSurface workingRow={run?.status === "Working"} inChat
               chatId={chatId}
               surface={surface}
               rich={rich}

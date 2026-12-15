@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { CircleCheck, ClipboardList, MessageSquareReply } from "lucide-react";
+import A2uiSurface from "./A2uiSurface";
+import { taskSurface } from "./shared/messageSurfaces";
 import type { ChatFiles } from "./ChatFileLink";
 import { RichText } from "./RichText";
 import type { TaskChatCard } from "./shared/taskChatCard";
@@ -21,16 +22,10 @@ function TaskSection({ section, files, onToggle }: Pick<Props, "files" | "onTogg
 }
 
 export function TaskMessageCard({ card, recipient, time, files, onToggle }: Props) {
-  const Icon = card.warning ? MessageSquareReply : card.label === "Completed" ? CircleCheck : ClipboardList;
-  const people = card.sender ? (card.sender === recipient ? recipient : `${card.sender} → ${recipient}`) : `To ${recipient}`;
+  const stamp = time ? new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : undefined;
   return (
     <section className="task-message-card">
-      <div className="task-message-meta">
-        <strong><Icon size={15} aria-hidden /> {card.label}</strong>
-        <span>{people}{time ? ` · ${new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}</span>
-      </div>
-      <h3>{card.title}</h3>
-      {card.stage && <div className="task-message-stage">{card.stage}</div>}
+      <A2uiSurface chatId="" readOnly surface={taskSurface(String(time ?? card.title), card, recipient, stamp)} />
       {card.body && <RichText text={card.body} files={files} />}
       {card.sections.map((section, i) => <TaskSection key={i} section={section} files={files} onToggle={onToggle} />)}
     </section>

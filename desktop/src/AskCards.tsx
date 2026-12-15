@@ -11,6 +11,7 @@ import {
   approvalBadges,
   approvalHeading,
   approvalRows,
+  type AskRequest,
   cardAnswer,
   expiryCaption,
   hasContext,
@@ -23,6 +24,58 @@ import {
   togglePick,
 } from "./shared/askCard";
 import "./askCards.css";
+import { groupProgress, sharedDraft, type BoundGroupCard, type Draft, type Group, type GroupBinding } from "./shared/interactionGroup";
+
+export function useGroupDecision(req: AgentRequest, group: Group) {
+  const [local, setDraft] = useState<Draft>({});
+  const [syncing, setSyncing] = useState<number>();
+  const [syncError, setSyncError] = useState("");
+  const draft = sharedDraft(group, local);
+  const [submissionId, setId] = useState(() => crypto.randomUUID());
+  const { busy: sending, error, reply } = useReply(req);
+  const busy = sending || syncing === group.revision;
+  const progress = groupProgress(group, draft);
+  const edit = (next: Draft) => { setDraft(next); setId(crypto.randomUUID()); };
+  const sync: GroupBinding["sync"] = async (change, next) => {
+    setSyncing(group.revision);
+    setSyncError("");
+    edit(next);
+    try { await window.botkins.respond(req.id, change); }
+    catch (e) { setSyncError(e instanceof Error ? e.message : String(e)); setSyncing(undefined); }
+  };
+  const binding: GroupBinding = { mode: "group", group, draft, busy: !!busy, edit, sync };
+  return { binding, progress, error: syncError || error, send: () => void reply(progress.submission(submissionId), "send") };
+}
+
+export function DecisionFields({ item, fields, busy }: BoundGroupCard) {
+  return <section className="a2ui-botkins-card ask-question">
+    <strong className="a2ui-botkins-card-title">{decisionText(item.title)}</strong>
+    {item.label && <small>{decisionText(item.label)}</small>}
+    {item.summary && <p>{decisionText(item.summary)}</p>}
+    {item.risk && <small>{item.risk} risk</small>}
+    {approvalRows(item).map(([label, value]) => <p key={label}>{label}: {decisionText(value)}</p>)}
+    {item.preview && <DecisionCode text={decisionText(item.preview)} />}
+    {item.detail && <DecisionCode text={decisionText(item.detail)} />}
+    <Context req={item} />
+    {fields.map(field => {
+      const { step } = field;
+      return <div className="ask-options" key={step.id} role="group" aria-label={step.prompt}>
+        {step.id && <strong>{step.prompt}</strong>}
+        {step.description && <p>{step.description}</p>}
+        {step.options.map(option => <button type="button" key={option.label} disabled={busy}
+          className={"ask-option" + (field.picked.includes(option.label) ? " on" : "")} aria-pressed={field.picked.includes(option.label)}
+          onClick={() => field.choose(option.label)}>
+          <span aria-hidden="true" className={"ask-mark" + (step.multiSelect ? " square" : "")}>{field.picked.includes(option.label) && <Check size={14} />}</span>
+          <span className="ask-option-words">{decisionText(option.label)}{option.recommended && " (Recommended)"}{option.badge && ` (${option.badge})`}
+            {option.description && <small>{option.description}</small>}</span>
+        </button>)}
+        {step.allowCustom && <label className="ask-custom">Your answer<textarea disabled={busy} maxLength={32000} value={field.typed} onFocus={e => e.currentTarget.scrollIntoView({ block: "nearest" })} onChange={e => field.type(e.target.value)} /></label>}
+        {step.skippable && <button type="button" disabled={busy} onClick={field.skip}>{field.skipped ? "Undo skip" : "Skip"}</button>}
+        {!field.value && !field.skipped && <small>{step.skippable ? "Answer or skip" : "Answer required"}</small>}
+      </div>;
+    })}
+  </section>;
+}
 
 function useReply(req: AgentRequest) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -71,7 +124,7 @@ export function RequestHeader({ bot, title, caption, count, hostName, hostId, ex
   );
 }
 
-function Context({ req }: { req: AgentRequest }) {
+function Context({ req }: { req: AskRequest }) {
   const [open, setOpen] = useState(false);
   if (!hasContext(req)) return null;
   return (

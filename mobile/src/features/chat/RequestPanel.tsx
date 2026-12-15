@@ -38,6 +38,10 @@ import { AnswerField, ChoiceGroup, ChoiceRow, Code, Disclosure, Frame, HOLD_EXTR
 import { useRequestFocus } from "./request/focus";
 import { isKnownKind, secureFieldsOf, UNKNOWN_LINE } from "./request/secure";
 import { SecureInput } from "./request/SecureInput";
+import { randomUUID } from "expo-crypto";
+import { A2uiSurface } from "./A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
+import { groupProgress, groupSurface, requestSurface, sharedDraft, type BoundGroupCard, type Draft, type Group, type GroupBinding } from "../../../../desktop/src/shared/interactionGroup";
 
 export { looksDangerous, looksSecret } from "./request/logic";
 
@@ -95,11 +99,62 @@ function Detail({ request }: { request: AgentRequest }) {
   return <Code>{detail}</Code>;
 }
 
+function GroupCard({ request, group, room }: { request: AgentRequest; group: Group; room: number }) {
+  const [local, setDraft] = useState<Draft>({});
+  const [syncing, setSyncing] = useState<number>();
+  const draft = sharedDraft(group, local);
+  const [submissionId, setId] = useState(() => randomUUID());
+  const { busy: sending, respond } = useRespond(request);
+  const busy = sending || syncing === group.revision;
+  const progress = groupProgress(group, draft);
+  const edit = (next: Draft) => { setDraft(next); setId(randomUUID()); };
+  const sync: GroupBinding["sync"] = async (change, next) => {
+    setSyncing(group.revision);
+    edit(next);
+    if (!await attempt(api.respond(request.id, change).then(() => true))) setSyncing(undefined);
+  };
+  return <Frame room={room} actions={<View style={{ gap: space.sm }}>
+    <T accessibilityLiveRegion="polite">{progress.label}</T>
+    <Button title="Send" wide variant="accent" style={{ minHeight: 48 }} loading={!!busy} disabled={!!busy || !progress.complete} onPress={() => void respond(progress.submission(submissionId), "send")} />
+  </View>}>
+    <A2uiSurface rich chatId={request.chatId} surface={groupSurface(group)}
+      decision={{ mode: "group", group, draft, busy: !!busy, edit, sync, request }} />
+  </Frame>;
+}
+
+export function DecisionFields({ request, item, fields, busy }: BoundGroupCard & { request: AgentRequest }) {
+  const child = { ...item, chatId: request.chatId, botId: request.botId };
+  return <View style={{ gap: space.sm, paddingVertical: space.md }}>
+    <Head request={child} />
+    {!!item.summary && <T>{shownText(item.summary, { lines: true })}</T>}
+    {!!item.risk && <T>{item.risk} risk</T>}
+    {approvalRows(item).map(([label, value]) => <T key={label}>{label}: {shownText(value)}</T>)}
+    {!!item.preview && <Code>{shownText(item.preview, { lines: true })}</Code>}
+    <Detail request={child} />
+    <Context request={child} />
+    {fields.map(field => {
+      const { step } = field;
+      return <View key={step.id} style={{ gap: space.sm }}>
+        {!!step.id && <T weight="600">{step.prompt}</T>}
+        {!!step.description && <T>{step.description}</T>}
+        <ChoiceGroup multiple={step.multiSelect}>
+          {step.options.map(option => <ChoiceRow key={option.label} parts={{ label: shownText(option.label), description: option.description }}
+            badges={option.recommended || option.badge ? <Badge tone="accent" label={option.badge ?? "Recommended"} /> : undefined}
+            multiple={!!step.multiSelect} disabled={busy} selected={field.picked.includes(option.label)} onPress={() => field.choose(option.label)} />)}
+        </ChoiceGroup>
+        {step.allowCustom && <AnswerField inputRef={null} label="Your answer" disabled={busy} text={field.typed} onChangeText={field.type} />}
+        {step.skippable && <Button title={field.skipped ? "Undo skip" : "Skip"} variant="ghost" disabled={busy} onPress={field.skip} />}
+        {!field.value && !field.skipped && <T variant="footnote" color="muted">{step.skippable ? "Answer or skip" : "Answer required"}</T>}
+      </View>;
+    })}
+  </View>;
+}
+
 // --- The kinds ---------------------------------------------------------------------------------
 
 const BADGE_TONE = { positive: "success", warning: "warning", negative: "danger", neutral: "neutral", accent: "accent" } as const;
 
-function Permission({ request, danger, room }: { request: AgentRequest; danger: boolean; room: number }) {
+export function Permission({ request, danger, room }: { request: AgentRequest; danger: boolean; room: number }) {
   const { colors } = useTheme();
   const { busy, respond } = useRespond(request);
   const words = wordsFor(
@@ -303,7 +358,7 @@ function Context({ request }: { request: AgentRequest }) {
   );
 }
 
-function Question({ request, room, bot, onPrivate, onSent }: { request: AgentRequest; room: number; bot?: string; onPrivate: () => void; onSent: () => void }) {
+export function Question({ request, room, bot, onPrivate, onSent }: { request: AgentRequest; room: number; bot?: string; onPrivate: () => void; onSent: () => void }) {
   const { busy, respond } = useRespond(request);
   const steps = questionSteps(request);
   const many = steps.length > 1;
@@ -521,7 +576,7 @@ function Form({ request, room, onPrivate }: { request: AgentRequest; room: numbe
         />
       }
     >
-      <Head request={request} />
+      <A2uiSurface rich chatId={request.chatId} surface={statusSurface({ id: `request-${request.id}`, title: request.title, caption: request.label })} />
       {!!request.detail && <Detail request={request} />}
       {!!request.url && <LinkLine url={request.url} />}
       {properties.map(([key, field]) => {
@@ -584,12 +639,7 @@ function Unknown({ request, room }: { request: AgentRequest; room: number }) {
   const { busy, respond } = useRespond(request);
   return (
     <Frame room={room} actions={<Button title="Dismiss" variant="secondary" wide loading={!!busy} disabled={!!busy} onPress={() => void respond({ action: "cancel" }, "cancel")} />}>
-      <T variant="headline" selectable>
-        {request.title}
-      </T>
-      <T variant="subhead" color="muted">
-        {UNKNOWN_LINE}
-      </T>
+      <A2uiSurface rich chatId={request.chatId} surface={statusSurface({ id: `request-${request.id}`, title: request.title, summary: UNKNOWN_LINE })} />
     </Frame>
   );
 }
@@ -626,7 +676,8 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const danger = kind === "permission" && !request.dispatch && looksDangerous(request);
   const secure = kind === "secure";
   const secureFields = secure ? secureFieldsOf(request) : [];
-  const title = kind === "permission" ? approvalHeading(request, bot?.name, danger) : heading(kind, bot?.name, danger);
+  const title = request.group ? `${bot?.name || "Your bot"} asks for ${request.group.items.length} responses`
+    : kind === "permission" ? approvalHeading(request, bot?.name, danger) : heading(kind, bot?.name, danger);
   const of = countLabel(count);
   const tone = danger ? "danger" : "accentText";
   // The card's room under its heading.
@@ -634,8 +685,8 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
 
   // A screen reader hears that a bot is waiting.
   useEffect(() => {
-    AccessibilityInfo.announceForAccessibility(title);
-  }, [title]);
+    if (!folded) AccessibilityInfo.announceForAccessibility(title);
+  }, [folded, title]);
 
   if (sent)
     return (
@@ -694,10 +745,9 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
         </Tap>}
         </View>
         <View style={{ flexShrink: 1 }}>
-          {kind === "permission" ? (
-            <Permission key={JSON.stringify([request.id, request.review, request.detail, request.preview])} request={request} danger={danger} room={room} />
-          ) : kind === "question" ? (
-            <Question request={request} room={room} bot={bot?.name} onPrivate={() => setSent("Sent privately")} onSent={() => setSent("Sent")} />
+          {request.group ? <GroupCard key={request.id} request={request} group={request.group} room={room} /> : kind === "permission" || kind === "question" ? (
+            <A2uiSurface key={request.id} rich chatId={request.chatId} surface={requestSurface({ ...request, kind })}
+              decision={{ mode: "direct", request, danger, room, bot: bot?.name, onPrivate: () => setSent("Sent privately"), onSent: () => setSent("Sent") }} />
           ) : kind === "form" ? (
             <Form key={request.id} request={request} room={room} onPrivate={() => setSent("Sent privately")} />
           ) : secure && secureFields.length > 0 ? (
@@ -712,6 +762,6 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const headingText = [title, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
   if (close) return <DecisionModal framed title={headingText} close={close}
     actions={skip && <Button title="Skip for now" variant="ghost" onPress={skip} />}>{body}</DecisionModal>;
-  if (privateDraft) return <ReviewSheet title={headingText} framed label="Open private form">{body}</ReviewSheet>;
+  if (privateDraft) return <ReviewSheet title={headingText} framed>{body}</ReviewSheet>;
   return <RequestRow.Provider value={headingText}>{body}</RequestRow.Provider>;
 }

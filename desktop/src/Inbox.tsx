@@ -9,9 +9,12 @@ import InboxBots, { useInboxList } from "./InboxBots";
 import { inboxSession, resumeChats, updateRef } from "./inboxView";
 import { useMenu, type MenuItem } from "./Pages";
 import RequestPanel from "./RequestPanel";
+import A2uiSurface from "./A2uiSurface";
+import { statusSurface } from "./shared/statusSurface";
 import { FrostSheet } from "./FrostSheet";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
+import { isSecretField, looksSecret } from "./CredentialPicker";
 import { reviewGroup, reviewGroups, reviewStep } from "./shared/inboxDecisions";
 import { useInboxDay } from "./useInboxDay";
 import { gateActions } from "./shared/taskPipelines";
@@ -56,7 +59,11 @@ function nameOf({ request, bot, task, workflow }: InboxRow) {
 function titleOf({ request, task, run, chat, workflow, action, summary }: InboxRow) {
   if (action && summary) return summary;
   if (workflow) return workflow.pendingApproval?.label || workflow.workflowName;
-  if (request) return request.kind === "permission" ? decisionText(request.title) : request.title;
+  if (request) {
+    if (request.kind === "secure" || (request.kind === "question" && looksSecret(request.title, request.label)) ||
+      (request.kind === "form" && Object.entries(request.schema?.properties ?? {}).some(([name, field]) => isSecretField(name, field)))) return "Secure input";
+    return request.kind === "permission" ? decisionText(request.title) : request.title;
+  }
   return run?.title || task?.title || chat?.title || "Activity";
 }
 
@@ -97,15 +104,14 @@ function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask"
         <div><strong>{nameOf(row)}</strong><small>{[row.bot?.role, chat?.hostName || task?.hostName, row.time && clock.format(row.time)].filter(Boolean).join(" · ")}</small></div>
         <span data-group={row.group}><Icon size={15} aria-hidden="true" />{statusOf(row)}</span>
       </div>
-      <h2 className="inbox-subject">{titleOf(row)}</h2>
-      {text && <p className="inbox-output">{safeStreamingText(text, true)}</p>}
+      <A2uiSurface chatId={chat?.id ?? ""} surface={statusSurface({ id: `inbox-${row.time}`, title: titleOf(row), summary: text ? safeStreamingText(text, true) : undefined })} />
       {run && run.detail && run.detail !== text && run.status !== "Completed" && <p className="inbox-output">{safeStreamingText(run.detail, true)}</p>}
       {gate && <p className="inbox-output">{gate.prompt}</p>}
       {task && !run && canReview(state, task)
         ? <Review task={task} fail={fail} />
         : task && <div className="inbox-actions">
             <button type="button" className={run ? "btn soft" : "btn primary"} onClick={() => openTask(task)}>
-              {gate ? "Review task" : "View task"}
+              {gate ? "Respond" : "View task"}
             </button>
           </div>}
     </>
@@ -384,14 +390,14 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
         <div className="inbox-primary">
           {!!needs.length && <section className="inbox-queue" aria-label="Needs you" ref={decisions}>
             {step ? <FrostSheet key={step.item.key} title={titleOf(step.item)} open={!sheetOpen} close={done}>
-              <div className="inbox-title"><h2>Review</h2>
+              <div className="inbox-title"><h2>{reviewGroup(step.item) === "Tasks" ? "Tasks" : "Respond"}</h2>
                 {step.total > 1 && <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>}
               </div>
               <div className="inbox-entry" ref={reviewEntry} data-expanded="true">{result(step.item)}</div>
             </FrostSheet> : <>
               <div className="inbox-title"><h2>Needs you{navigation && <span className="brief-total">{needs.length}</span>}</h2>
                 <span className="inbox-keys"><kbd>J</kbd><kbd>K</kbd> Move</span>
-                <button type="button" className="inbox-link" onClick={() => start(needs)}>Review {needs.length}</button>
+                <button type="button" className="btn primary small" aria-haspopup="dialog" onClick={() => start(needs)}>Respond</button>
               </div>
               {navigation && needs.slice(0, 4).map(item => {
                 const panel = item.chat?.pane?.panels.find(p => p.id === item.chat?.pane?.active && p.kind !== "screen" && p.kind !== "device");
@@ -401,7 +407,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
                   <button type="button" className="inbox-item inbox-category" onClick={() => start([item])}>
                     <Face row={item} size={52} />
                     <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small>{line}</small></span>
-                    <span className="brief-act">{item.request?.kind === "question" ? "Choose" : "Review"}<ChevronRight size={15} /></span>
+                    <span className="brief-act">{!item.request && item.task?.status === "review" ? "Review task" : "Respond"}<ChevronRight size={15} /></span>
                   </button>
                   {panel && item.chat && openStudio && <button type="button" className="brief-panel"
                     title={panel.title} onClick={() => openStudio(item.chat!.id, panel.id)}>Studio <ArrowUpRight size={14} /></button>}
@@ -467,9 +473,7 @@ function WorkflowDecision({ run, fail }: { run: NonNullable<InboxRow["workflow"]
     catch (error) { fail(error); setBusy(false); }
   };
   return <div className="inbox-review">
-    <strong>{run.workflowName}</strong>
-    <h2 className="inbox-subject">{pending.label}</h2>
-    <p className="inbox-output">{pending.message}</p>
+    <A2uiSurface chatId="" surface={statusSurface({ id: `workflow-${run.id}`, title: pending.label, caption: run.workflowName, summary: pending.message })} />
     <textarea aria-label="Decision note" placeholder="Optional note" value={note} onChange={e => setNote(e.target.value)} />
     <div className="inbox-actions">
       <button type="button" disabled={busy} className="btn soft" onClick={() => void decide("rejected")}>Reject</button>

@@ -3,6 +3,12 @@
 # Local screenshots from the desktop Settings smoke test
 /Settings-Chromium-*.zip
 
+# Local Unified Interactions captures and review archives
+/interaction-evidence/*.png
+/interaction-evidence/*.webm
+/interaction-evidence/*.mp4
+/interaction-evidence/*.zip
+
 # Local credentials and signing files
 .env
 .env.*

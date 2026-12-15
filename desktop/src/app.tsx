@@ -381,6 +381,7 @@ function App() {
   const pending = useSyncExternalStore(box.subscribe, () => box.rows(chatId));
   const pendingVisit = useRef<{ host: string; id: string } | null>(null);
   const [messageTarget, setMessageTarget] = useState<{ chatId: string; index: number } | null>(null);
+  const [requestTarget, setRequestTarget] = useState<{ host: string; chatId: string; id: string }>();
   const [modal, setModal] = useState<Modal>("");
   // The command palette (⌘K / Ctrl+K): src/CommandPalette.tsx.
   const [palette, setPalette] = useState(false);
@@ -702,7 +703,7 @@ function App() {
       setModal("");
     });
   }
-  function open(id: string, messageIndex?: number, place: ChatPlace | "Projects" = "Chats") {
+  function open(id: string, messageIndex?: number, place: ChatPlace | "Projects" = "Chats", requestId?: string) {
     leave(() => {
       if (place === "Inbox") {
         if (!inboxVisit || inboxVisit !== currentInboxVisit.current) return;
@@ -722,6 +723,7 @@ function App() {
       pendingVisit.current = { host, id };
       setChatId(id);
       setMessageTarget(Number.isInteger(messageIndex) ? { chatId: id, index: messageIndex! } : null);
+      setRequestTarget(requestId ? { host, chatId: id, id: requestId } : undefined);
       setModal("");
       if (state?.chats.find((c) => c.id === id)?.unread && teamCan(state, "agents"))
         void api.setChatFlags(id, { unread: false }).catch(fail);
@@ -745,7 +747,19 @@ function App() {
   // Notification clicks open their chat.
   const openRef = useRef(open);
   openRef.current = open;
-  useEffect(() => api.onOpenChat((id) => openRef.current(id)), []);
+  useEffect(() => api.onOpenChat((id, requestId) => openRef.current(id, undefined, "Chats", requestId)), []);
+  useEffect(() => {
+    if (!requestTarget) return;
+    const { id, chatId: requested, host: origin } = requestTarget;
+    if (origin === host && requested === onScreen && (deferredChatId !== requested || deferredPage !== page)) return;
+    setRequestTarget(undefined);
+    if (origin !== host || requested !== onScreen || document.querySelector("dialog[open]")) return;
+    const live = state?.requests.find(item => item.chatId === requested && item.id === id);
+    if (!live || (live.expiresAt && live.expiresAt <= Date.now())) return;
+    const computer = state?.remote?.using ?? state?.remote?.unifiedHosts?.find(h => h.id === live.hostId);
+    if (!computer || computer.state === "online")
+      document.querySelector<HTMLButtonElement>(`.chat-main [data-response-id="request:${CSS.escape(id)}"]`)?.click();
+  }, [requestTarget, host, onScreen, deferredChatId, deferredPage, page, state?.requests, state?.remote]);
   useEffect(() => api.onOpenSettings((tab) => settingsRef.current(tab)), []);
   // An HTML app's answer waits in its chat's message box; the person reviews and sends it.
   useEffect(() => {

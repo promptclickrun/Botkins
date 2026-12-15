@@ -1,4 +1,6 @@
-import { Check, Plus, SlidersHorizontal, Video } from "lucide-react-native";
+import { Plus, SlidersHorizontal, Video } from "lucide-react-native";
+import { A2uiSurface } from "./A2uiSurface";
+import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import { useState } from "react";
 import { Alert, Modal, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -152,13 +154,9 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
   const status = (problem || error) && <T variant="subhead" color="danger" accessibilityRole="alert">{problem || error}</T>;
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.line }]}>
-      <View style={styles.row} accessibilityLiveRegion="polite">
-        {saved && <Check size={18} color={colors.success} />}
-        <T variant="headline" style={styles.flex}>{saved ? "Saved" : "Widget preview"}</T>
-        <T variant="subhead" color="muted">{widgetSizes.find(s => s.value === widget.size)?.label}</T>
-      </View>
+      <View accessibilityLiveRegion="polite"><A2uiSurface rich chatId={chatId} surface={statusSurface({ id: `widget-${cardId}`, title: widget.title,
+        caption: widgetSizes.find(s => s.value === widget.size)?.label, badge: saved ? { label: "Saved", tone: "positive" } : { label: "Widget preview", tone: "neutral" } })} /></View>
       {rich && <Sample widget={widget} options={options} />}
-      <T variant="headline">{widget.title}</T>
       <Source widget={widget} options={options} />
       {saved && Platform.OS === "ios" && <T variant="subhead">Hold an empty spot on the Home Screen. Tap Edit, then Add Widget. Choose Botkins, add Custom, then hold the widget and tap Edit Widget. Choose “{widget.title}”.</T>}
       {saved && Platform.OS === "android" && <>

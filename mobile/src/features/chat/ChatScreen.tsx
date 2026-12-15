@@ -11,7 +11,7 @@ import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "ex
 import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { AccessibilityInfo, AppState, findNodeHandle, Keyboard, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { BlurTargetView } from "expo-blur";
 import { shownText } from "@/ui/shownText";
 import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCanvas";
@@ -36,6 +36,8 @@ import { AgentChip } from "@/features/projects/AgentChip";
 import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
+import { useAppActive } from "@/state/useAppActive";
+import { ChatDecisionDepth, useLiveDecisions } from "@/ui/Decision";
 import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
@@ -100,9 +102,12 @@ import { endSelecting, selectionEnds } from "./selecting";
 import { composerOutsideTap } from "./composerOutsideTap";
 import { MessageLink, openLink } from "@/ui/LinkHold";
 import { pullRequestUrl } from "../../../link-host/pr-url.mjs";
+import { summarizeA2uiSurface } from "../../../link-host/a2ui.mjs";
 import { usePane } from "../pane/usePane";
 import { ScreenCard } from "../pane/ScreenCard";
 import { RequestOverlay } from "./RequestOverlay";
+import { A2uiSurface, LiveCardIds, pendingDecision, pendingPurchase } from "./A2uiSurface";
+import { ConnectCard } from "./ConnectCard";
 import { readAloudText } from "./readAloudText";
 import { helloLine, starterPrompts } from "./starterPrompts";
 import { useFilesMenu } from "@/features/files/menu"; // Files mount
@@ -601,7 +606,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   // The newest thought paragraph streams in the chat whenever the Thinking switch is on.
   const liveThinking = rowsOf.prefs.showThinking !== false;
   // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
-  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: prefs.richCards, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
+  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: true, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const me = myself(usePart("meta"));
@@ -815,7 +820,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const visibleChatHeight = Math.max(240, screenHeight - (keyboardUp ? keyboardHeight : insets.bottom) - insets.top - 120);
-  const [openRequest, setOpenRequest] = useState<string>();
+  const returnToRequest = useRef<string | undefined>(undefined);
   const requestSource = useRef<ComponentRef<typeof View>>(null);
   const ledgerMaxHeight = Math.max(88, Math.min(280, Math.round(visibleChatHeight * 0.42)));
   const chat = useChat(chatId);
@@ -855,8 +860,37 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
   const group = !!chat?.botIds && chat.botIds.length > 1;
-  const defaultChat = useCan("agents", "chat");
-  const canChat = sheet?.chat ?? defaultChat;
+  const picker = usePickerHost(chat?.hostId);
+  const canChat = sheet?.chat ?? picker.access.chat;
+  const online = useApp(state => state.synced && !state.pendingBaselines?.includes(chat?.hostId ?? state.pairing?.serverId ?? "") && (state.unified && chat?.hostId
+    ? state.unifiedHosts.some(host => host.id === chat.hostId && host.included && host.state === "online")
+    : state.link === "online"));
+  const shown = useOnShow();
+  const foreground = useAppActive(focused && shown && (sheet?.live ?? true));
+  const [windowFocused, setWindowFocused] = useState(true);
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const blur = AppState.addEventListener("blur", () => setWindowFocused(false));
+    const focus = AppState.addEventListener("focus", () => setWindowFocused(true));
+    return () => { blur.remove(); focus.remove(); };
+  }, []);
+  const meta = usePart("meta");
+  const member = picker.access.member;
+  // Own live decisions outside the virtualized transcript, even before the first reply.
+  const cards = useMemo(() => (turnRun?.a2uiSurfaces ?? []).filter(surface =>
+    (!member || (surface.allowMembers && !pendingPurchase(surface))) && pendingDecision(surface))
+    .map(surface => ({ surface, id: `${pendingPurchase(surface) ? "purchase" : "surface"}:${surface.surfaceId}` })), [turnRun?.a2uiSurfaces, member]);
+  const managed = useMemo(() => canChat && cards.length ? new Set(cards.map(card => card.surface.surfaceId)) : null, [cards, canChat]);
+  const connects = useMemo(() => member ? [] : (turnRun?.connects ?? []).filter(c => c.status === "needed"), [member, turnRun?.connects]);
+  const launchers = useMemo(() => [
+    ...requests.map(r => ({ id: r.id, botId: r.botId, title: r.kind === "secure" ? "Secure input" : shownText(r.title) })),
+    ...cards.map(({ surface, id }) => ({ id, botId: surface.ownerBotId ?? chat?.botId ?? "", title: pendingPurchase(surface) ? "Purchase confirmation" : shownText(summarizeA2uiSurface(surface).lines[0] || "Request") })),
+    ...connects.map(c => ({ id: `connect:${c.id}`, botId: chat?.botId ?? "", title: `Connect ${shownText(c.name)}` })),
+  ], [requests, cards, connects, chat?.botId]);
+  const decisions = useMemo(() => [...requests, ...cards, ...connects.map(c => ({ id: `connect:${c.id}` }))], [requests, cards, connects]);
+  const { active: openRequest, show: setOpenRequest, setDepth } = useLiveDecisions(chatId,
+    foreground && online && picker.live && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
+  const connect = connects.find(c => `connect:${c.id}` === openRequest);
   const canControl = useCan("chats", "control");
   const canVoice = useCan("chats", "voice");
   const canFork = useCan("chats", "create");
@@ -893,7 +927,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     if (board) setPinnedId(board);
   }, [board]);
   const pinned = usePart("board")?.find((item) => item.id === pinnedId);
-  const meta = usePart("meta");
   const liveTyping = useApp((state) => (chatId ? state.parts.live?.typing?.[chatId] : undefined));
   const typingLabel = formatTypingLabel(liveTyping, myself(meta));
   const boardMentions = !!meta?.capabilities.includes("board-mentions-v1");
@@ -966,7 +999,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const coordinator = coordinatorOn ? chatProject?.coordinator : undefined;
   const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId, coordinator?.botId) : undefined;
   const nextAgent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
-  const picker = usePickerHost(chat?.hostId);
   const coordinatorChoice = coordinatorModel(coordinator, agentBot?.id, effectiveModel(picker.settings, agentBot));
   const choice = projectChat ? nextAgent?.model ?? coordinatorChoice ?? effectiveModel(picker.settings, agentBot) : effectiveModel(picker.settings, bot, chat);
   const info = models ? findModel(models, choice) : undefined;
@@ -1376,13 +1408,13 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
   const todoRoom = canChat && hasTodos ? todoHeight + space.sm : 0;
-  const request = canChat ? requests[0] : undefined;
-  const folded = request && openRequest !== request.id;
-  const foldRequest = () => {
-    Keyboard.dismiss();
+  const folded = canChat && !openRequest && launchers.length > 0;
+  const foldRequest = (id: string) => {
+    returnToRequest.current = id;
+    if (!input.current?.isFocused()) Keyboard.dismiss();
     setOpenRequest(undefined);
   };
-  const slotCounts = { requests: folded ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
+  const slotCounts = { requests: folded ? launchers.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
   const room = { top: topBar + banners, dock: listDock + todoRoom, bottom: dock + todoRoom };
@@ -1424,12 +1456,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
-        <BlurTargetView ref={requestSource} style={{ flex: 1 }}>
+        <BlurTargetView ref={requestSource} style={{ flex: 1 }} accessibilityElementsHidden={!!openRequest} importantForAccessibility={openRequest ? "no-hide-descendants" : "auto"}>
         {!view && !pending.length ? (
           <View style={{ flex: 1, justifyContent: "center" }}>
             <Loading />
           </View>
         ) : (
+          <ChatDecisionDepth.Provider value={setDepth}>
+          <LiveCardIds.Provider value={managed}>
           <ChatPeopleLook chat={chat} bots={bots}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
@@ -1442,6 +1476,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
               )}
             />
           </ChatPeopleLook>
+          </LiveCardIds.Provider>
+          </ChatDecisionDepth.Provider>
         )}
         {/* The chat frosts as it passes under the clock and the row: no panel, no line (Frost). It adapts tightly to the pill when the row tucks away. */}
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
@@ -1481,12 +1517,28 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 counts={slotCounts}
                 parts={{
                   request: folded ? (
-                    <View style={{ paddingHorizontal: space.md }}>
-                      <Tap accessibilityRole="button" onPress={() => setOpenRequest(request.id)} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, paddingHorizontal: space.md, backgroundColor: colors.raised, borderRadius: radius.lg }}>
-                        <T variant="subhead" weight="600" numberOfLines={2} style={{ flex: 1 }}>{request.kind === "secure" ? "Secure input" : shownText(request.title)}</T>
-                        <T variant="subhead" color="accentText" weight="600">{requests.length > 1 ? `Review (${requests.length})` : "Review"}</T>
-                      </Tap>
-                    </View>
+                    <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: ledgerMaxHeight }} contentContainerStyle={{ paddingHorizontal: space.md, gap: space.sm }}>
+                      {launchers.length > 1 && <T variant="footnote" color="ink2">{launchers.length} requests</T>}
+                      {launchers.map(request => {
+                        const title = request.title;
+                        return <View key={request.id} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, backgroundColor: colors.raised, borderRadius: radius.lg }}>
+                          <View style={{ flex: 1 }}>
+                            <T variant="footnote" color="ink2">{(bots.get(request.botId) ?? bot)?.name}</T>
+                            <T variant="subhead" weight="600" numberOfLines={2}>{title}</T>
+                          </View>
+                          <Tap accessibilityRole="button" accessibilityLabel={`Respond: ${title}`} disabled={!online} onPress={() => setOpenRequest(request.id)}
+                            onLayout={event => {
+                              if (returnToRequest.current !== request.id) return;
+                              returnToRequest.current = undefined;
+                              const node = findNodeHandle(event.currentTarget);
+                              if (node) AccessibilityInfo.setAccessibilityFocus(node);
+                            }}
+                            style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: space.md, backgroundColor: colors.accent, borderRadius: radius.lg }}>
+                            <T variant="subhead" color={colors.onAccent} weight="600">Respond</T>
+                          </Tap>
+                        </View>;
+                      })}
+                    </ScrollView>
                   ) : undefined,
                   side: side ? (
                     <View style={{ paddingHorizontal: space.md }}>
@@ -1548,11 +1600,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           </View>
         </View>
         </BlurTargetView>
-        {request && (
+        {canChat && requests.map(request => (
           <RequestOverlay key={request.id} request={request} bot={bots.get(request.botId) ?? bot} count={requests.length}
-            source={requestSource} folded={!!folded} onFold={foldRequest} onReveal={() => setOpenRequest(request.id)}
+            source={requestSource} folded={openRequest !== request.id} onFold={() => foldRequest(request.id)} onReveal={() => setOpenRequest(request.id)}
             fallbackHeight={visibleChatHeight} topInset={insets.top} />
-        )}
+        ))}
+        {canChat && cards.map(({ surface, id }) => <A2uiSurface key={`${chatId}:${id}`} inChat rich chatId={chatId} surface={surface}
+          liveReview={{ open: openRequest === id, close: () => foldRequest(id) }} />)}
+        {canChat && connect && <ConnectCard key={connect.id} chatId={chatId} card={connect} close={() => foldRequest(`connect:${connect.id}`)} />}
       </View>
       <Animated.View style={spacer} />
     </View>
