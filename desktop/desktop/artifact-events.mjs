@@ -12,6 +12,11 @@ const contained = (root, path) => {
   return r !== ".." && !r.startsWith(".." + sep) && !isAbsolute(r);
 };
 
+// Only macOS and Windows watch a folder tree natively. Elsewhere Node walks the whole tree, every
+// folder of it with a blocking read, each time a watch starts: a shell command in a large checkout
+// held the host for seconds. There the scan of recent writes when the command ends is used alone.
+export const NATIVE_RECURSIVE_WATCH = process.platform === "darwin" || process.platform === "win32";
+
 // Shell output discovery is best effort. A build or unpack may touch thousands of
 // files. Explicit write tools and message attachments are never capped here.
 const MAX_SHELL_OUTPUTS = 128;
@@ -268,10 +273,15 @@ export class ArtifactEvents {
 
   // Shell tools don't supply a written-file list. Observe their working directory
   // during execution. Overlapping commands in the same folder aren't attributable.
-  watchShell(job) {
+  watchShell(job, nativeWatch = NATIVE_RECURSIVE_WATCH) {
     const root = fileDetails(job.folder)?.path;
     if (!root) return;
     let group = this.watchers.get(root);
+    if (!group && !nativeWatch) {
+      // No watcher: the group still tells overlapping commands apart for the scan at the end.
+      group = { jobs: new Set(), watcher: { close() {} } };
+      this.watchers.set(root, group);
+    }
     if (!group) {
       const jobs = new Set();
       const changed = (_event, name) => {

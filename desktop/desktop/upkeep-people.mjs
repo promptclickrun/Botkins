@@ -129,6 +129,12 @@ function collectOwnerInputs(ws, sinceMs = 0) {
 
   // 1. Owner-only chats.
   const runs = Array.isArray(ws?.state?.runs) ? ws.state.runs : [];
+  // Looked up by id: a search of every run for every message held the host for seconds each hour.
+  let runsById = null;
+  const runOf = (id) => {
+    runsById ??= new Map(runs.map((r) => [r.id, r]));
+    return runsById.get(id);
+  };
   for (const chat of ws?.state?.chats ?? []) {
     if (!isOwnerOnlyChat(ws, chat)) continue;
     if (chat.taskId || chat.scheduleId || chat.panelId || chat.workflowId || chat.temporary || chat.helper || chat.subagent || chat.hostDispatch || chat.channel) continue;
@@ -143,11 +149,12 @@ function collectOwnerInputs(ws, sinceMs = 0) {
       if (m.author?.memberId && m.author.memberId !== "owner") continue;
       if (m.sender && m.sender !== "owner" && m.sender !== "local" && m.sender !== "me") continue;
       if (m.from && m.from !== "owner") continue;
-      const run = (m.runId && runs.find((r) => r.id === m.runId)) || { id: m.runId ?? "msg" };
-      if (botWritten(chat, run, m, run?.recovery?.proactiveCheck) !== null) continue;
+      // Old messages are skipped before anything else is looked up for them.
       const msgTime = Number(m.time);
       if (!Number.isFinite(msgTime) || msgTime <= 0) continue;
       if (sinceMs > 0 && msgTime <= sinceMs) continue;
+      const run = (m.runId && runOf(m.runId)) || { id: m.runId ?? "msg" };
+      if (botWritten(chat, run, m, run?.recovery?.proactiveCheck) !== null) continue;
       const text = typeof m.text === "string" ? m.text.trim() : "";
       if (!text) continue;
       inputs.push({
