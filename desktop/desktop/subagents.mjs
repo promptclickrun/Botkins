@@ -149,9 +149,11 @@ export class Subagents {
   }
 
   /** A child's first message: its name, mode, expected output and constraints, then the task. */
-  childTask({ label, readonly, expecting, constraints, body }) {
+  childTask({ label, readonly, expecting, constraints, body, profile }) {
     const lines = [
       `Subagent: ${label || "Subagent"}.`,
+      // A plugin supplies task context, never system instructions or a new approval mode.
+      profile ? `Plugin profile (${profile.name}):\n${profile.body}\n` : "",
       readonly ? "Read-only mode: inspect and report only; do not modify files, run mutating commands, or perform external writes." : "",
       expecting ? `Expected output: ${expecting}.` : "",
       constraints ? `Constraints: ${constraints}.` : "",
@@ -162,6 +164,12 @@ export class Subagents {
   /** Tool definitions exposed to a parent turn via Botkins' MCP bridge. */
   tools(bot, chat, run, task) {
     if (chat?.helper || chat?.subagent || run?.panelId) return [];
+    const profiles = [...(task?.pluginAgents?.values() ?? [])];
+    const profileField = profiles.length ? { profile: {
+      type: "string",
+      enum: profiles.map(p => p.name),
+      description: "Optional plugin profile. " + profiles.map(p => `${p.name}: ${p.description}`).join("; ").slice(0, 4000),
+    } } : {};
     return [
       defineTool("subagent_run", {
         family: "subagents",
@@ -173,6 +181,7 @@ export class Subagents {
           type: "object",
           properties: {
             task: { type: "string", description: "Task prompt for a single subagent." },
+            ...profileField,
             label: { type: "string", description: "Short label shown in Activity (2-5 words)." },
             model: { type: "string", description: "Optional model for this worker, from any provider switched on here (e.g. 'gemini-4-neon' or 'openrouter/qwen/qwen3-coder'). Defaults to the default subagents model when one is set, else the current chat model. Pick a cheaper model for simple work." },
             cwd: { type: "string", description: "Optional working directory for the subagent." },
@@ -189,6 +198,7 @@ export class Subagents {
                 type: "object",
                 properties: {
                   task: { type: "string", description: "Task prompt for this subagent." },
+                  ...profileField,
                   label: { type: "string", description: "Short label shown in Activity." },
                   model: { type: "string", description: "Optional model override for this subagent." },
                   cwd: { type: "string", description: "Optional working directory for this subagent." },
@@ -297,8 +307,20 @@ export class Subagents {
       const body = typeof item.task === "string" ? item.task.trim() : "";
       if (!body) throw new Error(`Subagent #${i + 1} is missing a non-empty task.`);
       if (body.length > TASK_MAX) throw new Error(`Keep each subagent task under ${TASK_MAX.toLocaleString("en-US")} characters.`);
-      const label = cleanLine(item.label, LABEL_MAX) || (isBatch ? `Subagent ${i + 1}` : "Subagent");
+      const requested = item.profile ?? args.profile;
+      let profile;
+      if (requested !== undefined) {
+        profile = typeof requested === "string" && task.pluginAgents?.get(requested.toLowerCase());
+        if (!profile || !task.pluginAuthorized?.() || !this.ws.accessForTurn(chat, task).plugins) {
+          throw new Error(`Subagent #${i + 1}: that plugin profile isn't available in this turn.`);
+        }
+        if (profile.body.length > TASK_MAX) throw new Error(`Subagent #${i + 1}: the plugin profile is too long.`);
+      }
+      const label = cleanLine(item.label, LABEL_MAX) || profile?.name.slice(0, LABEL_MAX) || (isBatch ? `Subagent ${i + 1}` : "Subagent");
       if (item.pattern !== undefined && !ROUTER_PATTERNS.includes(item.pattern)) throw new Error(`Subagent #${i + 1}: pattern is single, cascade or critique.`);
+      // A router draft runs in a separate session without this profile's tool ceiling.
+      if (profile?.tools && item.pattern && item.pattern !== "single") throw new Error(`Subagent #${i + 1}: use a single worker for a tool-limited plugin profile.`);
+      const pattern = profile?.tools ? "single" : item.pattern;
       const effort = optionalText(item.reasoning_effort, 20);
       // Precedence (docs/router-effort-policy.md): a model named on this dispatch wins; otherwise in a routed job
       // the router picks the best pool model, reasoning effort and pattern for this subagent task; outside a routed
@@ -311,7 +333,7 @@ export class Subagents {
         kind: "subagent",
         body,
         attachments: task.attachments,
-        explicit: { ...(named && { selection: named }), ...(effort && { effort }), ...(item.pattern && { pattern: item.pattern }) },
+        explicit: { ...(named && { selection: named }), ...(effort && { effort }), ...(pattern && { pattern }) },
       });
       if (plan?.selection && !named) modelOverride = plan.selection;
       // An effort with no model named: the routed, default or parent model must offer it, else say so (never claim it ran).
@@ -321,6 +343,7 @@ export class Subagents {
       prepared.push({
         plan,
         body,
+        profile,
         label,
         modelOverride,
         folderOverride,
@@ -430,6 +453,7 @@ export class Subagents {
       ...(effective?.reasoningEffort && { reasoningEffort: effective.reasoningEffort }),
     });
     task = this.ws.childWork.begin(chat, run, task, id, "Subagent", spec.label);
+    if (spec.profile) task.pluginProfile = spec.profile;
     // Mark the actual child task before openSession so workspace.policyFor() & sessionTools() enforce read-only
     // tool filtering (both direct tools and deferred tool_call) on real Critique reviewers.
     if (spec.enforceReadonly) task.readOnlyWorker = true;
@@ -518,6 +542,7 @@ export class Subagents {
         const prepared = spec.plan && spec.plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, spec.plan, { body: spec.body, attachments: task.attachments, readonly: spec.readonly === true, parentAgentId: id }).catch(() => "") : "";
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");
         const rawPrompt = extra + (whose ? whose + "\n" : "") + this.childTask(spec) + prepared;
+        if (spec.profile && !task.pluginAuthorized?.()) throw new Error("This plugin profile is no longer available.");
         const prompt = spec.routerWorker ? this.ws.scrubOutput(rawPrompt) : rawPrompt;
         let { text } = await session.send({ prompt });
         if (over()) throw new Error(record.stoppedByTool ? "Subagent stopped." : "Parent turn stopped.");

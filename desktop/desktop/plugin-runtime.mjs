@@ -14,7 +14,7 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUILT_IN_VALUES, EVENTS, folderReader, handedOn, PLACEHOLDER, pluginStarts, RESERVED } from "./plugin-reading.mjs";
 import { electronNodeExecutable } from "./electron-node.mjs";
-import { headerCommandOptions } from "./link/skill-format.mjs";
+import { cleanHint, headerCommandOptions } from "./link/skill-format.mjs";
 import { shownText } from "./shown-text.mjs";
 
 const MAX_HOOK_OUTPUT = 256_000;
@@ -346,7 +346,7 @@ const HEADER_KEYS = {
 const HOLDING_BACK = { "disable-model-invocation": true, "user-invocable": false, infer: false };
 const HEADER_ORDER = ["name", "description", "model", "tools", "argument-hint", "options", "disable-model-invocation", "user-invocable", "infer"];
 
-export function plainHeaderFile(source, kind) {
+function plainFile(source, kind) {
   const allowed = HEADER_KEYS[kind];
   if (!allowed) throw new Error("Unknown file kind: " + kind);
   const whole = String(source).replace(/^\uFEFF/, "");
@@ -393,8 +393,10 @@ export function plainHeaderFile(source, kind) {
     // (`tools` holds an agent back too: when the key is there, it is written, also when no name in it could be read. An empty list is no tool.)
     .filter((key) => (key === "description" ? true : typeof fields[key] === "boolean" || Array.isArray(fields[key]) ? true : fields[key]))
     .map((key) => key + ": " + (typeof fields[key] === "boolean" ? String(fields[key]) : JSON.stringify(fields[key] ?? "")));
-  return "---\n" + header.join("\n") + "\n---\n" + body;
+  return { text: "---\n" + header.join("\n") + "\n---\n" + body, fields, body };
 }
+
+export const plainHeaderFile = (source, kind) => plainFile(source, kind).text;
 
 /** An agent file as Botkins hands it on (see `plainHeaderFile`). */
 export const plainAgentFile = (source) => plainHeaderFile(source, "agent");
@@ -414,12 +416,48 @@ function headerKind(parts, text) {
   return /\.md$/i.test(name) ? "command" : null;
 }
 
+// Keep the sanitized reading from this projection. Never parse the original header again, or
+// reopen a path in a projection that a parallel child may already have rebuilt.
+function keepPrompt(prompts, kind, file, { fields, body }) {
+  const agent = kind === "agent";
+  if (agent && (fields["disable-model-invocation"] || fields.infer === false)) return;
+  const fallback = file.replace(agent ? /(?:\.agent)?\.md$/i : /(?:\.prompt)?\.md$/i, "");
+  const valid = /^[A-Za-z0-9][\w.-]{0,99}$/;
+  const name = valid.test(fields.name ?? "") ? fields.name : fallback;
+  const entries = agent ? prompts.agents : prompts.commands;
+  const key = name.toLowerCase();
+  if (!valid.test(name) || entries.has(key) || !body.trim()) return;
+  const description = shownText((fields.description ?? "").replace(/\s+/g, " ").trim()).slice(0, 300);
+  const entry = { name, description, body: body.trim() };
+  if (agent) {
+    // An explicit, even empty, tools list is a ceiling. No plugin chooses a provider or model.
+    if (fields.tools && !fields.tools.includes("*")) {
+      const names = fields.tools.map(tool => tool.toLowerCase());
+      entry.tools = new Set(names.map(name => name === "bash" ? "shell" : name));
+    }
+  } else {
+    entry.hint = cleanHint(fields["argument-hint"]);
+    entry.manual = fields["disable-model-invocation"] === true;
+  }
+  entries.set(key, entry);
+}
+
+/** Expanding a command produces text only. Bound repeated substitutions before allocating them. */
+export function expandPluginCommand({ body }, args) {
+  const marker = "$ARGUMENTS";
+  const parts = body.split(marker);
+  const count = parts.length - 1;
+  const size = body.length + (count ? count * (args.length - marker.length) : args ? args.length + 2 : 0);
+  if (size > MAX_PROMPT) throw new Error("The expanded plugin command is too long.");
+  return count ? parts.join(args) : [body, args].filter(Boolean).join("\n\n");
+}
+
 /**
  * Writes the session's folder: the files of the plugin that `handedOn` (desktop/plugin-reading.mjs)
  * says go on, and no others. A link is never followed or copied. Nothing is counted here: the
  * rule has its own limits, and the catalog refuses a plugin with too many files or too many bytes.
  */
-function copyPlainTree(source, destination) {
+function copyPlainTree(source, destination, prompts) {
   const walk = (parts) => {
     const from = join(source, ...parts);
     let entries;
@@ -450,7 +488,9 @@ function copyPlainTree(source, destination) {
           const toPath = join(destination, ...next);
           mkdirSync(dirname(toPath), { recursive: true });
           // (A skill's script keeps the right to be run, as in the copy.)
-          writeFileSync(toPath, kind ? plainHeaderFile(whole, kind) : bytes, { mode: info.mode & 0o111 ? 0o755 : 0o644 });
+          const plain = kind && plainFile(whole, kind);
+          writeFileSync(toPath, plain?.text ?? bytes, { mode: info.mode & 0o111 ? 0o755 : 0o644 });
+          if (prompts && (kind === "agent" || kind === "command")) keepPrompt(prompts, kind, name, plain);
         } catch {
           // A file that changed or disappeared during projection is omitted.
         }
@@ -475,7 +515,7 @@ function project(plugin, context, manifest) {
   const destination = join(root, safeId(plugin.id) + "-" + digest);
   if (destination !== root && inside(root, destination)) rmSync(destination, { recursive: true, force: true });
   mkdirSync(destination, { recursive: true, mode: 0o700 });
-  copyPlainTree(plugin.folder, destination);
+  copyPlainTree(plugin.folder, destination, context.prompts);
   writeFileSync(
     join(destination, "plugin.json"),
     JSON.stringify({
@@ -534,7 +574,7 @@ function eligible(plugin, context) {
 }
 
 /**
- * Builds one Copilot session's plugin inputs. `values` are intentionally consumed here only;
+ * Builds one session's plugin inputs. `values` are intentionally consumed here only;
  * they are never returned as directories, hook input, or SDK system text.
  */
 export function pluginSession(plugins, context = {}, { run = runHook } = {}) {
@@ -545,6 +585,7 @@ export function pluginSession(plugins, context = {}, { run = runHook } = {}) {
     chatId: text(String(context.chatId ?? ""), 200) ?? "",
     botId: text(String(context.botId ?? ""), 200) ?? "",
     coreHillClimber: context.coreHillClimber === true,
+    ...(context.collectPrompts && !context.skillsOnly && { prompts: { commands: new Map(), agents: new Map() } }),
     // One line for the turn's activity, when Botkins itself stops something of a plugin.
     note: typeof context.note === "function" ? context.note : null,
     // The count of blocks of this chat's turn. The manager keeps one for each chat; with none, this session has its own.
@@ -587,5 +628,5 @@ export function pluginSession(plugins, context = {}, { run = runHook } = {}) {
       return Object.keys(merged).length ? merged : undefined;
     };
   }
-  return { directories, mcpServers, serverOrigins, hooks: { handlers }, ids };
+  return { directories, mcpServers, serverOrigins, hooks: { handlers }, ids, ...(safeContext.prompts && { prompts: safeContext.prompts }) };
 }

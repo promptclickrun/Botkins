@@ -116,6 +116,10 @@ export async function resolvePrompt(session, prompt, run, chat, host) {
       if (!item) throw new Error("Unknown command /" + typed + ". Type / to see this chat’s capabilities.");
       if (item.kind !== "Skill") {
         run.command = item.command;
+        // A Botkins plugin command is a prompt, never another trip through the command parser.
+        if (item.source === "plugin" && session.expandPluginCommand) {
+          return { kind: "agent-prompt", prompt: session.expandPluginCommand(name, args) };
+        }
         // The backend's own commands go to it as typed.
         if (item.native) return { kind: "agent-prompt", prompt };
         const text = (value) => ({ kind: "text", text: value });

@@ -7,6 +7,8 @@ import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.m
 import { missingConversation, serversWithTokens } from "../../sessions.mjs";
 import { DirectMcpOAuth } from "../../pi/direct-mcp-oauth.mjs";
 import { skillSupport } from "../../skills.mjs";
+import { commandNames } from "../../../script-commands.mjs";
+import { expandPluginCommand } from "../../../plugin-runtime.mjs";
 import { AGENT, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { codeModeEnabled, codeModeTool } from "./code-mode.mjs";
 import { EngineInstall, assetFor } from "./install.mjs";
@@ -179,6 +181,27 @@ export class NextSession extends OpenCodeSession {
   }
   scrubOutput(text) {
     return scrubText(this, text);
+  }
+  async inventory(options) {
+    const menu = await super.inventory(options);
+    const { pluginCommands, pluginAuthorized, sourcesOnly, skills, unattended } = this.spec;
+    if (sourcesOnly || !pluginCommands?.size || !pluginAuthorized?.()) return menu;
+    const taken = commandNames(menu.choices);
+    taken.add("models"); // The desktop also answers this spelling of /model before sending.
+    // Disabled skills include the names of the person's script commands.
+    for (const name of skills?.disabled ?? []) taken.add(name.toLowerCase());
+    for (const [key, { name, description, hint, manual }] of pluginCommands) {
+      if (taken.has(key) || (manual && unattended)) continue;
+      menu.choices.push({ name, command: name, aliases: [], kind: "Command", source: "plugin", description, ...(hint && { hint }), duringTurn: false });
+    }
+    return menu;
+  }
+  expandPluginCommand(key, args) {
+    const command = this.spec.pluginCommands?.get(key);
+    if (!command || this.spec.sourcesOnly || (command.manual && this.spec.unattended) || !this.spec.pluginAuthorized?.()) {
+      throw new Error("This plugin command isn't available in this turn.");
+    }
+    return expandPluginCommand(command, args);
   }
   async preparePrompt(message) {
     const started = await sessionStartHook(this, message.prompt);
@@ -396,12 +419,13 @@ export class NextSession extends OpenCodeSession {
   /** Rebinds a parked warm session to a follow-up turn's spec without rewriting unchanged config or MCPs. */
   reopen(spec) {
     const prevSkills = this.spec.skills;
+    const pluginsChanged = spec.pluginRevision !== this.spec.pluginRevision || !isDeepStrictEqual(spec.plugins, this.spec.plugins);
     const prevSourcesOnly = this.spec.sourcesOnly;
     this.parked = false;
     this.closed = false;
     this.spec = spec;
     this.model = { ...spec.model };
-    if (!isDeepStrictEqual(spec.skills, prevSkills) || Boolean(spec.sourcesOnly) !== Boolean(prevSourcesOnly)) this.skills = skillSupport(spec);
+    if (pluginsChanged || !isDeepStrictEqual(spec.skills, prevSkills) || Boolean(spec.sourcesOnly) !== Boolean(prevSourcesOnly)) this.skills = skillSupport(spec);
     this.provider.addConnections(spec);
     this.provider.results.set(this.bridgeName, this.resultFilter);
     this.provider.timings.set(this.bridgeName, this.timingHook);
@@ -514,7 +538,11 @@ export class NextSession extends OpenCodeSession {
     // permit even on approve-all. Never replace a denied action with an ask.
     const check = this.spec.sourcesOnly || this.mode === "plan" || !usesPatch(this.model?.model) || hasPreToolHook(this.spec) ? [] : ["patch", "edit"]
       .filter(action => this.baseEffect(action) === "allow").map(ask);
-    return [...super.rules(), ...readAsks, ...check, ...this.hookRules(), ...ENGINE_DENIED.map(deny)];
+    return [...super.rules(), ...readAsks, ...check, ...this.hookRules(), ...this.deniedTools().map(deny)];
+  }
+  deniedTools() {
+    const allowed = this.spec.profileTools;
+    return allowed ? [...ENGINE_DENIED, ...NATIVE_TOOLS.filter(name => !allowed.has(name))] : ENGINE_DENIED;
   }
   bridgeTools() {
     const plan = !this.spec.temporary && !this.spec.sourcesOnly ? [updatePlanTool(this)] : [];
@@ -542,7 +570,7 @@ export class NextSession extends OpenCodeSession {
     const matches = (pattern) => new RegExp("^" + pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$").test(action);
     const readAsks = !this.spec.sourcesOnly && this.spec.approval === "ask" ? NATIVE_READ_TOOLS.map((name) => ({ action: name, effect: "ask" })) : [];
     let effect = "ask";
-    for (const rule of [...super.rules(), ...readAsks, ...ENGINE_DENIED.map((name) => ({ action: name, effect: "deny" }))]) if (matches(rule.action)) effect = rule.effect;
+    for (const rule of [...super.rules(), ...readAsks, ...this.deniedTools().map((name) => ({ action: name, effect: "deny" }))]) if (matches(rule.action)) effect = rule.effect;
     return effect;
   }
   /** The call an ask is for: waits until the complete `session.tool.called` event arrives with its full input. */

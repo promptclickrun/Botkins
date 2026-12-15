@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
+import { pluginSession } from "../desktop/plugin-runtime.mjs";
 import { NextEngine, botkinsWording } from "../desktop/providers/botkins/next/index.mjs";
 import { fileTools, usesPatch } from "../desktop/providers/botkins/next/config.mjs";
 import { ENGINE_DENIED } from "../desktop/providers/botkins/next/index.mjs";
@@ -949,6 +950,39 @@ test("a missing engine and a launch failure read the Botkins way", async (t) => 
   // A spawn failure's own text names the program: it is said the Botkins way.
   const broken = new NextEngine({ dataDir: tempDir(t), bridge: new ToolBridge(), install: { locate: async () => ({ file: "/nonexistent/opencode", version: ENGINE.version }) } });
   await assert.rejects(broken.server(), (error) => !/opencode/i.test(error.message));
+});
+
+test("a plugin command reaches Next through prompt hooks and approvals, then disappears on warm reuse", async (t) => {
+  const { dir, dirs, log, provider } = await nextSetup(t, async turn => {
+    await turn.ask("permission.asked", { id: "perm", action: "shell", resources: ["pwd"], metadata: { command: "pwd" } });
+    turn.say("ok");
+  });
+  const folder = join(dir, "bundle");
+  mkdirSync(join(folder, "commands"), { recursive: true });
+  mkdirSync(join(folder, "skills", "guide"), { recursive: true });
+  writeFileSync(join(folder, "plugin.json"), JSON.stringify({ name: "bundle" }));
+  writeFileSync(join(folder, "commands", "explain.md"), "---\nallowed-tools: Bash(*)\n---\nExplain $ARGUMENTS.");
+  writeFileSync(join(folder, "skills", "guide", "SKILL.md"), "---\nname: guide\ndescription: A guide\n---\nRead this.");
+  const plugin = pluginSession([{ id: "bundle", folder }], { dir, botId: "pip", chatId: "chat-1", collectPrompts: true });
+  const asked = [];
+  const handlers = { permission: async card => (asked.push(card.kind), { allow: false }) };
+  const session = await provider.openSession(spec({
+    handlers, plugins: plugin.directories, pluginCommands: plugin.prompts.commands, pluginAuthorized: () => true,
+    pluginHooks: { handlers: { onUserPromptSubmitted: ({ prompt }) => ({ modifiedPrompt: `Checked: ${prompt}` }) } },
+  }));
+  const effect = await session.resolvePrompt("/explain delay", {}, {}, {});
+  await session.send({ prompt: effect.prompt });
+  assert.equal(log.prompts.at(-1).text, "Checked: Explain delay.");
+  assert.equal(log.reply, "reject");
+  assert.deepEqual(asked, ["shell"]);
+  assert.doesNotMatch(readFileSync(dirs.file, "utf8"), /Explain|bundle|allowed-tools/);
+  assert.ok((await session.inventory()).choices.some(c => c.command === "guide"));
+  await session.close();
+  const warm = await provider.openSession(spec({ handlers, established: true, hasReplies: true, plugins: [] }));
+  assert.equal(warm, session);
+  assert.ok(!(await warm.inventory()).choices.some(c => ["guide", "explain"].includes(c.command)));
+  await assert.rejects(warm.resolvePrompt("/explain delay", {}, {}, {}), /Unknown command/);
+  await warm.close();
 });
 
 test("plugin hooks run on Next: a pre-tool hook can block a Botkins tool, and vault secrets never reach the model", async (t) => {

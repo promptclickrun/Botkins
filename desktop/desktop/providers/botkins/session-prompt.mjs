@@ -70,7 +70,8 @@ export async function projectContext(spec, agentDir) {
 /** Both engines build the prompt from Botkins' tool inventory and the person's project files. */
 export function sessionPrompt(spec, { model, instructions, bridgeTools = [], toolPrefix = "", project = "", standard = false, codeMode = false }) {
   const files = !spec.sourcesOnly;
-  const tools = standard ? STANDARD_FILE_TOOLS : fileTools(model?.model);
+  const available = standard ? STANDARD_FILE_TOOLS : fileTools(model?.model);
+  const tools = spec.profileTools ? available.filter(([name]) => spec.profileTools.has(name)) : available;
   return botkinsHarnessPrompt({
     tools: toolsBlock(files, bridgeTools, toolPrefix, tools),
     rules: rulesBlock(files, tools) + (codeMode ? "\n\nCode Mode is available. Use `execute` to combine Botkins lookups, filter large results locally and return only what you need. Use search() inside the program for exact paths. Call file and shell tools directly." : ""),
