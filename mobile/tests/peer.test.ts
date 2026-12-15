@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { RTCPeerConnection as WeriftPeerConnection } from "werift";
 import {
   DEFAULT_RELAY_URL,
@@ -27,6 +27,7 @@ import {
   type LinkTransport,
   type PeerAdapter,
   PeerClient,
+  PeerTransportError,
   type PeerConnectionLike,
   cleanIceServers,
   encodeChunkFrames,
@@ -56,6 +57,7 @@ async function until(check: () => boolean, what: string, ms = 12_000) {
 function weriftAdapter(hooks?: {
   onConfig?: (config: { iceServers: unknown[]; iceTransportPolicy?: string }) => void;
   onWirePacket?: (direction: "out" | "in", bytes: Uint8Array) => void;
+  backpressured?: () => boolean;
 }): PeerAdapter {
   return {
     createPeerConnection(config): PeerConnectionLike {
@@ -81,7 +83,7 @@ function weriftAdapter(hooks?: {
           }
           return {
             get readyState() { return dc.readyState; },
-            get bufferedAmount() { return dc.bufferedAmount; },
+            get bufferedAmount() { return hooks?.backpressured?.() ? 1024 * 1024 : dc.bufferedAmount; },
             get bufferedAmountLowThreshold() { return dc.bufferedAmountLowThreshold; },
             set bufferedAmountLowThreshold(value) { dc.bufferedAmountLowThreshold = value ?? 0; },
             get binaryType() { return dc.binaryType; },
@@ -111,6 +113,7 @@ function weriftAdapter(hooks?: {
 async function setupHost(options: {
   relayUrl?: string;
   relayOwn?: boolean;
+  idleMs?: number;
   headless?: boolean;
   peer?: Record<string, unknown> | false;
 } = {}) {
@@ -140,7 +143,7 @@ async function setupHost(options: {
   await until(() => link.status().relay.connected, "host to reach relay");
   const net = { direct: false };
   const inner: FetchLike = (url, init) => (net.direct ? (fetch as unknown as FetchLike)(url, init) : Promise.reject(new TypeError("Network request failed")));
-  const fetcher = relayFetch(inner, { WebSocket: relay.WebSocket as any, idleMs: 200 });
+  const fetcher = relayFetch(inner, { WebSocket: relay.WebSocket as any, idleMs: options.idleMs ?? 200 });
   return { relay, link, backend, net, fetcher };
 }
 
@@ -411,6 +414,126 @@ test("a burst of commands during a watch change cannot leave the live follow on 
     client.stop();
     await link.stop();
   }
+});
+
+async function startPeerFollow(t: TestContext, adapter = weriftAdapter()) {
+  // Keep the socket open so idle cleanup cannot hide a missing unfollow.
+  const fixture = await setupHost({ idleMs: 60_000 });
+  const { fetcher, link } = fixture;
+  const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
+  const client = new LinkClient(paired, {
+    fetch: fetcher, probeMs: 60_000, peer: { adapter, pingMs: 0 }, onParts() {}, onState() {},
+  });
+  resetLedger();
+  setLedgerEnabled(true);
+  t.after(async () => {
+    client.stop();
+    fetcher.rest({ force: true });
+    setLedgerEnabled(undefined);
+    resetLedger();
+    await link.stop();
+  });
+  client.start();
+  await until(() => link.transportStats().follows.phone.peer === 1, "initial peer follow");
+  const [session] = link.sessions.values();
+  const fallback = async () => {
+    t.mock.method(PeerClient.prototype, "request", async () => { throw new PeerTransportError("Peer queue full", true); }, { times: 1 });
+    client.watch(["overflow"]);
+    await until(() => session.follow?.via === "relay", "fallback follow");
+    assert.equal(ledgerSnapshot().metrics.linkPeerFallbacks, 1);
+    const before = link.transportStats().calls.peer;
+    await client.call("models");
+    assert.equal(link.transportStats().calls.peer, before + 1, "ordinary calls still use the healthy peer");
+  };
+  return { ...fixture, client, session, fallback };
+}
+
+test("a follow displaced by queued upload bytes returns to the peer when the queue drains", async (t) => {
+  let blocked = false;
+  const { client, session, link } = await startPeerFollow(t, weriftAdapter({ backpressured: () => blocked }));
+  // Three base64 parts leave less room than a follow in the 16 MiB queue, well below the call limit.
+  const part = Buffer.alloc(4 * 1024 * 1024 - 128, 1);
+  const data = part.toString("base64");
+  blocked = true;
+  const uploads = Promise.all([1, 2, 3].map(n => client.call<{ size: number }>("link.upload", { name: `${n}.bin`, data, last: false })));
+  try {
+    await tick();
+    client.watch(["during-upload"]);
+    await until(() => session.follow?.via === "relay", "temporary relay follow");
+  } finally {
+    blocked = false;
+    assert.deepEqual((await uploads).map(upload => upload.size), [part.length, part.length, part.length]);
+  }
+  await until(() => session.follow?.via === "peer", "return to peer after drain", 3000);
+  assert.equal(ledgerSnapshot().metrics.linkPeerFallbacks, 1);
+  assert.equal(link.transportStats().follows.phone.relay, 0);
+});
+
+for (const action of ["rest", "stop", "direct"] as const) {
+  test(`a relay follow on a peer session ends on ${action} without closing the shared socket`, async (t) => {
+    const { link, net, relay, client, session, fallback } = await startPeerFollow(t);
+    await fallback();
+    const requests = relay.requests;
+    if (action === "direct") {
+      net.direct = true;
+      assert.ok(await client.probeDirect(false));
+      assert.equal(client.transport, "direct");
+    } else client[action]();
+    await until(() => !session.follow, "retired relay follow to end", 2000);
+    assert.equal(relay.requests, requests + 1, "unfollow used the original relay");
+    assert.equal(link.transportStats().follows.phone.relay, 0);
+    assert.equal(ledgerSnapshot().metrics.linkPeerDrops, 0);
+  });
+}
+
+for (const path of ["relay", "peer"] as const) {
+  test(`a silent ${path} follow only retires the channel that stalled`, async (t) => {
+    const { link, session, client, fallback } = await startPeerFollow(t);
+    const timers = t.mock.method(globalThis, "setTimeout");
+    if (path === "relay") await fallback();
+    else {
+      const previous = session.syncSeq;
+      client.watch(["silent"]);
+      await until(() => session.syncSeq > previous && session.follow?.via === "peer", "new peer follow");
+    }
+    const seq = session.syncSeq;
+    const deadline = timers.mock.calls.findLast(call => call.arguments[1] === 40_000);
+    assert.ok(deadline);
+    deadline.arguments[0]();
+    await until(() => session.syncSeq > seq && session.follow, "replacement follow", 3000);
+    const recovered = path === "relay" ? "peer" : "relay";
+    assert.equal(session.follow.via, recovered);
+    assert.equal(client.transport, recovered);
+    client.stop();
+    assert.equal(ledgerSnapshot().metrics.linkPeerDrops, path === "peer" ? 1 : 0);
+  });
+}
+
+test("a lost peer reply counts once and does not replay a dispatched write", async (t) => {
+  const { client, link, backend } = await startPeerFollow(t);
+  const reply = Promise.withResolvers<string>();
+  let writes = 0;
+  backend.handlers.addBot = () => { writes++; return reply.promise; };
+  const result = assert.rejects(client.call("addBot", { name: "Once" }), /may have gone through/);
+  try {
+    await until(() => writes === 1, "write dispatched");
+    await link.peer.closeAll();
+  } finally {
+    reply.resolve("created");
+  }
+  await result;
+  await until(() => link.transportStats().follows.phone.relay === 1, "reconnected over relay");
+  assert.equal(writes, 1);
+  assert.equal(ledgerSnapshot().metrics.linkPeerDrops, 1);
+});
+
+test("candidate polls count both omitted and explicit empty batches", async (t) => {
+  const { link, client } = await startPeerFollow(t);
+  const [peer] = link.peer.peers.values();
+  const before = link.transportStats().relay.candidatePolls;
+  await client.call("link.peer.candidate", { peerId: peer.id });
+  await client.call("link.peer.candidate", { peerId: peer.id, candidates: [] });
+  assert.equal(link.transportStats().relay.candidatePolls - before, 2);
 });
 
 test("live werift WebRTC DataChannel: upgrades over relay, preserves E2E encryption, streams follow push and large payloads", async () => {

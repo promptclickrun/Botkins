@@ -168,10 +168,12 @@ export type PeerResponse = {
 /** Raised when a DataChannel request cannot complete because the peer transport closed or failed. */
 export class PeerTransportError extends Error {
   readonly beforeSend: boolean;
-  constructor(message: string, beforeSend = false) {
+  readonly drained?: Promise<void>;
+  constructor(message: string, beforeSend = false, drained?: Promise<void>) {
     super(message);
     this.name = "PeerTransportError";
     this.beforeSend = beforeSend;
+    this.drained = drained;
   }
 }
 
@@ -765,12 +767,13 @@ export class PeerClient {
 
     const reqId = (this.nextReqId = (this.nextReqId + 1) >>> 0 || 1);
     const frame = encodeRpcRequest(reqId, sessionId, sealedBody, !!onPart);
-    // A short overflow call can use the base route. A follow sent there would keep all of
-    // its pushes on the relay until it renews, even after the queue drains.
+    // Leave room for a follow. If queued bytes displace it anyway, signal when that batch drains.
     const reserveFollow = !onPart && this.pending.size === MAX_REQUESTS_PER_PEER - 1 &&
       ![...this.pending.values()].some((request) => request.onPart);
-    if (reserveFollow || this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES || this.pending.size >= MAX_REQUESTS_PER_PEER) {
-      return Promise.reject(new PeerTransportError("Peer queue full", true));
+    const bytePressure = this.queuedBytes + frame.length > MAX_ASSEMBLING_BYTES;
+    if (reserveFollow || bytePressure || this.pending.size >= MAX_REQUESTS_PER_PEER) {
+      const drained = bytePressure && onPart && this.queuedBytes > 0 ? this.sendChain : undefined;
+      return Promise.reject(new PeerTransportError("Peer queue full", true, drained));
     }
 
     return new Promise<PeerResponse>((resolve, reject) => {

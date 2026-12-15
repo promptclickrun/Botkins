@@ -2867,7 +2867,10 @@ export class LinkHost extends EventEmitter {
       if (typeof method === "string" && method.startsWith("link.peer.")) {
         traffic.relay.signaling++;
         if (method === "link.peer.offer") traffic.relay.offers++;
-        if (method === "link.peer.candidate" && message.a?.[0]?.candidates?.length === 0) traffic.relay.candidatePolls++;
+        if (method === "link.peer.candidate") {
+          const candidates = message.a?.[0]?.candidates;
+          if (candidates == null || (Array.isArray(candidates) && candidates.length === 0)) traffic.relay.candidatePolls++;
+        }
       } else if (method === "link.sync" || method === "link.follow") traffic.relay.sync++;
     } else if (via === "peer") traffic.calls.peer++;
     else if (meta?.tailnet) traffic.calls.tailnet++;

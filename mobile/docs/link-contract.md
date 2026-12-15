@@ -715,7 +715,9 @@ Away from the host's network, a client on the relay route may optionally upgrade
 
 While ICE gathers addresses, the client backs off empty candidate polls and stops polling when the host reports `done`. A local candidate wakes the exchange immediately. Repeated failed upgrades on the same network back off from 15 seconds to five minutes by default. A network change or a manual retry clears that wait. Direct probes run independently.
 
-The client reserves one of the 16 in-flight peer requests for `link.follow`. A short call that cannot enter the queue can use the relay, but a burst of those calls must not move the next four minutes of live updates to it. The byte limit still applies to every request.
+The client reserves one of the 16 in-flight peer requests for `link.follow`. The 16 MiB queue limit still applies. If queued bytes displace a follow, the relay carries it until that batch drains. The client then moves the current follow back to the peer without replaying other calls.
+
+On rest, stop or a session change, the client ends a relay follow with `link.unfollow` over the relay, even if other calls use the peer. A peer follow ends with channel cancellation. A silent peer follow counts as one drop. A stalled relay follow can resume on the open peer without closing it.
 
 Each host peer connection (`peerId`) is bound to `(session.id, session.deviceId)`. `link.peer.candidate` and `link.peer.close` reject calls from any other session or device. Ending a session, removing a device, or stopping the host closes its peer connections immediately.
 

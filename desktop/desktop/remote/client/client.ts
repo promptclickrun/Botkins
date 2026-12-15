@@ -478,6 +478,8 @@ export const pushKeyOf = (pairing: Pairing) => hkdf(deviceKeyOf(pairing), utf8(p
 type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string; uploadOffsets: boolean };
 const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.host) ? "relay" : "direct") : null);
 type SyncNews = { epoch: string; v: Record<string, number> | null; parts: Record<string, unknown> };
+// The same session can carry peer calls and a relay follow at the same time.
+type SyncAttempt = { session: Session; peer: PeerClient | null; onNews?: (news: SyncNews) => void };
 class Retry extends Error {}
 class SessionExpired extends Retry {}
 class PeerFallback extends Retry {
@@ -743,7 +745,7 @@ export class LinkClient {
   private supportsPeer = false;
   /** Until when a direct follow is not tried: a stream that could not open or went silent polls instead. */
   private streamOffUntil = 0;
-  private pushSession: Session | null = null;
+  private activeFollow: SyncAttempt | null = null;
   /** Active wire transport for the current session ("direct", "peer", "relay", or null). */
   transport: LinkTransport | null = null;
   peerState: PeerState = "idle";
@@ -859,7 +861,7 @@ export class LinkClient {
       ? null
       : this.route === "direct"
         ? "direct"
-        : this.activePeer?.session === this.session && this.activePeer.peer.open
+        : this.peerFor(this.session)
           ? "peer"
           : "relay";
     this.setTransport(next);
@@ -886,7 +888,11 @@ export class LinkClient {
     }
   }
 
-  private closePeer(reason: string, backOff = false) {
+  private peerFor(session: Session) {
+    return this.activePeer?.session === session && this.activePeer.peer.open ? this.activePeer.peer : null;
+  }
+
+  private closePeer(reason: string) {
     this.clearPeerRetry();
     if (this.peerNegotiating) {
       const pending = this.peerNegotiating;
@@ -899,41 +905,28 @@ export class LinkClient {
       current.unsub();
       current.peer.close(reason, true);
     }
-    if (backOff) {
-      this.peerRetryAfter = Date.now() + this.peerBackoffMs;
-      this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
-      this.setPeerState("failed");
-      this.syncTransport();
-      this.schedulePeerRetry();
-    } else {
-      this.setPeerState("idle");
-      this.syncTransport();
-    }
+    this.setPeerState("idle");
+    this.syncTransport();
   }
 
-  private handlePeerDrop(peer: PeerClient, backOff: boolean) {
+  private handlePeerDrop(peer: PeerClient) {
     if (this.activePeer?.peer !== peer) return;
     count("linkPeerDrops");
     const current = this.activePeer;
     this.activePeer = null;
     current.unsub();
-    if (backOff) {
-      this.peerRetryAfter = Date.now() + this.peerBackoffMs;
-      this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
-      this.setPeerState("failed");
-      this.syncTransport();
-      this.schedulePeerRetry();
-    } else {
-      this.setPeerState("idle");
-      this.syncTransport();
-    }
+    this.peerRetryAfter = Date.now() + this.peerBackoffMs;
+    this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
+    this.setPeerState("failed");
+    this.syncTransport();
+    this.schedulePeerRetry();
   }
 
   private maybeUpgradePeer(session: Session | null = this.session) {
     if (!this.running || this.resting || !session || this.session !== session) return;
     // Direct LAN/tailnet is always preferred; peer only upgrades a relay session.
     if (routeOf(session) !== "relay" || !this.supportsPeer) return;
-    if (this.activePeer?.session === session && this.activePeer.peer.open) return;
+    if (this.peerFor(session)) return;
     if (this.peerNegotiating?.session === session) return;
     // Loading native WebRTC during a silent push or LAN startup consumes the sync budget.
     const cfg = this.peerConfig;
@@ -987,7 +980,7 @@ export class LinkClient {
       }
       this.peerBackoffMs = this.peerRetryMs;
       this.peerRetryAfter = 0;
-      const unsub = peer.onClose(() => this.handlePeerDrop(peer, true));
+      const unsub = peer.onClose(() => this.handlePeerDrop(peer));
       this.activePeer = { session, peer, unsub };
       count("linkPeerUpgrades");
       this.setPeerState("open");
@@ -1017,16 +1010,16 @@ export class LinkClient {
     void this.follow(this.lifetime);
   }
   private endPush() {
-    const session = this.pushSession;
-    if (!session) return;
-    this.pushSession = null;
-    void this.request("link.unfollow", [], 4000, undefined, session).catch(() => {});
+    const follow = this.activeFollow;
+    this.activeFollow = null;
+    // Peer cancellation travels on the channel. A relay follow needs its own base-route unfollow.
+    if (!follow || follow.peer) return;
+    void this.request("link.unfollow", [], 4000, undefined, follow.session, undefined, true).catch(() => {});
   }
 
   stop() {
-    if (this.activePeer && this.pushSession === this.activePeer.session) this.pushSession = null;
-    else this.endPush();
-    this.closePeer("stop", false);
+    this.endPush();
+    this.closePeer("stop");
     this.running = false;
     this.finishWake();
     this.lifetime = null;
@@ -1062,7 +1055,7 @@ export class LinkClient {
       this.peerRetryAfter = 0;
     }
     if (reason === "network" && (this.activePeer || this.peerNegotiating)) {
-      this.closePeer("network-change", false);
+      this.closePeer("network-change");
     }
     // A manual retry while offline shows as connecting again until the next attempt settles.
     if (reason === "retry" && this.state === "offline") this.setState("connecting");
@@ -1092,12 +1085,11 @@ export class LinkClient {
    */
   rest() {
     if (!this.lifetime || this.resting) return;
-    if (this.activePeer && this.pushSession === this.activePeer.session) this.pushSession = null;
-    else this.endPush();
+    this.endPush();
     this.resting = true;
     this.probing?.controller.abort();
     this.finishWake();
-    this.closePeer("rest", false);
+    this.closePeer("rest");
     this.cancelFollowOpen();
     this.probing = null;
     clearTimeout(this.probeTimer);
@@ -1165,13 +1157,10 @@ export class LinkClient {
   private useSession(session: Session | null) {
     // A concurrent call can renew the session while the old follow is still waiting.
     if (this.session && this.session !== session) this.poll?.abort();
-    if (this.activePeer && this.activePeer.session !== session) {
-      if (this.pushSession === this.activePeer.session) this.pushSession = null;
-      this.closePeer("session-change", false);
-    } else if (this.peerNegotiating && this.peerNegotiating.session !== session) {
-      this.closePeer("session-change", false);
+    if (this.activeFollow && this.activeFollow.session !== session) this.endPush();
+    if ((this.activePeer && this.activePeer.session !== session) || (this.peerNegotiating && this.peerNegotiating.session !== session)) {
+      this.closePeer("session-change");
     }
-    if (this.pushSession && this.pushSession !== session) this.endPush();
     this.session = session;
     this.setRoute(routeOf(session));
     this.syncTransport();
@@ -1392,14 +1381,13 @@ export class LinkClient {
     }
   }
 
-  private async request<T>(method: string, args: unknown[], timeout: number, signal: AbortSignal | undefined, session: Session, onNews?: (news: SyncNews) => void, forceBase = false, candidate?: PeerClient): Promise<T> {
+  private async request<T>(method: string, args: unknown[], timeout: number, signal: AbortSignal | undefined, session: Session, sync?: SyncAttempt, forceBase = false, candidate?: PeerClient): Promise<T> {
     if (signal?.aborted) throw new Error("The request was cancelled");
     const seq = ++session.seq;
     const sealed = seal(session.toHost, seqNonce(seq), utf8(JSON.stringify({ m: method, a: args })), "rpc:" + session.id);
     const wire = concat(seqBytes(seq), sealed);
-    const peer = candidate ?? (!forceBase && !isBaseOnlyMethod(method) && this.activePeer?.session === session && this.activePeer.peer.open
-      ? this.activePeer.peer
-      : null);
+    const peer = sync ? sync.peer : candidate ?? (forceBase || isBaseOnlyMethod(method) ? null : this.peerFor(session));
+    const onNews = sync?.onNews;
     let first = true;
     const body = await timed(timeout, signal, async (inner, renew) => {
       const onPart = onNews ? (part: Uint8Array) => {
@@ -1439,9 +1427,18 @@ export class LinkClient {
           response = await peer.request(session.id, wire, inner, onPart);
         } catch (error) {
           if (!(error instanceof PeerTransportError)) throw error;
-          if (!peer.open) this.handlePeerDrop(peer, true);
+          if (!peer.open) this.handlePeerDrop(peer);
           if (!error.beforeSend || candidate || inner.aborted) throw new PeerFallback(error.beforeSend);
           // The peer declined this request before enqueueing it. Keep the channel for its other calls.
+          if (sync) sync.peer = null;
+          if (sync?.onNews && error.drained) {
+            // Restart only this follow, never the writes ahead of it or a newer watch.
+            void error.drained.then(() => {
+              if (inner.aborted || this.activeFollow !== sync || this.peerFor(session) !== peer) return;
+              this.endPush();
+              this.poll?.abort();
+            });
+          }
           count("linkPeerFallbacks");
           response = await sendBase();
         }
@@ -1881,13 +1878,13 @@ export class LinkClient {
         // direct address a streamed answer ("sync-stream-v1"). A wake's quick check always polls.
         const transport = this.options.fetch as { supportsPush?: boolean; supportsStream?: boolean };
         const route = routeOf(session);
-        const onPeer = this.activePeer?.session === session && this.activePeer.peer.open;
-        const push = !quick && (onPeer
+        const sync: SyncAttempt = { session, peer: this.peerFor(session) };
+        const push = !quick && (sync.peer
           ? true
           : route === "relay"
             ? this.supportsPush && transport.supportsPush === true
             : this.supportsStream && transport.supportsStream === true && Date.now() >= this.streamOffUntil);
-        const streaming = push && route === "direct" && !onPeer;
+        const streaming = push && route === "direct";
         let streamed = false;
         const accept = (news: SyncNews) => {
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
@@ -1951,7 +1948,13 @@ export class LinkClient {
           this.maybeUpgradePeer(session);
         };
         const args = { epoch: this.epoch, have: ackedHave, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(requestChatPageDeltas && { chatPages: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
-        if (push) this.pushSession = session;
+        if (push) {
+          sync.onNews = (part) => {
+            streamed = true;
+            accept(part);
+          };
+          this.activeFollow = sync;
+        }
         const pollLedger = trackResource("poll", "LinkClient:sync", push ? "link.follow" : "link.sync", this.pairing.serverId);
         let news: SyncNews;
         const cancelHedge = check && reusing ? this.hedgeWake(session, check.started, poll.signal) : undefined;
@@ -1963,25 +1966,22 @@ export class LinkClient {
             timeout = check.deadline - Date.now();
             if (timeout <= 0) throw new Error("The wake check expired");
           }
-          news = await this.request<SyncNews>(push ? "link.follow" : "link.sync", [args],
-            timeout, poll.signal, session, push ? (part) => {
-              streamed = true;
-              accept(part);
-            } : undefined);
+          news = await this.request<SyncNews>(push ? "link.follow" : "link.sync", [args], timeout, poll.signal, session, sync);
         } catch (error) {
+          const stalled = error instanceof Error && error.name === "AbortError";
+          if (stalled && !poll.signal.aborted && (sync.peer || this.peerFor(session))) {
+            // Only a stall on the peer itself is a drop. A stalled base follow can retry on the healthy peer.
+            if (sync.peer && this.activePeer?.peer === sync.peer) sync.peer.close("follow-stalled");
+            if (this.activeFollow === sync) this.endPush();
+            throw new PeerFallback(false);
+          }
           // A direct stream that could not open, carried nothing, or went silent past its deadline (it
           // stalled; the computer sends at least a heartbeat every 25 s): something on the way won't
           // stream. Poll on this path for a while. A stream that worked and then broke is a lost
           // connection, handled below like any other.
-          const stalled = error instanceof Error && error.name === "AbortError";
-          if (onPeer && !poll.signal.aborted && stalled) {
-            this.closePeer("follow-stalled", true);
-            if (this.pushSession === session) this.pushSession = null;
-            throw new PeerFallback(false);
-          }
           if (streaming && !poll.signal.aborted && !(error instanceof Retry) && (error instanceof StreamUnavailable || !streamed || stalled)) {
             this.streamOffUntil = Date.now() + STREAM_RETRY_MS;
-            if (this.pushSession === session) this.pushSession = null;
+            if (this.activeFollow === sync) this.activeFollow = null;
             if (error instanceof StreamUnavailable) throw new Retry();
           }
           throw error;
@@ -1990,7 +1990,7 @@ export class LinkClient {
           pollLedger.release();
         }
         if (this.lifetime !== lifetime || poll.signal.aborted) continue;
-        if (push && this.pushSession === session) this.pushSession = null;
+        if (this.activeFollow === sync) this.activeFollow = null;
         accept(news);
         if (check && this.wakeCheck === check) this.finishWake(true);
         if (check) {
@@ -2002,10 +2002,10 @@ export class LinkClient {
         // Cut short on purpose (the watched chats changed, or the app went to rest), or a session to renew: go again.
         if (poll.signal.aborted || this.resting) continue;
         if (error instanceof PeerFallback) {
-          this.pushSession = null;
+          this.activeFollow = null;
           continue;
         }
-        if (error instanceof SessionExpired) this.pushSession = null;
+        if (error instanceof SessionExpired) this.activeFollow = null;
         // Renew a forgotten session or repair a missing delta once. Repeated refusals must back off.
         if (error instanceof Retry && !retried) {
           retried = true;
