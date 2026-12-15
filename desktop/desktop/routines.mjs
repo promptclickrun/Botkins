@@ -1505,12 +1505,12 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
   const execute = async () => {
     try {
       await ws.agentWork.acquire(task, "turn", true);
-      if (task.stopped || ws.closing) return { exitCode: null, stopped: true };
+      if (task.stopped || ws.closing) return { exitCode: null, stopped: true, output: "" };
       script = runScript(text, { cwd: folder, env: { ...process.env, ...env } });
       routines.scripts.add(script);
       return await script.done;
     } catch (error) {
-      return { exitCode: null, stopped: task.stopped, error: error.message };
+      return { exitCode: null, stopped: task.stopped, error: error.message, output: "" };
     } finally {
       routines.scripts.delete(script);
       ws.agentWork.release(task);

@@ -877,7 +877,7 @@ export class Upkeep {
             return { cost, run };
           },
           askModel: (opts) =>
-            this.runPassModel(ctx, opts).then((res) => {
+            this.ws.agentWork.auxiliary(() => this.runPassModel(ctx, opts), ctx.signal).then((res) => {
               passCost += res.apiCost || 0;
               return res;
             }),

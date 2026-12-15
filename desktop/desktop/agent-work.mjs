@@ -33,13 +33,14 @@ export class AgentWork {
 
   constructor({ cores = availableParallelism(), bytes = memory(), free = available } = {}) {
     const slots = Math.max(2, Math.min(8, cores - 1, Math.floor(bytes / (512 * MiB))));
-    this.capacity = { turn: slots, helper: Math.max(2, Math.ceil(slots / 2)), router: Math.min(2, Math.ceil(slots / 2)) };
+    const small = Math.min(2, Math.ceil(slots / 2));
+    this.capacity = { turn: slots, helper: Math.max(2, Math.ceil(slots / 2)), router: small, auxiliary: small };
     this.free = free;
     this.reserve = Math.min(512 * MiB, bytes / 8);
   }
 
   limits() {
-    return this.pressured ? { turn: 2, helper: 1, router: 1 } : this.capacity;
+    return this.pressured ? { turn: 2, helper: 1, router: 1, auxiliary: 1 } : this.capacity;
   }
 
   status() {
@@ -77,10 +78,28 @@ export class AgentWork {
     return promise;
   }
 
+  // Disposable model calls (titles, workflow steps, upkeep) do not pass through
+  // Workspace.turn. A batch of new chats must not also start a model per title.
+  async auxiliary(action, signal) {
+    const task = {};
+    const cancel = () => this.cancelWaiting(task);
+    signal?.throwIfAborted();
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      await this.acquire(task, "auxiliary");
+      signal?.throwIfAborted();
+      if (this.closed) throw new Error("The host is stopping.");
+      return await action();
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      this.release(task);
+    }
+  }
+
   drain() {
     if (this.closed || !this.waiting.size) return;
     const limits = this.limits();
-    const used = { turn: 0, helper: 0, router: 0 };
+    const used = { turn: 0, helper: 0, router: 0, auxiliary: 0 };
     let automatic = 0;
     const activeRuns = new Set();
     for (const [task, slot] of this.running) {

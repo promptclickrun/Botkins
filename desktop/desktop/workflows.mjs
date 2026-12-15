@@ -4300,7 +4300,7 @@ export class Workflows {
       if (this.modelRunner) {
         return String(await this.modelRunner({ prompt: userPrompt, model: node.config?.model, node, workflow: wf, run }) ?? "");
       }
-      return await this.runOneShotModel(userPrompt, node.config?.model);
+      return await this.runOneShotModel(userPrompt, node.config?.model, run);
     };
 
     let rawText = await invoke(prompt + schemaInstruction);
@@ -4336,7 +4336,14 @@ export class Workflows {
   }
 
   /** One-shot disposable model session (same pattern as desktop/summaries.mjs), zero tools. */
-  async runOneShotModel(prompt, requestedModel) {
+  async runOneShotModel(prompt, requestedModel, run) {
+    return this.ws.agentWork.auxiliary(() => {
+      if (run.status !== "running") throw new Error("The workflow run stopped.");
+      return this.modelReply(prompt, requestedModel);
+    });
+  }
+
+  async modelReply(prompt, requestedModel) {
     const ws = this.ws;
     const choice = await resolveWorkflowModelSelection(ws, requestedModel);
     if (!choice?.model) throw new Error("No model configured for this Model step.");
@@ -4395,7 +4402,7 @@ export class Workflows {
         if (this.modelRunner) {
           return String(await this.modelRunner({ prompt: framed, model: cfg.model, node, workflow: wf, run }) ?? "");
         }
-        return await this.runOneShotModel(framed, cfg.model);
+        return await this.runOneShotModel(framed, cfg.model, run);
       };
       return await executeGithubOutputNode({
         wf,
