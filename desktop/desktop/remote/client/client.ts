@@ -496,7 +496,8 @@ function isBaseOnlyMethod(method: string): boolean {
   return false;
 }
 const DEFAULT_PEER_RETRY_MS = 15_000;
-const DEFAULT_PEER_MAX_RETRY_MS = 120_000;
+// Back off repeated failures on an unchanged network. A network change or manual retry resets this.
+const DEFAULT_PEER_MAX_RETRY_MS = 300_000;
 
 // A dropped reply doesn't tell us whether the computer already acted. Only these reads can be
 // sent again after a transport failure. A new method needs an explicit entry to be replayed.
@@ -912,6 +913,7 @@ export class LinkClient {
 
   private handlePeerDrop(peer: PeerClient, backOff: boolean) {
     if (this.activePeer?.peer !== peer) return;
+    count("linkPeerDrops");
     const current = this.activePeer;
     this.activePeer = null;
     current.unsub();
@@ -953,7 +955,9 @@ export class LinkClient {
     const controller = new AbortController();
     this.peerNegotiating = { session, controller };
     this.clearPeerRetry();
+    count("linkPeerAttempts");
     this.setPeerState("connecting");
+    let verifying = false;
     try {
       const peer = await PeerClient.connect({
         adapter: cfg.adapter,
@@ -968,6 +972,7 @@ export class LinkClient {
         },
       });
       // SCTP open is not proof that the paired host can answer a sealed request on this path.
+      verifying = true;
       try {
         const proof = await this.request<PeerConfigResponse>("link.peer.config", [], 2500, controller.signal, session, undefined, false, peer);
         if (!proof.enabled || !peer.open) throw new PeerDisabledError("Peer path unavailable");
@@ -984,6 +989,7 @@ export class LinkClient {
       this.peerRetryAfter = 0;
       const unsub = peer.onClose(() => this.handlePeerDrop(peer, true));
       this.activePeer = { session, peer, unsub };
+      count("linkPeerUpgrades");
       this.setPeerState("open");
       this.syncTransport();
       // Move the waiting relay follow onto the open WebRTC DataChannel immediately.
@@ -991,6 +997,9 @@ export class LinkClient {
     } catch (error) {
       if (this.peerNegotiating?.controller === controller) this.peerNegotiating = null;
       if (this.lifetime !== lifetime || !this.running || this.resting || this.session !== session || controller.signal.aborted) return;
+      if (verifying) count("linkPeerProofFailures");
+      else if (error instanceof Error && error.name === "AbortError") count("linkPeerTimeouts");
+      else count("linkPeerSetupFailures");
       this.peerRetryAfter = Date.now() + this.peerBackoffMs;
       this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
       this.setPeerState("failed");
@@ -1433,6 +1442,7 @@ export class LinkClient {
           if (!peer.open) this.handlePeerDrop(peer, true);
           if (!error.beforeSend || candidate || inner.aborted) throw new PeerFallback(error.beforeSend);
           // The peer declined this request before enqueueing it. Keep the channel for its other calls.
+          count("linkPeerFallbacks");
           response = await sendBase();
         }
       } else {

@@ -17,6 +17,8 @@ Keep replies live, typing responsive and warnings timely. Start by finding work 
 | Motion and glass | Use [`useMotion`](mobile/src/ui/useMotion.ts) on the phone and [`observeVisibleAnimation`](desktop/src/visibleAnimation.ts) on desktop. Check row visibility separately on the phone. Stop the loop itself when hidden. Respect Reduce Motion and Reduce Transparency. Avoid stacking live blurs over scrolling or streaming content. |
 | Inbox weather | With permission, check US warnings every minute while the phone's weather header or sheet is visible. When quiet, reuse the public station for up to 15 minutes. Get a fresh location for a warning match, station check or manual refresh. Never persist precise coordinates. [Weather tests](desktop/test/inbox-weather.test.mjs) cover movement, expiry and failed boundary lookups. |
 
+For a Link investigation, compare the `linkPeer*` metrics in two phone Energy readout exports with the switch left on. Attempts include cancelled upgrades. Upgrades count only after an encrypted test call succeeds. Setup failures, timeouts, proof failures, dropped channels and requests that fell back before sending are separate counts. Compare them with [the host's traffic counters](desktop/docs/terminal.md) over the same interval. These counters do not identify a device or record ICE candidates.
+
 ## Check a change
 
 1. Compare the base and proposed revisions with the same input, duration, device settings and network path. Try the feature in use, then leave it idle. Cover it, scroll it offscreen, background the app and return several times. Include a slow or failed request when relevant.

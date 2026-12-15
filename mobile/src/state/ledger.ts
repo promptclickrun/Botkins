@@ -60,6 +60,13 @@ export type LedgerMetric =
   | "linkDirectOpenMs"
   | "linkRelayOpens"
   | "linkRelayOpenMs"
+  | "linkPeerAttempts"
+  | "linkPeerUpgrades"
+  | "linkPeerSetupFailures"
+  | "linkPeerTimeouts"
+  | "linkPeerProofFailures"
+  | "linkPeerDrops"
+  | "linkPeerFallbacks"
   | "decryptMs"
   | "parseMs"
   | "storeCommits"
@@ -81,6 +88,8 @@ function emptyMetrics(): Record<LedgerMetric, number> {
   return {
     linkMessages: 0, linkBytes: 0, linkWakes: 0, linkWakeMs: 0, linkHedgeFailures: 0, linkWakeFailures: 0,
     linkDirectOpens: 0, linkDirectOpenMs: 0, linkRelayOpens: 0, linkRelayOpenMs: 0,
+    linkPeerAttempts: 0, linkPeerUpgrades: 0, linkPeerSetupFailures: 0, linkPeerTimeouts: 0,
+    linkPeerProofFailures: 0, linkPeerDrops: 0, linkPeerFallbacks: 0,
     decryptMs: 0, parseMs: 0, storeCommits: 0, liveActivityUpdates: 0, watchSnapshots: 0, widgetReloads: 0,
   };
 }

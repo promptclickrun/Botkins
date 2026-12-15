@@ -304,6 +304,8 @@ test("quiet follows heartbeat at 25 seconds and renew at four minutes", async (t
       await settle(() => pushes().length > 0);
     }
     assert.equal(pushes().length, 1);
+    assert.equal(link.transportStats().relay.heartbeats, 1);
+    assert.equal(link.transportStats().relay.updates, 0);
     assert.equal(session.used, first + 25_000);
     const body = Buffer.from(pushes()[0]);
     const count = Number(body.readBigUInt64BE(13));

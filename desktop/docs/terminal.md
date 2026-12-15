@@ -963,8 +963,12 @@ In any private owner chat (on Desktop or a paired phone), you can also type `/pa
 
 A phone on another network needs an address that it can reach. Use one of these:
 
-- Turn the relay on: `botkins relay on`. The host keeps one outgoing connection to `relay.botkins.app`, and the phone connects through it. The relay cannot read the messages, because the phone and the host seal them.
+- Turn the relay on: `botkins relay on`. The host keeps an active connection and a standby on `relay.botkins.app` for recovery. A paired phone can switch to a WebRTC connection while the host stays reachable through the relay. The relay cannot read the sealed messages.
 - Give the host a public name or a tailnet address: `botkins config set link.addresses server.example.com`. Then open port 47610 in your firewall. Restart the service. A phone uses the port of the link at each address, so do not map it to a different port.
+
+To see which path carries live updates, check `link.traffic.follows` in `botkins status --json`. For each device kind (`phone`, `desktop`, `browser`, `gadget`), it counts current streams over direct connections (including tailnets), WebRTC (`peer`) and the relay. `link.peer.active` counts open channels, even if they carry no stream. An open relay connection alone does not mean the phone uses it.
+
+Compare two samples from the same host process. `link.traffic.calls` counts authenticated requests by path since startup, with tailnet addresses separate from other direct addresses. `link.traffic.relay` breaks out sync calls and signaling (including offers and empty candidate polls), then counts live updates and quiet heartbeats sent on relay streams. These local counters contain no device identifiers or message content. They exclude WebSocket pings, socket opens, notifications and other Worker traffic.
 
 Manage the paired devices with these commands:
 
@@ -1399,7 +1403,7 @@ This does not protect against a person who is root on the computer while it runs
 
 **The log.** The service does not write a pairing code, a token or a key to the log. As a second defense, the log replaces text that looks like a credential with `[hidden]` before it keeps a line. A sign-in session (its page, its code, the address that you paste for a tool, and the text that you type) is never in the log.
 
-**The network.** The phone link listens on one port (47610 unless you change it). The link seals each message itself, between the phone and the host. A phone gets in only with a pairing code. With the relay on, the host makes one outgoing connection, and the relay sees only sealed messages.
+**The network.** The phone link listens on one port (47610 unless you change it). The link seals each message itself, between the phone and the host. A phone gets in only with a pairing code. With the relay on, the host opens outgoing connections, and the relay sees only sealed messages.
 
 **Updates.** The source of an update is fixed in the program. A chat, a setting or an environment variable cannot change it. The signature check uses the release key that came with the installed copy.
 

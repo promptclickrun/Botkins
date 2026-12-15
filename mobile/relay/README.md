@@ -293,10 +293,14 @@ Set these environment variables on your Cloudflare Worker (`wrangler secret put`
 
 ## Pricing notes
 
-- Hibernated sockets stay open without duration charges. A room with held requests during host recovery can incur duration for the remaining reconnect window (at most 15 seconds at 128 MB). Ordinary request and answer traffic schedules no timer and incurs zero storage reads or writes.
+- Hibernated sockets stay open without duration charges. A room with held requests during host recovery can incur duration for the remaining reconnect window (at most 15 seconds at 128 MB). The v3 request queue lives in memory, but the first pending request arms an alarm and the last answer can cancel it.
 - Seat and recovery changes write or delete durable records. Host admission also checks for and removes old pending storage. Each alarm firing counts as a request and setting an alarm counts as a row written. The room schedules an alarm only for opening heartbeat probes (at most 4), pending request expiry and liveness while requests are in flight, or recovery expiry. After the opening probes, an idle room with connected hosts and phones generates no recurring alarms.
 - Incoming WebSocket messages are billed 20 to 1: 100 messages from phones and computers count as 5 requests. Messages the relay sends are free. Opening a socket counts as one request. Protocol pings are free, and the `ping` text is answered by the runtime without waking the object.
 - Workers Logs is on. It writes one line per open, close and wake. The Free plan allows 200,000 log lines a day.
+
+To compare rollouts, use the same complete hours and group Durable Object invocations by namespace, object and type. Estimate requests as `http + alarm + hibernation / 20` before rounding. This excludes duration and storage charges. Separate `GitHubRouter` and other namespaces from `Room`. Use the time each endpoint started the new build, not the merge time.
+
+An idle socket is different from an open `link.follow`. A pushed part (`0x07`) leaves its request pending for recovery until the final answer (`0x02`). A quiet stream can therefore keep liveness alarms running. The runtime answers text pings, but sealed follow heartbeats do reach the room. Compare the host's `link.traffic` counters in `botkins status --json` with the phone's [Energy readout](../../ENERGY.md). The Worker cannot distinguish an encrypted negotiation from other calls.
 
 ## Known behavior
 

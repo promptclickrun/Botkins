@@ -709,9 +709,13 @@ Away from the host's network, a client on the relay route may optionally upgrade
 | Call | Answer |
 | --- | --- |
 | `link.peer.config()` | `{ enabled, iceServers, iceTransportPolicy?, maxChunkBytes, protocol: 1 }` |
-| `link.peer.offer({ type: "offer", sdp, candidates? })` | `{ peerId, answer: { type: "answer", sdp }, candidates }` |
+| `link.peer.offer({ type: "offer", sdp, candidates? })` | `{ peerId, answer: { type: "answer", sdp }, candidates, done? }` |
 | `link.peer.candidate({ peerId, candidates?, done? })` | `{ candidates, done }` |
 | `link.peer.close({ peerId })` | `{ closed }` |
+
+While ICE gathers addresses, the client backs off empty candidate polls and stops polling when the host reports `done`. A local candidate wakes the exchange immediately. Repeated failed upgrades on the same network back off from 15 seconds to five minutes by default. A network change or a manual retry clears that wait. Direct probes run independently.
+
+The client reserves one of the 16 in-flight peer requests for `link.follow`. A short call that cannot enter the queue can use the relay, but a burst of those calls must not move the next four minutes of live updates to it. The byte limit still applies to every request.
 
 Each host peer connection (`peerId`) is bound to `(session.id, session.deviceId)`. `link.peer.candidate` and `link.peer.close` reject calls from any other session or device. Ending a session, removing a device, or stopping the host closes its peer connections immediately.
 

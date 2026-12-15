@@ -412,8 +412,12 @@ test("a phone pairs from the terminal's code, chats with a bot and is listed, re
   assert.equal((await client.call("pair.status")).pairing, null);
   const [device] = await client.call("devices.list");
   assert.deepEqual([device.id, device.name, device.kind, device.platform], [result.device.id, "Sam's iPhone", "phone", "ios"]);
-  assert.equal((await client.call("status")).link.devices, 1);
-  assert.equal((await client.call("status")).workspace.chats, 2);
+  const status = await client.call("status");
+  assert.equal(status.link.devices, 1);
+  assert.ok(status.link.traffic.calls.direct > 0);
+  assert.equal(status.link.traffic.calls.relay, 0);
+  assert.equal(status.link.peer.active, 0);
+  assert.equal(status.workspace.chats, 2);
   assert.equal((await client.call("devices.rename", "sam's iphone", "Kitchen phone")).name, "Kitchen phone");
   await assert.rejects(client.call("devices.rename", "Nobody's", "x"), { code: "NOT_FOUND" });
   // The person behind a device is the link's own to keep: with a link that has it, it is set; without, it is said so.
