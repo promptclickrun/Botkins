@@ -9,6 +9,7 @@ import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, Button, EmptyState, Field, Group, IconTile, Loading, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
+import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { CredentialPicker, PickedCredential } from "@/features/credentials/CredentialPicker";
 import { type PickedRef, refValue, SavedValue, type Secret, SecretList, secretRecord, storedSecret } from "./Secrets";
 import { keyHeaderOf, recordTypesFor, sourceTrust, type SourceTrust } from "./shared";
@@ -193,6 +194,7 @@ function FormLabel({ children }: { children: string }) {
 function Editor({ server }: { server: McpServer | undefined }) {
   const { colors } = useTheme();
   const bgSyncSupported = useHostCapability(BACKGROUND_SYNC);
+  const selection = useInstallBots();
   const member = useHostMember();
   const canBgSync = !member && bgSyncSupported;
   const [start] = useState(() => draftOf(server));
@@ -233,9 +235,11 @@ function Editor({ server }: { server: McpServer | undefined }) {
 
   const save = async () => {
     setChecked(true);
-    if (incompleteTrust || Object.keys(problems).length) return;
+    if (incompleteTrust || Object.keys(problems).length || (isNew && (!selection.bots || !selection.current()))) return;
     setSaving(true);
-    const id = await attempt(api.saveMcpServer(inputOf(draft, server, canBgSync)), isNew ? "Tool added" : "Saved");
+    const input = inputOf(draft, server, canBgSync);
+    if (isNew) input.bots = selection.bots;
+    const id = await attempt(api.saveMcpServer(input), isNew ? "Tool added" : "Saved");
     // A typed client secret leaves the phone's memory once it was sent, whether or not that worked.
     if (draft.clientSecret) set({ clientSecret: "" });
     setSaving(false);
@@ -294,8 +298,9 @@ function Editor({ server }: { server: McpServer | undefined }) {
   const testOk = !!test.status && /^(connected|ok|ready)/i.test(test.status);
 
   return (
-    <Sheet title={isNew ? "New tool" : server.name} action={isNew ? "Add" : "Save"} onAction={() => void save()} actionDisabled={incompleteTrust || (!isNew && !changed)} actionLoading={saving}>
+    <Sheet title={isNew ? "New tool" : server.name} action={isNew ? "Add" : "Save"} onAction={() => void save()} actionDisabled={incompleteTrust || (isNew ? !selection.bots : !changed)} actionLoading={saving}>
       <Field label="Name" placeholder="linear" value={draft.name} onChangeText={(name) => set({ name })} autoCapitalize="none" autoCorrect={false} error={shown.name} returnKeyType="next" autoFocus={isNew} />
+      {isNew && <InstallBotsPicker selection={selection} busy={saving} />}
 
       <View style={{ gap: 6 }}>
         <FormLabel>Runs</FormLabel>

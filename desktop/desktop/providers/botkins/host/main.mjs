@@ -10,6 +10,7 @@ import { disk, guardWriteStream, isWriteFailure } from '../../../disk-health.mjs
 delete process.env.ELECTRON_RUN_AS_NODE;
 // A bot's shell keeps the computer's own temporary folder; the host's own files go on to the data folder.
 const shellEnv = {...process.env};
+if (process.env.BOTKINS_SHELL_SOCKET) shellEnv.BOTKINS_SOCKET = process.env.BOTKINS_SHELL_SOCKET;
 for (const key of ['TMPDIR','TMP','TEMP']) if (process.env['BOTKINS_SHELL_'+key] !== undefined) shellEnv[key] = process.env['BOTKINS_SHELL_'+key]; else delete shellEnv[key];
 for (const key of Object.keys(shellEnv)) if (key.startsWith('BOTKINS_SHELL_')) delete shellEnv[key];
 

@@ -386,6 +386,7 @@ export class NextSession extends OpenCodeSession {
       !this.sending &&
       !this.releaseAfterTurn &&
       Boolean(this.sessionId) &&
+      this.spec.botId === spec.botId &&
       this.spec.folder === spec.folder &&
       Boolean(this.spec.sourcesOnly) === Boolean(spec.sourcesOnly) &&
       codeModeEnabled(this.spec) === codeModeEnabled(spec) &&
@@ -470,7 +471,7 @@ export class NextSession extends OpenCodeSession {
         this.appliedRules = structuredClone(rules);
       }
       if (!spec.sourcesOnly) {
-        const variables = shellEnv(await provider.shellBase());
+        const variables = shellEnv(await provider.shellBase(), spec.botId);
         if (!isDeepStrictEqual(this.appliedEnv, variables)) {
           await api.put("/api/session/" + this.sessionId + "/environment", { variables });
           this.appliedEnv = variables;
@@ -728,7 +729,7 @@ export class NextSession extends OpenCodeSession {
     // Shell commands run with the person's own environment (home, git and gh settings), as on the
     // Standard engine; the engine itself stays in Botkins' folders.
     if (!this.spec.sourcesOnly) {
-      const variables = shellEnv(await this.provider.shellBase());
+      const variables = shellEnv(await this.provider.shellBase(), this.spec.botId);
       await api.put("/api/session/" + info.id + "/environment", { variables });
       this.appliedEnv = variables;
     } else {

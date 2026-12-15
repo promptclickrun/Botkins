@@ -206,15 +206,22 @@ Every other part of the workspace has commands too: chats, routines, projects, t
 
 ## Tools and skills
 
-A **tool** is something a bot can call. One that you add is an MCP server: a program that this computer starts, or a web address. A **skill** is a set of instructions that a bot reads when a task needs them. Each bot has every tool and skill that is on, unless you take one from that bot.
+A **tool** is something a bot can call. One that you add is an MCP server: a program that this computer starts, or a web address. A **skill** is a set of instructions that a bot reads when a task needs them.
+
+**Choose who gets a new item.** With no flags, a bot's shell installs it only for the calling bot (`BOTKINS_BOT_ID`). In a terminal with no bot context you must choose. Repeat `--bot <name|id>` for the exact list. The caller gets it only if listed. `--all-bots` includes every current and future bot. Do not combine these options. Use IDs from `botkins bots list` if names repeat. A missing or ambiguous bot stops the whole install.
+
+This applies to `skills add`, `install`, `upload` and `add-folder`, `tools add`, `connect` and `import`, and `marketplace install` for skills and packs. Place the options before `--` and keep them on retries. In Settings, choose one or more bots under **Use for**, or choose **All bots**. Replacing an existing skill or updating a server keeps its assignments. Use the bot's own switches to change them later.
 
 ```sh
-botkins tools add files --command npx --env API_KEY -- -y @example/files-mcp
-botkins tools add search --url https://mcp.example.com/v1 --header Authorization
-botkins tools add legacy --url https://mcp.example.com/sse --sse
+botkins tools add files --bot Nova --command npx --env API_KEY -- -y @example/files-mcp
+botkins tools add search --bot Nova --bot Pip --url https://mcp.example.com/v1 --header Authorization
+botkins tools add legacy --all-bots --url https://mcp.example.com/sse --sse
+botkins tools import servers.json --bot Pip
 botkins tools list
 botkins tools test files
-botkins skills add weekly-report --description "Use for the Friday report." --instructions-file report.md
+botkins skills add weekly-report --bot Nova --description "Use for the Friday report." --instructions-file report.md
+botkins skills upload notes.md --bot Nova --bot Pip
+botkins skills add-folder ./reports --all-bots
 botkins bots tools Nova --off search
 botkins bots tools list Nova
 botkins bots tools set Nova phone off
@@ -303,7 +310,7 @@ botkins plugins bots memory --bot Nova
 
 ## Apps (Composio)
 
-Marketplace › Apps: the apps of your own Composio account. The computer's Composio tool (the tool at `https://connect.composio.dev/mcp`) does the work with its own sign-in, so the apps you connect are the ones your bots can use. Sign it in once: Sign in with Composio in the app's window, or `botkins tools add composio --url https://connect.composio.dev/mcp` and then `botkins tools sign-in composio`.
+Marketplace › Apps: the apps of your own Composio account. The computer's Composio tool (the tool at `https://connect.composio.dev/mcp`) does the work with its own sign-in. Choose which bots can use it when you sign in with Composio in the app's window, or run `botkins tools add composio --bot Nova --url https://connect.composio.dev/mcp` and then `botkins tools sign-in composio`.
 
 ```sh
 botkins apps list gmail

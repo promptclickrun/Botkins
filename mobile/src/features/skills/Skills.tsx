@@ -1,5 +1,6 @@
 import { MenuView } from "@react-native-menu/menu";
-import { showToast, useApp } from "@/state/store";
+import { showToast } from "@/state/store";
+import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { pickSkillUpload } from "@/state/files";
 import { askReplace } from "./replaceSkill";
 import { finishSkillImport } from "./importSkill";
@@ -7,17 +8,44 @@ import { useTheme } from "@/ui";
 import { type Href, router, Stack } from "expo-router";
 import { BookOpen, Folder, FolderPlus, Plus, Puzzle, Sparkles, Terminal } from "lucide-react-native";
 import { useState } from "react";
-import { Alert, View } from "react-native";
-import type { SkillInfo } from "@/link/types";
+import { Alert, Modal, View } from "react-native";
+import type { SkillInfo, SkillUpload } from "@/link/types";
 import { refresh, useCan, useCapability, useMember, useOnline, usePart, useSkills } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { markTold, pluginHref, useComputerKey, useInstalledPlugins, useToldNotices } from "@/features/market/plugins/calls";
 import { skillsNotices } from "@/features/market/plugins/logic";
 import { Notice } from "@/features/market/plugins/parts";
-import { brand, Button, EmptyState, Field, Group, IconTile, Label, Loading, Page, Row, space, T } from "@/ui";
+import { brand, Button, EmptyState, Field, Group, IconTile, Label, Loading, Page, Row, Sheet, space, T } from "@/ui";
 import { FILTER_FROM, filterSkills, folderName, isBuiltIn, isScript, readableName, skillOrigin, skillsIn } from "./shared";
 
 const open = (name: string, kind?: "script") => router.push({ pathname: "/skills/[name]", params: { name, ...(kind && { kind }) } });
+
+function Upload({ file, close }: { file: SkillUpload; close: () => void }) {
+  const selection = useInstallBots();
+  const [busy, setBusy] = useState(false);
+  async function submit() {
+    const { bots, current } = selection;
+    if (!bots || busy) return;
+    setBusy(true);
+    try {
+      const added = await finishSkillImport(replace => api["skills.upload"]({ ...file, replace, bots }), askReplace, current);
+      if (added) {
+        showToast("Added " + added.length + (added.length === 1 ? " skill." : " skills."), "success");
+        close();
+        await refresh("skills");
+      }
+    } catch (error) { showToast(error instanceof Error ? error.message : "Upload failed.", "error"); }
+    finally { setBusy(false); }
+  }
+  return (
+    <Modal visible presentationStyle="pageSheet" animationType="slide" onRequestClose={close}>
+      <Sheet title="Upload skill" action="Upload" actionDisabled={!selection.bots} actionLoading={busy} onAction={() => void submit()} onClose={close}>
+        <T>{file.filename}</T>
+        <InstallBotsPicker selection={selection} busy={busy} />
+      </Sheet>
+    </Modal>
+  );
+}
 
 /** The skills on the computer: the person's own and the ones that ship with it, then the linked folders and plugins. */
 export default function Skills() {
@@ -31,17 +59,14 @@ export default function Skills() {
   const notMember = !useMember();
   const supportsScripts = scriptsOn && notMember;
   const {colors} = useTheme();
+  const selection = useInstallBots();
+  const [pendingFile, setPendingFile] = useState<{ file: SkillUpload; host?: string }>();
   async function upload() {
-    const host = useApp.getState().pairing?.serverId;
     try {
       const file = await pickSkillUpload();
       if (!file) return;
-      const added = await finishSkillImport(replace => api["skills.upload"]({...file, replace}), askReplace,
-        () => !!host && useApp.getState().pairing?.serverId === host && useApp.getState().link === "online");
-      if (added) {
-        showToast("Added " + added.length + (added.length === 1 ? " skill." : " skills."), "success");
-        await refresh("skills");
-      }
+      if (!selection.current()) throw new Error("Reconnect to the same computer and try again.");
+      setPendingFile({ file, host: selection.host });
     } catch (error) { showToast(error instanceof Error ? error.message : "Upload failed.", "error"); }
   }
   const canManage = useCan("skills", "manage");
@@ -114,6 +139,7 @@ export default function Skills() {
 
   return (
     <Page title="Skills" caption="What your bots know how to do" keyboard>
+      {pendingFile && pendingFile.host === selection.host && <Upload file={pendingFile.file} close={() => setPendingFile(undefined)} />}
       <Stack.Screen options={{ headerRight: canCreate ? () => <MenuView title="Add skill" actions={[{id:"create", title:"Create skill"}, ...(supportsScripts ? [{id:"script", title:"Create script command"}] : []), ...(supportsUpload && online ? [{id:"upload", title:"Upload skill"}] : [])]} onPressAction={({nativeEvent}) => nativeEvent.event === "upload" ? void upload() : nativeEvent.event === "script" ? open("new", "script") : open("new")}>
         <View accessible accessibilityRole="button" accessibilityLabel="Add skill" style={{width:44, height:44, alignItems:"center", justifyContent:"center"}}><Plus color={colors.ink} size={22} /></View>
       </MenuView> : undefined }} />

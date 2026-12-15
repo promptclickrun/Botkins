@@ -147,7 +147,7 @@ test("`botkins help --json` names every command with its usage, its arguments an
 
 test("tools.recordTypes logs only the resolved tool id after saving", { skip }, async (t) => {
   const { client } = await service(t);
-  const tool = await client.call("tools.add", { name: "planner", url: "https://planner.invalid/mcp", enabled: false });
+  const tool = await client.call("tools.add", { name: "planner", bots: "all", url: "https://planner.invalid/mcp", enabled: false });
   const recordTypes = ["calendar", "task"];
   let output = "";
   const stream = { write: (text) => void (output += text) };

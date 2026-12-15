@@ -34,6 +34,7 @@ import { profileFiles, readProfile } from "./bot-profile-files.mjs";
 import { rebuildDomainsForBot, rebuildPeopleIndexForBot } from "./people-graph.mjs";
 import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
+import { applyInstallDefaults, assignInstall } from "./link/install-bots.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
 import { helperSessionId } from "./teamwork.mjs";
@@ -2199,9 +2200,17 @@ export function readBackImportedBot(ws, importRecord) {
   const projectRefs = Array.isArray(bot.migratedProjectRefs) ? bot.migratedProjectRefs : [];
   const traces = readTracesRaw(ws, bot.id);
 
+  // Verify the target's additional off switches before comparing the source's original ones.
+  const sourceBot = { ...bot };
+  for (const field of ["skillsOff", "mcpOff"]) {
+    const added = importRecord.localOff?.[field];
+    if (!added?.length) continue;
+    if (!added.every(key => bot[field]?.includes(key))) throw new Error("The imported bot's local access changed. Review the transfer again.");
+    sourceBot[field] = bot[field].filter(key => !added.includes(key));
+  }
   return computeBundleManifest({
     version: isV2 ? CONVERT_SCHEMA_VERSION : 1,
-    bot,
+    bot: sourceBot,
     profileFiles: profileMap,
     memory,
     ...(feedTaste && { feedTaste }),
@@ -2233,7 +2242,7 @@ function writeBotProfileDirect(ws, botId, file, text) {
   }
 }
 
-function writeImportedSkill(ws, skill) {
+function writeImportedSkill(ws, skill, targetBotId, trackCreated) {
   if (!skill || typeof skill.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(skill.name)) return false;
   const base = join(ws.dir, "skills");
   mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -2242,6 +2251,7 @@ function writeImportedSkill(ws, skill) {
     // Already exists on target; keep existing skill rather than clobbering silently.
     return true;
   }
+  trackCreated(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const rootReal = realpathSync(dir);
   for (const file of skill.files ?? []) {
@@ -2253,6 +2263,7 @@ function writeImportedSkill(ws, skill) {
     mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
     writeFileSync(dest, Buffer.from(file.contentBase64, "base64"), { mode: 0o600 });
   }
+  assignInstall(ws.state, "skillsOff", [skill.name], [targetBotId]);
   return true;
 }
 
@@ -2416,6 +2427,12 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
   incomingBot.migratedPluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   incomingBot.migratedProjectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
 
+  applyInstallDefaults(ws.state, incomingBot);
+  const localOff = {};
+  for (const field of ["skillsOff", "mcpOff"]) {
+    const additions = incomingBot[field]?.filter(key => !bundle.bot[field]?.includes(key));
+    if (additions?.length) localOff[field] = additions;
+  }
   ws.state.bots.push(incomingBot);
 
   // Import chats with remapped IDs where needed to prevent collisions.
@@ -2727,7 +2744,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
   // Import custom skills.
   const importedSkillNames = [];
   for (const skill of bundle.skills ?? []) {
-    if (writeImportedSkill(ws, skill)) importedSkillNames.push(skill.name);
+    if (writeImportedSkill(ws, skill, targetBotId, trackCreated)) importedSkillNames.push(skill.name);
   }
 
   // Apply plugin enablement for plugins already installed on the target host.
@@ -2757,6 +2774,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     botName: incomingBot.name,
     bundleVersion: Number(bundle.version ?? 1),
     skillNames: importedSkillNames,
+    ...(Object.keys(localOff).length && { localOff }),
     ...(Object.keys(reverseFrameIdRemaps).length > 0 && { frameIdRemaps: reverseFrameIdRemaps }),
     schemaVersion: isV2 ? CONVERT_SCHEMA_VERSION : 1,
     manifest,

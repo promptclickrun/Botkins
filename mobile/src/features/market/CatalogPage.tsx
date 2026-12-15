@@ -9,6 +9,8 @@ import type { CatalogPreview, CatalogSkill } from "@/link/types";
 import { refresh, useCan, useCapability, useOnline, useSkills } from "@/state/hooks";
 import { api } from "@/state/link";
 import { useApp } from "@/state/store";
+import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
+import { installHost } from "@/state/unified";
 import { Button, Group, Label, Page, Row, Sheet, space, T } from "@/ui";
 import { shownText } from "@/ui/shownText";
 import { finishSkillImport } from "../skills/importSkill";
@@ -21,20 +23,20 @@ import { SearchField } from "./parts";
 export function CatalogPage() {
   const online = useOnline();
   const supported = useCapability("skills-catalog-v1");
-  const host = useApp((s) => s.pairing?.serverId);
+  const host = useApp(installHost);
   if (!online || !supported || !host)
     return (
       <Page title="Skills">
         <T>{online ? "Update the app on your computer to browse skills." : "Connect to your computer to browse skills."}</T>
       </Page>
     );
-  return <Catalog key={host} host={host} />;
+  return <Catalog key={host} />;
 }
 
 /** What a preview links to: skills.sh for a skills.sh skill, the pinned source for a featured one. */
 type Detail = { id: string; preview: CatalogPreview; link?: { label: string; url: string } };
 
-function Catalog({ host }: { host: string }) {
+function Catalog() {
   const params = useLocalSearchParams<{ q?: string; open?: string }>();
   const canInstall = useCan("skills", "create");
   const [query, setQuery] = useState(() => (typeof params.q === "string" ? params.q.slice(0, 200) : ""));
@@ -48,7 +50,7 @@ function Catalog({ host }: { host: string }) {
   const skills = useSkills();
   const builtIn = useMemo(() => builtInSkills(skills), [skills]);
   const groups = useMemo(() => featuredGroups(featured.value ?? []), [featured.value]);
-  const connected = () => useApp.getState().pairing?.serverId === host && useApp.getState().link === "online";
+  const selection = useInstallBots(detail?.preview.token);
   const searching = query.trim().length > 0;
 
   useEffect(() => {
@@ -91,8 +93,9 @@ function Catalog({ host }: { host: string }) {
     }
   }
   async function install() {
-    if (!detail) return;
-    const added = await finishSkillImport((replace) => api["skillsCatalog.install"](detail.preview.token, replace ?? []), askReplace, connected);
+    const { bots, current } = selection;
+    if (!detail || !bots) return;
+    const added = await finishSkillImport((replace) => api["skillsCatalog.install"](detail.preview.token, replace ?? [], { bots }), askReplace, current);
     if (!added) return;
     setDetail({ ...detail, preview: { ...detail.preview, installed: added[0] } });
     setRevision((n) => n + 1);
@@ -188,10 +191,11 @@ function Catalog({ host }: { host: string }) {
             title={detail.preview.name}
             onClose={() => setDetail(undefined)}
             action={detail.preview.installed ? "Open skill" : canInstall ? "Install" : undefined}
-            actionDisabled={busy}
+            actionDisabled={busy || (!detail.preview.installed && !selection.bots)}
             onAction={() => (detail.preview.installed ? open(detail.preview.installed) : void act(install))}
           >
             <T>{detail.preview.description}</T>
+            {!detail.preview.installed && canInstall && <InstallBotsPicker selection={selection} busy={busy} />}
             {!!shownSource && (
               <Group>
                 <Row title="License" value={shownSource.license} />

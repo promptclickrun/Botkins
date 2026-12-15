@@ -61,6 +61,13 @@ test("link permissions distinguish reading, adding and replacing", () => {
   assert.equal(authorize(member, team, "skillsCatalog.install", ["token"]), "");
   assert.match(authorize(member, team, "skills.upload", [{ replace: ["notes"] }]), /replace/);
   assert.match(authorize(member, team, "skillsCatalog.install", ["token", ["notes"]]), /replace/);
+  const limited = { ...team, roles: [{ id: "r", bots: ["pip"], perms: { ...perms, mcp: ["create"] } }] };
+  for (const method of ["saveSkill", "skills.upload", "skillsCatalog.install", "saveMcpServer"]) {
+    const args = (bots: string[] | "all") => method === "skillsCatalog.install" ? ["token", [], { bots }] : [{ bots }];
+    assert.equal(authorize(member, limited, method, args(["pip"])), "");
+    assert.match(authorize(member, limited, method, args(["pip", "other"])), /role/);
+    assert.match(authorize(member, limited, method, args("all")), /role/);
+  }
 });
 
 test("the demo accepts a phone upload and searches, previews and installs a skill offline", async (t) => {
@@ -76,15 +83,21 @@ test("the demo accepts a phone upload and searches, previews and installs a skil
   const pairing = await pair(localFetch, { hosts: ["127.0.0.1:" + host.port], code: host.startPairing().code }, { name: "Phone", platform: "ios" });
   const client = new LinkClient(pairing, { fetch: localFetch, onParts() {}, onState() {} });
   t.after(() => client.stop());
+  const [first, second] = backend.state.bots;
   const upload: SkillImportResult = await client.call<SkillImportResult>("skills.upload", {
+    bots: [first.id],
     filename: "Field Notes.md",
     data: Buffer.from("Write a note.").toString("base64"),
   });
   assert.deepEqual(upload.added, ["field-notes"]);
+  assert.ok(!first.skillsOff?.includes("field-notes"));
+  assert.ok(second.skillsOff.includes("field-notes"));
   const rows: CatalogSkill[] = await client.call<CatalogSkill[]>("skillsCatalog.search", "design");
   const preview: CatalogPreview = await client.call<CatalogPreview>("skillsCatalog.preview", rows[0].id);
   assert.match(preview.text, /contrast/);
-  await client.call("skillsCatalog.install", preview.token);
+  await client.call("skillsCatalog.install", preview.token, [], { bots: [second.id] });
+  assert.ok(first.skillsOff.includes(preview.name));
+  assert.ok(!second.skillsOff.includes(preview.name));
   const after: CatalogSkill[] = await client.call<CatalogSkill[]>("skillsCatalog.search", "design");
   assert.equal(after[0].installed, preview.name);
 });

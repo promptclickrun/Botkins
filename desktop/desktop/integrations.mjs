@@ -1,6 +1,5 @@
 // Skills and MCP servers for the whole app (Settings › Skills and Settings › MCP servers).
-// Every bot gets every enabled skill and server, so nothing has to be set up bot by bot.
-// A bot can turn individual ones off on its own page (bot.skillsOff, bot.mcpOff).
+// Installation and a bot's own page use the same switches (bot.skillsOff, bot.mcpOff).
 //
 // Trust: adding a local MCP server means choosing a program Botkins will run. The app's page
 // is as trusted for that as it is for the approval setting, which also lets bots run commands.
@@ -18,6 +17,7 @@
 // often hold keys, so the app's page never receives them: it sees the names only.
 export { parseSkill, slug } from "./link/skill-format.mjs";
 import { parseSkill, slug } from "./link/skill-format.mjs";
+import { assignInstall, installBots } from "./link/install-bots.mjs";
 import { templateBundle } from "./link/template-bundle.mjs";
 import { McpOAuth, REDIRECT_PORT } from "./oauth.mjs";
 import { MANIFESTS as PLUGIN_MANIFESTS } from "./plugin-reading.mjs";
@@ -513,6 +513,7 @@ export class Integrations {
   }
   saveServer(data) {
     const existing = data?.id ? this.server(data.id) : null;
+    const bots = data?.bots === undefined ? undefined : installBots(this.ws.state, data.bots);
     const id = existing?.id ?? randomUUID();
     let next;
     try {
@@ -534,7 +535,10 @@ export class Integrations {
     if (existing) {
       for (const key of Object.keys(existing)) delete existing[key];
       Object.assign(existing, { id, ...next });
-    } else this.servers.push({ id, ...next });
+    } else {
+      this.servers.push({ id, ...next });
+      if (bots) assignInstall(this.ws.state, "mcpOff", [id], bots);
+    }
     this.sweep();
     this.changed();
     return id;
@@ -650,6 +654,8 @@ export class Integrations {
     // Its catalog rows go with it (taken before it leaves the list: Composio's id depends on it).
     this.ws.mcpApps?.forget(server);
     this.ws.state.mcpServers = this.servers.filter((s) => s.id !== id);
+    const defaults = this.ws.state.newBotOff;
+    if (defaults?.mcpOff) defaults.mcpOff = defaults.mcpOff.filter(key => key !== id);
     this.sweep();
     for (const bot of this.ws.state.bots) {
       if (bot.mcpOff) bot.mcpOff = bot.mcpOff.filter((x) => x !== id);
@@ -661,8 +667,10 @@ export class Integrations {
     this.changed();
   }
   /** Adds the servers in MCP JSON (pasted, or from a file such as Claude's or VS Code's). Returns their names. */
-  importServers(json, baseDir) {
+  importServers(json, baseDir, bots) {
+    if (bots !== undefined) bots = installBots(this.ws.state, bots);
     const added = [];
+    const ids = [];
     const skipped = [];
     let parsed;
     try {
@@ -677,14 +685,16 @@ export class Integrations {
       else if (this.servers.length >= MAX_SERVERS) skipped.push(server.name);
       else {
         this.servers.push(server);
+        ids.push(server.id);
         added.push(server.name);
       }
     }
     this.sweep();
+    if (bots) assignInstall(this.ws.state, "mcpOff", ids, bots);
     if (added.length) this.changed();
     return { added, skipped };
   }
-  importServerFile(path) {
+  importServerFile(path, bots) {
     let source;
     try {
       if (statSync(path).size > 1_000_000) throw new Error("too large");
@@ -692,7 +702,7 @@ export class Integrations {
     } catch {
       throw new Error("Botkins couldn't read " + basename(path) + ".");
     }
-    return this.importServers(source, dirname(path));
+    return this.importServers(source, dirname(path), bots);
   }
   /** The servers a bot's sessions connect to, in the shape of the provider contract. */
   serversFor(bot, { liveOAuth = false } = {}) {
@@ -992,7 +1002,23 @@ export class Integrations {
       }
     };
     add(skillsIn(this.skillsDir, "botkins", this.standaloneSkills), { editable: true });
-    for (const folder of this.skillState.folders) add(skillsIn(folder.path, "folder"), { folderId: folder.id });
+    for (const folder of this.skillState.folders) {
+      const found = skillsIn(folder.path, "folder");
+      const scope = this.ws.state.newBotOff?.folders?.[folder.id];
+      if (scope) {
+        // A link can acquire more skills. Seed just the new switches, never a person's later overrides.
+        const known = new Set(scope.known);
+        const fresh = found.filter(skill => !known.has(skill.name));
+        if (fresh.length) {
+          const names = fresh.filter(skill => !seen.has(skill.name)).map(skill => skill.name);
+          assignInstall(this.ws.state, "skillsOff", names, scope.bots);
+          scope.names.push(...names);
+          scope.known.push(...fresh.map(skill => skill.name));
+          this.ws.save();
+        }
+      }
+      add(found, { folderId: folder.id });
+    }
     add(skillsIn(bundledSkills, "built-in"));
     // The command-line skill stays in the list on a host with no command, with the reason. Its switch is still the person's own.
     const noCommand = this.reachable() ? null : "Needs the botkins command line on this host.";
@@ -1104,7 +1130,8 @@ export class Integrations {
     return skill.path;
   }
   /** Creates a skill, or rewrites one of Botkins' own (`original` is its current name). */
-  saveSkill({ name, description, instructions, original }) {
+  saveSkill({ name, description, instructions, original, bots }) {
+    if (bots !== undefined) bots = installBots(this.ws.state, bots);
     const id = slug(name);
     if (!SKILL_NAME.test(id)) throw new Error("Name the skill with letters, numbers and dashes.");
     const skill = {
@@ -1124,9 +1151,17 @@ export class Integrations {
       if (this.skillState.standalone) this.skillState.standalone = this.skillState.standalone.map(entry => entry === basename(current) ? id : entry);
       for (const [entry, old] of Object.entries(this.skillState.catalog ?? {})) if (old === original) this.skillState.catalog[entry] = id;
     }
-    if (original && original !== id) this.skillState.disabled = this.skillState.disabled.map((n) => (n === original ? id : n));
+    if (original && original !== id) this.renameSkillSwitches(original, id);
+    if (!original && bots) assignInstall(this.ws.state, "skillsOff", [id], bots);
     this.changed();
     return id;
+  }
+  renameSkillSwitches(original, name) {
+    const rename = (key) => key === original ? name : key;
+    this.skillState.disabled = this.skillState.disabled.map(rename);
+    for (const bot of [...this.ws.state.bots, this.ws.state.newBotOff]) {
+      if (bot?.skillsOff) bot.skillsOff = bot.skillsOff.map(rename);
+    }
   }
   /**
    * Adds skills from a folder the person chose:
@@ -1136,7 +1171,8 @@ export class Integrations {
    * that copies it and shows what it starts (Plugins.addFolder). The
    * refusal has `code: "PLUGIN_FOLDER"` and the `folder`, so that a caller can send it there.
    */
-  addFromFolder(path) {
+  addFromFolder(path, { bots } = {}) {
+    if (bots !== undefined) bots = installBots(this.ws.state, bots);
     if (typeof path !== "string" || !isAbsolute(path)) throw new Error("Choose a folder.");
     let info;
     try {
@@ -1149,19 +1185,29 @@ export class Integrations {
     // A chosen link means the folder it points to. Links inside a skill are still not followed when copying.
     path = realpathSync(path);
     if (existsSync(join(path, "SKILL.md"))) {
-      const result = this.importSkillFolders([path], [], false);
+      const result = this.importSkillFolders([path], [], true, new Set([path]), bots);
       if (result.conflicts.length) throw new Error("A skill named " + result.conflicts[0] + " already exists.");
       return { kind: "skill", name: result.added[0] };
     }
     if (isPlugin(path)) throw Object.assign(new Error("This folder is a plugin, which can run commands on this computer. It is not added as a folder of skills."), { code: "PLUGIN_FOLDER", folder: path });
-    const count = skillsIn(path, "folder").length;
+    const found = skillsIn(path, "folder");
+    const count = found.length;
     if (!count) throw new Error("No skills found there. A skill is a folder with a SKILL.md file inside.");
-    this.addFolder(this.skillState.folders, path);
+    if (this.skillState.folders.some(f => f.path === path)) throw new Error("That folder is already linked.");
+    const existing = new Set(this.skills().map(skill => skill.name));
+    const id = this.addFolder(this.skillState.folders, path);
+    const names = found.map(skill => skill.name).filter(name => !existing.has(name));
+    if (bots) assignInstall(this.ws.state, "skillsOff", names, bots);
+    if (bots && bots !== "all") {
+      const defaults = this.ws.state.newBotOff ??= {};
+      (defaults.folders ??= {})[id] = { bots, names, known: found.map(skill => skill.name) };
+    }
     this.changed();
     return { kind: "folder", name: basename(path), count };
   }
   /** Prepare the whole batch before publishing. Keep old directories until every rename succeeds. */
-  importSkillFolders(paths, replace, enable = true, standalone = new Set()) {
+  importSkillFolders(paths, replace, enable = true, standalone = new Set(), bots) {
+    if (bots !== undefined) bots = installBots(this.ws.state, bots);
     if (lstatSync(this.skillsDir, {throwIfNoEntry:false})?.isSymbolicLink()) throw new Error("The Botkins skills folder cannot be a symbolic link.");
     const installed = this.skills();
     const names = new Set();
@@ -1227,7 +1273,10 @@ export class Integrations {
     for (const [id, name] of Object.entries(this.skillState.catalog ?? {})) if (added.includes(name) || plans.some(plan => plan.existing?.name === name)) delete this.skillState.catalog[id];
     // A skill imported over a marketplace one is no longer that listing; the listing's own install sets it again.
     for (const name of [...added, ...plans.map((plan) => plan.existing?.name)]) if (name && this.skillState.listings) delete this.skillState.listings[name];
-    if (enable) this.skillState.disabled = this.skillState.disabled.filter((name) => !added.includes(name));
+    const fresh = plans.filter(plan => !plan.existing || plan.existing.command).map(plan => plan.name);
+    for (const { existing, name } of plans) if (existing && existing.name !== name) this.renameSkillSwitches(existing.name, name);
+    if (bots) assignInstall(this.ws.state, "skillsOff", fresh, bots);
+    if (enable) this.skillState.disabled = this.skillState.disabled.filter((name) => !(bots ? fresh : added).includes(name));
     this.changed();
     return { added, conflicts: [] };
   }
@@ -1242,8 +1291,8 @@ export class Integrations {
     for (const [id, skill] of Object.entries(this.skillState.catalog ?? {})) if (skill === name) delete this.skillState.catalog[id];
     if (this.skillState.listings) delete this.skillState.listings[name];
     this.skillState.disabled = this.skillState.disabled.filter((n) => n !== name);
-    for (const bot of this.ws.state.bots) {
-      if (bot.skillsOff && !bot.bundle?.skills?.some((skill) => skill.name === name))
+    for (const bot of [...this.ws.state.bots, this.ws.state.newBotOff]) {
+      if (bot?.skillsOff && !bot.bundle?.skills?.some((skill) => skill.name === name))
         bot.skillsOff = bot.skillsOff.filter((n) => n !== name);
     }
     this.changed();
@@ -1253,6 +1302,13 @@ export class Integrations {
     if (!s.folders.some((f) => f.id === id) && !s.plugins.some((f) => f.id === id)) throw new Error("This folder is no longer linked.");
     s.folders = s.folders.filter((f) => f.id !== id);
     s.plugins = s.plugins.filter((f) => f.id !== id);
+    const scopes = this.ws.state.newBotOff?.folders;
+    const scope = scopes?.[id];
+    if (scope) {
+      delete scopes[id];
+      const remaining = new Set(this.skills().map(skill => skill.name));
+      assignInstall(this.ws.state, "skillsOff", scope.names.filter(name => !remaining.has(name)), "all");
+    }
     this.changed();
   }
   setSkillEnabled(name, enabled) {
@@ -1266,7 +1322,10 @@ export class Integrations {
   /** Which skills and servers one bot leaves out, and optional per-bot MCP exposure overrides. Unknown ids and names are dropped. */
   setBotIntegrations(botId, { skillsOff, mcpOff, mcpExposure } = {}) {
     const bot = this.ws.bot(botId);
-    const strings = (list) => (Array.isArray(list) ? [...new Set(list.filter((x) => typeof x === "string" && x && x.length <= 200))].slice(0, 500) : []);
+    const strings = (list) => {
+      if (!Array.isArray(list) || list.length > 10000 || list.some(x => typeof x !== "string" || !x || x.length > 200)) throw new Error("Check the list of tools or skills for this bot.");
+      return [...new Set(list)];
+    };
     if (skillsOff !== undefined) bot.skillsOff = strings(skillsOff);
     if (mcpOff !== undefined) bot.mcpOff = strings(mcpOff).filter((id) => this.servers.some((s) => s.id === id));
     if (mcpExposure !== undefined) {
@@ -1295,6 +1354,7 @@ export class Integrations {
    * @param turn.member  True when a team member wrote the message or the chat is a member's (accessForTurn).
    */
   skillsFor(bot, { member = false } = {}) {
+    if (this.skillState.folders.some(folder => this.ws.state.newBotOff?.folders?.[folder.id])) this.skills();
     const base = [bundledSkills];
     const privateNames = new Set(bot?.bundle?.skills?.map(({ name }) => name));
     if (existsSync(this.skillsDir)) {

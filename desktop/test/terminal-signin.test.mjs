@@ -99,7 +99,7 @@ async function world(t, serverOptions) {
     const params = new URL(back).searchParams;
     return { back, code: params.get("code"), state: params.get("state") };
   };
-  assert.equal((await botkins(["tools", "add", "words", "--url", remote.url, "--scope", "tools.read"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "words", "--all-bots", "--url", remote.url, "--scope", "tools.read"])).exit, 0);
   return { remote, dir, paths, client, running, botkins, converse, changes, everything, write, visit };
 }
 /** The last lines of a sign-in that is done, when the sign-in server names no account: the host to check it at, and the name. */
@@ -394,7 +394,7 @@ test("a sign-in that fails by another way ends the command with the failure, and
 
 test("a tool that is a program has no sign-in, and a tool that is not there is said", { skip }, async (t) => {
   const { botkins } = await world(t);
-  assert.equal((await botkins(["tools", "add", "prog", "--command", "node", "--yes", "--", "server.js"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "prog", "--all-bots", "--command", "node", "--yes", "--", "server.js"])).exit, 0);
   const refused = await botkins(["tools", "sign-in", "prog", "--start"]);
   assert.equal(refused.exit, 1);
   assert.match(refused.err, /prog is a program on this computer\. It signs in with its environment values \(`botkins tools edit`\)\./);
@@ -777,8 +777,8 @@ async function twoTools(t, env) {
   t.after(() => second.close());
   const own = await oauthMcpServer({ registration: false, staticClient: { id: "mine" } });
   t.after(() => own.close());
-  assert.equal((await env.botkins(["tools", "add", "other", "--url", second.url])).exit, 0);
-  assert.equal((await env.botkins(["tools", "add", "own", "--url", own.url, "--client-id", "mine"])).exit, 0);
+  assert.equal((await env.botkins(["tools", "add", "other", "--all-bots", "--url", second.url])).exit, 0);
+  assert.equal((await env.botkins(["tools", "add", "own", "--all-bots", "--url", own.url, "--client-id", "mine"])).exit, 0);
   const oauth = env.running.runtime.workspace.integrations.oauth;
   oauth.port = await freePort();
   return { second, own, oauth, fixed: oauth.port };

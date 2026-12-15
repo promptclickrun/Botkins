@@ -1,4 +1,5 @@
 import { teamPeople } from "./link/team.mjs";
+import { installBots } from "./link/install-bots.mjs";
 import { ownerHandlers } from "./link/team-events.mjs";
 import { reconcileTeamWork } from "./team-revocation.mjs";
 // The workspace as one running thing: the model providers, the workspace itself, the calls the
@@ -246,13 +247,14 @@ export const PEOPLE_GRAPH_CAPABILITY = "people-graph-v1";
 export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", MODELS_REFRESH, PROVIDER_CLI_UPDATE, "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_LIGHT_CONTEXT, ROUTINE_RUNS, SUBAGENT_MODELS, MODEL_FAILOVER, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PERMISSIONS_CAPABILITY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, FEED_BRIEF, GOAL_WORKSPACES, PANEL_SQLITE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, PROACTIVE_TRACES_CAPABILITY, BACKGROUND_SYNC_CAPABILITY, SELF_IMPROVEMENT, UPKEEP_CAPABILITY, CONTINUITY_CAPABILITY, MEMORY_IMPORT_CAPABILITY, TIMEZONES_CAPABILITY, PEOPLE_GRAPH_CAPABILITY, BOT_PROFILE_FILES, BOT_VOICE_CONTEXT, BOARD_MENTIONS, PROVIDER_USAGE, CHATGPT_BANKED_RESETS, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, PROJECT_COORDINATOR, DECISION_ROUTING, MODEL_ROUTER, TASK_ROLES_CAPABILITY, TASK_INTERJECT_CAPABILITY, TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY, "project-folders-v1", WORKSPACE_FILES, "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, AGENT_SENDER_CAPABILITY, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, IMAGE_GEN_CAPABILITY, USAGE_EXPORT, USAGE_COST, USAGE_RANGE];
 export const INBOX_TODOS = "inbox-todos-v1";
 const SIMULATOR_TOUCH = "simulator-touch-v1";
-CAPABILITIES.push(INBOX_TODOS, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY);
+CAPABILITIES.push(INBOX_TODOS, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, "install-bots-v1");
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
   carriedCapabilities(methods).filter(name =>
+    (name !== "install-bots-v1" || ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"].every(call => methods.has(call))) &&
     (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
@@ -639,11 +641,12 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   // copies it and shows what it starts: a plugin has no other way in. It arrives switched on, as
   // an installed plugin does (the owner's rule in desktop/plugins.mjs, NOTES).
   const addFolderOrPlugin = async (path, options) => {
+    const bots = installBots(workspace.state, options?.bots);
     try {
-      return workspace.integrations.addFromFolder(path);
+      return workspace.integrations.addFromFolder(path, { bots });
     } catch (error) {
       if (error?.code !== "PLUGIN_FOLDER" || options?.plugins === false) throw error;
-      const added = await workspace.plugins.addFolder(error.folder);
+      const added = await workspace.plugins.addFolder(error.folder, { bots });
       return { kind: "plugin", name: added.name, id: added.id, enabled: added.enabled === true };
     }
   };
@@ -679,7 +682,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       const paths = await host.dialogs.open({title: "Upload skill", properties: ["openFile"], filters: [{ name: "Skills", extensions: ["md", "zip"] }]});
       return paths?.length ? pickedSkill(paths[0]) : null;
     },
-    "skills.upload": (file) => uploadSkill(workspace.integrations, file),
+    "skills.upload": (file) => uploadSkill(workspace.integrations, { ...file, bots: installBots(workspace.state, file?.bots) }),
     "skillsCatalog.search": catalog.search,
     "skillsCatalog.preview": catalog.preview,
     "skillsCatalog.install": catalog.install,
@@ -973,9 +976,10 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     proactiveTraces: (botId, query) => workspace.proactiveTraces(botId, query),
     proactiveTrace: (botId, runId) => workspace.proactiveTrace(botId, runId),
-    // Skills and MCP servers for every bot (desktop/integrations.mjs)
+    // Skills and MCP servers (desktop/integrations.mjs)
     // A server added or edited in Settings has its tool list read now, in the background (desktop/mcp-tool-catalog.mjs).
     saveMcpServer: (data) => {
+      if (!data?.id) installBots(workspace.state, data?.bots);
       const id = workspace.integrations.saveServer(data);
       workspace.mcpApps.refresh(workspace.integrations.server(id));
       return id;
@@ -1052,18 +1056,21 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       return safe;
     },
     linkWalletAudit: (opts) => workspace.linkWallet.listAudit({ limit: opts?.limit }),
-    importMcpServers: (json) => workspace.integrations.importServers(String(json ?? "").slice(0, 1_000_000)),
-    importMcpServerFile: async () => {
+    importMcpServers: (json, options) => workspace.integrations.importServers(String(json ?? "").slice(0, 1_000_000), undefined, installBots(workspace.state, options?.bots)),
+    importMcpServerFile: async (options) => {
       const paths = await host.dialogs.open({
         title: "Import MCP servers",
         properties: ["openFile"],
         filters: [{ name: "MCP configuration", extensions: ["json"] }],
       });
-      return paths ? workspace.integrations.importServerFile(paths[0]) : null;
+      return paths ? workspace.integrations.importServerFile(paths[0], installBots(workspace.state, options?.bots)) : null;
     },
     skills: () => ({ skills: workspace.integrations.skills(), ...workspace.integrations.folders() }),
     readSkill: (name) => workspace.integrations.readSkill(name),
-    saveSkill: (data) => workspace.integrations.saveSkill(data ?? {}),
+    saveSkill: (data) => {
+      if (!data?.original) installBots(workspace.state, data?.bots);
+      return workspace.integrations.saveSkill(data);
+    },
     // A script command ("script-commands-v1", desktop/script-commands.mjs): the owner's alone. Its script is read and written whole.
     "skills.saveScript": async (data) => {
       // A name that a model provider's own command has can never run: it is refused here, not later (workspace.assertScriptName).
@@ -1073,13 +1080,13 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     "skills.readScript": (name) => workspace.integrations.readScriptCommand(name),
     removeSkill: (name) => workspace.integrations.removeSkill(name),
     setSkillEnabled: (name, enabled) => workspace.integrations.setSkillEnabled(name, enabled === true),
-    addSkillFolder: async () => {
+    addSkillFolder: async (options) => {
       const paths = await host.dialogs.open({
         title: "Add a skill, a folder of skills or a plugin",
         buttonLabel: "Add",
         properties: ["openDirectory"],
       });
-      return paths ? addFolderOrPlugin(paths[0]) : null;
+      return paths ? addFolderOrPlugin(paths[0], options) : null;
     },
     removeSkillFolder: (id) => workspace.integrations.removeFolder(id),
     revealSkill: (name) => {

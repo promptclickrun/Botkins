@@ -69,7 +69,7 @@ async function unzip(bytes) {
   }
 }
 
-export function importFiles(integrations, files, fallback, replace = [], executable = new Set()) {
+export function importFiles(integrations, files, fallback, replace = [], executable = new Set(), bots) {
   const manifests = [...files.keys()].filter((path) => path === "SKILL.md" || path.endsWith("/SKILL.md"));
   if (manifests.length > MAX_SKILLS) throw new Error("A zip can contain up to 24 skills.");
   const roots = files.has("SKILL.md") ? [""] : manifests.map(dirname);
@@ -100,13 +100,13 @@ export function importFiles(integrations, files, fallback, replace = [], executa
         standalone.add(folder);
       return folder;
     });
-    return integrations.importSkillFolders(folders, replace, true, standalone);
+    return integrations.importSkillFolders(folders, replace, true, standalone, bots);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
 }
 
-export async function uploadSkill(integrations, { filename, data, replace } = {}) {
+export async function uploadSkill(integrations, { filename, data, replace, bots } = {}) {
   checkPath(filename);
   if (filename.includes("/") || !/\.(md|zip)$/i.test(filename)) throw new Error("Choose a .md or .zip file.");
   if (typeof data !== "string" || data.length > (MAX_UPLOAD * 4) / 3) throw new Error("Choose a skill file of up to 3 MiB.");
@@ -114,5 +114,5 @@ export async function uploadSkill(integrations, { filename, data, replace } = {}
   if (bytes.toString("base64") !== data) throw new Error("Invalid skill file data.");
   const extension = extname(filename);
   const { files, executable } = extension.toLowerCase() === ".md" ? { files: new Map([["SKILL.md", bytes]]) } : await unzip(bytes);
-  return importFiles(integrations, files, basename(filename, extension), replace, executable);
+  return importFiles(integrations, files, basename(filename, extension), replace, executable, bots);
 }

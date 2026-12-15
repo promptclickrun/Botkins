@@ -227,7 +227,7 @@ class ClaudeSession extends ProviderSession {
     const baseEnv = await provider.env();
     return {
       cwd: spec.folder,
-      env: { ...baseEnv, ENABLE_TOOL_SEARCH: "false" },
+      env: { ...baseEnv, BOTKINS_BOT_ID: spec.botId, ENABLE_TOOL_SEARCH: "false" },
       ...(binary && { pathToClaudeCodeExecutable: binary }),
       model: this.model.model,
       ...(info?.supportsFastMode && this.model.fastMode === "fast" && { settings: { fastMode: true } }),

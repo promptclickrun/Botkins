@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
-import { seedApp } from "./starter.mjs";
+import { readPersistedWorkspace, readPersistedWorkspaceText, seedApp } from "./starter.mjs";
 import { oauthMcpServer } from "./oauth-server.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-int-ui-"));
@@ -41,8 +41,8 @@ const pick = (path) =>
   app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, path);
-const stored = () => JSON.parse(readFileSync(join(dir, "app", "data", "workspace.json"), "utf8"));
-const workspaceText = () => readFileSync(join(dir, "app", "data", "workspace.json"), "utf8");
+const stored = () => readPersistedWorkspace(join(dir, "app", "data"));
+const workspaceText = () => readPersistedWorkspaceText(join(dir, "app", "data"));
 const vaultText = () => readFileSync(join(dir, "app", "data", "vault.json"), "utf8");
 const isRef = (value) => typeof value === "string" && /^vault:[0-9a-f-]{36}$/.test(value);
 const vaultIds = () => Object.keys(JSON.parse(vaultText()).entries);
@@ -52,7 +52,7 @@ async function nowhere(secret, what) {
   assert.ok(!JSON.stringify(await snap()).includes(secret), what + " reached the page's state");
   assert.ok(!JSON.stringify(await credentials()).includes(secret), what + " is in the credentials list");
   assert.ok(!(await page.content()).includes(secret), what + " is in the page");
-  assert.ok(!workspaceText().includes(secret), what + " is in workspace.json");
+  assert.ok(!workspaceText().includes(secret), what + " is in the workspace");
   assert.ok(!vaultText().includes(secret), what + " is readable in vault.json");
 }
 const oauth = await oauthMcpServer({ registration: false, staticClient: { id: "approved-desktop" } });
@@ -81,11 +81,11 @@ try {
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  const openSettingsPage = async (name) => {
-    const search = settings.getByRole("searchbox", { name: "Search settings" });
+  const openSettingsPage = async (name, dialog = settings) => {
+    const search = dialog.getByRole("searchbox", { name: "Search settings" });
     await search.fill(name);
     await search.press("Enter");
-    await settings.getByRole("heading", { name, level: 2, exact: true }).first().waitFor();
+    await dialog.getByRole("heading", { name, level: 2, exact: true }).first().waitFor();
   };
 
   // 1. Skills: create, edit, switch off and on, add from folders, unlink, remove.
@@ -99,9 +99,13 @@ try {
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("release-notes");
   await sheet.getByRole("textbox", { name: "When to use it" }).fill("Use when writing release notes.");
   await sheet.getByRole("textbox", { name: /^Instructions/ }).fill("# Release notes\n\nGroup the changes by area.");
+  await expect(sheet.getByRole("button", { name: "Create skill" })).toBeDisabled();
+  await sheet.getByRole("checkbox", { name: "Pip" }).check();
+  await sheet.getByRole("checkbox", { name: "Scout" }).check();
   await sheet.getByRole("button", { name: "Create skill" }).click();
   await expect(sheet).toHaveCount(0);
-  await expect(settings.getByRole("status")).toHaveText("Created the skill release-notes.");
+  assert.deepEqual((await snap()).bots.filter(bot => !bot.skillsOff?.includes("release-notes")).map(bot => bot.name).sort(), ["Pip", "Scout"]);
+  await expect(settings.getByRole("status").filter({ hasText: "Created the skill" })).toHaveText("Created the skill release-notes.");
   await expect(settings.getByRole("switch", { name: "release-notes", exact: true })).toBeChecked();
   let skill = (await skills()).skills.find((s) => s.name === "release-notes");
   assert.equal(skill.editable, true);
@@ -135,7 +139,10 @@ try {
   writeFileSync(join(lib, "my-skill", "SKILL.md"), "---\nname: my-skill\ndescription: A linked test skill.\n---\n\nDo the thing.\n");
   await pick(lib);
   await settings.getByRole("button", { name: "Add from folder…" }).first().click();
-  await expect(settings.getByRole("status")).toHaveText("Linked Team skills (1 skill).");
+  const folderSheet = page.getByRole("dialog", { name: "Add skills from folder" });
+  await folderSheet.getByRole("checkbox", { name: /All bots/ }).check();
+  await folderSheet.getByRole("button", { name: "Choose folder…" }).click();
+  await expect(settings.getByRole("status").filter({ hasText: "Linked Team skills" })).toHaveText("Linked Team skills (1 skill).");
   await expect(settings.locator(".int-item", { hasText: "my-skill" })).toContainText("Team skills");
   const linked = settings.locator("section.set-group", { has: page.getByRole("heading", { name: "Linked folders" }) });
   await expect(linked).toContainText("1 skill");
@@ -144,7 +151,9 @@ try {
   writeFileSync(join(solo, "SKILL.md"), "---\nname: solo-skill\ndescription: A copied test skill.\n---\n\nDo one thing well.\n");
   await pick(solo);
   await settings.getByRole("button", { name: "Add from folder…" }).first().click();
-  await expect(settings.getByRole("status")).toHaveText("Added the skill solo-skill.");
+  await folderSheet.getByRole("checkbox", { name: /All bots/ }).check();
+  await folderSheet.getByRole("button", { name: "Choose folder…" }).click();
+  await expect(settings.getByRole("status").filter({ hasText: "Added the skill" })).toHaveText("Added the skill solo-skill.");
   let list = await skills();
   assert.equal(list.folders.length, 1);
   assert.equal(list.skills.find((s) => s.name === "solo-skill").origin, "botkins");
@@ -189,11 +198,15 @@ try {
   await sheet.getByRole("button", { name: "Add variable" }).click();
   await sheet.getByLabel("Variable 1 name").fill("API_KEY");
   await sheet.getByLabel("Variable 1 value").fill("secret-123");
+  await expect(sheet.getByRole("button", { name: "Add server" })).toBeDisabled();
+  await sheet.getByRole("checkbox", { name: "Pip" }).check();
+  await sheet.getByRole("checkbox", { name: "Scout" }).check();
   await sheet.getByRole("button", { name: "Add server" }).click();
   await expect(sheet).toHaveCount(0);
-  await expect(settings.getByRole("status").first()).toHaveText("Added local-tools.");
+  await expect(settings.getByRole("status").filter({ hasText: "Added local-tools" })).toHaveText("Added local-tools.");
   let state = await snap();
   let server = state.mcpServers.find((s) => s.name === "local-tools");
+  assert.deepEqual(state.bots.filter(bot => !bot.mcpOff?.includes(server.id)).map(bot => bot.name).sort(), ["Pip", "Scout"]);
   assert.deepEqual(server.env, ["API_KEY"]);
   assert.deepEqual(server.args, ["server.js", "--verbose"]);
   assert.ok(!JSON.stringify(state).includes("secret-123"), "a secret value reached the page");
@@ -251,6 +264,7 @@ try {
   await settings.getByRole("button", { name: "Add server" }).first().click();
   sheet = page.getByRole("dialog", { name: "Add MCP server" });
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("bad name!");
+  await sheet.getByRole("checkbox", { name: /All bots/ }).check();
   await sheet.getByRole("textbox", { name: "Command" }).fill("node");
   await sheet.getByRole("button", { name: "Add server" }).click();
   await expect(sheet.getByRole("alert")).toContainText("letters, numbers, dashes or underscores");
@@ -265,6 +279,7 @@ try {
   // Import pasted JSON: two new servers and one that already exists.
   await settings.getByRole("button", { name: "Import…" }).first().click();
   sheet = page.getByRole("dialog", { name: "Import MCP servers" });
+  await sheet.getByRole("checkbox", { name: /All bots/ }).check();
   await sheet.getByRole("textbox", { name: /^MCP JSON/ }).fill(
     JSON.stringify({
       mcpServers: {
@@ -276,7 +291,7 @@ try {
   );
   await sheet.getByRole("button", { name: "Import", exact: true }).click();
   await expect(sheet).toHaveCount(0);
-  await expect(settings.getByRole("status").first()).toHaveText("Added github and docs. Skipped local-tools (a server with that name exists).");
+  await expect(settings.getByRole("status").filter({ hasText: "Added github" })).toHaveText("Added github and docs. Skipped local-tools (a server with that name exists).");
   state = await snap();
   assert.deepEqual(state.mcpServers.map((s) => s.name), ["local-tools", "github", "docs"]);
   await nowhere("ghp-test-secret", "an imported token");
@@ -289,13 +304,14 @@ try {
     await expect(settings.locator(".int-item", { hasText: "github" }).locator(".int-note")).not.toContainText("Connecting", { timeout: 30000 });
     console.log("Live test: " + (await settings.locator(".int-item", { hasText: "github" }).locator(".int-note").innerText()));
   }
-  console.log("MCP servers: added with a secret the page never sees (a vault reference in workspace.json), edited keeping it, switched off and on, imported, removed.");
+  console.log("MCP servers: added with a vault reference, edited keeping it, switched off and on, imported, removed.");
 
   // 4. A remote server with an API key in a header of its own, then switched to Bearer, then to None.
   const row = (name) => settings.locator(".int-item", { has: page.getByText(name, { exact: true }) });
   await settings.getByRole("button", { name: "Add server" }).first().click();
   sheet = page.getByRole("dialog", { name: "Add MCP server" });
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("tickets");
+  await sheet.getByRole("checkbox", { name: /All bots/ }).check();
   await sheet.getByRole("radio", { name: "Remote server" }).click();
   await sheet.getByRole("textbox", { name: "URL" }).fill("https://tickets.example.com/mcp");
   await sheet.getByRole("combobox", { name: /^Sign in/ }).selectOption({ label: "API key or token" });
@@ -353,6 +369,7 @@ try {
   await settings.getByRole("button", { name: "Add server" }).first().click();
   sheet = page.getByRole("dialog", { name: "Add MCP server" });
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("words");
+  await sheet.getByRole("checkbox", { name: /All bots/ }).check();
   await sheet.getByRole("radio", { name: "Remote server" }).click();
   await sheet.getByRole("textbox", { name: "URL" }).fill(oauth.url);
   await sheet.getByRole("combobox", { name: /^Sign in/ }).selectOption({ label: "Sign in with your browser (OAuth)" });
@@ -391,7 +408,7 @@ try {
   if (shots) await shot("mcp-signing-in");
   await oauth.browser(authorize);
   await expect(row("words").locator(".int-auth")).toHaveText(/Signed in/);
-  await expect(settings.getByRole("status").first()).toHaveText("Signed in to words.");
+  await expect(settings.getByRole("status").filter({ hasText: "Signed in to words" })).toHaveText("Signed in to words.");
   words = (await snap()).mcpServers.find((s) => s.name === "words");
   assert.equal(words.auth.signedIn, true);
   assert.equal(words.auth.canRenew, true);
@@ -504,10 +521,14 @@ try {
   console.log("Pip's memory saved and cleared on Pip's page.");
 
   // 10. An older "open Memory" (Settings' Memory tab) lands on the bot page's Memory.
+  await page.locator(".profile-back").click();
+  await expect(panel).toHaveCount(0);
   await page.evaluate(() => window.botkins.setBotMemory("pip", "Likes tea.\nShips on Fridays."));
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: { tab: "Memory", botId: "pip" } })));
   await expect(page.locator(".bot-settings-panel").getByRole("textbox", { name: "Pip's memory" })).toHaveValue(/^Likes tea.\nShips on Fridays.\n?$/);
   console.log("Memory opens on Pip's page.");
+  await page.locator(".profile-back").click();
+  await expect(panel).toHaveCount(0);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
 
   // 11. Screenshots at the minimum window size.
@@ -541,18 +562,17 @@ try {
   await size(1190, 830);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const again = page.getByRole("dialog", { name: "Settings" });
-  const tabAgain = (name) => again.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name, exact: true });
-  await tabAgain("Credentials").click();
+  await openSettingsPage("Credential Vault", again);
   await expect(again.getByRole("alert")).toContainText("The file that holds your credentials can't be read.");
   await expect(again.getByText("No saved credentials")).toHaveCount(0);
   assert.equal((await credentials()).locked, "damaged");
   await shot("credentials-locked");
   await again.getByRole("button", { name: "Reset vault…" }).click();
   await page.getByRole("dialog", { name: "Reset the vault?" }).getByRole("button", { name: "Reset vault" }).click();
-  await expect(again.getByRole("status")).toHaveText("The vault was reset. Enter keys and sign in again in MCP servers.");
+  await expect(again.getByRole("status").filter({ hasText: "The vault was reset" })).toHaveText("The vault was reset. Enter keys and sign in again in MCP servers.");
   await expect(again.getByText("No saved credentials")).toBeVisible();
   assert.equal((await credentials()).locked, undefined);
-  await tabAgain("MCP servers").click();
+  await openSettingsPage("MCP servers", again);
   await expect(again.locator(".int-item", { has: page.getByText("github", { exact: true }) })).toContainText("GITHUB_TOKEN has no saved value. Enter it again.");
   console.log("A vault that can't be read: Credentials says so; Reset vault asks, then starts an empty vault and servers ask for their values.");
 

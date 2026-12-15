@@ -24,8 +24,7 @@ try {
   const button = (n) => page.getByRole("button", { name: n, exact: true });
   await atHome(page);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560));
-  // The sample MCP server is added once for every bot, as Settings › MCP servers › Import does.
-  const imported = await page.evaluate((json) => window.botkins.importMcpServers(json), readFileSync(data.mcp, "utf8"));
+  const imported = await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(data.mcp, "utf8"));
   assert.deepEqual(imported.added, ["botkins-sample"]);
   await button("New chat").click();
   await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();

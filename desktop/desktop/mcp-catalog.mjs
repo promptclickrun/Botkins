@@ -29,6 +29,7 @@
 // A stdio entry starts a program, so it is added only with `confirm` equal to the exact line shown.
 
 import { MCP_CATALOG_METHODS } from "./link/methods.mjs";
+import { installBots } from "./link/install-bots.mjs";
 
 export const MCP_CATALOG_CAPABILITY = "mcp-catalog-v1";
 export { MCP_CATALOG_METHODS };
@@ -281,6 +282,7 @@ export function mcpCatalog(getIntegrations) {
           ...(entry.auth === "oauth" && !(existing?.auth?.type === "oauth") && { oauth: {} }),
         };
       }
+      if (!existing || options.bots !== undefined) data.bots = installBots(integrations.ws.state, options.bots);
       const serverId = integrations.saveServer(data);
       const after = integrations.publicServers().find((server) => server.id === serverId);
       const signedIn = after?.auth?.type === "oauth" && after.auth.signedIn && !after.auth.needsSignIn;

@@ -9,6 +9,7 @@ import { searchToolkits } from "@/composio/catalog";
 import { type BotsAccess, type Toolkit, useBotsAccess, useComposio } from "@/composio/store";
 import { useOnline } from "@/state/hooks";
 import { showToast } from "@/state/store";
+import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { AppLogo, Button, EmptyState, Group, IconTile, Mascot, Page, radius, Row, space, T, useTheme } from "@/ui";
 import { SectionHead } from "./catalogParts";
 import { AppRow, AppTile, RowSkeleton, SearchField, TileSkeleton } from "./parts";
@@ -75,6 +76,7 @@ function BotsCard() {
   const online = useOnline();
   const busy = useComposio((state) => state.botsBusy);
   const enable = useComposio((state) => state.enableForBots);
+  const selection = useInstallBots();
   if (access === "unknown") return null;
   if (access === "ready")
     return (
@@ -82,7 +84,7 @@ function BotsCard() {
         <CheckCircle2 size={22} color={colors.success} strokeWidth={2.3} />
         <View style={{ flex: 1, gap: 1 }}>
           <T variant="subhead" weight="700" color="success">
-            Your bots can use these apps
+            Connected for assigned bots
           </T>
           <T variant="footnote" color="success">
             Works in new chats
@@ -92,21 +94,20 @@ function BotsCard() {
     );
   const look = ACCESS[access];
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingLeft: space.lg, paddingRight: space.md, paddingVertical: space.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
-      <IconTile icon={Bot} size={36} />
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <T variant="callout" weight="600" numberOfLines={1}>
-          Your bots
-        </T>
-        <T variant="footnote" color="muted" numberOfLines={2}>
-          {online ? look.line : "Can't reach your computer"}
-        </T>
+    <View style={{ gap: space.md }}>
+      {access === "setup" && <InstallBotsPicker selection={selection} busy={busy} />}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingLeft: space.lg, paddingRight: space.md, paddingVertical: space.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
+        <IconTile icon={Bot} size={36} />
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <T variant="callout" weight="600" numberOfLines={1}>Your bots</T>
+          <T variant="footnote" color="muted" numberOfLines={2}>{online ? look.line : "Can't reach your computer"}</T>
+        </View>
+        {look.action ? (
+          <Button title={look.action} accessibilityLabel={look.label} size="sm" loading={busy} disabled={!online || (access === "setup" && !selection.bots)} onPress={() => void enable(selection.bots, selection.current)} />
+        ) : (
+          <ActivityIndicator color={colors.muted} />
+        )}
       </View>
-      {look.action ? (
-        <Button title={look.action} accessibilityLabel={look.label} size="sm" loading={busy} disabled={!online} onPress={() => void enable()} />
-      ) : (
-        <ActivityIndicator color={colors.muted} />
-      )}
     </View>
   );
 }

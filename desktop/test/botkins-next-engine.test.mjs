@@ -571,9 +571,10 @@ test("two chats on Claude at different speeds each reach their own gateway route
 
 test("a Next session's shell commands get the person's own environment; the engine's own settings stay out", async (t) => {
   const { provider, log } = await nextSetup(t);
-  const session = await provider.openSession(spec());
+  const session = await provider.openSession(spec({ botId: "pip" }));
   await session.send({ prompt: "Hi" });
   const [created] = log.sessions.values();
+  assert.equal(created.environment.BOTKINS_BOT_ID, "pip");
   assert.equal(created.environment.HOME, "/home/person");
   assert.equal(created.environment.PATH, "/usr/bin");
   assert.equal(created.environment.OPENCODE_CONFIG, undefined);

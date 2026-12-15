@@ -124,11 +124,11 @@ test("a catalog skill installs every file at its pinned blob, for chosen bots on
 test("a shared install records the listing, and installing it again is its update", async (t) => {
   const { ws, id, v2 } = await setup(t);
   const review = await v2.skillPreview("speaker-notes@" + id);
-  assert.deepEqual((await v2.skillInstall(review.token)).added, ["speaker-notes"]);
+  assert.deepEqual((await v2.skillInstall(review.token, { bots: "all" })).added, ["speaker-notes"]);
   assert.deepEqual(ws.integrations.skillState.listings["speaker-notes"].version, "1.2.0");
   assert.equal(ws.integrations.skillState.listings["speaker-notes"].catalog, id);
   const again = await v2.skillPreview("speaker-notes@" + id);
-  assert.deepEqual((await v2.skillInstall(again.token)).conflicts, [], "its own listing replaces itself");
+  assert.deepEqual((await v2.skillInstall(again.token, { bots: "all" })).conflicts, [], "its own listing replaces itself");
 });
 
 test("a symbolic link or a path that leaves the folder refuses the skill", async (t) => {
@@ -204,7 +204,7 @@ test("`botkins marketplace install` refuses with no terminal unless given --yes 
   assert.equal(calls.includes("market.skillInstall"), false, "nothing was installed");
   const { commit } = (await v2.skillPreview(skill)).listing;
   assert.equal(await main(["marketplace", "install", skill, "--yes", "--revision", "0".repeat(40)], io), 1, "another commit is refused");
-  assert.equal(await main(["marketplace", "install", skill, "--yes", "--revision", commit], io), 0);
+  assert.equal(await main(["marketplace", "install", skill, "--yes", "--revision", commit, "--all-bots"], io), 0);
   assert.ok(calls.includes("market.skillInstall"));
 });
 

@@ -603,6 +603,7 @@ function fileArgs(method, args) {
     case "addProjectFolder":
     case "addSkillFolderAt":
       if (!folderPath(first)) refuse("Choose a folder.");
+      if (method === "addSkillFolderAt" && args[1]?.bots !== undefined) return [first, { bots: pluginBots(args[1].bots) }];
       return [first];
     default:
       return null;
@@ -815,6 +816,7 @@ function catalogArgs(method, args) {
   if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id)) refuse("Choose an app from the catalog.");
   const given = plain(options) ? options : {};
   const out = {};
+  if (given.bots !== undefined) out.bots = pluginBots(given.bots);
   if (given.keys !== undefined) {
     if (!plain(given.keys) || Object.keys(given.keys).length > 8) refuse("Invalid keys.");
     for (const [name, value] of Object.entries(given.keys)) {

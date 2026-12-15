@@ -11,6 +11,7 @@ import type { McpCatalogEntry } from "@/link/types";
 import { useCan, useMember, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
+import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { Button, EmptyState, Group, Label, Loading, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
 import { SecretField } from "../credentials/shared";
@@ -69,13 +70,16 @@ function Entry({ entry }: { entry: McpCatalogEntry }) {
   const [busy, setBusy] = useState(false);
   const [signing, setSigning] = useState(false);
   const [toggling, setToggling] = useState<boolean>();
+  const selection = useInstallBots(entry.id);
+  const ready = online && (entry.added || !!selection.bots);
 
   const send = async (confirmed: boolean) => {
+    if (!ready || !selection.current()) return showToast("Reconnect to the same computer and try again.", "error");
     const typed = keys;
     // The field is cleared as the key leaves: it is sent once, and never kept on the phone.
     setKeys({});
     setBusy(true);
-    const result = await attempt(api["mcpCatalog.add"](entry.id, addOptions(entry, typed, confirmed)));
+    const result = await attempt(api["mcpCatalog.add"](entry.id, { ...addOptions(entry, typed, confirmed), ...(!entry.added && { bots: selection.bots }) }));
     setBusy(false);
     if (!result) return;
     setChanging(false);
@@ -111,14 +115,14 @@ function Entry({ entry }: { entry: McpCatalogEntry }) {
           editable={!busy}
         />
       ))}
-      <Button title="Save" wide loading={busy} disabled={!online || (first ? !keysFilled(entry, keys) : !Object.values(keys).some((value) => value.trim()))} onPress={add} />
+      <Button title="Save" wide loading={busy} disabled={!ready || (first ? !keysFilled(entry, keys) : !Object.values(keys).some((value) => value.trim()))} onPress={add} />
       {!first && <Button title="Cancel" variant="ghost" wide onPress={() => (setKeys({}), setChanging(false))} />}
     </View>
   );
 
   let actions;
   if (!owner) actions = <T variant="footnote" color="muted" center>Only the owner of your computer can add apps</T>;
-  else if (!entry.added) actions = plan.kind === "key" ? keyForm(true) : <Button title={plan.label} wide size="lg" loading={busy || signing} disabled={!online} accessibilityLabel={plan.label + " " + entry.name} onPress={add} />;
+  else if (!entry.added) actions = plan.kind === "key" ? keyForm(true) : <Button title={plan.label} wide size="lg" loading={busy || signing} disabled={!ready} accessibilityLabel={plan.label + " " + entry.name} onPress={add} />;
   else if (changing || entry.commandChanged) actions = keyForm(!!entry.commandChanged);
 
   // A program on the computer: its exact line, what it gets, its package and license, before the yes.
@@ -173,6 +177,7 @@ function Entry({ entry }: { entry: McpCatalogEntry }) {
         </View>
       )}
 
+      {owner && !entry.added && <InstallBotsPicker selection={selection} busy={busy} />}
       {entry.added && (
         <Group>
           {canManage && !!entry.serverId && <Row title={(toggling ?? entry.enabled !== false) ? "On" : "Off"} toggled={toggling ?? entry.enabled !== false} disabled={toggling !== undefined || !online} onToggle={(on) => void toggle(on)} />}

@@ -1534,6 +1534,7 @@ export class PiProvider extends ModelProvider {
     // Sources-only runs change CLI flags/allowlist: restart when sourcesOnly mode or its declared bridge schema set changes.
     const key = hash([
       spec.folder,
+      spec.botId,
       described.providers,
       spec.temporary,
       !!spec.sourcesOnly,
@@ -1594,6 +1595,7 @@ export class PiProvider extends ModelProvider {
     const args = this.launchArgs(live, spec, target, wanted, packages);
     const env = await cliEnv({
       ...this.tmpEnv(),
+      BOTKINS_BOT_ID: spec.botId,
       PI_CODING_AGENT_DIR: live.agentDir,
       PI_SKIP_VERSION_CHECK: "1",
       PI_TELEMETRY: "0",

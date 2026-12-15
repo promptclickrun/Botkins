@@ -122,6 +122,7 @@ async function fakeOpenCode(t, play = async (turn) => turn.say("ok")) {
       if (request.method === "DELETE") return log.sessions.delete(m[1]), send(204);
     }
     if ((m = match("/api/session/([^/]+)/model"))) return (log.sessions.get(m[1]).model = body.model), send(204);
+    if ((m = match("/api/session/([^/]+)/environment"))) return (log.sessions.get(m[1]).environment = body.variables), send(204);
     if ((m = match("/api/experimental/session/([^/]+)/instructions/entries/([^/]+)"))) return log.instructions.set(m[1], body.value), send(204);
     if ((m = match("/api/session/([^/]+)/fork"))) {
       const info = { id: "ses_" + ++seq, forkedFrom: m[1], before: body.before };
@@ -325,6 +326,9 @@ test("an end event fills only the missing part of a streamed answer after an int
 });
 
 test("a turn creates a session in the bot's folder, streams the reply and its work, and reports what it used", async (t) => {
+  const previous = process.env.BOTKINS_SOCKET;
+  process.env.BOTKINS_SOCKET = "trial";
+  t.after(() => { if (previous === undefined) delete process.env.BOTKINS_SOCKET; else process.env.BOTKINS_SOCKET = previous; });
   const { provider, log, sent } = await setup(t, async (turn) => {
     const bridge = [...log.mcp.keys()].find((name) => name.startsWith(BRIDGE_PREFIX));
     turn.emit("session.reasoning.delta", { assistantMessageID: "m1", ordinal: 0, delta: "Looking" });
@@ -347,6 +351,7 @@ test("a turn creates a session in the bot's folder, streams the reply and its wo
   });
   const session = await provider.openSession(
     spec({
+      botId: "nova",
       handlers: {},
       tools: [defineTool("wiki_search", { description: "Search", parameters: { type: "object", properties: {} }, handler: () => "ok" })],
       mcpServers: { crm: { type: "http", url: "https://crm.example/mcp", headers: { "X-Key": "k" } }, files: { type: "stdio", command: "npx", args: ["files"], env: { A: "1" }, workingDirectory: "/srv" } },
@@ -360,6 +365,7 @@ test("a turn creates a session in the bot's folder, streams the reply and its wo
   assert.equal(text, "Let me look.\n\nIt is in a.txt.");
 
   const [created] = [...log.sessions.values()];
+  assert.equal(created.environment.BOTKINS_BOT_ID, "nova");
   assert.deepEqual([created.location, created.model, created.agent], [{ directory: "/work" }, { providerID: "google", id: "gemini-pro", variant: "high" }, "build"], "the bot brings its own role; the person's default agent is not used");
   const bridgeName = [...log.mcp.keys()].find((name) => name.startsWith(BRIDGE_PREFIX));
   assert.match(bridgeName, /^botkins-[0-9a-f]{16}$/);

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, lstatSync, rmSync } from "node:fs";
 import { conversations, makeMainChat, retireMainChat } from "./link/main-chat.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
+import { applyInstallDefaults } from "./link/install-bots.mjs";
 import { textField } from "./panels.mjs";
 import { nextLook } from "./looks.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
@@ -132,6 +133,7 @@ export class Agents {
         origin: this.origin(agent),
         ...(person !== "owner" && { createdBy: person }),
       };
+      applyInstallDefaults(this.state, bot);
       made.push(bot);
     }
     this.state.bots.push(...made);

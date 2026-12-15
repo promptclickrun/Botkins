@@ -98,7 +98,7 @@ try {
     assert.equal((await page.evaluate(() => window.botkins.addSkillFolder())).kind, kind);
   }
   assert.deepEqual(
-    (await page.evaluate((json) => window.botkins.importMcpServers(json), readFileSync(fixtures.mcp, "utf8"))).added,
+    (await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(fixtures.mcp, "utf8"))).added,
     ["botkins-sample"],
   );
   // A bot's Apps & Skills are on its page: "Capabilities" opens Almanac's page there.

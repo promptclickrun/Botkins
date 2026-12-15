@@ -65,6 +65,7 @@ import { defineTool, Providers } from "./providers/index.mjs";
 import { ProviderCliUpdates } from "./providers/cli-updates.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
+import { applyInstallDefaults } from "./link/install-bots.mjs";
 import { Plugins } from "./plugins.mjs";
 import { pluginTools } from "./plugin-tools.mjs";
 import { commandNames, matchScriptCommand, RESERVED_COMMANDS, runScriptCommand, scriptChoice, scriptCommandTools } from "./script-commands.mjs";
@@ -909,7 +910,7 @@ export class Workspace {
               this.notify();
             },
           });
-    // Skills and MCP servers for every bot, each bot's memory, bot-to-bot help and message mentions
+    // Per-bot skills, MCP servers and memory, bot-to-bot help and message mentions
     // (desktop/integrations.mjs, memory.mjs, teamwork.mjs, mentions.mjs)
     this.integrations = new Integrations(this);
     this.plugins = new Plugins(this);
@@ -1397,7 +1398,7 @@ export class Workspace {
     if (announce) this.notify();
   }
   snapshot() {
-    const { feedBriefs: _feedBriefs, ...restState } = this.state;
+    const { feedBriefs: _feedBriefs, newBotOff: _newBotOff, ...restState } = this.state;
     const shownRuns = this.state.runs.filter(run => !hiddenRun(run));
     return {
       ...restState,
@@ -2177,6 +2178,7 @@ export class Workspace {
       ));
     }
     if (bundle?.skills) this.integrations.installBotSkills(bot);
+    applyInstallDefaults(this.state, bot);
     this.state.bots.splice(index, 0, bot);
     this.state.chats.push(...chats);
     try {
@@ -5461,6 +5463,7 @@ export class Workspace {
     }
     const sessionSpec = {
       sessionId: providerSessionId,
+      ...(!access.member && !access.agent && !channelRestricted && { botId: bot.id }),
       established: providerEstablished,
       // While Botkins still has the conversation to tell the session (tellSession), the provider
       // isn't to tell it again from the history.
@@ -5503,7 +5506,7 @@ export class Workspace {
       // Personal live parts (tools, preferences, people, domains, synthesis, memory) in §5.3 cache-warm order.
       context: composePersonalContext(prompt.record.parts),
       tools,
-      // Skills and MCP servers come from Settings and apply to every bot (desktop/integrations.mjs).
+      // Skills and MCP servers reflect this bot's switches in Settings.
       skills: allowSkills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
       mcpServers,
       // A remote MCP server that signs in with OAuth gets its token from the vault when it asks.

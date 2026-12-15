@@ -29,8 +29,8 @@ export function remoteWindow({ remote, host, local }) {
     fetch: host.fetch ?? globalThis.fetch,
   });
   const dialogs = remoteDialogs({ bind: () => remote.bind(), dialogs: host.dialogs, documents: () => host.paths.documents(), pdf: (html) => host.pdf(html) });
-  // Unified mode: usage export dialogs run locally on this computer while fetching the export from a specific pooled host.
-  const unifiedUsageDialogs = (hostId) =>
+  // Local dialogs in Unified mode must stay bound to the selected computer.
+  const unifiedDialogs = (hostId) =>
     remoteDialogs({ bind: () => remote.bindHost(hostId), dialogs: host.dialogs, documents: () => host.paths.documents(), pdf: (html) => host.pdf(html) });
   // The computer each pending call was begun on: "local" for this one, else the computer's id. A call started on one
   // computer is never started, ended or told about on another.
@@ -74,7 +74,7 @@ export function remoteWindow({ remote, host, local }) {
   }
   /** The view the window saw when the person acted: refused once the window shows another computer or view. */
   const sameView = (selection) => Number.isInteger(selection) && selection === remote.selection;
-  async function answer(name, args) {
+  async function answer(name, args, settingsHost) {
     const using = remote.inUse();
     // A click on the microphone or Live voice belongs to the view it was made in: the first step names that view, and a
     // switch in the time the window spent reading settings or making a chat refuses it before anything is bound or sent.
@@ -82,6 +82,8 @@ export function remoteWindow({ remote, host, local }) {
       throw new Error(name === "beginLiveVoice" ? SWITCHED : DICTATION_SWITCHED);
     }
     if (using && Object.hasOwn(DIALOG_CALLS, name)) return dialogs[name](args);
+    const target = using?.id ?? (settingsHost && settingsHost !== "local" && remote.isUnified() ? settingsHost : "local");
+    if (!using && target !== "local" && (name === "pickSkillUpload" || name === "importMcpServerFile")) return unifiedDialogs(target)[name](args);
     // Before the window opens the microphone it binds the call: to the computer shown now, the chat and the chosen provider.
     if (name === "beginLiveVoice") {
       if (!using) {
@@ -180,8 +182,9 @@ export function remoteWindow({ remote, host, local }) {
     // A skill file holds the computer it was picked on ("local" for this one): its upload and replace step go there or nowhere.
     if (name === "skills.upload" && args[0] && typeof args[0] === "object" && "hostId" in args[0]) {
       const { hostId: picked, ...file } = args[0];
-      if ((using?.id ?? "local") !== picked) throw new Error(PICKED_ELSEWHERE);
-      return picked === "local" ? local(name, [file]) : remote.call(name, [file]);
+      if (target !== picked) throw new Error(PICKED_ELSEWHERE);
+      if (picked === "local") return local(name, [file]);
+      return using ? remote.call(name, [file]) : remote.bindHost(picked).call(name, [file]);
     }
     if (name === "pickSkillUpload" && !using) {
       const file = await local(name, args);
@@ -191,7 +194,7 @@ export function remoteWindow({ remote, host, local }) {
       const scoped = parseScopedId(args[0]);
       if (scoped) {
         // Unified Mode remote bot: pick the ZIP on this computer and upload chunks directly to that host.
-        return unifiedUsageDialogs(scoped.hostId).pickMemoryImportZip([scoped.rawId]);
+        return unifiedDialogs(scoped.hostId).pickMemoryImportZip([scoped.rawId]);
       }
       const file = await local(name, args);
       return file && { ...file, hostId: "local" };
@@ -238,12 +241,12 @@ export function remoteWindow({ remote, host, local }) {
         return { handled: true, value: await (using ? remote.call(name, request) : local(name, request)) };
       }
       if (name === "previewLiveVoice") return { handled: true, value: await previewVoice(args, settingsHost) };
-      const value = await answer(name, args);
+      const value = await answer(name, args, settingsHost);
       return value === NOT_MINE ? { handled: false } : { handled: true, value };
     },
     /** Runs a usage export dialog locally while fetching the export payload from a specific unified remote host. */
     async exportUsageForHost(hostId, name, args) {
-      return unifiedUsageDialogs(hostId)[name](args);
+      return unifiedDialogs(hostId)[name](args);
     },
   };
 }

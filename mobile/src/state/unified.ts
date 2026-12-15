@@ -936,7 +936,14 @@ const PEOPLE_GRAPH_HOST_METHODS = new Set([
 ]);
 
 const RECIPE_DRAFT_METHODS = new Set(["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"]);
+export const INSTALL_METHODS = new Set([
+  "saveSkill", "skills.upload", "addSkillFolderAt", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
+  "saveMcpServer", "importMcpServers", "mcpCatalog.add",
+]);
 const SETTINGS_HOST_METHODS = new Set([
+  ...INSTALL_METHODS,
+  "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder", "skillsCatalog.preview", "skillsCatalog.search", "skillsCatalog.featured",
+  "mcpCatalog.list", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "link.adoptMcpSignIn",
   ...RECIPE_DRAFT_METHODS,
   // The computer's own app: what it runs and its updates. Settings shows the chosen computer's
   // name and version (its `meta`), so "Update" must update that computer and no other.
@@ -972,12 +979,10 @@ const SETTINGS_HOST_METHODS = new Set([
   "deleteChatSection",
   "addProject",
   "addProjectFolder",
-  "saveMcpServer",
   "deleteMcpServer",
   "toggleMcpServer",
   "setBackgroundSync",
   "setSourceRecordTypes",
-  "saveSkill",
   "deleteSkill",
   "toggleSkill",
   "saveCredential",
@@ -1033,9 +1038,7 @@ const SETTINGS_HOST_METHODS = new Set([
   "market.catalog",
   "market.skillImage",
   "market.skillPreview",
-  "market.skillInstall",
   "market.packPreview",
-  "market.packInstall",
   "market.templatePreview",
   "market.templateInstall",
   "market.recipeList",
@@ -1178,6 +1181,10 @@ export function activeSettingsHostId(input: {
   return input.unified ? (input.settingsHost ?? input.primaryHostId) : input.primaryHostId;
 }
 
+export function installHost(state: { unified: boolean; settingsHostId: string | null; pairing?: { serverId: string } | null }) {
+  return activeSettingsHostId({ unified: state.unified, settingsHost: state.settingsHostId, primaryHostId: state.pairing?.serverId ?? null }) ?? undefined;
+}
+
 /** Host-scoped capability resolution (never leaks primary capabilities onto a secondary unified host). */
 export function resolveHostCapability(input: {
   name: string;
@@ -1239,6 +1246,12 @@ export function routeMobileCall(
 ): MobileRouteResult {
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
+  // The picker returns this computer's own ids. Never interpret pasted JSON, skill text or a key as a route.
+  if (INSTALL_METHODS.has(method)) {
+    const hostId = ctx.settingsHostId ?? ctx.primaryId;
+    if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
+    return { kind: "single", hostId, args };
+  }
   // A draft and its review stay on the selected computer. Form text is never a route.
   if (RECIPE_DRAFT_METHODS.has(method)) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;

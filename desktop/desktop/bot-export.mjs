@@ -465,10 +465,10 @@ export async function importAgent(ws, text, { name, scripts = false } = {}) {
     }
     const servers = ws.state.mcpServers ?? [];
     const patch = {};
-    if (agent.tools?.skillsOff) patch.skillsOff = agent.tools.skillsOff;
+    if (agent.tools?.skillsOff) patch.skillsOff = [...(bot.skillsOff ?? []), ...agent.tools.skillsOff];
     if (agent.mcpServers) {
       const wanted = new Set(agent.mcpServers.map((item) => item.toLowerCase()));
-      patch.mcpOff = servers.filter((server) => !wanted.has(String(server.name ?? "").toLowerCase())).map((server) => server.id);
+      patch.mcpOff = servers.filter((server) => bot.mcpOff?.includes(server.id) || !wanted.has(String(server.name ?? "").toLowerCase())).map((server) => server.id);
     }
     if (agent.mcpExposure) {
       patch.mcpExposure = Object.fromEntries(Object.entries(agent.mcpExposure).map(([serverName, value]) => [servers.find((server) => String(server.name).toLowerCase() === serverName.toLowerCase())?.id, value]).filter(([serverId]) => serverId));
@@ -532,4 +532,3 @@ export function previewView(preview) {
     ...(preview.harnessDiffers && { harnessDiffers: preview.harnessDiffers }),
   };
 }
-

@@ -5,6 +5,7 @@ import { Alert, View } from "react-native";
 import type { SkillDetail, SkillInfo } from "@/link/types";
 import { refresh, useCan, useOnline, useSkills } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { Badge, EmptyState, Field, Group, IconTile, Loading, Row, Sheet, useTheme } from "@/ui";
 import ScriptEditor from "./ScriptEditor";
 import { canEdit, isScript, readableName } from "./shared";
@@ -53,6 +54,7 @@ export default function SkillEditor() {
 }
 
 function Editor({ info, detail }: { info?: SkillInfo; detail?: SkillDetail }) {
+  const selection = useInstallBots();
   const { colors } = useTheme();
   const [start] = useState(() => detail ?? EMPTY);
   const [draft, setDraft] = useState(start);
@@ -70,10 +72,12 @@ function Editor({ info, detail }: { info?: SkillInfo; detail?: SkillDetail }) {
 
   const save = async () => {
     setChecked(true);
-    if (problems.name || problems.instructions) return;
+    if (problems.name || problems.instructions || (isNew && (!selection.bots || !selection.current()))) return;
+    const target = info ? { original: info.name } : selection.bots && { bots: selection.bots };
+    if (!target) return;
     setSaving(true);
     const saved = await attempt(
-      api.saveSkill({ name: draft.name.trim(), description: draft.description.trim(), instructions: draft.instructions, ...(info && { original: info.name }) }),
+      api.saveSkill({ name: draft.name.trim(), description: draft.description.trim(), instructions: draft.instructions, ...target }),
       isNew ? "Skill created" : "Saved",
     );
     if (saved === undefined) return setSaving(false);
@@ -102,7 +106,7 @@ function Editor({ info, detail }: { info?: SkillInfo; detail?: SkillDetail }) {
   return (
     <Sheet
       title={isNew ? "New skill" : readableName(info.name)}
-      {...(editable && { action: isNew ? "Create" : "Save", onAction: () => void save(), actionDisabled: !changed, actionLoading: saving })}
+      {...(editable && { action: isNew ? "Create" : "Save", onAction: () => void save(), actionDisabled: !changed || (isNew && !selection.bots), actionLoading: saving })}
     >
       {!editable && (
         <View style={{ alignItems: "center" }}>
@@ -123,6 +127,7 @@ function Editor({ info, detail }: { info?: SkillInfo; detail?: SkillDetail }) {
         autoFocus={isNew}
       />
       <Field label="Description" placeholder="When a bot should use it" value={draft.description} onChangeText={(description) => set({ description })} editable={editable} returnKeyType="next" />
+      {isNew && <InstallBotsPicker selection={selection} busy={saving} />}
       <Field
         label="Instructions"
         placeholder={"# Steps\n\n1. …"}

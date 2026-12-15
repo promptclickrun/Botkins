@@ -604,6 +604,15 @@ export class OpenCodeSession extends ProviderSession {
   }
   /** Gives the session the bot's instructions: OpenCode's instructions entry, written on every turn. */
   async instruct(api, info) {
+    if (this.spec.botId && !this.spec.sourcesOnly && process.env.BOTKINS_SOCKET) {
+      try {
+        await api.put("/api/session/" + info.id + "/environment", { variables: { BOTKINS_BOT_ID: this.spec.botId } });
+      } catch (error) {
+        // Older external OpenCode servers have no session environment. The CLI will require --bot.
+        if (error.status !== 404 && error.status !== 405) throw error;
+        console.warn("OpenCode doesn't support a session environment. Use --bot for Botkins installs.");
+      }
+    }
     await api.put("/api/experimental/session/" + info.id + "/instructions/entries/" + INSTRUCTIONS_KEY, { value: this.spec.instructions + this.skills.instructions + (this.spec.context ?? "") });
   }
 

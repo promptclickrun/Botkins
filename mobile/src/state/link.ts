@@ -33,6 +33,7 @@ import {
   rescopeMobileResult,
   resolveMergedSpaceTarget,
   resolvePrimaryHostChange,
+  INSTALL_METHODS,
   routeMobileCall,
   scopeId,
   scopePartsForHost,
@@ -162,6 +163,8 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
   return { pairing: state.pairings.find((pairing) => pairing.serverId === serverId), link: null, route: null, parts: {} };
 }
 function guardHostCall(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
+  if (INSTALL_METHODS.has(method) && args.some(arg => arg && typeof arg === "object" && "bots" in arg) && !caps?.includes("install-bots-v1"))
+    return { args, reject: new LinkError("remote", "Update the app on your computer to choose bots.") };
   if (activeDemo && (method.startsWith("link.device.") || method.startsWith("link.push."))) {
     return { args, reject: new LinkError("closed", "Phone access isn't available in the demo.") };
   }

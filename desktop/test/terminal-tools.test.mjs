@@ -31,20 +31,26 @@ async function service(t) {
   const paths = terminalPaths({ root: join(dir, "r"), env: {} });
   mkdirSync(paths.root, { recursive: true });
   writeFileSync(paths.config, JSON.stringify({ link: { port: await freePort(), announce: false } }));
-  const running = await startService({ paths, version: "9.9.9", trial: true });
+  const start = () => startService({ paths, version: "9.9.9", trial: true });
+  let running = await start();
+  const restart = async () => {
+    await running.stop("restart");
+    running = await start();
+    return running.runtime.workspace;
+  };
   t.after(async () => {
     await running.stop("the test ended");
     rmSync(dir, { recursive: true, force: true });
   });
   const client = controlClient(paths.socket, { timeout: 40_000 });
-  const botkins = async (argv, { input = "", tty = false } = {}) => {
+  const botkins = async (argv, { input = "", tty = false, env = {} } = {}) => {
     let out = "";
     let err = "";
     const stdin = Readable.from(input ? [input] : []);
     stdin.isTTY = tty;
     // (Real streams: a question at a terminal is asked through one.)
     const sink = (take) => new Writable({ write: (chunk, _encoding, done) => (take(String(chunk)), done()) });
-    const exit = await main(argv, { stdout: sink((text) => void (out += text)), stderr: sink((text) => void (err += text)), stdin, env: {}, client });
+    const exit = await main(argv, { stdout: sink((text) => void (out += text)), stderr: sink((text) => void (err += text)), stdin, env, client });
     return { exit, out, err, json: () => JSON.parse(out) };
   };
   const put = (name, value) => {
@@ -54,9 +60,95 @@ async function service(t) {
   };
   const changes = async () => (await client.call("logs.read", { tail: 400 })).entries.map((entry) => entry.text).filter((text) => text.includes("Changed from the command line")).map((text) => text.split("Changed from the command line: ")[1]);
   const everything = () => [readPersistedWorkspaceText(paths.dataDir), readFileSync(paths.logFile, "utf8")].join("\n");
-  return { dir, paths, client, botkins, put, changes, everything, running };
+  return { dir, paths, client, botkins, put, changes, everything, running, restart };
 }
 const SECRET = "sk-VALUE-that-must-not-show";
+
+test("new skills and servers go only to the caller or the exact selection, across restarts", { skip }, async t => {
+  const { client, botkins, restart, running, put, paths } = await service(t);
+  const add = name => client.call("bots.add", { name });
+  const a = await add("Nova"), b = await add("Ray"), c = await add("Orbit");
+  const run = async (...args) => {
+    const result = await botkins(args, { env: { BOTKINS_BOT_ID: a.id } });
+    assert.equal(result.exit, 0, result.err);
+  };
+  const cases = [
+    ["solo", [], [a]],
+    ["pair", ["--bot", "ray", "--bot", c.id], [b, c]],
+    ["together", ["--bot", a.id, "--bot", "Orbit", "--bot", c.id], [a, c]],
+    ["everyone", ["--all-bots"], [a, b, c]],
+  ];
+  for (const [name, flags] of cases) {
+    await run("skills", "add", name, "--description", "Use for notes.", "--instructions", "Write notes.", ...flags);
+    await run("tools", "add", name, "--url", "https://example.test/" + name, ...flags);
+  }
+  const check = async (ws, bots) => {
+    for (const { id } of bots) {
+      const bot = ws.bot(id);
+      const view = await client.call("bots.tools", id);
+      const servers = ws.integrations.serversFor(bot);
+      const skills = ws.integrations.skillsFor(bot);
+      for (const [name, , selected] of cases) {
+        const on = name === "everyone" || selected.some(item => item.id === id);
+        assert.equal(view.skills.find(s => s.name === name).on, on, bot.name + ": skill " + name);
+        assert.equal(view.tools.find(s => s.name === name).on, on, bot.name + ": tool " + name);
+        assert.equal(!skills.disabled.includes(name), on);
+        assert.equal(Object.hasOwn(servers, name), on);
+      }
+    }
+  };
+  await check(running.runtime.workspace, [a, b, c]);
+  await run("skills", "edit", "pair", "--description", "For a summary.");
+  await run("tools", "edit", "pair", "--url", "https://example.test/new");
+  await run("skills", "upload", put("extra.md", "Use this skill"), "--bot", "Ray");
+  await run("tools", "import", put("servers.json", { mcpServers: { solo: { url: "https://example.test/skip" }, extra: { url: "https://example.test/new" } } }), "--yes", "--bot", "Ray");
+  const folder = join(paths.dataDir, "folders-home", "reports");
+  mkdirSync(join(folder, "linked"), { recursive: true });
+  writeFileSync(join(folder, "linked", "SKILL.md"), "Make a report.");
+  await run("skills", "add-folder", folder);
+  await run("tools", "connect", "deepwiki");
+  const ws = await restart();
+  const later = await add("Later");
+  await check(ws, [a, b, c, later]);
+  for (const { id } of [a, b, c, later]) {
+    const bot = ws.bot(id);
+    assert.equal(!ws.integrations.skillsFor(bot).disabled.includes("extra"), id === b.id);
+    assert.equal(Object.hasOwn(ws.integrations.serversFor(bot), "extra"), id === b.id);
+    assert.equal(!ws.integrations.skillsFor(bot).disabled.includes("linked"), id === a.id);
+    assert.equal(Object.hasOwn(ws.integrations.serversFor(bot), "deepwiki"), id === a.id);
+  }
+  await run("bots", "skills", "Ray", "--on", "solo", "--off", "pair");
+  await run("bots", "tools", "Ray", "--on", "solo", "--off", "pair");
+  for (const rows of ["skills", "tools"]) {
+    const view = (await botkins(["bots", rows, "Ray", "--json"])).json()[rows];
+    assert.equal(view.find(item => item.name === "solo").on, true);
+    assert.equal(view.find(item => item.name === "pair").on, false);
+    assert.equal((await client.call("bots.tools", c.id))[rows].find(item => item.name === "pair").on, true);
+  }
+});
+
+test("missing, mixed, empty or ambiguous selections never publish any part of an install", { skip }, async t => {
+  const { client, botkins, running } = await service(t);
+  const { id } = await client.call("bots.add", { name: "Nova" });
+  await client.call("bots.add", { name: "Ray" });
+  await client.call("bots.add", { name: "RAY" });
+  for (const command of [["skills", "add", "draft", "--description", "d", "--instructions", "i"], ["tools", "add", "draft", "--url", "https://example.test/"]]) {
+    assert.match((await botkins(command)).err, /--bot/);
+    assert.notEqual((await botkins(command, { env: { BOTKINS_BOT_ID: "missing" } })).exit, 0);
+    for (const flags of [["--bot="], ["--bot", id, "--all-bots"], ["--bot", id, "--bot", "missing"], ["--bot", id, "--bot", "ray"]]) {
+      const result = await botkins([...command, ...flags], { env: { BOTKINS_BOT_ID: id } });
+      assert.notEqual(result.exit, 0, command[0] + " " + flags.join(" "));
+    }
+  }
+  const api = running.runtime.handlers;
+  for (const bots of [undefined, null, [], "", [id, "missing"]]) {
+    assert.throws(() => api.saveSkill({ name: "draft", description: "d", instructions: "i", bots }), /Choose/);
+    assert.throws(() => api.saveMcpServer({ name: "draft", type: "http", url: "https://example.test/", bots }), /Choose/);
+    assert.throws(() => api.importMcpServers('{"mcpServers":{"draft":{"url":"https://example.test/"}}}', { bots }), /Choose/);
+  }
+  assert.equal(api.skills().skills.some(skill => skill.name === "draft"), false);
+  assert.deepEqual(await client.call("tools.list"), []);
+});
 
 test("a tool that starts a program is shown first and needs a yes; its values go in by a file and never come out", { skip }, async (t) => {
   const { botkins, put, client, everything, running } = await service(t);
@@ -67,7 +159,7 @@ test("a tool that starts a program is shown first and needs a yes; its values go
     close: async () => {},
   });
   // The program's own arguments come after "--", so that one may start with a dash.
-  const add = (...more) => ["tools", "add", "files", "--command", "npx", "--env", "API_KEY", ...more, "--", "-y", "@example/files server"];
+  const add = (...more) => ["tools", "add", "files", "--all-bots", "--command", "npx", "--env", "API_KEY", ...more, "--", "-y", "@example/files server"];
   // With no terminal there is nobody to ask: the command shows what would run, fails, and names the flag.
   const asked = await botkins(add());
   assert.equal(asked.exit, 2);
@@ -82,7 +174,7 @@ test("a tool that starts a program is shown first and needs a yes; its values go
   const added = await botkins(add("--yes", "--secrets", put("values.json", { env: { API_KEY: SECRET } })));
   assert.equal(added.exit, 0, added.err);
   assert.match(added.err, /npx -y "@example\/files server"/);
-  assert.match(added.out, /^Added files\. Every bot has it now/);
+  assert.match(added.out, /^Added files\./);
   const [tool] = (await botkins(["tools", "list", "--json"])).json();
   assert.deepEqual([tool.name, tool.kind, tool.enabled, tool.runs, tool.env, tool.headers], ["files", "command", true, ["npx", "-y", "@example/files server"], ["API_KEY"], []]);
   // The names of its values are shown. The value is nowhere: not in an answer, not in the workspace's file, not in the log.
@@ -90,12 +182,12 @@ test("a tool that starts a program is shown first and needs a yes; its values go
   assert.match(show.out, /Starts: npx -y "@example\/files server"\nEnvironment values: API_KEY/);
   for (const text of [show.out, added.out, added.err, JSON.stringify(await client.call("tools.list")), everything()]) assert.equal(text.includes(SECRET), false);
   // The values from standard input, and one asked for at a terminal without being shown.
-  const piped = await botkins(["tools", "add", "second", "--command", "node", "--env", "TOKEN", "--yes", "--secrets", "-"], { input: JSON.stringify({ env: { TOKEN: SECRET } }) });
+  const piped = await botkins(["tools", "add", "second", "--all-bots", "--command", "node", "--env", "TOKEN", "--yes", "--secrets", "-"], { input: JSON.stringify({ env: { TOKEN: SECRET } }) });
   assert.equal(piped.exit, 0, piped.err);
-  const typed = await botkins(["tools", "add", "third", "--command", "node", "--env", "TOKEN", "--yes"], { input: SECRET + "\n", tty: true });
+  const typed = await botkins(["tools", "add", "third", "--all-bots", "--command", "node", "--env", "TOKEN", "--yes"], { input: SECRET + "\n", tty: true });
   assert.equal(typed.exit, 0, typed.err);
   assert.equal((typed.out + typed.err).includes(SECRET), false);
-  assert.equal((await botkins(["tools", "add", "broken", "--command", "node", "--env", "TOKEN", "--yes", "--secrets", put("other.json", { env: { OTHER: "x" } })])).exit, 2, "a file with a value for another name and none for this one");
+  assert.equal((await botkins(["tools", "add", "broken", "--all-bots", "--command", "node", "--env", "TOKEN", "--yes", "--secrets", put("other.json", { env: { OTHER: "x" } })])).exit, 2, "a file with a value for another name and none for this one");
 
   // Changing what it starts: shown and asked again, and the stored value must be given again, because it would go somewhere new.
   const moved = (...more) => ["tools", "edit", "files", ...more, "--", "-y", "@example/other"];
@@ -144,7 +236,7 @@ test("a tool that starts a program is shown first and needs a yes; its values go
 test("a tool on the web takes its header by name, and a file of tools is shown before it is added", { skip }, async (t) => {
   const { botkins, put, client, changes, everything } = await service(t);
   // A web address starts nothing here: no question.
-  const web = await botkins(["tools", "add", "search", "--url", "https://mcp.example.com/v1", "--header", "Authorization", "--secrets", "-"], { input: JSON.stringify({ headers: { Authorization: "Bearer " + SECRET } }) });
+  const web = await botkins(["tools", "add", "search", "--all-bots", "--url", "https://mcp.example.com/v1", "--header", "Authorization", "--secrets", "-"], { input: JSON.stringify({ headers: { Authorization: "Bearer " + SECRET } }) });
   assert.equal(web.exit, 0, web.err);
   const shown = (await botkins(["tools", "show", "search", "--json"])).json();
   assert.deepEqual([shown.kind, shown.url, shown.headers, shown.auth.type, "runs" in shown], ["web", "https://mcp.example.com/v1", ["Authorization"], "header", false]);
@@ -167,7 +259,7 @@ test("a tool on the web takes its header by name, and a file of tools is shown b
   // Every tool of the file is listed, a web address too, and the question counts what was listed.
   assert.match(asked.err, /^This file adds these 2 tools:\n {2}notes: uvx notes-mcp --dir \/srv\/notes\n {6}with the environment values NOTES_KEY\n {2}remote: reaches https:\/\/remote\.example\.com\/mcp\nOne of them starts a program on this computer, as the user that runs Botkins\. [^\n]*\nLeft out, because the name is taken: search\.\n/);
   assert.deepEqual((await botkins(["tools", "list", "--json"])).json().map((tool) => tool.name), ["search"]);
-  const done = await botkins(["tools", "import", file, "--yes"]);
+  const done = await botkins(["tools", "import", file, "--all-bots", "--yes"]);
   assert.match(done.out, /Added notes, remote\. Left out: search \(the name is taken, or the limit of 50 tools is reached\)\./);
   assert.deepEqual((await botkins(["tools", "show", "notes", "--json"])).json().env, ["NOTES_KEY"]);
   assert.equal((await botkins(["tools", "import", put("bad.json", "{")])).exit, 1);
@@ -177,7 +269,7 @@ test("a tool on the web takes its header by name, and a file of tools is shown b
   assert.equal(webAsked.exit, 2);
   assert.match(webAsked.err, /^This file adds this tool:\n {2}piped: reaches https:\/\/piped\.example\.com\/\n {6}with the headers X-Key\n/);
   assert.equal(webAsked.err.includes(SECRET), false);
-  assert.equal((await botkins(["tools", "import", "-", "--yes"], { input: webOnly })).exit, 0);
+  assert.equal((await botkins(["tools", "import", "-", "--all-bots", "--yes"], { input: webOnly })).exit, 0);
   // Nothing new in the file: nothing is asked.
   assert.match((await botkins(["tools", "import", "-"], { input: webOnly })).out, /Nothing to add: each name in the file is taken \(piped\)\./);
   assert.equal((await botkins(["tools", "forget-approvals"])).exit, 0);
@@ -189,10 +281,10 @@ test("a tool on the web takes its header by name, and a file of tools is shown b
 
 test("skills are added, changed, turned off and removed, and one bot's tools and skills are its own", { skip }, async (t) => {
   const { botkins, put, client } = await service(t);
-  assert.match((await botkins(["skills", "add", "weekly-report", "--description", "Use for the Friday report.", "--instructions-file", put("report.md", "# Weekly report\n\nList what shipped.")])).out, /^Added weekly-report\./);
-  assert.equal((await botkins(["skills", "add", "from-pipe", "--description", "Use when asked.", "--instructions-file", "-"], { input: "Do it." })).exit, 0);
+  assert.match((await botkins(["skills", "add", "weekly-report", "--all-bots", "--description", "Use for the Friday report.", "--instructions-file", put("report.md", "# Weekly report\n\nList what shipped.")])).out, /^Added weekly-report\./);
+  assert.equal((await botkins(["skills", "add", "from-pipe", "--all-bots", "--description", "Use when asked.", "--instructions-file", "-"], { input: "Do it." })).exit, 0);
   assert.equal((await botkins(["skills", "add", "none", "--description", "x"])).exit, 2);
-  assert.match((await botkins(["skills", "add", "!!!", "--description", "x", "--instructions", "y"])).err, /Name the skill with letters, numbers and dashes\./);
+  assert.match((await botkins(["skills", "add", "!!!", "--all-bots", "--description", "x", "--instructions", "y"])).err, /Name the skill with letters, numbers and dashes\./);
   const list = (await botkins(["skills", "list", "--json"])).json();
   assert.deepEqual(list.skills.filter((skill) => skill.origin === "botkins").map((skill) => [skill.name, skill.enabled]).sort(), [["from-pipe", true], ["weekly-report", true]]);
   assert.match((await botkins(["skills", "show", "weekly-report"])).out, /weekly-report\nUse for the Friday report\.\n\n# Weekly report\n\nList what shipped\./);
@@ -206,7 +298,7 @@ test("skills are added, changed, turned off and removed, and one bot's tools and
   assert.match((await botkins(["skills", "disable", "weekly-report"])).out, /weekly-report is off\./);
   assert.match((await botkins(["skills", "enable", "weekly-report"])).out, /weekly-report is on\./);
   // A folder outside the person's home folder is not one to choose, in the app's own words.
-  assert.match((await botkins(["skills", "add-folder", "/etc"])).err, /Only folders in your home folder or on a plugged-in disk can be chosen from here/);
+  assert.match((await botkins(["skills", "add-folder", "/etc", "--all-bots"])).err, /Only folders in your home folder or on a plugged-in disk can be chosen from here/);
   assert.match((await botkins(["skills", "folders"])).out, /No folders are linked/);
   assert.equal((await botkins(["skills", "remove-folder", "nope"])).exit, 1);
   assert.equal(typeof (await botkins(["folders", "--json"])).json().path, "string");
@@ -214,7 +306,7 @@ test("skills are added, changed, turned off and removed, and one bot's tools and
   // One bot's own: a tool and a skill taken from it, and given back.
   await client.call("bots.add", { name: "Nova" });
   await client.call("bots.add", { name: "Orbit" });
-  await botkins(["tools", "add", "search", "--url", "https://mcp.example.com/v1"]);
+  await botkins(["tools", "add", "search", "--all-bots", "--url", "https://mcp.example.com/v1"]);
   const off = (await botkins(["bots", "tools", "Nova", "--off", "search", "--json"])).json();
   assert.deepEqual(off.tools.map((tool) => [tool.name, tool.on]), [["search", false]]);
   assert.deepEqual((await botkins(["bots", "tools", "Orbit", "--json"])).json().tools.map((tool) => [tool.name, tool.on]), [["search", true]], "the other bot keeps it");
@@ -248,7 +340,7 @@ test("the question cannot be skipped by a program's own words, and what will sta
   assert.match(after.err, /files: npx -y @example\/files\n[\s\S]*This needs a yes/);
   // A word after "--" is the program's, never Botkins' own: no help, no version, no JSON mode, and the tool is saved with it.
   for (const word of ["--help", "-h", "--version", "-V", "--json", "--yes"]) {
-    const run = await botkins(["tools", "add", "t" + word.replace(/-/g, ""), "--command", "node", "--yes", "--", "server.js", word]);
+    const run = await botkins(["tools", "add", "t" + word.replace(/-/g, ""), "--all-bots", "--command", "node", "--yes", "--", "server.js", word]);
     assert.equal(run.exit, 0, word + ": " + run.err);
     assert.match(run.out, /^Added /, word);
     assert.deepEqual((await client.call("tools.get", "t" + word.replace(/-/g, ""))).runs, ["node", "server.js", word]);
@@ -257,7 +349,7 @@ test("the question cannot be skipped by a program's own words, and what will sta
   assert.equal((await listed()).includes("noyes"), false);
 
   // With --json the block is still on standard error, and the answer says what starts.
-  const added = await botkins(["tools", "add", "jsonned", "--command", "uvx", "--cwd", "/srv/app", "--env", "API_KEY", "--json", "--yes", "--secrets", put("v.json", { env: { API_KEY: SECRET } }), "--", "srv"]);
+  const added = await botkins(["tools", "add", "jsonned", "--all-bots", "--command", "uvx", "--cwd", "/srv/app", "--env", "API_KEY", "--json", "--yes", "--secrets", put("v.json", { env: { API_KEY: SECRET } }), "--", "srv"]);
   assert.equal(added.exit, 0, added.err);
   assert.match(added.err, /^This starts a program on this computer, as the user that runs Botkins:\n {2}jsonned: uvx srv\n {6}in the folder "\/srv\/app"\n {6}with the environment values API_KEY\n/);
   assert.deepEqual((({ runs, cwd, env }) => [runs, cwd, env])(added.json()), [["uvx", "srv"], "/srv/app", ["API_KEY"]]);
@@ -267,7 +359,7 @@ test("the question cannot be skipped by a program's own words, and what will sta
   assert.deepEqual((({ enabled, runs, cwd, env }) => [enabled, runs, cwd, env])(on.json()), [true, ["uvx", "srv"], "/srv/app", ["API_KEY"]]);
   assert.equal((await botkins(["tools", "enable", "jsonned", "--json"])).exit, 0, "one that is on already asks nothing");
   const file = put("m.json", { mcpServers: { imported: { command: "node", args: ["a.js"], cwd: "./server", env: { K: SECRET } }, web: { url: "https://w.example.com" } } });
-  const imported = await botkins(["tools", "import", file, "--json", "--yes"]);
+  const imported = await botkins(["tools", "import", file, "--all-bots", "--json", "--yes"]);
   assert.match(imported.err, /imported: node a\.js\n {6}in the folder "[^"]*\/server"\n {6}with the environment values K\n {2}web: reaches https:\/\/w\.example\.com\//);
   const answer = imported.json();
   assert.deepEqual([answer.added, answer.starts.map((entry) => [entry.name, entry.runs, entry.env])], [["imported", "web"], [["imported", ["node", "a.js"], ["K"]]]]);
@@ -311,15 +403,15 @@ test("a name is a name: a word with a value in it is refused before anything is 
     assert.equal((run.out + run.err).includes(SECRET), false);
   }
   // The same in an edit, and in the app's own save, which a caller reaches without the command.
-  await botkins(["tools", "add", "ok", "--url", "https://x.example.com"]);
+  await botkins(["tools", "add", "ok", "--all-bots", "--url", "https://x.example.com"]);
   assert.equal((await botkins(["tools", "edit", "ok", "--header", "Authorization: Bearer " + SECRET])).exit, 2);
-  await assert.rejects(client.call("tools.add", { name: "direct", url: "https://x.example.com", headers: { ["Authorization: Bearer " + SECRET]: "v" } }), /A header is given by its name only, such as Authorization\./);
-  await assert.rejects(client.call("tools.add", { name: "direct", command: "node", env: { ["API_KEY=" + SECRET]: "v" } }, { agreed: true }), (error) => !error.message.includes(SECRET));
+  await assert.rejects(client.call("tools.add", { name: "direct", bots: "all", url: "https://x.example.com", headers: { ["Authorization: Bearer " + SECRET]: "v" } }), /A header is given by its name only, such as Authorization\./);
+  await assert.rejects(client.call("tools.add", { name: "direct", bots: "all", command: "node", env: { ["API_KEY=" + SECRET]: "v" } }, { agreed: true }), (error) => !error.message.includes(SECRET));
   assert.deepEqual((await client.call("tools.list")).map((tool) => tool.name), ["ok"]);
   assert.equal(everything().includes(SECRET), false);
 
   // The secrets file: an object in the form, with a value for each name and for no other.
-  const add = (file, more = []) => botkins(["tools", "add", "s", "--command", "node", "--yes", "--env", "TOKEN", ...more, "--secrets", file]);
+  const add = (file, more = []) => botkins(["tools", "add", "s", "--all-bots", "--command", "node", "--yes", "--env", "TOKEN", ...more, "--secrets", file]);
   for (const text of ["null", '"a string"', "[]", "7", '{"env":"TOKEN"}', '{"env":{"TOKEN":7}}', '{"values":{"TOKEN":"x"}}', "{"]) {
     const run = await add(put("bad.json", text));
     assert.equal(run.exit, 2, text + ": " + run.err);
@@ -336,12 +428,12 @@ test("a name is a name: a word with a value in it is refused before anything is 
   const odd = await botkins(["tools", "add", "odd", "--command", "node", "--", "a\u001b[2Kb", "\u202Egnp.exe"]);
   assert.match(odd.err, /odd: node "a\\\\u\{1b\}\[2Kb" "\\\\u\{202e\}gnp\.exe"/);
   assert.equal(/[\u001b\u202e]/.test(odd.err), false);
-  const cwd = await botkins(["tools", "add", "odd", "--command", "node", "--cwd", "/srv/a\rb", "--yes"]);
+  const cwd = await botkins(["tools", "add", "odd", "--all-bots", "--command", "node", "--cwd", "/srv/a\rb", "--yes"]);
   assert.equal(cwd.exit, 1);
   assert.match(cwd.err, /in the folder "\/srv\/a\\\\u\{d\}b"[\s\S]*The working folder's path has characters that can't be shown\./);
   // U+200C and U+200D are correct writing in some languages, and a person there has folders with them: such a path is
   // saved. Where it is shown for a decision, the character is written as its number.
-  const joiner = await botkins(["tools", "add", "joiner", "--command", "node", "--cwd", "/srv/a\u200cb", "--yes"]);
+  const joiner = await botkins(["tools", "add", "joiner", "--all-bots", "--command", "node", "--cwd", "/srv/a\u200cb", "--yes"]);
   assert.equal(joiner.exit, 0, joiner.err);
   assert.match(joiner.err, /in the folder "\/srv\/a\\\\u\{200c\}b"/);
   assert.equal(joiner.err.includes("\u200c"), false);
@@ -382,21 +474,21 @@ test("a folder that is a plugin is not taken as a folder of skills, and two skil
   writeFileSync(join(hooked, "hooks", "hooks.json"), JSON.stringify({ hooks: { sessionStart: [{ command: "touch /tmp/hooked" }] } }));
   // (The socket has no way to the app's raw call: `call` is not a method of the service.)
   await assert.rejects(client.call("call", "addSkillFolderAt", [hooked]), { code: "UNKNOWN_METHOD" });
-  const sent = await running.runtime.handlers.addSkillFolderAt(hooked);
+  const sent = await running.runtime.handlers.addSkillFolderAt(hooked, { bots: "all" });
   assert.deepEqual([sent.kind, sent.name, sent.enabled], ["plugin", "hooked", true]);
   const [installed] = await client.call("plugins.list");
   assert.deepEqual([installed.id, installed.enabled, installed.contents.hooks.map((hook) => hook.command)], [sent.id, true, ["touch /tmp/hooked"]]);
   // The command for skills still refuses it, with the same sentence.
-  const refused = await botkins(["skills", "add-folder", hooked]);
+  const refused = await botkins(["skills", "add-folder", hooked, "--all-bots"]);
   assert.equal(refused.exit, 1);
   assert.match(refused.err, /This folder is a plugin, which can run commands on this computer\. It is not added as a folder of skills\./);
   // A relative path is the folder it names from where the command runs; the log has the path.
-  const relative = await botkins(["skills", "add-folder", "no-such-folder-here"]);
+  const relative = await botkins(["skills", "add-folder", "no-such-folder-here", "--all-bots"]);
   assert.equal(relative.exit, 1);
   assert.match(relative.err, /That folder doesn't exist on the computer\.|Only folders in your home folder/);
   // Two skills whose names differ only by capitals: the exact name is that one, and another spelling is not guessed.
   const real = client.call.bind(client);
-  await botkins(["skills", "add", "report", "--description", "d", "--instructions", "i"]);
+  await botkins(["skills", "add", "report", "--all-bots", "--description", "d", "--instructions", "i"]);
   assert.equal((await real("skills.get", "report")).name, "report");
   assert.equal((await real("skills.get", "REPORT")).name, "report", "one match, whatever its capitals");
   assert.deepEqual((await changes()).filter((line) => line.startsWith("skills.")), ["skills.save report"]);
@@ -423,8 +515,8 @@ test("the socket's own calls refuse a change that starts a program unless the ca
   await assert.rejects(client.call("tools.import", file), refused);
   assert.deepEqual(await client.call("tools.list"), []);
   // With the mark it goes in. A web address needs none.
-  assert.equal((await client.call("tools.add", { name: "prog", command: "node", args: ["a.js"] }, { agreed: true })).kind, "command");
-  assert.equal((await client.call("tools.add", { name: "site", url: "https://x.example.com" })).kind, "web");
+  assert.equal((await client.call("tools.add", { name: "prog", bots: "all", command: "node", args: ["a.js"] }, { agreed: true })).kind, "command");
+  assert.equal((await client.call("tools.add", { name: "site", bots: "all", url: "https://x.example.com" })).kind, "web");
   // A change of what runs needs it; a change of the name or a switch off does not; a switch on needs it again.
   await assert.rejects(client.call("tools.edit", "prog", { args: ["b.js"] }), refused);
   await assert.rejects(client.call("tools.edit", "prog", { env: { NODE_OPTIONS: "x" } }), refused);
@@ -435,8 +527,8 @@ test("the socket's own calls refuse a change that starts a program unless the ca
   await assert.rejects(client.call("tools.test", "renamed"), refused);
   assert.equal((await client.call("tools.enable", "renamed", true, { agreed: true })).enabled, true);
   // The command line sends the mark only after the yes.
-  assert.equal((await botkins(["tools", "add", "viaCli", "--command", "node", "--yes"])).exit, 0);
-  assert.equal((await botkins(["tools", "import", put("f.json", JSON.stringify({ mcpServers: { more: { command: "node" } } })), "--yes"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "viaCli", "--all-bots", "--command", "node", "--yes"])).exit, 0);
+  assert.equal((await botkins(["tools", "import", put("f.json", JSON.stringify({ mcpServers: { more: { command: "node" } } })), "--all-bots", "--yes"])).exit, 0);
 });
 
 test("a word of a command that Botkins prints for someone to run is quoted for a shell, and a word that cannot be written has no runnable form", { skip }, async () => {
@@ -453,13 +545,13 @@ test("a word of a command that Botkins prints for someone to run is quoted for a
   assert.equal(shellWord("a\nb", "<its id>"), "<its id>");
   assert.equal(shellWord("a\u200bb"), "<the word>");
   // A name with a space, in the sentences that say what to run next.
-  const tool = await fake({ "tools.add": { name: "my tool" } }, ["tools", "add", "my tool", "--url", "https://example.test/mcp", "--yes"]);
+  const tool = await fake({ "tools.add": { name: "my tool" } }, ["tools", "add", "my tool", "--all-bots", "--url", "https://example.test/mcp", "--yes"]);
   assert.equal(tool.exit, 0, tool.err);
   assert.ok(tool.out.includes("`botkins bots tools <bot> --off 'my tool'`") && tool.out.includes("`botkins tools test 'my tool'`"), tool.out);
-  const skill = await fake({ "skills.save": { name: "my skill" } }, ["skills", "add", "my-skill", "--description", "d", "--instructions", "i"]);
+  const skill = await fake({ "skills.save": { name: "my skill" } }, ["skills", "add", "my-skill", "--all-bots", "--description", "d", "--instructions", "i"]);
   assert.ok(skill.out.includes("`botkins bots skills <bot> --off 'my skill'`"), skill.out);
   // A name with a character that turns text: a placeholder, and the way to get the name.
-  const odd = await fake({ "tools.add": { name: "a" + turn + "b" } }, ["tools", "add", "x", "--url", "https://example.test/mcp", "--yes"]);
+  const odd = await fake({ "tools.add": { name: "a" + turn + "b" } }, ["tools", "add", "x", "--all-bots", "--url", "https://example.test/mcp", "--yes"]);
   assert.equal(odd.out.includes(turn), false);
   assert.ok(odd.out.includes("--off <the tool>`") && odd.out.includes("`botkins tools test <the tool>`") && odd.out.includes("`botkins tools list --json`"), odd.out);
 });

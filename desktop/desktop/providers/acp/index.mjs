@@ -102,7 +102,8 @@ class AcpSession extends ProviderSession {
   }
   async start() {
     const { provider, spec } = this;
-    const { rpc, capabilities } = await provider.agent();
+    this.agent = await provider.agent(spec.botId);
+    const { rpc, capabilities, live, open } = this.agent;
     const tools = spec.handlers ? [...spec.tools, ...this.skills.tools] : [];
     // An agent that can't connect to an HTTP MCP server gets no Botkins tools (its status says so).
     this.bridge = capabilities.mcpCapabilities?.http ? await provider.bridge.open(tools, spec.temporary ? {} : { key: provider.id + ":" + spec.sessionId }) : null;
@@ -115,12 +116,12 @@ class AcpSession extends ProviderSession {
     const known = spec.established && provider.sessions.get(spec.sessionId);
     const { value: loaded, recovered, lost } = await resumeOrRecover({
       spec,
-      hasRef: !!(known && (provider.live.has(known.ref) || capabilities.loadSession)),
+      hasRef: !!(known && (live.has(known.ref) || capabilities.loadSession)),
       isMissing: (error) => missingConversation(error) || error?.code === -32002,
       resume: async () => {
-        if (provider.live.has(known.ref)) {
+        if (live.has(known.ref)) {
           // The agent still has the session from an earlier turn: it goes on, with the servers it was given then.
-          return { sessionId: known.ref, opened: provider.live.get(known.ref) };
+          return { sessionId: known.ref, opened: live.get(known.ref) };
         }
         // Loading replays the conversation as updates; they are the past, not this turn.
         this.replaying = true;
@@ -147,20 +148,21 @@ class AcpSession extends ProviderSession {
     if (recovered) {
       // A conversation the agent doesn't hold continues from Botkins' own transcript.
       this.lost = spec.established ? lost : "";
-      if (!spec.temporary) provider.sessions.set(spec.sessionId, { ref: this.sessionId, told: "" });
+      if (!spec.temporary) provider.sessions.set(spec.sessionId, { ref: this.sessionId, told: "", botId: spec.botId });
     }
     this.options = opened?.configOptions ?? [];
     provider.learn(opened);
     // What the agent's session is on now: kept up to date as the model and thinking level are set.
-    if (!provider.live.has(this.sessionId)) provider.live.set(this.sessionId, { configOptions: this.options, models: opened?.models, model: opened?.models?.currentModelId });
-    provider.attach(this);
+    if (!live.has(this.sessionId)) live.set(this.sessionId, { configOptions: this.options, models: opened?.models, model: opened?.models?.currentModelId });
+    open.set(this.sessionId, this);
+    provider.open.add(this);
     await this.applyModel();
     return this.sessionId;
   }
   /** Puts the session on this chat's model and thinking level, where the agent lets a client choose. */
   async applyModel() {
-    const { rpc } = await this.provider.agent();
-    const live = this.provider.live.get(this.sessionId);
+    const { rpc } = this.agent;
+    const live = this.agent.live.get(this.sessionId);
     const wanted = this.model.model;
     if (wanted && wanted !== "default" && live && wanted !== live.model) {
       await rpc.request("session/set_model", { sessionId: this.sessionId, modelId: wanted }, 30000);
@@ -187,7 +189,7 @@ class AcpSession extends ProviderSession {
     try {
       const sessionId = await this.session();
       const { provider, spec } = this;
-      const { rpc } = await provider.agent();
+      const { rpc } = this.agent;
       // Stop was pressed while the agent was still starting: the turn never begins.
       if (this.stopRequested || this.closed) return { text: "" };
       const turn = (this.turn = { text: [], thinking: null, gap: false });
@@ -278,7 +280,7 @@ class AcpSession extends ProviderSession {
         return;
       case "config_option_update":
         this.options = update.configOptions ?? this.options;
-        if (this.provider.live.has(this.sessionId)) this.provider.live.get(this.sessionId).configOptions = this.options;
+        if (this.agent.live.has(this.sessionId)) this.agent.live.get(this.sessionId).configOptions = this.options;
         return;
     }
   }
@@ -353,7 +355,7 @@ class AcpSession extends ProviderSession {
   interrupt() {
     if (!this.sessionId) return;
     try {
-      this.provider.rpcNow?.notify("session/cancel", { sessionId: this.sessionId });
+      this.agent?.rpc.notify("session/cancel", { sessionId: this.sessionId });
     } catch {
       // The agent has stopped: there is nothing left to cancel.
     }
@@ -370,7 +372,8 @@ class AcpSession extends ProviderSession {
     // A turn nobody waits for any more is not left running.
     if (this.turn) this.interrupt();
     this.bridge?.close();
-    this.provider.detach(this);
+    if (this.agent?.open.get(this.sessionId) === this) this.agent.open.delete(this.sessionId);
+    this.provider.open.delete(this);
   }
   async currentModel() {
     return { model: this.model.model, reasoningEffort: this.model.reasoningEffort };
@@ -414,10 +417,8 @@ export class AcpProvider extends ModelProvider {
     Object.assign(this, { id, name, description, command, args, signInCommand: signIn, install, dataDir, bridge, binary, spawn, appVersion: version });
     this.sessions = new SessionStore(join(dataDir, "sessions.json"));
     this.reported = new ReportedLimits(join(dataDir, "model-limits.json"));
-    this.open = new Map();
-    // Sessions the running agent holds in memory: ACP session id → what it reported when it was opened.
-    this.live = new Map();
-    this.connection = null;
+    this.open = new Set();
+    this.connections = new Map();
     this.known = { models: [], efforts: [] };
     this.spawnedBinary = null;
     this.cliVersion = "";
@@ -426,7 +427,7 @@ export class AcpProvider extends ModelProvider {
     return findBinary(this.command, { override: this.binary });
   }
   isBusy() {
-    return [...this.open.values()].some((session) => session.turn || session.sending);
+    return [...this.open].some((session) => session.turn || session.sending);
   }
   cliInfo() {
     return {
@@ -439,37 +440,46 @@ export class AcpProvider extends ModelProvider {
   signedOutMessage() {
     return this.name + " isn't signed in. " + (this.signInCommand ? "Run `" + this.signInCommand + "` in a terminal, then try again." : "Sign in with its own command in a terminal, then try again.");
   }
-  /** The running agent: { rpc, capabilities, authMethods }. It starts on first use and again after it stops. */
-  agent() {
-    this.connection ??= this.connect().catch((error) => {
-      this.connection = null;
-      throw error;
-    });
-    return this.connection;
+  /** ACP has a process environment, not a session environment. Never share a bot's shell identity. */
+  agent(botId) {
+    const key = process.env.BOTKINS_SOCKET ? botId : undefined;
+    if (!this.connections.has(key)) {
+      const pending = this.connect(key).catch(error => {
+        if (this.connections.get(key) === pending) this.connections.delete(key);
+        throw error;
+      });
+      this.connections.set(key, pending);
+    }
+    return this.connections.get(key);
   }
-  async connect() {
+  async connect(botId) {
     let rpc;
-    if (this.spawn) rpc = await this.spawn();
+    if (this.spawn) rpc = await this.spawn(botId);
     else {
       const file = await this.locate();
       if (!file) throw new Error(this.name + " isn't installed.");
       this.spawnedBinary = file;
-      rpc = new StdioRpc(file, this.args, { jsonrpc: true, env: await cliEnv() });
+      rpc = new StdioRpc(file, this.args, { jsonrpc: true, env: await cliEnv({ BOTKINS_BOT_ID: botId }) });
     }
+    const pending = this.connections.get(botId);
+    // Session identifiers are local to the agent process.
+    const open = new Map(), live = new Map();
     rpc.exited?.then(() => {
-      if (this.rpcNow !== rpc) return;
-      this.connection = null;
-      this.rpcNow = null;
-      this.spawnedBinary = null;
-      this.cliVersion = "";
-      this.open.clear();
-      this.live.clear();
+      if (this.connections.get(botId) !== pending) return;
+      this.connections.delete(botId);
+      if (!this.connections.size) {
+        this.spawnedBinary = null;
+        this.cliVersion = "";
+      }
+      for (const session of open.values()) this.open.delete(session);
+      open.clear();
+      live.clear();
     });
     rpc.onNotification((method, params) => {
-      if (method === "session/update") this.open.get(params?.sessionId)?.updated(params.update ?? {});
+      if (method === "session/update") open.get(params?.sessionId)?.updated(params.update ?? {});
     });
     rpc.onRequest((method, params) => {
-      const session = this.open.get(params?.sessionId);
+      const session = open.get(params?.sessionId);
       if (method === "session/request_permission") return session ? session.permission(params) : { outcome: { outcome: "cancelled" } };
       // Botkins offers the agent no file or terminal access of its own: the agent uses its own tools.
       throw Object.assign(new Error("Botkins doesn't support " + method + "."), { code: -32601 });
@@ -486,9 +496,8 @@ export class AcpProvider extends ModelProvider {
       await rpc.close().catch(() => {});
       throw error;
     }
-    this.rpcNow = rpc;
     this.cliVersion = versionOf(started?.agentInfo?.version ?? "");
-    return { rpc, capabilities: started?.agentCapabilities ?? {}, authMethods: started?.authMethods ?? [], info: started?.agentInfo ?? {} };
+    return { rpc, open, live, capabilities: started?.agentCapabilities ?? {}, authMethods: started?.authMethods ?? [], info: started?.agentInfo ?? {} };
   }
   /** Remembers the models and thinking levels a session reported, for the catalog. */
   learn(opened) {
@@ -500,32 +509,24 @@ export class AcpProvider extends ModelProvider {
     const option = effortOption(opened?.configOptions);
     if (option) this.known.efforts = (option.options ?? []).map((o) => o.value).filter((v) => typeof v === "string");
   }
-  attach(session) {
-    this.open.set(session.sessionId, session);
-  }
-  detach(session) {
-    if (this.open.get(session.sessionId) === session) this.open.delete(session.sessionId);
-  }
   /**
    * A session the agent holds keeps the MCP servers (and their sign-in tokens) it was opened with.
    * With no session in a turn, the agent's process is let go, so every conversation is loaded
    * again with what is current; the next use starts it.
    */
   async releaseSessions() {
-    if (![...this.open.values()].some((session) => session.turn || session.sending)) await this.stop();
+    if (!this.isBusy()) await this.stop();
   }
   suspend() {
     return this.stop();
   }
   async stop() {
-    const connection = this.connection;
-    this.connection = null;
-    this.rpcNow = null;
+    const connections = [...this.connections.values()];
+    this.connections.clear();
     this.spawnedBinary = null;
     this.cliVersion = "";
     this.open.clear();
-    this.live.clear();
-    if (connection) await connection.then(({ rpc }) => rpc.close()).catch(() => {});
+    await Promise.allSettled(connections.map(connection => connection.then(({ rpc }) => rpc.close())));
   }
   /** A folder of the provider's own, for the session that only asks what the agent offers. */
   home() {
@@ -597,8 +598,8 @@ export class AcpProvider extends ModelProvider {
     this.bridge?.forget(this.id + ":" + sessionId);
     if (!record) return;
     this.sessions.delete(sessionId);
-    this.live.delete(record.ref);
-    const agent = await this.agent().catch(() => null);
+    const agent = await this.agent(record.botId).catch(() => null);
+    agent?.live.delete(record.ref);
     await agent?.rpc.request("session/close", { sessionId: record.ref }, 5000).catch(() => {});
   }
 }

@@ -110,6 +110,26 @@ const spec = (over = {}) => ({
   ...over,
 });
 
+test("ACP isolates simultaneous callers even when both processes use the same session id", async t => {
+  const previous = process.env.BOTKINS_SOCKET;
+  process.env.BOTKINS_SOCKET = "trial";
+  t.after(() => { if (previous === undefined) delete process.env.BOTKINS_SOCKET; else process.env.BOTKINS_SOCKET = previous; });
+  const { provider } = setup(t);
+  const spawned = [];
+  provider.spawn = async botId => {
+    spawned.push(botId);
+    return fakeAgent(({ say }) => say(botId)).peer;
+  };
+  const send = async botId => {
+    const session = await provider.openSession(spec({ sessionId: "chat-" + botId, botId }));
+    try { return (await session.send({ prompt: "Which bot?" })).text; }
+    finally { await session.close(); }
+  };
+  assert.deepEqual(await Promise.all([send("nova"), send("pip")]), ["nova", "pip"]);
+  assert.equal(await send("nova"), "nova");
+  assert.deepEqual(spawned, ["nova", "pip"]);
+});
+
 test("an ACP agent says whether it is installed and signed in, and what models it has", async (t) => {
   const { provider, state, sent, log } = setup(t);
   assert.deepEqual(await provider.status(), { installed: true, version: "3.2.1", connected: true, signIn: null, signOut: false });
@@ -212,7 +232,7 @@ test("a conversation is loaded again after the agent restarts, and one the agent
   await first.send({ prompt: "Hi" });
   await first.close();
   restart();
-  provider.live.clear();
+  (await provider.agent()).live.clear();
   const events = [];
   const again = await provider.openSession(spec({ established: true, hasReplies: true }));
   again.on((e) => events.push(e));
@@ -224,7 +244,7 @@ test("a conversation is loaded again after the agent restarts, and one the agent
 
   // The agent no longer knows the session: a new one starts with the transcript in its instructions.
   restart();
-  provider.live.clear();
+  (await provider.agent()).live.clear();
   state.known.clear();
   const history = [{ role: "user", text: "Hi" }, { role: "assistant", text: "Hello" }, { role: "user", text: "Still there?" }];
   const recovered = await provider.openSession(spec({ established: true, hasReplies: true, history: () => history }));

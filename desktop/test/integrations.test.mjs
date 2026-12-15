@@ -214,6 +214,21 @@ test("skills are made in Botkins, copied or linked from folders, and switched of
   assert.throws(() => ws.integrations.removeFolder("nope"), /no longer linked/);
 });
 
+test("a scoped folder covers new files without undoing a bot's later switch", (t) => {
+  const { ws, dir, open } = setup(t);
+  const path = join(dir, "team");
+  skillFolder(path, "minutes");
+  ws.integrations.addFromFolder(path, { bots: ["pip"] });
+  assert.ok(ws.integrations.skillsFor(ws.bot("scout")).disabled.includes("minutes"));
+  ws.integrations.setBotIntegrations("scout", { skillsOff: [] });
+  skillFolder(path, "handbook");
+  const restored = open();
+  const forBot = id => enabledSkills({ skills: restored.integrations.skillsFor(restored.bot(id)) }).map(s => s.name);
+  assert.ok(forBot("pip").includes("handbook"));
+  assert.ok(!forBot("scout").includes("handbook"));
+  assert.ok(forBot("scout").includes("minutes"));
+});
+
 test("a linked folder of skills that becomes a plugin is no longer handed to the runtime, and stays linked", (t) => {
   const { ws, dir } = setup(t);
   const team = join(dir, "team-skills");

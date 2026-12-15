@@ -263,6 +263,7 @@ class CodexSession extends ProviderSession {
       ...(isolation && { environments: [], runtimeWorkspaceRoots: [], selectedCapabilityRoots: [] }),
       config: {
         ...threadConfig(await serversWithTokens(spec), this.bridge),
+        ...(spec.botId && !spec.sourcesOnly && !isolation && { "shell_environment_policy.set.BOTKINS_BOT_ID": spec.botId }),
         ...(spec.sourcesOnly && { "features.shell_tool": false, "features.unified_exec": false, "features.multi_agent": false,
           "features.apps": false, "features.plugins": false, "features.computer_use": false, web_search: "disabled" }),
         ...isolation,
