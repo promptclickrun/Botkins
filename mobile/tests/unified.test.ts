@@ -2,6 +2,8 @@
 // RPC routing/fanout, result rescoping, and per-host status aggregation.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { installBots } from "../link-host/install-bots.mjs";
+import { installBotSelection } from "../src/features/settings/installBotSelection";
 import { mergeUsageReports } from "../src/features/usage/view";
 import type { Parts } from "../src/link/types";
 import {
@@ -45,6 +47,51 @@ const sampleParts = (tag: string): Parts => ({
   spaces: [{ id: "sp-" + tag, name: "Space " + tag, panels: [] }],
   providers: [{ id: "prov-" + tag, name: "Provider " + tag, enabled: true, connected: true }],
   unread: { ["chat-" + tag]: tag === "b" ? 3 : 1 },
+});
+
+test("the Settings picker sends the chosen computer's native ids through Unified to the install handler", () => {
+  const primaryId = "primary", poolIds = [primaryId, "second~desk"];
+  const source = sampleParts("install");
+  source.meta.capabilities = ["install-bots-v1"];
+  source.bots = ["Nova", "Ray", "Orbit"].map(name => ({ ...source.bots[0], name, id: name.toLowerCase() }));
+  for (const host of poolIds) {
+    const parts = scopePartsForHost({ ...source, meta: { ...source.meta, serverId: host } }, host, "Desk", primaryId);
+    const select = (bots: string[] | "all") => installBotSelection(host, parts, { host, bots });
+    const submit = (method: string, bots: string[] | "all" | undefined) => {
+      const name = scopeId("other", "pasted");
+      const route = routeMobileCall(method, [{ name, bots }], { primaryId, settingsHostId: host, poolIds });
+      assert.equal(route.kind, "single");
+      assert.equal(route.hostId, host);
+      const form = route.args[0];
+      assert.ok(form && typeof form === "object" && "name" in form && "bots" in form);
+      assert.equal(form.name, name);
+      return installBots(source, form.bots);
+    };
+    assert.equal(select([]).bots, undefined);
+    const rows = select([]).available;
+    const batch = rows.filter(({ bot }) => bot.name !== "Ray").map(row => row.id);
+    assert.deepEqual(batch, ["nova", "orbit"]);
+    assert.equal(rows[0].bot.id, idForHost(host, "nova", primaryId));
+    const picked = select(batch);
+    assert.deepEqual(picked.ids, batch);
+    for (const method of ["saveSkill", "saveMcpServer"]) {
+      assert.deepEqual(submit(method, picked.bots), ["nova", "orbit"]);
+      assert.equal(submit(method, select("all").bots), "all");
+    }
+    assert.equal(installBotSelection(host, parts, { host: "other", bots: batch }).bots, undefined);
+    assert.equal(installBotSelection(host, parts, { host, bots: batch, item: "old" }, "new").bots, undefined);
+    parts.team = { me: { role: { name: "Restricted", bots: ["nova"], perms: { agents: ["view"] } } } };
+    assert.deepEqual(select([]).available.map(row => row.bot.name), ["Nova"]);
+    assert.deepEqual(submit("saveSkill", select([rows[0].bot.id]).bots), ["nova"]);
+    assert.equal(select("all").bots, undefined);
+    for (const invalid of [batch, ["nova", "gone"], [scopeId("other", "nova")]]) {
+      assert.equal(select(invalid).stale, true);
+      assert.equal(select(invalid).bots, undefined);
+    }
+    parts.bots = [{ ...source.bots[0], id: scopeId("other", "nova") }, { ...source.bots[0], hostId: "other" }];
+    assert.deepEqual(select(["nova"]).available, []);
+    assert.equal(select(["nova"]).bots, undefined);
+  }
 });
 
 test("mobile scopeId/parseScopedId preserve primary host IDs unscoped and scope secondary hosts reversibly", () => {
@@ -1250,5 +1297,3 @@ test("usageFilterForHost and exportBotIdForHost safely handle scoped botIds on s
   assert.equal(exportBotIdForHost("alfie", { exportHostId: "host-b", primaryId: "host-a" }), "");
   assert.equal(exportBotIdForHost("alfie", { exportHostId: undefined, primaryId: "host-a" }), "alfie");
 });
-
-
