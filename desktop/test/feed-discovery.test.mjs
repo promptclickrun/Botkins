@@ -31,7 +31,8 @@ function setup(t, person = "owner") {
     assert.equal(pass.tools, "none");
     packets.push(JSON.parse(prompt));
     const input = packets.at(-1);
-    return { text: JSON.stringify({ stories: input.topics ? input.interests.evidence.length ? [0, 1] : [0] : [1], title: "Invented", url: "https://wrong.invalid" }) };
+    const ids = input.stories.filter(s => (input.topics && /lunar/i.test(s.title)) || (input.interests.evidence.length && /cycling/.test(s.title))).map(s => s.id);
+    return { text: JSON.stringify({ stories: ids.map(id => ({ id, why: "A useful guide for this weekend." })), title: "Invented", url: "https://wrong.invalid" }) };
   };
   ws.proactive.setBot("pip", { enabled: true, setUp: true, sweepHours: 3, deliver: "chat", people: { [person]: { on: true } } });
   const { chat, entry } = ws.proactive.routine("pip", person);
@@ -46,7 +47,7 @@ test("an ordinary silent sweep can add two private reading suggestions without p
   assert.deepEqual(requests.map(Object.keys), [["signal"]]);
   assert.equal(packets[0].topics, "Follow lunar missions, less gossip");
   assert.deepEqual(packets[0].interests.evidence, ["I enjoy cycling"]);
-  assert.equal(packets[0].stories.length, 2);
+  assert.equal(packets[0].stories.length, 3);
   assert.deepEqual(ws.state.board.map(i => i.title), stories.slice(0, 2).map(s => s.title));
   const item = ws.state.board[0];
   assert.equal(item.links[0].url, stories[0].url);
@@ -56,7 +57,22 @@ test("an ordinary silent sweep can add two private reading suggestions without p
   assert.doesNotMatch(JSON.stringify(ws.state.board), /I enjoy|gossip|wrong.invalid/);
   await refresh("brief");
   assert.equal(requests.length, 1);
-  assert.equal(packets.length, 1);
+  assert.equal(packets.length, 2);
+  assert.equal(ws.state.board.length, 2);
+});
+
+test("an older discovery can be timely now and its explanation goes through the silence check", async t => {
+  const { ws, refresh, feed, chat } = setup(t);
+  const why = "This backgrounder explains the route opening this weekend.";
+  assert.equal((await feed.searchTool(chat).handler({ query: "old" }))[0].title, "Old news");
+  ws.upkeep.runPassModel = async (_, { prompt }) => {
+    const old = JSON.parse(prompt).stories.find(s => s.hoursAgo >= 80);
+    return { text: JSON.stringify({ stories: [{ id: old.id, why }] }) };
+  };
+  await refresh();
+  assert.equal(ws.state.board[0].provenance.rationale, why);
+  assert.equal(ws.state.board[0].title, "Old news");
+  assert.equal(ws.state.board[0].provenance.evidence[0].at, stories[2].publishedAt);
 });
 
 test("a quiet choice does not start another selection model for unchanged headlines and context", async t => {
@@ -80,7 +96,7 @@ test("learned interests work without a brief and explicit topics work on a fresh
   ws.memory.entries = () => [];
   ws.state.feedBriefs.owner.text = "Moon";
   await refresh("brief");
-  assert.equal(packets[1].stories.length, 1);
+  assert.equal(packets[1].stories.length, 2);
   assert.equal(ws.state.board[0].title, stories[0].title);
 });
 

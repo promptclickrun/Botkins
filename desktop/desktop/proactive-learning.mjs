@@ -1,7 +1,8 @@
 // A proactive skill is a reusable way to turn particular sources into a suggestion.
 // Recipe labels are feedback data, never executable steps or permissions.
 import { createHash } from "node:crypto";
-import { verifySuggestions } from "./proactive-verifier.mjs";
+import { copiesRecord, verifySuggestions } from "./proactive-verifier.mjs";
+import { isPreciseLocationText, isSensitiveText, scrubText } from "./continuity-guard.mjs";
 import { parseModelJson } from "./model-json.mjs";
 
 const SOURCES = { goal: "open goals", memory: "saved memory", chat: "past conversations", signal: "Botkins activity", live: "a connected source" };
@@ -90,18 +91,32 @@ export function proposalsFrom(reply) {
   throw new Error("The model didn't return a list of proactive suggestions. The next check can try again.");
 }
 
-/** A one-shot review retains pointers, never the deferred idea or the source text.
- * It must name personal evidence still available at delivery, and a specific future instant. */
+export function signalPointer(signal) {
+  const meta = signal.signalMeta;
+  return digest(JSON.stringify([meta?.entity, meta?.runId ?? meta?.entityId ?? meta?.eventId ?? signal.key ?? signal.id]));
+}
+
+// A review is a lookup plan, never a saved answer, tool invocation or permission.
 export function reviewFrom(revisit, evidence, now) {
   if (typeof revisit?.at !== "string" || !/T.*(?:Z|[+-]\d\d:\d\d)$/i.test(revisit.at)) return null;
   const at = Date.parse(revisit.at);
-  if (!Number.isFinite(at) || at < now + 3600_000 || at > now + 30 * 86400_000) return null;
-  const refs = revisit.refs;
-  if (!Array.isArray(refs) || !refs.length) return null;
-  const personal = new Set(evidence.filter((e) => ["chat", "memory", "goal"].includes(e.kind)).map((e) => e.id));
-  if (refs.some((id) => !personal.has(id))) return null;
-  const ids = [...new Set(refs)].sort();
-  return { at, refs: ids, key: "review:" + digest(ids.join("\n")) };
+  if (!Number.isFinite(at) || at <= now) return null;
+  const refs = revisit.refs ?? [];
+  if (!Array.isArray(refs)) return null;
+  const lookup = new Map(evidence.map(e => [e.id, e]));
+  const rows = [...new Set(refs)].sort().map(id => lookup.get(id));
+  if (rows.some(e => !e)) return null;
+  const intent = shortText(revisit.intent, 240);
+  const plan = { refs: [] };
+  if (intent && !isSensitiveText(intent) && !isPreciseLocationText(intent) && !/[\r\n{}]|https?:\/\//i.test(intent) &&
+      !evidence.some(row => copiesRecord(intent, row))) plan.intent = scrubText(intent);
+  if (!rows.length && !plan.intent) return null;
+  for (const row of rows) {
+    if (row.kind === "signal") (plan.signals ??= []).push(signalPointer(row));
+    else if (row.kind === "live") (plan.tools ??= []).push(row.tool);
+    else plan.refs.push(row.id);
+  }
+  return { at, ...plan, key: "review:" + digest(JSON.stringify([at, plan])) };
 }
 
 /**
@@ -183,9 +198,9 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const recipe = catalog.get(recipeKey(method, sources, steps));
     const title = shortText(proposal.title, 120);
     const why = shortText(proposal.why, 600);
-    const next = shortText(proposal.next, 300);
+    const next = shortText(proposal.next, 4000);
     const offer = offerFrom(proposal.offer);
-    if (!title || !why || !next || title.includes("\n")) {
+    if (!title || !why || (proposal.next && !next) || title.includes("\n")) {
       counts.invalid++;
       traceEntry.filter = "invalid";
       continue;
@@ -212,7 +227,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const rationale = shortText(proposal.rationale, 400);
     const rawDeadline = typeof proposal.deadlineAt === "string" ? Date.parse(proposal.deadlineAt) : proposal.deadlineAt;
     const deadlineAt = Number.isFinite(rawDeadline) && rawDeadline > 0 && rawDeadline <= 8.64e15 ? Math.trunc(rawDeadline) : undefined;
-    const fields = { title, why, next, ...(rationale && { rationale }), ...(offer && { offer: offer.label, request: offer.prompt }),
+    const fields = { title, why, ...(next && { next }), ...(rationale && { rationale }), ...(offer && { offer: offer.label, request: offer.prompt }),
       ...(deadlineAt && { deadline: new Date(deadlineAt).toISOString() }) };
     const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => Number.isFinite(weight));
     const input = { id: candidateId, method, steps, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
@@ -238,6 +253,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       continue;
     }
     const { evidenceId } = decision;
+    if (decision.auditDropped) traceEntry.auditDropped = true;
     const anchor = byId.get(evidenceId);
     if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: "verified", evidenceId,
       ...(input.pending && anchor?.at >= options.check?.at && anchor.at <= options.now && { rechecked: true }) };
@@ -261,7 +277,8 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     traceEntry.status = ordered.length ? "outranked" : "selected";
     if (ordered.length) traceEntry.filter = "ranking";
     ordered.push({
-      candidateId, ...identity, text: [title, why, next].join("\n\n"), refs, offer,
+      candidateId, ...identity, text: [title, why, next].filter(Boolean).join("\n\n"), refs, offer,
+      ...(decision.auditDropped && { auditDropped: true }),
       ...(traceEntry.verification && { verification: traceEntry.verification }),
       ...(rationale && { rationale }),
       ...(deadlineAt !== undefined && { deadlineAt }),

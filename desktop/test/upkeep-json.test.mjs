@@ -47,7 +47,8 @@ test("two quotes for the same title still need exact evidence and complete cover
       },
     };
     const result = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now: Date.now() });
-    assert.equal(result.candidates[0].status, mode === "valid" ? "selected" : "held", mode);
+    assert.equal(result.candidates[0].status, mode === "unsupported" ? "held" : "selected", mode);
+    assert.equal(result.winner?.verification?.evidenceId, mode === "valid" ? fact.id : undefined, mode);
   }
 });
 
@@ -82,7 +83,8 @@ test("a second literal citation of a complete title's suffix cannot replace a mi
       },
     };
     const result = await evaluateSuggestions([idea], [fact], null, [], { upkeep, now: Date.now() });
-    assert.equal(result.candidates[0].status, mode === "duplicate suffix" ? "selected" : "held", mode);
+    assert.equal(result.candidates[0].status, mode === "unsupported" ? "held" : "selected", mode);
+    assert.equal(result.winner?.verification?.evidenceId, mode === "duplicate suffix" ? fact.id : undefined, mode);
   }
 });
 

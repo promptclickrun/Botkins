@@ -1490,10 +1490,10 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
 
   // 1) structuredContent alone: false cross-record proposal for order 42 is held, zero cards delivered.
   const replay = [
-    { record: ["orders", 0], quote: "cancelled" },
-    { record: ["orders", 0], quote: "cancelled" },
+    { record: ["orders", 0], quote: "cancelled", unsupported: "title" },
+    { record: ["orders", 0], quote: "cancelled", unsupported: "title" },
     { record: ["orders", 1], quote: "cancelled" },
-    { record: ["orders", 0], quote: "cancelled" },
+    { record: ["orders", 0], quote: "cancelled", unsupported: "title" },
     { record: ["orders", 0], quote: "delivered" },
     { unsupported: "title" },
     { unsupported: "why" },

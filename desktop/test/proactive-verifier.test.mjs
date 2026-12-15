@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateSuggestions } from "../desktop/proactive-learning.mjs";
-import { rememberRead } from "../desktop/proactive-verifier.mjs";
+import { rememberRead, verifySuggestions } from "../desktop/proactive-verifier.mjs";
 import { verdictFor } from "./fixtures/proactive-verdicts.mjs";
 
 const idea = { title: "Reply to Jo", why: "Jo asks for a reply.", next: "Draft a response.", factKey: "thread:jo", revision: "reply-requested" };
@@ -20,6 +20,39 @@ function evaluate(proposals, decide, facts = [mail], recent = []) {
   };
   return evaluateSuggestions(proposals, facts, null, recent, { now: Date.now(), check, upkeep });
 }
+
+test("an optional audit cannot veto advice or confer verification when incomplete", async () => {
+  const fields = { title: "Try a sketch", why: "It might help.", next: "Draw a few options." };
+  const title = { field: "title", text: "$field", verdict: "suggestion", evidenceId: "", quote: "" };
+  const verdicts = [
+    { id: "empty", notify: true, sources: [], claims: [] },
+    { id: "partial", notify: true, sources: [], claims: [title] },
+    { id: "malformed", notify: true, sources: null, claims: {} },
+    { id: "declined", notify: false, claims: null },
+    { id: "unsupported", notify: true, claims: [null, { verdict: "unsupported" }] },
+  ];
+  const upkeep = { enabledFor: () => true, resolveModel: () => ({}), runPassModel: () => ({ text: JSON.stringify({ verdicts }) }) };
+  const results = await verifySuggestions(verdicts.map(({ id }) => ({ id, fields })), new Map(), { now: Date.now(), upkeep });
+  assert.deepEqual(results.get("empty"), { notify: true, bindings: [] });
+  for (const id of ["partial", "malformed"]) assert.deepEqual(results.get(id), { notify: true, bindings: [], auditDropped: true });
+  assert.deepEqual(results.get("declined"), { declined: true });
+  assert.equal(results.get("unsupported").detailCode, "unsupported_claim");
+});
+
+test("a failed citation retry keeps the initial decision without bindings; an explicit decline still wins", async () => {
+  const candidate = { id: "reply", refs: [mail.id], fields: { title: idea.title } };
+  for (const retry of ["broken JSON", '{"verdicts":[]}', '{"verdicts":[{"id":"reply","notify":false}]}']) {
+    let calls = 0;
+    const upkeep = { enabledFor: () => true, resolveModel: () => ({}), runPassModel: (_, { prompt }) => {
+      const { evidence } = JSON.parse(prompt);
+      return { text: ++calls === 1 ? JSON.stringify({ verdicts: [verdictFor(candidate, evidence, { quote: "bad quote" })] }) : retry };
+    } };
+    const result = await verifySuggestions([candidate], new Map([[mail.id, mail]]), { check, now: Date.now(), upkeep });
+    assert.equal(calls, 2);
+    if (retry.includes("false")) assert.equal(result.get(candidate.id).declined, true);
+    else assert.deepEqual(result.get(candidate.id), { notify: true, bindings: [], auditDropped: true });
+  }
+});
 
 test("one email supports a direct request and an attributed report, not confirmation of the reported event", async () => {
   const request = { ...idea, refs: [mail.id] };
@@ -69,7 +102,8 @@ test("model order wins without scores; omitted refs allow advice but never uncit
     v.claims[0].verdict = "supported";
     return [v];
   });
-  assert.equal(missing.winner, null);
+  assert.equal(missing.winner.text, [idea.title, idea.why, idea.next].join("\n\n"));
+  assert.equal(missing.winner.verification, undefined);
 });
 
 test("a changed revision survives identical wording, and a paraphrase of the same revision does not", async () => {
@@ -97,6 +131,7 @@ test("a long citation still checks every literal and cannot borrow from another 
     const result = await evaluate(proposals, ([a, b], evidence) => [
       verdictFor(a, evidence, { quote: [...quotes, ...extra] }), verdictFor(b, evidence),
     ], facts);
-    assert.equal(result.winner.factKey, extra.length ? "b" : "a");
+    assert.equal(result.winner.factKey, "a");
+    assert.equal(result.winner.verification?.evidenceId, extra.length ? undefined : "a");
   }
 });

@@ -232,7 +232,7 @@ test("a bound todo cannot borrow a neighbour's details or a display preview", as
     { ...calendar, operation: "folio", serverId: "leaf", outputSchema: { type: "object", properties: { items: { type: "array" } } } });
   assert.ok((await check(items[0].notes)).winner);
   for (const why of ["Bring $80", "$75 due", "December 17", "room 301", "South Annex", "4 PM"]) {
-    assert.equal((await check(why)).held.reason, "unsupported_evidence", why);
+    assert.equal((await check(why)).winner.verification, undefined, why);
   }
 });
 
@@ -293,7 +293,8 @@ test("calendar.get_events: a local time window and preparation advice can both b
     };
     const result = await evaluateSuggestions([idea], [read], null, [], options);
     if (mode === "correct") assert.equal(result.winner?.verification.evidenceId, read.id, JSON.stringify(result.held));
-    else assert.equal(result.held.detailCode, mode === "other record" ? "other_record" : "unsupported_claim");
+    else if (mode === "other record") assert.equal(result.winner.verification, undefined);
+    else assert.equal(result.held.detailCode, "unsupported_claim");
   }
 });
 
@@ -326,14 +327,14 @@ test("a verifier may trim spaces between claims but cannot omit a word or punctu
       { ...title, text: "scan", quote: "scan" });
     return { text: JSON.stringify({ verdicts: [verdict] }) };
   };
-  for (const [separator, expected] of [[" ", "selected"], [" second ", "held"], [": ", "held"]]) {
+  for (const separator of [" ", " second ", ": "]) {
     const title = `Prep for Wednesday's${separator}scan`;
     const result = await evaluateSuggestions([{ ...appointment, title }], [read], undefined, [], options);
-    assert.equal(result.candidates[0].status, expected);
+    assert.equal(result.winner.verification?.evidenceId, separator === " " ? read.id : undefined);
   }
 });
 
-test("an abbreviated decline cannot verify a record or create an outage; an incomplete approval stays held", async () => {
+test("an incomplete audit neither verifies a record nor overrides the notification decision", async () => {
   const options = verifier();
   const read = fact();
   rememberRead(options.check, read, calendar, { events: [scan] });
@@ -346,23 +347,23 @@ test("an abbreviated decline cannot verify a record or create an outage; an inco
       return { text: JSON.stringify({ verdicts: [v] }) };
     };
     const result = await evaluateSuggestions([appointment], [read], undefined, [], options);
-    assert.equal(result.winner, null);
-    assert.equal(result.candidates[0].verification.status, "unverified");
-    assert.equal(result.candidates[0].status, notify ? "held" : "rejected");
-    if (notify) assert.equal(result.held.detailCode, "claim_coverage");
-    else assert.equal(result.held, null);
+    assert.equal(!!result.winner, notify);
+    assert.notEqual(result.candidates[0].verification?.status, "verified");
+    assert.equal(result.candidates[0].status, notify ? "selected" : "rejected");
+    assert.equal(result.held, null);
   }
 });
 
-test("a verdict must bind the exact candidate, evidence, and every word of every field", async () => {
+test("an invalid decision is held; an invalid audit only loses its citations", async () => {
   const options = verifier();
   const read = fact();
   rememberRead(options.check, read, calendar, { events: [scan] });
   assert.doesNotMatch(JSON.stringify([options.check, read]), /calcium/);
-  for (const alter of [
-    (v) => { v.id = "invented"; }, (v) => { v.claims[1].evidenceId = "live-567"; },
-    (v) => { v.claims.pop(); }, (v) => { v.claims[0].text = "scan"; }, (v) => { v.sources[0].record = []; },
-    (v) => { v.claims[1].quote = ""; }, (v) => { v.notify = "yes"; },
+  for (const [expected, alter] of [
+    ["held", (v) => { v.id = "invented"; }], ["held", (v) => { v.notify = "yes"; }],
+    ["selected", (v) => { v.claims[1].evidenceId = "live-567"; }], ["selected", (v) => { v.claims.pop(); }],
+    ["selected", (v) => { v.claims[0].text = "scan"; }], ["selected", (v) => { v.sources[0].record = []; }],
+    ["selected", (v) => { v.claims[1].quote = ""; }],
   ]) {
     options.upkeep.runPassModel = async (_, { prompt }) => {
       const { candidates, evidence } = JSON.parse(prompt);
@@ -371,7 +372,8 @@ test("a verdict must bind the exact candidate, evidence, and every word of every
       return { text: JSON.stringify({ verdicts: [v] }) };
     };
     const evaluation = await evaluateSuggestions([appointment], [read], undefined, [], options);
-    assert.equal(evaluation.candidates[0].status, "held", String(alter));
+    assert.equal(evaluation.candidates[0].status, expected, String(alter));
+    assert.notEqual(evaluation.candidates[0].verification?.status, "verified", String(alter));
   }
 });
 
@@ -438,16 +440,16 @@ test("#916: an evidence repair is limited to the broken citation and cannot reve
       }) }) };
     };
     const result = await evaluateSuggestions([appointment, proposal("alert", "s")], [read, signal], null, [], options);
-    assert.equal(packets.length, ["unsupported", "other-record", "declined"].includes(mode) ? 1 : 2, mode);
+    assert.equal(packets.length, ["unsupported", "declined"].includes(mode) ? 1 : 2, mode);
+    if (mode === "other-record") assert.deepEqual(packets[1].reconsider, [result.candidates[0].id]);
     if (packets[1]) {
       assert.deepEqual(packets[1].evidence.map((e) => e.id), [read.id]);
       assert.equal(packets[1].candidates.length, 1);
       assert.doesNotMatch(JSON.stringify(packets[1]), /PRIVATE_EXTRA/);
     }
-    assert.equal(result.winner?.verification.evidenceId, ["split", "wrapper"].includes(mode) ? read.id : "s", mode);
-    if (mode === "mixed") assert.equal(result.candidates[0].detailCode, "other_record");
-    if (mode === "still-wrong") assert.equal(result.candidates[0].detailCode, "quote_mismatch");
-    if (mode === "over-budget") assert.equal(result.candidates[0].detailCode, "budget_reached");
+    const rejected = ["unsupported", "declined"].includes(mode);
+    assert.equal(result.winner.candidateId, result.candidates[rejected ? 1 : 0].id, mode);
+    assert.equal(result.winner.verification?.evidenceId, rejected ? "s" : ["split", "wrapper"].includes(mode) ? read.id : undefined, mode);
   }
 });
 
@@ -468,9 +470,9 @@ test("#916: a quote inside a label list can be corrected without borrowing from 
     };
     const p = { ...proposal("alert", read.id), title: "Review invoice", why: "High priority", next: "Check the invoice." };
     const result = await evaluateSuggestions([p], [read], null, [], options);
-    assert.equal(calls, allowed ? 2 : 1);
-    assert.equal(!!result.winner, allowed);
-    if (!allowed) assert.equal(result.held.detailCode, "other_record");
+    assert.equal(calls, 2);
+    assert.equal(!!result.winner.auditDropped, !allowed);
+    assert.equal(result.winner.verification?.evidenceId, allowed ? read.id : undefined);
   }
 });
 
@@ -486,8 +488,7 @@ test("#916: a repair cannot replace a quote from a nested row with a wrapper's s
   };
   const result = await evaluateSuggestions([appointment], [read], null, [], options);
   assert.equal(calls, 2);
-  assert.equal(result.winner, null);
-  assert.equal(result.held.detailCode, "record_path");
+  assert.equal(result.winner.verification, undefined);
 });
 
 test("#916: a single unsupported claim on recheck explains the hold without authorizing it", async () => {
@@ -556,7 +557,7 @@ test("a large source cannot suppress a separate signal; whole-field citations st
     };
     const result = await evaluateSuggestions([appointment, proposal("alert", "s")], facts, null, [], options);
     assert.equal(result.candidates[0].detailCode, "packet_too_large");
-    assert.equal(!!result.winner, quote === "Upload stopped");
+    assert.equal(result.winner.verification?.evidenceId, quote === "Upload stopped" ? "s" : undefined);
   }
 });
 

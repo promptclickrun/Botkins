@@ -306,6 +306,7 @@ function sanitizeCandidate(entry, validSourceIds) {
     ...(refs.length && { refs }),
     ...(verification && { verification }),
     ...(entry.refIssue === "uncited_evidence_id" && { refIssue: entry.refIssue }),
+    ...(entry.auditDropped === true && { auditDropped: true }),
     ...(REPAIRS.has(entry.repair) && { repair: entry.repair }),
     ...verificationDetails(entry),
     ...(filter && { filter }),

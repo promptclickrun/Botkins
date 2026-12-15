@@ -666,6 +666,28 @@ test("a built-in task read can ground a proactive suggestion without treating re
   assert.equal(calls[0].packet.evidence[0].transport, "builtin");
 });
 
+test("a week after dismissal, the bot can use the feedback and still deliver a meaningful neighbor", async t => {
+  const { ws, seen } = setup(t);
+  t.after(() => ws.stop());
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  on(ws, "pip", { sweepHours: 0, watch: ["context"] });
+  ws.memory.entries = () => ["I make pottery."];
+  seen.reply = proposal("Buy a pottery kit", "Studio experiments");
+  await tick(ws, "pip");
+  const first = ws.proactive.view("pip").log[0];
+  ws.proactive.feedback("pip", first.runId, "owner", "down");
+  t.mock.timers.tick(7 * 86400000);
+  seen.reply = prompt => {
+    const refs = [packet(prompt)[0].id];
+    const titles = ["Buy a pottery kit", "Try a different kit", "Try a free workshop"];
+    return JSON.stringify({ candidates: titles.map(title => candidate(title, refs, "Studio experiments")) });
+  };
+  const calls = stubVerifier(ws, (c, _, data) => ({ notify: !(c.fields.title.endsWith("kit") && data.context.outcomes.some(o => o.vote === "down")) }));
+  await tick(ws, "pip", "manual");
+  assert.deepEqual(calls[0].packet.candidates.map(c => c.fields.title), ["Try a different kit", "Try a free workshop"]);
+  assert.equal(ws.proactive.view("pip").log[0].said, "Try a free workshop");
+});
+
 test("recent reactions and Not now steer the next decision without waiting for six votes", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 0 });

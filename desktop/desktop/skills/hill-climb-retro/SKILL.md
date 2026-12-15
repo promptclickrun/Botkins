@@ -1,9 +1,18 @@
 ---
 name: hill-climb-retro
-description: Use when the person corrects you, states a standing preference ("from now on", "always", "never"), asks how you can improve, or says "retro", "lessons learned" or "hill climb". Turns evidence into small, measured changes to your memory, profile and learned skills, each with how to undo it.
+description: Use when the person asks to improve toward a goal, corrects you, states a standing preference, or says "retro", "lessons learned" or "hill climb". Measure one reversible change at a time.
 ---
 
-A hill climb: make one small change, measure whether friction drops, keep it if it helped and take it back if it didn't. Botkins does the counting with no model: `hill_pending`, `hill_score`, `hill_digest`, `hill_log`, `hill_verdict` and `hill_reviewed`. If those tools are missing, self-improvement is off for you: say so and stop. When the person asks to change how many changes a review may make, or to switch self-improvement, use `hill_settings`.
+A hill climb: make one small change, measure whether friction drops, keep it if it helped and take it back if it didn't. Botkins does the counting with no model: `hill_pending`, `hill_score`, `hill_digest`, `hill_log`, `hill_verdict` and `hill_reviewed`. If a tool is missing, check `hill_settings` without arguments if available. Report the restriction. Never enable learning or schedule background work to run an experiment. Only change settings at the person's explicit request.
+
+## On-demand goal
+
+In the person's chat, start now. Proactivity and the background review schedule are independent of this request.
+
+1. State the goal, success measure and stopping condition. Establish a baseline on representative examples. Reserve separate examples for the final check.
+2. Try one reversible change within the person's scope. Repeat the baseline under the same conditions. Check for regressions as well as improvements.
+3. Keep an improvement or undo the change and verify the restoration. For persistent changes use the logging and scoring rules below. A test result is not a `hill_score` verdict. Do not fabricate turns or mark unrelated signals reviewed.
+4. If the goal is unmet, use the miss to choose the next change and repeat. Stop at the agreed limit, a `wait` on the target, or a concrete blocker. Report the before and after results, what remains and what would unblock it. Never use a score to decide what the person may hear about.
 
 ## Pick the mode
 

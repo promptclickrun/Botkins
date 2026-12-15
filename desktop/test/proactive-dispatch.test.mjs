@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { findTrace } from "../desktop/proactive-traces.mjs";
 import { dispatch } from "../desktop/routines.mjs";
+import { reviewFrom } from "../desktop/proactive-learning.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { verdictFor } from "./fixtures/proactive-verdicts.mjs";
 import { readPersistedWorkspace, Workspace } from "./starter.mjs";
@@ -54,6 +55,106 @@ test("a scheduled interest search reaches chat once and stays out of Feed after 
   assert.equal(reopened.state.chats.flatMap(c => c.messages).filter(m => m.alert).length, 1);
 });
 
+test("review pointers accept the same future time for transient and durable sources", () => {
+  const now = Date.now();
+  for (const kind of ["chat", "goal", "signal", "live"]) {
+    for (const delay of [60000, 2 * 3600000, 45 * 86400000]) {
+      const follow = reviewFrom({ at: new Date(now + delay).toISOString(), intent: "Look up SECRET RECORD", refs: ["ref"] }, [{ kind, id: "ref", text: "SECRET RECORD" }], now);
+      assert.equal(follow.at, now + delay);
+      assert.doesNotMatch(JSON.stringify(follow), /SECRET RECORD/);
+    }
+  }
+});
+
+test("a live commitment survives restart as intent, then gets a new read or loses access", async t => {
+  for (const latest of ["Moved to Sunday", "Resolved", "Disabled"]) {
+    const dir = tempDir(t);
+    const due = Date.now() + 4 * 60000;
+    let reads = 0;
+    const { client } = fakeClient(async (_, { prompt }, session) => {
+      const result = await session.tool("studio_read", {});
+      const refs = [result.split(" ")[0]];
+      const title = result.split("\n").at(-1);
+      const revisit = { at: new Date(due).toISOString(), refs, intent: "Check rehearsal availability" };
+      if (title === "Private studio note") return { data: { content: JSON.stringify({ candidates: [], revisit }) } };
+      assert.match(prompt, /Check rehearsal availability/);
+      assert.doesNotMatch(prompt, /Private studio note/);
+      const candidates = title === "Resolved" ? [] : [{ title, refs, why: "The rehearsal time changed", next: "Adjust the route" }];
+      return { data: { content: JSON.stringify({ candidates }) } };
+    });
+    const open = () => {
+      const ws = new Workspace(dir, client, () => {});
+      ws.mac.tools = () => [{ name: "studio_read", parameters: { type: "object" }, sourceMeta: { connector: "studio", operation: "read", readOnly: true },
+        handler: async () => ++reads === 1 ? "Private studio note" : latest }];
+      ws.upkeep.resolveModel = async () => ({ model: "test" });
+      ws.upkeep.runPassModel = async (_, { prompt }) => {
+        const { candidates, evidence } = JSON.parse(prompt);
+        return { text: JSON.stringify({ verdicts: [verdictFor(candidates[0], evidence)] }) };
+      };
+      return ws;
+    };
+    const first = open();
+    first.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, sweepHours: 3, watch: ["tasks"] });
+    const { chat, entry } = first.proactive.routine("pip");
+    await dispatch(first, chat, entry, "scheduled");
+    assert.equal(first.proactive.view("pip").nextReviewAt, due);
+    assert.doesNotMatch(JSON.stringify(first.proactive.gate("pip").review), /Private studio note/);
+    await first.close();
+    const ws = open();
+    assert.equal(ws.proactive.wake("pip", "scheduled", due - 1), null);
+    if (latest === "Disabled") ws.proactive.setBot("pip", { sweepHours: 0 });
+    const check = ws.proactive.wake("pip", "scheduled", due);
+    if (latest === "Disabled") {
+      assert.equal(check, null);
+      assert.equal(reads, 1);
+    } else {
+      assert.equal(check.reason, "review");
+      const routine = ws.proactive.routine("pip");
+      await ws.send(routine.chat.id, "Check", { proactive: true, proactiveCheck: check, scheduleId: routine.entry.id });
+      assert.equal(ws.proactive.gate("pip").log[0].outcome, latest === "Resolved" ? "silent" : "alerted");
+      assert.equal(reads, latest === "Resolved" ? 2 : 3);
+    }
+    assert.equal(ws.proactive.view("pip").nextReviewAt, undefined);
+    await ws.close();
+  }
+});
+
+test("after a partial audit the reviewer can distinguish a request from a contradicted report", async t => {
+  for (const direct of [true, false]) {
+    const { client } = fakeClient(async (_, _input, session) => {
+      const notice = await session.tool("mail_read", {});
+      const status = await session.tool("check_event", {});
+      const title = direct ? "Jo asks for a reply" : "Go to the original venue";
+      return { data: { content: JSON.stringify({ candidates: [{ title, why: direct ? "Jo wants your answer today" : "Jo heard the venue was unchanged",
+        refs: [notice, status].map(result => result.split(" ")[0]) }] }) } };
+    });
+    const ws = new Workspace(tempDir(t), client, () => {});
+    t.after(() => ws.stop());
+    const records = { mail_read: "Please reply today. I heard the concert is still there.", check_event: "Venue changed" };
+    ws.mac.tools = () => Object.entries(records).map(([name, value]) => ({ name, parameters: { type: "object" },
+      sourceMeta: { connector: "events", operation: name, readOnly: true }, handler: async () => value }));
+    const reviews = [];
+    ws.upkeep.resolveModel = async () => ({ model: "test" });
+    ws.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates: [c], evidence, reconsider } = JSON.parse(prompt);
+      reviews.push({ evidence, reconsider });
+      const conflicts = c.fields.title.includes("original venue") && evidence.some(e => e.result === "Venue changed");
+      return { text: JSON.stringify({ verdicts: [{ id: c.id, notify: !(reconsider && conflicts), claims: [], sources: [{ id: c.refs[0], record: [] }] }] }) };
+    };
+    ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, sweepHours: 3 });
+    const { chat, entry } = ws.proactive.routine("pip");
+    await dispatch(ws, chat, entry, "scheduled");
+    assert.equal(reviews.length, 2);
+    assert.equal(reviews[1].reconsider.length, 1);
+    assert.deepEqual(reviews[1].evidence, reviews[0].evidence);
+    const log = ws.proactive.gate("pip").log[0];
+    assert.equal(log.outcome, direct ? "alerted" : "silent");
+    const message = ws.state.chats.flatMap(c => c.messages).find(m => m.alert);
+    assert.equal(!!message, direct);
+    assert.equal(message?.provenance, undefined);
+  }
+});
+
 test("a fresh read replaces a changed event or drops a resolved one before delivery", async t => {
   for (const latest of ["Moved to Sunday", "Resolved"]) {
     let reads = 0;
@@ -94,6 +195,20 @@ function setup(t) {
   const { chat, entry } = ws.proactive.routine("pip");
   return { ws, tick: () => dispatch(ws, chat, entry, "scheduled") };
 }
+
+test("a delayed signal can outlive the ordinary run scan window, but not a newer resolution", t => {
+  const { ws } = setup(t);
+  const now = Date.now();
+  const at = now + 3 * 86400000;
+  const first = ws.proactive.wake("pip", "scheduled", now);
+  const gate = ws.proactive.gate("pip");
+  gate.review = reviewFrom({ at: new Date(at).toISOString(), refs: [first.evidence[0].id] }, first.evidence, now);
+  assert.equal(ws.proactive.wake("pip", "scheduled", at - 1), null);
+  assert.equal(ws.proactive.wake("pip", "scheduled", at).reason, "review");
+  ws.state.runs.unshift({ id: "finished", chatId: ws.state.runs[0].chatId, status: "Completed", time: at });
+  assert.equal(ws.proactive.wake("pip", "scheduled", at), null);
+  assert.equal(gate.review, undefined);
+});
 
 test("a signal stays reserved through the decision, including a save before the verdict", async (t) => {
   const { ws, tick } = setup(t);

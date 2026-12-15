@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { classify, crossFileDuplicate, errorClass, judge, learnedSkillText, patternKey, scrub, unattendedWrite } from "../desktop/hill-climber.mjs";
 
@@ -32,6 +33,55 @@ function turn(ws, { bot = "pip", chat: chatId = "chat-1", text = "hello", steps 
   return run;
 }
 const signals = (hc, bot = "pip") => hc.signals(bot);
+
+test("new and returning bots can run the owner's measured loop with Proactivity off", async t => {
+  const { ws, hc } = setup(t);
+  t.after(() => ws.stop());
+  ws.setPreferences({ proactive: { enabled: false } });
+  const added = ws.addBot({ name: "Wren", role: "Helper", instructions: "Help." });
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  for (const id of ["pip", added]) {
+    const bot = ws.bot(id);
+    for (const name of ["hill-climb-retro", "hill-climb-curate"]) {
+      const skill = ws.integrations.skills().find(s => s.name === name);
+      assert.equal(skill?.origin, "built-in");
+      assert.ok(!ws.integrations.skillsFor(bot).disabled.includes(name));
+    }
+    const chat = ws.chat(ws.createChat(id));
+    const sample = (failed = false) => turn(ws, { bot: id, chat: chat.id, text: failed ? "No, I told you to use metric units." : "Convert the units." });
+    const task = { stopped: false };
+    ws.active.set(chat.id, task);
+    const tools = new Map(ws.sessionTools(bot, chat, sample(true), task).map(tool => [tool.name, tool]));
+    const call = async (name, args = {}) => JSON.parse(await tools.get(name).handler(args));
+    assert.equal((await call("hill_settings")).id, id);
+    assert.ok((await call("hill_pending")).patterns.length);
+    assert.match(JSON.stringify(await call("hill_digest", { chatId: chat.id })), /metric/);
+    for (let i = 1; i < 30; i++) sample();
+    const file = "AGENTS.md";
+    const original = readProfile(ws, id, file);
+    for (const [index, expected] of ["revert", "keep"].entries()) {
+      t.mock.timers.tick(DAY);
+      const rule = index ? "Convert lengths to metres before rounding." : "Label length units.";
+      const text = original + "\n" + rule;
+      writeProfile(ws, id, { file, previous: original, text });
+      const change = await call("hill_log", { target: file, change: rule, why: "Unit corrections", watch: "metric", undo: "Remove the added rule" });
+      assert.equal((await call("hill_score")).changes[0].verdict, "wait");
+      t.mock.timers.tick(DAY);
+      for (let i = 0; i < 30; i++) sample(!index && i < 4);
+      t.mock.timers.tick(DAY);
+      const [score] = (await call("hill_score")).changes;
+      assert.equal(score.verdict, expected, JSON.stringify(score));
+      if (score.verdict === "revert") writeProfile(ws, id, { file, previous: text, text: original });
+      assert.equal(readProfile(ws, id, file), index ? text : original);
+      await call("hill_verdict", { id: change.id, verdict: index ? "kept" : "reverted" });
+    }
+    await call("hill_reviewed");
+    assert.deepEqual((await call("hill_score")).changes, []);
+    assert.equal(ws.state.settings.proactive.enabled, false);
+    ws.active.delete(chat.id);
+  }
+});
 
 test("a claude-harness turn records the owner's correction and a failed tool, scrubbed, with pattern keys", (t) => {
   const { ws, hc } = setup(t);
@@ -573,5 +623,3 @@ test("Hill Climber retro captures read-time baseHash and commits no ledger, revi
   assert.match(ws.memory.read("pip"), /Concurrent owner edit/, "concurrent owner edit preserved");
   assert.doesNotMatch(ws.memory.read("pip"), /Retro line that should fail promote/);
 });
-
-
