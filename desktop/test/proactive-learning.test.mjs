@@ -440,8 +440,7 @@ test("#916: an evidence repair is limited to the broken citation and cannot reve
       }) }) };
     };
     const result = await evaluateSuggestions([appointment, proposal("alert", "s")], [read, signal], null, [], options);
-    assert.equal(packets.length, ["unsupported", "declined"].includes(mode) ? 1 : 2, mode);
-    if (mode === "other-record") assert.deepEqual(packets[1].reconsider, [result.candidates[0].id]);
+    assert.equal(packets.length, ["unsupported", "declined", "other-record"].includes(mode) ? 1 : 2, mode);
     if (packets[1]) {
       assert.deepEqual(packets[1].evidence.map((e) => e.id), [read.id]);
       assert.equal(packets[1].candidates.length, 1);
@@ -470,7 +469,7 @@ test("#916: a quote inside a label list can be corrected without borrowing from 
     };
     const p = { ...proposal("alert", read.id), title: "Review invoice", why: "High priority", next: "Check the invoice." };
     const result = await evaluateSuggestions([p], [read], null, [], options);
-    assert.equal(calls, 2);
+    assert.equal(calls, allowed ? 2 : 1);
     assert.equal(!!result.winner.auditDropped, !allowed);
     assert.equal(result.winner.verification?.evidenceId, allowed ? read.id : undefined);
   }
@@ -491,7 +490,7 @@ test("#916: a repair cannot replace a quote from a nested row with a wrapper's s
   assert.equal(result.winner.verification, undefined);
 });
 
-test("#916: a single unsupported claim on recheck explains the hold without authorizing it", async () => {
+test("#916: a citation-only response cannot replace the original content decision", async () => {
   const options = verifier();
   const read = fact();
   rememberRead(options.check, read, calendar, { events: [scan] });
@@ -504,8 +503,8 @@ test("#916: a single unsupported claim on recheck explains the hold without auth
   };
   const result = await evaluateSuggestions([appointment], [read], null, [], options);
   assert.equal(calls, 2);
-  assert.equal(result.winner, null);
-  assert.equal(result.held.detailCode, "unsupported_claim");
+  assert.equal(result.winner.auditDropped, true);
+  assert.equal(result.winner.verification, undefined);
 });
 
 test("cancelled or disabled verification never makes a repair call", async () => {

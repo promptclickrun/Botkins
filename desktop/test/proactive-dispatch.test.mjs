@@ -119,14 +119,15 @@ test("a live commitment survives restart as intent, then gets a new read or lose
   }
 });
 
-test("after a partial audit the reviewer can distinguish a request from a contradicted report", async t => {
-  for (const direct of [true, false]) {
+for (const audit of ["empty", "partial", "complete"]) {
+  test(`${audit} audit: preserve the first decision on Jo's request and the contradicted venue claim`, async t => {
+    const request = { title: "Jo asks for a reply", why: "Jo wants your answer today" };
+    const venue = { title: "Go to the original venue", why: "Jo heard the venue was unchanged" };
     const { client } = fakeClient(async (_, _input, session) => {
       const notice = await session.tool("mail_read", {});
       const status = await session.tool("check_event", {});
-      const title = direct ? "Jo asks for a reply" : "Go to the original venue";
-      return { data: { content: JSON.stringify({ candidates: [{ title, why: direct ? "Jo wants your answer today" : "Jo heard the venue was unchanged",
-        refs: [notice, status].map(result => result.split(" ")[0]) }] }) } };
+      const refs = [notice, status].map(result => result.split(" ")[0]);
+      return { data: { content: JSON.stringify({ candidates: [request, venue].map(fields => ({ ...fields, refs })) }) } };
     });
     const ws = new Workspace(tempDir(t), client, () => {});
     t.after(() => ws.stop());
@@ -136,24 +137,39 @@ test("after a partial audit the reviewer can distinguish a request from a contra
     const reviews = [];
     ws.upkeep.resolveModel = async () => ({ model: "test" });
     ws.upkeep.runPassModel = async (_, { prompt }) => {
-      const { candidates: [c], evidence, reconsider } = JSON.parse(prompt);
-      reviews.push({ evidence, reconsider });
-      const conflicts = c.fields.title.includes("original venue") && evidence.some(e => e.result === "Venue changed");
-      return { text: JSON.stringify({ verdicts: [{ id: c.id, notify: !(reconsider && conflicts), claims: [], sources: [{ id: c.refs[0], record: [] }] }] }) };
+      const { candidates, evidence } = JSON.parse(prompt);
+      reviews.push({ candidates, evidence });
+      const verdicts = candidates.map(c => {
+        const direct = c.fields.title === request.title;
+        // A second editorial pass would reverse both decisions without any new facts.
+        const v = verdictFor(c, evidence, { notify: reviews.length === 1 ? direct : !direct });
+        if (audit === "empty") return { ...v, sources: [], claims: [] };
+        if (audit === "partial") v.claims = [{ ...v.claims[0], text: "$field" }];
+        return v;
+      });
+      return { text: JSON.stringify({ verdicts }) };
     };
     ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, sweepHours: 3 });
     const { chat, entry } = ws.proactive.routine("pip");
     await dispatch(ws, chat, entry, "scheduled");
-    assert.equal(reviews.length, 2);
-    assert.equal(reviews[1].reconsider.length, 1);
-    assert.deepEqual(reviews[1].evidence, reviews[0].evidence);
+    assert.equal(reviews.length, 1);
+    const { candidates, evidence } = reviews[0];
+    assert.deepEqual(candidates.map(c => c.fields), [request, venue]);
+    assert.deepEqual(evidence.map(e => e.result), Object.values(records));
+    for (const candidate of candidates) assert.deepEqual(candidate.refs, evidence.map(e => e.id));
     const log = ws.proactive.gate("pip").log[0];
-    assert.equal(log.outcome, direct ? "alerted" : "silent");
-    const message = ws.state.chats.flatMap(c => c.messages).find(m => m.alert);
-    assert.equal(!!message, direct);
-    assert.equal(message?.provenance, undefined);
-  }
-});
+    assert.equal(log.outcome, "alerted");
+    const messages = ws.state.chats.flatMap(c => c.messages).filter(m => m.alert);
+    assert.deepEqual(messages.map(m => m.text), [`${request.title}\n\n${request.why}`]);
+    const trace = findTrace(ws, "pip", log.runId);
+    assert.deepEqual(trace.candidates.map(c => c.status), ["selected", "rejected"]);
+    if (audit === "complete") {
+      assert.equal(trace.candidates[0].verification.status, "verified");
+      assert.equal(trace.candidates[0].verification.evidenceId, evidence[0].id);
+    } else assert.equal(trace.candidates[0].verification, undefined);
+    assert.equal(trace.candidates[1].verification, undefined);
+  });
+}
 
 test("a fresh read replaces a changed event or drops a resolved one before delivery", async t => {
   for (const latest of ["Moved to Sunday", "Resolved"]) {

@@ -39,18 +39,20 @@ test("an optional audit cannot veto advice or confer verification when incomplet
   assert.equal(results.get("unsupported").detailCode, "unsupported_claim");
 });
 
-test("a failed citation retry keeps the initial decision without bindings; an explicit decline still wins", async () => {
+test("a citation repair has no vote and a failed repair leaves the original decision unverified", async () => {
   const candidate = { id: "reply", refs: [mail.id], fields: { title: idea.title } };
   for (const retry of ["broken JSON", '{"verdicts":[]}', '{"verdicts":[{"id":"reply","notify":false}]}']) {
     let calls = 0;
-    const upkeep = { enabledFor: () => true, resolveModel: () => ({}), runPassModel: (_, { prompt }) => {
+    const schemas = [];
+    const upkeep = { enabledFor: () => true, resolveModel: () => ({}), runPassModel: (_, { prompt, outputSchema }) => {
+      schemas.push(outputSchema.properties.verdicts.items.required);
       const { evidence } = JSON.parse(prompt);
       return { text: ++calls === 1 ? JSON.stringify({ verdicts: [verdictFor(candidate, evidence, { quote: "bad quote" })] }) : retry };
     } };
     const result = await verifySuggestions([candidate], new Map([[mail.id, mail]]), { check, now: Date.now(), upkeep });
     assert.equal(calls, 2);
-    if (retry.includes("false")) assert.equal(result.get(candidate.id).declined, true);
-    else assert.deepEqual(result.get(candidate.id), { notify: true, bindings: [], auditDropped: true });
+    assert.deepEqual(schemas.map(keys => keys.includes("notify")), [true, false]);
+    assert.deepEqual(result.get(candidate.id), { notify: true, bindings: [], auditDropped: true });
   }
 });
 
