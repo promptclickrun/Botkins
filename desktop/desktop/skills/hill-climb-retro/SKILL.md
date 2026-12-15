@@ -7,12 +7,12 @@ A hill climb: make one small change, measure whether friction drops, keep it if 
 
 ## On-demand goal
 
-In the person's chat, start now. Proactivity and the background review schedule are independent of this request.
+For an explicit request in the owner's chat, start now. Read `hill_settings` without arguments. If `hostOn` or `on` is false, automatic collection and reviews are off. Leave them off. Use the tools for the requested experiment only. Do not start a quick capture from an incidental correction or review unrelated history.
 
 1. State the goal, success measure and stopping condition. Establish a baseline on representative examples. Reserve separate examples for the final check.
 2. Try one reversible change within the person's scope. Repeat the baseline under the same conditions. Check for regressions as well as improvements.
-3. Keep an improvement or undo the change and verify the restoration. For persistent changes use the logging and scoring rules below. A test result is not a `hill_score` verdict. Do not fabricate turns or mark unrelated signals reviewed.
-4. If the goal is unmet, use the miss to choose the next change and repeat. Stop at the agreed limit, a `wait` on the target, or a concrete blocker. Report the before and after results, what remains and what would unblock it. Never use a score to decide what the person may hear about.
+3. For a persistent change, call `hill_log` with the baseline and undo steps. Keep an improvement or undo the change and verify the restoration. Record the before and after measurements in `hill_verdict.note` for this trial. `hill_score` measures recorded friction, not your direct experiment. A new trial can show `wait` even when you can measure the goal directly. Never fabricate turns or close unrelated changes.
+4. If the goal is unmet, use the miss to choose the next change and repeat. Stop at the agreed limit, a pre-existing open change on the same target, or a concrete blocker. If the goal requires future usage and collection is off, explain why you cannot measure it. Never enable collection yourself. Report the results and what remains. Never use a score to decide what the person may hear about.
 
 ## Pick the mode
 

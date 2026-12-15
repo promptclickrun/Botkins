@@ -83,6 +83,107 @@ test("new and returning bots can run the owner's measured loop with Proactivity 
   }
 });
 
+for (const [disabled, hostOn, on] of [["computer", false, true], ["bot", true, false], ["both", false, false]]) {
+  test(`private owner tools and skills remain usable with Proactivity off and automatic learning off for ${disabled}`, async (t) => {
+    const { ws, hc } = setup(t);
+    t.after(() => ws.stop());
+    // An existing rule would wake the gate if the manual tools re-enabled it.
+    turn(ws, { text: "From now on, always give times in Central." });
+    assert.equal(hc.gate("pip")?.mode, "quick");
+    ws.setPreferences({ proactive: { enabled: false }, selfImprovement: hostOn });
+    const added = ws.addBot({ name: "Wren", role: "Helper", instructions: "Help." });
+    const schedule = t.mock.method(hc, "schedule");
+    for (const id of ["pip", added]) {
+      if (!on) hc.set(id, { on: false });
+      const bot = ws.bot(id);
+      for (const name of ["hill-climb-retro", "hill-climb-curate"]) {
+        assert.equal(ws.integrations.skills().find(s => s.name === name)?.origin, "built-in");
+        assert.ok(!ws.integrations.skillsFor(bot).disabled.includes(name) && readSkill(ws, id, name), name);
+      }
+      const chat = ws.chat(ws.createChat(id));
+      const task = { stopped: false };
+      ws.active.set(chat.id, task);
+      const before = signals(hc, id);
+      const turns = hc.state(id).turns;
+      const profile = readProfile(ws, id, "AGENTS.md");
+      const run = turn(ws, { bot: id, chat: chat.id, text: "No, use metric units.",
+        steps: [{ name: "convert", status: "Failed", output: "Missing unit" }] });
+      const hill = ws.sessionTools(bot, chat, run, task).filter(tool => tool.name.startsWith("hill_"));
+      assert.equal(hill.length, 7, id);
+      const tools = new Map(hill.map(tool => [tool.name, tool]));
+      const call = async (name, args = {}) => JSON.parse(await tools.get(name).handler(args));
+      const settings = await call("hill_settings");
+      assert.deepEqual([settings.id, settings.hostOn, settings.on], [id, hostOn, on]);
+      assert.equal((await call("hill_pending")).patterns.length, id === "pip" ? 1 : 0);
+      assert.match((await call("hill_digest", { chatId: chat.id })).digest, /metric units/);
+      const change = await call("hill_log", { target: "AGENTS.md", change: "Label the units", why: "Manual review" });
+      assert.equal((await call("hill_score")).changes[0].id, change.id);
+      await call("hill_verdict", { id: change.id, verdict: "reverted" });
+      assert.deepEqual((await call("hill_score")).changes, []);
+      assert.equal(hc.gate(id), null);
+      await call("hill_reviewed");
+      assert.deepEqual((await call("hill_pending")).patterns, []);
+      assert.deepEqual(await call("hill_settings"), settings);
+      ws.active.delete(chat.id);
+      turn(ws, { bot: id, chat: chat.id, text: "From now on, always use metric units." });
+      assert.deepEqual(signals(hc, id), before);
+      assert.deepEqual(hc.state(id).turns, turns);
+      assert.equal(ws.state.settings.proactive.enabled, false);
+      assert.equal(readProfile(ws, id, "AGENTS.md"), profile);
+      assert.deepEqual(ws.board.list(id, "feed"), []);
+    }
+    assert.equal(schedule.mock.callCount(), 0);
+  });
+}
+
+test("a private on-demand trial measures and restores a bad edit before keeping a better one without passive learning", async t => {
+  const { ws, hc } = setup(t);
+  t.after(() => ws.stop());
+  ws.setPreferences({ selfImprovement: false, proactive: { enabled: false } });
+  hc.set("pip", { on: false });
+  const chat = ws.chat(ws.createChat("pip"));
+  const task = { stopped: false };
+  ws.active.set(chat.id, task);
+  const run = turn(ws, { chat: chat.id, text: "Shorten the unit rules to 25 bytes, keeping both units." });
+  for (const unattended of [{ proactive: true }, { scheduleId: "job" }, { taskId: "test" }, { upkeep: true }]) {
+    assert.deepEqual(hc.tools(ws.bot("pip"), chat, { ...run, ...unattended }, task), []);
+  }
+  assert.deepEqual(hc.tools(ws.bot("pip"), chat, run, { ...task, author: { memberId: "member" } }), []);
+  assert.deepEqual(hc.tools(ws.bot("pip"), chat, run, task, { retro: { job: {} }, live: () => true }), []);
+  const tools = new Map(ws.sessionTools(ws.bot("pip"), chat, run, task).map(tool => [tool.name, tool]));
+  const call = async (name, args) => JSON.parse(await tools.get(name).handler(args));
+  const file = "AGENTS.md";
+  const read = () => readProfile(ws, "pip", file);
+  const edit = text => writeProfile(ws, "pip", { file, previous: read(), text });
+  const measure = () => ({ bytes: Buffer.byteLength(read()), units: ["kg", "cm"].filter(unit => read().includes(unit)).length });
+  edit("Use kg for mass. Always use cm for length.");
+  const original = read();
+  const baseline = measure();
+  assert.ok(baseline.bytes > 25);
+  for (const text of ["Use kg.", "Use kg and cm."]) {
+    assert.equal(read(), original);
+    edit(text);
+    const { id } = await call("hill_log", { target: file, change: text, why: JSON.stringify(baseline), undo: original });
+    const [score] = (await call("hill_score")).changes;
+    assert.equal(score.verdict, "wait");
+    const result = measure();
+    const keep = result.bytes <= 25 && result.units === baseline.units;
+    if (!keep) edit(original);
+    await call("hill_verdict", { id, verdict: keep ? "kept" : "reverted", note: JSON.stringify({ baseline, result }) });
+    if (keep) break;
+  }
+  assert.deepEqual(hc.ledger("pip").map(c => c.verdict), ["reverted", "kept"]);
+  assert.deepEqual(measure(), { bytes: 14, units: 2 });
+  assert.equal(await hc.retro("pip", { mode: "full", reasons: ["queued before switch-off"] }), null);
+  assert.equal(hc.state("pip").lastRetro, undefined);
+  assert.equal(hc.timers.size, 0);
+  assert.equal(hc.enabled("pip"), false);
+  assert.deepEqual(signals(hc), []);
+  assert.deepEqual(ws.state.board, []);
+  ws.active.delete(chat.id);
+  await assert.rejects(call("hill_pending"), /no longer active/);
+});
+
 test("a claude-harness turn records the owner's correction and a failed tool, scrubbed, with pattern keys", (t) => {
   const { ws, hc } = setup(t);
   turn(ws, {
