@@ -30,7 +30,7 @@ internal class Palette(bg: String, fg: String, action: String) {
 
 private val coast = Palette("#152a46", "#ffffff", "#ffda91")
 // Custom art brings its own text colors; the saved style stays for builds without art.
-private fun paletteOf(widget: SavedWidget) = widget.art?.palette?.let { (bg, fg, accent) -> Palette(bg, fg, accent) } ?: colors[widget.style] ?: coast
+private fun paletteOf(widget: SavedWidget) = widget.art?.palette?.let { (bg, fg, accent) -> runCatching { Palette(bg, fg, accent) }.getOrNull() } ?: colors[widget.style] ?: coast
 private val colors = mapOf(
   "coast" to coast,
   "ink" to Palette("#191919", "#ffffff", "#d9d9d9"),
