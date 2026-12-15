@@ -270,13 +270,13 @@ export class Proactive {
   setRules(botId, rules) {
     const before = readProfile(this.ws, botId, PREFERENCES_FILE);
     const after = mergeTellMe(before, rules);
-    if (after !== before) writeProfile(this.ws, botId, { file: PREFERENCES_FILE, previous: before, text: after });
+    if (after !== before) writeProfile(this.ws, botId, { file: PREFERENCES_FILE, text: after, expectedText: before });
   }
   /** "Tell me about" replaced with what an older phone sent as the rules string. The rest of the file is kept. */
   replaceRules(botId, rules) {
     const before = readProfile(this.ws, botId, PREFERENCES_FILE);
     const after = setSection(before.trim() ? before : DEFAULT_PREFERENCES, TELL, rules);
-    if (after !== before) writeProfile(this.ws, botId, { file: PREFERENCES_FILE, previous: before, text: after });
+    if (after !== before) writeProfile(this.ws, botId, { file: PREFERENCES_FILE, text: after, expectedText: before });
   }
   get state() {
     return this.ws.state.proactive;
@@ -1201,7 +1201,7 @@ export class Proactive {
   learn(botId, rule, topic) {
     const before = readProfile(this.ws, botId, PREFERENCES_FILE);
     const { text, added, removed } = learnRule(before, rule, topic);
-    if (text !== before) writeProfile(this.ws, botId, { file: PREFERENCES_FILE, previous: before, text });
+    if (text !== before) writeProfile(this.ws, botId, { file: PREFERENCES_FILE, text, expectedText: before });
     return { file: PREFERENCES_FILE, section: rule === "never" ? "Never tell me about" : TELL, added, ...(removed.length && { removed }) };
   }
   /** Only the intended recipient can train their own check. Missing, unrelated and old

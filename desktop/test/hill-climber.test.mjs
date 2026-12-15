@@ -214,7 +214,7 @@ test("a retro has ordinary unattended tools alongside its learning tools, adds n
   const fake = fakeClient(async (id, options, live) => {
     if (!id.startsWith("hill-")) return { data: { content: "ok" } };
     session = id;
-    await live.tool("profile_write", { file: "AGENTS.md", previous: "", text: "- Give times in Central\n" });
+    await live.tool("profile_write", { file: "AGENTS.md", text: "- Give times in Central\n" });
     await live.tool("hill_log", { target: "AGENTS.md", change: "Give times in Central", why: "said twice", watch: "central", undo: "remove the line" });
     await live.tool("hill_reviewed", {});
     return { data: { content: "Added one line." } };
@@ -494,7 +494,27 @@ test("unattended retros refuse cross-file duplicates across memory, AGENTS.md an
   });
 });
 
-test("quick-capture and full-retro prompts define each file's role, read existing files first, and forbid watched-target spillover", async (t) => {
+test("a retro checks the current file for protected lines, not a previous profile_read", async (t) => {
+  const { ws, hc } = setup(t);
+  const file = "AGENTS.md";
+  const dir = join(ws.dir, "files", "pip");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, file);
+  const text = "- Keep existing notes.\n- Check dates.\n- Use Central time.\n";
+  writeFileSync(path, "- Keep existing notes.\n");
+  await withRetro(hc, ws, "pip", (call, _job, tools) => {
+    assert.deepEqual(tools.profile_write.parameters.required, ["file", "text"]);
+    assert.equal(tools.profile_write.parameters.properties.previous.type, "string");
+    const { text: previous } = call("profile_read", { file });
+    writeFileSync(path, previous + "- Check dates.\n");
+    assert.throws(() => call("profile_write", { file, previous, text: previous + "- Use Central time.\n" }), /did not add/);
+    call("profile_write", { file, previous, text });
+    assert.equal(call("profile_read", { file }).text, text);
+  });
+  assert.equal(readFileSync(path, "utf8"), text);
+});
+
+test("quick-capture and full-retro prompts define file roles, leave profile reads optional and forbid watched-target spillover", async (t) => {
   const prompts = [];
   const configs = [];
   const fake = fakeClient(async (id, options, live) => {
@@ -509,13 +529,10 @@ test("quick-capture and full-retro prompts define each file's role, read existin
   await ws.hillClimber.retro("pip", { mode: "full", reasons: ["recurring"], through: now });
   for (const [id, cfg] of fake.log.configs) if (id.startsWith("hill-")) configs.push(cfg);
   assert.equal(prompts.length, 2);
-  // Quick capture reads score, memory and the profile files before writing, skips duplicates, and forbids spillover.
-  assert.match(prompts[0], /hill_score, memory_read, and profile_read for AGENTS\.md, USER\.md, TOOLS\.md and PROACTIVE_PREFERENCES\.md/);
-  assert.match(prompts[0], /already covered in any of them, make no edit/);
+  for (const prompt of prompts) assert.match(prompt, /Use profile_read as needed/);
+  assert.match(prompts[0], /already covered.*make no edit/);
   assert.match(prompts[0], /do not spill it into a different file/);
   assert.match(prompts[0], /memory for durable facts and standing decisions/);
-  // Full retro also reminds to read existing files and avoid cross-file duplicates or spillover.
-  assert.match(prompts[1], /memory_read, and profile_read for AGENTS\.md, USER\.md, TOOLS\.md and PROACTIVE_PREFERENCES\.md/);
   assert.match(prompts[1], /Never duplicate a rule across memory and your profile files/);
   assert.match(prompts[1], /never spill a change into another file/);
   // System instructions (including embedded skills) state clear boundaries for all files.

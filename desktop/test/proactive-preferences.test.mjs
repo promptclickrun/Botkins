@@ -58,7 +58,8 @@ test("the profile allowlist holds the two new files, each with the same checks",
   assert.deepEqual(profileFiles, ["AGENTS.md", "USER.md", "IDENTITY.md", "TOOLS.md", FILE]);
   writeProfile(ws, "pip", { file: "TOOLS.md", previous: "", text: "- The kitchen speaker is called Pantry." });
   assert.equal(readProfile(ws, "pip", "TOOLS.md"), "- The kitchen speaker is called Pantry.");
-  assert.throws(() => writeProfile(ws, "pip", { file: "TOOLS.md", previous: "stale", text: "x" }), /changed/, "the previous-text check");
+  writeProfile(ws, "pip", { file: "TOOLS.md", previous: "stale", text: "- The kitchen speaker is called Oven." });
+  assert.equal(readProfile(ws, "pip", "TOOLS.md"), "- The kitchen speaker is called Oven.");
   assert.throws(() => readProfile(ws, "pip", "SECRETS.md"), /Choose a bot profile file/, "an unlisted name");
   assert.throws(() => writeProfile(ws, "pip", { file: "../AGENTS.md", previous: "", text: "x" }), /Choose a bot profile file/);
   assert.throws(() => writeProfile(ws, "pip", { file: FILE, previous: readProfile(ws, "pip", FILE), text: "x".repeat(64 * 1024 + 1) }), /64 KiB/, "the size cap");
@@ -71,9 +72,11 @@ test("the profile allowlist holds the two new files, each with the same checks",
   rmSync(join(dir, "TOOLS.md"));
   linkSync(join(dir, "elsewhere.md"), join(dir, "TOOLS.md"));
   assert.throws(() => readProfile(ws, "pip", "TOOLS.md"), /regular profile file/, "a hard link is refused");
+  assert.throws(() => writeProfile(ws, "pip", { file: "TOOLS.md", text: "x" }), /regular profile file/);
   rmSync(join(dir, "TOOLS.md"));
   writeFileSync(join(dir, FILE), "x".repeat(64 * 1024 + 1));
   assert.throws(() => readProfile(ws, "pip", FILE), /64 KiB/, "an oversized file is refused");
+  assert.throws(() => writeProfile(ws, "pip", { file: FILE, text: "x" }), /64 KiB/);
 });
 
 test("normal turns carry TOOLS.md and PROACTIVE_PREFERENCES.md as live parts; an app's save names the text it replaces", (t) => {

@@ -2324,9 +2324,8 @@ test("Sentinel 7: mixed stale/fresh Hill Climber retro rejects atomically with z
   let agentsFile;
   const fake = fakeClient(async (id, _options, live) => {
     if (!id.startsWith("hill-")) return { data: { content: "ok" } };
-    // Read both files so read-time baseHashes are captured for both MEMORY.md and AGENTS.md.
+    // The profile has no prior read, but edits after staging must still stop the whole batch.
     await live.tool("memory_read", {});
-    await live.tool("profile_read", { file: "AGENTS.md" });
     // Stage valid edits to BOTH files + a learned skill + ledger + reviewed cursor.
     await live.tool("memory_save", { text: "Fresh target line that must NOT promote on mixed stale retro." });
     await live.tool("profile_write", {
