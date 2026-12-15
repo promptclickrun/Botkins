@@ -29,6 +29,230 @@ export const MAX_MESSAGE = 8 * 1024 * 1024;
 /** The most a phone's message may be (the relay's limit), and so the most a request frame may be, with its 16 bytes of addressing. */
 export const MAX_REQUEST_FRAME = 6 * 1024 * 1024 + 64 * 1024 + 16;
 const PUSH_BUFFER_LIMIT = 256 * 1024; // Recompute news after the active socket drains.
+export const TRAFFIC_PRIORITY = Object.freeze({
+  interactive: 0,
+  stream: 1,
+  screen: 2,
+  bulk: 3,
+});
+export const OUTBOUND_WATER = Object.freeze({
+  interactive: 2 * 1024 * 1024,
+  stream: PUSH_BUFFER_LIMIT,
+  screen: 192 * 1024,
+  bulk: 128 * 1024,
+  low: 64 * 1024,
+});
+export const OUTBOUND_PUMP_MS = 20;
+export const BULK_AGE_MS = 1500;
+export const BULK_AUTO_BYTES = 64 * 1024;
+const PRIORITY_NAMES = ["interactive", "stream", "screen", "bulk"];
+const PRIORITY_WATERS = [OUTBOUND_WATER.interactive, OUTBOUND_WATER.stream, OUTBOUND_WATER.screen, OUTBOUND_WATER.bulk];
+const MAX_RTT_SAMPLE_MS = 10_000;
+
+/** Resolves an outbound frame's traffic class. Commands and errors stay interactive; large unclassified bodies default to bulk. */
+export function classifyOutbound({ route = "rpc", status = 200, body, priority } = {}) {
+  if (typeof priority === "string" && Object.hasOwn(TRAFFIC_PRIORITY, priority)) return priority;
+  if (status >= 400 || route !== "rpc") return "interactive";
+  const bytes = body?.length ?? body?.byteLength ?? 0;
+  return bytes >= BULK_AUTO_BYTES ? "bulk" : "interactive";
+}
+
+/** Computes normalized 0..1 transport pressure from socket buffer, outbound queue depth and measured RTT. */
+export function computeRelayPressure({ bufferedBytes = 0, queuedBytes = 0, rttMs = null } = {}) {
+  let level = 0;
+  if (bufferedBytes >= 512 * 1024) level = Math.max(level, 1);
+  else if (bufferedBytes >= 256 * 1024) level = Math.max(level, 0.65);
+  else if (bufferedBytes >= 64 * 1024) level = Math.max(level, 0.35);
+  if (queuedBytes > 0) {
+    level = Math.max(level, Math.min(1, 0.35 + (queuedBytes / (512 * 1024)) * 0.65));
+  }
+  if (typeof rttMs === "number" && Number.isFinite(rttMs) && rttMs > 150) {
+    if (rttMs >= 700) level = Math.max(level, 1);
+    else level = Math.max(level, Math.min(1, ((rttMs - 150) / 550) * 0.95));
+  }
+  const clamped = Math.max(0, Math.min(1, level));
+  return {
+    level: clamped,
+    bufferedBytes,
+    queuedBytes,
+    rttMs: typeof rttMs === "number" && Number.isFinite(rttMs) ? Math.round(rttMs) : null,
+    congested: bufferedBytes >= OUTBOUND_WATER.bulk || queuedBytes > 0,
+  };
+}
+
+/**
+ * Priority outbound frame scheduler with per-class socket backpressure and bulk starvation protection.
+ * Commands are never dropped; frames only drop when their peer disconnects or the link stops.
+ */
+export class OutboundScheduler {
+  constructor({ isOpen, resolveSocket, send, later, clear, now }) {
+    this.isOpen = isOpen;
+    this.resolveSocket = resolveSocket;
+    this.send = send;
+    this.later = later;
+    this.clear = clear;
+    this.now = now;
+    this.buckets = [[], [], [], []];
+    this.paused = [false, false, false, false];
+    this.queuedBytes = 0;
+    this.queuedFrames = 0;
+    this.pumpTimer = null;
+  }
+
+  buffered(socket) {
+    const amount = Number(socket?.bufferedAmount);
+    return Number.isFinite(amount) && amount > 0 ? amount : 0;
+  }
+
+  rankOf(priority) {
+    return Object.hasOwn(TRAFFIC_PRIORITY, priority) ? TRAFFIC_PRIORITY[priority] : 0;
+  }
+
+  canSend(priority, socket) {
+    if (!socket || !this.isOpen(socket)) return false;
+    const rank = typeof priority === "number" ? priority : this.rankOf(priority);
+    const buffered = this.buffered(socket);
+    if (this.paused[rank]) {
+      if (buffered > OUTBOUND_WATER.low) return false;
+      this.paused[rank] = false;
+    }
+    if (buffered >= PRIORITY_WATERS[rank]) {
+      this.paused[rank] = true;
+      return false;
+    }
+    return true;
+  }
+
+  hasHigherQueued(rank) {
+    for (let i = 0; i < rank; i++) if (this.buckets[i].length > 0) return true;
+    return false;
+  }
+
+  /** Enqueues a frame or sends it immediately when its class has headroom and no higher-priority work waits. */
+  enqueue({ socket, conn = null, id = null, bytes, priority = "interactive", onSent = null }) {
+    const rank = this.rankOf(priority);
+    const target = this.resolveSocket(socket);
+    if (!target || !this.isOpen(target)) return false;
+    // Deduplicate replays of the same answer already sitting in the queue.
+    if (conn !== null && id !== null) {
+      for (const bucket of this.buckets) {
+        const existing = bucket.find((item) => item.conn === conn && item.id === id);
+        if (existing) {
+          existing.socket = target;
+          return true;
+        }
+      }
+    }
+    if (!this.hasHigherQueued(rank) && this.buckets[rank].length === 0 && this.canSend(rank, target)) {
+      return this.write(target, bytes, rank, onSent);
+    }
+    this.buckets[rank].push({ socket: target, conn, id, bytes, priority: PRIORITY_NAMES[rank], rank, enqueuedAt: this.now(), onSent });
+    this.queuedBytes += bytes.length;
+    this.queuedFrames++;
+    this.schedulePump();
+    return true;
+  }
+
+  write(socket, bytes, rank, onSent) {
+    const ok = this.send(socket, bytes);
+    if (ok) {
+      if (this.buffered(socket) >= PRIORITY_WATERS[rank]) this.paused[rank] = true;
+      if (onSent) onSent(this.now());
+    }
+    return ok;
+  }
+
+  schedulePump() {
+    if (this.pumpTimer !== null || this.queuedFrames === 0) return;
+    this.pumpTimer = this.later(OUTBOUND_PUMP_MS, () => {
+      this.pumpTimer = null;
+      this.flush();
+    });
+  }
+
+  pickNext(now) {
+    if (this.buckets[0].length) return 0;
+    if (this.buckets[1].length) return 1;
+    const screen = this.buckets[2];
+    const bulk = this.buckets[3];
+    // Prevent bulk starvation under continuous screen streaming without ever preempting interactive or live stream frames.
+    if (bulk.length && screen.length && now - bulk[0].enqueuedAt >= BULK_AGE_MS) return 3;
+    if (screen.length) return 2;
+    if (bulk.length) return 3;
+    return -1;
+  }
+
+  flush() {
+    while (this.queuedFrames > 0) {
+      const now = this.now();
+      const first = this.pickNext(now);
+      if (first < 0) break;
+      // When aged bulk wins over screen, hold screen until bulk gets a turn so continuous frames cannot pin the buffer.
+      const order = first === 3 ? [3] : [0, 1, 2, 3];
+      let sent = false;
+      for (const rank of order) {
+        const bucket = this.buckets[rank];
+        if (!bucket.length) continue;
+        const head = bucket[0];
+        const target = this.resolveSocket(head.socket);
+        if (!target || !this.isOpen(target)) {
+          bucket.shift();
+          this.queuedBytes -= head.bytes.length;
+          this.queuedFrames--;
+          sent = true;
+          break;
+        }
+        if (!this.canSend(rank, target)) continue;
+        bucket.shift();
+        this.queuedBytes -= head.bytes.length;
+        this.queuedFrames--;
+        this.write(target, head.bytes, rank, head.onSent);
+        sent = true;
+        break;
+      }
+      if (!sent) break;
+    }
+    if (this.queuedFrames > 0) this.schedulePump();
+  }
+
+  /** Moves queued frames from a dropped socket onto a promoted standby socket. */
+  retarget(fromSocket, toSocket, shouldFlush = true) {
+    if (!toSocket || !this.isOpen(toSocket)) return;
+    for (const bucket of this.buckets) {
+      for (const item of bucket) {
+        if (item.socket === fromSocket) item.socket = toSocket;
+      }
+    }
+    if (shouldFlush && this.queuedFrames > 0) this.flush();
+  }
+
+  /** Drops queued frames for a phone socket that disconnected. */
+  dropConn(conn) {
+    for (const bucket of this.buckets) {
+      for (let i = bucket.length - 1; i >= 0; i--) {
+        if (bucket[i].conn !== conn) continue;
+        this.queuedBytes -= bucket[i].bytes.length;
+        this.queuedFrames--;
+        bucket.splice(i, 1);
+      }
+    }
+    if (this.queuedFrames === 0 && this.pumpTimer !== null) {
+      this.clear(this.pumpTimer);
+      this.pumpTimer = null;
+    }
+  }
+
+  clearAll() {
+    if (this.pumpTimer !== null) {
+      this.clear(this.pumpTimer);
+      this.pumpTimer = null;
+    }
+    for (const bucket of this.buckets) bucket.length = 0;
+    this.paused.fill(false);
+    this.queuedBytes = 0;
+    this.queuedFrames = 0;
+  }
+}
 const MAX_CONNS = 64; // phones with a request in flight at once
 const TAKEN_AFTER = 3; // closes with 4000 in a row before this computer reports the seat as taken
 const TAKEN_RETRY_MS = 10 * 60_000; // and how long it then waits between tries
@@ -140,6 +364,24 @@ export class RelayLink {
     this.endpoint = null;
     this.taken = false; // gave up the seat: another computer keeps taking it
     this.takenInARow = 0;
+    this.rttMs = null;
+    this.pingSentAt = null;
+    this.outbound = new OutboundScheduler({
+      isOpen: (socket) => this.socket === socket && this.up,
+      resolveSocket: (socket) => (this.socket === socket ? socket : this.socket),
+      send: (socket, bytes) => {
+        try {
+          socket.send(bytes);
+          return true;
+        } catch (error) {
+          this.say("relay: " + (error?.message ?? error));
+          return false;
+        }
+      },
+      later: (ms, fn) => this.later(ms, fn),
+      clear: (id) => this.clear(id),
+      now: () => this.timers.now(),
+    });
     try {
       const origin = cleanRelayUrl(url);
       if (!validRelayKey(key)) throw new Error("no key");
@@ -152,6 +394,18 @@ export class RelayLink {
 
   get connected() {
     return this.up;
+  }
+  recordRtt(sampleMs) {
+    if (!Number.isFinite(sampleMs) || sampleMs < 0) return;
+    const bounded = Math.min(sampleMs, MAX_RTT_SAMPLE_MS);
+    this.rttMs = this.rttMs === null ? bounded : this.rttMs * 0.7 + bounded * 0.3;
+  }
+  pressure() {
+    const bufferedBytes = this.outbound.buffered(this.socket);
+    return {
+      ...computeRelayPressure({ bufferedBytes, queuedBytes: this.outbound.queuedBytes, rttMs: this.rttMs }),
+      queuedFrames: this.outbound.queuedFrames,
+    };
   }
   say(text) {
     try {
@@ -245,8 +499,10 @@ export class RelayLink {
     this.pingTimer = this.later(PING_MS, () => {
       if (this.socket !== socket) return;
       try {
+        this.pingSentAt = this.timers.now();
         socket.send("ping");
       } catch {
+        this.pingSentAt = null;
         return this.drop(socket);
       }
       this.clear(this.deadTimer);
@@ -271,6 +527,8 @@ export class RelayLink {
     this.socket = null;
     for (const id of [this.pingTimer, this.deadTimer, this.stable]) this.clear(id);
     this.pingTimer = this.deadTimer = this.stable = undefined;
+    this.pingSentAt = null;
+    this.outbound.clearAll();
     const was = this.up;
     this.up = false;
     for (const conn of [...this.conns.keys()]) this.leave(conn);
@@ -320,7 +578,13 @@ export class RelayLink {
     // Anything heard shows the socket is alive.
     this.clear(this.deadTimer);
     this.deadTimer = undefined;
-    if (typeof data === "string") return;
+    if (typeof data === "string") {
+      if (data === "pong" && this.pingSentAt !== null) {
+        this.recordRtt(this.timers.now() - this.pingSentAt);
+        this.pingSentAt = null;
+      }
+      return;
+    }
     // A frame larger than the relay passes is dropped before it is copied or read.
     if (data?.byteLength > MAX_REQUEST_FRAME) return;
     let frame;
@@ -335,6 +599,7 @@ export class RelayLink {
   }
   /** A phone's socket closed (or ours did): what waits on it is told, once. Only phones with a request in flight are known. */
   leave(conn) {
+    this.outbound.dropConn(conn);
     const state = this.conns.get(conn);
     if (!state) return;
     this.conns.delete(conn);
@@ -354,8 +619,8 @@ export class RelayLink {
     if (!route || 23 + n > frame.length) return;
     const session = frame.subarray(23, 23 + n).toString("latin1");
     const body = frame.subarray(23 + n);
-    const reply = (status, bytes) => this.answer(socket, frame.subarray(0, 8), id, status, bytes);
-    const slow = () => reply(429, json({ error: "slow_down" }));
+    const reply = (status, bytes, priority) => this.answer(socket, frame.subarray(0, 8), id, status, bytes, classifyOutbound({ route, status, body: bytes, priority }));
+    const slow = () => reply(429, json({ error: "slow_down" }), "interactive");
     let state = this.conns.get(conn);
     if (!state) {
       // At most 64 phones are known at once, and a phone is known only while it has a request in flight.
@@ -374,10 +639,10 @@ export class RelayLink {
     Promise.resolve()
       .then(() => this.serve({ route, session, body, from: hex(frame.subarray(8, 16)), conn, gone: state.gone }))
       .then(
-        (answer) => reply(Number(answer?.status) || 500, Buffer.from(answer?.body ?? "")),
+        (answer) => reply(Number(answer?.status) || 500, Buffer.from(answer?.body ?? ""), answer?.priority),
         (error) => {
           this.say("relay: " + (error?.message ?? error));
-          reply(500, json({ error: "failed" }));
+          reply(500, json({ error: "failed" }), "interactive");
         },
       )
       .finally(() => {
@@ -386,7 +651,7 @@ export class RelayLink {
         if (--state.busy === 0 && this.conns.get(conn) === state) this.conns.delete(conn);
       });
   }
-  answer(socket, conn, id, status, body) {
+  answer(socket, conn, id, status, body, priority = "interactive") {
     if (this.socket !== socket || !this.up) return;
     let bytes = Buffer.concat([conn, Buffer.alloc(7), body]);
     bytes[8] = 0x02;
@@ -398,12 +663,9 @@ export class RelayLink {
       bytes[8] = 0x02;
       bytes.writeUInt32BE(id, 9);
       bytes.writeUInt16BE(413, 13);
+      priority = "interactive";
     }
-    try {
-      socket.send(bytes);
-    } catch (error) {
-      this.say("relay: " + (error?.message ?? error));
-    }
+    this.outbound.enqueue({ socket, conn: hex(conn), id, bytes, priority });
   }
 }
 
@@ -475,6 +737,23 @@ export class RelayHost {
     this.githubInstallations = [];
     this.githubInstallationsLoaded = false;
     this.githubAppSlug = "botkins-agent";
+    this.rttMs = null;
+    this.outbound = new OutboundScheduler({
+      isOpen: (socket) => !!socket && this.sockets.has(socket),
+      resolveSocket: (socket) => (socket && this.sockets.has(socket) ? socket : this.socket ?? this.standby),
+      send: (socket, bytes) => {
+        try {
+          socket.send(bytes);
+          return true;
+        } catch (error) {
+          this.say("relay: " + (error?.message ?? error));
+          return false;
+        }
+      },
+      later: (ms, fn) => this.later(ms, fn),
+      clear: (id) => this.clear(id),
+      now: () => this.timers.now(),
+    });
     try {
       const origin = cleanRelayUrl(url);
       if (!validRelayKey(key)) throw new Error("no key");
@@ -487,6 +766,20 @@ export class RelayHost {
 
   get connected() {
     return this.up;
+  }
+
+  recordRtt(sampleMs) {
+    if (!Number.isFinite(sampleMs) || sampleMs < 0) return;
+    const bounded = Math.min(sampleMs, MAX_RTT_SAMPLE_MS);
+    this.rttMs = this.rttMs === null ? bounded : this.rttMs * 0.7 + bounded * 0.3;
+  }
+
+  pressure() {
+    const bufferedBytes = Math.max(this.outbound.buffered(this.socket), this.outbound.buffered(this.standby));
+    return {
+      ...computeRelayPressure({ bufferedBytes, queuedBytes: this.outbound.queuedBytes, rttMs: this.rttMs }),
+      queuedFrames: this.outbound.queuedFrames,
+    };
   }
 
   say(text) {
@@ -534,6 +827,7 @@ export class RelayHost {
     }
     this.githubPendingRequests.clear();
     this.githubTokenCache.clear();
+    this.outbound.clearAll();
     for (const [socket] of [...this.sockets]) this.finishSocket(socket, 1000, true);
     for (const conn of [...this.conns.keys()]) this.leave(conn);
     this.conns.clear();
@@ -937,8 +1231,10 @@ export class RelayHost {
     meta.ping = this.later(pingMs, () => {
       if (this.sockets.get(socket) !== meta) return;
       try {
+        meta.pingSentAt = this.timers.now();
         socket.send("ping");
       } catch {
+        meta.pingSentAt = null;
         return this.drop(socket);
       }
       this.clear(meta.dead);
@@ -997,6 +1293,7 @@ export class RelayHost {
       }
       this.socket = null;
       this.standby = null;
+      this.outbound.clearAll();
     } else if (this.socket === socket) {
       this.socket = this.standby && this.sockets.has(this.standby) ? this.standby : null;
       if (this.socket) {
@@ -1004,7 +1301,9 @@ export class RelayHost {
         if (promoted) {
           promoted.slot = "active";
           this.armStable(this.socket, promoted);
+          this.outbound.retarget(socket, this.socket, false);
           this.resendDone(this.socket);
+          this.outbound.flush();
         }
         this.standby = null;
       }
@@ -1017,6 +1316,7 @@ export class RelayHost {
       if (this.mode === "v3" && !this.standby) this.scheduleStandby();
     } else {
       this.up = false;
+      this.outbound.clearAll();
       if (this.mode === "v3") {
         if (this.conns.size) this.armGrace();
       } else {
@@ -1110,7 +1410,14 @@ export class RelayHost {
     this.clear(meta.dead);
     meta.dead = null;
     if (typeof data === "string") {
-      if (data !== "pong" && data.startsWith("{")) {
+      if (data === "pong") {
+        if (meta.pingSentAt != null) {
+          this.recordRtt(this.timers.now() - meta.pingSentAt);
+          meta.pingSentAt = null;
+        }
+        return;
+      }
+      if (data.startsWith("{")) {
         try {
           const parsed = JSON.parse(data);
           if (parsed && parsed.type === "github-delivery") {
@@ -1156,6 +1463,7 @@ export class RelayHost {
     const id = frame.readUInt32BE(17);
     const entry = state?.entries.get(id);
     if (!entry || entry.kind !== "done") return;
+    if (entry.sentAt != null) this.recordRtt(this.timers.now() - entry.sentAt);
     state.entries.delete(id);
     this.reservedBytes -= V3_RESULT_BYTES;
     this.cacheBytes -= entry.body.length;
@@ -1171,7 +1479,11 @@ export class RelayHost {
     if (this.sockets.get(socket)?.mode !== "v3") return;
     for (const [conn, state] of this.conns) {
       for (const [id, entry] of state.entries) {
-        if (entry.kind === "done") this.answer(socket, Buffer.from(conn, "hex"), id, entry.status, entry.body);
+        if (entry.kind === "done") {
+          this.answer(socket, Buffer.from(conn, "hex"), id, entry.status, entry.body, entry.priority, (sentAt) => {
+            entry.sentAt = sentAt;
+          });
+        }
       }
     }
   }
@@ -1227,23 +1539,25 @@ export class RelayHost {
       const active = this.sockets.get(socket);
       active.slot = "active";
       this.armStable(socket, active);
+      this.outbound.retarget(this.standby, socket, false);
       this.resendDone(socket);
+      this.outbound.flush();
     }
     if (isV3) this.pruneAll();
     const state = this.stateFor(conn);
-    if (!state) return this.answer(socket, frame.subarray(0, 8), id, 429, json({ error: "slow_down" }));
+    if (!state) return this.answer(socket, frame.subarray(0, 8), id, 429, json({ error: "slow_down" }), "interactive");
     this.prune(state);
     const existing = state.entries.get(id);
     if (existing) {
-      if (existing.kind === "done") this.answer(socket, frame.subarray(0, 8), id, existing.status, existing.body);
+      if (existing.kind === "done") this.answer(socket, frame.subarray(0, 8), id, existing.status, existing.body, existing.priority);
       else existing.socket = socket;
       // A duplicate pending request deliberately does not call serve again, but the latest seat
       // that observed it is the best route for the eventual answer if the original is blackholed.
       return;
     }
-    if (state.retired.has(id)) return this.answer(socket, frame.subarray(0, 8), id, 409, json({ error: "replay" }));
-    if (state.busy >= V3_PER_CONN || this.inFlight >= V3_IN_ALL) return this.answer(socket, frame.subarray(0, 8), id, 429, json({ error: "slow_down" }));
-    if (isV3 && this.reservedBytes + V3_RESULT_BYTES > V3_CACHE_BYTES) return this.answer(socket, frame.subarray(0, 8), id, 429, json({ error: "slow_down" }));
+    if (state.retired.has(id)) return this.answer(socket, frame.subarray(0, 8), id, 409, json({ error: "replay" }), "interactive");
+    if (state.busy >= V3_PER_CONN || this.inFlight >= V3_IN_ALL) return this.answer(socket, frame.subarray(0, 8), id, 429, json({ error: "slow_down" }), "interactive");
+    if (isV3 && this.reservedBytes + V3_RESULT_BYTES > V3_CACHE_BYTES) return this.answer(socket, frame.subarray(0, 8), id, 429, json({ error: "slow_down" }), "interactive");
     const item = {
       id,
       connBytes: frame.subarray(0, 8),
@@ -1258,14 +1572,15 @@ export class RelayHost {
     const closed = AbortSignal.any([state.left.signal, this.sockets.get(socket).closed.signal]);
     const push = {
       closed,
-      ready: () => this.socket === socket && !(socket.bufferedAmount > PUSH_BUFFER_LIMIT),
+      ready: () => this.socket === socket && this.outbound.canSend("stream", socket) && !this.outbound.hasHigherQueued(TRAFFIC_PRIORITY.stream),
+      pressure: () => this.pressure().level,
       send: (part) => {
         if (part.length + 13 > MAX_MESSAGE) throw new Error("Follow part too large");
         const header = Buffer.alloc(13);
         item.connBytes.copy(header);
         header[8] = 0x07;
         header.writeUInt32BE(id, 9);
-        socket.send(Buffer.concat([header, part]));
+        this.outbound.enqueue({ socket, conn: item.connBytes.toString("hex"), bytes: Buffer.concat([header, part]), priority: "stream" });
       },
     };
     state.entries.set(id, { kind: "pending", at: this.timers.now(), socket, isV3 });
@@ -1274,10 +1589,10 @@ export class RelayHost {
     Promise.resolve()
       .then(() => this.serve({ route: item.route, session: item.session, body: item.body, from: item.from, conn: item.connBytes.toString("hex"), gone: state.gone, push }))
       .then(
-        (answer) => this.complete(state, item, Number(answer?.status) || 500, Buffer.from(answer?.body ?? "")),
+        (answer) => this.complete(state, item, Number(answer?.status) || 500, Buffer.from(answer?.body ?? ""), answer?.priority),
         (error) => {
           this.say("relay: " + (error?.message ?? error));
-          this.complete(state, item, 500, json({ error: "failed" }));
+          this.complete(state, item, 500, json({ error: "failed" }), "interactive");
         },
       )
       .finally(() => {
@@ -1290,26 +1605,31 @@ export class RelayHost {
       });
   }
 
-  complete(state, item, status, body) {
+  complete(state, item, status, body, priority) {
     const entry = state.entries.get(item.id);
     if (!entry || entry.kind !== "pending") return;
     if (body.length + 15 > MAX_MESSAGE) {
       status = 413;
       body = json({ error: "too_large" });
+      priority = "interactive";
     }
+    const traffic = classifyOutbound({ route: item.route, status, body, priority });
     const destination = this.sockets.has(entry.socket) ? entry.socket : this.socket ?? this.standby;
     if (!item.isV3) {
-      this.answer(destination, item.connBytes, item.id, status, body);
+      this.answer(destination, item.connBytes, item.id, status, body, traffic);
       state.entries.delete(item.id);
       return;
     }
     this.cacheBytes += body.length;
-    state.entries.set(item.id, { kind: "done", status, body, at: this.timers.now() });
+    const done = { kind: "done", status, body, priority: traffic, at: this.timers.now(), sentAt: null };
+    state.entries.set(item.id, done);
     this.prune(state);
-    this.answer(destination, item.connBytes, item.id, status, body);
+    this.answer(destination, item.connBytes, item.id, status, body, traffic, (sentAt) => {
+      done.sentAt = sentAt;
+    });
   }
 
-  answer(socket, conn, id, status, body) {
+  answer(socket, conn, id, status, body, priority = "interactive", onSent = null) {
     if (!socket || !this.sockets.has(socket)) return;
     let bytes = Buffer.concat([conn, Buffer.alloc(7), body]);
     bytes[8] = 0x02;
@@ -1320,15 +1640,13 @@ export class RelayHost {
       bytes[8] = 0x02;
       bytes.writeUInt32BE(id, 9);
       bytes.writeUInt16BE(413, 13);
+      priority = "interactive";
     }
-    try {
-      socket.send(bytes);
-    } catch (error) {
-      this.say("relay: " + (error?.message ?? error));
-    }
+    this.outbound.enqueue({ socket, conn: hex(conn), id, bytes, priority, onSent });
   }
 
   leave(conn) {
+    this.outbound.dropConn(conn);
     const state = this.conns.get(conn);
     if (!state) return;
     this.conns.delete(conn);
