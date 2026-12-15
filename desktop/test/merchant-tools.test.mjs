@@ -162,7 +162,8 @@ test("global catalog compares sellers, pages unchanged and rechecks the keyed of
   assert.equal(f.rpc.length, 3);
   const fresh = await f.use("product", { merchant, productId, offerKey: a.offerKey });
   assert.equal(f.requests.at(-1).hostname, shop);
-  assert.deepEqual(f.rpc.at(-1).params.arguments.catalog, { id: productId });
+  // A product lookup returns only the default size, not necessarily the chosen variant.
+  assert.deepEqual(f.rpc.at(-1).params.arguments.catalog, { id: a.variantId });
   assert.equal(fresh.variants[0].variantId, variantId);
 });
 

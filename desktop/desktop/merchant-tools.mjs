@@ -180,7 +180,8 @@ async function catalog(ctx, state, { productId, selected, query }, offer) {
   check(offer ? selected === undefined : options && (!selected || (Array.isArray(selected) && selected.length <= 8 && selected.every((s) =>
     s?.name && s.label && options.some((o) => o.name === s.name && o.values.some((v) => v.label === s.label))))),
   "Use a product and option labels from this merchant's search results.");
-  const result = await call(ctx, state, "get_product", { catalog: { id: productId, ...(selected && { selected: selected.map(pair) }) } });
+  // Shopify may return only the default variant for a product ID.
+  const result = await call(ctx, state, "get_product", { catalog: { id: offer?.variantId ?? productId, ...(selected && { selected: selected.map(pair) }) } });
   check(!result.messages?.length && result.product?.id === productId);
   if (offer) {
     const variant = result.product.variants?.find(v => v.id === offer.variantId);

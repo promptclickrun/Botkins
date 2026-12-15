@@ -1475,4 +1475,6 @@ Direct purchase requires a `ready_for_payment` checkout with selected fulfillmen
 
 Use `botkins payments acp-disconnect <hostname>` to remove the key. `merchant_discover` prefers a connected ACP merchant. Specify `protocol: "ucp"` to use Shopify UCP instead.
 
+For [cross-store Shopify discovery](purchase-flows.md#find-a-seller-across-shopify-stores), allow Shopping in a private owner chat. `merchant_global_search` and `merchant_global_product` need no payment connection or separate MCP setup. Use `merchant_search` for a single known store.
+
 WebMCP is separate from ACP. On a supported Link checkout, Botkins looks for `get_link_pay_token_merchant` and `set_link_pay_token` in the verified document. The browser must expose these tools. Botkins does not expose arbitrary page tools to the model. Payment review and Link approval still apply.

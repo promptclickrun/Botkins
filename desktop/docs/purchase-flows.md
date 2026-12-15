@@ -2,6 +2,12 @@
 
 This describes the implementation on this branch. See [provider support](payment-providers.md) for the difference between an available merchant API and a connected buyer account.
 
+## Find a seller across Shopify stores
+
+In a private owner chat with Shopping enabled, `merchant_global_search` searches Shopify's [Global Catalog](https://shopify.dev/docs/agents/catalog/global-catalog) without a store domain, a Shop sign-in or a separate API key. For example, use `{"query":"leather camera bag","country":"US","maxPrice":20000}` for a US search up to $200. Repeat the same filters with the returned `cursor` for another page. Check each offer's currency before comparing prices. The catalog finds sellers through products, not a directory of every store.
+
+Use `merchant_global_product` with the result's `productId` as `id` to compare variants. For a selected offer, call `merchant_discover` with the offer's `domain` as `store` and `protocol: "ucp"`. Pass the resulting `merchant` and the offer's own `productId` and `offerKey` to `merchant_product`. The group ID from global search is not the seller's product ID. Check the exact variant, availability and price again before making a cart. If an offer lacks these fields, search the verified storefront instead. Catalog results do not establish Shop Pay eligibility or authorize spending.
+
 ## Pick a checkout route
 
 | Route | Who completes the purchase? | Evidence |
