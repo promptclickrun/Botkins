@@ -298,7 +298,10 @@ for (const state of ["dismissed", "dispatched", "active", "readOnly"]) {
   };
   if (r.show) await btn("Show").click();
   if (r.link) await btn("Open chat").click();
-  if (state === "active" && r.auto) await btn("Continue").click();
+  if (state === "active") {
+    assert.equal(r.auto, 0, "a standalone shortcut should be available inline");
+    await btn("Continue").click();
+  }
   r.actions = await p.evaluate(() => window.events.length);
   r.disabled = (await btn("Continue").count()) ? await btn("Continue").isDisabled() : null;
   r.jumps = await p.evaluate(() => window.jumps.slice());
@@ -368,7 +371,7 @@ for (const [name, surface] of cases.filter(([n]) => ["ApprovalCard", "Button", "
         ? ".decision-actions button:first-child"
         : name === "CompareCards"
           ? ".a2ui-compare-card:first-child"
-          : "dialog .a2ui-btn",
+          : "main .a2ui-btn",
     )
     .first();
   if (name === "ApprovalCard")

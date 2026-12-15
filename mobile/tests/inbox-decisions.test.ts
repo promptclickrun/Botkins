@@ -189,6 +189,8 @@ test("Work, Inbox and badges exclude stale, detached and acknowledgment-only ite
   const original = structuredClone(state);
   check(state, 0);
   assert.deepEqual(state, original);
+  check({ ...empty, requests: [{ ...question, freeform: true, choices: ["OK"] }] }, 1);
+  check({ ...empty, requests: [{ ...question, questions: [{ options: [{ label: "OK" }], allowCustom: true }] }] }, 1);
   check({ ...empty, requests: [{ ...question, choices: ["OK", "Make changes"] }, { ...question, id: "secure", kind: "permission", choices: ["OK"] }],
     tasks: [{ ...task, history: [{ to: "review", at: old }, { from: "working", to: "review", at: today }] }] }, 3);
 });

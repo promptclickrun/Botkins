@@ -122,6 +122,18 @@ test("workflow events require the original chat, surface, control and open owner
   assert.deepEqual(actions, []);
 });
 
+test("a dismissal alone does not turn a workflow update into an approval", async t => {
+  const calls: Calls = { cardActions: [], openedLinks: [], openedChats: [] };
+  const { WorkflowActionCard } = loadCard(calls);
+  const screen = await mount(el(WorkflowActionCard, { chatId: "chat-1", card: makeCard({ needsYou: true, dispatch: undefined }), rich: true }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  assert.equal(tree.findAllByType("Badge" as never)[0].props.label, "No input needed");
+  assert.deepEqual(tree.findAllByType("Button" as never).map(b => b.props.title), [...links, "Dismiss"]);
+  await act(async () => tree.findByProps({ title: "Dismiss" }).props.onPress());
+  assert.deepEqual(calls.cardActions, [["chat-1", "ac-1", "dismiss"]]);
+});
+
 test("WorkflowActionCard renders needs-you badge, Dispatch/Dismiss buttons, and calls chatCardAction", async (t) => {
   const calls: Calls = { cardActions: [], openedLinks: [], openedChats: [] };
   const { WorkflowActionCard } = loadCard(calls);

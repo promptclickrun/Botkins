@@ -15,7 +15,7 @@ import { detectClientTimeZone } from "./shared/timezones";
 import { activeThoughtParagraph } from "./shared/workStory";
 import { cacheNeedsTick, cacheTone, formatCacheStatus } from "./shared/cacheWindow";
 import WorkflowActionCard from "./WorkflowActionCard";
-import A2uiSurface from "./A2uiSurface";
+import A2uiSurface, { pendingDecision } from "./A2uiSurface";
 import { groupReceipt } from "./shared/interactionGroup";
 import { CompactionPill } from "./CompactionPill";
 import { dismissCompaction, triggerCompaction, useCompactionPill } from "./compactionStore";
@@ -1523,7 +1523,7 @@ function ChatViewBody({
     ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
       ? (run.connects ?? []).filter(c => c.status === "needed").map(c => `connect:${c.id}`) : []),
     ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
-      ? (run.a2uiSurfaces ?? []).filter(s => !s.deleted && (!s.state || s.state === "open")).map(s => `surface:${s.surfaceId}`) : []),
+      ? (run.a2uiSurfaces ?? []).filter(pendingDecision).map(s => `surface:${s.surfaceId}`) : []),
   ]);
   const currentTarget = useRef(target);
   currentTarget.current = target;

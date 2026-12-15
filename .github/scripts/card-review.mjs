@@ -11,6 +11,7 @@ const mount =
   /<(?:\w*Card|A2uiSurface|FrostSheet|RequestPanel|RequestOverlay|DecisionPages|StudioReview)\b|\b(?:taskCardId|taskChatCard|supersededTaskCards|projectSurface|taskSurface|statusSurface|panelSurface|render_ui|render_card|a2uiSurfaces)\b/;
 
 export function affected(path, diff) {
+  if (["desktop/desktop/inbox-actions.mjs", "desktop/src/shared/inboxDecisions.ts", "mobile/src/features/home/InboxUpdates.tsx"].includes(path)) return true;
   if (!/^(?:desktop\/(?:src|desktop)|mobile\/(?:src|targets|link-host)|recipes)\//.test(path)) return false;
   return surface.test(path) || diff.split("\n").some((line) => /^[+-](?![+-])/.test(line) && mount.test(line));
 }

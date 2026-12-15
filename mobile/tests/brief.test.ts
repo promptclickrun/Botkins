@@ -173,9 +173,10 @@ test("Needs you opens a pending card at its message and reconnects only from the
   assert.equal(actions()[0].props.value, "2");
   await act(async () => actions()[0].props.onPress());
   const button = title => screen.root.root.findByProps({ title }).props.onPress();
-  button("Respond");
+  assert.equal(screen.root.root.findAllByProps({ title: "Respond" }).length, 0);
+  button("Open request");
   await act(async () => button("Skip for now"));
-  button("Respond");
+  button("Open request");
   assert.deepEqual(opened, [{ id: "c", params: { at: "0" } }, { id: "c", params: { at: "7" } }]);
   await act(async () => useApp.setState({ parts: { chats: [chat] } }));
   assert.equal(actions().length, 0);
@@ -230,7 +231,8 @@ for (const view of ["half", "full"]) test(`Inbox ${view} opens the selected thre
   tree.findAllByType("Tap").find(tap => tap.props.accessibilityLabel?.includes(chat.title)).props.onPress();
   await act(async () => useApp.setState({ parts: { ...data, chats: [{ ...chat, inboxActions: [{ key: "one", kind: "form", at: 0, time }] }] } }));
   await act(async () => tree.findByProps({ title: "Chat cards" }).props.onPress());
-  tree.findByProps({ title: "Respond" }).props.onPress();
+  assert.equal(tree.findAllByProps({ title: "Respond" }).length, 0);
+  tree.findByProps({ title: "Open request" }).props.onPress();
   const params = view === "full" ? { sheet: "1", expanded: "1" } : { sheet: "1" };
   assert.deepEqual(opened, [...Array(3).fill({ id: chat.id, params }), { id: chat.id, params: { ...params, at: "0" } }]);
 });

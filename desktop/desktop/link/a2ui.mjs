@@ -3096,6 +3096,156 @@ export function resolveQuestionCardState(surface, comp, data, ctx) {
   };
 }
 
+// A control is not necessarily a request. Chat launchers, live sheets and the host's
+// Inbox projection must agree, even for saved cards from an older client.
+// A single switch or slider on a receipt or tracker is an optional preference, not a form.
+const answerInputs = new Set(["TextField", "ChoicePicker", "DateTimeInput"]);
+const approvalEvent = /^(?:approve|reject|deny)(?:$|[._:-])/i;
+const answerEvent = /^(?:submit|answer|accept|decline|choose|select|respond|yes|no)(?:$|[._:-])/i;
+const utilityEvent = /^(?:open|view|copy|refresh|track|show|preview|navigate|mark[._-]read)(?:$|[._:-])/i;
+const acknowledgement = value => /^(?:ok(?:ay)?|got it|understood|noted|thanks|thank you|ack|acknowledged?|dismiss|close|sounds good|👍)[.!\s]*$/i.test(value.trim());
+
+// A legacy FYI encoded as a one-option quiz should not acquire a Send button.
+// Only collapse a pure acknowledgment, never a workflow, custom answer or consent.
+export function isA2uiAcknowledgement(surface, card, data, ctx) {
+  const submit = card.submitAction?.event?.name?.trim().toLowerCase() ?? "";
+  if (surface.workflow || surface.dispatch || card.confirm || approvalEvent.test(submit) ||
+      submit === "dispatch" || isDestructiveA2uiAction({ action: card.submitAction })) return false;
+  const questions = resolveDynamicValue(card.questions, data, ctx);
+  return Array.isArray(questions) && questions.length > 0 && questions.every(q =>
+    q?.allowCustom !== true && Array.isArray(q?.options) && q.options.length > 0 &&
+    q.options.every(o => acknowledgement(resolveDynamicString(o?.label, data, ctx))));
+}
+
+function stepResolved(step, completed, model, ctx) {
+  const status = resolveDynamicString(step.status, model, ctx).trim();
+  // A bound status can reopen a step. A static "pending" yields to the saved completion.
+  if (status && typeof step.status?.["@path"] === "string") return isCardDeckStepResolved(status);
+  if (isCardDeckStepResolved(status)) return true;
+  if (Array.isArray(completed)) return completed.includes(step.id);
+  const saved = completed?.[step.id];
+  return saved === true || isCardDeckStepResolved(saved);
+}
+
+export function pendingA2uiDecisions(surface, data = surface.dataModel) {
+  if (surface.deleted || (surface.state && surface.state !== "open")) return [];
+  const components = new Map(surface.components?.map(c => [c.id, c]));
+  const checkout = surface.surfaceId.startsWith("payment_approval_");
+  if (checkout && surface.hostPayment === false) return [];
+  // A newer catalog can force the renderer into its summary view. In that case only
+  // actions actually exposed by the summary may open a sheet. A link is not a submit.
+  const fallback = surface.catalogId && hasUnsupportedA2uiComponent(surface)
+    ? summarizeA2uiSurface({ ...surface, dataModel: data }).actions : null;
+  const decisions = [];
+  const scopes = new Map();
+  const pending = (ctx, kind, id, choices) => {
+    let actionable = false;
+    let shared = false;
+    let dispatch = false;
+    for (const [source, action] of choices) {
+      const name = action?.event?.name?.trim().toLowerCase();
+      if (!name || name === "noop" || name === "dismiss" || (!checkout && name.startsWith("payment_"))) continue;
+      if (name === "dispatch" && !surface.dispatch?.prompt && !action.event.context?.prompt) continue;
+      if (a2uiActionReceipt(surface, source, action, ctx)) return;
+      if (fallback && !fallback.some(a => a.componentId === source && a.scopePath === ctx.scopePath && a.action === action)) continue;
+      if (name === "dispatch") dispatch = true;
+      else if (surface.allowMembers === true && !checkout) shared = true;
+      actionable = true;
+    }
+    if (actionable) decisions.push({ kind, id, scopePath: ctx.scopePath, shared, dispatch });
+  };
+
+  // Walk rendered references, not the flat component catalog. An update can leave
+  // old buttons in it. Repeated fields and receipts belong to their own row.
+  function visit(id, ctx, depth) {
+    const c = components.get(id);
+    if (!c || depth > 24) return;
+    let scope = scopes.get(ctx.scopePath);
+    if (!scope) {
+      scope = { ctx, seen: new Set(), buttons: [], form: false, preference: false };
+      scopes.set(ctx.scopePath, scope);
+    }
+    if (scope.seen.has(id)) return;
+    scope.seen.add(id);
+    const child = childId => visit(childId, ctx, depth + 1);
+    const label = value => resolveDynamicString(value, data, ctx).trim();
+    const optional = control => {
+      const name = control.action?.event?.name?.trim().toLowerCase();
+      if (!name || name === "noop" || name === "dismiss" || name === "open_frame" || name === "goal_letter_mark_read") return true;
+      if (surface.workflow?.onAction === "resume" || name === "dispatch" || approvalEvent.test(name) || answerEvent.test(name) ||
+          isDestructiveA2uiAction(control)) return false;
+      const text = control.labelTemplate !== undefined ? interpolateA2uiTemplate(label(control.labelTemplate), data, ctx)
+        : label(control.label ?? components.get(control.child)?.text);
+      return utilityEvent.test(name) || acknowledgement(text) || acknowledgement(name) || /^(?:ack|acknowledged?|dismiss|got_it)[._:-]/.test(name);
+    };
+    if (c.component === "CardDeck" && c.steps?.length) {
+      const completed = getDataAtPointer(data, c.completedPath, ctx.scopePath);
+      const open = c.steps.filter(step => !stepResolved(step, completed, data, ctx));
+      for (const step of open) child(step.child);
+      if (!open.length && !optional({ action: c.completeAction, label: c.completeActionLabel, confirm: c.confirm })) {
+        pending(ctx, "form", id, [[`${id}:complete`, c.completeAction]]);
+      }
+      return;
+    }
+    // A modal or sheet trigger is local navigation, not a request to open a second sheet.
+    if (c.component === "Modal" || (c.component === "OptionList" && c.presentation === "sheet")) return;
+    if (c.component === "ApprovalCard" || c.component === "ActionRow") {
+      if (resolveDecisionStatus(surface, c, data, ctx) !== "pending") return;
+    }
+    child(c.child);
+    for (const tab of c.tabs ?? []) child(tab.child);
+    if (Array.isArray(c.children)) c.children.forEach(child);
+    else if (c.children?.componentId) {
+      const { componentId, path } = c.children;
+      const items = getDataAtPointer(data, path, ctx.scopePath);
+      if (Array.isArray(items)) {
+        const base = path.startsWith("/") ? path.replace(/\/$/, "") : `${ctx.scopePath}/${path}`;
+        for (let i = 0; i < Math.min(items.length, 50); i++) {
+          visit(componentId, { scopePath: `${base}/${i}`, itemIndex: i }, depth + 1);
+        }
+      }
+    }
+    if (checkout) {
+      if (c.component === "Button" && (id === "payment_wallet" || id === "payment_review") && c.action?.event?.name === id) {
+        scope.buttons.push(c);
+      }
+      return;
+    }
+    if (answerInputs.has(c.component)) scope.form = true;
+    if (c.component === "CheckBox" || c.component === "Slider") scope.preference = true;
+    if (c.component === "Button" && !optional(c)) scope.buttons.push(c);
+    if (c.component === "ApprovalCard") pending(ctx, "approval", id, [[`${id}:approve`, c.approveAction], [`${id}:reject`, c.rejectAction]]);
+    if (c.component === "QuestionCard") {
+      if (resolveQuestionCardState(surface, c, data, ctx).status !== "pending") return;
+      const questions = resolveDynamicValue(c.questions, data, ctx);
+      if (!Array.isArray(questions)) return;
+      const visible = questions.slice(0, 12).some(q => label(q?.prompt) && Array.isArray(q.options) && q.options.slice(0, 9).some(o => label(o?.label)));
+      if (!visible || isA2uiAcknowledgement(surface, c, data, ctx)) return;
+      pending(ctx, "question", id, [[id, c.submitAction ?? { event: { name: "question_card.submit" } }]]);
+    }
+    if (c.component === "ActionRow" && Array.isArray(c.actions)) {
+      pending(ctx, "action", id, c.actions.flatMap((a, i) => !a || optional(a) ? [] : [[`${id}:${a.id ?? i}`, a.action]]));
+    }
+  }
+  visit("root", { scopePath: "" }, 0);
+  for (const { ctx, form, preference, buttons } of scopes.values()) {
+    if (!buttons.length) continue;
+    // Standalone shortcuts remain usable inline. Only submission and decision controls
+    // should interrupt the conversation. Group alternative buttons as one answer.
+    const approval = checkout || buttons.some(c => approvalEvent.test(c.action.event.name.trim()));
+    const answers = checkout ? buttons : buttons.filter(c => {
+      const name = c.action.event.name.trim();
+      return approvalEvent.test(name) || answerEvent.test(name) || /^(?:confirm|dispatch)$/i.test(name) ||
+        surface.workflow?.onAction === "resume" || (preference && /^(?:save|send|apply)$/i.test(name));
+    });
+    // A "request changes" alternative settles the same form as Approve or Deny.
+    // Navigation, dismissal and refresh actions were excluded before grouping.
+    const choices = form ? buttons : answers;
+    pending(ctx, approval ? "approval" : form || preference ? "form" : "action", "root", choices.map(c => [c.id, c.action]));
+  }
+  return decisions;
+}
+
 // ── Surface State Application & Integrity Checks ───────────────────────────
 
 function childRefsOfComponent(c, registry, surfaceCatalogId) {

@@ -110,7 +110,7 @@ A card appears below the reply in the same message. Let it stand alone or introd
 
 - Bind `CompareCards`, `SlotGrid` and `OptionList` to `labelPath` and `Button.labelTemplate` so an action such as `Book {{selectedSlotLabel}}` changes with the selection.
 - Use `Approve` (primary) and `Deny` for permission decisions. Require inline two-step `confirm: { prompt, confirmLabel, cancelLabel, tone }` for destructive actions, security changes, unlocking, deletion, cancellation and merging.
-- Use one **Got it** button with `{"event":{"name":"dismiss"}}` for an informational update. Use a borderless **Open …** button with `openUrl` for external links.
+- Leave informational updates button-free by default. Add a borderless **Open …** link with `openUrl` when useful, or **Got it** with `{"event":{"name":"dismiss"}}` for optional dismissal. Neither asks for a response. See [card intent](docs/a2ui.md#when-a-card-needs-a-response).
 
 | Tone | Appearance | Meaning |
 | --- | --- | --- |

@@ -250,6 +250,57 @@ test("a live event form owns one sheet outside recycled rows and preserves edits
   assert.equal(calls.actions.length, 0);
 });
 
+test("an FYI stays inline through receipt, fallback and layout changes without consuming the live slot", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface, pendingDecision } = loadSurface(calls);
+  const link = { id: "open", component: "Button", variant: "borderless", child: "label", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org/report" } } } };
+  const ack = { id: "ack", component: "Button", labelTemplate: "Got it", action: { event: { name: "dismiss" } } };
+  const notice = makeSurface({ surfaceId: "report", catalogId: "https://botkins.app/a2ui/catalog/v1.json", components: [
+    { id: "root", component: "Card", child: "body" },
+    { id: "body", component: "Column", children: ["title", "status", "info", "footer"] },
+    { id: "title", component: "Text", variant: "h3", text: "Card outcomes and native follow-up" },
+    { id: "status", component: "StatusBadge", label: "Retest in progress" },
+    { id: "info", component: "Text", text: "Retesting on mobile" },
+    { id: "footer", component: "Row", children: ["ack", "open"] },
+    ack, link, { id: "label", component: "Text", text: "Open mobile follow-up" },
+  ] });
+  const render = (surface: A2uiSurfaceData) => el(A2uiSurface, { surface, chatId: "test", inChat: true, rich: true });
+  const screen = await mount(render(notice));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const titles = () => tree.findAllByType("Button" as never).map(node => node.props.title);
+  const inline = (surface: A2uiSurfaceData) => {
+    assert.equal(pendingDecision(surface), false);
+    assert.equal(tree.findAllByType("Modal" as never).length, 0);
+    assert.equal(tree.findAll(node => /^Respond\b/.test(node.props.accessibilityLabel)).length, 0);
+  };
+  inline(notice);
+  assert.deepEqual(titles(), ["Got it", "Open mobile follow-up"]);
+  await act(async () => tree.findByProps({ title: "Open mobile follow-up" }).props.onPress());
+  assert.deepEqual(calls.openedLinks, ["https://example.org/report"]);
+  assert.deepEqual(calls.actions, []);
+  for (const surface of [
+    { ...notice, catalogId: "https://example.org/newer.json" },
+    { ...notice, components: [{ id: "root", component: "Column", children: ["open", "status"] }, ...notice.components.slice(2)] },
+    { ...notice, components: [{ ...link, id: "root", labelTemplate: "Open mobile follow-up" }] },
+    { ...notice, components: [{ ...ack, id: "root" }], acted: { "report:root:dismiss:0": { route: "builtin" } } },
+  ]) {
+    await act(async () => screen.root.update(render(surface)));
+    inline(surface);
+  }
+  const q = { id: "q", prompt: "Upload finished", options: [{ id: "yes", label: "OK" }] };
+  const quiz = { ...notice, components: [{ id: "root", component: "QuestionCard", questions: [q] }] };
+  await act(async () => screen.root.update(render(quiz)));
+  inline(quiz);
+  assert.deepEqual(titles(), []);
+  assert.ok(tree.findAllByType("T" as never).some(node => node.props.children === q.prompt));
+  const question = { ...quiz, components: [{ ...quiz.components[0], questions: [{ ...q, allowCustom: true }] }] };
+  assert.ok(pendingDecision(question));
+  await act(async () => screen.root.update(render(question)));
+  assert.equal(tree.findAllByType("Tap" as never).filter(n => /^Respond:/.test(n.props.accessibilityLabel)).length, 1);
+  assert.deepEqual(calls.actions, []);
+});
+
 test("a live checkout opens on order detail without triggering the payment or acting on dismissal", async t => {
   const calls = makeCalls();
   const { A2uiSurface, pendingPurchase } = loadSurface(calls);
