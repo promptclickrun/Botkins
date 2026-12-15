@@ -193,6 +193,7 @@ test("Marketplace imports the picked file and shares or edits only the reviewed 
 test("chat keeps the original file action and offers explicit review only for recipe attachments", async () => {
   const reviewed: string[] = [];
   const { Attachment } = phoneModule("../src/features/artifacts/ArtifactBits", {
+    "../chat/GifMedia": {},
     "expo-image": {}, "lucide-react-native": { FileText: "FileText", FileCode: "FileCode" }, "react-native": { View: "View" },
     "@/state/files": {}, "@/state/hooks": { useMember: () => false },
     "@/ui": { Button: "Button", T: "Text", Tap: "Tap", radius: {}, space: {}, useTheme: () => ({ colors: {} }) },

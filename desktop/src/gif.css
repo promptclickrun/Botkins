@@ -1,0 +1,75 @@
+.gif-player {
+  display: inline-grid;
+  position: relative;
+  vertical-align: middle;
+  max-width: min(100%, 420px);
+  min-width: 76px;
+  min-height: 44px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--sunken);
+}
+.gif-player :is(img, canvas) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: 480px;
+  object-fit: contain;
+}
+.gif-player button {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  background: #000c;
+  color: white;
+}
+.gif-player button + button { left: auto; right: 6px; }
+.media-lightbox-content .gif-player :is(canvas, img) { max-height: 100%; min-height: 0; }
+.gif-player button:is(:hover, :focus-visible) { background: black; }
+.chat-carousel-slide .gif-player { max-width: 100%; cursor: default; }
+.chat-carousel-slide .gif-player :is(img, canvas) { min-height: 0; max-height: 100%; }
+.giphy-message { display: grid; justify-items: end; max-width: 100%; gap: 4px; }
+.giphy-message .gif-player { width: min(250px, 100%); }
+.giphy-message :is(img, canvas) { max-height: 300px; }
+.giphy-source { padding: 2px; color: inherit; font-size: .84em; text-decoration: underline; }
+.composer-tile > img, .giphy-draft, .giphy-draft .gif-player {
+  width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; font-size: 11px;
+}
+.giphy-draft .gif-player button { bottom: 0; left: 0; width: 24px; height: 24px; }
+dialog.giphy-picker {
+  margin: 0;
+  position: fixed;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  width: min(434px, 100vw - 20px);
+  height: min(395px, 100vh - 20px);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 8px 36px #0003;
+}
+:root[data-mode] dialog.giphy-picker::backdrop { background: transparent; backdrop-filter: none; }
+.giphy-content { padding: 14px; display: flex; flex-direction: column; gap: 10px; height: 100%; }
+.giphy-content :is(header, label) { display: flex; gap: 10px; align-items: center; }
+.giphy-content header { padding: 0; height: auto; flex-wrap: wrap; }
+.giphy-content h2 { width: auto; font-size: 1.15em; margin: 0 auto 0 0; }
+.giphy-content h3 { font-size: .95em; margin: 0 0 8px; }
+.giphy-credit { width: 110px; padding: 4px 5px; border-radius: 5px; background: #111; }
+.giphy-content header button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; background: var(--surface); border-radius: 50%; }
+.giphy-content header button:hover { background: var(--hover); }
+.giphy-content label { background: var(--surface); padding: 0 12px; border-radius: 22px; }
+.giphy-content label:focus-within { outline: 2px solid var(--ring); }
+.giphy-content input { flex: 1; min-width: 0; padding: 9px 0; border: 0; outline: none; background: transparent; color: var(--ink); }
+.giphy-results { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.giphy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-bottom: 8px; }
+.giphy-grid button { display: grid; padding: 0; border-radius: 10px; overflow: hidden; aspect-ratio: 1.42; position: relative; background: var(--sunken); color: var(--ink); }
+.giphy-grid button:is(:hover, :focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
+.giphy-grid span { display: grid; place-items: center; min-height: 0; min-width: 0; overflow: hidden; }
+.giphy-grid img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+.giphy-grid small { position: absolute; bottom: 0; left: 0; background: #000c; color: white; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 2px 5px; }

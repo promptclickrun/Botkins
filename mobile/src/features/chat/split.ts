@@ -52,7 +52,8 @@ export function openFromList(id: string, pin?: string) {
  * and pull requests on the rail and
  * the files already uploaded (one still going up is not carried). Only in memory, until it is sent.
  */
-export type Draft = { text?: string; quote?: string; mentions?: DraftMention[]; refs?: RailRef[]; files?: Attachment[] };
+export type DraftFile = Attachment | { key: string; name: string; gifId: string };
+export type Draft = { text?: string; quote?: string; mentions?: DraftMention[]; refs?: RailRef[]; files?: DraftFile[] };
 export const drafts = new Map<string, Draft>();
 
 /** Changes one chat's kept draft; an empty one is dropped. */

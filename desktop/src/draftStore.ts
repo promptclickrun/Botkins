@@ -4,18 +4,19 @@
 import type { Attachment } from "./types";
 import { useCallback, useSyncExternalStore } from "react";
 
-const noFiles: Attachment[] = [];
+export type DraftAttachment = (Attachment & { preview?: string }) | { kind: "giphy"; id: string; name: string; path: string };
+const noFiles: DraftAttachment[] = [];
 type Drafts = Record<string, string>;
 
 export class DraftStore {
   private values: Drafts = {};
-  private files = new Map<string, Attachment[]>();
+  private files = new Map<string, DraftAttachment[]>();
   private listeners = new Map<string, Set<() => void>>();
 
   // Only keep file references in this window. A view switch unmounts its
   // composer but must never clear the draft, even on an interrupted send.
   attachments = (key: string) => this.files.get(key) ?? noFiles;
-  setAttachments = (key: string, next: Attachment[] | ((current: Attachment[]) => Attachment[])) => {
+  setAttachments = (key: string, next: DraftAttachment[] | ((current: DraftAttachment[]) => DraftAttachment[])) => {
     const files = typeof next === "function" ? next(this.attachments(key)) : next;
     if (files.length) this.files.set(key, files);
     else this.files.delete(key);

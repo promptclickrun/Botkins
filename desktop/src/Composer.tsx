@@ -1,7 +1,12 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { dropRecipe } from "./recipeStudio";
-import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Wrench } from "lucide-react";
+import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Wrench, Film, PencilLine } from "lucide-react";
+import type { DraftAttachment } from "./draftStore";
+import { useAsk, useMenu } from "./Pages";
+import { GiphyPicker, GiphyPreview } from "./Giphy";
+import { giphyLink } from "./shared/chatGif";
+import { SketchDialog } from "./SketchDialog";
 import { Glass } from "glisse";
 import {
   MAX_MENTIONS,
@@ -49,7 +54,7 @@ const NO_REFS: RailRef[] = [];
 
 type Props = {
   /** Shared by the two workspace composers when switching views. */
-  attachments?: [Attachment[], (next: Attachment[] | ((current: Attachment[]) => Attachment[])) => void];
+  attachments?: [DraftAttachment[], (next: DraftAttachment[] | ((current: DraftAttachment[]) => DraftAttachment[])) => void];
   botId: string;
   chatId?: string;
   /** The window's view generation (state.remote.selection), for the voice buttons: an action is bound to the view it was made in. */
@@ -63,7 +68,7 @@ type Props = {
   busyDelivery?: "steer" | "queue" | "interrupt";
   sending: boolean;
   change: (value: string) => void;
-  send: (options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) => Promise<boolean | void> | void;
+  send: (options?: { gifIds?: string[]; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) => Promise<boolean | void> | void;
   stop?: () => void;
   canUpload?: boolean;
   canVoice?: boolean;
@@ -206,7 +211,12 @@ export default function Composer({
   const hasSlashText = /(?:^|[\s(\[{])\//.test(draft);
   const show = showCatalog;
   const side = isSideCommand(draft);
-  const localFiles = useState<Attachment[]>([]);
+  const localFiles = useState<DraftAttachment[]>([]);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const menu = useMenu();
+  const dialogs = useAsk();
+  const [picker, setPicker] = useState<"gif" | "sketch">();
+  useEffect(() => setPicker(undefined), [selection, chatId]);
   const [files, setFiles] = attachments ?? localFiles;
   const [attachError, setAttachError] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -282,10 +292,9 @@ export default function Composer({
     return () => clearTimeout(t);
   }, [stopPhase]);
   // Enter guides an active reply. Queue explicitly saves a separate turn.
-  const hasContent = !!draft.trim() || mentions.some(m => m.kind === "board");
-  const ready = hasContent || files.length > 0;
+  const ready = !!draft.trim() || mentions.some(m => m.kind === "board") || files.length > 0;
   const noFiles = noFilesWhy({ textOnly, group: !!members?.length });
-  function addFiles(list: Attachment[]) {
+  function addFiles(list: DraftAttachment[]) {
     if (!canUpload) return;
     if (noFiles) {
       setAttachError(noFiles);
@@ -390,11 +399,25 @@ export default function Composer({
     stopTyping();
     setAttachError("");
     const submittedFiles = files;
+    if (files.length && (!canUpload || noFiles || files.length > PASTE_MAX_FILES)) {
+      setAttachError(noFiles || (!canUpload ? "Your team role doesn’t allow uploads." : `Attach up to ${PASTE_MAX_FILES} files at a time.`));
+      return;
+    }
+    const uploads: Attachment[] = [];
+    const gifIds: string[] = [];
+    for (const file of submittedFiles) {
+      if (file.kind === "giphy") gifIds.push(file.id);
+      else {
+        const { preview, ...attachment } = file;
+        uploads.push(attachment);
+      }
+    }
     let dispatched = false;
     try {
       const sent = await send({
         delivery: override ?? busyDelivery,
-        ...(submittedFiles.length && { attachments: submittedFiles }),
+        ...(uploads.length && { attachments: uploads }),
+        ...(gifIds.length && { gifIds }),
         ...(quote && { quote }),
         ...(activeMentions.length && { mentions: activeMentions.map(toInput) }),
         ...(labels.length && { promptTags: labels }),
@@ -552,6 +575,21 @@ export default function Composer({
       }}
     >
       {voice.strip}
+      {dialogs.node}
+      {canUpload && !noFiles && <>
+        {menu.node}
+        {picker === "gif" && <GiphyPicker anchor={attachButton.current} close={() => setPicker(undefined)} pick={id => {
+          if (files.some(f => f.kind === "giphy" && f.id === id)) setAttachError("That GIF is already attached.");
+          else addFiles([{ kind: "giphy", id, name: "GIF", path: giphyLink(id) }]);
+          setPicker(undefined);
+          input.current?.focus();
+        }} />}
+        {picker === "sketch" && <SketchDialog close={() => setPicker(undefined)} add={file => {
+          addFiles([file]);
+          setPicker(undefined);
+          input.current?.focus();
+        }} />}
+      </>}
       {(quote || mentions.some(m => m.kind === "board") || attachError) && (
         <div className="composer-extras">
           {quote && (
@@ -588,13 +626,19 @@ export default function Composer({
           <ul className="composer-tiles" aria-label="Attachments">
             {files.map((f) => (
               <li key={f.path} className="composer-tile" title={f.path}>
-                {f.kind === "directory" ? <Folder size={18} aria-hidden="true" /> : <File size={18} aria-hidden="true" />}
-                <span className="composer-tile-name">{f.name}</span>
+                {f.kind === "giphy" ? <GiphyPreview id={f.id} draft /> : f.preview ? <img src={f.preview} alt="Sketch" /> : <>
+                  {f.kind === "directory" ? <Folder size={18} aria-hidden="true" /> : <File size={18} aria-hidden="true" />}
+                  <span className="composer-tile-name">{f.name}</span>
+                </>}
                 <button
                   type="button"
                   className="composer-tile-remove"
                   aria-label={"Remove " + f.name}
-                  onClick={() => setFiles((prev) => prev.filter((p) => p.path !== f.path))}
+                  onClick={async () => {
+                    if (await dialogs.ask({ title: `Remove ${f.name} from this message?`, confirm: "Remove", danger: true })) {
+                      setFiles(prev => prev.filter(p => p !== f));
+                    }
+                  }}
                 >
                   <X size={14} strokeWidth={2.4} aria-hidden="true" />
                 </button>
@@ -740,7 +784,7 @@ export default function Composer({
             }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (!sending && (busy ? hasContent : ready) && !(visible && loading))
+              if (!sending && ready && !(visible && loading))
                 void submit();
             }
           }}
@@ -755,13 +799,16 @@ export default function Composer({
               type="button"
               className="composer-icon-button composer-attach"
               aria-label="Attach files"
-              title="Attach files"
-              onClick={() =>
-                void window.botkins
-                  .chooseFiles()
-                  .then(addFiles)
-                  .catch((e) => setAttachError(String(e.message || e)))
-              }
+              title="Attachments"
+              ref={attachButton}
+              aria-haspopup="menu"
+              aria-expanded={!!menu.node}
+              onClick={event => menu.show(event, "Attachments", [
+                { label: "Choose files", icon: Folder, run: () => void window.botkins.chooseFiles().then(addFiles).catch(e => setAttachError(String(e.message || e))) },
+                "separator",
+                { label: "Add a GIF", icon: Film, disabled: files.length >= PASTE_MAX_FILES, run: () => setPicker("gif") },
+                { label: "Draw a sketch", icon: PencilLine, disabled: files.length >= PASTE_MAX_FILES, run: () => setPicker("sketch") },
+              ])}
             >
               <Paperclip size={16} strokeWidth={2.2} aria-hidden="true" />
             </button>
@@ -795,7 +842,7 @@ export default function Composer({
             {busy && stop && !side && (
               <button
                 type="button"
-                className={"composer-stop" + (hasContent ? " quiet" : "")}
+                className={"composer-stop" + (ready ? " quiet" : "")}
                 aria-label={stopDisabled(stopPhase) ? "Stopping" : "Stop reply"}
                 title={stopDisabled(stopPhase) ? "Stopping…" : "Stop reply"}
                 disabled={stopDisabled(stopPhase)}
@@ -824,7 +871,7 @@ export default function Composer({
               </button>
             )}
             {!busy && !side && !ready && canVoice && voice.live}
-            {(side || (busy ? hasContent : ready)) && (
+            {(side || ready) && (
               <button
                 type="submit"
                 className="composer-send"

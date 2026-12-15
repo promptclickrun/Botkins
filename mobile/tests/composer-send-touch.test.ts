@@ -6,7 +6,7 @@
 // 3. Keeps composer-model's right hitSlop at 0 so it never overlaps into Send.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, createRef, Profiler, useState } from "react";
+import { act, createContext, createElement as el, createRef, Profiler, useState } from "react";
 import * as compose from "../src/features/chat/compose";
 import * as rail from "../src/features/chat/rail";
 import { mount, phoneModule } from "./render-phone";
@@ -22,6 +22,8 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
   const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
   for (const [id, draft] of overrides.drafts ?? []) split.drafts.set(id, draft);
   const ComposerMod = phoneModule("../src/features/chat/Composer", {
+    "./GifMedia": { GifSheet: "GifSheet", GifPreview: "GifPreview", LocalGif: "LocalGif", MediaInView: createContext(true) },
+    "./SketchSheet": { SketchSheet: "SketchSheet" },
     "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", p, p.children as never) },
     "expo-router": { router: { push() {} } },
     "lucide-react-native": iconProxy,
@@ -59,7 +61,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
     "@/state/hooks": {
       useCan: (scope: string, action: string) => !overrides.deny?.includes(scope + "." + action),
       useChat: (id: string) => ({ id }),
-      usePart: () => undefined,
+      usePart: (name: string) => name === "meta" ? { capabilities: ["uploads-v1"] } : undefined,
       useSettings: () => ({ teamwork: false }),
     },
     "@/features/models/ModelPickerHost": { usePickerHost: () => ({ live: true, access: { member: false, manage: true } }) },
@@ -138,11 +140,43 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
       usePullRequests: () => ({ pulls: [], loading: false }),
       ...overrides.suggestions,
     },
-    "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => "0 B", upload: async () => ({}) },
+    "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => 100, upload: async () => ({ path: "/uploads/Sketch.png" }) },
   });
 
-  return { ComposerMod, hapticCalls };
+  return { ComposerMod, hapticCalls, drafts: split.drafts };
 }
+
+test("GIFs stay in the draft by ID, count toward the file limit and return with a sketch after a failed send", async t => {
+  const { ComposerMod, drafts } = loadComposer();
+  const sends: unknown[] = [];
+  const props = { chatId: "gif", bots: new Map(), model: { name: "Model" }, value: "", onChange() {}, inputRef: createRef(),
+    onSend: async (options: unknown) => { sends.push(options); return false; }, keyboardProgress: { value: 0 } };
+  const screen = await mount(el(ComposerMod.Composer, props));
+  t.after(screen.unmount);
+  const menu = () => screen.root.root.findByType("MenuView" as never).props;
+  const open = (event: string) => act(async () => menu().onPressAction({ nativeEvent: { event } }));
+  for (const id of ["abc", "two", "three"]) {
+    await open("gif");
+    await act(async () => screen.root.root.findByType("GifSheet" as never).props.onPick(id));
+  }
+  assert.deepEqual(drafts.get("gif").files[0], { key: "gif:abc", name: "GIF", gifId: "abc" });
+  await act(async () => screen.root.update(el(ComposerMod.Composer, { ...props, key: "restored" })));
+  assert.equal(screen.root.root.findAllByType("GifPreview" as never).length, 3);
+  await open("sketch");
+  await act(async () => screen.root.root.findByType("SketchSheet" as never).props.onAdd("file:///Sketch.png"));
+  assert.ok(menu().actions.every((action: { attributes: { disabled: boolean } }) => action.attributes.disabled));
+  assert.deepEqual(sends, []);
+  await act(async () => screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props.onPress());
+  assert.deepEqual(sends, [{ gifIds: ["abc", "two", "three"], attachments: [{ name: "Sketch.png", path: "/uploads/Sketch.png" }] }]);
+  assert.equal(drafts.get("gif").files.length, 4);
+});
+
+test("text-only group chats cannot open a GIF or sketch picker", async t => {
+  const { ComposerMod } = loadComposer();
+  const screen = await mount(el(ComposerMod.Composer, { group: true, chatId: "team", bots: new Map(), model: { name: "Model" }, value: "", inputRef: createRef(), keyboardProgress: { value: 0 } }));
+  t.after(screen.unmount);
+  assert.equal(screen.root.root.findAllByType("MenuView" as never).length, 0);
+});
 
 function flattenStyle(style: unknown): Record<string, unknown> {
   if (!style) return {};

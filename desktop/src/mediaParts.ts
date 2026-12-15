@@ -8,6 +8,8 @@
 // - An attachment the computer does not know stays as the text it is.
 // - The same file written twice in one message is drawn once, at its first place.
 import type { Artifact } from "./types";
+import { isGif } from "./shared/chatGif.ts";
+import { PASTE_MAX_BYTES } from "./pasteAttach.ts";
 
 /** The largest picture read whole to draw it in a reply. A larger one shows the small picture the computer makes, or a chip. */
 export const INLINE_PICTURE_MAX = 8 * 1024 * 1024;
@@ -38,7 +40,9 @@ export const isPicture = (item: Pick<Artifact, "kind">) => item.kind === "image"
 /** Visual media that participates in inline previews, carousels, and the fullscreen gallery lightbox. */
 export const isVisualMedia = (item: Pick<Artifact, "kind">) => item.kind === "image" || item.kind === "video";
 /** Whether a picture's own file is read to draw it. */
-export const readsWhole = (item: Pick<Artifact, "size">) => item.size != null && item.size > 0 && item.size <= INLINE_PICTURE_MAX;
+export const readsWhole = (item: Pick<Artifact, "size"> & Partial<Pick<Artifact, "name" | "mime">>) =>
+  item.size != null && item.size > 0 && (item.size <= INLINE_PICTURE_MAX ||
+    (item.size <= PASTE_MAX_BYTES && isGif({ name: item.name ?? "", mime: item.mime })));
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; position?: { start: { offset?: number }; end: { offset?: number } }; data?: unknown };
 export type FoundSpan = { start: number; end: number; media?: Artifact; again?: boolean };

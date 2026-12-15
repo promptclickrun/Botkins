@@ -4,6 +4,8 @@ import { Check, ChevronLeft, ChevronRight, Download, ExternalLink, FileImage, Fi
 import type { MediaGalleryItem } from "./ChatFileLink";
 import { claimActiveMedia, releaseActiveMedia } from "./activeMedia";
 import { formatMediaSize, loadPictureUrl, loadThumbnailUrl } from "./ChatMedia";
+import { isGif } from "./shared/chatGif";
+import { GifPlayer } from "./GifPlayer";
 
 const LIGHTBOX_IMAGE_MAX = 32 * 1024 * 1024;
 
@@ -29,7 +31,7 @@ function FilmstripThumb({
       if (!current) return;
       if (thumb) {
         setUrl(thumb);
-      } else if (!isVideo && (item.size == null || item.size <= 8 * 1024 * 1024)) {
+      } else if (!isVideo && !isGif(item) && (item.size == null || item.size <= 8 * 1024 * 1024)) {
         void loadPictureUrl(item, host, local, true).then((full) => {
           if (current) setUrl(full);
         });
@@ -377,6 +379,9 @@ export function MediaLightbox({
                   onPlay={(e) => claimActiveMedia(e.currentTarget)}
                   onEnded={(e) => releaseActiveMedia(e.currentTarget)}
                 />
+              ) : isGif(item) ? (
+                <GifPlayer key={mediaUrl} src={mediaUrl} alt={item.name} className={"media-lightbox-img" + (zoomed ? " zoomed" : "")}
+                  onDoubleClick={() => setZoomed(z => !z)} onError={() => setError("Couldn’t display this GIF.")} />
               ) : (
                 <img
                   key={mediaUrl}

@@ -19,7 +19,10 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
-import { drafts, keepDraft } from "./split";
+import { drafts, keepDraft, type DraftFile } from "./split";
+import { isGif } from "../../../../desktop/src/shared/chatGif";
+import { GifPreview, GifSheet, LocalGif, MediaInView } from "./GifMedia";
+import { SketchSheet } from "./SketchSheet";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
@@ -229,12 +232,13 @@ function UploadBadge({ file, compact }: { file: Attachment; compact?: boolean })
 const fileState = (file: Attachment) => (file.status === "failed" ? ", failed" + (file.error ? ": " + file.error : "") : file.status === "uploading" ? ", uploading, " + Math.round(file.progress * 100) + "%" : "");
 
 /** One attached file as a square: the picture itself, or a file's mark and name. */
-function Thumbnail({ file, size, corner, compact }: { file: Attachment; size: number; corner: number; compact?: boolean }) {
+function Thumbnail({ file, size, corner, compact }: { file: DraftFile; size: number; corner: number; compact?: boolean }) {
   const { colors } = useTheme();
+  if ("gifId" in file) return <GifPreview id={file.gifId} size={size} />;
   const box = { width: size, height: size, borderRadius: corner };
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={file.name + fileState(file)} style={box}>
-      {file.kind === "image" ? (
+      {isGif(file) ? <LocalGif uri={file.uri} size={size} corner={corner} /> : file.kind === "image" ? (
         <Image source={{ uri: file.uri }} resizeMode="cover" style={[box, { backgroundColor: colors.sunken }]} />
       ) : (
         <View style={[box, { alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: compact ? 0 : space.sm, backgroundColor: colors.sunken }]}>
@@ -253,15 +257,22 @@ function Thumbnail({ file, size, corner, compact }: { file: Attachment; size: nu
 }
 
 /** The files going with the message, as removable thumbnails above the focused field (T3 Code's strip). */
-function AttachmentStrip({ files, onRemove }: { files: Attachment[]; onRemove: (key: string) => void }) {
+function AttachmentStrip({ files, onRemove }: { files: DraftFile[]; onRemove: (key: string) => void }) {
   const { colors } = useTheme();
+  const [width, setWidth] = useState(0);
+  const [first, setFirst] = useState(0);
+  const stride = THUMB.size + 10;
   return (
-    <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={STRIP_ROW} contentContainerStyle={{ gap: 10 }}>
-      {files.map((file) => (
+    <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={STRIP_ROW} contentContainerStyle={{ gap: 10 }}
+      onLayout={event => setWidth(event.nativeEvent.layout.width)} scrollEventThrottle={64}
+      onScroll={event => setFirst(Math.max(0, Math.floor(event.nativeEvent.contentOffset.x / stride)))}>
+      {files.map((file, index) => (
         <View key={file.key}>
-          <Thumbnail file={file} size={THUMB.size} corner={THUMB.radius} />
+          <MediaInView.Provider value={index >= first && index <= first + Math.ceil(width / stride)}>
+            <Thumbnail file={file} size={THUMB.size} corner={THUMB.radius} />
+          </MediaInView.Provider>
           <Tap
-            onPress={() => onRemove(file.key)}
+            onPress={() => Alert.alert("Remove " + file.name + "?", "", [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => onRemove(file.key) }])}
             feel="select"
             sink={0.9}
             hitSlop={(44 - REMOVE) / 2}
@@ -277,7 +288,7 @@ function AttachmentStrip({ files, onRemove }: { files: Attachment[]; onRemove: (
 }
 
 /** The files as small squares inside the one-row composer while the field isn't focused; "+2" for the rest. */
-function CompactThumbnails({ files, limit }: { files: Attachment[]; limit: number }) {
+function CompactThumbnails({ files, limit }: { files: DraftFile[]; limit: number }) {
   const { colors } = useTheme();
   const rest = files.length - limit;
   return (
@@ -340,7 +351,7 @@ function ComposerSurface({ chrome, children }: { chrome: Chrome; children: React
 }
 
 export type ModelPill = { provider?: string; name: string; effort?: string };
-export type SendOptions = { mentions?: MentionInput[]; promptTags?: string[]; refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
+export type SendOptions = { mentions?: MentionInput[]; promptTags?: string[]; refs?: RailRef[]; gifIds?: string[]; attachments?: { name: string; path: string }[]; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
 
 const BOARD_ICON = { feed: Newspaper, idea: Lightbulb, goal: Target } as const;
 
@@ -560,9 +571,10 @@ export function Composer({
   // Carried over when the chat moves between the pane and its own page (folding the phone).
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
   const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
-  const [files, setFiles] = useState<Attachment[]>(() => drafts.get(chatId)?.files ?? []);
+  const [files, setFiles] = useState<DraftFile[]>(() => drafts.get(chatId)?.files ?? []);
+  const [sheet, setSheet] = useState<"gif" | "sketch" | null>(null);
   useEffect(() => {
-    keepDraft(chatId, { mentions, refs, files: files.filter((file) => file.status === "done") });
+    keepDraft(chatId, { mentions, refs, files: files.filter((file) => "gifId" in file || file.status === "done") });
   }, [chatId, mentions, refs, files]);
   const removed = useRef(new Set<string>());
   const placeCaret = useRef<number | null>(null);
@@ -750,7 +762,7 @@ export function Composer({
   };
 
   // --- Files
-  const update = (key: string, patch: Partial<Attachment>) => setFiles((list) => list.map((file) => (file.key === key ? { ...file, ...patch } : file)));
+  const update = (key: string, patch: Partial<Attachment>) => setFiles((list) => list.map((file) => (file.key === key && !("gifId" in file) ? { ...file, ...patch } : file)));
   const addFiles = (picked: { name: string; uri: string; size: number; kind: Attachment["kind"] }[]) => {
     let room = MAX_FILES - files.length;
     const accepted: Attachment[] = [];
@@ -792,9 +804,13 @@ export function Composer({
   const pickPhotos = async () => {
     const ImagePicker = imagePickerModule();
     if (!ImagePicker) return showToast(NEEDS_UPDATE, "error");
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_FILES - files.length), quality: 1 });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_FILES - files.length), quality: 1, allowsEditing: false, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current });
     if (result.canceled) return;
-    addFiles(result.assets.map((asset) => ({ name: asset.fileName || nameFromUri(asset.uri, "Photo.jpg"), uri: asset.uri, size: asset.fileSize ?? sizeOf(asset.uri), kind: "image" as const })));
+    addFiles(result.assets.map((asset) => {
+      const name = asset.fileName || nameFromUri(asset.uri, "Photo.jpg");
+      const gif = isGif({ name: asset.uri, mime: asset.mimeType });
+      return { name: gif && !isGif({ name }) ? name + ".gif" : name, uri: asset.uri, size: asset.fileSize ?? sizeOf(asset.uri), kind: "image" as const };
+    }));
   };
   const takePhoto = async () => {
     const ImagePicker = imagePickerModule();
@@ -832,6 +848,12 @@ export function Composer({
     addFiles(pictures);
   };
   const attachAction = (id: string) => {
+    if (attachBlocked || files.length >= MAX_FILES) return;
+    if (id === "gif" || id === "sketch") {
+      inputRef.current?.blur();
+      setSheet(id);
+      return;
+    }
     if (id === "paste") {
       pasteClipboard().catch((error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't paste that.", "error"));
       return;
@@ -841,11 +863,15 @@ export function Composer({
   };
   const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !uploadAllowed ? "Your team role doesn't allow uploads." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
   const clipboardHasPicture = useClipboardImage(!attachBlocked);
+  useEffect(() => {
+    if (attachBlocked) setSheet(null);
+  }, [attachBlocked]);
 
   // --- Send
-  const uploading = files.some((file) => file.status === "uploading");
-  const ready = files.filter((file) => file.status === "done" && file.path);
-  const empty = !value.trim() && ready.length === 0 && !pinned;
+  const uploading = files.some((file) => "status" in file && file.status === "uploading");
+  const ready = files.filter((file): file is Attachment => "status" in file && file.status === "done" && !!file.path);
+  const gifIds = files.flatMap(file => "gifId" in file ? [file.gifId] : []);
+  const empty = !value.trim() && ready.length === 0 && !gifIds.length && !pinned;
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
   const stop = mayStop && working && empty && files.length === 0;
@@ -863,6 +889,9 @@ export function Composer({
   const deliveries = mayStop ? DELIVERIES : DELIVERIES.filter(option => option.id !== "interrupt");
   const submit = async (delivery?: Delivery) => {
     if (empty || uploading) return;
+    if (files.length && attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
+    if (files.some(file => "status" in file && file.status === "failed")) return showToast("Remove the failed attachment before sending.", "error");
+    if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
     stopTyping();
     const sentMentions = activeMentions;
     const sentRefs = activeRefs;
@@ -875,6 +904,7 @@ export function Composer({
       ...(labels.length ? { promptTags: labels } : {}),
       ...(sentMentions.length ? { mentions: sentMentions.map(toInput) } : {}),
       ...(sentRefs.length ? { refs: sentRefs } : {}),
+      ...(gifIds.length ? { gifIds } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
       ...(sentDelivery ? { delivery: sentDelivery } : {}),
     }, sentMentions);
@@ -934,7 +964,7 @@ export function Composer({
   }));
   // The expanded controls take the row the text is leaving; they show once the text has lifted.
   const controlsEntering = animate && expanded ? FadeIn.delay(COMPOSER_TRANSITION_MS / 2).duration(COMPOSER_TRANSITION_MS / 2).reduceMotion(ReduceMotion.System) : undefined;
-  const compactThumbs = !focused && files.length > 0;
+  const compactThumbs = !focused && files.length > 0 && !files.some(file => "gifId" in file || isGif(file) || file.name === "Sketch.png");
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
   const plus = (
@@ -981,6 +1011,16 @@ export function Composer({
 
   return (
     <View hitSlop={COMPOSER_EDGE_SLOP} style={{ gap: space.sm }}>
+      {!attachBlocked && sheet === "gif" && <GifSheet close={() => setSheet(null)} onPick={id => {
+        setSheet(null);
+        if (files.length >= MAX_FILES) return showToast(`Up to ${MAX_FILES} files in one message.`, "error");
+        if (gifIds.includes(id)) return showToast("That GIF is already attached.", "error");
+        setFiles(list => [...list, { key: `gif:${id}`, name: "GIF", gifId: id }]);
+      }} />}
+      {!attachBlocked && sheet === "sketch" && <SketchSheet close={() => setSheet(null)} onAdd={uri => {
+        addFiles([{ uri, name: "Sketch.png", size: sizeOf(uri), kind: "image" }]);
+        setSheet(null);
+      }} />}
       {listOpen && (
         <SuggestionList
           options={options}
@@ -997,7 +1037,7 @@ export function Composer({
           {pinned && <PinnedCard item={pinned} onRemove={() => onUnpin?.()} />}
           {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
           {/* Removable thumbnails above the focused field; small ones inside the row otherwise. */}
-          {focused && files.length > 0 && <AttachmentStrip files={files} onRemove={removeFile} />}
+          {!compactThumbs && files.length > 0 && <AttachmentStrip files={files} onRemove={removeFile} />}
           <View
             hitSlop={COMPOSER_EDGE_SLOP}
             onLayout={({ nativeEvent }) => {
@@ -1018,6 +1058,8 @@ export function Composer({
                   { id: "camera", title: "Take photo", image: "camera", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "library", title: "Photo library", image: "photo", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "file", title: "Choose files", image: "folder", attributes: { disabled: files.length >= MAX_FILES } },
+                  { id: "gif", title: "Add a GIF", image: "rectangle.stack", attributes: { disabled: files.length >= MAX_FILES } },
+                  { id: "sketch", title: "Draw a sketch", image: "pencil.tip", attributes: { disabled: files.length >= MAX_FILES } },
                   // Only while the clipboard holds a picture.
                   ...(showPasteRow(clipboardHasPicture, attachBlocked) ? [{ id: "paste", title: "Paste", subtitle: "The picture you copied", image: "doc.on.clipboard", attributes: { disabled: files.length >= MAX_FILES } }] : []),
                 ]}
@@ -1105,7 +1147,7 @@ export function Composer({
                       setFocused(false);
                     }, 150);
                   }}
-                  placeholder={placeholder}
+                  placeholder={gifIds.length ? "Add a caption" : placeholder}
                   placeholderTextColor={colors.faint}
                   keyboardAppearance={dark ? "dark" : "light"}
                   selectionColor={colors.accent}

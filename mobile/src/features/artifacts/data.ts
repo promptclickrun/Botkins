@@ -18,7 +18,8 @@ import { onComputerChange, showToast, useApp } from "@/state/store";
 import type { PathLinks } from "@/ui";
 import { FolderCache } from "../files/folderCache";
 import { readWholePage } from "../../../../desktop/src/shared/htmlFile";
-import { type Filter, inFilter, INLINE_PICTURE_MAX, INLINE_PICTURE_SHARP, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, uniquePaths } from "./logic";
+import { type Filter, inFilter, inlineOriginal, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, uniquePaths } from "./logic";
+import { isGif } from "../../../../desktop/src/shared/chatGif";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
@@ -245,31 +246,34 @@ export function loadThumbnail(id: string, size = THUMB): Promise<string | null> 
  * picture, or when there is no small picture at all (a server host has nothing to make one with).
  * `settled` says nothing more is coming: with no `uri` then, the picture can only be opened.
  */
-export function useInlinePicture(artifact: Artifact): { uri: string | null; settled: boolean } {
+export function useInlinePicture(artifact: Artifact, visible = true) {
   const can = useCapability("artifacts-v1");
-  const [state, setState] = useState<{ id: string; uri: string | null; settled: boolean }>({ id: artifact.id, uri: null, settled: false });
+  const [state, setState] = useState<{ id: string; uri: string | null; settled: boolean; original?: boolean }>({ id: artifact.id, uri: null, settled: false });
   const latest = useRef(artifact);
   useEffect(() => {
     latest.current = artifact;
   });
   const { id, kind } = artifact;
   const size = artifact.size ?? 0;
+  const gif = isGif(artifact);
+  const load = !gif || visible;
   useEffect(() => {
-    if (!can || kind !== "image") return;
+    if (!can || (kind !== "image" && !gif) || !load) return;
     let live = true;
     void loadThumbnail(id, THUMB_LARGE).then(async (thumb) => {
-      const whole = size > 0 && (size <= INLINE_PICTURE_SHARP || (!thumb && size <= INLINE_PICTURE_MAX));
-      if (live) setState({ id, uri: thumb, settled: !whole });
+      if (!live) return;
+      const whole = inlineOriginal(size, !!thumb, gif);
+      setState({ id, uri: thumb, settled: !whole });
       if (!whole) return;
       const file = await download(latest.current).catch(() => null);
-      if (live) setState({ id, uri: file ?? thumb, settled: true });
+      if (live) setState({ id, uri: file ?? thumb, settled: true, original: !!file });
     });
     return () => {
       live = false;
     };
-  }, [can, id, kind, size]);
-  if (!can || kind !== "image") return { uri: null, settled: true };
-  return state.id === id ? { uri: state.uri, settled: state.settled } : { uri: null, settled: false };
+  }, [can, id, kind, size, gif, load]);
+  if (!can || (kind !== "image" && !gif)) return { uri: null, settled: true, original: false };
+  return state.id === id ? state : { uri: null, settled: false, original: false };
 }
 
 /** The thumbnail for an artifact that has one (a picture or a video), once it has loaded. */

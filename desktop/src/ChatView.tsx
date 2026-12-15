@@ -76,6 +76,8 @@ import { useStableFunctions } from "./stable";
 import type { WindowState } from "./hotState";
 import type { ChatFiles, FilePreview, MediaGalleryOpen } from "./ChatFileLink";
 import { ChatAttachments } from "./ChatMedia";
+import { splitGiphy } from "./shared/chatGif";
+import { GiphyPreview } from "./Giphy";
 import { MediaLightbox } from "./MediaGalleryModal";
 import {
   InterimUpdate,
@@ -1679,10 +1681,14 @@ function ChatViewBody({
     if (r?.kind === "task" && openTask && state.tasks?.some(t => t.id === r.id && t.status !== "archived")) return () => openTask(r.id);
     if (r?.kind === "project" && openProject && state.projects?.some(p => p.id === r.id)) return () => openProject(r.id);
   }
-  const sentText = (m: Message) => (
-    <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} promptTags={m.promptTags}
-      tagAction={m.mentions?.length ? label => recordAction(m.mentions?.find(r => r.kind !== "board" && "#" + r.label === label)) : undefined} />
-  );
+  const sentText = (m: Message) => {
+    const { text, ids } = splitGiphy(m.voiceCaption ?? m.text);
+    return <>
+      {ids.map((id, i) => <GiphyPreview key={id + ":" + i} id={id} />)}
+      {text && <RichText text={text} files={files} mentions={mentions} promptTags={m.promptTags}
+        tagAction={m.mentions?.length ? label => recordAction(m.mentions?.find(r => r.kind !== "board" && "#" + r.label === label)) : undefined} />}
+    </>;
+  };
   const sentRecords = (m: Message) => m.mentions?.length ? (
     <MentionChips sent list={m.mentions.filter(r => r.kind === "board" || !m.promptTags?.includes("#" + r.label))}
       canOpen={r => !!recordAction(r)} open={r => recordAction(r)?.()} />

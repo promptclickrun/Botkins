@@ -25,6 +25,8 @@ import { speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { useFeedLook, useFeedWidth } from "./feedLook";
 import { SwipeTarget, TwiceTarget } from "./FeedTouch";
 import { ArtifactChips, Attachment, InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
+import { splitGiphy } from "../../../../desktop/src/shared/chatGif";
+import { GifPreview } from "./GifMedia";
 import { isRecipeFile } from "@/features/market/recipeIntent";
 import { openArtifact, saveToPhotos, useMessageAttachments, useMessageLinks } from "@/features/artifacts/data";
 import { groupGalleryParts, isVisualMedia, type MessagePart, visualMediaFromParts } from "@/features/artifacts/logic";
@@ -425,7 +427,8 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const quoted = splitBoardQuote(message.text ?? "");
   const record = message.mentions?.find((mention) => mention.kind === "board");
   const card = record?.kind === "board" ? { kind: boardKindLabel(record.board ?? "feed"), title: record.label, body: record.body ?? "" } : quoted.card;
-  const rest = message.answer ? answerText(message) : record ? (message.text ?? "") : quoted.rest;
+  const content = message.answer ? answerText(message) : record ? (message.text ?? "") : quoted.rest;
+  const { text: rest, ids } = splitGiphy(content);
   const chips = (message.mentions ?? []).filter((mention) => mention.kind !== "board" && !message.promptTags?.includes("#" + mention.label));
   const tagAction = (label: string) => {
     const m = message.mentions?.find(r => r.kind !== "board" && "#" + r.label === label);
@@ -451,6 +454,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
           </T>
         </View>
       )}
+      {ids.map((gif, i) => <GifPreview key={`${gif}:${i}`} id={gif} />)}
       {visualAttachments.length >= 2 && <MediaCarousel items={visualAttachments} maxWidth={300} align={end} />}
       {visualAttachments.length === 1 && <InlineMedia artifact={visualAttachments[0]} gallery={visualAttachments} maxWidth={280} align={end} />}
       {otherAttachments.length > 0 && (
