@@ -30,7 +30,7 @@ export type Attachment = {
   name: string;
   uri: string;
   size: number;
-  kind: "image" | "file";
+  kind: "image" | "video" | "file";
   /** 0 to 1. */
   progress: number;
   status: "uploading" | "done" | "failed";

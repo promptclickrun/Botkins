@@ -15,6 +15,7 @@ import { EmptyState, radius, shouldDismissSheetDown, space, T, Tap } from "@/ui"
 import { download, readMediaGallery, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
 import { isBig, previewKind, sizeWords } from "./logic";
 import { NativeVideo } from "./NativeVideo";
+import { useGifMotion } from "../chat/GifMedia";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
@@ -88,6 +89,7 @@ function GallerySlide({ artifact, width, height, active, onZoom }: { artifact: A
   const [asked, setAsked] = useState(!big);
   const [tries, setTries] = useState(0);
   const wanted = active && (asked || !!state?.uri);
+  const { play } = useGifMotion(active);
   const [zoomed, setZoomed] = useState(false);
   useEffect(() => {
     if (active) onZoom(zoomed && !!state?.uri && !state.error);
@@ -146,7 +148,7 @@ function GallerySlide({ artifact, width, height, active, onZoom }: { artifact: A
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ width, height, alignItems: "center", justifyContent: "center" }}
     >
-      <Image source={{ uri: state.uri }} style={{ width, height }} contentFit="contain" accessible accessibilityLabel={artifact.name} accessibilityIgnoresInvertColors />
+      <Image key={String(play)} autoplay={play} source={{ uri: state.uri }} style={{ width, height }} contentFit="contain" accessible accessibilityLabel={artifact.name} accessibilityIgnoresInvertColors />
     </ScrollView>
   );
 }

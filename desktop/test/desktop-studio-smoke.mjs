@@ -110,12 +110,14 @@ try {
   });
   await page.locator(".brief-composer textarea").fill("Keep this draft");
   await button("Attach files").click();
+  await page.getByRole("menuitem", { name: "Choose files" }).click();
   await expect(page.locator(".brief-composer .composer-tiles")).toContainText("notes.md");
   await button("Canvas").click();
   await resize(1586, 992);
   await expect(page.locator(".map-ask textarea")).toHaveValue("Keep this draft");
   await expect(page.locator(".map-ask .composer-tiles")).toContainText("notes.md");
   await page.locator(".map-ask .composer-tiles button").first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
   await page.locator(".map-ask textarea").fill("");
   await page.locator(".map-project").click();
   await page.getByRole("menuitemradio", { name: "Fieldnotes" }).click();

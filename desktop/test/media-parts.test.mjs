@@ -8,6 +8,14 @@ import remarkGfm from "remark-gfm";
 import { findPathSpans } from "../desktop/path-detector.mjs";
 import { INLINE_PICTURE_MAX, isPicture, isVisualMedia, mediaPlaces, pathMarkup, readsWhole, visualMediaFromFound } from "../src/mediaParts.ts";
 
+test("GIFs within the upload limit keep their animation when a thumbnail would be static", () => {
+  const size = 25 * 1024 * 1024;
+  assert.ok(readsWhole(artifact("/reaction.GIF", { size })));
+  assert.ok(readsWhole(artifact("/untitled", { mime: "image/gif", size })));
+  assert.ok(!readsWhole(artifact("/large.gif", { size: size + 1 })));
+  assert.ok(!readsWhole(artifact("/photo.png", { size })));
+});
+
 const artifact = (path, more = {}) => ({ id: "a:" + path, botId: "pip", path, name: path.split("/").at(-1), kind: "image", mime: "image/png", size: 1000, time: 1, source: "media", ...more });
 
 /** The reply as the window draws it: its found paths, and the tree after the rule. `known` and `there` are paths. */

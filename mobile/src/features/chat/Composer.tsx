@@ -8,7 +8,8 @@
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import type { ImagePickerAsset } from "expo-image-picker";
 import { createStore, type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -20,6 +21,9 @@ import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
 import { drafts, keepDraft } from "./split";
+import { isGif } from "../../../../desktop/src/shared/chatGif";
+import { LocalGif, MediaInView } from "./GifMedia";
+import { SketchSheet } from "./SketchSheet";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
@@ -231,14 +235,15 @@ const fileState = (file: Attachment) => (file.status === "failed" ? ", failed" +
 /** One attached file as a square: the picture itself, or a file's mark and name. */
 function Thumbnail({ file, size, corner, compact }: { file: Attachment; size: number; corner: number; compact?: boolean }) {
   const { colors } = useTheme();
+  const Icon = file.kind === "video" ? Film : FileText;
   const box = { width: size, height: size, borderRadius: corner };
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={file.name + fileState(file)} style={box}>
-      {file.kind === "image" ? (
+      {isGif(file) ? <LocalGif uri={file.uri} size={size} corner={corner} /> : file.kind === "image" ? (
         <Image source={{ uri: file.uri }} resizeMode="cover" style={[box, { backgroundColor: colors.sunken }]} />
       ) : (
         <View style={[box, { alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: compact ? 0 : space.sm, backgroundColor: colors.sunken }]}>
-          <FileText size={compact ? 15 : 22} color={colors.muted} strokeWidth={2} />
+          <Icon size={compact ? 15 : 22} color={colors.muted} strokeWidth={2} />
           {!compact && (
             <T variant="caption" color="ink2" numberOfLines={1} style={{ fontSize: 10, lineHeight: 12, fontWeight: "400", textAlign: "center", alignSelf: "stretch" }}>
               {file.name}
@@ -255,13 +260,20 @@ function Thumbnail({ file, size, corner, compact }: { file: Attachment; size: nu
 /** The files going with the message, as removable thumbnails above the focused field (T3 Code's strip). */
 function AttachmentStrip({ files, onRemove }: { files: Attachment[]; onRemove: (key: string) => void }) {
   const { colors } = useTheme();
+  const [width, setWidth] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const stride = THUMB.size + 10;
   return (
-    <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={STRIP_ROW} contentContainerStyle={{ gap: 10 }}>
-      {files.map((file) => (
+    <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={STRIP_ROW} contentContainerStyle={{ gap: 10 }}
+      onLayout={event => setWidth(event.nativeEvent.layout.width)} scrollEventThrottle={64}
+      onScroll={event => setOffset(event.nativeEvent.contentOffset.x)}>
+      {files.map((file, index) => (
         <View key={file.key}>
-          <Thumbnail file={file} size={THUMB.size} corner={THUMB.radius} />
+          <MediaInView.Provider value={index * stride + THUMB.size > offset && index * stride < offset + width}>
+            <Thumbnail file={file} size={THUMB.size} corner={THUMB.radius} />
+          </MediaInView.Provider>
           <Tap
-            onPress={() => onRemove(file.key)}
+            onPress={() => Alert.alert("Remove " + file.name + "?", "", [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => onRemove(file.key) }])}
             feel="select"
             sink={0.9}
             hitSlop={(44 - REMOVE) / 2}
@@ -393,7 +405,34 @@ function QuoteBar({ text, onRemove }: { text: string; onRemove: () => void }) {
   );
 }
 
-const nameFromUri = (uri: string, fallback: string) => decodeURIComponent(uri.split("/").pop() || "") || fallback;
+const nameFromUri = (uri: string, fallback: string) => decodeURIComponent(uri.split(/[?#]/)[0].split("/").pop() || "") || fallback;
+
+const videoExtension = /\.(mp4|mov|m4v|webm|mkv|avi|ogv|3gp)$/i;
+const imageExtension = /\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?)$/i;
+const mediaExtensions: Record<string, string> = {
+  "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif", "image/avif": "avif",
+  "video/mp4": "mp4", "video/quicktime": "mov", "video/x-m4v": "m4v", "video/webm": "webm", "video/3gpp": "3gp",
+};
+
+/** Link identifies uploads by filename. The system picker can supply just a display name or a content URI. */
+function libraryFile(asset: ImagePickerAsset): Pick<Attachment, "name" | "uri" | "size" | "kind"> {
+  const { uri } = asset;
+  const mime = asset.mimeType?.toLowerCase().split(";")[0] ?? "";
+  const leaf = nameFromUri(uri, "");
+  const name = asset.fileName?.trim() || leaf;
+  const video = asset.type === "video" || asset.type === "pairedVideo" || mime.startsWith("video/") ||
+    (!asset.type && !mime.startsWith("image/") && (videoExtension.test(leaf) || videoExtension.test(name)));
+  const extension = video ? videoExtension : imageExtension;
+  const fallback = video ? "Video" : "Photo";
+  const format = mime.startsWith(video ? "video/" : "image/") ? mediaExtensions[mime] : undefined;
+  const ext = format ?? extension.exec(leaf)?.[1] ?? extension.exec(name)?.[1] ?? (video ? "mp4" : "jpg");
+  const suffix = extension.exec(name)?.[1]?.toLowerCase();
+  const matches = suffix && (suffix === ext.toLowerCase() || (suffix === "jpeg" && ext === "jpg"));
+  return {
+    name: matches ? name : `${name.replace(/\.[^.]+$/, "") || fallback}.${ext}`,
+    uri, size: asset.fileSize ?? sizeOf(uri), kind: video ? "video" : "image",
+  };
+}
 
 /** One store for the lifetime of this chat screen, including when the voice dock covers the field.
  * Only the composer follows each edit. The header cares when typing starts or stops. */
@@ -561,6 +600,7 @@ export function Composer({
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
   const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
   const [files, setFiles] = useState<Attachment[]>(() => drafts.get(chatId)?.files ?? []);
+  const [sketch, setSketch] = useState(false);
   useEffect(() => {
     keepDraft(chatId, { mentions, refs, files: files.filter((file) => file.status === "done") });
   }, [chatId, mentions, refs, files]);
@@ -792,9 +832,14 @@ export function Composer({
   const pickPhotos = async () => {
     const ImagePicker = imagePickerModule();
     if (!ImagePicker) return showToast(NEEDS_UPDATE, "error");
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_FILES - files.length), quality: 1 });
+    // Android flattens GIFs when editing or compressing. iOS can copy the current asset directly.
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images", "videos"], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_FILES - files.length),
+      quality: 1, allowsEditing: false, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+      videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
+    });
     if (result.canceled) return;
-    addFiles(result.assets.map((asset) => ({ name: asset.fileName || nameFromUri(asset.uri, "Photo.jpg"), uri: asset.uri, size: asset.fileSize ?? sizeOf(asset.uri), kind: "image" as const })));
+    addFiles(result.assets.map(libraryFile));
   };
   const takePhoto = async () => {
     const ImagePicker = imagePickerModule();
@@ -832,6 +877,12 @@ export function Composer({
     addFiles(pictures);
   };
   const attachAction = (id: string) => {
+    if (attachBlocked || files.length >= MAX_FILES) return;
+    if (id === "sketch") {
+      inputRef.current?.blur();
+      setSketch(true);
+      return;
+    }
     if (id === "paste") {
       pasteClipboard().catch((error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't paste that.", "error"));
       return;
@@ -841,6 +892,7 @@ export function Composer({
   };
   const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !uploadAllowed ? "Your team role doesn't allow uploads." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
   const clipboardHasPicture = useClipboardImage(!attachBlocked);
+  useEffect(() => { if (attachBlocked) setSketch(false); }, [attachBlocked]);
 
   // --- Send
   const uploading = files.some((file) => file.status === "uploading");
@@ -863,6 +915,9 @@ export function Composer({
   const deliveries = mayStop ? DELIVERIES : DELIVERIES.filter(option => option.id !== "interrupt");
   const submit = async (delivery?: Delivery) => {
     if (empty || uploading) return;
+    if (files.length && attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
+    if (ready.length !== files.length) return showToast("Remove the failed attachment before sending.", "error");
+    if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
     stopTyping();
     const sentMentions = activeMentions;
     const sentRefs = activeRefs;
@@ -934,7 +989,7 @@ export function Composer({
   }));
   // The expanded controls take the row the text is leaving; they show once the text has lifted.
   const controlsEntering = animate && expanded ? FadeIn.delay(COMPOSER_TRANSITION_MS / 2).duration(COMPOSER_TRANSITION_MS / 2).reduceMotion(ReduceMotion.System) : undefined;
-  const compactThumbs = !focused && files.length > 0;
+  const compactThumbs = !focused && files.length > 0 && !files.some(file => isGif(file) || file.name === "Sketch.png" || file.status === "failed");
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
   const plus = (
@@ -981,6 +1036,10 @@ export function Composer({
 
   return (
     <View hitSlop={COMPOSER_EDGE_SLOP} style={{ gap: space.sm }}>
+      {!attachBlocked && sketch && <SketchSheet close={() => setSketch(false)} onAdd={uri => {
+        addFiles([{ uri, name: "Sketch.png", size: sizeOf(uri), kind: "image" }]);
+        setSketch(false);
+      }} />}
       {listOpen && (
         <SuggestionList
           options={options}
@@ -997,7 +1056,7 @@ export function Composer({
           {pinned && <PinnedCard item={pinned} onRemove={() => onUnpin?.()} />}
           {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
           {/* Removable thumbnails above the focused field; small ones inside the row otherwise. */}
-          {focused && files.length > 0 && <AttachmentStrip files={files} onRemove={removeFile} />}
+          {!compactThumbs && files.length > 0 && <AttachmentStrip files={files} onRemove={removeFile} />}
           <View
             hitSlop={COMPOSER_EDGE_SLOP}
             onLayout={({ nativeEvent }) => {
@@ -1018,6 +1077,7 @@ export function Composer({
                   { id: "camera", title: "Take photo", image: "camera", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "library", title: "Photo library", image: "photo", attributes: { disabled: files.length >= MAX_FILES } },
                   { id: "file", title: "Choose files", image: "folder", attributes: { disabled: files.length >= MAX_FILES } },
+                  { id: "sketch", title: "Draw a sketch", image: "pencil.tip", attributes: { disabled: files.length >= MAX_FILES } },
                   // Only while the clipboard holds a picture.
                   ...(showPasteRow(clipboardHasPicture, attachBlocked) ? [{ id: "paste", title: "Paste", subtitle: "The picture you copied", image: "doc.on.clipboard", attributes: { disabled: files.length >= MAX_FILES } }] : []),
                 ]}

@@ -1075,6 +1075,9 @@ function App() {
     const fresh = key === "home" || key === briefKey;
     const fileCount = options?.attachments?.length ?? 0;
     const rawPrompt = withRail(drafts.get(key).trim(), draftRefs[key]);
+    if (fileCount && /^\/(?:config|settings|theme|login|agents?|resume|new|clear|btw|ask|copy|compact)(?:\s|$)/i.test(rawPrompt)) {
+      throw new Error("Send attachments separately from this command.");
+    }
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
     if (!prompt || prompt === "/" || sending) return;
     setSending(true);

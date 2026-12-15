@@ -111,6 +111,7 @@ try {
   assert.equal(await box.inputValue(), "", "no text was typed for a picture");
   await shot("1-picture-attached");
   await tile.first().getByRole("button", { name: "Remove " + name }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
   await expect(tile).toHaveCount(0);
 
   // ---- Plain text: left to the browser. The event is not taken and nothing is attached.
@@ -145,6 +146,7 @@ try {
   assert.equal(kept().length, 2, "the loose paste kept its file too");
   await shot("3-loose-paste");
   await tile.first().getByRole("button", { name: /^Remove / }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
   await expect(tile).toHaveCount(0);
   // Loose text is not taken: the box is not given it.
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());

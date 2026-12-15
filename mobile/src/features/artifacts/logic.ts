@@ -198,10 +198,15 @@ export function visualMediaFromParts(parts: readonly MessagePart[]): Artifact[] 
   return out;
 }
 
-/** The largest picture the phone reads whole to draw it in a message; a larger one shows its small picture, or a tile to open. */
+/** The largest still picture the phone reads whole to draw it in a message without a thumbnail. */
 export const INLINE_PICTURE_MAX = 8 * 1024 * 1024;
 /** Up to this size a picture is drawn from the file itself, sharp; over it, from the small picture the computer makes. */
 export const INLINE_PICTURE_SHARP = 3 * 1024 * 1024;
+
+/** A GIF's thumbnail loses animation. Keep the normal large-download confirmation threshold. */
+export function inlineOriginal(size: number, hasThumb: boolean, gif: boolean) {
+  return size > 0 && size <= (gif ? BIG_DOWNLOAD : hasThumb ? INLINE_PICTURE_SHARP : INLINE_PICTURE_MAX);
+}
 
 /**
  * A message cut at its MEDIA: attachments, so each is drawn where it was written and its raw line

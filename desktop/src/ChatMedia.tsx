@@ -4,6 +4,8 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, ExternalLink, File as FileIcon, FileAudio, FileImage, FileVideo, Folder, Maximize2, Play } from "lucide-react";
 import { claimActiveMedia, releaseActiveMedia } from "./activeMedia";
+import { isGif } from "./shared/chatGif";
+import { GifPlayer } from "./GifPlayer";
 import { ChatFileContext, type ChatFiles, type MediaGalleryItem } from "./ChatFileLink";
 import { isPicture, isVisualMedia, readsWhole, visualMediaFromFound } from "./mediaParts";
 import type { Artifact, Message } from "./types";
@@ -101,6 +103,9 @@ function PictureIn({ item, host, local = false, open }: { item: Artifact; host: 
   }, [key, step, item, host, local]);
   const mine = shown?.key === key + step ? shown : undefined;
   if (mine && !mine.url) return <Chip item={item} open={open} />;
+  if (mine?.url && step === "whole" && isGif(item)) {
+    return <span className="chat-media"><GifPlayer key={key} src={mine.url} alt={item.name} open={open} onError={() => setStep("small")} /></span>;
+  }
   return (
     <span className="chat-media">
       <button type="button" className="chat-media-picture" title={item.name} aria-label={"Open " + item.name} aria-busy={!mine} onClick={open}>
@@ -414,6 +419,11 @@ function CarouselSlide({
     open();
   };
 
+  if (!isVideo && mine?.url && step === "whole" && isGif(item)) {
+    return <div className="chat-carousel-slide">
+      <GifPlayer key={key} className="chat-carousel-item" active={active} src={mine.url} alt={item.name} open={open} onError={() => setStep("small")} />
+    </div>;
+  }
   if (isVideo && playingInline && (decodeFailed || stream.error)) {
     return (
       <div className="chat-carousel-slide">
@@ -762,4 +772,3 @@ export function ChatAttachments({ list, files }: { list: Message["attachments"];
     </>
   );
 }
-

@@ -75,6 +75,7 @@ import { regenerateTitle, regenerateTitleAction, useCanRegenerateTitle } from ".
 import { ChatFindBar } from "./ChatFindBar";
 import { clampMatch, closeChatFind, followMatch, findMatches, openChatFind, useChatFind } from "./find";
 import { ComposerWithDraft, type ModelPill, type SendOptions, useComposerDraft } from "./Composer";
+import { MediaInView } from "./GifMedia";
 import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
 import { drafts, keepDraft, setChatListShown, useChatSplit } from "./split";
@@ -530,7 +531,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   return (
     <>
       {!isUserBubble && highlightSeq > 0 && <RowHighlightBackdrop seq={highlightSeq} />}
-      {row}
+      <MediaInView.Provider value={inView}>{row}</MediaInView.Provider>
     </>
   );
 });
@@ -740,7 +741,9 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
       draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continues}
       replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
-      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working") || (item.kind === "fold" && !!item.live))} />
+      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working") || (item.kind === "fold" && !!item.live)
+        || (item.kind === "text" && /MEDIA:/i.test(item.text))
+        || ((item.kind === "message" || item.kind === "pending") && (!!item.message.attachments?.length || /MEDIA:/i.test(item.message.text))))} />
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
   if (emptyView) return emptyView;
   const transcript = (
@@ -1005,6 +1008,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const typed = value.trim();
     // Expand picked pull requests into links without moving them in the prompt.
     const composed = withRail(typed, fromComposer ? options?.refs : undefined);
+    if (options?.attachments?.length && (sideQuestionOf(composed) || isCompactCommand(composed) || (chat?.main && /^\/(?:new|clear)$/i.test(composed)))) {
+      showToast("Send attachments separately from this command.", "error");
+      return Promise.resolve(false);
+    }
     // "/btw" and "/ask" are answered beside the chat, also while the bot works.
     const asked = fromComposer && chatId ? sideQuestionOf(composed) : null;
     if (asked) return Promise.resolve(askSide(asked.command, asked.question));
