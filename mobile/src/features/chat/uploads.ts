@@ -1,5 +1,5 @@
 // Files a person attaches to a message: picked on the phone, sent to the computer in parts of at
-// most 3 MB with `link.upload`, then named in `send`'s attachments.
+// most 192 KiB with `link.upload`, then named in `send`'s attachments.
 import * as Crypto from "expo-crypto";
 import { File, FileMode } from "expo-file-system";
 import type { LinkClient } from "@/link/client";
@@ -8,7 +8,7 @@ import { api, holdBackgroundLink } from "@/state/link";
 
 export const MAX_FILES = 10;
 export const MAX_BYTES = 25 * 1024 * 1024;
-const PART = 3 * 1024 * 1024;
+const PART = 192 * 1024; // 256 KiB after base64, so commands can interleave on slower links.
 
 export type Attachment = {
   key: string;
@@ -79,15 +79,17 @@ export async function uploadWithLink(
     const total = handle.size ?? 0;
     if (total > MAX_BYTES) throw new Error(`"${name}" is too large. Files can be up to 25 MB.`);
     let sent = 0;
-    let id: string | undefined;
+    let previous: UploadedFile | undefined;
     const uploadId = Crypto.randomUUID();
     for (;;) {
       const bytes = await handle.readBytes(PART);
       const last = bytes.length < PART || (total > 0 && sent + bytes.length >= total);
       signal?.throwIfAborted();
       if (sent + bytes.length > MAX_BYTES) throw new Error(`"${name}" is too large. Files can be up to 25 MB.`);
-      const result = await link.call<UploadedFile>("link.upload", id ? { id, name, data: toBase64(bytes), last } : { uploadId, name, data: toBase64(bytes), last });
-      id = result.id;
+      const result: UploadedFile = await link.call<UploadedFile>("link.upload", {
+        ...(previous ? { id: previous.id, ...(previous.acceptsOffset && { offset: sent }) } : { uploadId }), name, data: toBase64(bytes), last,
+      });
+      previous = result;
       sent += bytes.length;
       onProgress?.(total ? Math.min(1, sent / total) : 1);
       if (last) return result;
@@ -109,14 +111,16 @@ export function upload(uri: string, name: string, onProgress: (fraction: number)
     try {
       const total = handle.size ?? 0;
       let sent = 0;
-      let id: string | undefined;
+      let previous: UploadedFile | undefined;
       const uploadId = Crypto.randomUUID();
       for (;;) {
         const bytes = await handle.readBytes(PART);
         const last = bytes.length < PART || (total > 0 && sent + bytes.length >= total);
         if (stopped()) throw new Error("Removed");
-        const result = await api["link.upload"](id ? { id, name, data: toBase64(bytes), last } : { uploadId, name, data: toBase64(bytes), last });
-        id = result.id;
+        const result: UploadedFile = await api["link.upload"]({
+          ...(previous ? { id: previous.id, ...(previous.acceptsOffset && { offset: sent }) } : { uploadId }), name, data: toBase64(bytes), last,
+        });
+        previous = result;
         sent += bytes.length;
         onProgress(total ? Math.min(1, sent / total) : 1);
         if (last) return result;

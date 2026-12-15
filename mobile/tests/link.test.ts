@@ -193,6 +193,28 @@ test("closing a screen read after its HTTP headers aborts the frame body", async
   }
 });
 
+test("a lost final upload acknowledgement resumes on a fresh session without duplicating bytes", async (t) => {
+  const { link } = await host();
+  t.after(() => link.stop());
+  const paired = await pair(fetcher, { hosts: [loopback(link)], code: link.startPairing().code }, device);
+  let calls = 0;
+  const client = new LinkClient(paired, {
+    async fetch(url, init) {
+      const reply = await fetcher(url, init);
+      if (url.endsWith("/rpc") && ++calls === 2) {
+        await reply.arrayBuffer();
+        throw new TypeError("Lost acknowledgement");
+      }
+      return reply;
+    }, onState() {}, onParts() {},
+  });
+  t.after(() => client.stop());
+  const first = await client.call<{ id: string; size: number }>("link.upload", { uploadId: crypto.randomUUID(), name: "a.txt", data: "YWJj", last: false });
+  const file = await client.call<{ path: string }>("link.upload", { id: first.id, offset: first.size, data: "ZGVm", last: true });
+  assert.equal(calls, 3);
+  assert.equal(readFileSync(file.path, "utf8"), "abcdef");
+});
+
 test("losing a write reply leaves exactly one chat and clears the session", async (t) => {
   const { link, backend } = await host();
   t.after(() => link.stop());

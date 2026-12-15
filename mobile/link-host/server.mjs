@@ -2705,7 +2705,7 @@ export class LinkHost extends EventEmitter {
     this.prune();
     this.store.touch(device.id);
     this.emit("status");
-    return { box: box(key, { session: session.id, eph: b64u(mine.publicKey), nonce: b64u(serverNonce), epoch: this.epoch, hosts: this.hosts() }, "session-ok:" + serverId) };
+    return { box: box(key, { session: session.id, eph: b64u(mine.publicKey), nonce: b64u(serverNonce), epoch: this.epoch, hosts: this.hosts(), uploadOffsets: true }, "session-ok:" + serverId) };
   }
   prune() {
     const now = Date.now();

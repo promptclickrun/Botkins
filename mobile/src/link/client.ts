@@ -461,7 +461,7 @@ const deviceKeyOf = (pairing: Pairing) => hkdf(agree(unb64u(pairing.secretKey), 
  */
 export const pushKeyOf = (pairing: Pairing) => hkdf(deviceKeyOf(pairing), utf8(pairing.deviceId), "botkins/push/v1");
 
-type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string };
+type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string; uploadOffsets: boolean };
 const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.host) ? "relay" : "direct") : null);
 type SyncNews = { epoch: string; v: Record<string, number> | null; parts: Record<string, unknown> };
 class Retry extends Error {}
@@ -1045,11 +1045,11 @@ export class LinkClient {
       if (response.status === 403 && body.error === "unknown_device") throw new LinkError("revoked", "This phone was removed from " + pairing.name + ".");
       if (response.status === 403 && body.error === "profile_revoked") throw new LinkError("revoked", "This profile device is no longer active on " + pairing.name + ".");
       if (!response.ok || !body.box) throw new LinkError("protocol", "Your computer refused the connection.");
-      return unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[] }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
+      return unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[]; uploadOffsets?: boolean }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
     });
     const salt = concat(nonce, unb64u(reply.nonce));
     const master = hkdf(concat(agree(eph.secretKey, unb64u(reply.eph)), this.deviceKey), salt, INFO.session);
-    const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, host };
+    const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, host, uploadOffsets: reply.uploadOffsets === true };
     return { session, epoch: reply.epoch, hosts: reply.hosts };
   }
 
@@ -1137,6 +1137,8 @@ export class LinkClient {
   async callWithSignal<T>(method: string, signal: AbortSignal | undefined, ...args: unknown[]): Promise<T> {
     const lifetime = this.lifetime;
     const replayable = REPLAYABLE_READS.has(method);
+    const part = args[0];
+    const numbered = method === "link.upload" && !!part && typeof part === "object" && "offset" in part && Number.isSafeInteger(part.offset);
     // Don't commit a new action to a suspect socket while its replacement is opening.
     const check = this.wakeCheck;
     if (check && this.session && this.running && !replayable) {
@@ -1153,6 +1155,7 @@ export class LinkClient {
       try {
         if (signal?.aborted) throw new Error("The request was cancelled");
         session = await this.openSession(true);
+        if (numbered && !session.uploadOffsets) throw new LinkError("offline", "The computer changed. Send the file again.");
         // Pi waits for npm to finish installing dependencies on the computer.
         return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : method === "piPackages.install" ? 150_000 : 60_000, signal, session);
       } catch (error) {
@@ -1165,7 +1168,7 @@ export class LinkClient {
             if (canRetry) continue;
           } else if (session) {
             if (this.session === session) this.useSession(null);
-            if (!replayable) throw new LinkError("offline", "The computer's reply was lost. Your action may have gone through.");
+            if (!replayable && !numbered) throw new LinkError("offline", "The computer's reply was lost. Your action may have gone through.");
             if (!retriedTransport && canRetry) {
               retriedTransport = true;
               continue;

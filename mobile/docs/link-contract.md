@@ -78,6 +78,8 @@ Errors are `LinkError` with a `code`: `"code"` (wrong code), `"closed"` (the cod
 
 ## Sessions and calls
 
+For staged `link.upload` transfers, a nonfinal reply with `acceptsOffset: true` permits subsequent parts to include `offset` (the acknowledged byte count). The host accepts the next offset or returns the previous receipt for an identical last part, scoped to the device and transfer ID. Different bytes or gaps fail. A client may retry a lost continuation once on the same host. Never retry an unnumbered append. Older hosts ignore extra fields, so wait for the positive acknowledgement first.
+
 ```ts
 const client = new LinkClient(pairing, {
   fetch,                         // or relayFetch(fetch, { WebSocket }) to also reach the host through the relay
