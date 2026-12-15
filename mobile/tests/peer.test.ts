@@ -33,7 +33,7 @@ import {
   encodeChunkFrames,
   resolveClientIceServers,
 } from "../src/link/peer";
-import { isRelayHost, relayFetch } from "../src/link/relay";
+import { isRelayHost, parseRelayHost, relayFetch } from "../src/link/relay";
 import { ledgerSnapshot, resetLedger, setLedgerEnabled } from "../src/state/ledger";
 import { adaptWebRTCModule } from "../src/state/peerNative";
 import { FakeRelay } from "./fake-relay";
@@ -448,25 +448,76 @@ async function startPeerFollow(t: TestContext, adapter = weriftAdapter()) {
   return { ...fixture, client, session, fallback };
 }
 
-test("a follow displaced by queued upload bytes returns to the peer when the queue drains", async (t) => {
-  let blocked = false;
-  const { client, session, link } = await startPeerFollow(t, weriftAdapter({ backpressured: () => blocked }));
+async function displaceFollowWithUploads(t: TestContext) {
+  let gate: "open" | "blocked" | "one" = "open";
+  const frames = new ChunkAssembler();
+  const fixture = await startPeerFollow(t, weriftAdapter({
+    backpressured: () => gate === "blocked",
+    onWirePacket(direction, bytes) {
+      if (gate === "one" && direction === "out" && frames.push(bytes)) gate = "blocked";
+    },
+  }));
+  const { client, session } = fixture;
   // Three base64 parts leave less room than a follow in the 16 MiB queue, well below the call limit.
   const part = Buffer.alloc(4 * 1024 * 1024 - 128, 1);
   const data = part.toString("base64");
-  blocked = true;
-  const uploads = Promise.all([1, 2, 3].map(n => client.call<{ size: number }>("link.upload", { name: `${n}.bin`, data, last: false })));
-  try {
-    await tick();
-    client.watch(["during-upload"]);
-    await until(() => session.follow?.via === "relay", "temporary relay follow");
-  } finally {
-    blocked = false;
-    assert.deepEqual((await uploads).map(upload => upload.size), [part.length, part.length, part.length]);
+  gate = "blocked";
+  const uploads = [1, 2, 3].map(n => client.call<{ size: number }>("link.upload", { name: `${n}.bin`, data, last: false }));
+  const results = Promise.allSettled(uploads);
+  await tick();
+  client.watch(["during-upload"]);
+  await until(() => session.follow?.via === "relay", "temporary relay follow");
+  async function drain(amount: "one" | "all") {
+    gate = amount === "one" ? "one" : "open";
+    for (const upload of amount === "one" ? uploads.slice(0, 1) : uploads) assert.equal((await upload).size, part.length);
   }
+  return { ...fixture, results, drain };
+}
+
+test("a follow displaced by queued upload bytes returns to the peer when the queue drains", async (t) => {
+  const { session, link, drain } = await displaceFollowWithUploads(t);
+  await drain("all");
   await until(() => session.follow?.via === "peer", "return to peer after drain", 3000);
   assert.equal(ledgerSnapshot().metrics.linkPeerFallbacks, 1);
   assert.equal(link.transportStats().follows.phone.relay, 0);
+});
+
+for (const action of ["rest", "stop"] as const) {
+  test(`${action} retires a relay follow while its peer replacement waits behind two uploads`, async (t) => {
+    const { session, client, link, relay, drain, results } = await displaceFollowWithUploads(t);
+    const room = parseRelayHost(link.hosts().find(isRelayHost)!)!.room;
+    const [socket] = relay.phonesIn(room);
+    assert.ok(socket);
+    const previous = session.follow;
+    const requests = relay.requests;
+    await drain("one");
+    const peerCalls = t.mock.method(PeerClient.prototype, "request");
+    client.watch(["replacement"]);
+    await until(() => peerCalls.mock.calls.some(call => !!call.arguments[3]), "replacement queued on peer");
+    assert.equal(session.follow, previous, "the host has not received the new watch");
+    assert.equal(ledgerSnapshot().metrics.linkPeerFallbacks, 1);
+    client[action]();
+    assert.deepEqual((await results).map(r => r.status), ["fulfilled", "rejected", "rejected"]);
+    await until(() => !session.follow, "old relay follow released", 2000);
+    assert.equal(relay.requests - requests, 1, "one unfollow");
+    assert.equal(relay.phonesIn(room)[0], socket, "the shared socket stayed open");
+  });
+}
+
+test("replacing peer watches and stopping after a peer update sends no relay request", async (t) => {
+  const { session, client, relay, backend } = await startPeerFollow(t);
+  const before = relay.requests;
+  for (const chat of ["one", "two"]) {
+    const seq = session.syncSeq;
+    client.watch([chat]);
+    await until(() => session.syncSeq > seq && session.follow?.via === "peer", "new peer watch");
+  }
+  const messages = ledgerSnapshot().metrics.linkMessages;
+  await backend.call("addBot", [{ name: "Confirmed" }]);
+  await until(() => ledgerSnapshot().metrics.linkMessages > messages, "peer update received");
+  client.stop();
+  await until(() => !session.follow, "peer follow ended");
+  assert.equal(relay.requests, before);
 });
 
 for (const action of ["rest", "stop", "direct"] as const) {

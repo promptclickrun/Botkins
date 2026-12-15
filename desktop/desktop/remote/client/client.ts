@@ -745,7 +745,8 @@ export class LinkClient {
   private supportsPeer = false;
   /** Until when a direct follow is not tried: a stream that could not open or went silent polls instead. */
   private streamOffUntil = 0;
-  private activeFollow: SyncAttempt | null = null;
+  // A queued peer watch cannot retire the host's previous base-route follow until it arrives.
+  private baseFollow: SyncAttempt | null = null;
   /** Active wire transport for the current session ("direct", "peer", "relay", or null). */
   transport: LinkTransport | null = null;
   peerState: PeerState = "idle";
@@ -1010,10 +1011,9 @@ export class LinkClient {
     void this.follow(this.lifetime);
   }
   private endPush() {
-    const follow = this.activeFollow;
-    this.activeFollow = null;
-    // Peer cancellation travels on the channel. A relay follow needs its own base-route unfollow.
-    if (!follow || follow.peer) return;
+    const follow = this.baseFollow;
+    if (!follow) return;
+    this.baseFollow = null;
     void this.request("link.unfollow", [], 4000, undefined, follow.session, undefined, true).catch(() => {});
   }
 
@@ -1157,7 +1157,7 @@ export class LinkClient {
   private useSession(session: Session | null) {
     // A concurrent call can renew the session while the old follow is still waiting.
     if (this.session && this.session !== session) this.poll?.abort();
-    if (this.activeFollow && this.activeFollow.session !== session) this.endPush();
+    if (this.baseFollow && this.baseFollow.session !== session) this.endPush();
     if ((this.activePeer && this.activePeer.session !== session) || (this.peerNegotiating && this.peerNegotiating.session !== session)) {
       this.closePeer("session-change");
     }
@@ -1411,16 +1411,19 @@ export class LinkClient {
         renew();
         onNews(news);
       } : undefined;
-      const sendBase = () => this.options.fetch("http://" + session.host + PREFIX + "rpc", {
-        method: "POST",
-        headers: {
-          "content-type": "application/octet-stream", "x-botkins-session": session.id,
-          ...(isRelayHost(session.host) && (method === "link.screen.frame" || method === "link.screen.video.read" || method === "artifacts.thumbnail") && { "x-botkins-priority": "screen" }),
-        },
-        body: wire,
-        signal: inner,
-        ...(onPart && { onPart }),
-      });
+      const sendBase = () => {
+        if (sync?.onNews) this.baseFollow = sync;
+        return this.options.fetch("http://" + session.host + PREFIX + "rpc", {
+          method: "POST",
+          headers: {
+            "content-type": "application/octet-stream", "x-botkins-session": session.id,
+            ...(isRelayHost(session.host) && (method === "link.screen.frame" || method === "link.screen.video.read" || method === "artifacts.thumbnail") && { "x-botkins-priority": "screen" }),
+          },
+          body: wire,
+          signal: inner,
+          ...(onPart && { onPart }),
+        });
+      };
       let response: FetchResponse;
       if (peer) {
         try {
@@ -1434,7 +1437,7 @@ export class LinkClient {
           if (sync?.onNews && error.drained) {
             // Restart only this follow, never the writes ahead of it or a newer watch.
             void error.drained.then(() => {
-              if (inner.aborted || this.activeFollow !== sync || this.peerFor(session) !== peer) return;
+              if (inner.aborted || this.baseFollow !== sync || this.peerFor(session) !== peer) return;
               this.endPush();
               this.poll?.abort();
             });
@@ -1950,10 +1953,11 @@ export class LinkClient {
         const args = { epoch: this.epoch, have: ackedHave, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(requestChatPageDeltas && { chatPages: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
         if (push) {
           sync.onNews = (part) => {
+            // The first authenticated peer part proves the host superseded the old follow.
+            if (!streamed && sync.peer && this.baseFollow?.session === session) this.baseFollow = null;
             streamed = true;
             accept(part);
           };
-          this.activeFollow = sync;
         }
         const pollLedger = trackResource("poll", "LinkClient:sync", push ? "link.follow" : "link.sync", this.pairing.serverId);
         let news: SyncNews;
@@ -1972,7 +1976,7 @@ export class LinkClient {
           if (stalled && !poll.signal.aborted && (sync.peer || this.peerFor(session))) {
             // Only a stall on the peer itself is a drop. A stalled base follow can retry on the healthy peer.
             if (sync.peer && this.activePeer?.peer === sync.peer) sync.peer.close("follow-stalled");
-            if (this.activeFollow === sync) this.endPush();
+            if (this.baseFollow?.session === session) this.endPush();
             throw new PeerFallback(false);
           }
           // A direct stream that could not open, carried nothing, or went silent past its deadline (it
@@ -1981,7 +1985,7 @@ export class LinkClient {
           // connection, handled below like any other.
           if (streaming && !poll.signal.aborted && !(error instanceof Retry) && (error instanceof StreamUnavailable || !streamed || stalled)) {
             this.streamOffUntil = Date.now() + STREAM_RETRY_MS;
-            if (this.activeFollow === sync) this.activeFollow = null;
+            if (this.baseFollow === sync) this.baseFollow = null;
             if (error instanceof StreamUnavailable) throw new Retry();
           }
           throw error;
@@ -1990,7 +1994,7 @@ export class LinkClient {
           pollLedger.release();
         }
         if (this.lifetime !== lifetime || poll.signal.aborted) continue;
-        if (this.activeFollow === sync) this.activeFollow = null;
+        if (this.baseFollow?.session === session) this.baseFollow = null;
         accept(news);
         if (check && this.wakeCheck === check) this.finishWake(true);
         if (check) {
@@ -2001,11 +2005,8 @@ export class LinkClient {
         if (this.lifetime !== lifetime) break;
         // Cut short on purpose (the watched chats changed, or the app went to rest), or a session to renew: go again.
         if (poll.signal.aborted || this.resting) continue;
-        if (error instanceof PeerFallback) {
-          this.activeFollow = null;
-          continue;
-        }
-        if (error instanceof SessionExpired) this.activeFollow = null;
+        if (error instanceof PeerFallback) continue;
+        if (error instanceof SessionExpired) this.baseFollow = null;
         // Renew a forgotten session or repair a missing delta once. Repeated refusals must back off.
         if (error instanceof Retry && !retried) {
           retried = true;
