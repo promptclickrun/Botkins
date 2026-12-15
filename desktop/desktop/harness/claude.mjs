@@ -463,7 +463,12 @@ function reader(child) {
         clearTimeout(timer);
       }
     },
-    stop: () => clearTimeout(timer),
+    stop() {
+      clearTimeout(timer);
+      // message_stop can precede the CLI's trailing logs. A paused iterator would
+      // leave the pipe open and prevent ChildProcess from ever emitting close.
+      child.stdout.destroy();
+    },
   };
 }
 
