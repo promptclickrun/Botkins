@@ -11,7 +11,7 @@ export const PLAN_STATUSES = ["pending", "in_progress", "completed"];
 
 /** What the model is told about the tool, after the harness's own instructions. */
 export const PLAN_INSTRUCTIONS =
-  "For work that takes several steps, keep an in-chat progress checklist with update_plan (this tracks progress in the current chat only and does not create or start Task Board jobs; use task_create for board tasks): list the steps, mark the one you are working on in_progress, and mark each completed as soon as it is done. When a step genuinely depends on earlier steps, list their ids in dependsOn; omit dependsOn when there is no dependency and never invent dependencies. Send the whole list every time. Skip the plan for a simple question or a one-step task. Don't end your turn while steps are open unless you need the person's input or approval; then say so.";
+  "For multi-step work, use update_plan for an in-chat progress checklist. It does not create or start Task Board jobs; use task_create for those. Skip simple questions and one-step tasks. Send all steps each time. Mark the current step in_progress and each finished step completed immediately. List only real prerequisite step IDs in dependsOn; otherwise omit it. End with open steps only if you need the person's input or approval; say what you need.";
 
 /** The checked steps of a plan, as normalized rows (with optional `dependsOn`), or an Error that says what to fix. */
 export function checkedPlan(input) {
