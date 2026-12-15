@@ -53,6 +53,19 @@ struct Snapshot: Decodable {
     let showNotes: Bool?
     let showJoin: Bool?
     let items: [Item]?
+    /// Custom artwork (WidgetArt.swift). Art this build can't read is dropped, never the widget.
+    let artwork: Artwork?
+    var art: Art? { artwork?.art }
+
+    private enum CodingKeys: String, CodingKey {
+      case id, chatId, title, style, kind, source, updatedAt, everyMinutes, stale, showNotes, showJoin, items
+      case artwork = "art"
+    }
+
+    struct Artwork: Decodable {
+      let art: Art?
+      init(from decoder: Decoder) throws { art = try? Art(from: decoder) }
+    }
 
     struct Item: Decodable {
       let label: String

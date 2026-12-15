@@ -22,13 +22,15 @@ import java.text.NumberFormat
 import kotlin.math.abs
 
 // Match desktop/src/shared/widgetPreview.ts, including the four saved style names.
-private class Palette(bg: String, fg: String, action: String) {
-  val background = Color.parseColor(bg)
-  val text = Color.parseColor(fg)
-  val accent = Color.parseColor(action)
+internal class Palette(bg: String, fg: String, action: String) {
+  val background = artColor(bg)
+  val text = artColor(fg)
+  val accent = artColor(action)
 }
 
 private val coast = Palette("#152a46", "#ffffff", "#ffda91")
+// Custom art brings its own text colors; the saved style stays for builds without art.
+private fun paletteOf(widget: SavedWidget) = widget.art?.palette?.let { (bg, fg, accent) -> Palette(bg, fg, accent) } ?: colors[widget.style] ?: coast
 private val colors = mapOf(
   "coast" to coast,
   "ink" to Palette("#191919", "#ffffff", "#d9d9d9"),
@@ -65,6 +67,28 @@ private fun trend(widget: SavedWidget, small: Boolean, color: Int): Bitmap? {
   return bitmap
 }
 
+// Draws the art into the surface at the widget's current size and keeps text off its reserved side.
+// A failure (an odd launcher size, low memory) leaves the stock surface.
+private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widget: SavedWidget, options: android.os.Bundle): Boolean = try {
+  val density = context.resources.displayMetrics.density
+  val wDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH).takeIf { it > 0 } ?: if (widget.size == "small") 170 else 360
+  val hDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 } ?: if (widget.size == "large") 360 else 170
+  // Two pixels per dp at most keeps the bitmap well under RemoteViews' memory limit.
+  val px = minOf(density, 2f)
+  val w = (wDp * px).toInt().coerceIn(1, 1200)
+  val h = (hDp * px).toInt().coerceIn(1, 1200)
+  views.setImageViewBitmap(R.id.bw_surface, art.render(w, h, 24 * px, widget.items.firstOrNull()?.value?.toDouble()))
+  views.setInt(R.id.bw_surface, "setColorFilter", Color.TRANSPARENT)
+  val pad = art.reserve((wDp * density).toInt(), (hDp * density).toInt())
+  val base = (14 * density).toInt()
+  views.setViewPadding(R.id.bw_body, base + pad[0], pad[1], base + pad[2], (8 * density).toInt() + pad[3])
+  true
+} catch (_: Exception) {
+  false
+} catch (_: OutOfMemoryError) {
+  false
+}
+
 internal object WidgetViews {
   @Suppress("DEPRECATION") // RemoteViewsService keeps scrollable, variable-size rows on pre-31 launchers.
   fun render(context: Context, manager: AppWidgetManager, id: Int, widget: SavedWidget?, now: Long) {
@@ -77,7 +101,7 @@ internal object WidgetViews {
       return
     }
 
-    val palette = colors[widget.style] ?: coast
+    val palette = paletteOf(widget)
     val options = manager.getAppWidgetOptions(id)
     val small = widget.size == "small" || options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) < 210
     val large = !small && widget.size == "large" && options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) >= 210
@@ -85,8 +109,10 @@ internal object WidgetViews {
     val target = Uri.parse("botkins-widget://instance/$id/${widget.token}")
     val open = Intent(context, WidgetOpenActivity::class.java).setData(target)
     views.setOnClickPendingIntent(R.id.bw_root, PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_IMMUTABLE))
-    views.setInt(R.id.bw_surface, "setColorFilter", palette.background)
-    views.visible(R.id.bw_coast, widget.kind == "agenda" && palette == coast && !small)
+    val art = widget.art
+    val drawn = art?.let { paintArt(context, views, it, widget, options) } == true
+    if (!drawn) views.setInt(R.id.bw_surface, "setColorFilter", palette.background)
+    views.visible(R.id.bw_coast, !drawn && widget.kind == "agenda" && palette == coast && !small)
     views.text(R.id.bw_title, widget.title, palette.text)
     views.visible(R.id.bw_add, widget.kind == "groceries")
     if (widget.kind == "groceries") {
@@ -179,7 +205,7 @@ class WidgetRowsService : RemoteViewsService() {
       rows = emptyList()
       val id = target?.pathSegments?.firstOrNull()?.toIntOrNull() ?: return
       val widget = WidgetStore.load(context).bound(id)?.takeIf { it.token == target.lastPathSegment } ?: return
-      palette = colors[widget.style] ?: coast
+      palette = paletteOf(widget)
       updatedAt = widget.updatedAt
       val now = System.currentTimeMillis()
       rows = when (widget.kind) {

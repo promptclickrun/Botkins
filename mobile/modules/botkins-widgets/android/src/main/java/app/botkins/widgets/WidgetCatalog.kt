@@ -44,6 +44,8 @@ internal class SavedWidget(val token: String, private val entry: JSONObject) {
   val source = data.text("source")
   val updatedAt = data.getLong("updatedAt")
   val local = entry.getJSONObject("local")
+  /** Custom artwork (WidgetArt.kt), when the bot drew one and this build can read it. */
+  val art by lazy { WidgetArt.from(data.optJSONObject("art")) }
   fun snapshot() = entry.toString()
   val items = data.getJSONArray("items").let { rows ->
     List(rows.length()) { index ->
@@ -161,6 +163,7 @@ internal class WidgetCatalog(private val root: JSONObject = JSONObject()) {
       }
       items.put(item)
     }
+    raw.optJSONObject("art")?.let { widget.put("art", it) }
     return widget.put("items", items)
   }
 }

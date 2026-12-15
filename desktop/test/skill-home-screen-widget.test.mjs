@@ -20,6 +20,9 @@ test('bundled Home Screen skill is discoverable and its examples produce unsaved
   t.after(() => ws.active.delete(chat.id));
   const render = ws.panels.tools(bot, chat, run, task).find(tool => tool.name === 'render_widget');
   for (const example of examples) await render.handler(example);
-  assert.deepEqual(run.cards.map(card => card.widget.kind), ['agenda', 'metric', 'list', 'score', 'groceries']);
+  assert.deepEqual(run.cards.map(card => card.widget.kind), ['agenda', 'metric', 'list', 'metric', 'score', 'groceries']);
+  const art = run.cards[3].widget.art;
+  assert.equal(art.layers.find(l => l.type === 'ring').bind, 'first');
+  assert.equal(run.cards[3].widget.style, 'ink', 'an app without art support gets a dark stock style for a dark scene');
   assert.equal(ws.snapshot().homeWidgets.length, 0);
 });

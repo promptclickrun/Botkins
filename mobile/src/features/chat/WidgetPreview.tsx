@@ -4,7 +4,7 @@ import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import { useState } from "react";
 import { Alert, Modal, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Circle, Path } from "react-native-svg";
+import Svg, { Circle, Path, SvgXml } from "react-native-svg";
 import { useHostCapability, useHostMember } from "@/state/hooks";
 import { api, attempt, boundApi, hostView, pooledEntries } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
@@ -21,12 +21,18 @@ type Props = { chatId: string; cardId: string; widget: WidgetDraft; rich: boolea
 type Face = { widget: WidgetDraft; options: WidgetOptions };
 
 function Sample({ widget, options }: Face) {
-  const { palette, size, rows, small, list, join, updated, empty, bars, coast } = widgetSample(widget, options);
+  const { palette, size, rows, small, list, join, updated, empty, bars, coast, art } = widgetSample(widget, options);
   const { fg, bg, accent } = palette;
   const score = widget.kind === "score";
   const large = size.value === "large";
+  const pad = small || widget.kind === "metric" ? space.md : space.lg;
+  const reserve = art?.reserve;
   return (
-    <View style={[styles.sample, { backgroundColor: bg, maxWidth: size.width, minHeight: size.height, padding: small || widget.kind === "metric" ? space.md : space.lg }]}>
+    <View style={[styles.sample, { backgroundColor: bg, maxWidth: size.width, minHeight: size.height, padding: pad },
+      reserve && { paddingLeft: pad + reserve.left, paddingRight: pad + reserve.right, paddingTop: pad + reserve.top, paddingBottom: pad + reserve.bottom }]}>
+      {art && <View style={StyleSheet.absoluteFill} pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+        <SvgXml xml={art.svg} width="100%" height="100%" preserveAspectRatio="xMidYMid slice" />
+      </View>}
       {coast && <Svg style={styles.coast} width="46%" height={174} viewBox="0 0 166 174" preserveAspectRatio="xMaxYMax meet" accessible={false}>
         {[39, 60, 83].map(r => <Circle key={r} cx={114} cy={80} r={r} fill="none" stroke="#8facd9" opacity={0.28} />)}
         <Circle cx={114} cy={80} r={27} fill="#ffca73" />
