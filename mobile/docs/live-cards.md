@@ -232,6 +232,24 @@ A risky approval opens the app and asks for Face ID first. Nothing secret is eve
 
 ## 8. Widgets
 
+**Mission Control** is a native medium Home Screen widget on iOS 17 and later. Add it from
+the Botkins widget gallery. It follows the computer in use, or the included computers in
+unified view. `src/state/mission.ts` uses the Home and Inbox selectors on each synced, online
+computer. It shows the newest pending decision first, then active work (including private
+Main chats), then a task completed in the past 24 hours. Otherwise the observatory is quiet.
+The footer can show a recent task while another item is active. A partial view does not claim
+that the whole queue is clear.
+
+The optional `mission` field contains display labels, titles, counts and local navigation IDs.
+Private chat titles can appear on the Home Screen. Message bodies, answers and task results
+are not copied into this field. WidgetKit privacy redaction hides the details. After 15 minutes
+without a fresh snapshot the timeline replaces activity with a sync prompt. Open Botkins to
+refresh it. iOS controls reload timing; the extension never connects to the host itself.
+
+A tap opens the featured chat, card, task, workflow run or node approval via `open/mission`.
+The app checks the destination against synced data and scopes the ID to its original computer.
+Missing items and inactive views open Home. A tap never submits an answer.
+
 Widgets read a snapshot the app writes to its App Group (`group.app.botkins.mobile`,
 `widgets.json`). It holds each paired computer's Botkins (looks, states, the newest chats), plans
 and limits, and model names. Nothing in it leaves the phone. The computer is not involved.

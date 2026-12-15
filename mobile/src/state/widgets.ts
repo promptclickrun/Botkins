@@ -13,6 +13,7 @@ import { createCoalescedPacer, WIDGET_MIN_INTERVAL_MS, WIDGET_QUIET_MS } from ".
 import { isSavedStorageLocked, isUnifiedActive, pooledEntries } from "./link";
 import { loadProviderUsage, providerUsageNow, watchProviderUsage } from "./providerUsage";
 import { type QuietLive, useApp } from "./store";
+import { missionSnapshot } from "./mission";
 import { hostOfId, unscopeId, unscopeValueForHost } from "./unified";
 import { changedKinds, computerPart, panelParts, type WidgetPrints, type WidgetSnapshot, widgetPrints, widgetWrite, withComputer } from "./widgetData";
 
@@ -24,6 +25,7 @@ let saved: WidgetSnapshot | undefined;
 let prints: WidgetPrints | undefined;
 /** The widget kinds the person has put somewhere, asked at start and on each foreground; null until known. */
 let installed: string[] | null = null;
+let missionRefresh: ReturnType<typeof setInterval> | undefined;
 /** Kinds that changed while nothing showing them was installed: reloaded once one is. */
 const missed = new Set<string>();
 
@@ -34,6 +36,10 @@ async function readInstalled() {
     const next = await Activities.installedWidgets();
     const added = next.filter((kind) => !installed?.includes(kind) && missed.has(kind));
     installed = next;
+    if (missionRefresh) clearInterval(missionRefresh);
+    missionRefresh = next.includes("BotkinsMission") ? setInterval(() => {
+      if (AppState.currentState === "active") soon();
+    }, 600_000) : undefined;
     // A widget put on the Home Screen since the last write gets what it missed: one full write now.
     if (added.length) {
       for (const kind of added) missed.delete(kind);
@@ -47,7 +53,7 @@ async function readInstalled() {
 
 function toQuietLive(live: NonNullable<ReturnType<typeof pooledEntries>[number]["parts"]["live"]>): QuietLive {
   const streams: Record<string, boolean> = {};
-  for (const [k, v] of Object.entries(live.streams ?? {})) if (v) streams[k] = true;
+  for (const [k, v] of Object.entries(live.streams ?? {})) streams[k] = !!v;
   const thinking: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(live.thinking ?? {})) if (v) thinking[k] = true;
   return { ...live, streams, thinking };
@@ -116,15 +122,18 @@ function snapshotNow(): WidgetSnapshot | undefined {
       if (!keepIds.includes(id)) delete computers[id];
       else if (!owners.has(id) && part.widgets) computers[id] = { ...part, widgets: undefined };
     }
-    kept = { ...kept, computers };
+    kept = { ...kept, computers, mission: undefined };
   }
   if (!pairing || !state.synced) return kept;
   if (isUnifiedActive()) {
     let next = kept;
-    const entries = pooledEntries().filter((e) => e.synced);
+    const entries = pooledEntries().filter((e) => e.synced && keepIds.includes(e.pairing.serverId));
+    const sources: Parameters<typeof missionSnapshot>[0] = [];
     for (const entry of entries) {
       const rawParts = entry.pairing.serverId === pairing.serverId ? entry.parts : unscopeValueForHost(entry.parts, entry.pairing.serverId);
       const bots = rawParts.bots ?? [];
+      const live = rawParts.live ? toQuietLive(rawParts.live) : undefined;
+      if (entry.link === "online") sources.push({ host: entry.pairing.serverId, member: !!entry.pairing.member, parts: { ...rawParts, live } });
       const spaces = rawParts.meta?.capabilities.includes("spaces-v1") ? (rawParts.spaces ?? []) : [];
       const part = computerPart({
         name: rawParts.meta?.name ?? entry.pairing.name ?? "Your computer",
@@ -133,7 +142,7 @@ function snapshotNow(): WidgetSnapshot | undefined {
         bots,
         chats: rawParts.chats ?? [],
         runs: rawParts.runs ?? [],
-        live: rawParts.live ? toQuietLive(rawParts.live) : undefined,
+        live,
         defaultProvider: rawParts.settings?.model?.provider,
         models: entry.pairing.serverId === pairing.serverId ? state.models : undefined,
         usage: entry.pairing.serverId === pairing.serverId ? providerUsageNow() : undefined,
@@ -142,7 +151,8 @@ function snapshotNow(): WidgetSnapshot | undefined {
       });
       next = withComputer(next, entry.pairing.serverId, part, keepIds, now, pairing.serverId);
     }
-    return next ? { ...next, inUse: pairing.serverId } : next;
+    const mission = missionSnapshot(sources, state.unifiedHosts.filter(host => host.included !== false).length, now);
+    return next ? { ...next, inUse: pairing.serverId, mission } : next;
   }
   const bots = state.parts.bots ?? [];
   // A panel's widget ("spaces-v1"): the panels of the person's spaces, as the phone last read them.
@@ -161,7 +171,10 @@ function snapshotNow(): WidgetSnapshot | undefined {
     look: lookOf,
     now,
   });
-  return withComputer(kept, pairing.serverId, part, keepIds, now);
+  if (state.link === "revoked") return kept;
+  const next = withComputer(kept, pairing.serverId, part, keepIds, now);
+  if (state.link === "online") next.mission = missionSnapshot([{ host: pairing.serverId, member: !!pairing.member, parts: state.parts }], 1, now);
+  return next;
 }
 
 function write() {
@@ -257,7 +270,7 @@ async function initializeWidgets() {
         (state.unified && state.parts !== before.parts)) soon();
     if (AndroidWidgets) return;
     if (state.parts.bots !== before.parts.bots || state.parts.chats !== before.parts.chats || state.parts.runs !== before.parts.runs || state.parts.live !== before.parts.live || state.models !== before.models || state.pairing !== before.pairing || state.synced !== before.synced) soon();
-    if (state.parts.spaces !== before.parts.spaces) soon();
+    if (state.parts.spaces !== before.parts.spaces || state.parts.tasks !== before.parts.tasks || state.parts.workflowRuns !== before.parts.workflowRuns || state.parts.team !== before.parts.team || state.parts.meta !== before.parts.meta) soon();
     if (state.synced && !before.synced) {
       void freshUsage();
       void freshPanels();
@@ -268,6 +281,7 @@ async function initializeWidgets() {
   watchSpaceContents(soon);
   AppState.addEventListener("change", (next) => {
     if (next === "active") {
+      soon();
       void readInstalled();
       void freshUsage();
       void freshPanels();
