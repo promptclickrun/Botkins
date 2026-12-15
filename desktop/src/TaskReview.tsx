@@ -2,14 +2,27 @@ import { useState } from "react";
 import { Check } from "lucide-react";
 import { reviewProgress } from "./shared/taskViews";
 import { teamCan } from "./teamAccess";
+import { FrostCard } from "./FrostSheet";
 import type { BotTask, State } from "./types";
 
 export function canReview(state: State, task: BotTask) {
   return task.status === "review" && !task.gate && (task.sharedReview ? teamCan(state, "tasks", "review") : teamCan(state, "today", "view")) && typeof window.botkins.reviewTask === "function";
 }
 
+type ReviewProps = { task: BotTask; fail: (error: unknown) => void };
+
+export function TaskReviewCard({ task, fail }: ReviewProps) {
+  return <FrostCard title={task.title} keepDraft>
+    {close => <>
+      <h2 className="inbox-subject">{task.title}</h2>
+      {task.result && <p className="inbox-output">{task.result}</p>}
+      <Review task={task} fail={fail} onDone={close} />
+    </>}
+  </FrostCard>;
+}
+
 /** Only plain reviews use reviewTask. The drawer owns gate-specific prompts, Send back and Bring in. */
-export function Review({ task, fail }: { task: BotTask; fail: (error: unknown) => void }) {
+export function Review({ task, fail, onDone }: ReviewProps & { onDone?: () => void }) {
   const [note, setNote] = useState<string>();
   const [busy, setBusy] = useState(false);
   const progress = reviewProgress(task);
@@ -21,9 +34,12 @@ export function Review({ task, fail }: { task: BotTask; fail: (error: unknown) =
       else if (!window.botkins.reviewTask) await window.botkins.moveTask(task.id, note === undefined ? "done" : "ready", note === undefined ? undefined : { note: note.trim() });
       else if (note === undefined) await window.botkins.reviewTask(task.id, "approved");
       else await window.botkins.reviewTask(task.id, "changes_requested", note.trim());
+      setNote(undefined);
+      onDone?.();
     } catch (e) {
-      setBusy(false);
       fail(e);
+    } finally {
+      setBusy(false);
     }
   }
   return (

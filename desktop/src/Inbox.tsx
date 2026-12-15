@@ -383,7 +383,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       <div className="inbox-wrap inbox-columns">
         <div className="inbox-primary">
           {!!needs.length && <section className="inbox-queue" aria-label="Needs you" ref={decisions}>
-            {step ? <FrostSheet key={step.item.key} title={titleOf(step.item)} close={done}>
+            {step ? <FrostSheet key={step.item.key} title={titleOf(step.item)} open={!sheetOpen} close={done}>
               <div className="inbox-title"><h2>Review</h2>
                 {step.total > 1 && <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>}
               </div>

@@ -291,7 +291,7 @@ export default function A2uiQuestionCard(props: A2uiQuestionCardProps) {
                         onChange={() => update(q, { optionId: opt.id })}
                       />
                       <span className="a2ui-qc-indicator" aria-hidden="true">
-                        {selected ? <Check size={11} strokeWidth={2.75} /> : <span className="a2ui-qc-key">{idx + 1}</span>}
+                        {selected ? <Check size={11} strokeWidth={2.75} /> : idx < 9 && <span className="a2ui-qc-key">{idx + 1}</span>}
                       </span>
                       <span className="a2ui-qc-option-body">
                         <span className="a2ui-qc-option-top">

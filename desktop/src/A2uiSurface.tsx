@@ -4,7 +4,7 @@
 // (single active player, https/Botkins-served URLs only, no autoplay with sound), two-way function
 // calls (callRendererFunction <-> rendererFunctionResponse, callAgentFunction <-> agentFunctionResponse),
 // and safe plain-text-and-actions fallback for unknown catalogs or rich-cards-off mode.
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "./shared/paymentReview";
 import { WalletPanel } from "./WalletPanel";
@@ -476,6 +476,8 @@ export default function A2uiSurface({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [wallet, setWallet] = useState<WalletSheet | null>(null);
   const panel = wallet && surface.components.some(c => c.id === "payment_wallet") && <WalletPanel {...wallet} />;
+  // Wallet may finish loading after the originating checkout has been minimized.
+  const withWallet = (body: ReactElement) => panel ? <>{body}{panel}</> : body;
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, { decision: "approved" | "rejected"; syncing: boolean }>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -993,7 +995,6 @@ export default function A2uiSurface({
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
     const fallback = (
       <section className="a2ui-fallback" aria-label={`Interactive UI ${surface.surfaceId}`}>
-        {panel}
         {summary.lines.length > 0 ? (
           summary.lines.map((line, idx) => (
             <p className="a2ui-text" key={idx}>
@@ -1094,9 +1095,9 @@ export default function A2uiSurface({
         )}
       </section>
     );
-    return inChat && !readOnly && summary.actions.length
+    return withWallet(inChat && !readOnly && summary.actions.length
       ? <FrostCard title={summary.lines[0] || "Review request"} onMinimize={() => setArmedConfirm({})}>{fallback}</FrostCard>
-      : fallback;
+      : fallback);
   }
 
   const unwrapCardId = (startId: string): string => {
@@ -4560,7 +4561,6 @@ export default function A2uiSurface({
           )}
         </div>
       )}
-      {panel}
       {preview && previewNotice && (
         <p className="a2ui-preview-notice" role="status">
           {previewNotice}
@@ -4573,7 +4573,7 @@ export default function A2uiSurface({
       )}
     </section>
   );
-  if (!inChat || preview || readOnly || surface.state === "dispatched") return content;
+  if (!inChat || preview || readOnly || surface.state === "dispatched") return withWallet(content);
   const ctx = { scopePath: "" };
   const interactive = surface.components.some(comp => {
     switch (comp.component) {
@@ -4588,11 +4588,11 @@ export default function A2uiSurface({
       default: return Boolean(comp.action);
     }
   });
-  if (!interactive && !checkout) return content;
+  if (!interactive && !checkout) return withWallet(content);
   const title = rootA11yLabel || summarizeA2uiSurface({ ...surface, dataModel }).lines[0] || (checkout ? "Checkout" : "Interactive card");
-  return <FrostCard title={title} key={surface.surfaceId} onMinimize={() => {
+  return withWallet(<FrostCard title={title} key={surface.surfaceId} onMinimize={() => {
     setOpenModalId(null);
     setOpenOptionSheetId(null);
     setArmedConfirm({});
-  }}>{content}</FrostCard>;
+  }}>{content}</FrostCard>);
 }
