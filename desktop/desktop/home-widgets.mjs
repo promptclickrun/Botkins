@@ -324,14 +324,23 @@ export class HomeWidgets {
       if (tree) {
         const review = { id: randomUUID() };
         this.reviews.set(task, review);
-        return reviewWidget(this.ws, args.layout, args.data === undefined ? {} : args.data, true).then(({ images, ...checked }) => {
+        const checkCurrent = () => {
           if (this.reviews.get(task) !== review || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task) || !privateChat(this.ws, chat))
             throw new Error("This review is no longer current.");
+        };
+        return reviewWidget(this.ws, args.layout, args.data === undefined ? {} : args.data, true).then(({ images, ...checked }) => {
+          checkCurrent();
           updateCard(card, { ...widget, ...checked });
           onToolResponse(() => { review.card = card; });
           const result = { reviewId: review.id, appearances: ["light", "dark", "tinted"], families: Object.keys(checked.drawing.faces),
             next: "Inspect each image. Correct and resubmit any problems. To show this draft, pass only reviewId." };
           return new WidgetProof(JSON.stringify(result), images);
+        }, error => {
+          // Even a rejected draft can carry private images. Never deliver them
+          // after this turn or after a newer review has replaced it.
+          checkCurrent();
+          this.reviews.delete(task);
+          throw error;
         });
       }
       updateCard(card, widget);

@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import { WidgetProofError } from './providers/widget-proof.mjs';
 import { checkWidgetInput } from './widget-bindings.mjs';
 import { widgetBoxes } from './widget-geometry.mjs';
 
@@ -28,7 +29,10 @@ export async function reviewWidget(ws, layout, data, preview) {
         void worker.terminate();
       }, 30_000);
       worker.once('exit', () => clearTimeout(timer));
-      worker.once('message', m => m.error ? reject(new Error(m.error)) : resolve(m));
+      worker.once('message', m => {
+        if (!m.error) return resolve(m);
+        reject(preview && m.images?.length ? new WidgetProofError(m.error, m.images) : new Error(m.error));
+      });
       worker.once('error', reject);
       worker.once('exit', () => reject(new Error('Widget review stopped before it produced a drawing.')));
     });

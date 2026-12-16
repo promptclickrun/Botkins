@@ -34,7 +34,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CopilotClient, CopilotRequestHandler, CopilotWebSocketCloseStatus, CopilotWebSocketHandler, RuntimeConnection, convertMcpCallToolResult, defineTool as sdkTool } from "@microsoft/copilot-sdk";
-import { WidgetProof } from "../widget-proof.mjs";
+import { WidgetProof, WidgetProofError } from "../widget-proof.mjs";
 import { ModelProvider, ProviderSession, typedSchema, usageData } from "../provider.mjs";
 import { versionOf } from "../cli.mjs";
 export { typedSchema };
@@ -99,6 +99,7 @@ export function loginAnswer(result) {
  */
 export const spoken = (name, handler) => (...args) => {
   const failed = (error) => {
+    if (error instanceof WidgetProofError) return convertMcpCallToolResult(error);
     const message = String(error?.message ?? error ?? "").slice(0, 2000) || "The tool failed.";
     if (env("TIMING")) console.error("[timing] tool " + name + " failed: " + message);
     return { textResultForLlm: message, resultType: "failure", error: message };

@@ -7,7 +7,7 @@ import { scrubText } from "../gate.mjs";
 import { errorText, EXTRA_USAGE } from "../../shared/runtime.mjs";
 import { describeRequest } from "../../copilot/permissions.mjs";
 import { displayValue } from "../../../display.mjs";
-import { WidgetProof } from "../../widget-proof.mjs";
+import { WidgetProof, WidgetProofError } from "../../widget-proof.mjs";
 
 const context = (out) => (typeof out?.additionalContext === "string" ? out.additionalContext.trim() : "");
 const object = (value) => !!value && typeof value === "object" && !Array.isArray(value);
@@ -197,7 +197,9 @@ export function hookedTool(session, tool) {
         try {
           result = await Promise.race([tool.handler(pre.input, extra), entry.cancelled.promise]);
         } catch (error) {
-          throw new Error(await postToolUse(session, tool.name, pre.input, error?.message || "The tool failed.", true, resolvedId));
+          const message = await postToolUse(session, tool.name, pre.input, error?.message || "The tool failed.", true, resolvedId);
+          if (error instanceof WidgetProofError && session.takesImages?.() !== false) throw error.withText(message);
+          throw new Error(message);
         }
         // Keep image bytes out of text hooks and scrubbing. An image-incapable
         // session does not get the receipt needed to display an unseen draft.

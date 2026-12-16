@@ -40,7 +40,9 @@ Pass `title` (up to 60 characters), `layout` with one tree per size, and `data`.
 
 **Bindings.** Any `text`, `label`, `name`, `value`, `max` or `values` can read `data`. `"{{rise}}"` on its own keeps the number or array type. `"{{rise}}% risen"` interpolates text. Dotted paths such as `{{batch.temp}}` work. `repeat: "{{checks}}"` draws that node once per array entry, with `{{item.at}}` and the zero-based `{{index}}`. `show` or `hide` takes a boolean binding. There are no expressions, so precompute strings such as “Peak in about 1 h” in `data`.
 
-**Limits.** Each size allows 96 authored nodes, 10 levels deep and 160 drawn layers after repeats. `layout` must stay under 48 KiB and `data` under 16 KiB. Arrays hold at most 40 entries. Every face needs readable text. Text never overlaps other text, stays clear of the rounded corners, and keeps 4.5:1 contrast against what is actually behind it in all three modes. Each tap target is at least 44×44, and targets do not overlap. Text never truncates. It shrinks to `minimumScale` or the call fails.
+**Limits.** Each size allows 96 authored nodes, 10 levels deep and 160 drawn layers after repeats. `layout` must stay under 48 KiB and `data` under 16 KiB. Arrays hold at most 40 entries. Every face needs readable text. Keep text clear of other lines and rounded corners. Each tap target is at least 44×44, and targets do not overlap. Text never truncates. It shrinks to `minimumScale` or the call fails.
+
+**Contrast.** Check the least legible part of each line against the artwork behind it in light, dark and tinted modes. After fitting, text needs at least 4.5:1 contrast. The minimum is 3:1 at 18 pt or larger, or at 14 pt or larger with weight 700 or higher. Opacity affects both the text and its backdrop.
 
 Supply values for hidden text, too. Bindings inside an empty repeat are checked when entries arrive. Try the longest likely readings while drafting, then restore the real readings before review.
 
@@ -103,7 +105,7 @@ An original design for a sourdough starter. The ring around a jar is the motif. 
 
 ## Review, fix, then show
 
-1. Call `render_widget` with the draft, directly or through a single `tool_call`. Code Mode and batches cannot show the images. A rejected design fails with the path and the reason, for example `Widget medium.children[0].frame.width: expected a number from 0.1 to 100`, or a contrast ratio and a pixel position. Fix that node and call again. Each failure means the whole draft was rejected.
+1. Call `render_widget` with the draft, directly or through a single `tool_call`. Code Mode and batches cannot show the images. A rejection names the path and reason. A contrast error also identifies the text, artwork, appearance, pixel and required ratio. Inspect the three private images, then move the art or change the colors and call again. A failed draft has no `reviewId` and cannot be displayed.
 2. A passing call returns a `reviewId` and three PNG sheets: light, dark and tinted. Each sheet shows every size. A missing iPad face appears as the large face, centered. Look at all three images before you go on. Check that the motif sits where you meant it, that nothing important is crowded or off-center, that charts and rings show the real values, and that each face answers the question. Validation cannot catch an icon drifting out of its ring. Your eyes can.
 3. If anything looks wrong, change the layout and render again. A new render replaces the earlier `reviewId`. If the model cannot see the images, do not present the custom draft.
 4. To show the draft, call `render_widget` with **only** `{"reviewId": "..."}` from the latest review in this turn. Do not change the title or anything else in that call. It returns `{displayed, saved: false}`.

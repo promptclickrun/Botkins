@@ -9,4 +9,4 @@ export function modeColor(color: DrawingColor, mode?: DrawingMode): string;
 export function paintColor(paint: DrawingPaint, mode?: DrawingMode): string;
 export function drawingWords(face: DrawingFace | undefined): string[];
 export function drawingSvg(face: DrawingFace, mode?: DrawingMode,
-  options?: { width?: number; height?: number; idPrefix?: string; platform?: "ios" | "android" | "web"; fluid?: boolean }): string;
+  options?: { width?: number; height?: number; idPrefix?: string; platform?: "ios" | "android" | "web"; fluid?: boolean; transparent?: boolean }): string;

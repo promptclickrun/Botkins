@@ -132,7 +132,10 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
 
 test("a scheduled tree refresh can change only validated data, even if the widget is removed during drawing", async t => {
   const layout = Object.fromEntries(['small', 'medium', 'large'].map(family => [family, { type: 'Text', padding: 14, text: '{{count}} left' }]));
-  let request, inFlight, fields;
+  layout.medium = { type: 'ZStack', alignment: 'center', background: '#000000', foreground: '#ffffff', children: [
+    { type: 'Bar', value: '{{count}}', max: 20, thickness: 16, track: '#000000' }, layout.medium,
+  ] };
+  let request, inFlight, fields, result;
   const { ws, open } = setup(t, async tools => {
     const read = tools.find(t => t.name === 'Depot__list_stock');
     const publish = tools.find(t => t.name === 'render_widget');
@@ -140,7 +143,7 @@ test("a scheduled tree refresh can change only validated data, even if the widge
     if (request !== 'no read') await read.handler({});
     const pending = publish.handler(request === 'no read' ? { data: { count: 2 } } : request);
     inFlight?.();
-    await pending;
+    result = await pending;
   });
   const id = ws.integrations.saveServer({ name: 'Depot', type: 'http', url: 'https://depot.example/mcp', enabled: true });
   const server = ws.integrations.servers.find(s => s.id === id);
@@ -174,6 +177,13 @@ test("a scheduled tree refresh can change only validated data, even if the widge
   assert.deepEqual(card.widget.items, [{ label: '7 left' }]);
   assert.deepEqual(open().panels.widgets.saved.get(card.id).widget, card.widget);
   const good = card.widget;
+  // Only the reading changes. The longer bar now runs behind the text.
+  request = { data: { count: 18 } };
+  await routines.run(refresh.id);
+  assert.equal(result.resultType, 'failure');
+  assert.match(result.textResultForLlm, /medium.*contrast.*Bar/);
+  assert.equal(result.binaryResultsForLlm, undefined);
+  assert.deepEqual(card.widget, { ...good, stale: true });
   for (request of ['no read', { data: { count: 9 }, layout: {} }, { data: {} }, { data: { count: 'W'.repeat(60) } }]) {
     await routines.run(refresh.id);
     assert.deepEqual(card.widget, { ...good, stale: true });

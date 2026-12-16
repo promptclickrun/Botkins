@@ -10,6 +10,7 @@ import { skillSupport } from "../skills.mjs";
 import { updatePlanTool } from "../shared/plan.mjs";
 import { stableTools } from "../../session-prompts.mjs";
 import { deferralFor } from "./deferral.mjs";
+import { WidgetProofError } from "../widget-proof.mjs";
 
 /** Keys whose values are data, not schemas: their insides keep their order. */
 const VALUES = new Set(["enum", "const", "default", "examples", "required"]);
@@ -47,6 +48,7 @@ export async function runHandler(tool, args, extra) {
     if (isContent(value)) return { content: value.content, details: undefined, ...(value.isError === true && { isError: true }) };
     return { content: [{ type: "text", text: textOf(value) }], details: undefined };
   } catch (error) {
+    if (error instanceof WidgetProofError) return { content: error.content, details: undefined, isError: true };
     return { content: [{ type: "text", text: error?.message || "The tool failed." }], details: undefined, isError: true };
   }
 }

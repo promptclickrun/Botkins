@@ -235,9 +235,10 @@ function characters(text) {
  * background fills the whole canvas. `idPrefix` keeps gradient ids unique when several drawings
  * share one document. `platform: "android"` names a family Android resolves for monospaced text.
  * `fluid` writes width and height as 100% for a document inlined in a box that sizes it; the
- * viewBox keeps the same drawing.
+ * viewBox keeps the same drawing. `transparent` leaves out the background for the host's
+ * artwork coverage mask.
  */
-export function drawingSvg(face, mode = "light", { width, height, idPrefix = "wd", platform, fluid = false } = {}) {
+export function drawingSvg(face, mode = "light", { width, height, idPrefix = "wd", platform, fluid = false, transparent = false } = {}) {
   face = checkFace(face);
   if (!MODES.includes(mode)) mode = "light";
   const W = finite(width ?? face.width, "width", 1, 4000), H = finite(height ?? face.height, "height", 1, 4000);
@@ -286,7 +287,7 @@ export function drawingSvg(face, mode = "light", { width, height, idPrefix = "wd
         return ""; // An action is a tap target. Links are not live in a drawing.
     }
   }).join("");
-  const background = fill(face.background, "fill", { x: 0, y: 0, w: W, h: H });
+  const background = fill(transparent ? undefined : face.background, "fill", { x: 0, y: 0, w: W, h: H });
   const size = fluid ? `width="100%" height="100%"` : `width="${num(W)}" height="${num(H)}"`;
   return `<svg xmlns="http://www.w3.org/2000/svg" ${size} viewBox="0 0 ${num(W)} ${num(H)}">` +
     `${defs.length ? `<defs>${defs.join("")}</defs>` : ""}<rect x="0" y="0" width="${num(W)}" height="${num(H)}" ${background}/>` +

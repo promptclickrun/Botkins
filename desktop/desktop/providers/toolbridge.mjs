@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { withToolResponse } from "../tool-delivery.mjs";
 import { typedSchema } from "./provider.mjs";
 import { tracked } from "../stall-watch.mjs";
-import { WidgetProof } from "./widget-proof.mjs";
+import { WidgetProof, WidgetProofError } from "./widget-proof.mjs";
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 8_000_000;
@@ -258,7 +258,7 @@ export class ToolBridge {
         try {
           return ok({ content: content(await tracked("tool:" + String(tool.name).slice(0, 60), () => tool.handler(params.arguments ?? {}))) });
         } catch (error) {
-          return ok({ content: content(error?.message || "The tool failed."), isError: true });
+          return ok({ content: error instanceof WidgetProofError ? error.content : content(error?.message || "The tool failed."), isError: true });
         }
       }
       case "resources/list":
