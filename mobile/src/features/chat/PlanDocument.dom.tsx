@@ -6,13 +6,12 @@ import { TableKit } from "@tiptap/extension-table";
 import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { useDOMImperativeHandle, type DOMProps } from "expo/dom";
-import { useEffect, useRef, type Ref } from "react";
+import { useEffect, useMemo, useRef, type Ref } from "react";
 
 export type DocumentHandle = { save: () => void; download: () => void; close: () => void };
 type Props = {
   ref: Ref<DocumentHandle>;
-  markdown: string;
-  recovery?: string;
+  source: string;
   onDraft: (markdown: string | null) => Promise<void>;
   section: number;
   editing: boolean;
@@ -21,18 +20,19 @@ type Props = {
   dark: boolean;
   onReady: () => Promise<void>;
   onRequest: (action: string, markdown: string, dirty: boolean) => Promise<void>;
-  onError: (message: string) => Promise<void>;
+  onError: () => Promise<void>;
   dom?: DOMProps;
 };
 
-export default function PlanDocument({ ref, markdown, recovery, section, editing, saving, dark, fontSize, onDraft, onReady, onRequest, onError }: Props) {
+export default function PlanDocument({ ref, source, section, editing, saving, dark, fontSize, onDraft, onReady, onRequest, onError }: Props) {
+  const { markdown, recovery } = useMemo(() => JSON.parse(decodeURIComponent(source)) as { markdown: string; recovery?: string }, [source]);
   const mount = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
   const initial = useRef("");
   const callbacks = useRef({ onDraft, onReady, onRequest, onError });
   callbacks.current = { onDraft, onReady, onRequest, onError };
   useEffect(() => {
-    if (!mount.current) return;
+    if (!mount.current) { void callbacks.current.onError(); return; }
     const element = mount.current;
     let instance: Editor;
     try {
@@ -47,6 +47,7 @@ export default function PlanDocument({ ref, markdown, recovery, section, editing
       editor.current = instance;
       initial.current = instance.getMarkdown();
       if (recovery !== undefined) instance.commands.setContent(recovery, { contentType: "markdown", emitUpdate: false });
+      if (!instance.getText().trim()) throw new Error("Empty plan");
       instance.on("update", ({ transaction }) => {
         if (!transaction.docChanged) return;
         const text = instance.getMarkdown();
@@ -54,8 +55,10 @@ export default function PlanDocument({ ref, markdown, recovery, section, editing
       });
       if (section >= 0) element.querySelectorAll("h2")[section]?.scrollIntoView({ block: "start" });
       void callbacks.current.onReady();
-    } catch (e) {
-      void callbacks.current.onError(e instanceof Error ? e.message : "Could not read this plan.");
+    } catch {
+      editor.current?.destroy();
+      editor.current = null;
+      void callbacks.current.onError();
       return;
     }
     return () => { editor.current = null; instance.destroy(); };

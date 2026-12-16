@@ -58,7 +58,7 @@ try {
         projects: { folderFor: () => "/fixture" },
       });
     const snap = () => ({ requests: host.snapshot(), chats: [chat] });
-    let planDir;
+    let planDir, implementation;
     if (kind === "plan") {
       planDir = mkdtempSync(join(tmpdir(), "plan-card-"));
       chat.canGoal = true;
@@ -71,7 +71,7 @@ try {
           if (run.planTurn.kind === "revise") {
             assert.match(text, /test offline/);
             draft(run);
-          } else settlePlanTurn(chat, { ...run, status: "Completed" });
+          } else implementation = run;
           return Promise.resolve();
         },
       };
@@ -220,6 +220,7 @@ try {
         await card.getByRole("button", { name: "Accept", exact: true }).click();
         await expect(card.getByRole("heading")).toHaveText("Plan accepted");
         const calendar = p.locator(".chathead .plan-float");
+        await expect(calendar).toHaveAccessibleName("Read accepted plan. Working from this plan");
         assert.ok((await measure(calendar)).hit);
         const ellipsis = await p.locator(".chathead .chathead-menu > button.lg-button").boundingBox();
         const planner = await calendar.boundingBox();
@@ -229,6 +230,22 @@ try {
         await shot("receipt");
         await calendar.click();
         await expect(reader).toContainText("Accepted 3");
+        await expect(reader.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
+        await btn("Close plan").click();
+        settlePlanTurn(chat, { ...implementation, status: "Stopped" });
+        await p.evaluate(data => window.update(data), snap());
+        await expect(calendar).toHaveAccessibleName("Read accepted plan. Work paused");
+        await calendar.click();
+        await expect(reader).toContainText("Accepted 3");
+        await btn("Close plan").click();
+        settlePlanTurn(chat, { ...implementation, status: "Completed" });
+        await p.evaluate(data => window.update(data), snap());
+        const receipt = p.locator(".plan-review").filter({ hasText: "Work completed" });
+        await expect(receipt).toBeVisible();
+        await expect(calendar).toHaveCount(0);
+        const readAccepted = receipt.getByRole("button", { name: "Read Plan", exact: true });
+        await readAccepted.click();
+        await expect(reader).toContainText("Accepted 3");
         await reader.getByRole("button", { name: "Edit", exact: true }).click();
         await editor.locator("h1").click();
         await p.keyboard.press("End");
@@ -237,7 +254,7 @@ try {
         await expect(reader).toHaveCount(0);
         await p.evaluate(() => window.update({ remote: { using: null, hosts: [], selection: 1 } }));
         await btn("Scout, Main chat").click();
-        await calendar.click();
+        await readAccepted.click();
         await expect(editor.locator("h1")).toHaveText("Offline drafts branch");
         await btn("Close plan").click();
         await btn("Keep editing").click();
@@ -251,13 +268,14 @@ try {
         await expect(reader).toContainText("Draft 5");
         await expect(reader.locator("article h1")).toHaveText("Offline drafts branch again");
         await btn("Close plan").click();
-        await calendar.click();
+        await expect(calendar).toHaveCount(0);
+        await readAccepted.click();
         await expect(reader).toContainText("Accepted 3");
         await expect(reader.locator("article h1")).toHaveText("Offline drafts");
         await expect(reader.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
         await btn("Close plan").click();
         assert.equal(r.wakes, 2);
-        assert.deepEqual(r.calls, ["plan_read", "plan_save", "plan_change", "plan_accept", "plan_read", "plan_read", "plan_save", "plan_save", "plan_read"]);
+        assert.deepEqual(r.calls, ["plan_read", "plan_save", "plan_change", "plan_accept", "plan_read", "plan_read", "plan_read", "plan_read", "plan_save", "plan_save", "plan_read"]);
         assert.equal(await input.inputValue(), "Local draft");
         continue;
       }

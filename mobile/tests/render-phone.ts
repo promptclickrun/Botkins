@@ -7,7 +7,7 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const load = createRequire(__filename);
 
-export function phoneModule(path: string, imports: Record<string, unknown>, platform: "ios" | "android" = "ios") {
+export function phoneModule(path: string, imports: Record<string, unknown>, platform: "ios" | "android" | "web" = "ios") {
   const file = load.resolve(path);
   const { code } = transformFileSync(file, {
     babelrc: false, configFile: false, presets: [load.resolve("babel-preset-expo")],

@@ -36,7 +36,9 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
 
 Botkins creates the plan review card when a private chat finishes `/plan`. It shows the title and section links. The card body scrolls independently of **Read Plan**, **Accept** and **Change**. Change keeps **Read Plan**, **Cancel** and **Submit** visible while you enter feedback. It sends one request for a revision. Reading, saving and downloading the Markdown file do not start a turn.
 
-**Accept** starts work on the saved revision and leaves normal tool approvals in place. The calendar button below the chat menu reopens that revision. While the bot works, you can read and download the plan. After the turn ends, **Save draft** creates a separate card. The accepted version stays in the calendar until you accept another draft. Use `/plan off` to set a draft aside and edit the accepted version again. Only the host can create or change a plan review. `update_plan` still tracks steps within a turn.
+**Accept** starts work on the saved revision and leaves normal tool approvals in place. While work is active or paused, the calendar button below the chat menu reopens that revision. The button disappears when work finishes. Use **Read Plan** on the original card to reopen the plan at any time.
+
+While the bot works, you can read and download the plan. After the turn ends, **Save draft** creates a separate card. Use `/plan off` to set a draft aside and edit the accepted version again. Only the host can create or change a plan review. `update_plan` still tracks steps within a turn.
 
 Use a status card for a notification. Add a link if there is somewhere useful to go. Omit the button row when there is nothing to do. A `dismiss` button is optional and stays on the card. Do not send a one-option `QuestionCard` to acknowledge a report.
 
