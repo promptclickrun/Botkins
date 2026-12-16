@@ -10,11 +10,12 @@ import { Alert, View } from "react-native";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
 import type { InstalledPlugin, PluginContents } from "@/link/types";
 import { shownText } from "@/ui/shownText";
-import { useBots, useCan, useOnline } from "@/state/hooks";
+import { useInstallBots } from "@/features/settings/InstallBotsPicker";
+import { useCan, useOnline } from "@/state/hooks";
 import { attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { BotAvatar, Button, EmptyState, Field, Group, IconTile, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
-import { installHref, loadPreview, pluginCalls, updateHref, useInstalledPlugin, useOlderComputer, usePluginMarketplaces, usePluginsReady, usePreview } from "./calls";
+import { installHref, loadPreview, pluginCalls, updateHref, useComputerKey, useInstalledPlugin, useOlderComputer, usePluginMarketplaces, usePluginsReady, usePreview } from "./calls";
 import { botsLine, byLine, consent, fieldState, hostOf, switchedOff, safeLink, sentToLines, statusLine } from "./logic";
 import { Said, WhatItAdds, Warnings } from "./parts";
 
@@ -41,13 +42,14 @@ export default function PluginPage() {
   const older = useOlderComputer();
   const installed = useInstalledPlugin(id);
   const loaded = usePreview(id);
+  const computer = useComputerKey();
   const markets = usePluginMarketplaces((state) => state.list);
   const [tries, setTries] = useState(0);
 
   // The preview is read again each time the page opens: Install sends its revision.
   useEffect(() => {
     if (id && can && online) void loadPreview(id);
-  }, [id, can, online, tries]);
+  }, [id, can, online, tries, computer]);
 
   if (!id || !can || !canView) return <Page title="Plugin">{!canView ? <EmptyState icon={Puzzle} title="Your team role can't view this plugin" /> : !can ? <EmptyState icon={Puzzle} title="Update the app on your computer" /> : <EmptyState icon={Puzzle} title="This plugin is gone" />}</Page>;
   const preview = loaded?.preview;
@@ -113,7 +115,8 @@ export default function PluginPage() {
 function Installed({ plugin, older }: { plugin: InstalledPlugin; older: boolean }) {
   const online = useOnline();
   const canManage = useCan("plugins", "manage");
-  const names = Object.fromEntries(useBots().map((bot) => [bot.id, bot.name]));
+  const selection = useInstallBots(plugin.id);
+  const names = Object.fromEntries(selection.available.map(({ bot, id }) => [id, bot.name]));
   const [busy, setBusy] = useState(false);
   const turn = (on: boolean) => {
     // The revision that is on the screen as the person decides: the computer refuses when the plugin is another one by then.
@@ -153,7 +156,7 @@ function Installed({ plugin, older }: { plugin: InstalledPlugin; older: boolean 
         </View>
       )}
       {canManage && <Settings plugin={plugin} />}
-      {canManage && <Bots plugin={plugin} />}
+      {canManage && <Bots plugin={plugin} selection={selection} />}
       {!!plugin.limits && (
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: -space.md }}>
           {plugin.limits}
@@ -241,34 +244,35 @@ export function WhereItGoes({ field }: { field: Pick<InstalledPlugin["config"][n
 }
 
 /** Which bots use the plugin: all of them, or the chosen ones. */
-function Bots({ plugin }: { plugin: InstalledPlugin }) {
+function Bots({ plugin, selection }: { plugin: InstalledPlugin; selection: ReturnType<typeof useInstallBots> }) {
   const { colors } = useTheme();
-  const online = useOnline();
-  const bots = useBots();
+  const { online, available: bots, allowAll, current } = selection;
   const all = plugin.bots === "all";
   const chosen = new Set(all ? [] : plugin.bots);
-  const set = (next: "all" | string[]) => void attempt(pluginCalls.setBots(plugin.id, next, plugin.revision));
+  const set = (next: "all" | string[]) => {
+    if (current()) void attempt(pluginCalls.setBots(plugin.id, next, plugin.revision));
+  };
   const flip = (id: string) => {
     const next = chosen.has(id) ? [...chosen].filter((item) => item !== id) : [...chosen, id];
     if (!next.length) return showToast("Choose at least one bot, or turn the plugin off.", "info");
     set(next);
   };
-  if (!bots.length) return null;
+  if (!bots.length && !allowAll) return null;
   return (
     <View>
       <Label>Bots</Label>
       <Group>
-        <Row title="All bots" subtitle={all ? "New bots too" : undefined} toggled={all} disabled={!online} onToggle={(on) => set(on ? "all" : bots.map((bot) => bot.id))} />
+        {allowAll && <Row title="All bots" subtitle={all ? "New bots too" : undefined} toggled={all} disabled={!online || (all && !bots.length)} onToggle={(on) => set(on ? "all" : bots.map(row => row.id))} />}
         {!all &&
-          bots.map((bot) => (
+          bots.map(({ bot, id }) => (
             <Row
               key={bot.id}
               leading={<BotAvatar bot={bot} size={32} badge={false} />}
               title={bot.name}
-              subtitle={chosen.has(bot.id) ? "Uses it" : undefined}
+              subtitle={chosen.has(id) ? "Uses it" : undefined}
               disabled={!online}
-              trailing={chosen.has(bot.id) ? <Check size={20} color={colors.accentText} strokeWidth={2.6} /> : undefined}
-              onPress={() => flip(bot.id)}
+              trailing={chosen.has(id) ? <Check size={20} color={colors.accentText} strokeWidth={2.6} /> : undefined}
+              onPress={() => flip(id)}
             />
           ))}
       </Group>

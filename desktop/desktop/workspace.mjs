@@ -65,7 +65,7 @@ import { defineTool, Providers } from "./providers/index.mjs";
 import { ProviderCliUpdates } from "./providers/cli-updates.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
-import { applyInstallDefaults, forgetBotSwitches } from "./link/install-bots.mjs";
+import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { Plugins } from "./plugins.mjs";
 import { pluginTools } from "./plugin-tools.mjs";
 import { commandNames, matchScriptCommand, RESERVED_COMMANDS, runScriptCommand, scriptChoice, scriptCommandTools } from "./script-commands.mjs";
@@ -2291,7 +2291,7 @@ export class Workspace {
       ));
     }
     if (bundle?.skills) this.integrations.installBotSkills(bot);
-    applyInstallDefaults(this.state, bot);
+    this.integrations.initializeBots([bot]);
     this.state.bots.splice(index, 0, bot);
     this.state.chats.push(...chats);
     try {

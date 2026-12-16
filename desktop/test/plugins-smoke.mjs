@@ -60,10 +60,8 @@ async function openMarketplace() {
   await dialog.getByRole("tab", { name: "Apps & skills" }).click();
   await dialog.getByRole("button", { name: /^Marketplace/ }).click();
   await dialog.getByRole("tablist", { name: "Marketplace" }).waitFor();
-  await dialog.getByRole("tablist", { name: "Marketplace" }).getByRole("tab", { name: "Skills" }).click();
-  await dialog.getByRole("button", { name: "testing", exact: true }).waitFor();
-  // Marketplace opens on the view last looked at (Apps the first time): these checks are in Plugins.
-  await dialog.getByRole("tab", { name: "Plugins", exact: true }).click();
+  await dialog.getByRole("button", { name: /^More categories/ }).click();
+  await page.getByRole("menuitemradio", { name: "Plugins", exact: true }).click();
   return dialog;
 }
 async function snapshot() { return page.evaluate(() => window.botkins.snapshot()); }
@@ -160,6 +158,13 @@ try {
     "Sent to the hook “Each message you send” as HOOK_KEY",
   ]);
   await install.getByLabel(/Fixture secret/).fill("  initial fixture secret  ");
+  const scope = install.getByLabel("Use for", { exact: true });
+  await expect(scope).toHaveValue("selected");
+  await expect(install.getByRole("button", { name: "Install", exact: true })).toBeDisabled();
+  await scope.selectOption("all");
+  await scope.selectOption("selected");
+  await expect(install.getByRole("button", { name: "Install", exact: true })).toBeDisabled();
+  await scope.selectOption("all");
   await install.getByRole("button", { name: "Install", exact: true }).click();
   await page.getByText("Installed fixture.", { exact: true }).waitFor({ timeout: 30000 });
   let state = await snapshot();
@@ -230,6 +235,7 @@ try {
   // entry without a reload.
   const local = await call("plugins.addFolder", plugin);
   assert.equal(local.enabled, true);
+  assert.deepEqual(local.bots, []);
   await dialog.getByRole("tab", { name: /Installed \(2\)/ }).click();
   await dialog.locator(".plugin-listing", { hasText: "Computer" }).waitFor({ timeout: 30000 });
 

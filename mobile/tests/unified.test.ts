@@ -78,6 +78,10 @@ test("the Settings picker sends the chosen computer's native ids through Unified
       assert.deepEqual(submit(method, picked.bots), ["nova", "orbit"]);
       assert.equal(submit(method, select("all").bots), "all");
     }
+    const plugin = ["notes@market", { bots: picked.bots, config: { label: scopeId("other", "text") } }];
+    const ctx = { primaryId, settingsHostId: host, poolIds };
+    assert.deepEqual(routeMobileCall("plugins.install", plugin, ctx), { kind: "single", hostId: host, args: plugin });
+    assert.equal(routeMobileCall("plugins.setBots", [plugin[0], picked.bots], { ...ctx, poolIds: [] }).kind, "unavailable");
     assert.equal(installBotSelection(host, parts, { host: "other", bots: batch }).bots, undefined);
     assert.equal(installBotSelection(host, parts, { host, bots: batch, item: "old" }, "new").bots, undefined);
     parts.team = { me: { role: { name: "Restricted", bots: ["nova"], perms: { agents: ["view"] } } } };

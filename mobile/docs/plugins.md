@@ -285,8 +285,8 @@ type InstalledPlugin = PluginListing & {
 | `plugins.removeMarketplace(id)` | `void` | Not a built-in one. Installed plugins stay. |
 | `plugins.browse({ marketplace?, query?, cursor? })` | `{ plugins: PluginListing[]; cursor?: string }` | 50 a page, by name. `query` matches name, description and keywords. |
 | `plugins.preview(id)` | `PluginPreview` | Reads the plugin's manifest and files before install. |
-| `plugins.install(id, { bots?, config?, revision })` | `InstalledPlugin` | `bots` is `"all"` (the default) or bot ids. `config` as in `configure`. `revision` from the preview; refused without it. |
-| `plugins.addFolder(path)` | `InstalledPlugin` | A folder on the computer (`folders-v1` for choosing it). May be left disabled until reviewed. |
+| `plugins.install(id, { bots?, config?, revision })` | `InstalledPlugin` | Choose bot IDs or `"all"` (includes future bots). No selection grants access to nobody. `config` as in `configure`. `revision` from the preview; refused without it. |
+| `plugins.addFolder(path)` | `InstalledPlugin` | A folder on the computer (`folders-v1` for choosing it). Unassigned until you choose bots on the plugin page. |
 | `plugins.configure(id, values)` | `void` | `values`: `{ [key]: string \| { $credential: id } \| null }`; `null` clears. A secret is stored in the vault. |
 | `plugins.setBots(id, bots, { revision }?)` | `void` | `"all"` or bot ids. `revision`: the installed plugin's, as the person saw it. |
 | `plugins.setEnabled(id, on, { revision }?)` | `void` | `revision` as for `setBots`. |

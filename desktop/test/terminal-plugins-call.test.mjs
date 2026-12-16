@@ -128,8 +128,9 @@ test("no reference to a saved credential is taken from the socket by a plugin ca
 
 test("what the socket says of a plugin is the copy as it is now, and names its bots", { skip }, async (t) => {
   const { client, running, id, revision } = await setup(t);
-  // Who gets it, by name: "all", then the names in the order of its own list.
-  assert.equal((await client.call("plugins.get", id)).botNames, "all");
+  // Older folder callers give no audience. Only an explicit choice includes future bots.
+  assert.deepEqual((await client.call("plugins.get", id)).botNames, []);
+  assert.equal((await client.call("plugins.setBots", id, "all", revision)).botNames, "all");
   const nova = (await client.call("bots.add", { name: "Nova" })).id;
   const orbit = (await client.call("bots.add", { name: "Orbit" })).id;
   const chosen = await client.call("plugins.setBots", id, ["Orbit", "Nova"]);

@@ -177,11 +177,31 @@ function managed(t) {
   return { dir, open, source, file: join(dir, "data", "plugins.json") };
 }
 
+test("a plugin only reaches a new bot after an explicit selection, including after upgrade", async t => {
+  const { open, source, file } = managed(t);
+  const ws = open();
+  const folder = source("notes", { "plugin.json": { name: "notes" }, "skills/notes/SKILL.md": "---\nname: notes\ndescription: Notes\n---\nWrite." });
+  const added = await ws.plugins.addFolder(folder);
+  assert.equal(ws.plugins.hasFor("pip"), false);
+  const [row] = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify([{ ...row, bots: "all" }]));
+  const upgraded = open();
+  const make = host => host.addBot({ name: "New", role: "Helper", instructions: "Help." });
+  const id = make(upgraded);
+  const again = open();
+  const directories = async (host, botId) => (await host.plugins.session(host.bot(botId), { id: "test" })).directories;
+  assert.ok((await directories(again, "pip")).length);
+  assert.deepEqual(await directories(again, id), []);
+  await again.plugins.setBots(added.id, "all", { revision: added.revision });
+  const shared = open();
+  assert.ok((await directories(shared, make(shared))).length);
+});
+
 test("an installed copy that was changed on disk is not used, the app says why, and a new install puts the reviewed files back", async (t) => {
   const { open, source } = managed(t);
   const folder = source("mine", { "plugin.json": { name: "copy-fixture", version: "1.0.0" }, "hooks.json": { hooks: { sessionStart: [{ command: "true" }] } } });
   const ws = open();
-  const added = await ws.plugins.addFolder(folder);
+  const added = await ws.plugins.addFolder(folder, { bots: ["pip"] });
   await switchOn(ws.plugins, added.id);
   const bot = ws.bot("pip");
   const session = () => ws.plugins.session(bot, { id: "chat-1" });
@@ -203,7 +223,7 @@ test("an installed copy that was changed on disk is not used, the app says why, 
   assert.equal(again.plugins.list()[0].status, "error");
   // Remove and add: the reviewed files are written again, and the planted file is gone.
   await again.plugins.uninstall(added.id);
-  const back = await again.plugins.addFolder(folder);
+  const back = await again.plugins.addFolder(folder, { bots: ["pip"] });
   await switchOn(again.plugins, back.id);
   assert.equal(again.plugins.list()[0].status, "ready");
   assert.deepEqual(Object.keys((await again.plugins.session(again.bot("pip"), { id: "chat-1" })).hooks.handlers), ["onSessionStart"]);
@@ -295,7 +315,7 @@ test("a changed copy is put right by an update, which writes the reviewed files 
   });
   writeFileSync(join(folder, "plugin.json"), JSON.stringify({ name: "repair-fixture", version: "1.0.0", userConfig: { token: { title: "Token", description: "A token", type: "string", sensitive: true } } }));
   const ws = open();
-  const added = await ws.plugins.addFolder(folder);
+  const added = await ws.plugins.addFolder(folder, { bots: ["pip"] });
   await ws.plugins.configure(added.id, { token: "secret-value" });
   await switchOn(ws.plugins, added.id);
   const isSet = () => ws.plugins.list()[0].config.find((field) => field.key === "token").set;
@@ -530,7 +550,7 @@ test("a hook of an open session does not run once the copy was changed, with no 
   const { dir, open, source } = managed(t);
   const marker = join(dir, "hook-ran");
   const ws = open();
-  const added = await ws.plugins.addFolder(source("mine", { "plugin.json": { name: "touch-fixture", version: "1.0.0" }, "hooks.json": { hooks: { sessionStart: [{ command: "touch " + JSON.stringify(marker) }] } } }));
+  const added = await ws.plugins.addFolder(source("mine", { "plugin.json": { name: "touch-fixture", version: "1.0.0" }, "hooks.json": { hooks: { sessionStart: [{ command: "touch " + JSON.stringify(marker) }] } } }), { bots: ["pip"] });
   await switchOn(ws.plugins, added.id);
   const session = await ws.plugins.session(ws.bot("pip"), { id: "chat-1" });
   await session.hooks.handlers.onSessionStart({});
@@ -720,7 +740,7 @@ test("an update that is under way finishes before a yes is compared, so an old y
   const { open, source, file } = managed(t);
   const ws = open();
   const folder = source("mine", { "plugin.json": { name: "race-fixture", version: "1.0.0" }, "hooks.json": { hooks: { sessionStart: [{ command: "true" }] } } });
-  const added = await ws.plugins.addFolder(folder, { enabled: false });
+  const added = await ws.plugins.addFolder(folder, { enabled: false, bots: "all" });
   const old = ws.plugins.records[0].revision;
   writeFileSync(join(folder, "hooks.json"), JSON.stringify({ hooks: { sessionStart: [{ command: "echo something else" }] } }));
   const { revision: newer } = await ws.plugins.preview(added.id);
@@ -912,7 +932,7 @@ test("when Botkins stops a plugin's hook from keeping a turn going, the turn tha
   const { open, source } = managed(t);
   const folder = source("loops", { "plugin.json": { name: "loop-fixture", version: "1.0.0" }, "hooks.json": { hooks: { agentStop: [{ command: "echo '{\"decision\":\"block\",\"reason\":\"go on\"}'" }] } } });
   const ws = open();
-  const added = await ws.plugins.addFolder(folder);
+  const added = await ws.plugins.addFolder(folder, { bots: ["pip"] });
   await switchOn(ws.plugins, added.id);
   const session = await ws.plugins.session(ws.bot("pip"), { id: "chat-1" });
   // A turn runs in the chat: its steps are the turn's activity.
@@ -933,7 +953,7 @@ const BLOCKING = { "plugin.json": { name: "loop-fixture", version: "1.0.0" }, "h
 test("a session opened again in the middle of a turn goes on with the count, and the next turn starts it again, also when the runtime says nothing", { skip: process.platform === "win32" }, async (t) => {
   const { open, source } = managed(t);
   const ws = open();
-  const added = await ws.plugins.addFolder(source("loops", BLOCKING));
+  const added = await ws.plugins.addFolder(source("loops", BLOCKING), { bots: ["pip"] });
   await switchOn(ws.plugins, added.id);
   const notes = [];
   ws.pluginNote = (chatId, line) => notes.push([chatId, line]);

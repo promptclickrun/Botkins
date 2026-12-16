@@ -38,7 +38,8 @@ function Plugins() {
   const markets = usePluginMarketplaces();
   const installed = useInstalledPlugins();
   // Told one time: the computer switched plugins off, and where to turn them on again.
-  const notice = reviewNotice(installed, useComputerKey(), useToldNotices());
+  const computer = useComputerKey();
+  const notice = reviewNotice(installed, computer, useToldNotices());
   const [chip, setChip] = useState("all");
   const [query, setQuery] = useState("");
   const [asked, setAsked] = useState("");
@@ -48,7 +49,7 @@ function Plugins() {
 
   useEffect(() => {
     if (online) void loadMarketplaces();
-  }, [online]);
+  }, [online, computer]);
   // A search is asked a moment after the typing stops.
   useEffect(() => {
     const timer = setTimeout(() => setAsked(query.trim()), 300);
@@ -58,7 +59,7 @@ function Plugins() {
   const chips = useMemo(() => pluginChips(markets.list), [markets.list]);
   const current = chips.find((item) => item.key === chip) ?? chips[0];
   const market = markets.list?.find((item) => item.id === current.marketplace);
-  const key = current.key + "|" + asked + "|" + tries;
+  const key = computer + "|" + current.key + "|" + asked + "|" + tries;
   const browsing = current.key !== "installed" && !market?.error;
 
   useEffect(() => {
