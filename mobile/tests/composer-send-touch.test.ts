@@ -5,7 +5,7 @@
 //    Glass background + ancestor hitSlop for off-center edge taps.
 // 3. Keeps composer-model's right hitSlop at 0 so it never overlaps into Send.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { act, createContext, createElement as el, createRef, Profiler, useState } from "react";
 import * as compose from "../src/features/chat/compose";
 import { composerOutsideTap } from "../src/features/chat/composerOutsideTap";
@@ -45,7 +45,18 @@ const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
 // Reanimated's chainable layout animation builder, as a stand-in.
 const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn });
 
-function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown>; suggestions?: Record<string, unknown>; picker?: object; upload?: (uri: string, name: string) => Promise<{ path: string }> } = {}) {
+function loadComposer(overrides: {
+  deny?: string[];
+  canVoice?: boolean;
+  onHapticTap?: () => void;
+  onCompact?: () => void;
+  platform?: "ios" | "android";
+  body?: { ink: string; fontSize: number };
+  drafts?: Map<string, unknown>;
+  suggestions?: Record<string, unknown>;
+  picker?: object;
+  upload?: (uri: string, name: string) => Promise<{ path: string }>;
+} = {}) {
   const hapticCalls = { tap: 0, select: 0 };
 
   const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
@@ -60,7 +71,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
       Alert: { alert() {} },
       Image: "Image",
       Linking: { openURL() {} },
-      Platform: { OS: "ios", isPad: false },
+      Platform: { OS: overrides.platform ?? "ios", isPad: false },
       ScrollView: "ScrollView",
       StyleSheet: { absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
       Text: "Text",
@@ -96,6 +107,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
     "@/features/models/ModelPickerHost": { usePickerHost: () => ({ live: true, access: { member: false, manage: true } }) },
     "./people": { chatMentionPeople: () => [], myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
     "./split": split,
+    ...(overrides.onCompact && { "./compactionStore": { useCompactionPill: () => undefined, triggerCompaction: overrides.onCompact } }),
     "@/state/link": { api: { "link.chat.typing": async () => {} }, attempt: async () => {} },
     "@/state/store": { showToast: () => {} },
     "@/link/pr-reference": { draftPulls: () => [] },
@@ -122,7 +134,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
       useTheme: () => ({
         colors: {
-          ink: "#111",
+          ink: overrides.body?.ink ?? "#111",
           ink2: "#333",
           muted: "#666",
           faint: "#999",
@@ -139,7 +151,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
           dangerSoft: "#fee",
         },
         dark: false,
-        type: { body: { fontSize: 16, lineHeight: 24 } },
+        type: { body: { fontSize: overrides.body?.fontSize ?? 16, lineHeight: 24 } },
       }),
     },
     "../voice/api": {
@@ -170,7 +182,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
       ...overrides.suggestions,
     },
     "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => 100, upload: overrides.upload ?? (async (_: string, name: string) => ({ path: `/uploads/${name}` })) },
-  });
+  }, overrides.platform);
 
   return { ComposerMod, hapticCalls, drafts: split.drafts };
 }
@@ -225,6 +237,20 @@ function flattenStyle(style: unknown): Record<string, unknown> {
   if (!style) return {};
   if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
   return typeof style === "object" ? (style as Record<string, unknown>) : {};
+}
+
+function mockFrames(t: TestContext) {
+  const frames = new Map<number, () => void>();
+  const original = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame };
+  t.after(() => { Object.assign(globalThis, original); });
+  let id = 0;
+  Object.assign(globalThis, {
+    requestAnimationFrame(fn: () => void) { frames.set(++id, fn); return id; },
+    cancelAnimationFrame(key: number) { frames.delete(key); },
+  });
+  return () => {
+    for (const [key, fn] of [...frames]) if (frames.delete(key)) fn();
+  };
 }
 
 test("picking an external agent inserts a leading Inbox address, never a record attachment", async t => {
@@ -377,9 +403,10 @@ test("clearing a skill or script resets the iOS typing color before the next pla
     assert.notEqual(ink(), beforeClear, "reset the native default even though the field is empty");
     assert.equal(ink(), body);
     await type("H");
+    assert.deepEqual(field().children, ["H"], "give iOS a nonempty run in body ink to sample");
     await type("Hello again");
     assert.equal(field().props.value, undefined);
-    assert.equal(field().children.length, 0, "leave ordinary typing to the native field");
+    assert.deepEqual(field().children, ["H"], "subsequent typing stays native");
     await send();
     assert.deepEqual(sent.at(-1), { text: "Hello again", tags: undefined });
   }
@@ -389,6 +416,160 @@ test("clearing a skill or script resets the iOS typing color before the next pla
   assert.equal(flattenStyle(words.props.style).color, body, "arguments stay plain in a tagged draft");
   await type("");
   assert.equal(ink(), body, "deleting the draft also resets the color");
+});
+
+test("iOS starts the next draft in body ink after a slash command leaves the field", async t => {
+  const frame = mockFrames(t);
+  const { slashOptions, optionRows } = phoneModule("../src/features/chat/Suggestions", {
+    "lucide-react-native": iconProxy, "react-native": { StyleSheet: {} }, "react-native-gesture-handler": {},
+    "./compose": compose, "@/state/link": { api: {} }, "@/ui": {},
+  });
+  // The host lists /clear as an alias of /new. The local picker handles model and compact itself.
+  const items = ["new", "compact", "model", "reload-tools", "goal", "help"].map(command => ({
+    name: command, command, aliases: command === "new" ? ["clear"] : [], kind: "Command", source: "Botkins",
+  }));
+  const onCompact = t.mock.fn();
+  const body = { ink: "#111", fontSize: 16 };
+  const { ComposerMod } = loadComposer({ onCompact, body, suggestions: { useCatalog: () => ({ items }), slashOptions, optionRows } });
+  const { createStore } = await import("zustand");
+  for (const [command, exit] of [
+    ["/help", "send"], ["/clear", "deferred reset"], ["/new", "deferred reset"], ["/reload-tools", "send"],
+    ["/compact", "send"], ["/compact", "pick"], ["/model", "pick"], ["/goal", "pick"], ["/model", "keep suffix"],
+    ["/clear", "cancel by backspace"], ["/model", "cancel by selection"],
+    ["/clear", "failed reset"], ["/clear", "edit during reset"],
+  ] as const) await t.test(`${command}: ${exit}`, async t => {
+    body.ink = "#111";
+    body.fontSize = 16;
+    const draft = createStore<string>(() => "");
+    const ref = createRef<{ clear(): void; focus(): void; setSelection(): void }>();
+    const reset = Promise.withResolvers<string | undefined>();
+    const sent: { text: string; tags?: string[] }[] = [];
+    const onModel = t.mock.fn(), onGoal = t.mock.fn();
+    onCompact.mock.resetCalls();
+    const clearDraft = () => { ref.current?.clear(); draft.setState(""); };
+    const props = {
+      draft, chatId: "tint", botId: "bot", bots: new Map(), inputRef: ref, onModel, onGoal,
+      model: { name: "Model" }, keyboardProgress: { value: 1 }, fontScale: 1,
+      onSend: async (text: string, options: { promptTags?: string[] }) => {
+        sent.push({ text, tags: options.promptTags });
+        if (text === command && exit.endsWith("reset")) return reset.promise.then(compose.finishDraftCommand(draft, text, clearDraft));
+        clearDraft();
+        return true;
+      },
+    };
+    const clear = t.mock.fn(), setSelection = t.mock.fn();
+    const screen = await mount(el(ComposerMod.ComposerWithDraft, props), {
+      createNodeMock: node => node.type === "TextInput" ? { clear, focus() {}, setSelection } : null,
+    });
+    t.after(screen.unmount);
+    const field = () => screen.root.root.findByProps({ testID: "composer-input" });
+    const input = field();
+    const type = (text: string) => act(async () => field().props.onChangeText(text));
+    const send = () => act(async () => screen.root.root.findByProps({ testID: "composer-send" }).props.onPress());
+    await act(async () => input.props.onFocus());
+    await type(exit === "keep suffix" ? command + " keep this" : command);
+    assert.equal(flattenStyle(field().children[0].props.style).color, "#a54");
+    if (exit === "pick" || exit === "keep suffix") {
+      if (exit === "keep suffix") await act(async () => field().props.onSelectionChange({ nativeEvent: { selection: { start: command.length, end: command.length } } }));
+      const menu = screen.root.root.findByType("SuggestionList" as never).props;
+      await act(async () => menu.onPick(menu.options[0]));
+      assert.equal(onModel.mock.callCount(), Number(command === "/model"));
+      assert.equal(onCompact.mock.callCount(), Number(command === "/compact"));
+      assert.equal(onGoal.mock.callCount(), Number(command === "/goal"));
+      if (exit === "keep suffix") {
+        frame();
+        assert.deepEqual(field().children, ["keep this"]);
+        assert.equal(flattenStyle(field().props.style).color, body.ink);
+        assert.deepEqual(setSelection.mock.calls.at(-1)?.arguments, [0, 0]);
+        assert.deepEqual(sent, []);
+        return;
+      }
+    } else if (exit === "cancel by backspace" || exit === "cancel by selection") {
+      if (exit === "cancel by selection") await act(async () => field().props.onSelectionChange({ nativeEvent: { selection: { start: 0, end: command.length } } }));
+      const deleted = exit === "cancel by backspace" ? command.slice(0, -1) : "";
+      await type(deleted);
+      assert.equal(draft.getState(), "");
+      await type(command);
+      assert.equal(draft.getState(), command, "a keyboard undo is not a blur echo");
+      await type(deleted);
+    } else {
+      await send();
+      assert.deepEqual(sent, [{ text: command, tags: [command] }]);
+      if (exit.endsWith("reset")) {
+        assert.equal(draft.getState(), command, "the main chat waits for the host reset");
+        if (exit === "edit during reset") await type("New draft");
+        await act(async () => reset.resolve(exit === "failed reset" ? undefined : "new-fork"));
+        if (exit !== "deferred reset") {
+          assert.equal(clear.mock.callCount(), 0);
+          assert.equal(draft.getState(), exit === "failed reset" ? command : "New draft");
+          assert.equal(flattenStyle(field().props.style).color, exit === "failed reset" ? "#a54" : body.ink);
+          return;
+        }
+      }
+    }
+    if (exit === "pick" || exit.startsWith("cancel")) assert.deepEqual(sent, []);
+    if (exit === "deferred reset" || exit === "pick") {
+      await type(command); // A blur echoes the old text before the native clear commits.
+      assert.equal(draft.getState(), "", "the echo must not reinstate the command");
+      const before = clear.mock.callCount();
+      frame();
+      assert.equal(clear.mock.callCount(), before + 1);
+    }
+    assert.equal(draft.getState(), "");
+    assert.equal(field(), input);
+    assert.equal(field().children.length, 0);
+    assert.equal(flattenStyle(field().props.style).color, "#111");
+    frame();
+    await type("Di");
+    // An empty string can't reset a stale run. A raw child inherits the field's body attributes.
+    assert.deepEqual(field().children, ["Di"]);
+    assert.equal(flattenStyle(field().props.style).color, "#111");
+    await type("Did it work?");
+    assert.deepEqual(field().children, ["Di"], "no per-key rewrite");
+    assert.equal(field().props.value, undefined);
+    let expected = "Did it work?";
+    if (command === "/reload-tools") {
+      body.ink = "#fff";
+      await act(async () => screen.root.update(el(ComposerMod.ComposerWithDraft, { ...props, placeholder: "Dark" })));
+      assert.deepEqual(field().children, ["Did it work?"], "a theme change must not replay the seed over native edits");
+      expected += " Yes";
+      await type(expected);
+      body.fontSize = 18;
+      await act(async () => screen.root.update(el(ComposerMod.ComposerWithDraft, { ...props, placeholder: "Large" })));
+      assert.deepEqual(field().children, [expected]);
+      expected += "!";
+      await type(expected);
+      await act(async () => screen.root.update(el(ComposerMod.ComposerWithDraft, { ...props, fontScale: 1.2 })));
+      assert.deepEqual(field().children, [expected], "preserve the draft through Dynamic Type changes");
+    }
+    await send();
+    assert.deepEqual(sent.at(-1), { text: expected, tags: undefined });
+    frame();
+  });
+});
+
+test("Android keeps ordinary edits native after a command and a manual delete can be undone immediately", async t => {
+  const frame = mockFrames(t);
+  const items = [{ name: "help", command: "help", kind: "Command" }];
+  const { ComposerMod } = loadComposer({ platform: "android", suggestions: { useCatalog: () => ({ items }) } });
+  const { createStore } = await import("zustand");
+  const draft = createStore<string>(() => "/help");
+  const screen = await mount(el(ComposerMod.ComposerWithDraft, {
+    draft, chatId: "android", botId: "bot", bots: new Map(), inputRef: createRef(),
+    model: { name: "Model" }, keyboardProgress: { value: 1 }, onSend: async () => { draft.setState(""); return true; },
+  }), { createNodeMock: node => node.type === "TextInput" ? { clear() {} } : null });
+  t.after(screen.unmount);
+  const field = () => screen.root.root.findByProps({ testID: "composer-input" });
+  const type = (text: string) => act(async () => field().props.onChangeText(text));
+  assert.equal(flattenStyle(field().props.style).color, "#111");
+  await act(async () => screen.root.root.findByProps({ testID: "composer-send" }).props.onPress());
+  frame();
+  await type("A");
+  assert.deepEqual(field().children, []);
+  await type("");
+  await type("A");
+  frame();
+  assert.equal(draft.getState(), "A");
 });
 
 test("Send button uses an unclipped >=44x44 native Touchable with zero model-button overlap", async (t) => {
@@ -895,14 +1076,7 @@ test("a final keyboard echo cannot restore a sent draft or clear the next edit",
   const { ComposerMod } = loadComposer();
   const ref = createRef<{ clear(): void }>();
   let clears = 0;
-  const frames = new Map<number, () => void>();
-  const original = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame };
-  t.after(() => { Object.assign(globalThis, original); });
-  let id = 0;
-  Object.assign(globalThis, {
-    requestAnimationFrame(fn: () => void) { frames.set(++id, fn); return id; },
-    cancelAnimationFrame(key: number) { frames.delete(key); },
-  });
+  const frame = mockFrames(t);
   const { createStore } = await import("zustand");
   const draft = createStore<string>(() => "ready");
   const screen = await mount(el(ComposerMod.ComposerWithDraft, {
@@ -921,7 +1095,7 @@ test("a final keyboard echo cannot restore a sent draft or clear the next edit",
   assert.ok(clears > 0);
   await act(async () => type("next"));
   const before = clears;
-  for (const fn of frames.values()) fn();
+  frame();
   assert.equal(clears, before);
   assert.equal(draft.getState(), "next");
   await act(async () => {
@@ -929,7 +1103,7 @@ test("a final keyboard echo cannot restore a sent draft or clear the next edit",
   });
   const afterSend = clears;
   await act(async () => type("next"));
-  for (const fn of frames.values()) fn();
+  frame();
   assert.equal(clears, afterSend + 1, "retry the rejected native clear after the echo");
   assert.equal(draft.getState(), "");
   await act(async () => type("next"));

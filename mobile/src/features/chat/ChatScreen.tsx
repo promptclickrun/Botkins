@@ -65,7 +65,7 @@ import { ScrollTimeline } from "./ScrollTimeline";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
 import { GroupFace } from "./bits";
 import { ImageGenRow } from "./ImageGenRow"; // Image generation mount
-import { arrived, type DraftMention, goalIntent, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
+import { arrived, type DraftMention, finishDraftCommand, goalIntent, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
 import { formatTypingLabel, myPlace, myself, OWNER } from "./people";
 import { messagePinKey } from "./messagePins";
@@ -819,7 +819,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const leave = () => (leavePane ? leavePane() : router.back());
   const openChat = (id: string) => (onOpen ? onOpen(id) : paneId ? useChatSplit.setState({ id, pin: undefined }) : openChatRoute(id));
   const insets = useSafeAreaInsets();
-  const { width: screenWidth, height: windowHeight } = useWindowDimensions();
+  const { width: screenWidth, height: windowHeight, fontScale } = useWindowDimensions();
   const screenHeight = sheet?.height ?? windowHeight;
   // The request overlay shares the chat's keyboard-adjusted viewport.
   const keyboardUp = useKeyboardState((state) => state.isVisible);
@@ -1077,10 +1077,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       if (intent === "pause" || intent === "resume") {
         const goal = chat?.chatGoal;
         if (!goal) { showToast("This chat has no goal.", "error"); return Promise.resolve(false); }
-        return attempt(api.changeChatGoal(chatId, { action: intent, expected: goal.revision }).then(() => true)).then(ok => {
-          if (ok && draftStore.getState() === value) clearSentDraft(true);
-          return !!ok;
-        });
+        return attempt(api.changeChatGoal(chatId, { action: intent, expected: goal.revision }).then(() => true))
+          .then(finishDraftCommand(draftStore, value, () => clearSentDraft(true)));
       }
     }
     if (options?.attachments?.length && (sideQuestionOf(composed) || isCompactCommand(composed) || (chat?.main && /^\/(?:new|clear)$/i.test(composed)))) {
@@ -1092,10 +1090,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     if (asked) return Promise.resolve(askSide(asked.command, asked.question));
     // In a Main chat "/new" and "/clear" clear its context in place; the Main chat stays the same chat.
     if (chat?.main && fromComposer && /^\/(?:new|clear)$/.test(composed.toLowerCase())) {
-      return attempt(api.changeMainFork(chatId, "reset", undefined, chat.activeFork)).then(id => {
-        if (id) clearSentDraft(true);
-        return !!id;
-      });
+      return attempt(api.changeMainFork(chatId, "reset", undefined, chat.activeFork))
+        .then(finishDraftCommand(draftStore, value, () => clearSentDraft(true)));
     }
     // "/compact" runs compaction out-of-band without appending a chat message bubble.
     if (fromComposer && chatId && isCompactCommand(composed)) {
@@ -1644,6 +1640,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     } : undefined}
                     allowFiles={projectChat}
                     inputRef={input}
+                    fontScale={fontScale}
                     keyboardProgress={keyboard.progress}
                   />}
                 </View>
