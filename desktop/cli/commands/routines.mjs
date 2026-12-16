@@ -176,6 +176,7 @@ const runLines = (routine) =>
     : routine.script
     ? [
         "Runs: a script on the computer, with no model" + (routine.followUp ? ", then a follow-up action" : ""),
+        ...(routine.scriptInput ? ["Standard input: GET " + safe(routine.scriptInput.url) + " using a saved API key (" + safe(routine.scriptInput.header ?? "Authorization: Bearer") + "). Change in a private chat."] : []),
         "Script:",
         ...promptLines(routine.script),
         ...(routine.followUp ? [...modelLine(routine), "Follow-up prompt:", ...promptLines(routine.instructions)] : []),

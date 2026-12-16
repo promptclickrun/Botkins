@@ -138,6 +138,20 @@ test("member parts contain only visible, owned and scrubbed data", () => {
   assert.equal(filterParts(ownerOnly, { kind: "owner" }, team), ownerOnly);
 });
 
+test("a member with routine visibility never receives the owner's API input binding", () => {
+  const team = {
+    roles: [{ id: "role", name: "Editor", perms: { agents: ["view", "chat"], routines: ["view", "manage"] }, bots: ["bot"] }],
+    groups: [{ id: "group", name: "Group", roleId: "role" }],
+    members: [{ id: "m", name: "Sam", groupId: "group" }],
+    chats: { r: ["m"] },
+  };
+  const schedule = { id: 1, routine: true, scriptInput: { credentialId: "saved-id", url: "https://service.example" } };
+  const parts = { chats: [{ id: "r", botId: "bot", schedules: [schedule] }] };
+  const filtered = filterParts(parts, { kind: "member", memberId: "m", groupId: "group" }, team);
+  assert.deepEqual(filtered.chats[0].schedules, [{ id: 1, routine: true }]);
+  assert.equal(parts.chats[0].schedules[0].scriptInput.credentialId, "saved-id");
+});
+
 test("the store migrates teams and keeps owner and member device limits separate", () => {
   const dir = mkdtempSync(join(tmpdir(), "botkins-teams-store-"));
   try {
@@ -659,4 +673,3 @@ test("members cannot list workflow credentials, keep/attach/swap them on workflo
   assert.equal(authorize(principal, team, "workflowRetryRun", ["wfr-plain"], lookups), "");
   assert.equal(authorize(principal, team, "workflowGithubReplayLast", ["wf-plain"], lookups), "");
 });
-

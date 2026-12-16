@@ -9499,7 +9499,7 @@ const BOTKINS_MAP =
 export const scratchGuidance = (dir) =>
   "\nFor scratch work (clones, worktrees, builds, downloads) use " + join(dir, "scratch") + ", or a task's own scratch folder when its brief names one, not /tmp, and remove what you made when you are done.";
 const ROUTINE_CONFIRM =
-  "\n\n## Routines\nBefore routine_create, confirm only what the person hasn't said: cadence and timezone, where results go (deliver) and whether it notifies; say what you set after. Pick the cheapest kind: a script with followUp when a check (a status, a file, an API, a count) decides whether there is anything to say; a script alone when its output is the result; instructions only when each run needs judgment or writing; today_routine to keep one panel fresh (it updates silently and alerts only on failure). When Botkins has the event (a task's status, a routine finishing, a chat message, a webhook, GitHub), use a Workflow (workflow_create) instead of polling. Never poll with instructions that answer [SILENT] most runs.";
+  "\n\n## Routines\nBefore routine_create, confirm only what the person hasn't said: cadence and timezone, where results go (deliver) and whether it notifies; say what you set after. See routine_create and routine_update for the decision tree. Use today_routine to keep one panel fresh (it updates silently and alerts only on failure).\nPolling a status = script + followUp, never instructions.";
 // Model SDKs (Claude Code, Codex, Pi) attach their own context notes to turns, often at the end of a tool result.
 // Bots kept reporting them to the person as suspicious or as news.
 const HARNESS_NOTICES =

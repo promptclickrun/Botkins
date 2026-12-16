@@ -31,6 +31,7 @@ import {
   removeStepBridge,
 } from "./workflowGraph";
 import { workflowGithubRevokedLabel, workflowRunStatusLabel } from "./shared/workflowGithub";
+import { checkStarter, scriptSources } from "./shared/checkStarter";
 import { memberTeam, teamCan } from "./teamAccess";
 import { listHost, useModelCatalog } from "./providers";
 import type {
@@ -80,6 +81,14 @@ function starterTemplates(bots: Bot[]): StarterTemplate[] {
   const botName = primary?.name ?? "Bot";
   const aBot = primary?.name ?? "A bot";
   return [
+    {
+      id: "scheduled-check",
+      name: "Scheduled check",
+      description: "Check the date each morning. Ask for a brief only on the first of the month. You can change the rule.",
+      flow: ["Schedule", "Condition", "Yes: ask a bot"],
+      setUp: "the schedule",
+      build: () => checkStarter(botId),
+    },
     {
       id: "task-review",
       name: "Task review handoff",
@@ -571,11 +580,15 @@ export function WorkflowsView({
     [draft, persistDraft],
   );
 
-  const templates = useMemo(() => starterTemplates(state.bots), [state.bots]);
+  const createHost = state.remote?.unified ? state.remote.settingsHost ?? "local" : null;
+  const templates = useMemo(() => starterTemplates(state.bots.filter(b => !createHost || (b.hostId ?? "local") === createHost)), [state.bots, createHost]);
+  const [sourceId, setSourceId] = useState("");
   const selectedNode = draft?.nodes.find((n) => n.id === selectedNodeId) ?? null;
 
   /* ------------------------------------------------ Empty / List View */
   if (!draft || !serverWorkflow) {
+    const sources = isOwner && canCreate ? scriptSources(state.chats.filter(c => !createHost || (c.hostId ?? "local") === createHost)) : [];
+    const source = sources.find(s => s.id === sourceId);
     return (
       <div className="wf-empty-shell">
         {notice && <div className={`wf-toast wf-toast-${notice.tone}`}>{notice.text}</div>}
@@ -637,6 +650,19 @@ export function WorkflowsView({
         {canCreate && <section className="page-section wf-templates" aria-label="Start from a template">
           <h2 className="wf-heading">Start from a template</h2>
           <div className="wf-template-grid">
+            {isOwner && <div className="wf-template-card">
+              <strong>After a script</strong>
+              <span className="wf-template-line">Use a script routine's schedule. Ask its bot only when the check returns a result.</span>
+              {sources.length ? <>
+                <select aria-label="Script routine" value={source?.id ?? ""} onChange={e => setSourceId(e.target.value)}>
+                  <option value="">Choose a script routine</option>
+                  {sources.map(s => <option key={s.id} value={s.id}>{s.name} · {state.bots.find(bot => bot.id === s.botId)?.name}</option>)}
+                </select>
+                <button type="button" className="btn small" disabled={!source} onClick={() => source && handleCreate(checkStarter(source.botId, source), "the script routine")}>
+                  Add paused workflow
+                </button>
+              </> : <span className="wf-template-needs">First, save a script routine with a result and no follow-up. Print {`{"wakeAgent":false}`} when nothing changed.</span>}
+            </div>}
             {templates.map((tpl) => (
               <button key={tpl.id} type="button" className="wf-template-card" onClick={() => handleCreate(tpl.build(), tpl.setUp)}>
                 <strong>{tpl.name}</strong>

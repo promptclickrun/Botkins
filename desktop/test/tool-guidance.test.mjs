@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { PLAN_INSTRUCTIONS, updatePlanTool } from "../desktop/providers/shared/plan.mjs";
 import { DEVICE_TOOLS } from "../desktop/link/device.mjs";
+import { fullToolDefinition, shortToolDescription } from "../desktop/tool-defer.mjs";
 
 const firstLine300 = (description) => String(description ?? "").split("\n")[0].slice(0, 300);
 
@@ -135,25 +136,33 @@ test("quiet report routine vs panel refresh: distinct destinations, alerts, unsp
   assert.equal(refresh.cron, "0 8 * * *");
 });
 
-test("routine kind: script + followUp for deterministic checks, the wake gate and the cost come before truncation, and the prompt has the decision rule", (t) => {
-  const { tools, instructions } = setup(t);
+test("routine choices survive tool discovery and truncation, with the details in the tools, not every system prompt", (t) => {
+  const { tools, instructions, ws } = setup(t);
 
-  // The decision rule is in every bot's prompt; the watcher's mechanics are in routine_create's own description.
-  assert.match(instructions, /Pick the cheapest kind: a script with followUp when a check \(a status, a file, an API, a count\) decides whether there is anything to say/);
-  assert.match(instructions, /a script alone when its output is the result/);
-  assert.match(instructions, /instructions only when each run needs judgment or writing/);
-  assert.match(instructions, /today_routine to keep one panel fresh/);
-  assert.match(instructions, /Never poll with instructions that answer \[SILENT\] most runs/);
-  assert.match(instructions, /When Botkins has the event .* use a Workflow \(workflow_create\) instead of polling/);
+  const routinePrompt = instructions.split("## Routines\n")[1].split("\n\n")[0];
+  assert.ok(routinePrompt.length < 400);
+  assert.match(routinePrompt, /routine_create.*routine_update/);
+  assert.match(routinePrompt, /Polling a status = script \+ followUp, never instructions\./);
+  for (const name of ["routine_create", "routine_update"]) {
+    const tool = tools.get(name);
+    for (const description of [shortToolDescription(tool), firstLine300(tool.description)]) {
+      for (const cue of [/script only/i, /watchers.*script \+ followUp/i, /instructions.*judgment/i, /workflow_create/]) assert.match(description, cue);
+    }
+    for (const cue of [/script only.*no model/i, /watchers.*script \+ followUp/i, /instructions.*judgment/i, /workflow_create/, /threshold/i, /unstructured/i, /task status.*routine.*chat.*webhook.*GitHub/i, /wakeAgent/, /\[SILENT\]/]) {
+      assert.match(fullToolDefinition(tool).description, cue);
+    }
+  }
   assert.match(JSON.stringify(tools.get("routine_create").parameters), /BOTKINS_ROUTINE_STATE[\s\S]*wakeAgent/);
 
   // The main condition is first, and the existing destination/notify cues still fit in 300 characters.
   const createHead = firstLine300(tools.get("routine_create").description);
-  assert.match(createHead, /^Create a scheduled routine\. Use a script when the check is deterministic \(status, file, API, count\); the model runs only when the script wakes it/);
   for (const cue of [/deliver/, /notify: false/, /today_routine/]) assert.match(createHead, cue);
   assert.match(tools.get("routine_create").description, /\*\/15 is about 96 a day/);
-  assert.match(firstLine300(tools.get("routine_update").description), /script and followUp/);
   assert.match(firstLine300(tools.get("routine_list").description), /script and followUp/);
+  assert.match(tools.get("workflow_create").description, /condition.*yes/i);
+  const example = fullToolDefinition(tools.get("workflow_create")).input_examples.find(example =>
+    example.nodes.some(n => n.triggerKind === "schedule") && example.edges.some(e => e.branch === "yes"));
+  assert.equal(ws.workflows.prepareCreate(example, { strictFields: true, by: "bot" }).wf.enabled, false);
 
   // The script parameter states the whole contract.
   const { script, followUp } = tools.get("routine_create").parameters.properties;
@@ -165,9 +174,87 @@ test("routine kind: script + followUp for deterministic checks, the wake gate an
   assert.ok(tools.get("routine_update").parameters.properties.script);
 
   // The neighbors point to it.
-  assert.match(tools.get("task_list").description, /routine_create with a script/);
+  assert.match(tools.get("task_list").description, /workflow_create/);
   assert.match(tools.get("today_routine").description, /Each refresh is a model turn/);
   assert.match(tools.get("script_command_create").description, /For a script that runs on a schedule, use routine_create with `script`/);
+});
+
+test("a frequent poll returns a pre-save advisory, with a model verdict rather than a phrase match", async t => {
+  const { ws, tools, chat } = setup(t);
+  const calls = [], closed = [];
+  let verdict = "POLL";
+  ws.state.settings.routineModel = { provider: "test", model: "small" };
+  ws.runnerFor = async choice => ({ provider: { openSession: async options => ({
+    send: async ({ prompt }) => { calls.push({ choice, prompt, options }); return { text: verdict }; },
+    close: async opts => { closed.push(opts); },
+  }) } });
+  const create = async args => JSON.parse(await tools.get("routine_create").handler(args));
+  const request = { name: "Availability", instructions: "Tell me when the light turns green.", cadence: "custom", cron: "*/20 * * * *", timezone: "UTC" };
+  chat.messages.push({ role: "user", text: "Do not send this history." });
+  for (const cron of [request.cron, "0 * * * *", "5,25,45 8-17 * * 1-5"]) {
+    const answer = await create({ ...request, cron });
+    assert.equal(answer.saved, false);
+    assert.match(answer.advisory, /script \+ followUp.*workflow_create.*confirmAgentLed/);
+    assert.equal(ws.panels.routines.list("pip").length, 0);
+  }
+  assert.deepEqual(calls[0].choice, ws.state.settings.routineModel);
+  assert.deepEqual(calls[0].options.tools, []);
+  assert.equal(calls[0].options.temporary, true);
+  assert.equal(calls[0].options.sourcesOnly, true);
+  assert.ok(calls[0].prompt.includes(request.instructions));
+  assert.doesNotMatch(calls[0].prompt, /Do not send this history/);
+  assert.equal(closed.length, 3);
+  assert.ok(closed.every(c => c.discard));
+  const confirmed = await create({ ...request, confirmAgentLed: true });
+  assert.equal(confirmed.instructions, request.instructions);
+  assert.equal(ws.panels.routines.find(confirmed.id).entry.confirmAgentLed, undefined);
+  assert.ok((await create({ ...request, cron: "0 */2 * * *" })).id);
+  assert.ok((await create({ ...request, cadence: "daily", time: "11:00" })).id);
+  assert.equal(calls.length, 3);
+  verdict = "JUDGMENT";
+  const digest = await create({ ...request, instructions: "Check if this week's essays are convincing. Critique them or reply [SILENT]." });
+  assert.ok(digest.id);
+  assert.equal(calls.length, 4);
+  verdict = "POLL";
+  const update = tools.get("routine_update");
+  const change = { id: digest.id, instructions: request.instructions };
+  assert.equal(JSON.parse(await update.handler(change)).saved, false);
+  assert.equal(ws.panels.routines.find(digest.id).entry.prompt, digest.instructions);
+  assert.equal(JSON.parse(await update.handler({ ...change, confirmAgentLed: true })).instructions, request.instructions);
+  await update.handler({ id: digest.id, notify: false });
+  assert.equal(calls.length, 5, "no repeat check on confirmation or notification changes");
+  assert.equal(ws.panels.routines.list("pip").length, 4);
+});
+
+test("stopping a setup turn aborts the disposable model call and never saves a routine", async t => {
+  const { ws, chat, tools } = setup(t);
+  const controller = new AbortController();
+  ws.active.get(chat.id).controller = controller;
+  const { promise, resolve } = Promise.withResolvers();
+  let aborted = false, disposed = false;
+  ws.runnerFor = async () => ({ provider: { openSession: async () => ({
+    send: async () => { controller.abort(); return promise; },
+    abort: async () => { aborted = true; resolve({ text: "JUDGMENT" }); },
+    close: async () => { disposed = true; },
+  }) } });
+  await assert.rejects(tools.get("routine_create").handler({ name: "Check", instructions: "Explain.", cadence: "custom", cron: "*/10 * * * *" }), /turn has ended/);
+  await new Promise(r => setImmediate(r));
+  assert.ok(aborted && disposed);
+  assert.equal(ws.panels.routines.list("pip").length, 0);
+});
+
+test("an unavailable advisory does not block scheduling and a stopped turn never saves a late verdict", async t => {
+  const { ws, chat, tools } = setup(t);
+  const create = tools.get("routine_create");
+  const request = { name: "Brief", instructions: "Read and summarize.", cadence: "custom", cron: "0 * * * *" };
+  ws.state.settings.routineModel = { model: "test" };
+  ws.runnerFor = async () => { throw new Error("Provider detail"); };
+  const made = JSON.parse(await create.handler(request));
+  assert.ok(made.id);
+  assert.doesNotMatch(JSON.stringify(made), /Provider detail/);
+  ws.runnerFor = async () => { ws.active.get(chat.id).stopped = true; throw new Error("late"); };
+  await assert.rejects(create.handler(request), /turn has ended/);
+  assert.equal(ws.panels.routines.list("pip").length, 1);
 });
 
 test("UI surfaces: inline card, launched app, side pane, and persistent Today panel are distinct before truncation", (t) => {

@@ -1812,7 +1812,8 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   )
     return "Only the owner can remove, turn off, replace or edit a script command.";
   // A routine's script runs on the owner's computer, so only the owner writes or changes one ("routine-scripts-v1").
-  if ((method === "createRoutine" && args[0]?.script != null) || (method === "updateRoutine" && args[1]?.script !== undefined)) return "Only the owner can add or change a routine's script.";
+  if ((method === "createRoutine" && (args[0]?.script != null || args[0]?.scriptInput != null)) ||
+      (method === "updateRoutine" && (args[1]?.script !== undefined || args[1]?.scriptInput !== undefined))) return "Only the owner can add or change a routine's script.";
   // Geofence triggers belong strictly to the owner's phone and places ("geofences-v1").
   if ((method === "createRoutine" && args[0]?.cadence?.kind === "geofence") || (method === "updateRoutine" && args[1]?.cadence?.kind === "geofence")) {
     return "Only the owner can create or edit a geofence routine.";
@@ -2228,8 +2229,10 @@ export function filterParts(parts, principal, team, extra = {}) {
     const mine = chat.createdBy === me;
     const fresh = !isRoutineChat(chat) && (own?.unread === true || (own?.seen !== undefined ? chat.time > own.seen : mine ? !!unread : chat.count > 0));
     const people = chatPeople(team, chat);
-    // A routine's channel destinations ("channel-notify-v1") are the owner's Channel Hooks: never a member's to see.
-    if (Array.isArray(rest.schedules) && rest.schedules.some((entry) => entry?.notifyChannels)) rest.schedules = rest.schedules.map(({ notifyChannels: _channels, ...entry }) => entry);
+    // The owner's Channel Hooks and saved API input metadata are not a member's to see.
+    if (Array.isArray(rest.schedules) && rest.schedules.some((entry) => entry?.notifyChannels || entry?.scriptInput)) {
+      rest.schedules = rest.schedules.map(({ notifyChannels: _channels, scriptInput: _input, ...entry }) => entry);
+    }
     return { ...rest, ...(own?.pinned && { pinned: true }), ...(own?.archived && { archived: true }), ...(fresh && { unread: true }), ...(people.invited.length && { invited: people.invited }) };
   });
   // The member's own sections, and which of their chats is in which: never the owner's.

@@ -185,6 +185,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
   const plan = async (found, data, now) => {
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new ControlError("Give the routine as an object.", "BAD_ARGUMENT");
     const entry = found?.entry;
+    if (data.scriptInput !== undefined || (entry?.scriptInput && data.script !== null)) throw new ControlError("Ask the bot in a private chat to change a script with a saved API key. The owner reviews the whole script and endpoint there.", "BAD_ARGUMENT");
     const model = await modelOf(data);
     const owner = found ? found.chat.botId : bot(data.bot).id;
     const cadence = data.cadence === undefined ? undefined : mergedCadence(found ? entry.cadence : {}, data.cadence);

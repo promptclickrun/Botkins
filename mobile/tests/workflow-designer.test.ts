@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { validateWorkflow } from "../../desktop/desktop/workflow-fields.mjs";
+import { checkStarter } from "../../desktop/src/shared/checkStarter";
 import { analyzeWorkflowFields } from "../src/features/workflows/fields";
 import {
   addTrigger,
@@ -37,6 +38,18 @@ test("the starter workflow is one the computer accepts and lays out", () => {
   valid(g);
   assert.equal(needsTidy(g), false);
   assert.deepEqual(steps(flowFrom(g, "trigger_1", "default")), ["output_1", "+"]);
+});
+
+test("the shared check templates keep the phone's No branch empty and start paused", () => {
+  for (const source of [undefined, { id: "routine-1", botId: "bot-1", name: "Queue" }]) {
+    const g = checkStarter("bot-1", source);
+    valid(g);
+    assert.equal(g.enabled, false);
+    assert.equal(needsTidy(g), false);
+    assert.deepEqual(outOf(g, "check"), ["yes->act"]);
+    assert.deepEqual(Object.values(analyzeWorkflowFields(g)).flatMap(node => node.problems), []);
+    if (source) assert.doesNotMatch(summary(g.nodes[0]), /any routine/);
+  }
 });
 
 test("a step put between two others takes over the old way out", () => {
@@ -215,5 +228,4 @@ test("Use Credentials preset creates an agent step with badge helpers and extern
   step.config.allowExternalCredentials = true;
   valid(webhookGraph);
 });
-
 

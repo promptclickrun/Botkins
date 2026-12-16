@@ -17,7 +17,7 @@ import { RoutineRunsTab } from "./RoutineRuns";
 import { ROUTINE_RUNS_CAP } from "./runsModel";
 import { ChannelTargets, useChannelDestinations } from "./ChannelTargets";
 import { canPickChannels, channelsToSave } from "./channelNotify";
-import { BotChips, routineName } from "./bits";
+import { BotChips, routineName, routineSubtitle } from "./bits";
 import { type CadenceDraft, CadenceFields, cadenceOf, draftOfCadence, phoneZone, scheduleOk, usePreview } from "./Cadence";
 import { canNotify, DELIVERY, deliveryToSave, firstPlace, NOTIFY_TARGETS, notifyLine, type Place, placeOf, placesFor } from "./delivery";
 import {
@@ -270,7 +270,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   };
 
   return (
-    <Sheet title={routine ? "Routine" : "New routine"} action={tab === "runs" ? undefined : routine ? "Save" : "Create"} onAction={() => void save()} actionDisabled={!ready} actionLoading={saving}>
+    <Sheet title={routine ? "Routine" : "New routine"} action={tab === "runs" || routine?.entry.scriptInput ? undefined : routine ? "Save" : "Create"} onAction={() => void save()} actionDisabled={!ready} actionLoading={saving}>
       {hasRuns && (
         <Segmented
           options={[
@@ -283,6 +283,15 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
       )}
       {tab === "runs" && routine ? (
         <RoutineRunsTab chatId={routine.id} />
+      ) : routine?.entry.scriptInput ? (
+        <View style={{ gap: space.md }}>
+          <Label>{routineName(routine)}</Label>
+          <T variant="footnote" color="muted">{routineSubtitle(routine, targetView)}</T>
+          <T selectable>GET {routine.entry.scriptInput.url}{"\n"}{routine.entry.scriptInput.header ?? "Authorization: Bearer"}</T>
+          <T variant="footnote" color="muted">Only the response reaches the script. Ask the bot in a private chat to review changes. Revoke access in Credentials.</T>
+          <Field label="Script" value={routine.entry.script ?? ""} editable={false} area mono />
+          {routine.entry.followUp && <T selectable>{routine.entry.prompt}</T>}
+        </View>
       ) : (
         <>
       {!routine && (
@@ -314,7 +323,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               onChange={(runs) => set({ runs })}
             />
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              {scripted ? "A script runs on your computer with no model. Add a follow-up to have " + (botName ?? "the bot") + " act on it." : (botName ?? "The bot") + " follows your instructions."}
+              {scripted ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.' : "Each run uses a model. For status checks, use a script. For events Botkins receives, use a workflow."}
             </T>
           </View>
         )}
@@ -547,14 +556,14 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         </Group>
       )}
 
-      {routine && (
+        </>
+      )}
+      {routine && tab !== "runs" && (
         <Group>
           {canUse && <Row leading={<IconTile icon={Play} />} title="Run now" onPress={() => void attempt(api.runRoutine(routine.id), "Running now")} />}
           <Row leading={<IconTile icon={MessageCircle} color={colors.info} />} title="Open chat" chevron onPress={openChat} />
           {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete routine" tone="danger" onPress={remove} />}
         </Group>
-      )}
-        </>
       )}
     </Sheet>
   );
