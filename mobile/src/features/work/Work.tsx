@@ -72,7 +72,7 @@ function RoutineRow({ routine }: { routine: RoutineEntry }) {
       actions={[
         ...(canUse ? [{ id: "run", title: "Run now", image: "play" }] : []),
         { id: "chat", title: "Open chat", image: "bubble.left" },
-        ...(canCreate ? [{ id: "duplicate", title: "Duplicate", image: "plus.square.on.square" }] : []),
+        ...(canCreate && !routine.entry.scriptInput ? [{ id: "duplicate", title: "Duplicate", image: "plus.square.on.square" }] : []),
         ...(canDelete ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : []),
       ]}
       onPressAction={({ nativeEvent }) => {

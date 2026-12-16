@@ -270,7 +270,7 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
   async function revokeGrant(g: CredentialGrant) {
     const ok = await dialogs.ask({
       title: "Revoke standing credential grant?",
-      body: `${g.botName || g.botId} will ask before using ${g.credentialName || g.credentialId} on ${g.destination}.`,
+      body: g.destination.startsWith("routine:") ? `${g.destinationLabel} will stop until you approve the API key again.` : `${g.botName || g.botId} will ask before using ${g.credentialName || g.credentialId} on ${g.destination}.`,
       confirm: "Revoke",
       danger: true,
     });
@@ -279,7 +279,7 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
     setError("");
     try {
       await api.revokeCredentialGrant(g.id);
-      setNote(`Revoked ${g.botName || g.botId} access to ${g.credentialName || g.credentialId} on ${g.destination}.`);
+      setNote(`Revoked ${g.botName || g.botId} access to ${g.credentialName || g.credentialId} on ${g.destinationLabel || g.destination}.`);
       await loadGrants();
       void loadAudit();
     } catch (e) {
@@ -499,7 +499,7 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
                     <span className={"set-pill " + pill.tone}>{pill.label}</span>
                   </span>
                   <small className="int-line">
-                    <code className="int-mono">{g.destination}</code> · <code className="int-mono">{g.operation}</code> · Last used: {formatWhen(g.lastUsedAt)}
+                    <code className="int-mono">{g.destinationLabel || g.destination}</code> · <code className="int-mono">{g.operation}</code> · Last used: {formatWhen(g.lastUsedAt)}
                     {g.expiresAt ? ` · Expires ${new Date(g.expiresAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : ""}
                   </small>
                 </div>

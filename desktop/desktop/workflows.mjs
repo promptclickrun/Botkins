@@ -5,8 +5,7 @@
 import { turnGrants } from "./team-turn.mjs";
 import { cleanNotifyChannels, onlyKeepsNotifyChannels } from "./channels/types.mjs";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { automationReply } from "./automation-model.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { nextTime } from "./panels.mjs";
 import { compileCadence, describeCadence, localZone } from "./routines.mjs";
@@ -2967,7 +2966,8 @@ export class Workflows {
 
     const bot = this.ws.state.bots.find((b) => b.id === chat.botId);
     const botName = bot?.name ?? "";
-    const result = this.extractTurnReply(chat, run);
+    // Silent script checks have no reply. A legacy message without a run id must not wake a watcher again.
+    const result = run.silent || run.noOutput || run.script?.empty ? "" : this.extractTurnReply(chat, run);
     const status = run.ending === "failed" || run.status === "Needs you" ? "failed" : run.ending === "stopped" ? "stopped" : "done";
 
     for (const wf of this.all) {
@@ -2988,7 +2988,7 @@ export class Workflows {
           result,
           run_id: run.id,
           finished_at: new Date(run.finished || Date.now()).toISOString(),
-        });
+        }, { hasExternalInput: !!sched.scriptInput });
       }
     }
   }
@@ -4347,46 +4347,10 @@ export class Workflows {
     const ws = this.ws;
     const choice = await resolveWorkflowModelSelection(ws, requestedModel);
     if (!choice?.model) throw new Error("No model configured for this Model step.");
-    const { provider, hosted } = await ws.runnerFor(choice);
-    if (!provider?.openSession) throw new Error("Model provider is unavailable.");
-    const folder = join(ws.dir, "files", "workflows");
-    mkdirSync(folder, { recursive: true });
-    const session = await provider.openSession({
-      sessionId: "wf-model-" + randomUUID(),
-      established: false,
-      hasReplies: false,
-      temporary: true,
-      sourcesOnly: true,
-      unattended: true,
-      folder,
-      coding: false,
-      model: hosted?.model ?? choice,
-      ...(hosted && { inference: hosted.inference }),
-      approval: "ask",
-      instructions:
-        "You are a concise, precise step inside an automated workflow. Follow the prompt exactly and return only the requested output.",
-      context: "",
-      tools: [],
-      skills: { directories: [], disabled: [] },
-      mcpServers: {},
-      plugins: [],
-      history: () => [],
-      handlers: {
-        permission: () => ({ allow: false }),
-        question: () => {
-          throw new Error("Nobody is watching this workflow step.");
-        },
-        planExit: () => ({ approved: false }),
-        autoSwitch: () => "no",
-        form: () => ({ action: "cancel" }),
-      },
+    return automationReply(ws, choice, {
+      prompt,
+      instructions: "You are a concise, precise step inside an automated workflow. Follow the prompt exactly and return only the requested output.",
     });
-    try {
-      const { text } = await session.send({ prompt }, 120000);
-      return String(text ?? "").trim();
-    } finally {
-      await session.close?.({ discard: true }).catch(() => {});
-    }
   }
 
   /** Executes an Output step (chat / feed / idea / goal / notification / github) with resolved `{{field}}` templates. */
@@ -4799,9 +4763,20 @@ export class Workflows {
       "On workflow_update, leave credentials out to keep them as they are; changing a credentialed step's prompt, bot, the triggers or the steps that feed it asks the owner again; credentials: [] removes them with no card. " +
       "During a run, use_credential (HTTPS requests, and page fills in a browser with the Botkins extension, which checks the page and its form targets against the list) refuses any destination not on the step's list.";
     const WORKFLOW_CREATE_FULL_DESC =
+      "Prefer a native trigger to polling. For scheduled checks, connect schedule to a condition on its fields, then only branch 'yes' to the agent. For external data, schedule a script-only routine, then use a routine trigger with routineChatId and onlyOnStatus: 'done', a condition with rules: [{field:'result',op:'exists'}], and the agent on 'yes'. " +
       "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at,webhook_id,event_type; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot). " +
       WORKFLOW_CREDENTIALS_DESC;
     const WORKFLOW_CREATE_EXAMPLES = [
+      {
+        name: "Write a brief on the first day of the month",
+        enabled: false,
+        nodes: [
+          { id: "clock", kind: "trigger", triggerKind: "schedule", config: { cadence: "daily", time: "09:00" } },
+          { id: "first", kind: "condition", config: { rules: [{ field: "local_date", op: "ends_with", value: "-01" }] } },
+          { id: "brief", kind: "agent", config: { botId: bot?.id ?? "bot-id", prompt: "Write a brief for the month before {{local_date}}." } },
+        ],
+        edges: [{ from: "clock", to: "first", branch: "default" }, { from: "first", to: "brief", branch: "yes" }],
+      },
       {
         name: "Triage new GitHub issues",
         nodes: [
@@ -4861,9 +4836,9 @@ export class Workflows {
       }),
       defineTool("workflow_create", {
         family: "workflows",
-        shortDescription: "Create an event-based Workflow graph on the Routines › Workflows canvas.",
+        shortDescription: "Create an event-based Workflow instead of polling: native event or schedule, condition, agent only on yes.",
         description:
-          "Create an event-based Workflow graph on the Routines › Workflows canvas. Rejects broken {{field}} references. GitHub trigger fields include event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention. " +
+          "Create a Workflow. Use native events instead of polling, or schedule → condition → agent only on 'yes'. Rejects broken {{field}} references. GitHub fields: event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention. " +
           "Agent credentials: config.credentials [{id, destinations}] after find_saved_credentials; owner approves first.",
         fullDescription: WORKFLOW_CREATE_FULL_DESC,
         parameters: {

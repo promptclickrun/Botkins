@@ -1617,7 +1617,9 @@
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease;
 }
-.wf-template-card:hover {
+div.wf-template-card { cursor: default; }
+.wf-template-card select { width: 100%; min-width: 0; }
+button.wf-template-card:hover {
   border-color: var(--accent);
   background: var(--hover);
 }
@@ -2918,6 +2920,5 @@
 .wf-cred-audit-reason {
   color: var(--muted);
 }
-
 
 

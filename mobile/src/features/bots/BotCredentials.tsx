@@ -65,7 +65,7 @@ function Body() {
   };
 
   const revoke = (grant: CredentialGrant) =>
-    Alert.alert("Revoke access?", `${bot?.name ?? "This bot"} will ask again before using ${grant.credentialName || grant.credentialId} on ${grant.destination}.`, [
+    Alert.alert("Revoke access?", grant.destination.startsWith("routine:") ? `${grant.destinationLabel} will stop until you approve the API key again.` : `${bot?.name ?? "This bot"} will ask again before using ${grant.credentialName || grant.credentialId} on ${grant.destination}.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Revoke",

@@ -125,10 +125,16 @@ function vaultSecrets(ws) {
 function botRoutines(ws, bot, { scripts }) {
   const out = [];
   const skipped = [];
+  let privateInputs = false;
   for (const chat of ws.state.chats) {
     if (chat.botId !== bot.id || chat.createdBy) continue;
     for (const entry of chat.schedules ?? []) {
       if (!entry.routine || entry.proactive) continue;
+      if (entry.scriptInput) {
+        // Without its local approval this script would run on an empty input and could report false changes.
+        privateInputs = true;
+        continue;
+      }
       if (entry.script && !scripts) {
         skipped.push(entry.name);
         continue;
@@ -148,7 +154,7 @@ function botRoutines(ws, bot, { scripts }) {
   }
   // By name, so the same bot always gives the same file.
   out.sort((a, b) => a.name.localeCompare(b.name));
-  return { routines: out.slice(0, MAX_ROUTINES), skipped };
+  return { routines: out.slice(0, MAX_ROUTINES), skipped, privateInputs };
 }
 
 const modelRef = (selection) =>
@@ -228,6 +234,7 @@ export function exportAgent(ws, botId, { memory = false, routines = false, scrip
   }
   if (routines) {
     const found = botRoutines(ws, bot, { scripts });
+    if (found.privateInputs) warnings.push("Routines that use a saved API key stay on this computer. Approve them separately on another computer.");
     if (found.routines.length) agent.routines = found.routines;
     if (found.skipped.length) warnings.push("Left out " + found.skipped.length + " routine" + (found.skipped.length === 1 ? "" : "s") + " with a script: add --include-scripts to bring scripts.");
     if (scripts && found.routines.some((routine) => routine.script)) warnings.push("The file has routine scripts. A script runs on the computer that imports it, outside any sandbox.");

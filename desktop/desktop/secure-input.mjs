@@ -956,6 +956,23 @@ export async function performSecureUse(plan, values, adapters = {}) {
       credentials: "omit",
       cache: "no-store",
     });
+    if (plan.routineInput) {
+      // A check must see the whole response or none of it. A truncated value can look like a change.
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error("The routine's API request failed.");
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body ?? []) {
+        size += chunk.byteLength;
+        if (size > 1024 * 1024) throw new Error("The routine's API response is too large.");
+        chunks.push(chunk);
+      }
+      const body = Buffer.concat(chunks).toString("utf8");
+      if (body.includes(token) || scrub(body, secrets) !== body) throw new Error("The API echoed the credential.");
+      return { status: response.status, ok: true, body };
+    }
     const rawText = await response.text().catch(() => "");
     const safeBody = scrub(rawText.slice(0, 16_000), secrets);
     if (!response.ok) {

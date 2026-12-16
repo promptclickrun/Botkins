@@ -1983,6 +1983,7 @@ export type ChatSchedule = {
   finishedAt?: number;
   /** A script routine's script: it runs on the computer with no model ("routine-scripts-v1"). */
   script?: string;
+  scriptInput?: { credentialId: string; url: string; header?: string };
   /** On a script routine: after the script, the bot follows `prompt` with the script's output. */
   followUp?: boolean;
   /** Owner-approved opt-in: lets this routine create Ready tasks assigned to a bot. */

@@ -32,7 +32,7 @@ export default function BotCredentials({ bot }: { bot: Bot }) {
   async function revoke(g: CredentialGrant) {
     const ok = await dialogs.ask({
       title: "Revoke access?",
-      body: `${bot.name} will ask again before using ${g.credentialName || g.credentialId} on ${g.destination}.`,
+      body: g.destination.startsWith("routine:") ? `${g.destinationLabel} will stop until you approve the API key again.` : `${bot.name} will ask again before using ${g.credentialName || g.credentialId} on ${g.destination}.`,
       confirm: "Revoke",
       danger: true,
     });
