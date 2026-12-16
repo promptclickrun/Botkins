@@ -7,6 +7,7 @@ import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { drawingSvg, readDrawing } from "../src/shared/generated/widget-drawing.mjs";
 import { widgetFace } from "../src/shared/widgetFace.ts";
 import { widgetCanvas, widgetSettings, widgetOptions } from "../src/shared/widgetPreview.ts";
+import { reviewWidget } from "../desktop/widget-review.mjs";
 
 const fonts = ["OpenSans-Regular", "OpenSans-SemiBold", "OpenSans-Bold", "Lora-Regular", "Lora-Bold"]
   .map(name => readFileSync(new URL(`../src/fonts/${name}.ttf`, import.meta.url)));
@@ -112,6 +113,28 @@ test("paths are local to their layer, stroked with round caps, and images are lo
   assert.equal(at(image, 8, 30), "0000ff", "round cap extends past the end");
   assert.ok(svg.includes('stroke-linecap="round"'));
   assert.equal(xml(svg).getElementsByTagName("image").item(0).getAttribute("href"), png);
+});
+
+test("rejected proofs show the actual offending artwork in the affected appearance", async () => {
+  const word = { type: "Text", text: "Moon", foreground: "#ffffff" };
+  const small = { type: "ZStack", background: "#000000", alignment: "center", children: [
+    { type: "Shape", shape: "circle", frame: { width: "70%", height: "70%" },
+      fill: { light: "#001122", dark: "#112233", tinted: "#f3e9c6" } }, word,
+  ] };
+  const other = { type: "Text", text: "Moon" };
+  await assert.rejects(reviewWidget({}, { small, medium: other, large: other }, {}, true), error => {
+    assert.match(error.message, /tinted contrast .*Moon.*circle/);
+    const [message, ...images] = error.content;
+    assert.equal(message.text, error.message);
+    assert.equal(images.length, 3);
+    for (const [i, { data }] of images.entries()) {
+      const sheet = pixels(`<svg xmlns="http://www.w3.org/2000/svg" width="1088" height="972"><image width="1088" height="972" href="data:image/png;base64,${data}"/></svg>`);
+      const bg = ["001122", "112233", "f3e9c6"][i];
+      assert.equal(at(sheet, 96, 90), bg);
+      assert.ok(inked(sheet, 73, 108, 119, 124, bg) > 40, 'text is drawn on the circle');
+    }
+    return true;
+  });
 });
 
 test("serif text uses Lora and default text uses Open Sans", () => {

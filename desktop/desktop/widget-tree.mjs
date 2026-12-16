@@ -1,6 +1,7 @@
 import { bindTree, choice, fail, number, object } from './widget-bindings.mjs';
 import { widgetBoxes } from './widget-geometry.mjs';
 import { accessibleLabel, color, marks, paint } from './widget-marks.mjs';
+import { checkContrast } from './widget-raster.mjs';
 import { textStyle, typeset } from './widget-type.mjs';
 
 const paper = { light: '#ffffff', dark: '#16181c', tinted: '#253048' };
@@ -103,7 +104,7 @@ function checkStatic(raw, path) {
   }
 }
 
-function compose(family, root, data) {
+function compose(family, root, data, sources) {
   const [width, height] = widgetBoxes[family];
   const tree = bindTree(root, data, family, checkStatic);
   const layers = [], labels = [], actions = [];
@@ -124,7 +125,7 @@ function compose(family, root, data) {
     frame.y += number(offset.y ?? 0, `${path}.offset.y`, -height, height);
     checkBounds(frame, path);
     const radius = number(node.cornerRadius ?? 0, `${path}.cornerRadius`, 0, 700);
-    function emit(layer) {
+    function emit(layer, source = `${type === 'Shape' ? node.shape : type} (${path})`) {
       if (layers.length >= 160) fail(path, 'reduce the drawing to 160 layers per family');
       if (rotation) {
         // Clients rotate each layer about its own center. Orbit that center
@@ -149,9 +150,10 @@ function compose(family, root, data) {
       if (accent) layer.accent = true;
       if (rotation) layer.rotation = rotation;
       for (const key of ['x', 'y', 'w', 'h', 'fontSize', 'opacity']) if (key in layer) layer[key] = round(layer[key]);
+      if (layer.type !== 'text' && layer.type !== 'action') sources.set(layer, source);
       layers.push(layer);
     }
-    if (node !== tree && node.background !== undefined) emit({ ...frame, type: 'rect', radius, fill: paint(node.background, `${path}.background`) });
+    if (node !== tree && node.background !== undefined) emit({ ...frame, type: 'rect', radius, fill: paint(node.background, `${path}.background`) }, `${path}.background`);
     const box = contentBox(frame, node);
     if (children) {
       const action = type === 'Button' || type === 'Link';
@@ -168,8 +170,8 @@ function compose(family, root, data) {
         actions.push(frame);
         emit({ ...frame, type: 'action', target, label: accessibleLabel(node.label, path) });
       }
-    } else if (type === 'Text') typeset(node, box, foreground, alignment).forEach(emit);
-    else marks(node, box, foreground, parent.type === 'HStack').forEach(emit);
+    } else if (type === 'Text') typeset(node, box, foreground, alignment).forEach(layer => emit(layer));
+    else marks(node, box, foreground, parent.type === 'HStack').forEach(layer => emit(layer));
   }
   const w = requested(tree, 'width', width) ?? width, h = requested(tree, 'height', height) ?? height;
   if (w !== width || h !== height) fail(family, 'the root must fill its size; move the frame onto a child');
@@ -184,9 +186,10 @@ function compose(family, root, data) {
 
 export function compileWidget(layout, data) {
   const drawing = { version: 1, faces: {} }, text = {};
+  const sources = new Map(); // Diagnostic paths stay out of the versioned drawing.
   const fallback = [];
   for (const family of Object.keys(widgetBoxes)) if (Object.hasOwn(layout, family)) {
-    const { face, labels } = compose(family, layout[family], data);
+    const { face, labels } = compose(family, layout[family], data, sources);
     drawing.faces[family] = face;
     text[family] = labels;
     const earlier = new Set(fallback);
@@ -196,6 +199,7 @@ export function compileWidget(layout, data) {
     }
   }
   if (Buffer.byteLength(JSON.stringify(drawing)) > 96 * 1024) fail('layout', 'keep the expanded drawings under 96 KiB; reduce repeats, icons or paths');
+  checkContrast(drawing.faces, text, sources);
   const items = fallback.map(label => ({ label }));
   return { drawing, items, text };
 }

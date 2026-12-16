@@ -46,6 +46,18 @@ function updateReceipt(step) {
 const privateWrappers = new WeakSet();
 const omitResult = step => privateRead(step.name) || privateWrappers.has(step) || (widgetTool(step.name) && step.status !== 'Failed');
 
+function stepOutput(step, value) {
+  if (widgetTool(step.name)) {
+    // A contrast failure quotes a bound reading. Keep the reason, not the
+    // reading or any private image parts, in the activity history.
+    if (typeof value !== 'string') return 'Widget request failed.';
+    const issue = /\b(light|dark|tinted) contrast \d{1,2}\.\d{2}:1\b/.exec(value);
+    if (issue) return `Widget text failed the ${issue[1]} contrast check.`;
+    if (value.includes('image/png')) return 'Widget request failed.';
+  }
+  return displayValue(value, 12000);
+}
+
 export function markBridgeManaged(run) {
   if (run) bridgeManagedRuns.add(run);
 }
@@ -261,7 +273,7 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
         } else if (isLocationToolName(step.name)) {
           step.output = redactLocationStepOutput(step.name, itemOut, ok ? "ok" : "error");
         } else if (itemOut != null && !step.output) {
-          step.output = clean(displayValue(itemOut, 12000));
+          step.output = clean(stepOutput(step, itemOut));
         }
         if (ok && !isLookupToolName(step.name)) {
           run.usedTools ??= [];
@@ -343,7 +355,7 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
     } else if (isLocationToolName(step.name)) {
       step.output = redactLocationStepOutput(step.name, output, data.success ? "ok" : "error");
     } else if (output && !step.output) {
-      step.output = clean(displayValue(output, 12000));
+      step.output = clean(stepOutput(step, output));
     }
     if (data.success && !isLookupToolName(step.name)) {
       run.usedTools ??= [];
