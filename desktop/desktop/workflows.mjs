@@ -4839,7 +4839,7 @@ export class Workflows {
         shortDescription: "Create an event-based Workflow graph on the Routines › Workflows canvas.",
         description:
           "Create an event-based Workflow graph on the Routines › Workflows canvas. Rejects broken {{field}} references. GitHub trigger fields include event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention. " +
-          "Agent credentials: config.credentials [{id, destinations}] after find_saved_credentials; owner approves first. Prefer native triggers to polling: condition, agent only on yes.",
+          "Agent credentials: config.credentials [{id, destinations}] after find_saved_credentials; owner approves. Not polling: condition, agent on yes.",
         fullDescription: WORKFLOW_CREATE_FULL_DESC,
         parameters: {
           type: "object",
