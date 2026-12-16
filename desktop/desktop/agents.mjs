@@ -5,7 +5,7 @@ import { removeChatPlans } from "./chat-plan.mjs";
 import { cpSync, existsSync, lstatSync, rmSync } from "node:fs";
 import { conversations, makeMainChat, retireMainChat } from "./link/main-chat.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
-import { applyInstallDefaults, forgetBotSwitches } from "./link/install-bots.mjs";
+import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { textField } from "./panels.mjs";
 import { nextLook } from "./looks.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
@@ -134,9 +134,9 @@ export class Agents {
         origin: this.origin(agent),
         ...(person !== "owner" && { createdBy: person }),
       };
-      applyInstallDefaults(this.state, bot);
       made.push(bot);
     }
+    this.ws.integrations.initializeBots(made);
     this.state.bots.push(...made);
     this.state.chats.push(...made.map(bot => makeMainChat(bot.id, person)));
     const ids = made.map((bot) => bot.id);

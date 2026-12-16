@@ -3,11 +3,12 @@ import { createPortal } from "react-dom";
 import { ArrowUpRight, BookMarked, Check, ChevronLeft, CircleDot, GitPullRequest, Link2, Pause, Pencil, Play, Plus, Square, X } from "lucide-react";
 import { useAsk } from "./Pages";
 import { UpdateHost } from "./UpdateHost";
-import { goalLinkLabel, goalLinkUrl, type ChatGoal, type ChatGoalChange, type ChatGoalDraft } from "./shared/chatGoal";
+import { goalLink, goalLinkUrl, type ChatGoal, type ChatGoalChange, type ChatGoalDraft } from "./shared/chatGoal";
 import type { Chat, MessageAgent, UnifiedHostStatus } from "./types";
 import "./goalSheet.css";
 
 const labels = { active: "Active", paused: "Paused", complete: "Completed" };
+const linkIcons = { pr: GitPullRequest, issue: CircleDot, repo: BookMarked, web: Link2 };
 
 function GoalMark({ status }: { status?: ChatGoal["status"] }) {
   return <svg aria-hidden="true" className="goal-mark" data-status={status} viewBox="0 0 24 24" width="22" height="22"
@@ -86,7 +87,7 @@ export function GoalSheet({ chat, outdated, close, agent }: { chat: Chat; outdat
     }
   }
   async function remove(link: string) {
-    if (draft && await confirm.ask({ title: "Remove link?", body: goalLinkLabel(link), confirm: "Remove link", danger: true, className: "chat-confirm" })) {
+    if (draft && await confirm.ask({ title: "Remove link?", body: goalLink(link).label, confirm: "Remove link", danger: true, className: "chat-confirm" })) {
       setDraft({ ...draft, links: links.filter(value => value !== link) });
     }
   }
@@ -127,9 +128,8 @@ export function GoalSheet({ chat, outdated, close, agent }: { chat: Chat; outdat
           {goal.reason && <p className="goal-reason">{goal.reason}</p>}
         </> : <p role="status">This goal was removed.</p>}
         {!outdated && !!links.length && <div className="goal-links">{links.map(link => {
-          const safe = goalLinkUrl(link);
-          const label = safe ? goalLinkLabel(safe) : "Invalid link";
-          const Icon = label.startsWith("PR #") ? GitPullRequest : label.startsWith("Issue #") ? CircleDot : label.includes("/") ? BookMarked : Link2;
+          const { href: safe, label, kind } = goalLink(link);
+          const Icon = linkIcons[kind];
           return <span key={link}>
             <button title={safe ?? undefined} disabled={!safe} onClick={() => safe && void window.botkins.openLink(safe).catch(fail)}>
               <Icon size={15} />{label}<ArrowUpRight size={14} />

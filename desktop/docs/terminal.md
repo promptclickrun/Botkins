@@ -213,6 +213,8 @@ A **tool** is something a bot can call. One that you add is an MCP server: a pro
 
 **Choose who gets a new item.** With no flags, a bot's shell installs it only for the calling bot (`BOTKINS_BOT_ID`). In a terminal with no bot context you must choose. Repeat `--bot <name|id>` for the exact list. The caller gets it only if listed. `--all-bots` includes every current and future bot. Do not combine these options. Use IDs from `botkins bots list` if names repeat. A missing or ambiguous bot stops the whole install.
 
+New bots start without your shared skills, custom tools or plugins unless you chose **All bots**. Choosing every bot by name does not include future bots. Older installs without a recorded choice keep working for existing bots. You can turn them on for a new bot in its settings. Built-in capabilities and skills from the bot's template still work.
+
 This applies to `skills add`, `install`, `upload` and `add-folder`, `tools add`, `connect` and `import`, and `marketplace install` for skills and packs. Place the options before `--` and keep them on retries. In Settings, choose one or more bots under **Use for**, or choose **All bots**. Replacing an existing skill or updating a server keeps its assignments. Use the bot's own switches to change them later.
 
 If a bot has a learned, template or private Market skill with the same name, `botkins bots skills` controls that copy. Renaming the shared skill keeps its own assignments. Retiring or removing the private copy reveals the shared one only if that bot has access.
@@ -287,14 +289,14 @@ A plugin adds skills, agents, commands, tools and hooks to bots. A hook, and a t
 ```sh
 botkins plugins browse memory
 botkins plugins show memory@some-market
-botkins plugins install memory@some-market --settings settings.json
-botkins plugins install --yes --revision=<revision> -- memory@some-market
+botkins plugins install memory@some-market --bot Nova --settings settings.json
+botkins plugins install --bot Nova --yes --revision=<revision> -- memory@some-market
 botkins plugins configure memory
 botkins plugins bots memory --bot Nova
 ```
 
 - **`botkins plugins show <id>` is the look.** It prints what the plugin holds and all that it runs on this computer: each hook's whole command, and each program with every word of its line, its folder and the names of its environment values. It prints a hook's time limit. It prints the web addresses that the plugin reaches, with each header as the plugin wrote it, the kind of the tool (`as a stream (sse)`) and the sign-in with its client id. It prints each setting with the place that its value goes to, and its default (never for a secret setting, because a default goes into the values that are sent). It prints what Botkins does not run, with the reason, and the other files of the plugin: how many, how large, and the names of the configuration files (twelve at most, then "and N more"). A command runs with these files, and Botkins cannot show all that they make it do: the look says so. It prints the revision, which names the plugin's source exactly as it is at that moment.
-- **The bots are shown.** An installed plugin has a line `Bots:` with the names of the bots that have it, or `every bot`. `plugins install` gives a plugin to every bot unless `--bot` is given, and before the question (and in the block on standard error with `--yes`) it says `For: every bot` or `For: <the bots>`. `plugins bots` says `Now: … After: …` before it asks.
+- **The bots are shown.** `plugins install` and `plugins add-folder` use the same `--bot` and `--all-bots` choices as skills. The install prompt shows `For:` with the recipients. `plugins show` lists them under `Bots:`. To change the selection later, use `plugins bots <id> --bot Nova` or `plugins bots <id> --all`.
 - **A plugin that runs commands needs your yes.** At a terminal, with no `--yes`, the command shows the plugin and asks. `--yes` is the word of a caller that looked, so it must name what was looked at: `--yes --revision=<revision>`. `--yes` alone is refused for such a plugin, also at a terminal. The computer refuses the plugin when it is another one than that revision, so what you looked at is what is installed.
 - The same rule holds for `plugins install`, `plugins update`, `plugins enable`, and for `plugins bots` when more bots get a plugin that is on. A plugin that runs nothing needs no yes. Its revision still goes with the install.
 - **The service keeps the rule too.** It takes no install and no update that names no revision, from any caller. Its socket takes no switch-on of a plugin that runs commands on this computer that names no revision either. A switch-off and a switch-on of a plugin that runs nothing need none. The app's window and a phone switch a plugin on with no revision: they warn the person first.

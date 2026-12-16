@@ -139,10 +139,11 @@ export class Plugins {
     // by with no file opened. Its copy is checked in the queue below, which is also where an adopted folder is copied.
     this.reviewOld(marked);
     // These do not hold up the start of the app.
+    const currentBots = ws.state.bots.map(bot => bot.id);
     this.queue = this.queue.then(async () => {
       // (Every copy is checked, not only up to the first bad one.)
       if (this.records.map((row) => this.intact(row)).includes(false)) this.ws.notify?.();
-      await this.adoptLinked();
+      await this.adoptLinked(currentBots);
     }).catch(() => {});
   }
   /** What an installed copy starts, as a person is shown it: read from the copy, by the reading the runtime starts things from. */
@@ -251,6 +252,12 @@ export class Plugins {
       return fresh.mcpServers.some(toolUnseen) || fresh.hooks.some(hookUnseen);
     };
     for (const row of this.records) {
+      // Older installs wrote "all" even when nobody chose it. Keep access for
+      // the current roster without extending that default to a new bot.
+      if (row.bots === "all" && row.includeFutureBots !== true) {
+        row.bots = this.ws.state.bots.map(bot => bot.id);
+        changed = true;
+      }
       // A version up to 0.17.2 switched this plugin off by itself, and the person never chose off (a switch by the person
       // drops the reason). It goes on again, and the reason stays as a warning.
       if (row.heldBack) {
@@ -308,13 +315,13 @@ export class Plugins {
    * note that is shown as a warning. One that
    * cannot be copied stays in the list, where the person can remove it, and is not used.
    */
-  async adoptLinked() {
+  async adoptLinked(currentBots) {
     const state = this.ws.integrations?.skillState;
     for (const link of [...(state?.plugins ?? [])]) {
       try {
         const { folder, preview, revision } = await this.catalog.addFolder(link.path);
         if (!this.records.some((row) => row.preview.id === preview.id))
-          this.save({ folder, preview, revision, sourceFolder: link.path, enabled: true, bots: "all", installedAt: Date.now(), refs: {}, reading: READING, note: "linked" });
+          this.save({ folder, preview, revision, sourceFolder: link.path, enabled: true, bots: currentBots, installedAt: Date.now(), refs: {}, reading: READING, note: "linked" });
         this.ws.integrations.removeFolder(link.id);
         this.unadopted.delete(link.path);
       } catch (error) {
@@ -543,10 +550,10 @@ export class Plugins {
       verify?.();
       this.reviewed(options);
       if (this.records.some((r) => r.preview.id === id)) throw new Error("This plugin is already installed.");
-      const bots = this.scope(options.bots ?? "all");
+      const bots = options.bots === undefined ? [] : this.scope(options.bots);
       const { folder, preview, revision } = await this.catalog.materialize(id, options.revision);
       verify?.();
-      const row = { folder, preview, revision, enabled: true, bots, installedAt: Date.now(), refs: {}, reading: READING };
+      const row = { folder, preview, revision, enabled: true, bots, includeFutureBots: bots === "all", installedAt: Date.now(), refs: {}, reading: READING };
       const created = this.settings(row, options.config ?? {});
       this.save(row, undefined, created);
       return this.public(row);
@@ -559,9 +566,10 @@ export class Plugins {
    */
   addFolder(path, options) {
     return this.serialize(async () => {
+      const bots = options?.bots === undefined ? [] : this.scope(options.bots);
       const { folder, preview, revision } = await this.catalog.addFolder(path);
       if (this.records.some((r) => r.preview.id === preview.id)) throw new Error("This folder is already installed.");
-      const row = { folder, preview, revision, sourceFolder: path, enabled: options?.enabled !== false, bots: this.scope(options?.bots ?? "all"), installedAt: Date.now(), refs: {}, reading: READING };
+      const row = { folder, preview, revision, sourceFolder: path, enabled: options?.enabled !== false, bots, includeFutureBots: bots === "all", installedAt: Date.now(), refs: {}, reading: READING };
       this.save(row);
       return this.public(row);
     });
@@ -590,7 +598,7 @@ export class Plugins {
     return this.serialize(() => {
       const row = this.get(id);
       this.lookedAt(row, options);
-      this.save({ ...row, bots: this.scope(bots) });
+      this.save({ ...row, bots: this.scope(bots), includeFutureBots: bots === "all" });
     });
   }
   setEnabled(id, enabled, options, verify) {

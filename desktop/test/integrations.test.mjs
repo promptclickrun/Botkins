@@ -214,6 +214,59 @@ test("skills are made in Botkins, copied or linked from folders, and switched of
   assert.throws(() => ws.integrations.removeFolder("nope"), /no longer linked/);
 });
 
+test("new bots do not inherit legacy installs, even after a restart or a global re-enable", async t => {
+  const { ws, open, dir } = setup(t);
+  const skill = { name: "legacy", description: "Shared", instructions: "Keep notes." };
+  ws.integrations.saveSkill(skill);
+  const server = ws.integrations.saveServer({ name: "legacy", url: "https://example.test/mcp" });
+  const folder = join(dir, "linked");
+  skillFolder(folder, "linked-notes");
+  ws.integrations.addFromFolder(folder);
+  ws.integrations.setBotIntegrations("scout", { skillsOff: [skill.name, "linked-notes"], mcpOff: [server] });
+  ws.integrations.setSkillEnabled(skill.name, false);
+  ws.integrations.setServerEnabled(server, false);
+  const upgraded = open();
+  const profile = { name: "New", role: "Helper", instructions: "Help." };
+  const id = await upgraded.agents.create(profile);
+  const copy = upgraded.agents.duplicateBot("pip");
+  const bundled = upgraded.addBot({ ...profile, name: "Template", bundle: { skills: [{ ...skill, description: "Private" }] } });
+  upgraded.integrations.setSkillEnabled(skill.name, true);
+  upgraded.integrations.setServerEnabled(server, true);
+  skillFolder(folder, "late");
+  const check = (host, key, description, connector, linked) => {
+    const bot = host.bot(key);
+    const offered = enabledSkills({ skills: host.integrations.skillsFor(bot) });
+    assert.equal(offered.find(s => s.name === skill.name)?.description, description, bot.name);
+    assert.equal(Object.hasOwn(host.integrations.serversFor(bot), "legacy"), connector, bot.name);
+    assert.deepEqual(offered.map(s => s.name).filter(name => ["linked-notes", "late"].includes(name)).sort(), linked, bot.name);
+  };
+  check(upgraded, id, undefined, false, []);
+  upgraded.integrations.setBotIntegrations(id, { skillsOff: upgraded.bot(id).skillsOff.filter(name => name !== skill.name), mcpOff: [] });
+  const again = open();
+  check(again, "pip", "Shared", true, ["late", "linked-notes"]);
+  check(again, "scout", undefined, false, ["late"]);
+  check(again, copy, undefined, false, []);
+  check(again, bundled, "Private", false, []);
+  check(again, id, "Shared", true, []);
+});
+
+test("an All bots grant follows a skill on rename but not a later install under either name", t => {
+  const { ws, open } = setup(t);
+  const skill = { name: "team", description: "Notes", instructions: "Keep notes." };
+  ws.integrations.saveSkill({ ...skill, bots: "all" });
+  ws.integrations.saveSkill({ ...skill, original: skill.name, name: "renamed" });
+  ws.integrations.saveSkill(skill);
+  const again = open();
+  const offered = () => {
+    const id = again.addBot({ name: "New", role: "Helper", instructions: "Help." });
+    return enabledSkills({ skills: again.integrations.skillsFor(again.bot(id)) }).map(s => s.name).filter(name => ["renamed", "team"].includes(name));
+  };
+  assert.deepEqual(offered(), ["renamed"]);
+  again.integrations.removeSkill("renamed");
+  again.integrations.saveSkill({ ...skill, name: "renamed" });
+  assert.deepEqual(offered(), []);
+});
+
 test("JSON recovery keeps the assignment underneath a new bot's template when the shared copy is renamed", t => {
   const dir = tempDir(t);
   const open = () => new Workspace(dir, fakeClient().client, () => {}, { storage: "json" });

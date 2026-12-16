@@ -32,6 +32,15 @@ export {
   type SlashOption,
 };
 
+/** Stop and clear open the sheet for confirmation. Only an objective goes to the host as text. */
+export function goalIntent(text: string) {
+  const match = /^\/goal(?:\s+([\s\S]+))?$/i.exec(text.trim());
+  if (!match) return null;
+  const action = match[1]?.toLowerCase();
+  if (!action || action === "clear" || action === "stop") return "manage";
+  return action === "pause" || action === "resume" ? action : "start";
+}
+
 /** The queued row button label, matching desktop ChatView. */
 export function queuedActionLabel(working: boolean, steerable: boolean, item: Pick<QueuedMessage, "text" | "steerFailed">): string {
   if (!working) return "Send now";

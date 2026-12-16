@@ -21,16 +21,16 @@ export function goalLinkUrl(value: string): string | null {
   }
 }
 
-export function goalLinkLabel(value: string): string {
-  const link = goalLinkUrl(value);
-  if (!link) return value;
-  const pr = pullRequestUrlOf(link);
-  if (pr) return `PR #${pr.number}`;
-  const url = new URL(link);
+export function goalLink(value: string): { href: string | null; label: string; kind: "pr" | "issue" | "repo" | "web" } {
+  const href = goalLinkUrl(value);
+  if (!href) return { href, label: "Invalid link", kind: "web" };
+  const pr = pullRequestUrlOf(href);
+  if (pr) return { href, label: `PR #${pr.number}`, kind: "pr" };
+  const url = new URL(href);
   const parts = url.pathname.split("/").filter(Boolean);
   if (url.hostname === "github.com" && parts.length >= 2) {
-    if (parts[2] === "issues" && /^\d+$/.test(parts[3])) return `Issue #${parts[3]}`;
-    if (parts.length === 2) return parts.join("/");
+    if (parts[2] === "issues" && /^\d+$/.test(parts[3])) return { href, label: `Issue #${parts[3]}`, kind: "issue" };
+    if (parts.length === 2) return { href, label: parts.join("/"), kind: "repo" };
   }
-  return url.host;
+  return { href, label: url.host, kind: "web" };
 }

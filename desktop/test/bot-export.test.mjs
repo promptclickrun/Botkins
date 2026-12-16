@@ -171,6 +171,18 @@ test("an export goes back in as a new bot with the same setup, its routines paus
   assert.ok(made.report.skipped.some((line) => line.startsWith("model gpt-test")), "a model this account lacks is reported, not fatal");
 });
 
+test("reviewed imports preserve large skill exclusions and cannot widen a selected local connector", async t => {
+  const { ws } = setup(t);
+  const { bot } = richBot(ws);
+  const restricted = ws.integrations.saveServer({ name: "Team", url: "https://example.test/mcp", bots: [bot.id] });
+  bot.skillsOff = Array.from({ length: 501 }, (_, i) => "skill-" + i);
+  const { text } = exportAgent(ws, bot.id);
+  const copy = ws.bot((await importAgent(ws, text)).id);
+  assert.deepEqual(copy.skillsOff, bot.skillsOff);
+  assert.ok(copy.mcpOff.includes(restricted));
+  assert.ok(!copy.mcpOff.includes("srv-research"));
+});
+
 test("an import reports what doesn't map, and takes a plain template file", async (t) => {
   const { ws } = setup(t);
   const { bot } = richBot(ws);

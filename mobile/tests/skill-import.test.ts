@@ -61,7 +61,9 @@ test("link permissions distinguish reading, adding and replacing", () => {
   assert.equal(authorize(member, team, "skillsCatalog.install", ["token"]), "");
   assert.match(authorize(member, team, "skills.upload", [{ replace: ["notes"] }]), /replace/);
   assert.match(authorize(member, team, "skillsCatalog.install", ["token", ["notes"]]), /replace/);
-  const limited = { ...team, roles: [{ id: "r", bots: ["pip"], perms: { ...perms, mcp: ["create"] } }] };
+  const limited = { ...team, roles: [{ id: "r", bots: ["pip"], perms: { ...perms, mcp: ["create"], plugins: ["install", "manage"] } }] };
+  assert.match(authorize(member, limited, "plugins.install", ["notes", { bots: "all" }]), /role/);
+  assert.match(authorize(member, limited, "plugins.setBots", ["notes", "all"]), /role/);
   for (const method of ["saveSkill", "skills.upload", "skillsCatalog.install", "saveMcpServer"]) {
     const args = (bots: string[] | "all") => method === "skillsCatalog.install" ? ["token", [], { bots }] : [{ bots }];
     assert.equal(authorize(member, limited, method, args(["pip"])), "");

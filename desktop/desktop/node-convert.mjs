@@ -34,7 +34,7 @@ import { profileFiles, readProfile } from "./bot-profile-files.mjs";
 import { rebuildDomainsForBot, rebuildPeopleIndexForBot } from "./people-graph.mjs";
 import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
-import { applyInstallDefaults, assignInstall, forgetBotSwitches, sharedSkillOff } from "./link/install-bots.mjs";
+import { assignInstall, forgetBotSwitches, sharedSkillOff } from "./link/install-bots.mjs";
 import { parseSkill } from "./link/skill-format.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
@@ -2435,7 +2435,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
   incomingBot.migratedPluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   incomingBot.migratedProjectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
 
-  applyInstallDefaults(ws.state, incomingBot);
+  ws.integrations.initializeBots([incomingBot]);
   const localOff = {};
   for (const field of ["skillsOff", "mcpOff"]) {
     const additions = incomingBot[field]?.filter(key => !bundle.bot[field]?.includes(key));
