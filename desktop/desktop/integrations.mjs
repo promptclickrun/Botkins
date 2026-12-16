@@ -995,9 +995,9 @@ export class Integrations {
   removeBotCatalogSkills(bot) {
     rmSync(this.botCatalogDirectory(bot), { recursive: true, force: true });
   }
-  /** Snapshot once for a batch, before any of its bots become visible. */
+  /** Snapshot once for a batch, before any of its bots become visible. Transfers also use it to check name conflicts. */
   initializeBots(bots) {
-    if (!bots.length) return;
+    if (!bots.length) return [];
     const state = this.ws.state;
     // Older links have no audience. Keep existing switches, even if a folder
     // is offline now and its contents are first seen after this bot is added.
@@ -1006,7 +1006,9 @@ export class Integrations {
       const folders = defaults.folders ??= {};
       folders[id] ??= { legacy: true, bots: state.bots.map(b => b.id), names: [] };
     }
-    applyInstallDefaults(state, bots, this.skills({ persist: false }));
+    const skills = this.skills({ persist: false });
+    applyInstallDefaults(state, bots, skills);
+    return skills;
   }
   /** Every skill Botkins can see, with where it comes from and whether it is on. */
   skills({ persist = true } = {}) {

@@ -34,7 +34,7 @@ import { profileFiles, readProfile } from "./bot-profile-files.mjs";
 import { rebuildDomainsForBot, rebuildPeopleIndexForBot } from "./people-graph.mjs";
 import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
-import { assignInstall, forgetBotSwitches, sharedSkillOff } from "./link/install-bots.mjs";
+import { assignInstall, forgetBotSwitches, grantSharedSkill, sharedSkillOff } from "./link/install-bots.mjs";
 import { parseSkill } from "./link/skill-format.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
@@ -490,10 +490,14 @@ function chatSchedulesOf(chats) {
   return list;
 }
 
+function declaredSkillName(content, directory) {
+  return parseSkill(content.slice(0, 60000), directory).name;
+}
+
 function customSkillName(dir) {
   const file = join(dir, "SKILL.md");
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null;
-  return parseSkill(readFileSync(file, "utf8").slice(0, 60000), basename(dir)).name;
+  return declaredSkillName(readFileSync(file, "utf8"), basename(dir));
 }
 
 function listCustomSkillDirs(ws) {
@@ -535,6 +539,11 @@ function readSkillFiles(skillDir) {
   };
   walk(rootReal);
   return files;
+}
+
+function skillFileManifest(files) {
+  return files.map(({ relPath, contentBase64 }) => ({ relPath, sha256: sha256(contentBase64) }))
+    .sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
 function listWikiPagesSafe(ws) {
@@ -1928,7 +1937,7 @@ export function computeBundleManifest(bundle) {
     skills: skills
       .map((skill) => ({
         name: skill.name,
-        files: (skill.files ?? []).map((f) => ({ relPath: f.relPath, sha256: sha256(f.contentBase64) })).sort((a, b) => a.relPath.localeCompare(b.relPath)),
+        files: skillFileManifest(skill.files ?? []),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     pluginEnablement: pluginEnablement
@@ -2198,6 +2207,8 @@ export function readBackImportedBot(ws, importRecord) {
     .map((name) => {
       const dir = join(ws.dir, "skills", name);
       if (!existsSync(dir)) return null;
+      const skill = customSkillName(dir);
+      if (skill && sharedSkillOff(ws.state, bot, skill)) throw new Error("The imported bot's skill access changed. Review the transfer again.");
       return { name, files: readSkillFiles(dir) };
     })
     .filter(Boolean);
@@ -2248,19 +2259,33 @@ function writeBotProfileDirect(ws, botId, file, text) {
   }
 }
 
-function writeImportedSkill(ws, skill, targetBotId, trackCreated) {
+function writeImportedSkill(ws, skill, bot, skillPaths, trackCreated) {
   if (!skill || typeof skill.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(skill.name)) return false;
   const base = join(ws.dir, "skills");
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const dir = join(base, skill.name);
+  const files = skill.files ?? [];
+  const manifest = files.find(file => file.relPath === "SKILL.md");
+  if (!manifest) throw new Error("The transferred skill is missing its SKILL.md file.");
+  const name = declaredSkillName(Buffer.from(manifest.contentBase64, "base64").toString("utf8"), skill.name);
+  if (!name) throw new Error("The transferred skill has no name.");
+  // Switches use the declared name, not the directory. Another folder can own that name.
+  if (skillPaths.has(name) && skillPaths.get(name) !== dir) {
+    throw new Error(`The destination already has a skill named ${name} in another folder. Resolve the conflict before moving this bot.`);
+  }
   if (existsSync(dir)) {
-    // Already exists on target; keep existing skill rather than clobbering silently.
+    // An earlier bot in this move may have installed the same shared copy.
+    assertNoSymlinksInData(ws.dir, dir);
+    if (canonicalJson(skillFileManifest(readSkillFiles(dir))) !== canonicalJson(skillFileManifest(files))) {
+      throw new Error(`The destination has a different copy of ${skill.name}. Resolve the skill conflict before moving this bot.`);
+    }
+    grantSharedSkill(ws.state, bot, name);
     return true;
   }
   trackCreated(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const rootReal = realpathSync(dir);
-  for (const file of skill.files ?? []) {
+  for (const file of files) {
     if (typeof file.relPath !== "string" || !file.relPath || file.relPath.includes("..") || file.relPath.startsWith("/")) {
       continue;
     }
@@ -2269,9 +2294,8 @@ function writeImportedSkill(ws, skill, targetBotId, trackCreated) {
     mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
     writeFileSync(dest, Buffer.from(file.contentBase64, "base64"), { mode: 0o600 });
   }
-  const name = customSkillName(dir);
-  if (!name) throw new Error("The transferred skill is missing its SKILL.md file.");
-  assignInstall(ws.state, "skillsOff", [name], [targetBotId]);
+  skillPaths.set(name, dir);
+  assignInstall(ws.state, "skillsOff", [name], [bot.id]);
   return true;
 }
 
@@ -2435,14 +2459,21 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
   incomingBot.migratedPluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   incomingBot.migratedProjectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
 
-  ws.integrations.initializeBots([incomingBot]);
+  const existingSkills = ws.integrations.initializeBots([incomingBot]);
+  ws.state.bots.push(incomingBot);
+  const importedSkillNames = [];
+  if (bundle.skills?.length) {
+    const skillPaths = new Map(existingSkills.map(skill => [skill.name, skill.path]));
+    for (const skill of bundle.skills) {
+      if (writeImportedSkill(ws, skill, incomingBot, skillPaths, trackCreated)) importedSkillNames.push(skill.name);
+    }
+  }
+  // Record only exclusions that remain after restoring the bot's transferred grants.
   const localOff = {};
   for (const field of ["skillsOff", "mcpOff"]) {
     const additions = incomingBot[field]?.filter(key => !bundle.bot[field]?.includes(key));
     if (additions?.length) localOff[field] = additions;
   }
-  ws.state.bots.push(incomingBot);
-
   // Import chats with remapped IDs where needed to prevent collisions.
   const chatIdMap = new Map();
   const importedChats = [];
@@ -2747,12 +2778,6 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
       for (const spaceId of touchedSpaces) ws.spaces?.touch?.(spaceId);
     }
     ws.memory?.rebuildIndex?.();
-  }
-
-  // Import custom skills.
-  const importedSkillNames = [];
-  for (const skill of bundle.skills ?? []) {
-    if (writeImportedSkill(ws, skill, targetBotId, trackCreated)) importedSkillNames.push(skill.name);
   }
 
   // Apply plugin enablement for plugins already installed on the target host.
@@ -3538,6 +3563,7 @@ export async function removeBotForConversion(ws, botId) {
   const groups = ws.state.chats.filter((c) => isGroup(c) && c.botIds?.includes(botId));
   const chats = ownedBotChats(ws, botId);
   ws.agents.assertIdle([...chats, ...groups], "bot");
+  ws.plugins.forgetBot(botId);
 
   const ended = groups.filter((g) => g.botIds.length - 1 < GROUP_MIN);
   chats.push(...ended);

@@ -3350,6 +3350,9 @@ export class MockBackend {
       this.bot(id);
       this.state.bots = this.state.bots.filter((b) => b.id !== id);
       forgetBotSwitches(this.state, id);
+      for (const plugin of this.plugins.installed) {
+        if (Array.isArray(plugin.bots)) plugin.bots = plugin.bots.filter(botId => botId !== id);
+      }
       this.state.chats = this.state.chats.filter((c) => c.botId !== id);
     },
     duplicateBot(id) {

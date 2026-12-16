@@ -197,6 +197,29 @@ test("a plugin only reaches a new bot after an explicit selection, including aft
   assert.ok((await directories(shared, make(shared))).length);
 });
 
+test("deleting a bot keeps exact plugin selections editable, including stale rows from before upgrade", async t => {
+  const { open, source, file } = managed(t);
+  const ws = open();
+  const add = (name, bots) => ws.plugins.addFolder(source(name, { "plugin.json": { name } }), { bots });
+  const shared = await add("notes", ["pip", "scout"]);
+  const solo = await add("solo", ["scout"]);
+  const all = await add("team", "all");
+  await ws.agents.deleteBot("scout");
+  const scope = (host, plugin) => host.plugins.list().find(row => row.id === plugin.id).bots;
+  assert.deepEqual(scope(ws, solo), []);
+  assert.equal(scope(ws, all), "all");
+  const nova = ws.addBot({ name: "Nova", role: "Helper", instructions: "Help." });
+  await ws.plugins.setBots(shared.id, [...scope(ws, shared), nova], { revision: shared.revision });
+  const rows = JSON.parse(readFileSync(file, "utf8"));
+  rows.find(row => row.preview.id === shared.id).bots.push("gone");
+  writeFileSync(file, JSON.stringify(rows));
+  const reopened = open();
+  assert.deepEqual(scope(reopened, shared), ["pip", nova]);
+  assert.deepEqual(scope(reopened, solo), []);
+  assert.equal(scope(reopened, all), "all");
+  await assert.rejects(reopened.plugins.setBots(shared.id, [nova, "unknown"], { revision: shared.revision }), /existing bots/);
+});
+
 test("an installed copy that was changed on disk is not used, the app says why, and a new install puts the reviewed files back", async (t) => {
   const { open, source } = managed(t);
   const folder = source("mine", { "plugin.json": { name: "copy-fixture", version: "1.0.0" }, "hooks.json": { hooks: { sessionStart: [{ command: "true" }] } } });

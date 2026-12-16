@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { enabledSkills } from "../desktop/providers/skills.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import {
   botHasContinuityData,
@@ -256,6 +257,53 @@ test("a transfer keeps local installs off and scopes new skills to the incoming 
   assert.deepEqual(target.bot(id).skillsOff, ["local-notes"]);
   assert.deepEqual(target.bot(id).mcpOff, [local]);
   assert.deepEqual(target.bot("pip").skillsOff, ["Travel Notes"]);
+});
+
+test("two bots moving the same skill can both use it without extending the selection to others", async t => {
+  const { ws: source } = makeWorkspace(t);
+  const { ws: target } = makeWorkspace(t);
+  const ids = ["First", "Second"].map(name => seedBot(source, { name }));
+  source.integrations.saveSkill({ name: "trip", description: "Notes", instructions: "Record the trip.", bots: ids });
+  writeFileSync(join(source.dir, "skills", "trip", "SKILL.md"), "---\nname: Travel Notes\n---\nRecord the trip.");
+  const result = await runConversion(source, {
+    nodeName: "Source Node",
+    botActions: source.state.bots.map(({ id }) => ids.includes(id) ? { botId: id, action: "move", targetHostId: "host-target" } : { botId: id, action: "keep" }),
+  }, { peers: makeDirectPeers(target) });
+  assert.equal(result.job.status, "completed", result.job.error);
+  const again = new Workspace(target.dir, fakeClient().client, () => {});
+  t.after(() => {
+    again.nodeHost.close();
+    again.hostDispatch.close();
+  });
+  const later = seedBot(again, { name: "Later" });
+  const canUse = id => enabledSkills({ skills: again.integrations.skillsFor(again.bot(id)) }).some(s => s.name === "Travel Notes");
+  assert.deepEqual([...ids, "pip", later].map(canUse), [true, true, false, false]);
+  const receipt = Object.values(again.nodeHost.imports).find(row => row.targetBotId === ids[1]);
+  again.integrations.setBotIntegrations(ids[1], { skillsOff: ["Travel Notes"] });
+  assert.throws(() => readBackImportedBot(again, receipt), /access changed/);
+});
+
+for (const folder of ["notes", "other-folder"]) test(`a conflicting skill in ${folder} stops the move without changing existing access`, async t => {
+  const { ws: source } = makeWorkspace(t);
+  const { ws: target } = makeWorkspace(t);
+  const id = seedBot(source, { name: "Visitor" });
+  const skill = { name: "notes", description: "Notes", instructions: "Record notes." };
+  source.integrations.saveSkill({ ...skill, name: folder, bots: [id] });
+  if (folder !== skill.name) writeFileSync(join(source.dir, "skills", folder, "SKILL.md"), "---\nname: notes\n---\nTrip notes.");
+  target.integrations.saveSkill({ ...skill, bots: ["pip"] });
+  const file = join(target.dir, "skills", "notes", "extra.txt");
+  writeFileSync(file, "Local notes");
+  const result = await runConversion(source, {
+    nodeName: "Source Node",
+    botActions: source.state.bots.map(bot => bot.id === id ? { botId: id, action: "move", targetHostId: "host-target" } : { botId: bot.id, action: "keep" }),
+  }, { peers: makeDirectPeers(target) });
+  assert.equal(result.job.status, "failed");
+  assert.match(result.job.error, /conflict/i);
+  assert.ok(source.bot(id));
+  assert.ok(!target.state.bots.some(bot => bot.id === id));
+  if (folder !== skill.name) assert.equal(existsSync(join(target.dir, "skills", folder)), false);
+  assert.equal(readFileSync(file, "utf8"), "Local notes");
+  assert.ok(!target.bot("pip").skillsOff?.includes("notes"));
 });
 
 test("transfer verify-before-delete refuses deletion and restores source routines when target checksum mismatches", async (t) => {

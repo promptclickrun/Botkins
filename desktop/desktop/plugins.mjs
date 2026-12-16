@@ -114,9 +114,10 @@ export class Plugins {
     this.file = join(ws.dir, "plugins.json");
     let marked = false;
     // (A row that an earlier build wrote with the mark in its description loses it here, and the file is written again.)
+    const currentBots = ws.state.bots.map(bot => bot.id);
     this.records = (existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : []).map((row) => {
       const bare = unmarkedRow(row);
-      if (bare !== row) marked = true;
+      if (bare !== row || (Array.isArray(row.bots) && row.bots.some(id => !currentBots.includes(id)))) marked = true;
       return bare;
     });
     // Once the host has restarted, no earlier session can still be reading an old revision.
@@ -139,7 +140,6 @@ export class Plugins {
     // by with no file opened. Its copy is checked in the queue below, which is also where an adopted folder is copied.
     this.reviewOld(marked);
     // These do not hold up the start of the app.
-    const currentBots = ws.state.bots.map(bot => bot.id);
     this.queue = this.queue.then(async () => {
       // (Every copy is checked, not only up to the first bad one.)
       if (this.records.map((row) => this.intact(row)).includes(false)) this.ws.notify?.();
@@ -220,11 +220,23 @@ export class Plugins {
   forgetStopped(folder) {
     for (const map of [this.stopped, this.stoppedFailed]) for (const key of [...map.keys()]) if (key.startsWith(folder + "\0")) map.delete(key);
   }
-  /** Writes the rows to the file, with no mark `starts` in any description. Returns the rows as written. */
-  persist(rows) {
-    const clean = rows.map(unmarkedRow);
+  // A pending update can still hold a row from before a bot was deleted.
+  persist(rows, removedBotId) {
+    const current = new Set(this.ws.state.bots.map(bot => bot.id));
+    if (removedBotId) current.delete(removedBotId);
+    const clean = rows.map(row => {
+      const bare = unmarkedRow(row);
+      if (!Array.isArray(bare.bots)) return bare;
+      const bots = bare.bots.filter(id => current.has(id));
+      return bots.length === bare.bots.length ? bare : { ...bare, bots };
+    });
     writeAtomic(this.file, JSON.stringify(clean));
     return clean;
+  }
+  forgetBot(id) {
+    if (!this.records.some(row => Array.isArray(row.bots) && row.bots.includes(id))) return;
+    this.records = this.persist(this.records, id);
+    this.generation++;
   }
   /**
    * The descriptions kept from before the one reading are made again from the copies. An old

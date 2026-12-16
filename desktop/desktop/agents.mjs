@@ -220,6 +220,7 @@ export class Agents {
     const groups = this.state.chats.filter((c) => isGroup(c) && c.botIds.includes(id));
     const chats = this.botChats(id).filter((c) => !isGroup(c));
     this.assertIdle([...chats, ...groups], "bot");
+    this.ws.plugins.forgetBot(id);
     const ended = groups.filter((g) => g.botIds.length - 1 < GROUP_MIN);
     chats.push(...ended);
     const memberSessions = [];

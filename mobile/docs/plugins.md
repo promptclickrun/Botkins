@@ -166,7 +166,8 @@ computer's name where the phone says "your computer"):
    `plugins.install`, or its own download), reads its manifest and files, and records it. A folder
    on the computer can be added as a plugin too (today's Settings › Skills "Add from folder", which
    should also accept `.plugin/plugin.json` and `.codex-plugin/plugin.json`).
-3. **Per bot.** Each installed plugin is on for all bots or for chosen bots. A bot's Copilot session
+3. **Per bot.** Deleting a bot removes it from plugin selections. Removing the last selected bot
+   leaves the plugin unassigned. Only an explicit **All bots** includes future bots. A bot's Copilot session
    gets the plugin's folder in `plugins.directories`. Other harnesses get what they can load (skills
    at least); what a bot's harness can't load is said in `limits`.
 4. **Hooks run through the SDK.** The computer reads each plugin's hooks file and runs its command
@@ -188,6 +189,9 @@ computer's name where the phone says "your computer"):
    the person is shown what it runs; nothing is installed or turned on without their action.
 
 ## The link (`plugins-v1`, named by the app in `backend.capabilities`)
+
+Plugin installs and changes to the selected bots use `plugins-v1`. They work on older computers
+without `install-bots-v1`, which is required for installing shared skills and custom servers.
 
 ### Types
 
