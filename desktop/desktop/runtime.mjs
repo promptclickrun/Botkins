@@ -991,7 +991,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // A bot's Proactive agent, for the person who calls: the window and the command line are the owner's (desktop/device-call.mjs names a member).
     setProactiveChatMode: (mode, person) => workspace.proactive.setChatMode(mode, person),
     setBotProactive: (id, patch, person = "owner") => workspace.proactive.setBot(id, patch, person),
-    // What a person does with an alert they were sent: "take" starts a normal turn with the bot's offer in their chat
+    // What a person does with an alert they were sent: "take" or "alternative" starts a normal turn with the chosen offer
     // and answers that chat's id, "later" holds what it was about back for a day. Only the person it was for has it.
     proactiveAct: (id, runId, action, person = "owner") => {
       const { turn, ...answer } = workspace.proactive.act(id, runId, action, person);

@@ -265,6 +265,8 @@ function requestControls(): typeof import("./RequestPanel") {
 }
 type DirectDecision = { mode: "direct"; danger: boolean; room: number; bot?: string; onPrivate: () => void; onSent: () => void };
 type Props = {
+  /** Only a local projection can lay out nodes around native controls and a scrolling body. */
+  localCard?: (node: (id: string) => ReactNode, error: string) => ReactNode;
   panel?: "markdown" | "label";
   decision?: { request: AgentRequest } & (GroupBinding | DirectDecision);
   liveReview?: { open: boolean; close: () => void };
@@ -689,7 +691,7 @@ export function pendingPurchase(surface: A2uiSurfaceData) {
   return surface.surfaceId.startsWith("payment_approval_") && pendingDecision(surface);
 }
 
-function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+function LiveA2uiSurface({ decision, liveReview, localCard, panel, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
   const autoClose = liveReview?.open ? liveReview.close : undefined;
   const { colors, dark, type } = useTheme();
   const hairline = colors.lineStrong;
@@ -5996,6 +5998,8 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
         const variant = typeof comp.variant === "string" ? comp.variant : "body";
         if (panel === "markdown" && depth === 0) return <Markdown text={text} size="small" />;
         if (panel === "label" && depth === 0) return <T variant="headline" accessibilityRole="header">{text}</T>;
+        if (localCard && variant === "h3") return <T variant="title3" accessibilityRole="header">{text}</T>;
+        if (localCard && variant === "caption") return <T variant="subhead" color="muted">{text}</T>;
         if (chatCard && ["caption", "meta", "body"].includes(variant)) {
           const detail = variant !== "body";
           return <T variant={detail ? "footnote" : "subhead"} color={detail ? "muted" : "ink"} accessibilityLabel={a11yLabel} style={flexStyle}>{text}</T>;
@@ -6159,7 +6163,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
             style={[
               {
                 flexDirection: "column",
-                gap: 12,
+                gap: localCard ? space.xs : 12,
                 justifyContent: justifyStyle(comp.justify),
                 alignItems: alignStyle(comp.align ?? "stretch"),
               },
@@ -6313,10 +6317,10 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
             title={copiedId === comp.id ? "Copied" : !answered && optState === "sent" ? "Sent" : baseTitle}
             icon={answered || optState === "sent" ? Check : undefined}
             variant={ctx.decisionAction ? (variant === "primary" ? "accent" : "ghost") : variant}
-            wide={ctx.decisionAction}
-            wrapLabel={ctx.decisionAction}
-            size={ctx.decisionAction && variant === "primary" ? "md" : "sm"}
-            style={ctx.decisionAction ? (variant === "primary" ? { minHeight: 48, borderRadius: radius.pill } : {
+            wide={ctx.decisionAction || !!localCard}
+            wrapLabel={ctx.decisionAction || !!localCard}
+            size={localCard || (ctx.decisionAction && variant === "primary") ? "md" : "sm"}
+            style={localCard ? { minHeight: 48, paddingHorizontal: space.sm, borderRadius: radius.md } : ctx.decisionAction ? (variant === "primary" ? { minHeight: 48, borderRadius: radius.pill } : {
               minHeight: 44, borderRadius: 0, paddingHorizontal: 0, justifyContent: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong,
             }) : { borderRadius: 999 }}
             loading={busyId === comp.id || optState === "sending"}
@@ -6741,6 +6745,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
     );
   }
 
+  if (localCard && onAction) return localCard(id => renderNode(id, { scopePath: "" }, 0), error);
   const content = renderRootContent();
   // Direct requests already own a scrolling Frame. A content-sized surface
   // between it and RequestPanel prevents the body from shrinking above Send.

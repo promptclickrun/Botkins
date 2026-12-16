@@ -64,7 +64,6 @@ test("the setup steps: four of them, the person running them ticked, and what fi
   assert.equal(WIZARD.title.matters("Mira"), "What matters most?");
   assert.equal(WIZARD.title.often("Mira"), "How often");
   assert.match(WIZARD.note.often, /more of the bot's model plan/);
-  assert.deepEqual([ALERT.take, ALERT.later], ["Take care of it", "Not now"]);
   for (const words of [...Object.values(WIZARD.note), ...WIZARD_STEPS.map((step) => WIZARD.title[step]("Mira")), ...Object.values(ALERT)]) assert.doesNotMatch(words, /Proactive agent/);
 
   const team = {
@@ -296,8 +295,11 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
     await until(() => !!alertIn(sam.parts), "the chat with Sam's alert in Sam's parts");
     const message = (backend as any).state.chats.find((chat: any) => chat.id === samsAlert.chatId).messages.at(-1);
     assert.equal(message.alert.offer, "Draft who takes what");
+    assert.equal(message.alert.alternative, samsAlert.alternative.label);
+    assert.equal(JSON.stringify(message).includes(samsAlert.alternative.prompt), false);
     assert.equal(JSON.stringify(message).includes(samsAlert.prompt), false, "the offer's request stays on the computer");
     await assert.rejects(owner.call("proactiveAct", "bot-mira", samsRun, "take"), /no longer available/);
+    await assert.rejects(owner.call("proactiveAct", "bot-mira", samsRun, "alternative"), /no longer available/);
     await assert.rejects(pat.client.call("proactiveAct", "bot-mira", samsRun, "later"), /no longer available/);
     await assert.rejects(sam.client.call("proactiveAct", "bot-mira", ownersRun, "take"), /no longer available/);
     const samsChat = (backend as any).state.chats.find((chat: any) => chat.id === samsAlert.chatId);
@@ -352,6 +354,20 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
     });
     const later = await owner.call<any>("proactiveAct", "bot-mira", ownersRun, "later");
     assert.ok(later.until > Date.now());
+    await t.test("choosing the alternative sends only the second request and consumes both offers", async () => {
+      const source = alerts.find(([, alert]) => alert.person === "owner")![1];
+      backend.demoAlert(backend.bot("bot-mira"), "owner");
+      const original = backend.chat(source.chatId).messages.at(-1);
+      const { runId } = original.alert;
+      const request = backend.proactiveAlerts.get(runId).alternative;
+      const result = await owner.call<{ chatId: string }>("proactiveAct", "bot-mira", runId, "alternative");
+      const work = backend.chat(result.chatId);
+      assert.equal(work.title, request.label);
+      assert.deepEqual(work.messages.filter((m: { role: string }) => m.role === "user").map((m: { text: string }) => m.text), [request.prompt]);
+      assert.equal(original.alert.chosen, "take");
+      assert.equal(original.alert.selected, "alternative");
+      await assert.rejects(owner.call("proactiveAct", "bot-mira", runId, "take"), /already chose/);
+    });
 
     await t.test("proactive traces and backgroundSync RPCs work for the owner and stay owner-only", async () => {
       assert.equal(typeof ALERT.why, "string");

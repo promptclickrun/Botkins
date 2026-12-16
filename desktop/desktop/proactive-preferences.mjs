@@ -123,9 +123,9 @@ function itemPattern(item) {
   return new RegExp("(?<![\\p{L}\\p{N}])" + words.split(" ").map(escape).join("\\s+") + "(?![\\p{L}\\p{N}])", "iu");
 }
 
-/** The first "never" item an alert's words name outright (its title, why, next step and offer label), or null. */
+/** The first "never" item an alert's visible words name outright, including either reply label. */
 export function termMatch(items, candidate) {
-  const text = fold([candidate?.title, candidate?.why, candidate?.next, candidate?.rationale, candidate?.offer?.label ?? candidate?.offer].filter((v) => typeof v === "string").join("\n"));
+  const text = fold([candidate?.title, candidate?.why, candidate?.next, candidate?.rationale, candidate?.offer?.label ?? candidate?.offer, candidate?.alternative?.label ?? candidate?.alternative].filter((v) => typeof v === "string").join("\n"));
   for (const item of items ?? []) {
     const pattern = itemPattern(item);
     if (pattern && pattern.test(text)) return item;
@@ -139,7 +139,8 @@ export function silencePrompt(items, candidate) {
     "The person asked never to be told about these topics:",
     items.map((item, i) => i + 1 + ". " + item).join("\n"),
     "An alert is about to be sent to them:",
-    JSON.stringify({ title: candidate.title ?? "", why: candidate.why ?? "", next: candidate.next ?? "", rationale: candidate.rationale, ...(candidate.offer?.label && { offer: candidate.offer.label }) }),
+    JSON.stringify({ title: candidate.title ?? "", why: candidate.why ?? "", next: candidate.next ?? "", rationale: candidate.rationale,
+      ...(candidate.offer?.label && { offer: candidate.offer.label }), ...(candidate.alternative?.label && { alternative: candidate.alternative.label }) }),
     'Is this alert about any of those topics? Answer "no", or "yes" and the topic\'s number, such as "yes 2". Nothing else.',
   ].join("\n\n");
 }

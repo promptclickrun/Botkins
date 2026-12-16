@@ -969,6 +969,7 @@ export function SpacePage({
               targetSpace={space}
               fail={fail}
               startChat={boardChat}
+              openNew={openNew}
             />
           )}
           {hiddenCount > 0 && (
