@@ -4763,8 +4763,8 @@ export class Workflows {
       "On workflow_update, leave credentials out to keep them as they are; changing a credentialed step's prompt, bot, the triggers or the steps that feed it asks the owner again; credentials: [] removes them with no card. " +
       "During a run, use_credential (HTTPS requests, and page fills in a browser with the Botkins extension, which checks the page and its form targets against the list) refuses any destination not on the step's list.";
     const WORKFLOW_CREATE_FULL_DESC =
-      "Prefer a native trigger to polling. For scheduled checks, connect schedule to a condition on its fields, then only branch 'yes' to the agent. For external data, schedule a script-only routine, then use a routine trigger with routineChatId and onlyOnStatus: 'done', a condition with rules: [{field:'result',op:'exists'}], and the agent on 'yes'. " +
       "Create an event-based Workflow graph and show it live on the Routines › Workflows canvas. Rejects invalid graphs or broken/ambiguous {{field}} references; trigger fields are fixed per trigger kind (task: id,title,bot,from,to,result,problem,priority; schedule: local_date,local_time,weekday,run_time,timezone; manual: run_time,triggered_by; routine: routine_id,routine_name,bot,status,result,run_id,finished_at; chat: chat_id,chat_title,bot,sender,text,time; webhook: body,payload,method,received_at,webhook_id,event_type; github: event,repository,number,pull_request,title,body,url,state,author,sender,author_association,labels,added_label,assignees,base_branch,head_branch,head_sha,merged,review_state,review_body,comment_body,comment_url,check_conclusion,mention; channel: channel,connection,conversation,sender,text,isDirect,mentionsBot). " +
+      "Prefer native triggers to polling; gate the agent behind a condition on 'yes'. For external data, a script-only routine feeds a routine trigger (onlyOnStatus: 'done', condition result exists). " +
       WORKFLOW_CREDENTIALS_DESC;
     const WORKFLOW_CREATE_EXAMPLES = [
       {
@@ -4836,10 +4836,10 @@ export class Workflows {
       }),
       defineTool("workflow_create", {
         family: "workflows",
-        shortDescription: "Create an event-based Workflow instead of polling: native event or schedule, condition, agent only on yes.",
+        shortDescription: "Create an event-based Workflow graph on the Routines › Workflows canvas.",
         description:
-          "Create a Workflow. Use native events instead of polling, or schedule → condition → agent only on 'yes'. Rejects broken {{field}} references. GitHub fields: event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention. " +
-          "Agent credentials: config.credentials [{id, destinations}] after find_saved_credentials; owner approves first.",
+          "Create an event-based Workflow graph on the Routines › Workflows canvas. Rejects broken {{field}} references. GitHub trigger fields include event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention. " +
+          "Agent credentials: config.credentials [{id, destinations}] after find_saved_credentials; owner approves first. Prefer native triggers to polling: condition, agent only on yes.",
         fullDescription: WORKFLOW_CREATE_FULL_DESC,
         parameters: {
           type: "object",

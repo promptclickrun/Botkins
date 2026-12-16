@@ -1325,7 +1325,7 @@ export class Routines {
       confirmAgentLed: { type: "boolean", description: "Only after a saved:false advisory: true confirms that every run needs a model. Omit on the first call." },
     };
     const createHint = "Create a scheduled routine: " + ROUTINE_CHOICE;
-    const updateHint = "Update a routine: " + ROUTINE_CHOICE;
+    const updateHint = "Edit an existing routine schedule: " + ROUTINE_CHOICE;
     const ROUTINE_CREATE_SHORT_DESC = createHint + " Set deliver; notify: false runs quietly. One panel: today_routine. Use the current runtime date. On no change exit 0 with {\"wakeAgent\": false}. Silent instructions still cost a turn (*/15 is about 96 a day).";
     const ROUTINE_CREATE_FULL_DESC = "Create a scheduled routine. " + ROUTINE_TREE + " " +
       "`deliver` is the routine chat, this/another chat, Feed, Ideas, Goals, or none; `notifyTargets` picks who is alerted (today_routine refreshes one fixed Today/space panel silently with failure-only alerts). " +
