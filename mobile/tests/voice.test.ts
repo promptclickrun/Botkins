@@ -1552,6 +1552,22 @@ test("a bot's voice is checked: unknown providers, stray fields, long strings an
   assert.equal(cleanBotVoice({ tts: { speed: 9 } }), null);
 });
 
+test("a bot's Azure live deployment follows the same format as shared settings, not a list of names", async () => {
+  const { voice } = make({});
+  for (const model of ["team/A", "team A", "a".repeat(65)]) {
+    const value = { live: { provider: "azure", model } };
+    assert.throws(() => voice.set(value), /64 plain characters/);
+    assert.throws(() => botVoiceField(value), /64/);
+    assert.throws(() => remoteArgs("updateBot", ["bot-1", { voice: value }]), /64/);
+  }
+  const model = "Voice.v2_".padEnd(64, "x");
+  const saved = botVoiceField({ live: { provider: "azure", model: ` ${model} ` } });
+  assert.equal(saved.live.model, model);
+  await voice.options("live", "azure", saved.live.model);
+  assert.equal(botVoiceField({ live: { provider: "openai", model: "team/A" } }).live.model, "team/A");
+  assert.equal(botVoiceField({ live: { provider: "azure", model: "" } }).live.model, undefined);
+});
+
 test("live speech updates one chat message without starting a bot turn", async () => {
   const backend = new MockBackend();
   const host = new LinkHost({ relay: false, dir: scratch(), backend, port: 0 });

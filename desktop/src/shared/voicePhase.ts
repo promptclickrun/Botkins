@@ -143,15 +143,21 @@ export function voiceProblem(error: unknown, fallback: VoiceProblem = "start-fai
 export function problemLine(error: unknown, where: { micSettings: string }, fallback: VoiceProblem = "start-failed"): string {
   const { name, message } = errorText(error);
   const plain = message.trim();
-  // A model that is "not available" is a provider refusal, not a missing microphone.
-  const modelRefusal = fallback === "start-failed" && /^(?:(?:OpenAI|Azure|Gemini) returned 4\d\d: |Gemini refused the call: |Azure couldn't find the deployment )/.test(plain) && /\b(models?|deployment)\b/i.test(plain);
-  const matched = modelRefusal ? null : classifyProblem(error);
+  const named = !!name && name !== "Error";
+  const technical = /error invoking|domexception|\bat \S+:\d|[{}<>\r\n]/i.test(plain);
+  // Provider permissions are unrelated to microphone access. A deployment name can itself
+  // contain words such as "failed" or "NotFound". Keep the host's bounded, plain refusal.
+  const providerRefusal = /^(?:(?:OpenAI|Azure|Gemini) returned [45]\d\d: |Gemini refused the call: |Azure couldn't find the deployment )/.test(plain);
+  if (!named && fallback === "start-failed" && providerRefusal) {
+    const exception = /\b[A-Za-z]+Error(?:\s|:|$)/i.test(plain);
+    return technical || exception || plain.length > 260 ? problemWords(fallback, where) : plain;
+  }
+  const matched = classifyProblem(error);
   if (matched) return problemWords(matched, where);
   if (fallback !== "start-failed" && fallback !== "transcribe-failed") return problemWords(fallback, where);
   // A DOMException or other named error is the platform's, never a sentence for the person.
-  const named = !!name && name !== "Error";
-  const technical = named || !plain || plain.length > (modelRefusal ? 240 : 160) || /error invoking|domexception|\b[A-Za-z]*Error\b|\bat \S+:\d|[{}<>]|^\w+:|couldn't start|could not start|failed/i.test(plain);
-  return technical || !/^[A-Z]/.test(plain) ? problemWords(fallback, where) : plain;
+  const generic = /\b[A-Za-z]*Error\b|^\w+:|couldn't start|could not start|failed/i.test(plain);
+  return named || technical || generic || plain.length > 160 || !/^[A-Z]/.test(plain) ? problemWords(fallback, where) : plain;
 }
 
 /**

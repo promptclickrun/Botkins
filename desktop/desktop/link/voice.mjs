@@ -373,7 +373,11 @@ export function checkBotVoice(value) {
         if (typeof item !== "string" || !(section === "tts" ? TTS_PROVIDERS : LIVE_PROVIDERS).includes(item)) return bad("That " + label + " choice isn't supported.");
         next.provider = item;
       } else {
-        if (typeof item !== "string" || !NAME.test(item.trim())) return bad("Use up to 200 plain characters for the " + key + ".");
+        if (section === "live" && key === "model" && next.provider === "azure") {
+          if (typeof item !== "string" || !AZURE_MODEL.test(item.trim())) return bad("Use up to 64 letters, digits, dots, hyphens or underscores for the Azure deployment name. Start with a letter or digit.");
+        } else if (typeof item !== "string" || !NAME.test(item.trim())) {
+          return bad("Use up to 200 plain characters for the " + key + ".");
+        }
         next[key] = item.trim();
       }
     }

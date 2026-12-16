@@ -41,10 +41,21 @@ test("a realtime model refusal reaches the person instead of a microphone error"
   const where = { micSettings: "Settings" };
   for (const message of [
     "OpenAI returned 404: The model voice-next is not available.",
+    "OpenAI returned 403: Permission denied for this project.",
+    "OpenAI returned 404: Model lookup failed for voice-next.",
+    "Azure couldn't find the deployment “failed-preview” on this resource. Check its name in Microsoft Foundry.",
+    "Azure returned 403: Error checking deployment access. Permission denied.",
+    "Gemini refused the call: Permission denied for this project.",
     "Azure couldn't find the deployment “voice-NotFound” on this resource. Check its name in Microsoft Foundry.",
     "Gemini refused the call: models/next is not found for API version v1alpha, or is not supported for bidiGenerateContent. Call ListModels to see the list of available models and their supported methods.",
   ]) assert.equal(problemLine(new Error(message), where), message);
-  assert.equal(problemLine(new Error("OpenAI returned 404: <html>model</html>"), where), problemWords("start-failed", where));
+  for (const message of [
+    "OpenAI returned 404: <html>model</html>",
+    "Azure returned 400: TypeError: model is undefined",
+    "Gemini refused the call: Error invoking remote method 'live:start'",
+    "Gemini refused the call: Permission denied.\n    at call (voice.ts:22)",
+    "OpenAI returned 403: " + "x".repeat(260),
+  ]) assert.equal(problemLine(new Error(message), where), problemWords("start-failed", where));
 });
 
 test("failures are five plain messages; Electron's and the browser's words never show", () => {
