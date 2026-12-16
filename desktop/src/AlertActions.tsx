@@ -47,7 +47,6 @@ export default function AlertActions({
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<ProactiveAction>();
-  const [error, setError] = useState("");
   const [whyOpen, setWhyOpen] = useState(false);
   const [traceState, setTraceState] = useState<"idle" | "loading" | "loaded" | "error">("idle");
   const [trace, setTrace] = useState<ProactiveTrace | null>(null);
@@ -56,7 +55,6 @@ export default function AlertActions({
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
-    setError("");
     try {
       if (action === "discuss") return await discuss();
       const answer = await window.botkins.proactiveAct(botId, alert.runId, action);
@@ -69,7 +67,11 @@ export default function AlertActions({
     }
   };
   const card = proactiveSurface({ alert, title, body, deadlineAt, canReply: active && canChat, sent, act });
-  const control = (action: "later" | "discuss") => void act(action).catch(e => setError(errorText(e)));
+  const control = (action: "later" | "discuss", setError: (message: string) => void) => {
+    if (inFlight.current) return;
+    setError("");
+    void act(action).catch(e => setError(errorText(e)));
+  };
 
   const toggleWhy = async () => {
     const next = !whyOpen;
@@ -177,7 +179,8 @@ export default function AlertActions({
         </div>
   );
   return <A2uiSurface chatId="" panel="markdown" readOnly={busy} surface={card.surface} onAction={card.onAction}
-    localCard={(node, actionError) => (
+    localActionPending={() => inFlight.current}
+    localCard={(node, error, setError) => (
       <section className="a2ui-surface proactive-card" aria-label={title} data-card-capture="true" data-card-title={title}>
         <div className="proactive-scroll" tabIndex={0}>
           <div className="proactive-heading">
@@ -191,12 +194,12 @@ export default function AlertActions({
           {details}
         </div>
         {(active || (showActions && canDiscuss)) && <div className="proactive-footer" role="group" aria-label="Recommendation actions">
-          {(error || (!card.chosen && actionError)) && <p role="alert" className="field-error">{error || actionError}</p>}
+          {error && <p role="alert" className="field-error">{error}</p>}
           {!!card.replies.length && <div className="proactive-replies">{card.replies.map(({ id }) => <div key={id}>{node(id)}</div>)}</div>}
           <div className="proactive-tools">
             {card.chosen ? <div className="proactive-receipt" role="status"><Check size={16} />{card.chosen === "later" ? ALERT.held : card.selected || ALERT.taken}</div>
-              : active && <button type="button" disabled={busy} onClick={() => control("later")}><Clock size={16} />{ALERT.later}</button>}
-            {canDiscuss && <button type="button" title="Discuss" aria-label="Discuss" disabled={busy} className="proactive-discuss" onClick={() => control("discuss")}><MessageCircle size={18} /></button>}
+              : active && <button type="button" disabled={busy} onClick={() => control("later", setError)}><Clock size={16} />{ALERT.later}</button>}
+            {canDiscuss && <button type="button" title="Discuss" aria-label="Discuss" disabled={busy} className="proactive-discuss" onClick={() => control("discuss", setError)}><MessageCircle size={18} /></button>}
           </div>
         </div>}
       </section>

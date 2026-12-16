@@ -266,7 +266,9 @@ function requestControls(): typeof import("./RequestPanel") {
 type DirectDecision = { mode: "direct"; danger: boolean; room: number; bot?: string; onPrivate: () => void; onSent: () => void };
 type Props = {
   /** Only a local projection can lay out nodes around native controls and a scrolling body. */
-  localCard?: (node: (id: string) => ReactNode, error: string) => ReactNode;
+  localCard?: (node: (id: string) => ReactNode, error: string, setError: (message: string) => void) => ReactNode;
+  localActionPending?: () => boolean;
+  localBusy?: boolean;
   panel?: "markdown" | "label";
   decision?: { request: AgentRequest } & (GroupBinding | DirectDecision);
   liveReview?: { open: boolean; close: () => void };
@@ -691,7 +693,7 @@ export function pendingPurchase(surface: A2uiSurfaceData) {
   return surface.surfaceId.startsWith("payment_approval_") && pendingDecision(surface);
 }
 
-function LiveA2uiSurface({ decision, liveReview, localCard, panel, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
+function LiveA2uiSurface({ decision, liveReview, localCard, localBusy = false, localActionPending, panel, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
   const autoClose = liveReview?.open ? liveReview.close : undefined;
   const { colors, dark, type } = useTheme();
   const hairline = colors.lineStrong;
@@ -1248,7 +1250,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, panel, chatId, surfa
         setBusyId(null);
       }
     }
-    if (!actionObj.event || busyId || walletBusy.current || walletDone || conflictsWithHistory(actionObj)) return false;
+    if (!actionObj.event || busyId || localBusy || localActionPending?.() || walletBusy.current || walletDone || conflictsWithHistory(actionObj)) return false;
 
     const checkErrors = evaluateChecks(comp, activeModel, ctx);
     if (checkErrors.length) {
@@ -6233,7 +6235,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, panel, chatId, surfa
         const checkErrs = evaluateChecks(comp, dataModel, ctx);
         const answered = !hasModalOpener && Boolean(a2uiActionReceipt(surface, comp.id, comp.action, ctx));
         const blocked = !hasModalOpener && conflictsWithHistory(comp.action);
-        const disabled = answered || blocked || (!hasModalOpener && !isClientNav && (busyId !== null || walletDone)) || checkErrs.length > 0;
+        const disabled = answered || blocked || (!hasModalOpener && !isClientNav && (busyId !== null || localBusy || walletDone)) || checkErrs.length > 0;
         const baseTitle = label || (comp.action as any)?.event?.name || (comp.action as any)?.functionCall?.["@call"] || "Action";
         const optState = optimisticButtons[comp.id];
         const confirmCfg =
@@ -6745,7 +6747,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, panel, chatId, surfa
     );
   }
 
-  if (localCard && onAction) return localCard(id => renderNode(id, { scopePath: "" }, 0), error);
+  if (localCard && onAction) return localCard(id => renderNode(id, { scopePath: "" }, 0), error, setError);
   const content = renderRootContent();
   // Direct requests already own a scrolling Frame. A content-sized surface
   // between it and RequestPanel prevents the body from shrinking above Send.

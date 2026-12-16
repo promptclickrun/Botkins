@@ -165,10 +165,12 @@ try {
         assert.deepEqual(await footer.boundingBox(), before);
         await card.getByRole("button", { name: "Check hours" }).click();
         await expect(card.getByRole("alert")).toContainText("Fixture offline");
+        await expect(footer.getByRole("button", { name: "Set reminder" })).toBeEnabled();
         await card.getByRole("button", { name: "Set reminder" }).click();
         await expect(p.locator(".chathead")).toContainText("Set reminder");
         await p.getByText("Main chat", { exact: true }).first().click();
         await expect(card.getByRole("status")).toHaveText("Set reminder");
+        await expect(card.getByRole("alert")).toHaveCount(0);
         await expect(card.getByRole("button", { name: "Check hours" })).toHaveCount(0);
         assert.deepEqual(await p.evaluate(() => window.replies), [[chat.botId,"library","take"],[chat.botId,"library","alternative"]]);
         r.receipt = await card.getByRole("status").textContent();

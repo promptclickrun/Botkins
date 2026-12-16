@@ -50,11 +50,13 @@ export function AlertActions({
   const active = useHostCapability(PROACTIVE_TEAM, hostId) && showActions;
   const traceSupported = useHostCapability(PROACTIVE_TRACES, hostId);
   const canTrace = !useHostMember(hostId) && traceSupported;
-  const canChat = useApp(state => can(state.unified && hostId ? hostView(hostId).parts : state.parts, "agents", "chat"));
-  const canDiscuss = useApp(state => {
+  const access = useApp(state => {
     const source = state.unified && hostId ? hostView(hostId).parts : state.parts;
-    return can(source, "chats", "create") && can(source, "chats", "view");
-  }) && canChat;
+    if (state.unified && hostId !== state.pairing?.serverId && !source.meta) return "none";
+    if (!can(source, "agents", "chat")) return "none";
+    return can(source, "chats", "create") && can(source, "chats", "view") ? "discuss" : "reply";
+  });
+  const canDiscuss = access === "discuss";
   const online = useApp(state => state.synced && !state.pendingBaselines?.includes(hostId ?? "") && (state.unified && hostId
     ? state.unifiedHosts.some(host => host.id === hostId && host.included && host.state === "online") : state.link === "online"));
   const inFlight = useRef(false);
@@ -88,7 +90,7 @@ export function AlertActions({
       setBusy(false);
     }
   };
-  const card = proactiveSurface({ alert, title, body, deadlineAt, canReply: active && canChat, sent, act });
+  const card = proactiveSurface({ alert, title, body, deadlineAt, canReply: active && access !== "none", sent, act });
 
   const toggleWhy = async () => {
     const next = !whyOpen;
@@ -201,7 +203,13 @@ export function AlertActions({
     </View>
   );
   return <A2uiSurface rich chatId={chatId ?? ""} panel="markdown" surface={card.surface} onAction={card.onAction}
-    localCard={(node, error) => {
+    localBusy={busy} localActionPending={() => inFlight.current}
+    localCard={(node, error, setError) => {
+      const control = (action: "later" | "discuss") => {
+        if (inFlight.current) return;
+        setError("");
+        void attempt(act(action));
+      };
       const content = <>
         <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: Math.max(116, Math.min(360, height * 0.42)) }}
           contentContainerStyle={{ gap: space.sm }}>
@@ -220,19 +228,19 @@ export function AlertActions({
         </ScrollView>
         {(active || (showActions && canDiscuss)) && <View style={{ flexShrink: 0, gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, paddingTop: space.md }}>
           {!!error && !card.chosen && <T color="danger" variant="footnote" accessibilityRole="alert">{error}</T>}
-          {!!card.replies.length && <View style={{ flexDirection: "row", gap: space.sm }} pointerEvents={busy ? "none" : "auto"}>
+          {!!card.replies.length && <View style={{ flexDirection: "row", gap: space.sm }}>
             {card.replies.map(({ id }) => <View key={id} style={{ flex: 1, minWidth: 0 }}>{node(id)}</View>)}
           </View>}
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 }}>
             {card.chosen ? <>
               <Check size={16} color={colors.muted} />
               <T variant="footnote" color="muted" accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}>{card.chosen === "later" ? ALERT.held : card.selected || ALERT.taken}</T>
-            </> : active && <Tap accessibilityRole="button" accessibilityLabel={ALERT.later} disabled={busy} onPress={() => void attempt(act("later"))}
+            </> : active && <Tap accessibilityRole="button" accessibilityLabel={ALERT.later} disabled={busy} onPress={() => control("later")}
               style={{ flexDirection: "row", minHeight: 44, alignItems: "center", gap: space.sm, paddingHorizontal: space.xs }}>
               <Clock size={16} color={colors.ink2} /><T variant="subhead" color="ink2" weight="600">{ALERT.later}</T>
             </Tap>}
             <View style={{ flex: 1 }} />
-            {canDiscuss && <IconButton label="Discuss" icon={MessageCircle} variant="soft" size={44} disabled={busy} onPress={() => void attempt(act("discuss"))} />}
+            {canDiscuss && <IconButton label="Discuss" icon={MessageCircle} variant="soft" size={44} disabled={busy} onPress={() => control("discuss")} />}
           </View>
         </View>}
       </>;

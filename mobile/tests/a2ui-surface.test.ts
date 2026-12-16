@@ -231,19 +231,25 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   const calls = makeCalls();
   const views = loadSurface(calls);
   const choices: string[][] = [], drafts: unknown[] = [];
+  const discussion = Promise.withResolvers<string>();
   const api = {
-    proactiveAct: async (...args: string[]) => { choices.push(args); return args[2] === "later" ? { until: 42 } : { chatId: "work" }; },
+    proactiveAct: async (...args: string[]) => {
+      if (args[2] === "take") throw Error("Disconnected during send");
+      choices.push(args);
+      return args[2] === "later" ? { until: 42 } : { chatId: "work" };
+    },
     proactiveTrace: async () => null,
   };
-  const state = { synced: true, link: "online", parts: {} };
+  const state = { synced: true, link: "online", parts: { meta: { you: { kind: "owner" } } }, unified: false, pairing: { serverId: "primary" }, unifiedHosts: [] };
+  const secondary: { parts: { meta?: { you: { kind: string } } } } = { parts: {} };
   const imports = {
     "@/features/chat/A2uiSurface": views, "./A2uiSurface": views, "../chat/A2uiSurface": views,
     "@/features/chat/navigate": { openChat: (id: string) => calls.openedChats.push(id) },
     "@/features/chat/split": { keepDraft: (...args: unknown[]) => drafts.push(args) },
     "@/state/store": { useApp: (get: (s: typeof state) => unknown) => get(state) },
-    "@/state/link": { api, attempt: (work: Promise<unknown>) => work, startBotThread: async () => "new", boundApi: () => ({ api, isCurrent: () => true }) },
+    "@/state/link": { api, attempt: (work: Promise<unknown>) => work, startBotThread: () => discussion.promise, hostView: () => secondary, boundApi: () => ({ api, isCurrent: () => true }) },
     "@/state/hooks": { useHostCapability: () => true, useHostMember: () => false, useCan: () => true },
-    "@/state/unified": { hostOfId: () => "local" },
+    "@/state/unified": { hostOfId: () => state.unified ? "secondary" : "primary" },
     "@/ui": { ...decisionKit(), MessageHold: "MessageHold", Button: "Button", BotAvatar: "BotAvatar", IconButton: "IconButton", T: "T", Tap: "Tap", radius: {}, space: {}, lift: () => ({}), useTheme: () => ({ colors: {} }) },
     "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 568, width: 320 }) },
     "lucide-react-native": new Proxy({}, { get: (_, name) => String(name) }), "expo-web-browser": {}, "expo-router": {}, "react-native-reanimated": {},
@@ -277,7 +283,18 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   assert.equal(scroll.findAllByType("Markdown" as never).length, 1);
   assert.equal(scroll.findAllByType("Button" as never).length, 0);
   assert.equal(scroll.findAllByProps({ accessibilityLabel: "Not Now" }).length + scroll.findAllByProps({ label: "Discuss" }).length, 0);
-  await press({ label: "Discuss" });
+  await press({ title: "Find flights" });
+  assert.equal(tree().findByProps({ accessibilityRole: "alert" }).props.children, "Disconnected during send");
+  const reply = tree().findByProps({ title: "Check gates" }).props.onPress;
+  await act(async () => {
+    tree().findByProps({ label: "Discuss" }).props.onPress();
+    reply(); // A queued touch before React commits the disabled buttons.
+  });
+  assert.equal(tree().findAllByProps({ title: "Sent" }).length, 0);
+  assert.equal(tree().findByProps({ title: "Check gates" }).props.disabled, true);
+  await act(async () => discussion.resolve("new"));
+  assert.equal(tree().findAllByProps({ accessibilityRole: "alert" }).length, 0);
+  assert.equal(tree().findByProps({ title: "Check gates" }).props.disabled, false);
   assert.deepEqual(drafts, [["new", { quote: "Flight change\n\nCheck the new times." }]]);
   assert.deepEqual(choices, []);
   await press({ title: "Check gates" });
@@ -297,6 +314,17 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   assert.match(tree().findByProps({ accessibilityLiveRegion: "polite" }).props.children, /Back in a day/);
   assert.deepEqual(calls.openedChats, ["new", "work"]);
   assert.deepEqual(calls.actions, []);
+  state.unified = true;
+  await act(async () => screen.root.update(el(ItemCard, { key: "remote", item })));
+  assert.equal(tree().findAllByProps({ label: "Discuss" }).length, 0, "no owner privileges while the second host loads");
+  assert.equal(tree().findAllByProps({ title: "Review" }).length, 0);
+  secondary.parts.meta = { you: { kind: "member" } };
+  await act(async () => screen.root.update(el(ItemCard, { key: "remote", item: { ...item } })));
+  assert.equal(tree().findAllByProps({ label: "Discuss" }).length, 0, "wait for member grants");
+  secondary.parts.meta = { you: { kind: "owner" } };
+  await act(async () => screen.root.update(el(ItemCard, { key: "remote", item: { ...item } })));
+  assert.equal(tree().findAllByProps({ label: "Discuss" }).length, 1, "show the bubble once ownership is known");
+  assert.deepEqual(calls.openedChats, ["new", "work"]);
 });
 
 test("a live event form owns one sheet outside recycled rows and preserves edits on reopening", async t => {
