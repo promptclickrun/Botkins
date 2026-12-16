@@ -4836,7 +4836,7 @@ export class Workflows {
       }),
       defineTool("workflow_create", {
         family: "workflows",
-        shortDescription: "Create an event-based Workflow instead of polling: native event or schedule, condition, agent only on yes.",
+        shortDescription: "Create a workflow to run steps on events (GitHub, chat, tasks, webhooks) instead of polling, or schedule a condition and ask a bot only on yes.",
         description:
           "Create a Workflow. Use native events instead of polling, or schedule → condition → agent only on 'yes'. Rejects broken {{field}} references. GitHub fields: event, repository, number, author, author_association, labels, base_branch, head_branch, review_state, check_conclusion, mention. " +
           "Agent credentials: config.credentials [{id, destinations}] after find_saved_credentials; owner approves first.",

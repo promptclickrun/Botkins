@@ -3124,7 +3124,7 @@ export class Tasks {
     return [
       tool(
         "task_create",
-        "Create a Task Board job or Epic (not an in-chat update_plan checklist); status \"ready\" with a bot assignee automatically starts background work in its own chat once that bot has room, while \"later\" queues it or a person assignee lands it in their Inbox. " +
+        "Create a Task Board job for a bot or person, or create an Epic to group related tasks (not an in-chat update_plan checklist). A bot assigned a \"ready\" task starts background work when it has room. Use \"later\" to queue it. A person's task goes to their Inbox. " +
           "Set kind \"epic\" to create an effort-wide Epic (with optional target_date) that child tasks roll under via parent, with its own dedicated orchestration chat so reviews never stall behind a busy main chat. " +
           "Assign Actor roles: assignee (bot or person), orchestrator (bot or person, defaults from epic), reviewers (array of bots/people) and review_rule (\"all\" or \"any\"). Legacy bot, reviewer, and review params remain accepted. " +
           "Set project (name or id) to associate a task or Epic with a project. Tasks added during a routine or another task wait in Later by default; an owner-approved routine with ready-task opt-in may create a \"ready\" task assigned to a bot.",
