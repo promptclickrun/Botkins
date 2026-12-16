@@ -16,7 +16,10 @@ internal data class Item(
   val at: Long?,
   val until: Long?,
   val url: String?,
-  val aisle: String?
+  val aisle: String?,
+  val high: Double? = null,
+  val low: Double? = null,
+  val condition: String? = null
 ) {
   val expires: Long? get() = until ?: at
   fun upcoming(now: Long) = at != null && (until ?: at) >= at && (until ?: at) > now
@@ -39,19 +42,28 @@ internal class SavedWidget(val token: String, private val entry: JSONObject) {
   val chatId = data.getString("chatId")
   val title = data.getString("title")
   val kind = data.getString("kind")
-  val size = data.getString("size")
+  val size = data.text("tabletSize") ?: data.getString("size")
   val style = data.getString("style")
   val source = data.text("source")
   val updatedAt = data.getLong("updatedAt")
   val local = entry.getJSONObject("local")
-  /** Custom artwork (WidgetArt.kt), when the bot drew one and this build can read it. */
-  val art by lazy { WidgetArt.from(data.optJSONObject("art")) }
+  fun art(family: String): WidgetArt? {
+    val root = data.optJSONObject("art") ?: return null
+    return WidgetArt.from(root.optJSONObject(family)) ?: WidgetArt.from(root)
+  }
+  /** A plain ink widget follows the system's light and dark mode. */
+  val adaptive = data.opt("adaptive") == true
+  val unit = data.text("unit")?.takeIf { it.length <= 12 }
+  /** A progress widget's target and how it draws it. */
+  val goal = data.optDouble("goal").takeIf { it.isFinite() && it > 0 }
+  val shape = data.text("shape") ?: "ring"
   fun snapshot() = entry.toString()
   val items = data.getJSONArray("items").let { rows ->
     List(rows.length()) { index ->
       val row = rows.getJSONObject(index)
       Item(row.getString("label"), row.text("detail"), row.opt("value") as? Number,
-        row.millis("at"), row.millis("until"), row.text("url"), row.text("aisle"))
+        row.millis("at"), row.millis("until"), row.text("url"), row.text("aisle"),
+        row.optDouble("high").takeIf(Double::isFinite), row.optDouble("low").takeIf(Double::isFinite), row.text("condition"))
     }
   }
 
@@ -151,12 +163,12 @@ internal class WidgetCatalog(private val root: JSONObject = JSONObject()) {
   private fun displayData(raw: JSONObject): JSONObject {
     require(raw.text("id") != null && raw.text("chatId") != null) { "Missing widget identity." }
     val widget = JSONObject(raw, arrayOf("id", "chatId", "title", "kind", "size", "style", "source",
-      "showJoin", "showNotes", "updatedAt", "everyMinutes", "stale", "revision"))
+      "showJoin", "showNotes", "updatedAt", "everyMinutes", "stale", "revision", "adaptive", "goal", "shape", "unit", "tabletSize"))
     val rows = raw.getJSONArray("items")
     val items = JSONArray()
     for (i in 0 until rows.length()) {
       val row = rows.getJSONObject(i)
-      val item = JSONObject(row, arrayOf("label", "value", "at", "until", "aisle"))
+      val item = JSONObject(row, arrayOf("label", "value", "at", "until", "aisle", "high", "low", "condition"))
       if (raw.opt("showNotes") == true) item.put("detail", row.text("detail"))
       if (raw.optString("kind") == "agenda" && raw.opt("showJoin") == true) {
         item.put("url", row.text("url")?.takeIf(::https))

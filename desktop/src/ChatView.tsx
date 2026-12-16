@@ -2880,6 +2880,8 @@ function ChatViewBody({
           key={gallery.items.map((g) => g.item.id).join(",") + ":" + gallery.index}
           items={gallery.items}
           initialIndex={gallery.index}
+          chatId={chat.id}
+          revision={artifactRevision}
           host={hostId ?? ""}
           remote={remoteHost}
           onClose={() => setGallery(undefined)}

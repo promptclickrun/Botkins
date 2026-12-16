@@ -23,6 +23,8 @@ import { MOD } from "./places";
 import HtmlFrame from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
 import { type ArtifactPick, isHtmlFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
+import { loadPictureUrl, loadThumbnailUrl, mediaKey } from "./artifactUrls";
+import { INLINE_PICTURE_MAX } from "./mediaParts";
 import { ScreenPanel } from "./ScreenSettings";
 import { BrowserButton, ComputerScreenGate } from "./ComputerScreen";
 import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
@@ -288,7 +290,7 @@ export default function Studio({
     if (!preview) return;
     setMade(undefined);
     setPicked(ARTIFACTS);
-  }, [preview?.item.id, preview?.local]);
+  }, [preview]);
   const showFiles = filesOffered(state);
   const tabs: { id: string; title: string; icon?: typeof File; panel?: PanePanel }[] = [
     ...(group ? [] : [{ id: DETAILS, title: "Thread" }]),
@@ -645,7 +647,7 @@ export default function Studio({
         {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={made ? { item: made, local: false } : preview} /></Body>}
         {front === FILES && (
           <Body chatId={chat.id} id={FILES} className="files">
-            <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview key={item.id} item={item} local={false} />} />
+            <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview item={item} host={state.remote?.using?.id ?? ""} local={false} />} />
           </Body>
         )}
         {front === COMPUTER && (
@@ -695,7 +697,6 @@ const readableTime = (time: number) => Number.isFinite(time) && time > 0 ? new I
 const artifactApi = () => window.botkins;
 const artifactList = (input: Parameters<typeof window.botkins["artifacts.list"]>[0]) => window.botkins["artifacts.list"](input);
 const artifactRead = (id: string, options?: { offset?: number; length?: number }) => window.botkins["artifacts.read"](id, options);
-const artifactThumbnail = (id: string, options?: { size?: number }) => window.botkins["artifacts.thumbnail"](id, options);
 /** The first page of each artifact view opened (the top, or a folder), so going back or in again shows at once. */
 const artifactPages = new FolderCache<{ items: Artifact[]; cursors: Record<string, string | null> }>(100);
 let artifactPagesFor = "";
@@ -719,7 +720,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   const selected = pick.item;
   const selectedLocal = pick.local;
   const setSelected = (item: Artifact | null, local?: boolean) => setPick((now) => pickArtifact(now, item, local));
-  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const host = state.remote?.using?.id ?? "";
   const [error, setError] = useState("");
   const [nextCursors, setNextCursors] = useState<Record<string, string | null>>({});
   const [contextMenu, setContextMenu] = useState<{ item: Artifact; x: number; y: number } | null>(null);
@@ -767,6 +768,14 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
         const page = await firstPage(folder?.id);
         if (sequence !== request.current) return;
         setItems(page.items);
+        // Keep an open preview in step with a refreshed list, even when its ID didn't change.
+        setPick((current) => {
+          const picked = current.item;
+          if (!picked) return current;
+          const updated = page.items.find((item) => item.id === picked.id)
+            ?? page.items.find((item) => item.botId === picked.botId && item.path === picked.path);
+          return updated ? pickArtifact(current, updated) : current;
+        });
         setNextCursors(page.cursors);
       } else {
         const pageBotIds = botIds.filter((botId) => !!nextCursors[botId]);
@@ -794,16 +803,15 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
     prefetcher.hover(item.id, () => void artifactPages.prefetch(viewKey(item.id), () => firstPageOf(item.id)));
   };
   useEffect(() => { setFolder(null); setPick({ item: null, local: false, localIds: new Set() }); setNextCursors({}); }, [bot.id, chat.id, scope, kind]);
-  useEffect(() => { void reload(); }, [bot.id, chat.id, scope, kind, folder?.id, state.artifacts?.revision]);
+  useEffect(() => { void reload(); }, [bot.id, chat.id, scope, kind, folder?.id, host, state.artifacts?.revision]);
   useEffect(() => {
     if (!preview) return;
     setSelected(preview.item, preview.local);
-    setItems((old) => old.some((item) => item.id === preview.item.id) ? old : [preview.item, ...old]);
+    setItems((old) => old.some((item) => item.id === preview.item.id)
+      ? old.map((item) => item.id === preview.item.id ? preview.item : item)
+      : [preview.item, ...old]);
     setFolder(null);
-  }, [preview?.item.id, preview?.local]);
-  useEffect(() => {
-    for (const item of items.filter((i) => (i.kind === "image" || i.kind === "video" || i.mime === "application/pdf") && !thumbs[i.id])) artifactThumbnail(item.id, { size: 160 }).then((image) => image && setThumbs((old) => ({ ...old, [item.id]: `data:${image.mime};base64,${image.data}` }))).catch(() => {});
-  }, [items]);
+  }, [preview?.item, preview?.local]);
   const enterFolder = (item: Artifact) => { setSelected(item); setFolder(item); };
   // A file on another computer is copied here to open or save; its path means nothing on this one.
   const elsewhere = (item: Artifact) => !!state.remote?.using || item.id.startsWith("rh~");
@@ -819,10 +827,11 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   const hasMore = botIds.some((botId) => !!nextCursors[botId]);
   const rows = items.map((item) => (
     <ArtifactRow
-      key={item.id}
+      key={mediaKey(item, host, pick.localIds.has(item.id))}
       item={item}
       selected={selected?.id === item.id}
-      thumbnail={thumbs[item.id]}
+      host={host}
+      local={pick.localIds.has(item.id)}
       onSelect={() => item.kind === "folder" ? enterFolder(item) : setSelected(item)}
       onHover={item.kind === "folder" ? (on) => (on ? prefetch(item) : prefetcher.leave(item.id)) : undefined}
       onOpen={() => open(item)}
@@ -862,7 +871,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       {folder && <button type="button" className="artifact-back" onClick={() => setFolder(null)}>‹ All artifacts <span>{folder.name}</span></button>}
       {error ? <p className="pane-empty">{error}</p> : loading && !items.length ? <LoadingGrid compact label={folder ? "Opening " + folder.name : "Loading artifacts"} /> : !items.length ? <p className="pane-empty">{folder ? "Nothing in this folder." : "No artifacts yet."}</p> : <ul className="artifact-list">{rows}</ul>}
       {hasMore && <button type="button" className="artifact-more" onClick={() => void reload(false)}>Load more</button>}
-      {selected && selected.kind !== "folder" && <ArtifactPreview item={selected} thumbnail={thumbs[selected.id]} local={selectedLocal} />}
+      {selected && selected.kind !== "folder" && <ArtifactPreview item={selected} host={host} local={selectedLocal} />}
       {contextMenu && (
         <ArtifactMenu
           menu={contextMenu}
@@ -878,8 +887,15 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   );
 }
 
-function ArtifactRow({ item, selected, thumbnail, onSelect, onHover, onOpen, onReveal, onSave, onChat, onProject, onContextMenu }: { item: Artifact; selected: boolean; thumbnail?: string; onSelect: () => void; onHover?: (on: boolean) => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onChat?: () => void; onProject?: () => void; onContextMenu: (event: React.MouseEvent<HTMLLIElement>) => void }) {
+function ArtifactRow({ item, selected, host, local, onSelect, onHover, onOpen, onReveal, onSave, onChat, onProject, onContextMenu }: { item: Artifact; selected: boolean; host: string; local: boolean; onSelect: () => void; onHover?: (on: boolean) => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onChat?: () => void; onProject?: () => void; onContextMenu: (event: React.MouseEvent<HTMLLIElement>) => void }) {
   const Icon = artifactIcon(item);
+  const [thumbnail, setThumbnail] = useState<string | null>(null);
+  useEffect(() => {
+    if (item.kind !== "image" && item.kind !== "video" && item.mime !== "application/pdf") return;
+    let live = true;
+    void loadThumbnailUrl(item, host, local, 160).then((url) => { if (live) setThumbnail(url); });
+    return () => { live = false; };
+  }, [item, host, local]);
   return <li className={selected ? "selected" : ""} onDoubleClick={onOpen} onContextMenu={onContextMenu}>
     <button type="button" className="artifact-row" onClick={onSelect} onPointerEnter={onHover && (() => onHover(true))} onPointerLeave={onHover && (() => onHover(false))} onFocus={onHover && (() => onHover(true))} onBlur={onHover && (() => onHover(false))}>
       {thumbnail ? <img src={thumbnail} alt="" className="artifact-thumb" /> : <Icon size={22} aria-hidden="true" className="artifact-icon" />}
@@ -933,6 +949,7 @@ async function readPreviewBytes(item: Artifact, local: boolean, limit = item.siz
     const reply = local
       ? await window.botkins.previewChatPath(item.path, { offset, length })
       : await artifactRead(item.id, { offset, length });
+    if (item.version && reply.artifact.version !== item.version) throw new Error("The file changed. Open it again.");
     const binary = atob(reply.data);
     const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
     chunks.push(bytes);
@@ -957,6 +974,7 @@ function PagePreview({ item, local }: { item: Artifact; local: boolean }) {
     setRead(undefined);
     void readWholePage(async (offset, length) => {
       const reply = local ? await window.botkins.previewChatPath(item.path, { offset, length }) : await artifactRead(item.id, { offset, length });
+      if (item.version && reply.artifact.version !== item.version) throw new Error("The file changed. Open it again.");
       return { data: Uint8Array.from(atob(reply.data), (character) => character.charCodeAt(0)), nextOffset: reply.nextOffset };
     })
       .then(async ({ bytes, whole }) => {
@@ -1004,9 +1022,10 @@ function PagePreview({ item, local }: { item: Artifact; local: boolean }) {
   );
 }
 
-function ArtifactPreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: string; local: boolean }) {
-  if (isHtmlFile(item)) return <PagePreview item={item} local={local} />;
-  return <FilePreview item={item} thumbnail={thumbnail} local={local} />;
+function ArtifactPreview({ item, host, local }: { item: Artifact; host: string; local: boolean }) {
+  const key = mediaKey(item, host, local);
+  if (isHtmlFile(item)) return <PagePreview key={key} item={item} local={local} />;
+  return <FilePreview key={key} item={item} host={host} local={local} />;
 }
 
 /** How much of a text file a preview reads: one piece. More is cut, and the preview says so. */
@@ -1032,47 +1051,29 @@ function TextPreview({ item, text, shown }: { item: Artifact; text: string; show
   );
 }
 
-function FilePreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: string; local: boolean }) {
+function FilePreview({ item, host, local }: { item: Artifact; host: string; local: boolean }) {
   const [text, setText] = useState<{ text: string; shown: number }>();
   const [mediaData, setMediaData] = useState<string>();
-  const [previewThumbnail, setPreviewThumbnail] = useState<string | undefined>(thumbnail);
   const [imageData, setImageData] = useState<string>();
   const [previewError, setPreviewError] = useState(false);
   useEffect(() => {
     let disposed = false;
     let mediaUrl: string | undefined;
-    let imageUrl: string | undefined;
     setText(undefined);
     setMediaData(undefined);
-    setPreviewThumbnail(thumbnail);
     setImageData(undefined);
     setPreviewError(false);
     const textLike = isTextFile(item);
     if (item.kind === "image" || item.mime === "application/pdf") {
-      const fallbackImage = () => {
-        if (item.kind !== "image") {
-          setPreviewError(true);
-          return;
-        }
-        void readPreviewBytes(item, local, 8 * 1024 * 1024).then((bytes) => {
-          if (disposed) return;
-          imageUrl = URL.createObjectURL(new Blob([bytes], { type: item.mime }));
-          setImageData(imageUrl);
-        }, () => { if (!disposed) setPreviewError(true); });
-      };
-      const requestThumbnail = local
-        ? window.botkins.thumbnailChatPath(item.path, 160)
-        : artifactThumbnail(item.id, { size: 160 });
-      void requestThumbnail.then((image) => {
+      void loadThumbnailUrl(item, host, local, 160).then(async (thumbnail) => {
         if (disposed) return;
-        if (image) {
-          setPreviewThumbnail(`data:${image.mime};base64,${image.data}`);
-          return;
-        }
-        // A native thumbnail is preferred, but an indexed image can still have a
-        // useful bounded fallback when the platform cannot make one.
-        fallbackImage();
-      }, () => { if (!disposed) fallbackImage(); });
+        // Headless hosts may not provide thumbnails. Reuse the bounded chat picture in that case.
+        const fallback = item.kind === "image" && item.size != null && item.size <= INLINE_PICTURE_MAX;
+        const image = thumbnail ?? (fallback ? await loadPictureUrl(item, host, local) : null);
+        if (disposed) return;
+        if (image) setImageData(image);
+        else setPreviewError(true);
+      });
     } else if (item.kind === "video" || item.kind === "audio") {
       void window.botkins.artifactMedia(item.id, local ? item.path : undefined).then((url) => {
         if (disposed) {
@@ -1090,10 +1091,9 @@ function FilePreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: s
     return () => {
       disposed = true;
       if (mediaUrl) void window.botkins.closeArtifactMedia(mediaUrl).catch(() => {});
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
     };
-  }, [item.id, item.path, item.mime, item.kind, item.name, local, thumbnail]);
-  if (item.kind === "image" || item.mime === "application/pdf") return <div className="artifact-preview">{imageData ? <img src={imageData} alt={item.name} className="artifact-preview-image" /> : previewThumbnail ? <img src={previewThumbnail} alt={item.name} className="artifact-preview-image" /> : <p>{previewError ? "Preview unavailable." : "Loading preview…"}</p>}</div>;
+  }, [item.id, item.path, item.mime, item.kind, item.name, local, host]);
+  if (item.kind === "image" || item.mime === "application/pdf") return <div className="artifact-preview">{imageData ? <img src={imageData} alt={item.name} className="artifact-preview-image" /> : <p>{previewError ? "Preview unavailable." : "Loading preview…"}</p>}</div>;
   if (item.kind === "video") return <div className="artifact-preview">{mediaData ? <video controls preload="metadata" src={mediaData} className="artifact-preview-media" /> : <p>{previewError ? "Preview unavailable." : "Loading video preview…"}</p>}</div>;
   if (item.kind === "audio") return <div className="artifact-preview">{mediaData ? <audio controls preload="metadata" src={mediaData} /> : <p>{previewError ? "Preview unavailable." : "Loading audio preview…"}</p>}</div>;
   if (!isTextFile(item)) return <div className="artifact-preview"><p>Preview opens in the default app.</p></div>;

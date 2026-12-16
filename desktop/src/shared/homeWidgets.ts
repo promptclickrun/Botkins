@@ -2,6 +2,9 @@ import type { WidgetArt } from "./widgetArt.ts";
 
 export type WidgetItem = {
   label: string;
+  low?: number;
+  high?: number;
+  condition?: "sun" | "partly-cloudy" | "cloud" | "rain" | "storm" | "snow" | "fog" | "wind";
   detail?: string;
   value?: number;
   at?: number;
@@ -21,7 +24,7 @@ export type WidgetIcon = {
 export type WidgetOptions = {
   icon?: WidgetIcon | null;
   title: string;
-  size: "small" | "medium" | "large";
+  size: "small" | "medium" | "large" | "extraLarge" | "tall";
   style: "coast" | "ink" | "meadow" | "lilac";
   showNotes: boolean;
   showJoin: boolean;
@@ -35,7 +38,12 @@ export type HomeWidget = WidgetOptions & {
   id: string;
   chatId: string;
   updatedAt: number;
-  kind: "agenda" | "metric" | "score" | "list" | "groceries";
+  kind: "agenda" | "metric" | "score" | "list" | "groceries" | "forecast" | "progress";
+  adaptive?: boolean;
+  tabletSize?: "extraLarge" | "tall";
+  unit?: string;
+  goal?: number;
+  shape?: "bar" | "ring" | "marks";
   items: WidgetItem[];
   source?: string;
   stale?: boolean;

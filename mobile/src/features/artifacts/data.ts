@@ -18,6 +18,7 @@ import { onComputerChange, showToast, useApp } from "@/state/store";
 import type { PathLinks } from "@/ui";
 import { FolderCache } from "../files/folderCache";
 import { readWholePage } from "../../../../desktop/src/shared/htmlFile";
+import { artifactKey, artifactSlot, artifactVersion } from "../../../../desktop/src/shared/artifactVersion";
 import { type Filter, inFilter, inlineOriginal, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, uniquePaths } from "./logic";
 import { isGif } from "../../../../desktop/src/shared/chatGif";
 
@@ -206,38 +207,39 @@ export function useArtifactList({ botId, folder, filter = "all", enabled = true 
 // ---- Thumbnails, kept in memory (a bounded number)
 
 const THUMBS = 120;
-const thumbs = new Map<string, string | null>();
-const thumbsAsked = new Map<string, Promise<string | null>>();
-
-function keepThumb(id: string, uri: string | null) {
-  thumbs.delete(id);
-  thumbs.set(id, uri);
-  if (thumbs.size > THUMBS) thumbs.delete(thumbs.keys().next().value as string);
-}
+let computerGeneration = 0;
+type Thumb = { version: string; uri: string | null; result: Promise<string | null> };
+const thumbs = new Map<string, Thumb>();
 
 /** The size of a list's small picture, and of the one a message draws in place (the largest the computer makes). */
 const THUMB = 160;
 const THUMB_LARGE = 512;
-const thumbKey = (id: string, size: number) => (size === THUMB ? id : id + ":" + size);
+const thumbSlot = (item: Artifact, size: number) => size + "\u0000" + artifactSlot(item);
 
-/** A picture's or a video's small picture, as a data uri; null when the computer has none (a host with no display makes none). */
-export function loadThumbnail(id: string, size = THUMB): Promise<string | null> {
-  const key = thumbKey(id, size);
-  if (thumbs.has(key)) return Promise.resolve(thumbs.get(key) ?? null);
-  let asking = thumbsAsked.get(key);
-  if (!asking) {
-    asking = thumbGate(() => api["artifacts.thumbnail"](id, { size }))
+/** The small picture as a data URI, or null when the computer has none. */
+export function loadThumbnail(item: Artifact, size = THUMB): Promise<string | null> {
+  const slot = thumbSlot(item, size);
+  const version = artifactVersion(item);
+  const held = thumbs.get(slot);
+  if (held?.version === version) return held.result;
+  const computer = computerGeneration;
+  // A late response can only update its own entry, never the replacement's.
+  const entry: Thumb = {
+    version, uri: null,
+    result: thumbGate(async () => computer === computerGeneration ? api["artifacts.thumbnail"](item.id, { size }) : null)
       .then((thumb) => {
-        const uri = thumb && typeof thumb.data === "string" && /^image\/[\w.+-]+$/.test(thumb.mime) ? "data:" + thumb.mime + ";base64," + thumb.data : null;
-        keepThumb(key, uri);
-        return uri;
+        if (thumb && typeof thumb.data === "string" && /^image\/[\w.+-]+$/.test(thumb.mime)) entry.uri = "data:" + thumb.mime + ";base64," + thumb.data;
+        return entry.uri;
       })
-      // A failed one is not kept, so it is asked again next time.
-      .catch(() => null)
-      .finally(() => thumbsAsked.delete(key));
-    thumbsAsked.set(key, asking);
-  }
-  return asking;
+      .catch(() => {
+        if (thumbs.get(slot) === entry) thumbs.delete(slot);
+        return null;
+      }),
+  };
+  thumbs.delete(slot);
+  thumbs.set(slot, entry);
+  if (thumbs.size > THUMBS) thumbs.delete(thumbs.keys().next().value!);
+  return entry.result;
 }
 
 /**
@@ -248,50 +250,51 @@ export function loadThumbnail(id: string, size = THUMB): Promise<string | null> 
  */
 export function useInlinePicture(artifact: Artifact, visible = true) {
   const can = useCapability("artifacts-v1");
-  const [state, setState] = useState<{ id: string; uri: string | null; settled: boolean; original?: boolean }>({ id: artifact.id, uri: null, settled: false });
-  const latest = useRef(artifact);
-  useEffect(() => {
-    latest.current = artifact;
-  });
-  const { id, kind } = artifact;
+  const [state, setState] = useState<{ key: string; uri: string | null; settled: boolean; original?: boolean }>();
+  const key = artifactKey(artifact);
+  const { kind } = artifact;
   const size = artifact.size ?? 0;
   const gif = isGif(artifact);
   const load = !gif || visible;
   useEffect(() => {
     if (!can || (kind !== "image" && !gif) || !load) return;
     let live = true;
-    void loadThumbnail(id, THUMB_LARGE).then(async (thumb) => {
-      if (!live) return;
+    const computer = computerGeneration;
+    void loadThumbnail(artifact, THUMB_LARGE).then(async (thumb) => {
+      if (!live || computer !== computerGeneration) return;
       const whole = inlineOriginal(size, !!thumb, gif);
-      setState({ id, uri: thumb, settled: !whole });
+      setState({ key, uri: thumb, settled: !whole });
       if (!whole) return;
-      const file = await download(latest.current).catch(() => null);
-      if (live) setState({ id, uri: file ?? thumb, settled: true, original: !!file });
+      const file = await download(artifact).catch(() => null);
+      if (live) setState({ key, uri: file ?? thumb, settled: true, original: !!file });
     });
     return () => {
       live = false;
     };
-  }, [can, id, kind, size, gif, load]);
+  }, [can, key, kind, size, gif, load]);
   if (!can || (kind !== "image" && !gif)) return { uri: null, settled: true, original: false };
-  return state.id === id ? state : { uri: null, settled: false, original: false };
+  return state?.key === key ? state : { uri: null, settled: false, original: false };
 }
 
-/** The thumbnail for an artifact that has one (a picture or a video), once it has loaded. */
-export function useThumbnail(artifact: Pick<Artifact, "id" | "kind">, size = THUMB): string | null {
+/** The thumbnail for an image, video or PDF, once loaded. */
+export function useThumbnail(artifact: Artifact, size = THUMB): string | null {
   const can = useCapability("artifacts-v1");
-  const wanted = can && (artifact.kind === "image" || artifact.kind === "video");
-  const key = thumbKey(artifact.id, size);
+  const wanted = can && (artifact.kind === "image" || artifact.kind === "video" || artifact.mime === "application/pdf");
+  const slot = thumbSlot(artifact, size);
+  const version = artifactVersion(artifact);
+  const key = slot + "\u0000" + version;
   const [loaded, setLoaded] = useState<{ key: string; uri: string | null }>();
   useEffect(() => {
     if (!wanted) return;
     let live = true;
-    void loadThumbnail(artifact.id, size).then((uri) => live && setLoaded({ key, uri }));
+    void loadThumbnail(artifact, size).then((uri) => live && setLoaded({ key, uri }));
     return () => {
       live = false;
     };
   }, [wanted, artifact.id, size, key]);
   if (!wanted) return null;
-  return loaded?.key === key ? loaded.uri : (thumbs.get(key) ?? null);
+  const held = thumbs.get(slot);
+  return loaded?.key === key ? loaded.uri : held?.version === version ? held.uri : null;
 }
 
 // ---- Reading
@@ -310,7 +313,7 @@ export async function readText(id: string): Promise<{ text: string; cut: boolean
 }
 
 /** An HTML file whole, for its rendered preview (the rule is shared with the computer's window). */
-export async function readPage(id: string): Promise<{ text: string; whole: boolean }> {
+export async function readPage(item: Artifact): Promise<{ text: string; whole: boolean }> {
   const partSize = nextTransferChunkBytes({
     route: useApp.getState().route,
     direction: "download",
@@ -318,7 +321,8 @@ export async function readPage(id: string): Promise<{ text: string; whole: boole
     cap: TEXT_LIMIT,
   });
   const { bytes, whole } = await readWholePage(async (offset, length) => {
-    const chunk = await api["artifacts.read"](id, { offset, length });
+    const chunk = await api["artifacts.read"](item.id, { offset, length });
+    if (item.version && chunk.artifact.version !== item.version) throw new Error("The file changed. Open it again.");
     return { data: chunk.data ? unb64u(chunk.data) : new Uint8Array(), nextOffset: chunk.nextOffset };
   }, partSize);
   return { text: fromUtf8(bytes), whole };
@@ -326,38 +330,48 @@ export async function readPage(id: string): Promise<{ text: string; whole: boole
 
 // ---- Downloads into the phone's cache
 
-type Download = { progress: number; uri?: string; error?: string };
-/** Each artifact's download: how far it got, and the local file when it is done. */
-export const useDownloads = create<Record<string, Download>>(() => ({}));
-const running = new Map<string, { stop: boolean }>();
+type Download = { version: string; progress: number; uri?: string; error?: string };
+const useDownloads = create<Record<string, Download>>(() => ({}));
+type Transfer = { version: string; stop: boolean; result: Promise<string> };
+const running = new Map<string, Transfer>();
+
+/** Never render the previous file (or reuse its large-download consent) while effects catch up. */
+export function useDownload(item: Artifact) {
+  const slot = artifactSlot(item);
+  const version = artifactVersion(item);
+  return useDownloads((all) => all[slot]?.version === version ? all[slot] : undefined);
+}
+
+export function cachedUri(item: Artifact) {
+  const done = useDownloads.getState()[artifactSlot(item)];
+  if (done?.uri && done.version === artifactVersion(item)) {
+    try {
+      if (new File(done.uri).exists) return done.uri;
+    } catch {
+      // The OS may have evicted this file.
+    }
+  }
+  return undefined;
+}
+
 // The newest downloads are kept on the phone; older ones are deleted.
 const KEEP_FILES = 16;
-const kept: string[] = [];
+const kept = new Map<string, Directory>();
 const root = () => new Directory(Paths.cache, "botkins-artifacts");
-const folderOf = (id: string) => new Directory(root(), id.replace(/[^\w.-]/g, "_").slice(0, 80) || "file");
+let transferSeq = 0;
 
-function forgetFile(id: string) {
+function discard(folder: Directory | undefined) {
   try {
-    const folder = folderOf(id);
-    if (folder.exists) folder.delete();
+    if (folder?.exists) folder.delete();
   } catch {
     // Already gone.
   }
 }
 
-function keepFile(id: string) {
-  const at = kept.indexOf(id);
-  if (at >= 0) kept.splice(at, 1);
-  kept.push(id);
-  while (kept.length > KEEP_FILES) {
-    const old = kept.shift()!;
-    if (running.has(old)) continue;
-    forgetFile(old);
-    useDownloads.setState((all) => {
-      const { [old]: _, ...rest } = all;
-      return rest;
-    }, true);
-  }
+function evict(slot: string) {
+  discard(kept.get(slot));
+  kept.delete(slot);
+  setDownload(slot, undefined);
 }
 
 const setDownload = (id: string, next: Download | undefined) =>
@@ -372,41 +386,25 @@ const setDownload = (id: string, next: Download | undefined) =>
  * file is never held in memory). Resolves to its `file://` uri. Asked twice, it downloads once.
  */
 export function download(artifact: Artifact): Promise<string> {
-  const done = useDownloads.getState()[artifact.id];
-  if (done?.uri) {
+  const uri = cachedUri(artifact);
+  if (uri) return Promise.resolve(uri);
+  const slot = artifactSlot(artifact);
+  const version = artifactVersion(artifact);
+  const previous = running.get(slot);
+  if (previous && !previous.stop && previous.version === version) return previous.result;
+  if (previous) previous.stop = true;
+  if (kept.has(slot)) evict(slot);
+
+  // Each transfer owns its folder. A replacement gets a fresh native viewer URI and an
+  // older write finishing late cannot delete or append to the replacement's file.
+  const folder = new Directory(root(), `${Date.now()}-${++transferSeq}`);
+  const result = downloadGate(async () => {
     try {
-      if (new File(done.uri).exists) return Promise.resolve(done.uri);
-    } catch {
-      // Download it again.
-    }
-  }
-  if (running.has(artifact.id)) {
-    return new Promise((resolve, reject) => {
-      const stop = useDownloads.subscribe((all) => {
-        const now = all[artifact.id];
-        if (now?.uri) {
-          stop();
-          resolve(now.uri);
-        } else if (!now || now.error) {
-          stop();
-          reject(new Error(now?.error ?? "The download stopped."));
-        }
-      });
-    });
-  }
-  const flag = { stop: false };
-  running.set(artifact.id, flag);
-  setDownload(artifact.id, { progress: 0 });
-  return downloadGate(async () => {
-    const folder = folderOf(artifact.id);
-    const file = new File(folder, cleanFileName(artifact.name, "file"));
-    try {
-      if (flag.stop) throw new Error("Stopped.");
-      if (folder.exists) folder.delete();
+      if (job.stop) throw new Error("Stopped.");
+      const file = new File(folder, cleanFileName(artifact.name, "file"));
       folder.create({ intermediates: true });
       file.create({ overwrite: true });
       let offset: number | null = 0;
-      let got = 0;
       const startRoute = useApp.getState().route;
       let chunkSize = nextTransferChunkBytes({
         route: startRoute,
@@ -415,18 +413,22 @@ export function download(artifact: Artifact): Promise<string> {
         cap: TEXT_LIMIT,
       });
       while (offset !== null) {
-        if (flag.stop) throw new Error("Stopped.");
+        if (job.stop) throw new Error("Stopped.");
         const started = Date.now();
         const chunk = await api["artifacts.read"](artifact.id, { offset, length: chunkSize });
         const rttMs = Math.max(0, Date.now() - started);
-        if (flag.stop) throw new Error("Stopped.");
+        if (job.stop) throw new Error("Stopped.");
+        if (chunk.artifact.version !== artifact.version || chunk.artifact.size !== artifact.size) throw new Error("The file changed. Open it again.");
+        // Check the decoded length without holding a second copy of each chunk in memory.
+        const count = Math.floor(chunk.data.replace(/=+$/, "").length * 3 / 4);
+        const end: number = offset + count;
+        const validEnd = chunk.nextOffset === null ? artifact.size === null || end === artifact.size : count > 0 && chunk.nextOffset === end;
+        if (chunk.offset !== offset || !validEnd) throw new Error("The file couldn't be read.");
         if (chunk.data) await file.write(chunk.data, { encoding: "base64", append: true });
-        got += Math.floor(((chunk.data?.length ?? 0) * 3) / 4);
-        // A computer that hands back the same place again would loop: stop instead.
-        if (chunk.nextOffset !== null && chunk.nextOffset <= offset) throw new Error("The file couldn't be read.");
+        if (job.stop) throw new Error("Stopped.");
         offset = chunk.nextOffset;
         const size = artifact.size ?? 0;
-        setDownload(artifact.id, { progress: size > 0 ? Math.min(1, got / size) : 0 });
+        setDownload(slot, { version, progress: size > 0 ? Math.min(1, end / size) : 0 });
         if (offset !== null) {
           const route = useApp.getState().route;
           const pressure = route === "relay" ? relayPressure().level : 0;
@@ -434,24 +436,29 @@ export function download(artifact: Artifact): Promise<string> {
           await pause(transferYieldMs({ route, rttMs, pressure }));
         }
       }
-      setDownload(artifact.id, { progress: 1, uri: file.uri });
-      keepFile(artifact.id);
+      kept.set(slot, folder);
+      while (kept.size > KEEP_FILES) evict(kept.keys().next().value!);
+      setDownload(slot, { version, progress: 1, uri: file.uri });
       return file.uri;
     } catch (error) {
-      forgetFile(artifact.id);
+      discard(folder);
       const text = errorText(error, "Couldn't download that file.");
-      setDownload(artifact.id, flag.stop ? undefined : { progress: 0, error: text });
+      if (running.get(slot) === job) setDownload(slot, job.stop ? undefined : { version, progress: 0, error: text });
       throw new Error(text);
     } finally {
-      running.delete(artifact.id);
+      if (running.get(slot) === job) running.delete(slot);
     }
   });
+  const job: Transfer = { stop: false, version, result };
+  running.set(slot, job);
+  setDownload(slot, { version, progress: 0 });
+  return result;
 }
 
 /** Stops a download that is under way (leaving the preview). */
-export function stopDownload(id: string) {
-  const flag = running.get(id);
-  if (flag) flag.stop = true;
+export function stopDownload(item: Artifact) {
+  const job = running.get(artifactSlot(item));
+  if (job?.version === artifactVersion(item)) job.stop = true;
 }
 
 /** Puts a picture or a video in the photo library, asking only to add. */
@@ -472,30 +479,26 @@ const resolver = new PathResolver(
   (chatId, known) => useArtifactPaths.setState((links) => ({ byChat: { ...links.byChat, [chatId]: known } })),
 );
 
-// The index changed on the computer: paths it had nothing for are asked again when shown.
+// An already resolved MEDIA: path can now point at new bytes, even under the same ID.
 useApp.subscribe((state, before) => {
   const now = state.parts.revs?.artifacts;
   const was = before.parts.revs?.artifacts;
-  if (now !== undefined && was !== undefined && now !== was) resolver.forgetMissing();
+  if (now !== undefined && now !== was) resolver.refresh();
 });
 
 // Another computer: nothing of the last one is shown.
 onComputerChange(() => {
+  computerGeneration++;
   resolver.reset();
   useArtifactPaths.setState({ byChat: {} });
   seen.clear();
   galleries.clear();
   thumbs.clear();
-  thumbsAsked.clear();
   for (const flag of running.values()) flag.stop = true;
-  kept.length = 0;
+  running.clear();
+  kept.clear();
   useDownloads.setState({}, true);
-  try {
-    const folder = root();
-    if (folder.exists) folder.delete();
-  } catch {
-    // Nothing to delete.
-  }
+  discard(root());
 });
 
 const NO_SPANS: PathSpan[] = [];
@@ -539,7 +542,7 @@ export function useMessageLinks(chatId: string, text: string, active: boolean): 
   const wanted = useMemo(() => uniquePaths(spans), [spans]);
   const wantedKey = wanted.join("\u0000");
   useEffect(() => {
-    if (wantedKey) resolver.want(chatId, wantedKey.split("\u0000"));
+    if (wantedKey) return resolver.watch(chatId, wantedKey.split("\u0000"));
   }, [chatId, wantedKey]);
   // Only a change to what this message's links point at draws it again.
   const key = useArtifactPaths((links) => (spans.length ? linkKey(spans, links.byChat[chatId]) : ""));
@@ -587,7 +590,7 @@ export function useMessageAttachments(
   }, [on, attachments]);
 
   useEffect(() => {
-    if (pathsKey) resolver.want(chatId, pathsKey.split("\u0000"));
+    if (pathsKey) return resolver.watch(chatId, pathsKey.split("\u0000"));
   }, [chatId, pathsKey]);
 
   const matchKey = useArtifactPaths((links) => {
@@ -598,7 +601,7 @@ export function useMessageAttachments(
       .split("\u0000")
       .map((p) => {
         const hit = known[p];
-        return hit ? p + "\u0000" + hit.id : "";
+        return hit ? p + "\u0000" + artifactKey(hit) : "";
       })
       .filter(Boolean)
       .join("\u0001");

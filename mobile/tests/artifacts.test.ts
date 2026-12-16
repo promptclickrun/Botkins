@@ -287,8 +287,8 @@ test("paths are asked 20 at a time, once per chat and path, and a failed call ca
   );
   const many = Array.from({ length: 45 }, (_, n) => "/Users/sam/f" + n + ".txt");
   resolver.want("c1", many.slice(0, 30));
-  resolver.want("c1", many); // the first 30 again: not asked twice
-  resolver.want("c2", many.slice(0, 3));
+  resolver.watch("c1", many); // the first 30 again: not asked twice
+  resolver.watch("c2", many.slice(0, 3));
   assert.equal(calls.length, 0, "gathered, not sent at once");
   const send = run!;
   run = undefined;
@@ -309,21 +309,19 @@ test("paths are asked 20 at a time, once per chat and path, and a failed call ca
   assert.equal(run, undefined);
   assert.equal(calls.length, 0);
 
-  // The index changed: only the paths that had nothing are asked again, at once, without waiting for
-  // a message to want them (a picture recorded just after its reply arrived shows without a restart).
-  resolver.forgetMissing();
-  assert.equal(found.c1?.["/Users/sam/f1.txt"], undefined);
+  // Recheck both missing and resolved paths, keeping the current view until the answer arrives.
+  resolver.refresh();
+  assert.equal(found.c1?.["/Users/sam/f1.txt"], null);
   assert.equal(found.c1?.["/Users/sam/f10.txt"]?.id, "/Users/sam/f10.txt");
   assert.ok(run, "the missing paths are asked again on their own");
   resolver.want("c1", ["/Users/sam/f1.txt", "/Users/sam/f10.txt"]); // already waiting: not asked twice
   run!();
   await new Promise((done) => setImmediate(done));
-  // Each chat asks again for its own missing paths, once each.
+  // Each chat asks again for its own mounted paths, once each.
   const again = calls.filter((call) => call.chatId === "c1").flatMap((call) => call.paths);
   assert.ok(again.includes("/Users/sam/f1.txt"));
-  assert.ok(!again.includes("/Users/sam/f10.txt"), "a path it knows is not asked again");
-  assert.equal(again.length, new Set(again).size, "each missing path once");
-  assert.deepEqual(calls.filter((call) => call.chatId === "c2").flatMap((call) => call.paths).sort(), ["/Users/sam/f1.txt", "/Users/sam/f2.txt"]);
+  assert.deepEqual(again, many);
+  assert.deepEqual(calls.filter((call) => call.chatId === "c2").flatMap((call) => call.paths), many.slice(0, 3));
 
   // A call that fails is forgotten, so the next want asks again.
   calls.length = 0;
@@ -344,6 +342,59 @@ test("paths are asked 20 at a time, once per chat and path, and a failed call ca
   resolver.reset();
   await new Promise((done) => setImmediate(done));
   assert.equal(resolver.known("c4"), undefined);
+});
+
+test("refreshing one batch keeps links from the other batches until they resolve again", async () => {
+  const paths = Array.from({ length: 21 }, (_, i) => `/Users/sam/pic${i}.png`);
+  let version = "first";
+  const last = Promise.withResolvers<Artifact[]>();
+  let known: Known = {};
+  const resolver = new PathResolver((_chat, batch) => {
+    if (version === "next" && batch.length === 1) return last.promise;
+    return Promise.resolve(batch.map((path) => art({ path, version })));
+  }, (_chat, next) => { known = next; }, () => {});
+  resolver.watch("c1", paths);
+  resolver.flush();
+  await Promise.resolve();
+  version = "next";
+  resolver.refresh();
+  resolver.flush();
+  await Promise.resolve();
+  assert.equal(known[paths[0]!]!.version, "next");
+  assert.equal(known[paths[20]!]?.version, "first");
+  last.resolve([art({ version })]);
+  await Promise.resolve();
+  assert.equal(known[paths[20]!]?.version, "next");
+});
+
+test("a re-sent path refreshes mounted links and rejects a late answer from the old revision", async () => {
+  const path = "/Users/sam/report.png";
+  const spans = detectPaths(`MEDIA: ${path}`);
+  const pending: Array<(items: Artifact[]) => void> = [];
+  let known: Known = {};
+  const resolver = new PathResolver((_chat, paths) => {
+    assert.deepEqual(paths, [path]);
+    return new Promise((resolve) => pending.push(resolve));
+  }, (_chat, next) => { known = next; }, () => {});
+  const stop = resolver.watch("c1", [path]);
+  resolver.flush();
+  pending[0]!([art({ path, version: "one" })]);
+  await Promise.resolve();
+  const key = linkKey(spans, known);
+  resolver.refresh();
+  resolver.flush();
+  resolver.refresh();
+  resolver.flush();
+  pending[2]!([art({ path, version: "two" })]);
+  await Promise.resolve();
+  pending[1]!([art({ path, version: "one" })]);
+  await Promise.resolve();
+  assert.notEqual(linkKey(spans, known), key);
+  assert.equal(mediaOf(spans, known)[0]?.version, "two");
+  stop();
+  resolver.refresh();
+  resolver.flush();
+  assert.equal(pending.length, 3, "no requests for offscreen history");
 });
 
 // ---- the calls as a phone's call would arrive at the demo computer
@@ -390,6 +441,8 @@ test("the demo computer lists, pages, filters, opens folders and reads in pieces
   const readme = byName("README.md");
   const head = (await call("artifacts.read", [readme.id, { length: 1 }])) as ArtifactChunk;
   assert.equal(head.artifact.id, readme.id);
+  assert.ok(head.artifact.version);
+  assert.equal(head.artifact.version, readme.version);
   assert.equal(head.offset, 0);
   const whole = (await call("artifacts.read", [readme.id, { offset: 0, length: TEXT_LIMIT }])) as ArtifactChunk;
   assert.equal(Buffer.from(whole.data, "base64").length, readme.size);
@@ -544,7 +597,7 @@ test("MediaCarousel renders a bordered pill bar whose active and inactive dots m
       openMediaGallery: () => {},
       stopDownload: () => {},
       useArtifactList: () => ({ items: [] }),
-      useDownloads: () => undefined,
+      useDownload: () => undefined,
       useInlinePicture: () => ({ uri: null, settled: true }),
       useThumbnail: () => null,
     },
@@ -650,8 +703,7 @@ test("InlineMedia plays videos inline via NativeVideo on tap instead of navigati
       openMediaGallery: (list: Artifact[]) => { galleryOpens.push(list[0]!.id); },
       stopDownload: () => {},
       useArtifactList: () => ({ items: [] }),
-      useDownloads: (sel: (all: Record<string, { progress: number; uri?: string }>) => unknown) =>
-        sel(cachedUri ? { v1: { progress: 1, uri: cachedUri } } : {}),
+      useDownload: () => cachedUri ? { progress: 1, uri: cachedUri } : undefined,
       useInlinePicture: () => ({ uri: null, settled: true }),
       useThumbnail: () => "data:image/jpeg;base64,AA==",
     },

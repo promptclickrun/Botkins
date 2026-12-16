@@ -10,7 +10,8 @@ import { shareLocalFile } from "@/state/files";
 import { useCapability, useMember } from "@/state/hooks";
 import { Button, Group, IconTile, Label, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { stopActiveMobileMedia } from "./activeMedia";
-import { download, openArtifact, openArtifactList, openMediaGallery, reviewRecipeAttachment, stopDownload, useArtifactList, useDownloads, useInlinePicture, useThumbnail } from "./data";
+import { download, openArtifact, openArtifactList, openMediaGallery, reviewRecipeAttachment, stopDownload, useArtifactList, useDownload, useInlinePicture, useThumbnail } from "./data";
+import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { clampVideoRatio, isVisualMedia, type PreviewKind, previewKind, rowLine, sizeWords } from "./logic";
 import { NativeVideo } from "./NativeVideo";
 import { GifControl, useGifMotion } from "../chat/GifMedia";
@@ -77,7 +78,7 @@ function InlineVideoCard({
 }) {
   const { colors } = useTheme();
   const poster = useThumbnail(artifact, 512);
-  const state = useDownloads((all) => all[artifact.id]);
+  const state = useDownload(artifact);
   const [armed, setArmed] = useState(false);
   const [playError, setPlayError] = useState("");
   const size = sizeWords(artifact.size);
@@ -86,9 +87,7 @@ function InlineVideoCard({
   const startPlay = () => {
     setPlayError("");
     setArmed(true);
-    if (!state?.uri) {
-      void download(artifact).catch(() => {});
-    }
+    void download(artifact).catch(() => {});
   };
 
   const expand = () => {
@@ -237,7 +236,7 @@ function InlineVideoCard({
           </T>
           <Tap
             onPress={() => {
-              stopDownload(artifact.id);
+              stopDownload(artifact);
               setArmed(false);
             }}
             feel="select"
@@ -437,7 +436,7 @@ export function MediaCarousel({
           nestedScrollEnabled
           decelerationRate="fast"
           showsHorizontalScrollIndicator={false}
-          keyExtractor={(item, idx) => item.id + ":" + idx}
+          keyExtractor={(item, idx) => artifactKey(item) + ":" + idx}
           getItemLayout={(_, index) => ({ length: cardWidth, offset: cardWidth * index, index })}
           onMomentumScrollEnd={onScroll}
           onScrollEndDrag={onScroll}
@@ -549,6 +548,7 @@ export function InlineMedia({
   const [room, setRoom] = useState(0);
   const [ratio, setRatio] = useState(4 / 3);
   const [brokenId, setBrokenId] = useState<string>();
+  const key = artifactKey(artifact);
 
   const [videoRatio, setVideoRatio] = useState(16 / 10);
 
@@ -559,6 +559,7 @@ export function InlineMedia({
     return (
       <View style={{ width: "100%", alignItems: align }} onLayout={(event) => setRoom(event.nativeEvent.layout.width)}>
         <InlineVideoCard
+          key={key}
           artifact={artifact}
           width={width}
           height={height}
@@ -569,7 +570,7 @@ export function InlineMedia({
     );
   }
 
-  if (kind !== "image" || brokenId === artifact.id || (picture.settled && !picture.uri)) {
+  if (kind !== "image" || brokenId === key || (picture.settled && !picture.uri)) {
     return (
       <View style={{ alignItems: align }}>
         <Attachment artifact={artifact} />
@@ -600,7 +601,7 @@ export function InlineMedia({
               transition={120}
               accessibilityIgnoresInvertColors
               onLoad={(event) => event.source.width > 0 && event.source.height > 0 && setRatio(Math.min(4, Math.max(0.3, event.source.width / event.source.height)))}
-              onError={() => setBrokenId(artifact.id)}
+              onError={() => setBrokenId(key)}
             />
           ) : (
             <ImageIcon size={22} color={colors.muted} strokeWidth={2} />

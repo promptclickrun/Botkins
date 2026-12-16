@@ -25,6 +25,11 @@ export function nameKind(name, folder) {
   return { kind: ["image", "audio", "video"].includes(group) ? group : "file", mime };
 }
 
+// Use the stat we already need, not a full-file hash on every list or chunk.
+// Keep sub-millisecond precision and distinguish replacements that retain mtime.
+// ctime would also change when opening a file updates only its metadata.
+const fileVersion = (stat) => `${stat.mtimeNs}:${stat.birthtimeNs}:${stat.size}`;
+
 export function fileDetails(raw) {
   const absolute = absoluteFilePath(raw);
   if (!absolute) return null;
@@ -34,6 +39,7 @@ export function fileDetails(raw) {
     const path = realpathSync(absolute);
     const { kind, mime } = nameKind(path, stat.isDirectory());
     return { path, name: basename(path) || path, kind, mime, size: stat.isDirectory() ? null : Number(stat.size),
+      ...(stat.isFile() && { version: fileVersion(stat) }),
       identity: stat.dev + ":" + stat.ino, links: Number(stat.nlink), mode: Number(stat.mode), mtime: Number(stat.mtimeMs) };
   } catch { return null; }
 }
@@ -44,7 +50,7 @@ function withFile(info, fn) {
   const fd = openSync(info.path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
   try {
     const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isFile() || stat.dev + ":" + stat.ino !== info.identity || realpathSync(info.path) !== info.path) throw new Error("The file changed. Open it again.");
+    if (!stat.isFile() || stat.dev + ":" + stat.ino !== info.identity || fileVersion(stat) !== info.version || realpathSync(info.path) !== info.path) throw new Error("The file changed. Open it again.");
     return fn(fd, Number(stat.size));
   } finally { closeSync(fd); }
 }
@@ -159,12 +165,17 @@ function runFfmpegFrame(bin, path, size, seekSeconds) {
   });
 }
 
+function stillCurrent(info) {
+  const now = fileDetails(info.path);
+  return now?.identity === info.identity && now.version === info.version;
+}
+
 async function videoThumbnailViaFfmpeg(info, size) {
   const bin = resolveFfmpeg();
   if (!bin) return null;
-  if (fileDetails(info.path)?.identity !== info.identity) return null;
+  if (!stillCurrent(info)) return null;
   const frame = (await runFfmpegFrame(bin, info.path, size, 0.5)) ?? (await runFfmpegFrame(bin, info.path, size, 0));
-  if (!frame || fileDetails(info.path)?.identity !== info.identity) return null;
+  if (!frame || !stillCurrent(info)) return null;
   return { data: frame.toString("base64"), mime: "image/jpeg" };
 }
 
@@ -183,7 +194,7 @@ export async function thumbnail(info, size, nativeImage) {
           return nativeImage.createFromBuffer(bytes.subarray(0, used));
         });
       }
-      if (image && !image.isEmpty() && fileDetails(info.path)?.identity === info.identity) {
+      if (image && !image.isEmpty() && stillCurrent(info)) {
         const { width, height } = image.getSize();
         if (Math.max(width, height) > size) image = image.resize(width > height ? { width: size } : { height: size });
         return { data: image.toJPEG(78).toString("base64"), mime: "image/jpeg" };

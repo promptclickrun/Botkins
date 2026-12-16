@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Download, ExternalLink, FileImage, FileVideo, FolderOpen, Play, Share, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { MediaGalleryItem } from "./ChatFileLink";
 import { claimActiveMedia, releaseActiveMedia } from "./activeMedia";
-import { formatMediaSize, loadPictureUrl, loadThumbnailUrl } from "./ChatMedia";
+import { formatMediaSize } from "./ChatMedia";
+import { loadPictureUrl, loadThumbnailUrl, mediaKey } from "./artifactUrls";
 import { isGif } from "./shared/chatGif";
 import { GifPlayer } from "./GifPlayer";
 
@@ -21,7 +22,6 @@ function FilmstripThumb({
   onSelect: () => void;
 }) {
   const { item, local = false } = entry;
-  const key = [host, local ? "local" : "art", item.id, item.size, item.time].join("\u0000");
   const [url, setUrl] = useState<string | null>(null);
   const isVideo = item.kind === "video";
 
@@ -38,7 +38,7 @@ function FilmstripThumb({
       }
     });
     return () => { current = false; };
-  }, [key, item, host, local, isVideo]);
+  }, [item, host, local, isVideo]);
 
   return (
     <button
@@ -61,19 +61,48 @@ function FilmstripThumb({
 }
 
 export function MediaLightbox({
-  items,
+  items: initialItems,
   initialIndex,
+  chatId,
+  revision,
   host,
   remote,
   onClose,
 }: {
   items: readonly MediaGalleryItem[];
   initialIndex: number;
+  chatId: string;
+  revision: number;
   host: string;
   remote: boolean;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const [items, setItems] = useState(initialItems);
+  const loaded = useRef(revision);
+  useEffect(() => {
+    if (loaded.current === revision) return;
+    let live = true;
+    // A lightbox can stay open while the chat receives a replacement. Keep the slide order,
+    // and don't restart a player for an unrelated change in the index.
+    const refresh = async () => {
+      const next: MediaGalleryItem[] = [];
+      for (let at = 0; live && at < items.length; at += 20) {
+        const batch = items.slice(at, at + 20);
+        const paths = batch.map(({ item }) => item.path);
+        const found = (await window.botkins["artifacts.resolve"]({ chatId, paths })).items;
+        batch.forEach((entry, index) => {
+          const fresh = found[index];
+          next.push(fresh && mediaKey(fresh, host, false) !== mediaKey(entry.item, host, !!entry.local) ? { item: fresh } : entry);
+        });
+      }
+      if (!live) return;
+      loaded.current = revision;
+      setItems(next);
+    };
+    void refresh().catch(() => {});
+    return () => { live = false; };
+  }, [chatId, revision, host, items]);
   const [index, setIndex] = useState(() => Math.max(0, Math.min(initialIndex, items.length - 1)));
   const [zoomed, setZoomed] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
@@ -411,7 +440,7 @@ export function MediaLightbox({
           <footer className="media-lightbox-strip" aria-label="Gallery items">
             {items.map((entry, idx) => (
               <FilmstripThumb
-                key={entry.item.id + ":" + idx}
+                key={mediaKey(entry.item, host, !!entry.local) + ":" + idx}
                 entry={entry}
                 host={host}
                 active={idx === index}

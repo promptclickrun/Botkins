@@ -3,6 +3,7 @@
 import type { PathSpan } from "@/features/chat/paths";
 import type { Artifact } from "@/link/types";
 import { isHtmlFile } from "../../../../desktop/src/shared/htmlFile";
+import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { ago } from "../../state/time";
 
 // ---- The filter: All · Files · Media
@@ -257,7 +258,7 @@ export function messageParts(text: string, spans: readonly PathSpan[], known: Kn
 /** A short text that changes only when what a message's links point at changes (a screen re-draws on it). */
 export function linkKey(spans: readonly PathSpan[], known: Known | undefined): string {
   return linkedSpans(spans, known)
-    .map(({ span, artifact }) => span.path + "\u0000" + artifact.id)
+    .map(({ span, artifact }) => span.path + "\u0000" + artifactKey(artifact))
     .join("\u0001");
 }
 
@@ -286,14 +287,15 @@ type Ask = (chatId: string, paths: string[]) => Promise<(Artifact | null)[]>;
 /**
  * Asks the computer which paths in a chat are artifacts, without asking twice for the same chat and
  * path. What many messages want at once is gathered and sent 20 paths a call. A call that fails is
- * forgotten, so the paths are asked again the next time a message wants them; a path the computer
- * had nothing for is asked again only after `forgetMissing` (the index changed).
+ * forgotten, so the paths are asked again the next time a message wants them. A new revision
+ * can change both a missing path and one that already resolved.
  */
 export class PathResolver {
   /** Per chat: what is known, and what is waiting or asked. The oldest chat is dropped past `maxChats`. */
-  private chats = new Map<string, { known: Record<string, Artifact | null>; pending: Set<string>; asked: Set<string> }>();
+  private chats = new Map<string, { known: Record<string, Artifact | null>; fresh: Set<string>; pending: Set<string>; asked: Set<string> }>();
   private scheduled = false;
   private generation = 0;
+  private watchers = new Set<() => void>();
 
   constructor(
     private readonly ask: Ask,
@@ -310,7 +312,7 @@ export class PathResolver {
       this.chats.set(chatId, held);
       return held;
     }
-    held = { known: {}, pending: new Set(), asked: new Set() };
+    held = { known: {}, fresh: new Set(), pending: new Set(), asked: new Set() };
     this.chats.set(chatId, held);
     while (this.chats.size > this.maxChats) {
       const oldest = this.chats.keys().next().value as string;
@@ -330,7 +332,7 @@ export class PathResolver {
     const held = this.chat(chatId);
     let added = false;
     for (const path of paths) {
-      if (path in held.known || held.pending.has(path) || held.asked.has(path)) continue;
+      if (held.fresh.has(path) || held.pending.has(path) || held.asked.has(path)) continue;
       held.pending.add(path);
       added = true;
     }
@@ -358,6 +360,7 @@ export class PathResolver {
             const known = { ...now.known };
             group.forEach((path, index) => {
               now.asked.delete(path);
+              now.fresh.add(path);
               const item = items[index];
               known[path] = item && typeof item === "object" && typeof item.id === "string" ? item : null;
             });
@@ -373,36 +376,28 @@ export class PathResolver {
     }
   }
 
-  /**
-   * The index changed: paths the computer had nothing for may have something now, so they are asked
-   * again. A message asks only when its paths change, so without this a picture recorded just after
-   * its reply arrived stayed a line of text until the app restarted.
-   */
-  forgetMissing() {
-    let again = false;
-    for (const [chatId, held] of this.chats) {
-      const known: Record<string, Artifact | null> = {};
-      let dropped = false;
-      for (const [path, item] of Object.entries(held.known)) {
-        if (item) known[path] = item;
-        else {
-          dropped = true;
-          held.pending.add(path);
-        }
-      }
-      if (!dropped) continue;
-      again = true;
-      held.known = known;
-      this.onKnown(chatId, known);
+  /** Recheck only mounted messages. Scrolling back to an older row calls want again. */
+  watch(chatId: string, paths: readonly string[]) {
+    const ask = () => this.want(chatId, paths);
+    this.watchers.add(ask);
+    ask();
+    return () => { this.watchers.delete(ask); };
+  }
+
+  refresh() {
+    this.generation++;
+    // Keep displaying earlier results while the separate batches arrive.
+    for (const chat of this.chats.values()) {
+      chat.fresh.clear();
+      chat.asked.clear();
+      chat.pending.clear();
     }
-    if (again && !this.scheduled) {
-      this.scheduled = true;
-      this.schedule(() => this.flush());
-    }
+    for (const ask of this.watchers) ask();
   }
 
   /** Another computer: nothing known is kept, and answers still on their way are dropped. */
   reset() {
+    this.watchers.clear();
     this.generation++;
     this.chats.clear();
     this.scheduled = false;

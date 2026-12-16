@@ -4,6 +4,7 @@
 // the phone renderers (targets/widgets/WidgetArt.swift, botkins-widgets WidgetArt.kt) and the chat
 // previews (src/shared/widgetArt.ts) parse one small grammar and draw the same picture. Nothing in
 // it runs code or loads a URL. Older apps ignore `art` and draw the widget's stock style.
+import { widgetBoxes as boxes } from "./widget-geometry.mjs";
 
 export const ART_LIMITS = { layers: 48, segments: 600, pathSegments: 300, path: 6000, bytes: 12_288, glyph: 8, box: 2000, minBox: 64, coord: 4000, blur: 24, radius: 4000 };
 const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -241,10 +242,8 @@ function layer(raw, index, kind) {
   return { layer: out, segments };
 }
 
-/** Checks a bot's `art` and returns the stored form, or undefined when there is none. */
-export function normalizeArt(raw, kind) {
-  if (raw == null) return undefined;
-  if (typeof raw !== "object" || Array.isArray(raw)) fail("art must be an object.");
+function scene(raw, kind, budget, family) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("art must be an object.");
   const extra = Object.keys(raw).find(k => !["palette", "background", "box", "fit", "anchor", "reserve", "layers"].includes(k));
   if (extra) fail(`unknown field "${extra}".`);
   const art = {};
@@ -255,10 +254,10 @@ export function normalizeArt(raw, kind) {
     if (contrast(art.palette.fg, art.palette.bg) < 4.5) fail("palette.fg needs a contrast of at least 4.5:1 against palette.bg.");
   }
   if (raw.background != null) art.background = paint(raw.background, "background");
-  const box = raw.box ?? [340, 160];
+  const box = raw.box ?? boxes[family ?? "medium"];
   if (!Array.isArray(box) || box.length !== 2) fail("box must be [width, height].");
   art.box = [num(box[0], "box[0]", ART_LIMITS.minBox, ART_LIMITS.box), num(box[1], "box[1]", ART_LIMITS.minBox, ART_LIMITS.box)];
-  art.fit = raw.fit ?? "cover";
+  art.fit = raw.fit ?? (family ? "contain" : "cover");
   if (!["cover", "contain"].includes(art.fit)) fail("fit must be cover or contain.");
   art.anchor = raw.anchor ?? "center";
   if (!ANCHORS.includes(art.anchor)) fail("anchor must be center, left, right, top or bottom.");
@@ -269,15 +268,32 @@ export function normalizeArt(raw, kind) {
   }
   const layers = raw.layers ?? [];
   if (!Array.isArray(layers) || layers.length > ART_LIMITS.layers) fail(`layers must be a list of at most ${ART_LIMITS.layers}.`);
-  let total = 0;
+  budget.layers += layers.length;
+  if (budget.layers > ART_LIMITS.layers) fail(`use at most ${ART_LIMITS.layers} layers across sizes.`);
   art.layers = layers.map((l, i) => {
     const { layer: out, segments } = layer(l, i, kind);
-    total += segments;
+    budget.segments += segments;
+    if (out.blur) budget.blurs++;
     return out;
   });
-  if (art.layers.filter(l => l.blur).length > 8) fail("blur at most 8 layers.");
-  if (total > ART_LIMITS.segments) fail(`use at most ${ART_LIMITS.segments} path segments in all.`);
-  if (!art.palette && !art.background && !art.layers.length) fail("give a palette, a background or at least one layer.");
+  if (budget.blurs > 8) fail("blur at most 8 layers.");
+  if (budget.segments > ART_LIMITS.segments) fail(`use at most ${ART_LIMITS.segments} path segments in all.`);
+  if (family && !art.palette && !art.background && !art.layers.length) fail(`the ${family} scene is empty.`);
+  return art;
+}
+
+/** A family replaces the entire base scene, including its reserve. One budget covers the whole payload. */
+export function normalizeArt(raw, kind) {
+  if (raw == null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) fail("art must be an object.");
+  const { small, medium, large, extraLarge, tall, ...base } = raw;
+  const budget = { layers: 0, segments: 0, blurs: 0 };
+  const art = scene(base, kind, budget);
+  for (const [family, variant] of Object.entries({ small, medium, large, extraLarge, tall })) {
+    if (variant !== undefined) art[family] = scene(variant, kind, budget, family);
+  }
+  if (!art.palette && !art.background && !art.layers.length && !Object.keys(boxes).some(size => art[size]))
+    fail("give a palette, a background or at least one layer.");
   if (Buffer.byteLength(JSON.stringify(art)) > ART_LIMITS.bytes) fail(`keep the art under ${ART_LIMITS.bytes / 1024} KB.`);
   return art;
 }

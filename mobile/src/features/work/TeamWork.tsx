@@ -46,13 +46,14 @@ function Checklist({ project }: { project: Project }) {
   const chats = useChats().filter((chat) => chat.projectId === project.id);
   const [items, setItems] = useState<Artifact[]>([]);
   const ids = project.artifacts?.join(",");
+  const revision = usePart("revs")?.artifacts;
   useEffect(() => {
     let live = true;
     if (files && ids && online) void attempt(api.projectArtifacts(project.id)).then((result) => {
       if (live && result) setItems(result.items);
     });
     return () => { live = false; };
-  }, [project.id, ids, online, files]);
+  }, [project.id, ids, online, files, revision]);
   return (
     <>
       <Label>Checklist</Label>

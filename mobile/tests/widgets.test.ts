@@ -5,9 +5,31 @@ import { test } from "node:test";
 import { missionSnapshot, offlineMission } from "../src/state/mission";
 import { missionRoute } from "../src/features/open/missionRoute";
 import { scopeId } from "../src/state/unified";
-import { changedKinds, computerPart, PANEL_WIDGET, panelHeadline, panelParts, sameSnapshot, widgetPrints, withComputer } from "../src/state/widgetData";
+import { changedKinds, computerPart, nativeWidget, PANEL_WIDGET, panelHeadline, panelParts, sameSnapshot, widgetPrints, withComputer } from "../src/state/widgetData";
+import { widgetArtwork } from "../../desktop/src/shared/widgetPreview";
 
 const NOW = 1_795_200_000_000;
+
+test("one snapshot supports every installed size, including custom art, without saving the catalog", () => {
+  const widget = { id: "goal", chatId: "chat", kind: "progress", title: "Travel", goal: 5, shape: "bar", updatedAt: NOW,
+    size: "medium", style: "ink", items: [{ label: "Trips", value: 1 }], showNotes: true, showJoin: false, revision: 1, everyMinutes: 0,
+    art: { box: [340, 160], fit: "contain", anchor: "right", layers: [],
+      small: { box: [160, 160], fit: "contain", anchor: "right", reserve: { side: "right", fraction: .42 },
+        layers: [{ type: "circle", cx: 131, cy: 80, r: 25, fill: "#ffed78" }] } },
+    icon: { name: "book", position: "right", weight: "regular" }, iconPaths: [{ d: "M 0 0 L 256 256 Z" }] } as const;
+  const original = structuredClone(widget) as unknown as Parameters<typeof nativeWidget>[0];
+  const saved = nativeWidget(original);
+  assert.equal(saved, nativeWidget(original));
+  assert.ok(saved.art && !saved.iconPaths && !saved.icon);
+  for (const size of ["small", "medium", "large", "extraLarge", "tall"] as const) {
+    const expected = widgetArtwork(original, { ...original, size });
+    const actual = widgetArtwork(saved, { ...saved, size });
+    assert.deepEqual(actual, expected);
+    assert.equal(actual?.layers.filter(l => l.type === "path").length, 1);
+  }
+  assert.equal(saved.art.small?.reserve?.fraction, .42);
+  assert.equal(original.art?.small?.layers.length, 1);
+});
 
 test("native widget snapshots keep the icon inside the reserved edge, with no extra catalog data", () => {
   const original = { id: "list", kind: "list", size: "small", style: "lilac", items: [{ label: "Oats" }],

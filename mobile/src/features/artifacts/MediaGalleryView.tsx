@@ -2,7 +2,7 @@
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { CircleAlert, Download, Film, Image as ImageIcon, ImageDown, Play, Share, X } from "lucide-react-native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, FlatList, type NativeScrollEvent, type NativeSyntheticEvent, ScrollView, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
@@ -12,7 +12,8 @@ import type { Artifact } from "@/link/types";
 import { shareLocalFile } from "@/state/files";
 import { showToast } from "@/state/store";
 import { EmptyState, radius, shouldDismissSheetDown, space, T, Tap } from "@/ui";
-import { download, readMediaGallery, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
+import { cachedUri, download, readMediaGallery, saveToPhotos, stopDownload, useDownload, useMessageAttachments, useThumbnail } from "./data";
+import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { isBig, previewKind, sizeWords } from "./logic";
 import { NativeVideo } from "./NativeVideo";
 import { useGifMotion } from "../chat/GifMedia";
@@ -20,7 +21,7 @@ import { useGifMotion } from "../chat/GifMedia";
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
 function fetchFile(artifact: Artifact): Promise<string | undefined> {
-  if (!isBig(artifact) || useDownloads.getState()[artifact.id]?.uri) return download(artifact);
+  if (!isBig(artifact) || cachedUri(artifact)) return download(artifact);
   return new Promise((resolve, reject) =>
     Alert.alert("Download " + sizeWords(artifact.size) + "?", undefined, [
       { text: "Cancel", style: "cancel", onPress: () => resolve(undefined) },
@@ -83,7 +84,7 @@ function VideoSlide({ artifact, uri, width, height, active }: { artifact: Artifa
 
 function GallerySlide({ artifact, width, height, active, onZoom }: { artifact: Artifact; width: number; height: number; active: boolean; onZoom: (zoomed: boolean) => void }) {
   const kind = previewKind(artifact);
-  const state = useDownloads((all) => all[artifact.id]);
+  const state = useDownload(artifact);
   const thumb = useThumbnail(artifact, 512);
   const big = isBig(artifact);
   const [asked, setAsked] = useState(!big);
@@ -192,7 +193,9 @@ function StripThumb({ artifact, active, onPress }: { artifact: Artifact; active:
 export default function MediaGalleryView() {
   const { key = "" } = useLocalSearchParams<{ key: string }>();
   const session = readMediaGallery(key);
-  const items = session?.items ?? [];
+  // The session fixes the order. Keep the contents current through the chat's batched resolver.
+  const currentPaths = useMessageAttachments(session?.items[0]?.chatId ?? "", session?.items, true);
+  const items = useMemo(() => session?.items.map((item) => currentPaths[item.path] ?? item) ?? [], [session, currentPaths]);
   const startIndex = session?.index ?? 0;
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -237,10 +240,10 @@ export default function MediaGalleryView() {
     return { opacity: fade, transform: [{ translateY: dragY.value }] };
   }, [height, reduceMotion]);
 
-  useEffect(() => {
-    return () => {
-      for (const item of items) stopDownload(item.id);
-    };
+  const visibleItems = useRef(items);
+  useEffect(() => { visibleItems.current = items; }, [items]);
+  useEffect(() => () => {
+    for (const item of visibleItems.current) stopDownload(item);
   }, [key]);
 
   const onScroll = useCallback(
@@ -370,7 +373,7 @@ export default function MediaGalleryView() {
           initialScrollIndex={startIndex}
           windowSize={3}
           maxToRenderPerBatch={2}
-          keyExtractor={(item, idx) => item.id + ":" + idx}
+          keyExtractor={(item, idx) => artifactKey(item) + ":" + idx}
           getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
           onMomentumScrollEnd={onScroll}
           onScrollEndDrag={onScroll}

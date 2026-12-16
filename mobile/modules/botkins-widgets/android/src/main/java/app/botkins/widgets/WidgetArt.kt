@@ -60,10 +60,16 @@ internal class WidgetArt private constructor(private val art: JSONObject) {
     val background = art.opt("background").takeUnless { it == JSONObject.NULL } ?: palette?.first
     val full = RectF(0f, 0f, w.toFloat(), h.toFloat())
     if (background != null) canvas.drawRect(full, fill(background, full)) else canvas.drawColor(stock)
-    val scale = if (art.optString("fit") == "contain") min(w / bw, h / bh) else max(w / bw, h / bh)
+    val side = art.optJSONObject("reserve")?.optString("side")
+    val protect = when (side) {
+      "left", "right" -> h / bh > w / bw
+      "top", "bottom" -> w / bw > h / bh
+      else -> false
+    }
+    val scale = if (art.optString("fit") == "contain" || protect) min(w / bw, h / bh) else max(w / bw, h / bh)
     val sw = bw * scale
     val sh = bh * scale
-    val anchor = art.optString("anchor", "center")
+    val anchor = if (protect) side else art.optString("anchor", "center")
     val x = when (anchor) { "left" -> 0f; "right" -> w - sw; else -> (w - sw) / 2 }
     val y = when (anchor) { "top" -> 0f; "bottom" -> h - sh; else -> (h - sh) / 2 }
     canvas.translate(x, y)

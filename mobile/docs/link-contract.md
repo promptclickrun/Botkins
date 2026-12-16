@@ -152,6 +152,12 @@ With `widget-icons-v1`, `options.icon` can select a local Phosphor icon by `name
 
 Only owners receive the `homeWidgets` part. Each row has the card `id`, `chatId`, `updatedAt` in milliseconds, the saved display options, `kind`, optional `source` label and `items`. The host keeps the routine and tool access. A connected refresh can change the items of that widget only. The phone writes display data after an authenticated sync, keyed by computer and widget, without refresh instructions. The launcher controls size and update delivery. Local scores stay on the phone.
 
+`forecast` uses a `unit` of `°C` or `°F` and up to ten daily rows with `label`, `condition`, `low` and `high`. The first row can include a current `value`. `progress` has a positive `goal` and a `shape` (`ring`, `bar` or `marks`). As with `metric`, the first number is the headline and the rest form a series in chronological order. `unit` is optional for those two kinds. The host keeps these fields fixed on refresh. They are display data, never save options. New drafts without a style or art use adaptive Ink (`adaptive: true`, `style: "ink"` for older clients).
+
+`art.small`, `art.medium`, `art.large`, `art.extraLarge` and `art.tall` are optional, independent scenes. Missing families use the root scene. The host checks all scenes against one artwork budget. A single saved widget can back several installed sizes. The phone prepares the icon for each family and the native view selects the scene and text inset together at display time. Clients that predate these additions can still read the root scene and ordinary chat blocks.
+
+`widget-layouts-v1` lets the editor send `extraLarge` or `tall` as the `size` setting to `chat.saveWidget`. For older clients, the host returns `size: "large"` plus `tabletSize` with the exact preference. Saving a phone size clears `tabletSize`. The installed family always wins. WidgetKit offers tall on supported iPadOS 27 and later surfaces. The preview tabs never write settings.
+
 ## Profile-bound Link enrollment (`profile-v1`)
 
 A signed-in Botkins profile may bind a host to one existing Link principal, then enroll more
@@ -547,6 +553,12 @@ A chat's transcript as one file, in Markdown, plain text or CSV. The computer th
 - **CSV:** RFC 4180 with CRLF line ends and a UTF-8 byte order mark, so Excel opens it cleanly. Columns `index,timestamp,role,speaker,text,attachments` (`tools` after them with `includeTools`); `timestamp` is ISO 8601 with its offset. A cell a spreadsheet would run as a formula starts with `'`.
 - The link cuts the call to a chat id, one of the three formats, a fork name and a time zone. The computer's sentences: "This chat no longer exists.", "That chat belongs to the owner or another member.", "Choose a format: md, txt or csv.", "This Main chat has no fork …", "That time zone is unknown." A file over 4 MB is refused in words (`files-v1`).
 - On the computer itself, the window's Export menu asks for the same file and saves it with the save dialog (`saveChatExport`), and `botkins chats export` prints or writes it.
+
+## Artifact versions (`artifacts-v1`)
+
+File metadata in `artifacts.list`, `artifacts.resolve`, `artifacts.read` and `projectArtifacts` includes an optional opaque `version` string. Compare versions for equality on the same computer and file. `time` describes the index entry. It can stay fixed across edits, or change when someone sends an unchanged file again. Keep using `id` for calls.
+
+Refresh visible paths when `revs.artifacts` changes. Reuse a download or thumbnail only for the matching file version. Discard a transfer if the version changes between chunks. Older hosts omit `version`, so clients fall back to the entry's ID, time and size.
 
 ## A project's artifacts (`project-artifacts-v1`)
 

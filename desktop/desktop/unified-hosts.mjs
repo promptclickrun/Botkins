@@ -492,9 +492,12 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
   const templates = [...(local.templates ?? [])];
   const proactiveBots = { ...(local.proactive?.bots ?? {}) };
   let hasProactive = !!local.proactive;
+  // As on the phone, a send on any included host refreshes the visible artifact paths.
+  let artifactRevision = local.artifacts?.revision ?? 0;
 
   for (const remote of scopedRemotes) {
     if (!remote) continue;
+    if (Number.isFinite(remote.artifacts?.revision)) artifactRevision += remote.artifacts.revision;
     bots.push(...(remote.bots ?? []));
     sections.push(...(remote.sections ?? []));
     if (Array.isArray(remote.chatSections)) {
@@ -543,6 +546,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
 
   return {
     ...local,
+    artifacts: { revision: artifactRevision },
     // Only the grants used by Inbox. Never substitute the local owner's role for a member.
     inboxMembers: Object.fromEntries(remotes.flatMap(({ host, snapshot }) => {
       const me = snapshot?.team?.me;

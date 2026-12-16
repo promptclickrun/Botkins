@@ -22,7 +22,8 @@ import { ArtifactThumb } from "./ArtifactBits";
 // Code with line numbers and colors (a chat's files open here too, "workspace-files-v1").
 import { CodeView } from "@/features/files/CodeView";
 import { cutNote } from "@/features/files/tree";
-import { download, folderHref, readArtifact, readPage, readText, remembered, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
+import { cachedUri, download, folderHref, readArtifact, readPage, readText, remembered, saveToPhotos, stopDownload, useDownload, useThumbnail } from "./data";
+import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, TEXT_LIMIT, textView } from "./logic";
 import { NativeVideo } from "./NativeVideo";
 
@@ -30,7 +31,7 @@ const errorText = (error: unknown, fallback: string) => (error instanceof Error 
 
 /** Downloads the whole file, asking first when it is big. Resolves undefined when the person said no. */
 function fetchFile(artifact: Artifact): Promise<string | undefined> {
-  if (!isBig(artifact) || useDownloads.getState()[artifact.id]?.uri) return download(artifact);
+  if (!isBig(artifact) || cachedUri(artifact)) return download(artifact);
   return new Promise((resolve, reject) =>
     Alert.alert("Download " + sizeWords(artifact.size) + "?", undefined, [
       { text: "Cancel", style: "cancel", onPress: () => resolve(undefined) },
@@ -94,7 +95,11 @@ export default function ArtifactView() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const can = useCapability("artifacts-v1");
   const online = useOnline();
-  const [artifact, setArtifact] = useState<Artifact | undefined>(() => remembered(id));
+  const revision = usePart("revs")?.artifacts;
+  // When online, wait for the existing metadata read before showing or sharing a cached file.
+  const [checked, setChecked] = useState<{ id: string; item: Artifact }>();
+  const artifact = checked?.id === id ? checked.item : !online ? remembered(id) : undefined;
+  const key = artifact && artifactKey(artifact);
   const [failed, setFailed] = useState<string>();
   const [tries, setTries] = useState(0);
 
@@ -104,7 +109,7 @@ export default function ArtifactView() {
     readArtifact(id).then(
       (found) => {
         if (!live) return;
-        setArtifact(found);
+        setChecked({ id, item: found });
         setFailed(undefined);
       },
       (error: unknown) => live && setFailed(errorText(error, "Couldn't open that file.")),
@@ -112,7 +117,7 @@ export default function ArtifactView() {
     return () => {
       live = false;
     };
-  }, [can, online, id, tries]);
+  }, [can, online, id, tries, revision]);
 
   const kind = artifact ? previewKind(artifact) : undefined;
   // A folder is a list.
@@ -120,7 +125,7 @@ export default function ArtifactView() {
     if (artifact && kind === "folder") router.replace(folderHref(artifact));
   }, [artifact, kind]);
   // Leaving stops a download that only this screen wanted.
-  useEffect(() => () => stopDownload(id), [id]);
+  useEffect(() => () => { if (artifact) stopDownload(artifact); }, [key]);
 
   if (!can)
     return (
@@ -169,7 +174,7 @@ export default function ArtifactView() {
       <Page scroll={false}>
         {bar}
         {head}
-        <PagePreview artifact={artifact} />
+        <PagePreview key={key} artifact={artifact} />
       </Page>
     );
   if (isTextPreview(kind))
@@ -177,7 +182,7 @@ export default function ArtifactView() {
       <Page>
         {bar}
         {head}
-        <TextPreview artifact={artifact} kind={kind} />
+        <TextPreview key={key} artifact={artifact} kind={kind} />
       </Page>
     );
   if (kind === "other")
@@ -200,7 +205,7 @@ export default function ArtifactView() {
     <Page scroll={false}>
       {bar}
       {head}
-      <FileViewer artifact={artifact} kind={kind} />
+      <FileViewer key={key} artifact={artifact} kind={kind} />
     </Page>
   );
 }
@@ -214,7 +219,7 @@ function useFileText(artifact: Artifact, whole = false) {
   useEffect(() => {
     if (!online) return;
     let live = true;
-    (whole ? readPage(artifact.id).then(({ text, whole: all }) => ({ text, cut: !all })) : readText(artifact.id)).then(
+    (whole ? readPage(artifact).then(({ text, whole: all }) => ({ text, cut: !all })) : readText(artifact.id)).then(
       ({ text, cut }) => live && setRead({ id: artifact.id, text, cut }),
       (error: unknown) => live && setRead({ id: artifact.id, error: errorText(error, "Couldn't read that file.") }),
     );
@@ -333,7 +338,7 @@ function TextBody({ text, cut, kind, name, size }: { text: string; cut?: boolean
 // ---- Pictures, video, sound and PDF: the whole file, downloaded to the phone first
 
 function FileViewer({ artifact, kind }: { artifact: Artifact; kind: PreviewKind }) {
-  const state = useDownloads((all) => all[artifact.id]);
+  const state = useDownload(artifact);
   const big = isBig(artifact);
   const [asked, setAsked] = useState(!big);
   const [tries, setTries] = useState(0);
@@ -409,7 +414,7 @@ function MediaFrame({ uri, kind, name }: { uri: string; kind: PreviewKind; name:
     if (kind === "pdf") return;
     // A small page around the player, next to the file.
     try {
-      const html = new File(shelf(), "player.html");
+      const html = new File(new File(uri).parentDirectory, "player.html");
       const tag = kind === "video" ? '<video controls playsinline preload="metadata" src="' + escapeHtml(uri) + '"></video>' : '<audio controls preload="metadata" src="' + escapeHtml(uri) + '"></audio>';
       html.create({ overwrite: true });
       void html
