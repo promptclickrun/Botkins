@@ -130,7 +130,7 @@ function UpdateRow({ row, bot, art, clear, openThread }: { row: InboxUpdate; bot
 
 type Props = { chats: ChatSummary[]; tasks?: BotTask[]; access: AccessFor; bots: Map<string, Bot>; renderUpdateArt?: (row: InboxUpdate) => ReactNode; openThread?: typeof openChat };
 
-export function InboxUpdates({ chats, tasks, access, bots, renderUpdateArt, openThread }: Props) {
+export function useInboxUpdateGroups({ chats, tasks, access }: Pick<Props, "chats" | "tasks" | "access">) {
   const primary = useApp(state => state.pairing?.serverId ?? state.parts.meta?.serverId ?? "");
   const active = useApp(state => state.parts.live?.active);
   const streams = useApp(state => state.parts.live?.streams);
@@ -139,18 +139,24 @@ export function InboxUpdates({ chats, tasks, access, bots, renderUpdateArt, open
   const parts = useFrozenWhenHidden({ chats, tasks, board, live: { active, streams, requests } });
   const day = useInboxDay();
   const rows = useMemo(() => inboxUpdates({ ...parts, day }, access, primary), [parts, day, access, primary]);
-  return <OptionalItems key={primary} rows={rows} bots={bots} renderUpdateArt={renderUpdateArt} openThread={openThread} />;
-}
-
-function OptionalItems({ rows, bots, renderUpdateArt, openThread }: Pick<Props, "bots" | "renderUpdateArt" | "openThread"> & { rows: InboxUpdate[] }) {
-  const { colors } = useTheme();
   const cleared = usePrefs(state => state.inboxCleared);
-  const [undo, setUndo] = useState<string[]>([]);
-  const [group, setGroup] = useState<"Chat cards" | "While you were away">();
   const hidden = new Set(cleared);
   const visible = rows.filter(row => !hidden.has(row.key));
   const cards = visible.filter(row => row.kind === "card");
   const updates = visible.filter(row => row.kind !== "card");
+  return { primary, rows, hidden, visible, cards, updates };
+}
+
+export function InboxUpdates({ bots, renderUpdateArt, openThread, ...parts }: Props) {
+  const groups = useInboxUpdateGroups(parts);
+  return <OptionalItems key={groups.primary} groups={groups} bots={bots} renderUpdateArt={renderUpdateArt} openThread={openThread} />;
+}
+
+function OptionalItems({ groups, bots, renderUpdateArt, openThread }: Pick<Props, "bots" | "renderUpdateArt" | "openThread"> & { groups: ReturnType<typeof useInboxUpdateGroups> }) {
+  const { colors } = useTheme();
+  const { rows, hidden, visible, cards, updates } = groups;
+  const [undo, setUndo] = useState<string[]>([]);
+  const [group, setGroup] = useState<"Chat cards" | "While you were away">();
   const detail = group === "Chat cards" ? cards : updates;
   const restoring = new Set(undo);
   const restorable = rows.filter(row => hidden.has(row.key) && restoring.has(row.key));

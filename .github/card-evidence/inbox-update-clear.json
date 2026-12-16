@@ -1,0 +1,16 @@
+[
+  {
+    "source": "mobile/src/app/inbox-update.tsx",
+    "route": "Phone Inbox > While you were away > Update sheet",
+    "test": "mobile/tests/brief.test.ts",
+    "action": "Open the mounted feed item, sync its read flag, press Clear and sync its cleared status. Switch computers and remove the item.",
+    "outcome": "One read and one clear. The sheet waits for confirmation, then shows You’re all caught up! for the last update. A different computer or missing item stays unavailable. No chat opens."
+  },
+  {
+    "source": "mobile/src/features/home/InboxUpdates.tsx",
+    "route": "Phone Inbox and Work > While you were away",
+    "test": "mobile/tests/brief.test.ts",
+    "action": "Deliver a second update while the first is cleared, hide the second on this phone, then go offline. Exercise Clear all and Undo in Inbox and Work.",
+    "outcome": "A new visible row or offline state shows Update cleared. Hiding the last visible row restores the live all-clear. The shared list keeps local clears and Undo without reading the next item or starting a chat."
+  }
+]

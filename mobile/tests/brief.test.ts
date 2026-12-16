@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { create } from "zustand";
 import { act, createElement as el } from "react";
 import * as brief from "../src/features/home/briefActivity";
+import { inboxUpdates } from "../src/features/home/inbox";
 import { InboxTabPress } from "../src/features/home/inboxTab";
 import { needsYou } from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
@@ -116,7 +117,7 @@ function screens(pool = [], inboxPinView = "half") {
   const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": { pooledEntries: () => pool } });
   const kit = new Proxy({
     useTheme: () => ({ colors: {}, control: { row: 54, icon: 40 } }),
-    useTabReady: () => true, useFrozenWhenHidden: (value) => value, space: {}, radius: {},
+    useTabReady: () => true, useFrozenWhenHidden: (value) => value, space: {}, radius: {}, lift: () => ({}),
     Page: ({ children, actions, title, onViewportChange, viewKey }) => el("Page", { title, onViewportChange, viewKey }, actions, children),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
@@ -159,8 +160,59 @@ function screens(pool = [], inboxPinView = "half") {
   });
   const work = phoneModule("../src/features/work/Work", { ...imports, "@/features/home/InboxUpdates": updates });
   const loadBrief = () => phoneModule("../src/features/home/Brief", { ...imports, "./InboxBots": inbox, "./InboxUpdates": updates, "@/features/work/Work": work }).default;
-  return { Work: work.default, loadBrief, opened, usePrefs, imports };
+  return { Work: work.default, loadBrief, opened, usePrefs, imports, updates };
 }
+
+test("clearing the last Inbox update confirms an empty live list, not a missing update", async t => {
+  const previous = useApp.getState();
+  const { imports, updates, usePrefs, opened } = screens();
+  const calls = [];
+  const item = { id: "learned", botId: "pip", kind: "feed", title: "Pip learned from recent chats", body: "Updated a skill.", status: "open", read: false, createdAt: today + 10 };
+  const other = { ...item, id: "second", title: "A new update" };
+  const parts = { meta: { serverId: "a" }, board: [item], chats: [], tasks: [] };
+  useApp.setState({ unified: false, pairing: { serverId: "a" }, synced: true, link: "online", parts });
+  const todayModule = phoneModule("../src/features/today/Today", {
+    ...imports, "expo-web-browser": {}, "react-native-reanimated": {}, "@/features/bots/AlertActions": {},
+    "../chat/A2uiSurface": { A2uiSurface: "Surface" }, "./GoalWorkspace": {}, "@/features/work/cron": {},
+    "@/state/link": { attempt: async p => p, api: { boardAct: async (id, action) => { calls.push([id, action]); } } },
+  });
+  const Route = phoneModule("../src/app/inbox-update", {
+    ...imports, "expo-router": { useLocalSearchParams: () => ({ id: item.id }) },
+    "@/features/home/InboxUpdates": updates, "@/features/today/Today": todayModule,
+    "@/features/home/useInboxViewer": phoneModule("../src/features/home/useInboxViewer", { "./useWorkAccess": imports["@/features/home/useWorkAccess"] }),
+  }).default;
+  const screen = await mount(el(Route));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const show = (...board) => act(async () => useApp.setState({ parts: { ...parts, board } }));
+  const title = () => screen.root.root.findByType("EmptyState").props.title;
+  const read = { ...item, read: true };
+  const cleared = { ...read, status: "cleared" };
+  await show(read);
+  await act(async () => screen.root.root.findByProps({ title: "Clear" }).props.onPress());
+  assert.deepEqual(calls, [[item.id, "read"], [item.id, "clear"]]);
+  assert.equal(screen.root.root.findAllByType("EmptyState").length, 0, "wait for the computer to confirm Clear");
+  await show(cleared);
+  assert.equal(title(), "You’re all caught up!");
+  await show(cleared, other);
+  assert.equal(title(), "Update cleared");
+  const [row] = inboxUpdates({ board: [other] }, () => brief.workAccess({}, true), "a");
+  await act(async () => usePrefs.setState({ inboxCleared: [row.key] }));
+  assert.equal(title(), "You’re all caught up!");
+  await act(async () => useApp.setState({ link: "offline" }));
+  assert.equal(title(), "Update cleared");
+  await act(async () => useApp.setState({ link: "online", pairing: { serverId: "b" } }));
+  assert.equal(title(), "This update is no longer available");
+  await act(async () => useApp.setState({ pairing: { serverId: "a" } }));
+  await show();
+  assert.equal(title(), "This update is no longer available");
+  await act(async () => useApp.setState({ synced: false }));
+  assert.ok(screen.root.root.findByType("Loading"));
+  await act(async () => screen.root.update(el(Route, { key: "stale" })));
+  await act(async () => useApp.setState({ synced: true, parts: { ...parts, board: [cleared] } }));
+  assert.equal(title(), "This update is no longer available", "a stale link did not clear anything");
+  assert.equal(calls.length, 2, "never mark a different update read");
+  assert.deepEqual(opened, []);
+});
 
 test("Needs you opens a pending card at its message and reconnects only from the real chat", async (t) => {
   const { Work, opened } = screens();
