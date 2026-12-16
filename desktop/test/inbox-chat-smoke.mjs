@@ -251,6 +251,90 @@ async function exercise(mode) {
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === "group")), [["group", "one", "two"]]);
 }
 
+async function recommendation(source) {
+  const unified = source === "unified";
+  const feed = source === "feed";
+  const page = await openInbox(unified);
+  const prefix = unified ? "rh~second~" : "";
+  const id = prefix + "follow-up";
+  const name = unified ? "Reed, Main chat, Studio" : "Scout, Main chat";
+  const action = unified ? "alternative" : "take";
+  const label = unified ? "Plan a visit" : "Check hours";
+  await page.evaluate(({ prefix, id, label, feed }) => {
+    const state = window.fixture;
+    const host = { id: "second", name: "Studio", state: "online", capabilities: ["main-chat-v1", "proactive-team-v1"] };
+    if (prefix) Object.assign(state.remote.unifiedHosts[1], host);
+    else if (!feed) state.remote = { hosts: [host], using: host, selection: 2 };
+    const main = state.chats.find(c => c.id === prefix + "own-main");
+    const alert = { runId: "notice", offer: "Check hours", alternative: "Plan a visit" };
+    if (feed) {
+      const space = { id: "feed", name: "Feed", builtin: "feed", can: "own", mine: true, access: "private",
+        pinned: true, by: { id: "owner", name: "Home" }, count: 1, changed: 0, here: [], rev: 1, updatedAt: Date.now() };
+      state.settings.sidebar = { hidden: [], collapsed: false };
+      state.spaces = [space];
+      window.botkins["spaces.read"] = async () => ({ space, panels: [], cards: [{ id: "note", botId: main.botId, kind: "feed",
+        status: "open", title: "Library pickup", body: "Your hold is ready.", createdAt: Date.now(), read: true, alert }] });
+    } else main.messages.push({ role: "assistant", text: "Library pickup\n\nYour hold is ready.", time: Date.now(), alert });
+    const chat = { ...main, main: false, title: label, id, loaded: null, messages: [], time: Date.now() };
+    window.botkins.proactiveAct = async (...args) => {
+      window.calls.push(["act", ...args]);
+      alert.chosen = "take";
+      if (args[2] === "alternative") alert.selected = "alternative";
+      if (feed) window.listChat(); // A local list can arrive before the answer.
+      return { chatId: id };
+    };
+    window.listChat = () => { state.chats.unshift(chat); window.publish(); };
+    window.loadChat = () => {
+      const run = { id: prefix + "work", chatId: id, title: label, status: "Working", time: Date.now(), detail: "", steps: [] };
+      state.runs.unshift(run);
+      chat.loaded = { from: 0, total: 1 };
+      chat.messages.push({ role: "user", text: "Check the library calendar", time: Date.now(), runId: run.id });
+      state.streams[id] = "Checking opening times";
+      window.publish();
+    };
+    window.publish();
+  }, { prefix, id, label, feed });
+  const pin = page.getByRole("button", { name, exact: true });
+  const composer = page.getByRole("combobox", { name: "Message", exact: true });
+  if (feed) {
+    await page.locator('button[data-place="Spaces"]').click();
+    await page.getByRole("navigation", { name: "Spaces" }).getByRole("button", { name: "Feed", exact: true }).click();
+    await page.locator(".board-row").click();
+  } else {
+    await pin.click();
+    await composer.fill("Original draft");
+  }
+  const card = page.locator(feed ? ".board-detail .proactive-card" : ".chat-main .proactive-card");
+  await card.getByRole("button", { name: label, exact: true }).click();
+  if (!feed) {
+    // A refresh of the old chat can precede the new chat list. Check both sides of the 150 ms hold.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => {
+      window.publish();
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    })));
+    assert.deepEqual(errors, []);
+    await expect(page.locator(".shell")).toBeVisible();
+    await expect(composer).toHaveCount(0);
+    if (unified) await expect(page.locator(".conversation")).toHaveCount(0);
+    await page.evaluate(() => window.listChat());
+  }
+  await expect(page.locator(".chathead")).toContainText(label);
+  await page.evaluate(() => window.loadChat());
+  await expect(page.locator(".conversation")).toContainText("Check the library calendar");
+  await expect(page.locator(".conversation")).toContainText("Checking opening times");
+  await expect(composer).toHaveValue("");
+  await expect(composer).toBeEditable();
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op !== "view")), [["act", prefix + "one", "notice", action]]);
+  assert.equal(await page.evaluate(id => window.calls.filter(([op, to]) => op === "view" && to === id).length, id), 1);
+  if (!feed) {
+    await page.locator(".team-inbox").click();
+    await pin.click();
+    await expect(card.locator(".proactive-receipt")).toHaveText(label);
+    await expect(composer).toHaveValue("Original draft");
+  }
+  await page.close();
+}
+
 async function firstOpen(unified) {
   const page = await openInbox(false, true);
   const prefix = unified ? "rh~studio~" : "";
@@ -562,6 +646,7 @@ async function directory() {
 }
 
 try {
+  for (const source of ["selected", "unified", "feed"]) await recommendation(source);
   await afterCommand();
   await defaultProject();
   await pinnedView();
@@ -584,7 +669,9 @@ try {
     window.publish();
   });
   await startup.getByRole("button", { name: "Inbox, 1 need you" }).click();
-  await expect(startup.getByRole("button", { name: "Review 1" })).toBeVisible();
+  const needs = startup.getByRole("region", { name: "Needs you" });
+  await expect(needs.getByRole("heading")).toHaveText(/^Needs you\s*1$/);
+  await expect(needs.getByRole("button", { name: "Respond", exact: true })).toBeVisible();
   await expect(startup.getByRole("button", { name: "Clear all 1" })).toBeVisible();
   await startup.evaluate(() => {
     const base = { botId: "one", chatId: "recent", title: "Notice", kind: "question", time: Date.now() };
@@ -618,5 +705,5 @@ try {
   if (errors.length) console.error(errors.slice(0, 5));
   if (failures.length) throw new AggregateError(failures, "Inbox shell failures");
   assert.deepEqual(errors, []);
-  console.log("Inbox shell: regular and Unified Main, live reply, draft, expansion, bot settings, delayed remote opens, cancellation and group creation passed");
+  console.log("Inbox shell: proactive replies from Main and Feed, regular and Unified Main, live reply, draft, expansion, bot settings, delayed remote opens, cancellation and group creation passed");
 } finally { await browser.close(); }

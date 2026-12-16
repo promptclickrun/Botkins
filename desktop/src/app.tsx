@@ -603,7 +603,7 @@ function App() {
     if (modal && modal !== "settings") dialog.current?.showModal();
     else dialog.current?.close();
   }, [modal]);
-  const chat = state?.chats.find((c) => c.id === chatId);
+  const chat = targetChatNow;
   const bot = state?.bots.find((b) => b.id === chat?.botId);
   // The open chat's own computer's models and default provider, for its composer's model (the unified
   // view shows chats of several computers; a chat's turn runs on its own). The Home composer is the
@@ -1269,12 +1269,16 @@ function App() {
   function composer(key: string, placeholder: string) {
     const briefing = key === briefKey;
     const fresh = briefing || key === "home";
+    // A remote creation can return its ID before the chat list arrives. A held
+    // transcript must never use the incoming chat's bot, model or send target.
+    if (!fresh && chat?.id !== key) return null;
+    const target = briefing ? assignment.bot : fresh ? state?.bots[0] : bot;
+    if (!target) return null;
     if (!fresh && chat?.hostDispatch) {
       return state?.streams[key] !== undefined
         ? <button className="secondary" onClick={() => void api.stop(key).catch(fail)}>Stop request</button>
         : null;
     }
-    const target = briefing ? assignment.bot! : fresh ? state!.bots[0] : bot!;
     const composerModels = fresh ? homeModels : chatModels;
     const composerDefault = fresh ? homeProviderDefault : chatProviderDefault;
     const chatPeople = !fresh && chat ? chatMentionPeople(state!, chat) : [];
