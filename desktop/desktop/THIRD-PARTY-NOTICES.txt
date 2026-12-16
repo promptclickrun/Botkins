@@ -5,6 +5,10 @@ The Open Sans Bold, Open Sans SemiBold, and Lora fonts use the SIL Open Font Lic
 The DejaVu Serif font includes the Bitstream Vera license.
 The font licenses follow the software notices.
 
+The Home Screen widget picker uses Phosphor Icons (Copyright (c) 2023 Phosphor Icons)
+and fflate (Copyright (c) 2026 Arjun Barrett). Both use the MIT License printed below
+for T3 Code, with their respective copyright notices.
+
 The provider icons include artwork from T3 Code. Each provider owns its marks.
 The pull request view is adapted from T3 Code's pull request code. Each file below uses the
 T3 Code license below:

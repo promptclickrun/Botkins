@@ -8,7 +8,10 @@ import { phosphorCatalog } from "../desktop/widget-icon-catalog.mjs";
 
 const root = resolve("package.json");
 const { icons, weights, paths } = phosphorCatalog(root);
-const license = readFileSync(join(dirname(createRequire(root).resolve("@phosphor-icons/core")), "..", "LICENSE"), "utf8");
+const license = ["@phosphor-icons/core", "fflate"].map(name => {
+  const file = join(dirname(createRequire(root).resolve(name)), "..", "LICENSE");
+  return `${name}\n${readFileSync(file, "utf8").trim()}`;
+}).join("\n\n");
 const entries = icons.map(({ name, alias, categories, figma_category, tags }) => ({
   name, alias: alias?.name ?? "",
   keywords: [...categories, figma_category, ...tags.filter(tag => !tag.startsWith("*"))].join(" ").toLowerCase(),
