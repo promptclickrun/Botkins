@@ -1,0 +1,16 @@
+[
+  {
+    "source": "desktop/src/app.tsx",
+    "route": "Desktop / Main chat on a selected remote computer and in Unified",
+    "action": "Type a draft, choose the primary or alternate reply, publish the old list, then deliver the new chat and stream separately. Return to Main.",
+    "outcome": "The window stays visible without a composer for the wrong chat. One action opens the returned thread once. Its live reply and empty composer appear without reloading. The original draft and answer receipt remain in Main.",
+    "test": "desktop/test/inbox-chat-smoke.mjs"
+  },
+  {
+    "source": "desktop/src/app.tsx",
+    "route": "Desktop / Spaces / Feed",
+    "action": "Open the Feed card and choose the first reply. Publish the new chat before returning its ID, then deliver the live turn.",
+    "outcome": "One action opens the requested chat once, with its initial message, live reply and editable composer. Tests use the built Chromium renderer with simulated host delivery, not a paired device.",
+    "test": "desktop/test/inbox-chat-smoke.mjs"
+  }
+]
