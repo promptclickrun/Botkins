@@ -44,6 +44,7 @@ test("a realtime model refusal reaches the person instead of a microphone error"
     "OpenAI returned 403: Permission denied for this project.",
     "OpenAI returned 404: Model lookup failed for voice-next.",
     "Azure couldn't find the deployment “failed-preview” on this resource. Check its name in Microsoft Foundry.",
+    "Azure can't use deployment “permission-denied”. Check that it exists on this resource and supports realtime voice.",
     "Azure returned 403: Error checking deployment access. Permission denied.",
     "Gemini refused the call: Permission denied for this project.",
     "Azure couldn't find the deployment “voice-NotFound” on this resource. Check its name in Microsoft Foundry.",

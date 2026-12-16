@@ -786,7 +786,13 @@ export class Voice {
     const { message, code } = providerSays(body);
     const said = scrub(message, this.secrets(...secrets)).slice(0, 200).trim();
     const failure = new Failure(sentence(label + " returned " + response.status + (said ? ": " + said : "")));
-    if (provider === "azure" && code === "DeploymentNotFound") failure.code = code;
+    if (provider === "azure") {
+      // Some resources return the realtime model refusal without a specific code.
+      if (code === "DeploymentNotFound") failure.code = code;
+      else if (response.status === 400 && (code === "OperationNotSupported" || /^The realtime operation does not work with the specified model\b/i.test(message))) {
+        failure.code = "OperationNotSupported";
+      }
+    }
     throw failure;
   }
   async json(provider, url, init, options) {
@@ -1416,8 +1422,10 @@ export class Voice {
     try {
       return await this.realtime("azure", { key, base: this.azureLive(), auth: { "api-key": key }, sdp, model, voice, instructions, tools, transcribe: DEFAULTS.azureTranscribe });
     } catch (error) {
-      // Azure's two usual answers, said so a person knows what to do (both seen from a real resource).
+      // A 400 can mean either a missing deployment or a model that doesn't support realtime.
       const said = String(error?.message ?? "");
+      if (error?.code === "OperationNotSupported")
+        throw new Failure(`Azure can't use deployment “${scrubKnown(model, this.secrets())}”. Check that it exists on this resource and supports realtime voice.`);
       if (error?.code === "DeploymentNotFound" || /DeploymentNotFound|deployment for this resource does not exist/i.test(said))
         throw new Failure(`Azure couldn't find the deployment “${scrubKnown(model, this.secrets())}” on this resource. Check its name in Microsoft Foundry.`);
       if (/returned 404: API Not Found/i.test(said))

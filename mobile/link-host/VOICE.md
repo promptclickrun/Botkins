@@ -209,6 +209,7 @@ The tests are in `desktop/test/working-sound.test.mjs`.
 
 - Every request has a time limit: 60 s, and 15 s for lists and tokens. Each carries an `AbortSignal`. `close()` aborts what is waiting.
 - A provider's error is one sentence: `"{Provider} returned {status}: {its own short message}."` For example "OpenAI returned 401: Incorrect API key provided." The message is taken from `error.message`, `detail.message`, `detail` or a short plain-text body. A page of markup is dropped.
+- For Azure live voice, a 400 `OperationNotSupported` or the equivalent realtime model error names the deployment. Check that it exists on the selected resource and supports realtime voice. `DeploymentNotFound` means Azure could not find that name. Both `client_secrets` and `calls` use these diagnostics.
 - Known keys and tokens, anything shaped like a key (`sk-…`, `ek_…`, `xi-…`) and any 40-character run of key-like characters are replaced by `•••` in the whole message, and only then is it cut to 200 characters.
 - A network failure is "Couldn't reach {Provider}." (the cause is dropped). A time-out is "{Provider} took too long to answer."
 - `transcribe` takes at most 25 MB. `speak` takes at most 4,000 characters. An answer over 40 MB is refused.

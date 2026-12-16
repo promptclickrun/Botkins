@@ -147,7 +147,7 @@ export function problemLine(error: unknown, where: { micSettings: string }, fall
   const technical = /error invoking|domexception|\bat \S+:\d|[{}<>\r\n]/i.test(plain);
   // Provider permissions are unrelated to microphone access. A deployment name can itself
   // contain words such as "failed" or "NotFound". Keep the host's bounded, plain refusal.
-  const providerRefusal = /^(?:(?:OpenAI|Azure|Gemini) returned [45]\d\d: |Gemini refused the call: |Azure couldn't find the deployment )/.test(plain);
+  const providerRefusal = /^(?:(?:OpenAI|Azure|Gemini) returned [45]\d\d: |Gemini refused the call: |Azure (?:couldn't find the|can't use) deployment )/.test(plain);
   if (!named && fallback === "start-failed" && providerRefusal) {
     const exception = /\b[A-Za-z]+Error(?:\s|:|$)/i.test(plain);
     return technical || exception || plain.length > 260 ? problemWords(fallback, where) : plain;

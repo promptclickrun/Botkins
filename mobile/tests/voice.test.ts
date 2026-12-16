@@ -1858,6 +1858,28 @@ test("live on Azure needs the resource's endpoint and a key, and says so in a se
   await assert.rejects(failing.live({ sdp: OFFER }), (error: Error) => error.message.startsWith("Azure returned 404:") && !error.message.includes(AZURE_KEY));
 });
 
+for (const transport of ["client_secrets", "calls"]) {
+  test(`Azure realtime ${transport}: a 400 model refusal names the deployment without assuming it is missing`, async () => {
+    // Azure OpenAI returned this message for a nonexistent deployment. A non-realtime model can also trigger it.
+    const message = "The realtime operation does not work with the specified model. Please choose different model and try again.";
+    let error: { code?: string; message: string } = { message };
+    const { voice } = make({ [`POST contoso.openai.azure.com/openai/v1/realtime/${transport}`]: () => say(400, { error }) });
+    voice.set({ live: { provider: "azure", model: "does-not-exist-xyz" }, providers: { azure: { kind: "openai", endpoint: "https://contoso.openai.azure.com" } } });
+    voice.setKey("azure", AZURE_KEY);
+    const start = () => voice.live(transport === "calls" ? { sdp: OFFER } : {});
+    const expected = { message: "Azure can't use deployment “does-not-exist-xyz”. Check that it exists on this resource and supports realtime voice." };
+    await assert.rejects(start(), expected);
+    error = { code: "BadRequest", message };
+    await assert.rejects(start(), expected);
+    error = { code: "OperationNotSupported", message: "This operation is unavailable." };
+    await assert.rejects(start(), expected);
+    voice.set({ live: { model: AZURE_KEY } });
+    await assert.rejects(start(), { message: expected.message.replace("does-not-exist-xyz", "•••") });
+    error = { code: "BadRequest", message: "The selected voice is invalid." };
+    await assert.rejects(start(), { message: "Azure returned 400: The selected voice is invalid." });
+  });
+}
+
 test("live on Azure: a resource without realtime, and a deployment it doesn't have, are each said plainly", async () => {
   // Both answers as a real Azure resource gives them (Nov 2026): the route isn't there, or the deployment isn't.
   const { voice } = make({ "POST contoso.cognitiveservices.azure.com/openai/v1/realtime/calls": () => say(404, { error: { code: "Not Found", message: "API Not Found" } }) });
