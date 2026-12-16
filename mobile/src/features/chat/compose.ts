@@ -41,6 +41,14 @@ export function goalIntent(text: string) {
   return action === "pause" || action === "resume" ? action : "start";
 }
 
+/** A delayed command acknowledgement only consumes the draft that started it. */
+export function finishDraftCommand(draft: { getState(): string }, sent: string, clear: () => void) {
+  return (result: string | boolean | undefined) => {
+    if (result && draft.getState() === sent) clear();
+    return !!result;
+  };
+}
+
 /** The queued row button label, matching desktop ChatView. */
 export function queuedActionLabel(working: boolean, steerable: boolean, item: Pick<QueuedMessage, "text" | "steerFailed">): string {
   if (!working) return "Send now";

@@ -450,39 +450,44 @@ type DraftProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange" | "
 
 export function ComposerWithDraft({ draft, onSend, ...props }: DraftProps) {
   const value = useStore(draft);
+  const { inputRef } = props;
   const clearing = useRef<{ text: string; echoed: boolean } | null>(null);
-  const frame = useRef<number | null>(null);
+  const nativeDelete = useRef(false);
   useLayoutEffect(() => {
+    let frame: number | null = null;
     const reset = () => {
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-      frame.current = null;
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
       clearing.current = null;
     };
-    const unsubscribe = draft.subscribe(reset);
+    // Pickers bypass Send and main-chat resets wait for the host. Guard the
+    // actual programmatic clear against a blur echo, not the press that led to it.
+    const unsubscribe = draft.subscribe((next, previous) => {
+      reset();
+      if (next || nativeDelete.current || !inputRef.current) return;
+      const pending = { text: previous, echoed: false };
+      clearing.current = pending;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        clearing.current = null;
+        if (pending.echoed && !draft.getState()) inputRef.current?.clear();
+      });
+    });
     return () => { unsubscribe(); reset(); };
-  }, [draft]);
-  return <Composer {...props} value={value} onChange={draft.setState}
-    isSendEcho={text => {
+  }, [draft, inputRef]);
+  return <Composer {...props} value={value}
+    onChange={(text, source) => {
+      // Deleting in the field is already a native edit. Let an immediate undo through.
+      nativeDelete.current = !text && source === "keyboard";
+      draft.setState(text);
+      nativeDelete.current = false;
+    }}
+    isClearEcho={text => {
       if (clearing.current?.text !== text) return false;
       clearing.current.echoed = true;
       return true;
     }}
-    onSend={(options, mentions) => {
-      const sent = draft.getState();
-      const result = onSend(sent, options, mentions);
-      // Blur can echo the old text before the native clear commits. Retry with
-      // the latest native event count only if no new edit or restore intervened.
-      if (sent && !draft.getState() && props.inputRef.current) {
-        clearing.current = { text: sent, echoed: false };
-        frame.current = requestAnimationFrame(() => {
-          const retry = clearing.current?.echoed;
-          frame.current = null;
-          clearing.current = null;
-          if (retry && !draft.getState()) props.inputRef.current?.clear();
-        });
-      }
-      return result;
-    }} />;
+    onSend={(options, mentions) => onSend(draft.getState(), options, mentions)} />;
 }
 
 export function Composer({
@@ -510,7 +515,8 @@ export function Composer({
   allowFiles,
   textOnly,
   inputRef,
-  isSendEcho,
+  isClearEcho,
+  fontScale,
   keyboardProgress,
 }: {
   chatId: string;
@@ -527,7 +533,7 @@ export function Composer({
   quote?: string;
   onUnquote?: () => void;
   value: string;
-  onChange: (text: string) => void;
+  onChange: (text: string, source?: "keyboard") => void;
   /** Resolves to false when the message didn't go, so the attachments and references come back. */
   onSend: (options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
   onStop: () => void;
@@ -546,7 +552,8 @@ export function Composer({
   /** Why files can't be sent here, when the chat takes text only. */
   textOnly?: string;
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
-  isSendEcho?: (text: string) => boolean;
+  isClearEcho?: (text: string) => boolean;
+  fontScale: number;
   keyboardProgress: SharedValue<number>;
 }) {
   const compactionPill = useCompactionPill(chatId);
@@ -727,13 +734,30 @@ export function Composer({
   // TextInput paints its own attributed text. Never mix native `text` props with children:
   // Fabric concatenates them. Keep plain typing native to preserve predictions and marked text.
   const shown = useRef(value);
-  const [plain, setPlain] = useState(value);
+  const { fontFamily, fontSize, lineHeight } = type.body;
+  const bodyStyle = useMemo(() => ({ ink: colors.ink, fontFamily, fontSize, lineHeight, fontScale }),
+    [colors.ink, fontFamily, fontSize, lineHeight, fontScale]);
+  const [plain, setPlain] = useState({ text: value, style: bodyStyle });
+  // Fabric reapplies children when their attributes change. Never replay an
+  // old seed over edits made natively since the last theme or text-size change.
+  if (plain.text && !hasInlineTags && plain.style !== bodyStyle) {
+    setPlain({ text: value, style: bodyStyle });
+  }
+  // A clear or blur can leave UIKit's insertion attributes on the last tag even
+  // after the default color changes. Keep that history across an empty field so
+  // the first real edit supplies a body run for iOS to sample. Then stay native.
+  const needsBodyRun = useRef(false);
   useLayoutEffect(() => {
+    if (value) needsBodyRun.current = Platform.OS === "ios" && hasInlineTags;
     if (shown.current !== value) {
       shown.current = value;
       if (!value) inputRef.current?.clear();
-      if (!hasInlineTags) setPlain(value);
+      if (!hasInlineTags) setPlain(current => current.text === value ? current : { text: value, style: bodyStyle });
     }
+  }, [value, inputRef, hasInlineTags, bodyStyle]);
+
+  // Syncing plain text must not cancel the picker's pending caret placement.
+  useLayoutEffect(() => {
     const at = placeCaret.current;
     placeCaret.current = null;
     if (at == null || !inputRef.current) return;
@@ -744,11 +768,11 @@ export function Composer({
     return () => cancelAnimationFrame(frame);
   }, [value, inputRef, hasInlineTags]);
 
-  const replace = (next: string, at: number) => {
+  const replace = (next: string, at: number, source?: "keyboard") => {
     placeCaret.current = at;
     selection.current = { start: at, end: at };
     setCaret(at);
-    onChange(next);
+    onChange(next, source);
   };
 
   const pick = (option: Option) => {
@@ -1156,20 +1180,20 @@ export function Composer({
                   focusable={!coveredByDecision}
                   showSoftInputOnFocus={!coveredByDecision}
                   onChangeText={(text) => {
-                    if (isSendEcho?.(text)) return;
+                    if (isClearEcho?.(text)) return;
                     const { start, end } = selection.current;
                     const edit = hasInlineTags && start === end ? deletedTag(value, text, segments) : null;
                     if (edit) {
-                      replace(edit.text, edit.caret);
+                      replace(edit.text, edit.caret, "keyboard");
                       if (edit.text.trim()) pulseTyping();
                       else stopTyping();
                       return;
                     }
                     shown.current = text;
-                    if (hasInlineTags || !text) setPlain(text);
+                    if (hasInlineTags || needsBodyRun.current || (!text && plain.text)) setPlain({ text, style: bodyStyle });
                     // Typing at the end keeps the caret at the end until the field reports where it is.
                     if (caret >= value.length) setCaret(text.length);
-                    onChange(text);
+                    onChange(text, "keyboard");
                     if (text.trim()) pulseTyping();
                     else stopTyping();
                   }}
@@ -1213,7 +1237,7 @@ export function Composer({
                   textAlignVertical="top"
                   style={[StyleSheet.absoluteFill, type.body, { color: inputColor, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
                 >
-                  {value ? taggedText ?? (plain || null) : null}
+                  {value ? taggedText ?? (plain.text || null) : null}
                 </TextInput>
               </PasteWrap>
             </Animated.View>
