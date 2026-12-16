@@ -681,7 +681,7 @@ test("names are made safe", () => {
 
 test("upload limits hold: a file, a phone's folder, and old files", async () => {
   const dir = scratch("uploads");
-  const uploads = new Uploads({ dir, limits: { file: 10, device: 25 } });
+  const uploads = new Uploads({ dir, limits: { file: 10 } });
   const put = (input: Record<string, unknown>) => uploads.put("phone1", { name: "f.txt", ...input } as any);
   const data = (bytes: number) => b64("x".repeat(bytes));
 
@@ -690,21 +690,13 @@ test("upload limits hold: a file, a phone's folder, and old files", async () => 
   await assert.rejects(put({ id: big.id, data: data(6), last: true }), /can be sent/);
   assert.ok(!existsSync(big.path));
 
-  // The oldest finished files go first to make room.
+  // Other uploads never evict a finished file.
   const a = await put({ data: data(10) });
   const b = await put({ data: data(10) });
   const old = new Date(Date.now() - 60_000);
   utimesSync(a.path, old, old);
   const c = await put({ data: data(10) });
-  assert.ok(!existsSync(a.path) && existsSync(b.path) && existsSync(c.path), "the oldest was removed");
-
-  // A file still being sent is never the one removed.
-  const open = await put({ data: data(10), last: false });
-  const d = await put({ data: data(5) });
-  assert.ok(existsSync(open.path) && existsSync(d.path));
-  assert.ok(!existsSync(b.path) || !existsSync(c.path), "a finished file made room");
-  await put({ data: data(10), last: false });
-  await assert.rejects(put({ data: data(10), last: false }), /Too many files/);
+  assert.ok(existsSync(a.path) && existsSync(b.path) && existsSync(c.path));
 
   // Another phone has its own room.
   await uploads.put("phone2", { name: "f.txt", data: data(10) });
@@ -1273,10 +1265,10 @@ test("command-line tools run a few at a time, and too many waiting are turned aw
   assert.equal(toolGate.active, 0);
 });
 
-test("an upload left alone is dropped, an empty one isn't started, and a phone keeps few files", async () => {
+test("an upload left alone is dropped and an empty one isn't started", async () => {
   const dir = scratch("uploads");
   let clock = 1_000_000;
-  const uploads = new Uploads({ dir, now: () => clock, limits: { files: 3 } });
+  const uploads = new Uploads({ dir, now: () => clock });
   const put = (input: Record<string, unknown>) => uploads.put("phone1", { name: "f.txt", ...input } as any);
   const data = (text: string) => b64(text);
 
@@ -1299,18 +1291,6 @@ test("an upload left alone is dropped, an empty one isn't started, and a phone k
   await assert.rejects(put({ data: "" }), /empty/);
   const part = await put({ data: data("a"), last: false });
   assert.equal((await put({ id: part.id, data: "", last: true })).size, 1);
-
-  // At most 3 finished files stay; the oldest go first.
-  const names: string[] = [];
-  for (let i = 0; i < 4; i++) {
-    const file = await put({ name: "keep" + i + ".txt", data: data("x" + i) });
-    const old = new Date(Date.now() - (10 - i) * 60_000);
-    utimesSync(file.path, old, old);
-    names.push(file.path);
-  }
-  const left = readdirSync(join(dir, "uploads", "phone1"));
-  assert.equal(left.length, 3);
-  assert.ok(!existsSync(names[0]) && existsSync(names[3]));
 
   // A write that fails leaves no half file and no entry.
   const broken = await put({ name: "broken.txt", data: data("a"), last: false });

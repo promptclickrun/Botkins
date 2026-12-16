@@ -1955,6 +1955,15 @@ export function startBotThread(botId: string) {
   return project ? api.startProjectChat([botId], project) : api.createChat(botId);
 }
 
+/** Upload calls have no chat ID on the wire. Pin the destination before opening the file. */
+export function attachmentLink(target?: string) {
+  const primary = currentOf(kept)?.serverId ?? null;
+  const id = target ? hostOfId(target, primary) : primary;
+  const host = pool.size ? id && pool.get(id)?.client : client;
+  if (!host) throw new LinkError("offline", "Reconnect to that computer first.");
+  return host;
+}
+
 /** Binds calls to the computer active right now; if the person switches computers mid-flow, `isCurrent()` turns false and further calls are ignored. */
 export function boundApi(): { api: Api; isCurrent: () => boolean } {
   const host = client;

@@ -8,6 +8,7 @@ import type { PairTarget } from "./pairing";
 import type { ProfileHost } from "./profile";
 import { normalizeCode } from "./pairing";
 import { isRelayHost } from "./relay";
+import { pauseTransfer, RELAY_FILE_BYTES, streamUpload, type UploadSource } from "./upload";
 import {
   PEER_CAPABILITY,
   PeerClient,
@@ -23,7 +24,7 @@ import {
 } from "./peer";
 import { StreamUnavailable } from "./stream";
 import { sha256 } from "@noble/hashes/sha2.js";
-import type { ChatDetail, ChatPane, ChatSummary, Message, ReasoningDelta, ReasoningView, Run, RunSummary, Step, Todo } from "./types";
+import type { ChatDetail, ChatPane, ChatSummary, Message, ReasoningDelta, ReasoningView, Run, RunSummary, Step, Todo, UploadedFile } from "./types";
 
 const PREFIX = "/botkins/v1/";
 export const PROTOCOL = 1;
@@ -475,7 +476,9 @@ const deviceKeyOf = (pairing: Pairing) => hkdf(agree(unb64u(pairing.secretKey), 
  */
 export const pushKeyOf = (pairing: Pairing) => hkdf(deviceKeyOf(pairing), utf8(pairing.deviceId), "botkins/push/v1");
 
-type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string; uploadOffsets: boolean };
+type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string; uploadOffsets: boolean; directUploads: boolean };
+const UPDATE_UPLOAD_HOST = "Update Botkins on your computer to send files over 25 MB.";
+const DIRECT_REQUIRED = "Files over 25 MB need a direct connection. Connect over Wi-Fi, Tailscale or peer-to-peer.";
 const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.host) ? "relay" : "direct") : null);
 type SyncNews = { epoch: string; v: Record<string, number> | null; versionChanges?: Record<string, number>; parts: Record<string, unknown> };
 // The same session can carry peer calls and a relay follow at the same time.
@@ -748,6 +751,7 @@ export class LinkClient {
   private baseFollow: SyncAttempt | null = null;
   /** Active wire transport for the current session ("direct", "peer", "relay", or null). */
   transport: LinkTransport | null = null;
+  private readonly directWaiters = new Set<() => void>();
   peerState: PeerState = "idle";
   private activePeer: { session: Session; peer: PeerClient; unsub: () => void } | null = null;
   private peerNegotiating: { session: Session; controller: AbortController } | null = null;
@@ -848,7 +852,25 @@ export class LinkClient {
   private setTransport(next: LinkTransport | null) {
     if (this.transport === next) return;
     this.transport = next;
+    if (next === "direct" || next === "peer") this.wakeUploads();
     this.options.onTransport?.(next);
+  }
+
+  private wakeUploads() {
+    for (const wake of this.directWaiters) wake();
+  }
+
+  private waitForDirect(signal?: AbortSignal) {
+    return new Promise<void>(resolve => {
+      const done = () => {
+        this.directWaiters.delete(done);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      this.directWaiters.add(done);
+      signal?.addEventListener("abort", done);
+      if (signal?.aborted || !this.lifetime || this.state === "revoked" || this.transport === "direct" || this.transport === "peer") done();
+    });
   }
 
   private setPeerState(next: PeerState) {
@@ -1029,6 +1051,7 @@ export class LinkClient {
     this.running = false;
     this.finishWake();
     this.lifetime = null;
+    this.wakeUploads();
     this.cancelFollowOpen();
     this.opening = null;
     this.probing?.controller.abort();
@@ -1222,7 +1245,7 @@ export class LinkClient {
       const candidate = await this.handshake(host, 4000, probe.controller.signal);
       if (!current() || this.activePeer?.peer.hasActiveCalls) return false;
       // A healthy relay beats a badly degraded direct route. During recovery, take any working path.
-      if (backOff && !this.wakeCheck && this.relayOpenMs !== undefined && Date.now() - started > Math.max(500, 2 * this.relayOpenMs)) return false;
+      if (backOff && !this.directWaiters.size && !this.wakeCheck && this.relayOpenMs !== undefined && Date.now() - started > Math.max(500, 2 * this.relayOpenMs)) return false;
       this.adopt(candidate);
       this.wakeUp?.();
       return true;
@@ -1239,6 +1262,7 @@ export class LinkClient {
   private setState(state: LinkState) {
     if (this.state === state) return;
     this.state = state;
+    if (state === "revoked") this.wakeUploads();
     this.options.onState(state);
   }
 
@@ -1355,11 +1379,11 @@ export class LinkClient {
       if (response.status === 403 && body.error === "unknown_device") throw new LinkError("revoked", "This phone was removed from " + pairing.name + ".");
       if (response.status === 403 && body.error === "profile_revoked") throw new LinkError("revoked", "This profile device is no longer active on " + pairing.name + ".");
       if (!response.ok || !body.box) throw new LinkError("protocol", "Your computer refused the connection.");
-      return unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[]; uploadOffsets?: boolean }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
+      return unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[]; uploadOffsets?: boolean; directUploads?: boolean }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
     });
     const salt = concat(nonce, unb64u(reply.nonce));
     const master = hkdf(concat(agree(eph.secretKey, unb64u(reply.eph)), this.deviceKey), salt, INFO.session);
-    const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, host, uploadOffsets: reply.uploadOffsets === true };
+    const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, host, uploadOffsets: reply.uploadOffsets === true, directUploads: reply.directUploads === true && reply.uploadOffsets === true };
     return { session, epoch: reply.epoch, hosts: reply.hosts };
   }
 
@@ -1391,6 +1415,9 @@ export class LinkClient {
 
   private async request<T>(method: string, args: unknown[], timeout: number, signal: AbortSignal | undefined, session: Session, sync?: SyncAttempt, forceBase = false, candidate?: PeerClient): Promise<T> {
     if (signal?.aborted) throw new Error("The request was cancelled");
+    const part = args[0];
+    const directOnly = method === "link.upload" && !!part && typeof part === "object" && "totalBytes" in part && typeof part.totalBytes === "number" && part.totalBytes > RELAY_FILE_BYTES;
+    if (directOnly && !session.directUploads) throw new LinkError("remote", UPDATE_UPLOAD_HOST);
     const seq = ++session.seq;
     const sealed = seal(session.toHost, seqNonce(seq), utf8(JSON.stringify({ m: method, a: args })), "rpc:" + session.id);
     const wire = concat(seqBytes(seq), sealed);
@@ -1420,6 +1447,9 @@ export class LinkClient {
         onNews(news);
       } : undefined;
       const sendBase = () => {
+        // The same relay session can carry a verified peer. Guard both normal dispatch and
+        // fallback after the peer declines a request, before any bytes reach the base socket.
+        if (directOnly && isRelayHost(session.host)) throw new LinkError("offline", DIRECT_REQUIRED);
         if (sync?.onNews) this.baseFollow = sync;
         return this.options.fetch("http://" + session.host + PREFIX + "rpc", {
           method: "POST",
@@ -1450,7 +1480,7 @@ export class LinkClient {
               this.poll?.abort();
             });
           }
-          count("linkPeerFallbacks");
+          if (!directOnly) count("linkPeerFallbacks");
           response = await sendBase();
         }
       } else {
@@ -1473,6 +1503,63 @@ export class LinkClient {
     const answer = measure("parseMs", () => JSON.parse(plain)) as { r?: T; e?: { message: string } };
     if (answer.e) throw new LinkError("remote", answer.e.message);
     return answer.r as T;
+  }
+
+  async uploadFile(source: UploadSource): Promise<UploadedFile> {
+    const { signal } = source;
+    const lifetime = this.lifetime;
+    const large = source.size > RELAY_FILE_BYTES;
+    const check = () => {
+      signal?.throwIfAborted();
+      if (!lifetime || this.lifetime !== lifetime || this.state === "revoked") throw new LinkError("offline", "The computer changed. Attach the file again.");
+    };
+    check();
+    if (large) {
+      const session = await this.openSession(true);
+      check();
+      if (!session.directUploads) throw new LinkError("remote", UPDATE_UPLOAD_HOST);
+      if (isRelayHost(session.host) && !this.peerFor(session)) {
+        await this.probeDirect(false);
+        check();
+        if (this.transport !== "direct" && this.transport !== "peer") throw new LinkError("remote", DIRECT_REQUIRED);
+      }
+    }
+    const cancelPartial = () => {
+      if (!this.session?.directUploads || this.lifetime !== lifetime || this.state === "revoked") return;
+      // A dropped network can lose the cancellation too. The host also expires stale partials.
+      void this.call("link.upload", { cancelUploadId: source.uploadId }).catch(() => console.warn("Couldn't cancel the partial upload. It will expire automatically."));
+    };
+    if (large) signal?.addEventListener("abort", cancelPartial, { once: true });
+    return streamUpload(source, () => this.transport, async part => {
+      let backoff = 100;
+      for (;;) {
+        check();
+        if (large && this.transport !== "direct" && this.transport !== "peer") {
+          // A one-shot Shortcut normally has no follow. It needs the same reconnect events
+          // while paused; the Shortcut owns and stops its client when it finishes.
+          if (!this.running) this.start();
+          source.onPaused?.(true);
+          await this.waitForDirect(signal);
+          check();
+          source.onPaused?.(false);
+          continue;
+        }
+        try {
+          const result = await this.callWithSignal<UploadedFile>("link.upload", signal, part);
+          check();
+          return result;
+        } catch (error) {
+          check();
+          // Large transfers always have a stable first-part UUID or an acknowledged offset.
+          // Keep that exact part through a reconnect; never replay a legacy append.
+          if (!large || !(error instanceof LinkError) || error.code !== "offline") throw error;
+          if (this.transport === "direct" || this.transport === "peer") {
+            await pauseTransfer(backoff, signal);
+            backoff = Math.min(2000, backoff * 2);
+          }
+        }
+      }
+    }).finally(() => signal?.removeEventListener("abort", cancelPartial));
   }
 
   /** One of the computer's calls. Rejects with a LinkError: "remote" carries the computer's own message. */
@@ -1501,7 +1588,7 @@ export class LinkClient {
       try {
         if (signal?.aborted) throw new Error("The request was cancelled");
         session = await this.openSession(true);
-        if (numbered && !session.uploadOffsets) throw new LinkError("offline", "The computer changed. Send the file again.");
+        if (numbered && !session.uploadOffsets) throw new LinkError("remote", "The computer changed. Send the file again.");
         // Pi waits for npm to finish installing dependencies on the computer.
         return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : method === "piPackages.install" ? 150_000 : 60_000, signal, session, undefined, attempt > 0);
       } catch (error) {

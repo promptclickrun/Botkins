@@ -1277,6 +1277,7 @@ export type RemoteHost = {
   addedAt: number;
   /** The one the window shows now. */
   current: boolean;
+  pausedUpload?: string;
   state?: "idle" | "connecting" | "online" | "offline" | "revoked";
   route?: "direct" | "relay" | null;
   version?: string;
@@ -3197,6 +3198,7 @@ declare global {
       sidePane(chatId: string, action: "select" | "remove" | "pin" | "unpin" | "closed" | "opened", panelId?: string | null): Promise<void>;
       /** The computers this app is paired to, and the one in use. */
       remoteHosts(): Promise<NonNullable<State["remote"]>>;
+      cancelPausedUpload(id: string): Promise<void>;
       remoteScreen<K extends keyof ComputerScreenCalls>(hostId: string, viewerId: string, action: K, ...args: Parameters<ComputerScreenCalls[K]>): Promise<ReturnType<ComputerScreenCalls[K]>>;
       /** Pairs with another computer: its pairing link, or its address and the code it shows. */
       pairRemoteHost(input: { link?: string; address?: string; code?: string }): Promise<{ id: string; name: string }>;

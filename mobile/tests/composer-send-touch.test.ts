@@ -178,7 +178,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
 test("Photo library sends a photo, video and animated GIF together and restores the files if send fails", async t => {
   const assets = [
     { uri: "file:///IMG_031.HEIC", type: "image", mimeType: "image/heic" },
-    { uri: "content://media/2", fileName: "Clip", type: "video", mimeType: "video/quicktime" },
+    { uri: "content://media/2", fileName: "Clip", type: "video", mimeType: "video/quicktime", fileSize: 4 * 1024 ** 3 },
     { uri: "file:///cache/3.gif?original=1", fileName: "Wave.jpg", type: "image", mimeType: "image/gif" },
   ];
   const picker = {

@@ -19,12 +19,13 @@
 // What the window gets while a host is in use is that host's state, rebuilt from the parts the
 // link sends (snapshotOf). A chat's messages are there for the chats the window is looking at;
 // the rest are listed with their last line, as on a phone.
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
 import { COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall, requiresComputerUseModelCapability } from "./link/settings-sync.mjs";
-import { MAX_CALL, safeName } from "./link/uploads.mjs";
+import { safeName } from "./link/uploads.mjs";
 import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
 import { DIALOG_CALLS, LOCAL_ONLY, OWNER_ONLY, ownerAnswer, ownerArgs, ownerRoute, updateHost } from "./owner-calls.mjs";
 import { nodePeerOptions } from "./remote/peer-node.mjs";
@@ -32,9 +33,6 @@ import { diffRemoteNotifications, parseScopedId } from "./unified-hosts.mjs";
 
 // A computer that sends no capability list predates these: never send it Wallet details or shop grants.
 const PRIVATE_WALLET_CAPABILITIES = new Set(["wallet-profile-v1", "shop-wallet-v1"]);
-
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-const UPLOAD_CHUNK_BYTES = Math.min(3 * 1024 * 1024, MAX_CALL);
 
 /** What this app can do as a client, by the name another build would look for. */
 export const REMOTE_HOSTS = "remote-hosts-v1";
@@ -91,6 +89,7 @@ export const HERE = new Set([
   "holdDictateComplete",
   "holdDictatePhase",
   "remoteHosts",
+  "cancelPausedUpload",
   "remoteScreen",
   "pairRemoteHost",
   "takeTeamJoin",
@@ -365,6 +364,7 @@ export class RemoteHosts {
     this.unified = false;
     this.excluded = new Set();
     this.pool = new Map();
+    this.pausedUploads = new Map();
     this.joins = new Map();
     // The host that was in use when the app was last closed (resume() goes back to it).
     this.remembered = null;
@@ -700,8 +700,10 @@ export class RemoteHosts {
           ? { parts: this.parts, state: this.state, route: this.route, transport: this.transportKind }
           : null;
       const team = active ? text(active.parts.team?.team?.name) || host.team : host.team;
+      const paused = [...this.pausedUploads.values()].find(upload => upload.host === host);
       return {
         id: host.id,
+        ...(paused && { pausedUpload: paused.id }),
         name: host.name,
         addedAt: host.addedAt,
         ...(host.member && { member: true }),
@@ -711,6 +713,9 @@ export class RemoteHosts {
         ...(active && { state: active.state, route: active.route, ...(active.transport && { transport: active.transport }), version: active.parts.meta?.version, capabilities: active.parts.meta?.capabilities ?? [] }),
       };
     });
+  }
+  cancelPausedUpload(id) {
+    this.pausedUploads.get(id)?.controller.abort();
   }
   /** Public descriptor used by the profile directory; no client secret is returned. */
   profileDescriptor(id) {
@@ -1535,51 +1540,30 @@ export class RemoteHosts {
     if (info.size === 0) {
       throw new Error(`"${displayName}" is empty and can't be uploaded.`);
     }
-    if (info.size > MAX_UPLOAD_BYTES) {
-      throw new Error(`"${displayName}" is too large. Files can be up to 25 MB.`);
-    }
     const handle = await open(filePath, "r");
+    const id = randomUUID();
+    const controller = new AbortController();
+    const onPaused = paused => {
+      if (paused) this.pausedUploads.set(id, { id, host, controller });
+      else if (!this.pausedUploads.delete(id)) return;
+      this.changed();
+    };
     try {
-      const relay = client.route === "relay";
-      const minChunk = relay ? 64 * 1024 : 192 * 1024;
-      const maxChunk = Math.min(UPLOAD_CHUNK_BYTES, relay ? 384 * 1024 : 2 * 1024 * 1024);
-      let chunkSize = Math.min(maxChunk, relay ? 192 * 1024 : 768 * 1024);
-      const buffer = Buffer.allocUnsafe(Math.min(maxChunk, info.size));
-      let offset = 0;
-      let id;
-      let lastResult;
-      while (offset < info.size) {
-        const toRead = Math.min(chunkSize, buffer.length, info.size - offset);
-        const { bytesRead } = await handle.read(buffer, 0, toRead, offset);
-        if (bytesRead <= 0) break;
-        offset += bytesRead;
-        const last = offset >= info.size;
-        const data = buffer.subarray(0, bytesRead).toString("base64");
-        const started = Date.now();
-        try {
-          lastResult = await client.call("link.upload", { ...(id ? { id } : {}), name: displayName, data, last });
-        } catch (error) {
-          if (error?.code === "offline") throw new Error(`Couldn't upload "${displayName}": ${host.name} can't be reached right now.`);
-          throw new Error(`Couldn't upload "${displayName}": ${String(error?.message ?? error)}`);
-        }
-        const rttMs = Math.max(0, Date.now() - started);
-        id = lastResult?.id ?? id;
-        if (!last) {
-          if (rttMs >= 900) chunkSize = Math.max(minChunk, Math.round((chunkSize * 0.5) / 16384) * 16384);
-          else if (rttMs >= 450) chunkSize = Math.max(minChunk, Math.round((chunkSize * 0.75) / 16384) * 16384);
-          else if (rttMs <= 220) chunkSize = Math.min(maxChunk, Math.round((chunkSize * 1.25) / 16384) * 16384);
-          if (rttMs >= 450) {
-            const yieldMs = Math.min(relay ? 200 : 100, Math.round((rttMs - 350) * 0.2));
-            if (yieldMs > 0) await new Promise((resolve) => setTimeout(resolve, yieldMs));
-          }
-        }
-      }
-      if (!lastResult?.path) {
-        throw new Error(`Couldn't upload "${displayName}" to ${host.name}.`);
-      }
-      return { name: lastResult.name || displayName, path: lastResult.path, kind: "file" };
+      const file = await client.uploadFile({
+        name: displayName, size: info.size, uploadId: id, signal: controller.signal, onPaused,
+        async read(offset, count) {
+          const { buffer, bytesRead } = await handle.read(Buffer.allocUnsafe(count), 0, count, offset);
+          return buffer.subarray(0, bytesRead);
+        },
+        encode: bytes => bytes.toString("base64"),
+      });
+      return { name: file.name || displayName, path: file.path, kind: "file" };
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error("Upload cancelled.");
+      throw new Error(`Couldn't upload "${displayName}": ${String(error?.message ?? error)}`);
     } finally {
-      await handle.close().catch(() => {});
+      onPaused(false);
+      await handle.close();
     }
   }
 }

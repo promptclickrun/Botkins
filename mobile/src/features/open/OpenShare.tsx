@@ -46,9 +46,14 @@ export default function OpenShare() {
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState("");
   const autoSentRef = useRef(false);
+  const transfer = useRef<AbortController | null>(null);
 
   useEffect(() => {
     autoSentRef.current = false;
+    return () => {
+      transfer.current?.abort();
+      transfer.current = null;
+    };
   }, [id]);
 
   useEffect(() => {
@@ -77,7 +82,8 @@ export default function OpenShare() {
         const candidate = state.unified && parsed.hostId
           ? idForHost(parsed.hostId, parsed.botId, state.pairing?.serverId ?? null)
           : parsed.botId;
-        const matched = (state.parts.bots ?? []).find((b) => b.id === candidate || b.id === parsed.botId);
+        const correctHost = !parsed.hostId || state.unified || state.pairing?.serverId === parsed.hostId;
+        const matched = correctHost ? state.parts.bots?.find(b => b.id === candidate) : undefined;
         setSelectedBotId(matched?.id ?? "");
         setMatchedRequestedBot(Boolean(matched));
       } else {
@@ -108,6 +114,8 @@ export default function OpenShare() {
       showToast("Your team role can't start chats.", "error");
       return;
     }
+    const controller = new AbortController();
+    transfer.current = controller;
     setSending(true);
     try {
       // 1. Resolve target chat (Main chat where supported, else latest chat, else new chat).
@@ -119,23 +127,19 @@ export default function OpenShare() {
           ? await attempt(api.mainChat(selectedBotId))
           : await attempt(startBotThread(selectedBotId));
       }
-      if (!chatId) {
-        setSending(false);
-        setProgress("");
-        return;
-      }
+      if (!chatId || controller.signal.aborted) return;
 
       // 2. Upload any shared files/photos/videos to the computer.
       const uploaded: UploadedFile[] = [];
       for (let i = 0; i < payload.attachments.length; i++) {
         const file = payload.attachments[i]!;
-        setProgress(`Uploading ${i + 1} of ${payload.attachments.length} (${file.name})…`);
-        const res = await upload(
-          file.uri,
-          file.name,
-          () => {},
-          () => false,
-        );
+        const label = `Uploading ${i + 1} of ${payload.attachments.length} (${file.name})…`;
+        setProgress(label);
+        const res = await upload(file.uri, file.name, {
+          target: chatId, signal: controller.signal,
+          onPaused: paused => setProgress(paused ? "Waiting for a direct connection…" : label),
+        });
+        if (controller.signal.aborted) return;
         uploaded.push(res);
       }
 
@@ -151,15 +155,18 @@ export default function OpenShare() {
       const ok = await attempt(
         api.send(chatId, message || "See the shared file.", uploaded.length ? { attachments: uploaded } : undefined),
       );
-      if (ok !== undefined) {
+      if (!controller.signal.aborted && ok !== undefined) {
         if (id) await Activities?.clearShare?.(id).catch(() => {});
         showChat(chatId);
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : "Could not send shared items.", "error");
+      if (!controller.signal.aborted) showToast(error instanceof Error ? error.message : "Could not send shared items.", "error");
     } finally {
-      setSending(false);
-      setProgress("");
+      if (transfer.current === controller) {
+        transfer.current = null;
+        setSending(false);
+        setProgress("");
+      }
     }
   }, [canChat, chats, id, mainCap, note, payload, person, selectedBotId, sending]);
 

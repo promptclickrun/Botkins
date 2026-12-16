@@ -522,7 +522,7 @@ export type Mentionables = {
 export type Capability = { name: string; kind: "Skill" | "Tool" | "Command"; aliases?: string[]; hint?: string; duringTurn?: boolean; options?: { name: string; description: string }[]; command: string; source: string; description: string };
 export type Catalog = { choices: Capability[]; servers: { name: string; status: string }[]; plugins: { name: string; enabled: boolean }[] };
 /** A file the phone uploaded to the computer for a message. */
-export type UploadedFile = { id: string; name: string; path: string; size: number };
+export type UploadedFile = { id: string; uploadId?: string; name: string; path: string; size: number; acceptsOffset?: boolean };
 /** A pull request of the repository a chat's project works in. */
 export type PullRequestDetail = PullRequest & {
   body: string; createdAt: string; summary: string; review: string;
@@ -2298,7 +2298,8 @@ export type Calls = {
   "link.frame.page"(frame: string): { html: string; data: unknown };
   /** The chat a custom view's answer goes to, for a view in a Today panel. */
   "link.frame.chat"(frame: string): { chatId: string | null };
-  "link.upload"(file: { id?: string; name: string; data: string; last?: boolean }): UploadedFile;
+  "link.upload"(cancel: { cancelUploadId: string }): null;
+  "link.upload"(file: { id?: string; uploadId?: string; offset?: number; totalBytes?: number; name: string; data: string; last?: boolean; type?: string }): UploadedFile;
   /** Pull requests of the repository behind a chat's project. `available: false` says why there are none to offer. */
   "link.pullRequest"(input: { url: string }): PullAnswer<{ pull: PullRequestDetail }>;
   "link.pullRequestDiff"(input: { url: string; path: string }): PullAnswer<{ text: string }>;

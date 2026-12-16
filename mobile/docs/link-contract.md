@@ -91,6 +91,12 @@ Errors are `LinkError` with a `code`: `"code"` (wrong code), `"closed"` (the cod
 
 For staged `link.upload` transfers, a nonfinal reply with `acceptsOffset: true` permits subsequent parts to include `offset` (the acknowledged byte count). The host accepts the next offset or returns the previous receipt for an identical last part, scoped to the device and transfer ID. Different bytes or gaps fail. A client may retry a lost continuation once on the same host. Never retry an unnumbered append. Older hosts ignore extra fields, so wait for the positive acknowledgement first.
 
+`direct-uploads-v1` (`directUploads: true` in the sealed session reply) lets a client send files larger than 25 MiB over direct HTTP (LAN or Tailscale) or a verified WebRTC peer. Include `totalBytes` (the positive, safe integer file size) on every part of a large upload, `uploadId` on the first part and `id` plus `offset` on continuations. The host checks the actual transport on each call, the declared size, and available disk space. The 4 MiB part limit stays in force. Older sessions and files that use the relay keep the 25 MiB file limit.
+
+Start a large upload only on a direct path. Never fall back to the relay for its bytes, even if a peer declines a part before sending it. While disconnected, keep the pending part and resume on the same computer at the last acknowledged offset when a direct path returns. A first part with an upload ID can restart the same staged file if its reply was lost. Stop on cancellation, loss of access, or a host change.
+
+To discard an unfinished large transfer, `link.upload({ cancelUploadId })` returns `null`. This control message has no file data and can travel over the relay. It affects only the calling device's matching partial, never a finished file. Without a reachable host, idle cleanup discards the partial after 24 hours.
+
 ```ts
 const client = new LinkClient(pairing, {
   fetch,                         // or relayFetch(fetch, { WebSocket }) to also reach the host through the relay

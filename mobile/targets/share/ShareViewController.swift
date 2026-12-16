@@ -249,6 +249,12 @@ private final class ShareViewModel: ObservableObject {
     errorMessage = nil
     showOpenAppFallback = false
 
+    // Only the app has a persistent Link with peer negotiation and resumable uploads.
+    if content.attachments.contains(where: { $0.size > ShareLinkClient.maxFileBytes || $0.size <= 0 }) {
+      openInBotkins()
+      return
+    }
+
     // Send directly over Link whenever a bot is selected and its host pairing is in the Share Keychain.
     if let choice = selectedChoice, let pairing = SharePairingStore.load(serverId: choice.hostId) {
       sendDirect(choice: choice, pairing: pairing)
@@ -508,7 +514,7 @@ private final class ShareViewModel: ObservableObject {
         } else if let data = item as? Data {
           cont.resume(returning: data)
         } else if let url = item as? URL {
-          cont.resume(returning: try? Data(contentsOf: url))
+          cont.resume(returning: try? Data(contentsOf: url, options: .mappedIfSafe))
         } else {
           cont.resume(returning: nil)
         }

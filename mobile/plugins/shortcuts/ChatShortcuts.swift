@@ -6,7 +6,6 @@ import UIKit
 import UniformTypeIdentifiers
 
 private let maxShortcutAttachments = 10
-private let maxShortcutAttachmentBytes = 25 * 1024 * 1024
 
 private struct StagedShortcutAttachment: Encodable {
   let name: String
@@ -57,9 +56,6 @@ private func writeShortcutAttachment(_ file: IntentFile, named name: String, to 
       if size == 0 {
         throw ShortcutError.message("\"\(name)\" is empty.")
       }
-      if size > maxShortcutAttachmentBytes {
-        throw ShortcutError.message("\"\(name)\" is too large. Files can be up to 25 MB.")
-      }
     }
     do {
       try fm.copyItem(at: sourceURL, to: destURL)
@@ -67,22 +63,17 @@ private func writeShortcutAttachment(_ file: IntentFile, named name: String, to 
       if copiedSize == 0 {
         throw ShortcutError.message("\"\(name)\" is empty.")
       }
-      if copiedSize > maxShortcutAttachmentBytes {
-        throw ShortcutError.message("\"\(name)\" is too large. Files can be up to 25 MB.")
-      }
       return
     } catch let error as ShortcutError {
       throw error
     } catch {
-      try? fm.removeItem(at: destURL)
+      // Never materialize a multi-GB file as Data when a disk copy fails.
+      throw ShortcutError.message("Couldn't prepare \"\(name)\": \(error.localizedDescription)")
     }
   }
   let data = file.data
   if data.isEmpty {
     throw ShortcutError.message("\"\(name)\" is empty.")
-  }
-  if data.count > maxShortcutAttachmentBytes {
-    throw ShortcutError.message("\"\(name)\" is too large. Files can be up to 25 MB.")
   }
   try data.write(to: destURL, options: .atomic)
 }

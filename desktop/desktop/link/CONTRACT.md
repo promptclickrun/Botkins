@@ -75,6 +75,8 @@ Errors are `LinkError` with a `code`: `"code"` (wrong code), `"closed"` (the cod
 
 Staged `link.upload` transfers can resume when the session advertises `uploadOffsets` and a partial receipt returns `acceptsOffset`. Include the acknowledged byte count in `offset`. Only identical numbered continuations may be retried after a lost reply.
 
+`directUploads: true` in the sealed session (`direct-uploads-v1`) allows staged files over 25 MiB on direct HTTP or a verified peer. Send `totalBytes` with every part and an `uploadId` with the first. The client waits for a direct path to the same computer instead of falling back to the relay. The host checks each part's transport and available disk space. See `mobile/docs/link-contract.md` for the wire rules.
+
 ```ts
 const client = new LinkClient(pairing, {
   fetch,                         // or relayFetch(fetch, { WebSocket }) to also reach the host through the relay

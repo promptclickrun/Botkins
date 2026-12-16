@@ -9,6 +9,7 @@ import { test, type TestContext } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, pair } from "../src/link/client";
+import { scopeId } from "../src/state/unified";
 
 const load = createRequire(__filename);
 function standIn(path: string, exports: unknown) {
@@ -144,6 +145,13 @@ async function recover(t: TestContext, discoveryMs: number) {
   assert.equal(link.hostView(two.id).pairing?.hosts[0], moved);
   assert.equal(link.hostView(one.id).pairing?.hosts[0], one.address);
   assert.equal(link.hostView(two.id).parts.meta?.serverId, two.id);
+  const destination = link.attachmentLink(scopeId(two.id, "chat"));
+  const file = await destination.uploadFile({
+    name: "upload.txt", size: 2, uploadId: crypto.randomUUID(),
+    async read() { return Buffer.from("hi"); }, encode: bytes => Buffer.from(bytes).toString("base64"),
+  });
+  assert.ok(two.host.uploads.ownFile(two.pairing.deviceId, file.path));
+  assert.equal(one.host.uploads.ownFile(one.pairing.deviceId, file.path), null);
   assert.ok(await link.callHost(two.id, "models"));
   assert.equal(one.sessions, 1);
   assert.equal(original.isCurrent(), true);

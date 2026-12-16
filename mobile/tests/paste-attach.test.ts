@@ -47,7 +47,7 @@ test("only a file on the phone is attached: never a web address or something odd
   assert.equal(isLocalAddress("file://" + "x".repeat(5000)), false);
 });
 
-test("the size is read for each picture so the composer's own 25 MB check can refuse it with its words", () => {
+test("the size is read for each pasted picture", () => {
   const big = 26 * 1024 * 1024;
   const files = pastedFiles({ type: "images", uris: ["file:///a/big.png", "file:///a/small.png"] }, (uri) => (uri.includes("big") ? big : 10), NOW);
   assert.deepEqual(files.map((f) => f.size), [big, 10]);
@@ -204,7 +204,7 @@ test("a clipboard with no picture, or a build without the clipboard, answers in 
 
 test("the composer sends a pasted picture through addFiles, the photo picker's own function, and keeps the field's props", () => {
   const source = readFileSync(join(__dirname, "../src/features/chat/Composer.tsx"), "utf8");
-  // One path: addFiles checks the count and the 25 MB, makes the chip and starts the upload.
+  // One path: addFiles checks the count, makes the chip and starts the upload.
   assert.match(source, /const onPasteInput = \(payload: PastePayload\) => \{[\s\S]*?addFiles\(pictures\);/);
   assert.match(source, /addFiles\(\[pasted\.file\]\)/);
   assert.match(source, /pastedFiles\(payload, sizeOf\)/);

@@ -3,7 +3,7 @@
 // over FakeRelay: authenticated encrypted signaling, E2E Link preservation, ICE/STUN/TURN policy,
 // chunking, relay fallback, direct LAN preference, background cleanup, older hosts, and grant safety.
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
@@ -28,7 +28,6 @@ import {
   type DataChannelLike,
   type LinkTransport,
   type PeerAdapter,
-  PeerClient,
   PeerTransportError,
   type PeerConnectionLike,
   cleanIceServers,
@@ -492,6 +491,54 @@ async function startPeerFollow(t: TestContext, adapter = weriftAdapter()) {
   };
   return { ...fixture, client, session, fallback };
 }
+
+test("large uploads wait through peer pressure and loss, then resume on LAN without relaying a part", async t => {
+  const { client, link, relay, net } = await startPeerFollow(t);
+  const size = 25 * 1024 * 1024 + 1;
+  const data = Buffer.alloc(size, 7);
+  data.writeUInt32LE(123456, size - 4);
+  const pauses: boolean[] = [];
+  const reads: number[] = [];
+  const before = relay.requests;
+  t.mock.method(PeerClient.prototype, "request", async () => { throw new PeerTransportError("Peer queue full", true); }, { times: 1 });
+  const pending = client.uploadFile({
+    name: "clip.mov", size, uploadId: crypto.randomUUID(),
+    async read(offset, count) {
+      reads.push(offset);
+      if (reads.length === 2) {
+        assert.equal(relay.requests, before, "queue overflow must not fall through to sendBase");
+        await link.peer.closeAll();
+        await until(() => client.transport === "relay", "peer drop");
+      }
+      return data.subarray(offset, offset + count);
+    },
+    encode: bytes => Buffer.from(bytes).toString("base64"),
+    onPaused: paused => pauses.push(paused),
+  });
+  await until(() => pauses.at(-1) === true, "paused until a direct route returns");
+  const requests = relay.requests;
+  await tick(100);
+  assert.equal(relay.requests, requests);
+  assert.equal(reads.length, 2);
+  net.direct = true;
+  assert.equal(await client.probeDirect(false), true);
+  const result = await pending;
+  assert.deepEqual(pauses, [true, false]);
+  assert.deepEqual(readFileSync(result.path), data);
+  assert.equal(reads.filter(offset => offset === 0).length, 1);
+});
+
+test("a relay-only client refuses a large file before reading it", async t => {
+  const { client, link, relay } = await startPeerFollow(t);
+  await link.peer.closeAll();
+  await until(() => client.transport === "relay" && link.transportStats().follows.phone.relay === 1, "relay follow");
+  const before = relay.requests;
+  await assert.rejects(client.uploadFile({
+    name: "clip.mov", size: 4 * 1024 ** 3, uploadId: crypto.randomUUID(),
+    async read() { assert.fail("must not read any file bytes"); }, encode() { assert.fail(); },
+  }), /25 MB.*direct/);
+  assert.equal(relay.requests, before);
+});
 
 async function displaceFollowWithUploads(t: TestContext) {
   let gate: "open" | "blocked" | "one" = "open";

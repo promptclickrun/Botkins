@@ -1039,6 +1039,7 @@ else
       },
       // Other computers' Botkins this app uses (Settings › Computers and teams, the first launch and the switcher). A phone can't make these calls.
       remoteHosts: () => ({ using: remote.inUse(), unified: remote.isUnified(), unifiedEnabled: remote.unifiedEnabled(), hosts: remote.list(), selection: remote.selection }),
+      cancelPausedUpload: id => remote.cancelPausedUpload(id),
       remoteScreen: (hostId, viewerId, operation, ...args) => {
         if (operation === "tab" && hostId === LOCAL_HOST_ID) {
           if (remote.inUse() && args[0] !== "stop") throw new Error("Choose this computer first.");

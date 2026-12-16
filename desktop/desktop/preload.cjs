@@ -499,6 +499,7 @@ for (const name of [
   "addProjectFolder",
   "addSkillFolderAt",
   "remoteHosts",
+  "cancelPausedUpload",
   "pairRemoteHost",
   "findTeamInvite",
   "startTeamJoin",

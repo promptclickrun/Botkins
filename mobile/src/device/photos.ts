@@ -113,7 +113,7 @@ async function get(raw: unknown) {
   const saved = await image.saveAsync({ format: Manipulator.SaveFormat.JPEG, compress: 0.82 });
   const name = (info.filename || "photo").replace(/\.[^.]+$/, "") + ".jpg";
   try {
-    const sent = await upload(saved.uri, name, () => {}, () => false).catch(() => {
+    const sent = await upload(saved.uri, name).catch(() => {
       throw new DeviceError("The photo couldn't be sent to the computer.");
     });
     return compact({ path: sent.path, name: sent.name, width: saved.width, height: saved.height, takenAt: info.creationTime ? isoLocal(info.creationTime) : undefined });

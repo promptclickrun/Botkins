@@ -218,13 +218,10 @@ test("the main process refuses what the window should not have sent", async (t) 
   assert.equal(readFileSync(saved.path, "utf8"), "ok");
 });
 
-test("pasted data goes with the store's own limits and clean-up", async (t) => {
-  const { uploads } = store(t, { limits: { device: 100, files: 3, step: 8 } });
+test("pasted data follows the store's reference-aware cleanup", async (t) => {
+  const { uploads } = store(t);
   const paths = [];
   for (let i = 0; i < 5; i++) paths.push((await savePastedFile(uploads, { name: "n" + i + ".txt", type: "text/plain", bytes: Buffer.alloc(10, i + 1) })).path);
-  // Three at most are kept: the oldest give way.
-  assert.equal(uploads.files(WINDOW_UPLOADS).length, 3);
-  assert.ok(existsSync(paths[4]) && !existsSync(paths[0]));
   // A file older than a week that no chat names goes at the next sweep; one a chat names stays.
   const week = 7 * 24 * 60 * 60_000 + 60_000;
   const old = new Date(Date.now() - week);
@@ -232,7 +229,7 @@ test("pasted data goes with the store's own limits and clean-up", async (t) => {
   uploads.referenced = async (list) => new Set(list.filter((p) => p.endsWith("n3.txt")));
   uploads.sweep();
   await uploads.collecting;
-  assert.ok(existsSync(paths[3]) && !existsSync(paths[2]) && !existsSync(paths[4]));
+  assert.ok(existsSync(paths[0]) && existsSync(paths[3]) && !existsSync(paths[2]) && !existsSync(paths[4]));
 });
 
 // ── Files copied in a file manager ──
