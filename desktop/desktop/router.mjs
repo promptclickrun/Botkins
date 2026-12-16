@@ -2036,7 +2036,7 @@ export class Router {
         if (decided?.status === "done") Object.assign(decided, { pattern: "single", reason: "command" });
         return void (record.reason = "command");
       }
-      const held = chat.mode === "plan" ? "plan-mode" : prompt.length > MAX_WORKER_MESSAGE ? "long-request" : null;
+      const held = chat.mode === "plan" || run.mode === "plan" || run.planTurn ? "plan-mode" : prompt.length > MAX_WORKER_MESSAGE ? "long-request" : null;
       if (held) {
         record.held = held;
         record.reason = held;

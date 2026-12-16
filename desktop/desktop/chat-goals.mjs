@@ -100,7 +100,7 @@ export async function changeGoal(ws, chat, input, options = {}) {
     return;
   }
   if (ws.active.has(chat.id) || ws.isCompacting(chat.id)) throw new Error("Wait for the current reply to finish before starting a goal.");
-  if (chat.mode === "plan") throw new Error("Leave Plan mode before starting a goal.");
+  if (chat.mode === "plan" || chat.planning) throw new Error("Leave Plan mode before starting a goal.");
   const agent = chat.projectChat && (action === "start" ? picked ?? options.agent : previous.agent);
   chat.chatGoal = next;
   try {

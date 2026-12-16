@@ -2174,6 +2174,8 @@ export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
     return started ? result : null;
   }
   if (client !== host && result?.route === "payment") throw new Error("The connected computer changed. Reopen the Link review.");
+  if (result?.route === "plan" && client !== host) throw new Error("The connected computer changed. Reopen the plan.");
+  if (result?.route === "plan" && payload.name === "plan_read") return result;
   if (client === host && result?.surface) applyCardResult(chatId, result.surface);
   return result;
 }

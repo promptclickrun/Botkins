@@ -17,6 +17,7 @@ function loadCard(calls: Calls, you: { kind: "owner" } | { kind: "member"; membe
   const imports = {
     "lucide-react-native": new Proxy({}, { get: (_, name) => String(name) }),
     "./WalletPanel": { WalletPanel: "WalletPanel" },
+    "./PlanReview": {},
     "@/ui/HtmlFrame": { HtmlFrame: "HtmlFrame" },
     "@/features/voice/native": {},
     "@/state/store": { useApp: () => true },

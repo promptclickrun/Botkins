@@ -464,6 +464,7 @@ export type A2uiComponent = {
   [key: string]: unknown;
 };
 export type A2uiSurface = {
+  hostPlan?: import("./shared/chatPlan").PlanReview;
   surfaceId: string;
   version: "1.0";
   catalogId?: string;
@@ -557,7 +558,8 @@ export type ChatA2uiActionResult = {
   ok: true;
   idempotent: boolean;
   actionId: string;
-  route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow";
+  route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow" | "plan";
+  planDocument?: import("./shared/chatPlan").PlanDocument;
   request?: import("./shared/recipeDrafts").RecipeWorkflowRequest;
   reviewUrl?: string;
   walletReview?: import("./shared/paymentReview").WalletReview;
@@ -605,6 +607,7 @@ export type ChatCardActionResult = {
 export type Chat = {
   canGoal?: boolean;
   chatGoal?: ChatGoal;
+  acceptedPlan?: import("./shared/chatPlan").AcceptedPlan;
   /** Pending interactive decisions, projected by the host even when the chat is not open. */
   inboxActions?: import("./shared/inboxDecisions").InboxAction[];
   /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */

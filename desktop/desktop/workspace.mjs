@@ -342,6 +342,7 @@ import { HowToBotkins } from "./how-to-botkins.mjs";
 import { turnGrants, agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, attachRunLegacyCards, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
+import { canPlan, drafting, finishPlanDraft, planAdmission, planCommand, planPrompt, settlePlanTurn, startPlanTurn } from "./chat-plan.mjs";
 import { canUseRecipeLibrary, recipeSuggestions } from "./recipe-agent.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 import { enrichUsageBreakdown, specContextBreakdown, toolSchemaField } from "./tool-schema-size.mjs";
@@ -1048,6 +1049,7 @@ export class Workspace {
         if (chat) commitInterim(chat, run, { stream: run.recovery?.draft, speaker: isGroup(chat) ? run.recovery?.botId : undefined });
         run.ending = run.stopRequested ? "stopped" : "interrupted";
         run.status = run.stopRequested ? "Stopped" : "Interrupted";
+        settlePlanTurn(chat, run);
         run.detail = run.stopRequested ? "" : run.scriptRunning ? "Botkins closed while the script ran." : run.reaction ? "Botkins closed during this answer to a reaction." : "The original message or bot is missing.";
         delete run.stopRequested;
         delete run.scriptRunning;
@@ -2386,6 +2388,8 @@ export class Workspace {
     delete context.inbox;
     if (options[inboxAdmission]) context.inbox = options[inboxAdmission];
     delete context[inboxAdmission];
+    delete context[planAdmission];
+    delete context.planTurn;
     // The Botkins Router policy routed work hands on (a task, a pipeline stage): checked, and only from Botkins itself
     // (the Link drops it: link/methods.mjs). A member's or a channel's message never carries one.
     const routerPolicy = !author?.memberId ? policyField(rawPolicy) : null;
@@ -2440,6 +2444,8 @@ export class Workspace {
     if (chat?.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
     if (!chat || this.active.has(chatId) || this.isCompacting(chatId))
       throw new Error("Chat unavailable or already working");
+    const planTurn = !agentSent && !context.goalRevision && !context.inbox ? planCommand(this, chat, prompt, options) : undefined;
+    if (planTurn?.kind === "command") return Promise.resolve();
     // Reactions waiting for their turn are seen with this message's turn instead.
     this.reactionTurns?.forget(chatId);
     // A project's own chat: the agent the person picked for this message, and its model (desktop/projects.mjs).
@@ -2474,7 +2480,7 @@ export class Workspace {
     // Opted into a decision model ("decision-routing-v1", desktop/decisions.mjs): a message to nobody in particular may go
     // to a specialist instead. It is decided when the turn starts (turn), so sending stays instant. A picked agent, a slash
     // command (such as /compact), or an @name of one of the project's bots in the text, skips it.
-    const routeAuto = !!coordinatorId && !context.goalRevision && !context.reaction && !context.taskId && context.scheduleId == null && !COMPACT_COMMAND.test(prompt.trim()) && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
+    const routeAuto = !planTurn && !!coordinatorId && !context.goalRevision && !context.reaction && !context.taskId && context.scheduleId == null && !COMPACT_COMMAND.test(prompt.trim()) && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
@@ -2542,7 +2548,8 @@ export class Workspace {
       ...context,
       // Only a person's message, a routine's or a task's own prompt, and a schedule that a person made may be a script command.
       // Anything else that starts a turn (a proactive offer, a space or a panel asking, a retry by a program, the voice desk, a routine's follow-up) treats "/name" as the ordinary text it is.
-      ...(allowScript === true && !agentSent && { allowScript: true }),
+      ...(allowScript === true && !agentSent && !planTurn && { allowScript: true }),
+      ...(planTurn && { planTurn }),
       title: context.title || prompt.slice(0, 100),
       ...(agent && { agent }),
       ...(routeAuto && { routePending: true }),
@@ -2606,6 +2613,7 @@ export class Workspace {
     if (first && !context.panelId && context.scheduleId == null) this.summaries.started(chat);
     const turnMessage = joined.length ? this.joinMessages(chat, run, message, refs, joined) : message;
     if (turnMessage.tz && isOwnerOnlyChat(this, chat)) run.recovery.tz = turnMessage.tz;
+    if (planTurn) startPlanTurn(chat, run);
     return this.startTurn(chat, bot, turnMessage, run, false);
   }
 
@@ -3266,6 +3274,11 @@ export class Workspace {
     if (run.goalRevision) throw new Error("Use the goal button to resume or start a goal.");
     if (run.inbox) throw new Error("This request belongs to the Inbox. Ask the sending agent to start a new request.");
     const chat = this.chat(run.chatId);
+    if (run.planTurn?.kind === "implement") {
+      if (chat.acceptedPlan?.surfaceId !== run.planTurn.source.surfaceId || chat.acceptedPlan.revision !== run.planTurn.source.revision || chat.planning || run.status === "Completed")
+        throw new Error("Review the latest plan before starting more work.");
+      return this.send(chat.id, "Resume the accepted plan.", { [planAdmission]: run.planTurn, agent: run.agent, keepTitle: true });
+    }
     if (run.proactive) {
       if (!this.proactive.owns(chat)) throw new Error("This proactive routine is no longer configured.");
       return this.panels.routines.run(chat.id);
@@ -3650,6 +3663,10 @@ export class Workspace {
     if (this.active.has(chatId))
       throw new Error("Wait for the reply to finish, or stop it, before forking.");
     const messages = structuredClone(source.messages.slice(0, messageIndex + 1));
+    // The new chat does not own the original chat's plan files or decisions.
+    for (const message of messages) if (message.a2uiSurfaces?.some(s => s.hostPlan)) {
+      message.a2uiSurfaces = message.a2uiSurfaces.filter(s => !s.hostPlan);
+    }
     // Keep a turn whole: forking from a user message keeps its reply out.
     const next = source.messages[messageIndex + 1];
     const boundary =
@@ -5190,7 +5207,7 @@ export class Workspace {
         ? allowBackgroundServer(this, bot, server)
         : this.mcpServerPolicy(bot, typeof server === "string" ? server : server?.name).setting !== "off";
     };
-    let routing = access.mcp && !check && !run?.widgetId && !task?.compactRequested
+    let routing = access.mcp && !drafting(run) && run?.mode !== "plan" && !check && !run?.widgetId && !task?.compactRequested
       ? this.mcpApps.prepare(bot, { routeAll: expectDeferred, allowServer: allowMcpServer, mustRouteServer: mustRouteMcpServer })
       : null;
     routing?.catch(() => {});
@@ -5210,6 +5227,14 @@ export class Workspace {
       { sessionId: claudeSessionKey },
     );
     const isDeferred = toolLoadingFor(this.state.settings, provider.id) === "deferred";
+    const nativeEngine = provider.id === BOTKINS && provider.engineFor?.() === DEFAULT_HARNESS_ENGINE;
+    if (run?.planTurn && !nativeEngine) throw new Error("Choose the Botkins harness to use /plan. Send /plan off to leave plan mode.");
+    if (nativeEngine && run?.mode === "plan" && !run.planTurn && !run.reaction && !run.scheduleId && !run.taskId && !task?.author?.memberId &&
+        !agentOriginOf(task) && canPlan(this, chat)) {
+      run.planTurn = { kind: "draft" };
+      startPlanTurn(this.chat(run.chatId), run);
+    }
+    const nativePlan = drafting(run) || (nativeEngine && run?.mode === "plan");
     if (routing && isDeferred !== expectDeferred) routing = null;
     if (task && !chat.helper) {
       task.gateway = hosted ? this.harness.gateway.server : null;
@@ -5445,8 +5470,8 @@ export class Workspace {
       form: (request) =>
         task.stopped ? { action: "cancel" } : this.interactions.elicit(chat, task, request),
     };
-    const allowMcp = access.mcp && !channelRestricted;
-    const allowPlugins = access.plugins && !channelRestricted;
+    const allowMcp = access.mcp && !channelRestricted && !nativePlan;
+    const allowPlugins = access.plugins && !channelRestricted && !nativePlan;
     const profileSkills = !profileTools || profileTools.has("skill_read");
     const allowSkills = access.skills && !channelRestricted && profileSkills;
     // The harnesses that take a plugin's MCP servers and hooks from Botkins (Pi and the
@@ -5713,7 +5738,8 @@ export class Workspace {
       ...(hosted && { inference: hosted.inference }),
       approval: access.agent ? "ask" : this.effectiveApproval(chat),
       autonomous: !access.agent && this.effectiveApproval(chat) === "all",
-      ...(provider.id === "botkins" && !profileTools && this.state.settings.codeMode === true && { codeMode: true }),
+      ...(nativePlan && { nativePlan: true }),
+      ...(provider.id === "botkins" && !nativePlan && !profileTools && this.state.settings.codeMode === true && { codeMode: true }),
       // How long a provider that can choose keeps the prompt cache (Settings › General › Keep prompt cache longer).
       cacheRetention: this.state.settings.longPromptCache === false ? "short" : "long",
       ...(provider.id === BOTKINS && !chat.temporary && !chat.helper && {
@@ -5728,7 +5754,7 @@ export class Workspace {
       instructions: prompt.instructions,
       // Personal live parts (tools, preferences, people, domains, synthesis, memory) in §5.3 cache-warm order.
       context: composePersonalContext(prompt.record.parts),
-      tools,
+      tools: nativePlan ? [] : tools,
       ...(profileTools && { profileTools }),
       // Skills and MCP servers reflect this bot's switches in Settings.
       skills: allowSkills ? this.integrations.skillsFor(bot, { member: access.member }) : { directories: [], disabled: [] },
@@ -5769,7 +5795,7 @@ export class Workspace {
     }
     // The selection can change while waiting on servers. Botkins legacy cannot enforce
     // per-profile native tool limits, so never forward a prepared profile to it.
-    if ((task?.pluginProfile || pluginSpec.prompts) && provider.engineFor?.() !== DEFAULT_HARNESS_ENGINE) {
+    if ((run?.planTurn || task?.pluginProfile || pluginSpec.prompts) && provider.engineFor?.() !== DEFAULT_HARNESS_ENGINE) {
       throw new Error("The Botkins harness changed while opening this session. Try again.");
     }
     const session = await provider.openSession(sessionSpec);
@@ -6768,8 +6794,10 @@ export class Workspace {
     const team = this.teamOf();
     const access = [person, chat?.createdBy].map(id => turnAccess(id && id !== "owner" ? { memberId: id } : null, team));
     const allowPlugins = access.every(a => a.plugins) && (!chat?.channel || (this.channels?.toolProfileForChat(chat) ?? "restricted") !== "restricted");
-    const baseChoices = allowPair && allowPlugins && allowGoal ? data.choices : data.choices.filter(entry =>
-      (allowPair || entry.command !== "pair") && (allowGoal || entry.command !== "goal" || entry.source !== "Botkins") && (allowPlugins || entry.source !== "plugin"));
+    const allowPlan = person === "owner" && (!chat || canPlan(this, chat));
+    const baseChoices = allowPair && allowPlugins && allowGoal && allowPlan ? data.choices : data.choices.filter(entry =>
+      (allowPair || entry.command !== "pair") && (allowGoal || entry.command !== "goal" || entry.source !== "Botkins") &&
+      (allowPlan || entry.command !== "plan" || entry.source !== "Botkins") && (allowPlugins || entry.source !== "plugin"));
     if (!access.every(a => a.skills)) {
       // The provider's cached menu may have been built for the owner.
       return { ...data, choices: baseChoices.filter((entry) => entry.kind !== "Skill") };
@@ -6868,7 +6896,8 @@ export class Workspace {
     }
     if (run.routePending) await this.routeTurn(chat, prompt, run, task);
     // The chat's mode for this turn, for the tag at its end. The default leaves nothing.
-    if (chat.mode === "plan" || (chat.mode === "yolo" && !agentOriginOf(task))) run.mode = chat.mode;
+    if (drafting(run)) run.mode = "plan";
+    else if (chat.mode === "plan" || (chat.mode === "yolo" && !agentOriginOf(task))) run.mode = chat.mode;
     else delete run.mode;
     // A model chosen for this run (task_create): held on the chat for this run only (effectiveModel), never the bot's.
     if (run.dispatchModel && !isGroup(chat)) chat.dispatchModel = { selection: run.dispatchModel, runId: run.id };
@@ -7391,7 +7420,8 @@ export class Workspace {
     else this.saveRecovery(run);
     // Botkins' own note (a continuation) is not from the person, so no speaker is put in front of it.
     const { note, ...sent } = input;
-    let prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
+    const request = run.planTurn && !note ? planPrompt(this, chat, run, input.prompt) : input.prompt;
+    let prompt = note ? request : this.speakerPrompt(request, chat, run, task, { labelled: isGroup(chat) });
     const tzMeta = this.turnTimeZoneMetadata(chat, run, task, {
       botkins: session.providerId === "botkins",
       privateContext: !note && !agentOriginOf(task),
@@ -7402,7 +7432,7 @@ export class Workspace {
     if (teamHint) prompt += "\n\n" + teamHint;
     // The person's goal leads are offered on the person's turns: an outside agent's message neither
     // reads them nor marks one offered.
-    if (!note && !agentOriginOf(task) && !run?.scheduleId && !run?.panelId && !run?.taskId && typeof input.prompt === "string") {
+    if (!note && !run.planTurn && !agentOriginOf(task) && !run?.scheduleId && !run?.panelId && !run?.taskId && typeof input.prompt === "string") {
       const leadSection = this.goalLeadsContextForTurn(chat, bot.id, input.prompt, { markOffered: true });
       if (leadSection) prompt += "\n\n" + leadSection;
     }
@@ -7413,7 +7443,7 @@ export class Workspace {
     const meter = session.providerId === "botkins" ? this.meterFor(chat, run) : null;
     // No time limit: the person stops a turn that runs too long, and a turn whose harness is gone ends by itself.
     const goal = run?.goalRevision && goalForTurn(this, chat, task, session);
-    return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }), ...(meter && { meter }), ...(goal && { goal }) }, undefined, onReady);
+    return session.send({ ...sent, prompt, ...(meter && { meter }), ...(goal && { goal }) }, undefined, onReady);
   }
   /**
    * Owner-only S20 inferred goal leads matched against the current turn's confirming context.
@@ -7468,10 +7498,6 @@ export class Workspace {
     };
   }
   /**
-   * A coding chat in Plan mode runs in Copilot's plan mode: the agent plans and asks before it
-   * changes anything. Leaving Plan mode puts the session back to interactive.
-   */
-  /**
    * A turn's context report, counting to the model's own limit as its provider states it (the
    * catalog's maxPrompt, else its contextWindow), whichever harness runs the chat. Each harness
    * reports a limit of its own and they differ for the same model; a harness that can't look a
@@ -7505,10 +7531,15 @@ export class Workspace {
     if (limit) data = { ...data, tokenLimit: limit };
     return data === event.data ? event : { ...event, data };
   }
-  async applyChatMode(session, chat) {
-    if (chat.projectId && chat.mode === "plan") {
+  /** Native Botkins plans use a host review. Other project providers keep their own Plan flow. */
+  async applyChatMode(session, chat, run) {
+    if (run?.planTurn && !session.supportsNativePlan) throw new Error("This session cannot use native plans. Choose the Botkins harness.");
+    if (drafting(run)) {
+      if (!await session.setMode("plan")) throw new Error("Couldn't start plan mode. No work was started.");
+      chat.planApplied = true;
+    } else if (chat.projectId && chat.mode === "plan") {
       if (await session.setMode("plan")) chat.planApplied = true;
-    } else if (chat.planApplied) {
+    } else if (chat.planApplied || run?.planTurn?.kind === "implement") {
       await session.setMode("interactive", { from: "plan" });
       delete chat.planApplied;
     }
@@ -7609,7 +7640,7 @@ export class Workspace {
           }
           if (call) noteCallModel(call, run.model);
           if (task.stopped || this.closing || task.retry) break;
-          const silentTail = isSilent(text || task.stream);
+          const silentTail = !drafting(run) && isSilent(text || task.stream);
           if ((silentTail || (task.reactedBy === bot.id && !text && !task.stream)) && !hasCommittedInterim(chat, run, task)) {
             (run.recovery.silentMembers ??= []).push(bot.id);
             task.stream = "";
@@ -7689,6 +7720,7 @@ export class Workspace {
       if (task.stopped) { run.status = "Stopped"; run.ending = "stopped"; }
       for (const call of run.calls ?? []) endCall(call, "stopped");
       if (run.status === "Needs you") run.ending ??= "failed";
+      settlePlanTurn(chat, run);
       if (run.ending) commitInterim(chat, run, task);
       if (!run.noOutput && !hiddenRun(run) && hasPendingRunA2uiSurfaces(run)) {
         attachRunA2uiSurfaces(chat, run, lastSpeaker, task?.replyFrom ?? 0);
@@ -7772,7 +7804,7 @@ export class Workspace {
   /** Whether a turn is one that keeps the work moving: a person's turn in a one-bot chat, not a routine, a Proactive run or Plan mode. */
   keepsMoving(chat, run, check, routine) {
     return !check && !routine && run.panelId == null && run.taskId == null && !run.proactive && !run.reaction &&
-      !chat.helper && !chat.temporary && !isGroup(chat) && chat.mode !== "plan";
+      !chat.helper && !chat.temporary && !isGroup(chat) && chat.mode !== "plan" && !drafting(run);
   }
   /**
    * After a reply: gives the bot another turn in the same session and run while its plan has open steps
@@ -8213,12 +8245,13 @@ export class Workspace {
         }
       };
       task.emitInnerToolEvent = handleMemberEvent;
+      if (chat.projectChat) await this.applyChatMode(session, chat, run);
       const unsubRaw = this.listen(session, run, handleMemberEvent);
       unsubscribe = () => {
         if (task.emitInnerToolEvent === handleMemberEvent) delete task.emitInnerToolEvent;
         unsubRaw();
       };
-      const handoff = task.recovering ? "" : await this.todoHandoff(session, chat);
+      const handoff = task.recovering || run.planTurn ? "" : await this.todoHandoff(session, chat);
       if (task.stopped || this.closing) return "";
       const memberProviderId = session.providerId ?? member.sessionProvider;
       const memberSeenBefore = member.sessions?.[memberProviderId]?.through ?? 0;
@@ -8600,9 +8633,9 @@ export class Workspace {
         unsubTurnRaw();
       };
       if (task.stopped) return;
-      await this.applyChatMode(session, chat);
+      await this.applyChatMode(session, chat, run);
       let effect;
-      if (run.goalRevision || (task.recovering && run.recovery?.input)) {
+      if (run.planTurn || run.goalRevision || (task.recovering && run.recovery?.input)) {
         effect = { kind: "agent-prompt", prompt };
       } else if (agentOriginOf(task)) {
         // The harness is never asked what an outside agent's text is: `resolvePrompt` reads a leading
@@ -8622,14 +8655,14 @@ export class Workspace {
       if (task.stopped) return;
       if (effect.mode) await session.setMode(effect.mode, { planModel: chat.planModel });
       if (effect.kind === "agent-prompt") {
-        const handoff = routine || run.reaction || run.panelId || run.taskId || task.recovering
+        const handoff = run.planTurn || routine || run.reaction || run.panelId || run.taskId || task.recovering
           ? "" : await this.todoHandoff(session, chat);
         if (task.stopped || this.closing) return;
         task.routerHold = run.router?.plan?.pattern === "cascade" && !run.router.plan.done;
         let { text } = await this.sendTurn(session, run, task, bot,
           {
             // Mentioned records follow the message as text; mentioned files ride along as attachments.
-            prompt: quotedPrompt(effect.prompt, task.quote) + (task.context || "") + handoff + recipeSuggestions(this, bot, chat, task, prompt),
+            prompt: quotedPrompt(effect.prompt, task.quote) + (task.context || "") + handoff + (run.planTurn ? "" : recipeSuggestions(this, bot, chat, task, prompt)),
             attachments: task.attachments,
             ...(effect.fleet && { fleet: true }),
           },
@@ -8644,7 +8677,7 @@ export class Workspace {
         const empty = typeof text !== "string" || !text.trim();
         const hasUi = Boolean(run.cards?.length || run.a2uiSurfaces?.some((s) => s && !s.deleted));
         const hasUpdatedA2ui = Boolean(run.a2uiUpdatedIds?.length);
-        const silentTail = isSilent(text || task.stream);
+        const silentTail = !drafting(run) && isSilent(text || task.stream);
         const hasInterim = !routine && hasCommittedInterim(chat, run, task);
         if (silentTail && !hasInterim && !hasUi) {
           run.noOutput = true;
@@ -8748,7 +8781,7 @@ export class Workspace {
           task.stream = "";
           const hasUi = Boolean(run.cards?.length || run.a2uiSurfaces?.some((s) => s && !s.deleted));
           const hasInterim = !routine && hasCommittedInterim(chat, run, task);
-          const silentTail = isSilent(recovered);
+          const silentTail = !drafting(run) && isSilent(recovered);
           if (silentTail && !hasInterim && !hasUi) Object.assign(run, { noOutput: true, silent: true });
           else if (!noOutput) this.commitAssistantReply(chat, run, task, silentTail ? "" : recovered, bot);
           if (session?.providerId && chat.sessions?.[session.providerId]) {
@@ -8841,6 +8874,7 @@ export class Workspace {
         run.router.settled = true;
       }
       if (this.keepsMoving(chat, run, check, routine) && !run.noOutput) this.settlePlan(run);
+      settlePlanTurn(chat, run);
       // A reaction's turn that never replied leaves no half-written text either; nor does a held Cascade draft.
       if (hiddenRun(run)) task.stream = "";
       if (task.routerHold) dropHeld(task);
@@ -8943,6 +8977,8 @@ export class Workspace {
   }
   listen(session, run, handler) {
     const process = (event) => {
+      // A plan's body belongs to the reader, not the live transcript or recovery preview.
+      if (drafting(run) && (event.type === "assistant.message_delta" || event.type === "assistant.message")) return;
       try {
         handler(event);
       } finally {
@@ -9067,6 +9103,7 @@ export class Workspace {
     delete run.scriptRunning;
     run.status = status;
     run.ending = ending;
+    settlePlanTurn(chat, run);
     if (detail) run.detail = detail;
     else if (status === "Stopped") run.detail = "";
     const now = Date.now();
@@ -9384,6 +9421,7 @@ export class Workspace {
   }
 
   commitAssistantReply(chat, run, task, final, bot) {
+    if (drafting(run)) final = finishPlanDraft(this, chat, run, bot, final);
     const safeFinal = chat?.channel && typeof final === "string" ? this.channels.scrub(final) : final;
     const beforeLen = chat.messages.length;
     const beforeLast = chat.messages.at(-1);

@@ -12,9 +12,13 @@ import { goalLinkLabel, goalLinkUrl, type ChatGoal, type ChatGoalChange, type Ch
 const labels = { active: "Active", paused: "Paused", complete: "Completed" };
 const blank = { title: "", description: "", links: [] };
 
+export function goalColor(status: ChatGoal["status"], dark: boolean) {
+  return status === "paused" ? (dark ? "#ffda32" : "#e1ad00") : status === "complete" ? (dark ? "#56da83" : "#088746") : (dark ? "#54a5ff" : "#0067ef");
+}
+
 function Mark({ status }: { status: ChatGoal["status"] }) {
   const { dark, colors } = useTheme();
-  const color = status === "paused" ? (dark ? "#ffda32" : "#e1ad00") : status === "complete" ? (dark ? "#56da83" : "#088746") : (dark ? "#54a5ff" : "#0067ef");
+  const color = goalColor(status, dark);
   const Badge = status === "paused" ? Pause : Check;
   return <View style={{ width: 26, height: 26 }}>
     <Target size={26} color={color} strokeWidth={2.2} />

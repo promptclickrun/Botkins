@@ -211,7 +211,7 @@ try {
   assert.ok(tools.includes("shell"), "the shell tool is kept, without the engine's sentence");
   assert.ok(!/You are opencode|You are OpenCode, the best coding agent/i.test(system), "the engine's own prompt is absent");
   assert.ok(!/PLANTED/.test(all), "nothing planted in the engine's home or project config reached the engine");
-  assert.ok(!agents.some((id) => ["build", "plan", "general", "explore"].includes(id)), "the engine's own agents are off");
+  assert.ok(!agents.some((id) => ["build", "general", "explore"].includes(id)), "unused engine agents are off");
   // Botkins supplies questions through the bridge. The engine's own question tool stays off.
   assert.deepEqual([...tools].sort(), ["botkins_note_add", "botkins_update_plan", "edit", "glob", "grep", "read", "shell", "write"], "the complete tool set of a normal session");
   assert.equal(chat.auth, "Bearer upstream-key", "the engine held only the gateway's secret; the gateway added the key");
@@ -228,6 +228,18 @@ try {
   assert.match(shellOutput, /PW=\n/);
   assert.ok(!/synthetic-live/.test(shellOutput) && /\n0\n?$/.test(shellOutput), "no secret of the app's environment reached the shell");
   assert.deepEqual(Object.keys(JSON.parse(config).providers), ["botkins-live"]);
+  const beforePlan = requests.length;
+  await session.setMode("plan");
+  await session.send({ prompt: "Plan how to check both documents." }, 120000);
+  assert.equal(session.appliedAgent, "plan");
+  assert.equal(requests.length, beforePlan + 1);
+  assert.deepEqual(requests.at(-1).body.tools.map(t => t.function.name).sort(), ["glob", "grep", "read"]);
+  await session.setMode("interactive", { from: "plan" });
+  await session.send({ prompt: "Follow the saved revision." }, 120000);
+  assert.equal(session.appliedAgent, "botkins");
+  assert.equal(requests.length, beforePlan + 2);
+  assert.ok(requests.at(-1).body.tools.some(t => t.function.name === "shell"));
+  assert.deepEqual(approvals, ["shell"]);
   await session.close();
 
   // A sources-only session: Botkins' own tools only, nothing of the engine's.

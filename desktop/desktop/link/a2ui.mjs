@@ -13,6 +13,7 @@ import { AVATAR_EXPRESSIONS, normalizeAvatarState } from "./avatar-activity.mjs"
 
 export const A2UI_VERSION = "1.0";
 export const A2UI_BOTKINS_CATALOG_VERSION = 3;
+export const PLAN_DOCUMENT_BYTES = 128 * 1024;
 export const A2UI_BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 export const A2UI_BOTKINS_CATALOG_ID = "https://botkins.app/a2ui/catalog/v1.json";
 
@@ -3137,6 +3138,7 @@ function stepResolved(step, completed, model, ctx) {
 
 export function pendingA2uiDecisions(surface, data = surface.dataModel) {
   if (surface.deleted || (surface.state && surface.state !== "open")) return [];
+  if (surface.hostPlan && surface.hostPlan.status !== "draft") return [];
   const components = new Map(surface.components?.map(c => [c.id, c]));
   const checkout = surface.surfaceId.startsWith("payment_approval_");
   if (checkout && surface.hostPayment === false) return [];
@@ -4134,7 +4136,13 @@ export function validateA2uiActionPayload(payload) {
     throw new Error(`Action context exceeds ${A2UI_LIMITS.maxActionContextBytes} bytes.`);
   }
   let dataModel;
-  if (payload.dataModel !== undefined) {
+  if (name === "plan_save" && surfaceId.startsWith("plan_") && sourceComponentId === "save") {
+    // Documents travel only on the dedicated owner action, never in a surface's shared model.
+    const markdown = payload.dataModel?.markdown;
+    if (typeof markdown !== "string" || !markdown.trim() || new TextEncoder().encode(markdown).byteLength > PLAN_DOCUMENT_BYTES)
+      throw new Error("The plan must contain text and fit in 128 KB.");
+    dataModel = { markdown };
+  } else if (payload.dataModel !== undefined) {
     if (!isPlainObject(payload.dataModel)) throw new Error("Action dataModel must be a JSON object.");
     dataModel = sanitizeJsonValue(payload.dataModel);
     if (byteSize(dataModel) > A2UI_LIMITS.maxDataModelBytes) {

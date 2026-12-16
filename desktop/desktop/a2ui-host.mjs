@@ -38,6 +38,7 @@ import { RecipeMarketHost } from "./recipe-market-host.mjs";
 import { recipeRequestMarker, requestRecipeWorkflow } from "./recipe-workflow.mjs";
 import { turnLive } from "./child-work.mjs";
 import { invalidateCardPositions } from "./inbox-actions.mjs";
+import { handlePlanAction, isPlanSurface } from "./chat-plan.mjs";
 
 const BUILTIN_ACTIONS = new Set(["dispatch", "dismiss"]);
 const paymentSurface = (id) => typeof id === "string" && id.startsWith("payment_approval_");
@@ -372,6 +373,9 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
     { allowUnknownComponents: extra.allowUnknownComponents === true },
   );
 
+  if ([...result.touchedIds].some(isPlanSurface) || result.rendererFunctionCalls.some(c => isPlanSurface(c.surfaceId))) {
+    throw new Error("Only the host can change a plan review.");
+  }
   if (!extra[paymentWriter] && ([...result.touchedIds].some(paymentSurface) || result.rendererFunctionCalls.some((c) => paymentSurface(c.surfaceId)))) {
     throw new Error("Only the host can change a Link review.");
   }
@@ -727,6 +731,7 @@ export function settleAgentFunctionResponse(ws, chatId, responseBody) {
 export function handleChatA2uiFunction(ws, chatId, rawPayload, actor = "owner") {
   const parsed = validateA2uiFunctionRpcPayload(rawPayload);
   if (paymentSurface(parsed.surfaceId)) throw new Error("Link reviews do not accept agent functions.");
+  if (isPlanSurface(parsed.surfaceId)) throw new Error("Plan reviews do not accept agent functions.");
   const chat = ws.chat(chatId);
   const store = getPendingCallStore(ws);
 
@@ -1204,6 +1209,9 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
   }
   const surface = found.surface;
 
+  if (isPlanSurface(surface.surfaceId) || /^plan_(read|save|accept|change)$/.test(action.name)) {
+    return handlePlanAction(ws, chat, found, action, actor);
+  }
   const recipeSource = surface.recipe && requireRecipeEvent(ws, chat, surface, action);
   if (surface.recipeRequest && recipeSource === surface.recipeRequest.source) {
     return requestRecipeWorkflow(ws, chat, surface, action, actor);
@@ -1485,6 +1493,7 @@ export function handleChatA2uiAction(ws, chatId, rawPayload, actor = "owner") {
 export function handleChatA2uiPatchData(ws, chatId, rawPayload, actor = "owner") {
   const parsed = validateA2uiPatchDataPayload(rawPayload);
   if (paymentSurface(parsed.surfaceId)) throw new Error("Link reviews cannot be edited.");
+  if (isPlanSurface(parsed.surfaceId)) throw new Error("Use the plan reader to edit this plan.");
   const chat = ws.chat(chatId);
   const found = findChatSurface(chat, ws.state.runs, parsed.surfaceId);
   if (!found || found.surface.deleted) {

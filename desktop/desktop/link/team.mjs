@@ -2218,6 +2218,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     }
     if (!projectIds.has(rest.projectId)) delete rest.projectId;
     delete rest.job;
+    delete rest.acceptedPlan;
     if (!can("routines")) delete rest.schedules;
     if (waiting.has(chat.id)) rest.waitingForOwner = true;
     const own = view.chats[chat.id];

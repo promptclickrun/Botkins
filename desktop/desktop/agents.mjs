@@ -1,6 +1,7 @@
 // Bot and chat management: primary bot, pins, hiding, sections, duplication and deletion.
 // How a bot looks is in desktop/looks.mjs.
 import { randomUUID } from "node:crypto";
+import { removeChatPlans } from "./chat-plan.mjs";
 import { cpSync, existsSync, lstatSync, rmSync } from "node:fs";
 import { conversations, makeMainChat, retireMainChat } from "./link/main-chat.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
@@ -370,6 +371,7 @@ export class Agents {
   }
   /** Removes the provider session history behind deleted chats. Missing sessions are fine. */
   async deleteSessions(chats, extra = []) {
+    for (const chat of chats) removeChatPlans(this.ws, chat);
     // A group chat has one session per member (desktop/groups.mjs); any chat may hold teammates' sessions.
     const def = this.ws.providers.default.id;
     const sessions = chats.flatMap(conversations).flatMap((c) => [

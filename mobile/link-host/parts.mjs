@@ -57,6 +57,9 @@ function chatSummary(chat) {
     ...(chat.mode && { mode: chat.mode }),
     ...(chat.canGoal && { canGoal: true }),
     ...(chat.chatGoal && { chatGoal: chat.chatGoal }),
+    ...(chat.acceptedPlan && { acceptedPlan: {
+      surfaceId: chat.acceptedPlan.surfaceId, revision: chat.acceptedPlan.revision, status: chat.acceptedPlan.status,
+    } }),
     ...(chat.job && { job: jobSummary(chat.job) }),
     // Who started a project thread ("project-coordinator-v1"): the person or the project's coordinator.
     ...(chat.thread?.by && { thread: { by: chat.thread.by === "coordinator" ? "coordinator" : "person" } }),
@@ -152,6 +155,9 @@ export function isGeofenceRoutineChat(chat) {
 
 export function sanitizeMessageForMember(message) {
   if (!message || typeof message !== "object") return message;
+  if (message.a2uiSurfaces?.some(surface => surface.hostPlan)) {
+    message = { ...message, a2uiSurfaces: message.a2uiSurfaces.filter(surface => !surface.hostPlan) };
+  }
   const hasTz = Object.hasOwn(message, "tz");
   const hasLoc = Object.hasOwn(message, "location");
   const isGeoTrigger = typeof message.text === "string" && message.text.startsWith("[Geofence trigger:");
@@ -164,6 +170,9 @@ export function sanitizeMessageForMember(message) {
 }
 
 export function withoutWidgetCards(run) {
+  if (run?.a2uiSurfaces?.some(surface => surface.hostPlan)) {
+    run = { ...run, a2uiSurfaces: run.a2uiSurfaces.filter(surface => !surface.hostPlan) };
+  }
   if (!run?.cards?.some(card => card.widget)) return run;
   return { ...run, cards: run.cards.filter(card => !card.widget) };
 }

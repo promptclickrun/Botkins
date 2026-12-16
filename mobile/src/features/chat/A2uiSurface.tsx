@@ -69,6 +69,7 @@ import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "../../../../desktop/src/shared/paymentReview";
 import { WalletPanel } from "./WalletPanel";
+import { PlanReview } from "./PlanReview";
 import { cardTagTone } from "../../../../desktop/src/shared/cardTone";
 import { Badge, BotAvatar, Button, DecisionModal, FullTextScale, InlineCard, Markdown, ReviewSheet, haptic, radius, space, T, Tap, useTheme } from "@/ui";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
@@ -673,6 +674,7 @@ export function A2uiSurface(props: Props) {
   const managed = useContext(LiveCardIds);
   // A follow-up can delete a card while its message stays mounted. Retire its effects with it.
   if (props.surface.deleted || (props.workingRow && managed?.has(props.surface.surfaceId))) return null;
+  if (props.surface.hostPlan && !props.preview) return <PlanReview key={props.surface.surfaceId} chatId={props.chatId} surfaceId={props.surface.surfaceId} plan={props.surface.hostPlan} />;
   const checkout = props.surface.surfaceId.startsWith("payment_approval_");
   const walletCard = checkout && props.surface.components.some(c => c.id === "payment_wallet");
   const card = <LiveA2uiSurface key={props.surface.surfaceId} {...props} walletCard={walletCard} />;
