@@ -9,7 +9,8 @@ import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import { supersededTaskCards, taskChatCard } from "./shared/taskChatCard";
 import { TaskMessageCard } from "./TaskMessageCard";
-import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
+import AlertActions from "./AlertActions";
+import { alertText } from "./shared/proactiveCard";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import { detectClientTimeZone } from "./shared/timezones";
 import { activeThoughtParagraph } from "./shared/workStory";
@@ -221,25 +222,6 @@ function Attachments({ list, files }: { list: Message["attachments"]; files?: Ch
   return <ChatAttachments list={list} files={files} />;
 }
 
-/** A message's reactions and, under a proactive alert, what the person can do with it. */
-function Reactions({ message, state, botId }: { message: Message; state: State; botId: string }) {
-  const alert = message.alert?.runId ? (
-    <AlertActions
-      botId={message.botId ?? botId}
-      alert={message.alert}
-      showActions={hasProactiveTeam(state)}
-      showWhy={hasProactiveTraces(state)}
-    />
-  ) : null;
-  if (!message.reactions?.length) return alert;
-  return (
-    <>
-      <ReactionList message={message} state={state} />
-      {alert}
-    </>
-  );
-}
-
 function ReactionList({ message, state }: { message: Message; state: State }) {
   if (!message.reactions?.length) return null;
   const me = state.team && "me" in state.team ? "member:" + state.team.me.memberId : "owner";
@@ -432,6 +414,9 @@ function ChatViewBody({
   composer,
   openChat,
   openFreshChat,
+  discussAlert,
+  quotes,
+  setQuotes,
   messageTarget,
   openProject,
   openTask,
@@ -473,6 +458,9 @@ function ChatViewBody({
   openChat?: (id: string, messageIndex?: number) => void;
   /** Opens a freshly created chat (such as a replacement Main chat) once its snapshot is loaded. */
   openFreshChat?: (id: string) => Promise<void> | void;
+  discussAlert: (botId: string, text: string) => Promise<void>;
+  quotes: Record<string, string>;
+  setQuotes: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   messageTarget?: { chatId: string; index: number };
   openProject?: (id: string) => void;
   openTask?: (id: string) => void;
@@ -518,7 +506,6 @@ function ChatViewBody({
   const pendingAnchor = useRef<RowAnchor | null>(null);
   const windowSentinelRef = useRef<HTMLDivElement>(null);
   const newerSentinelRef = useRef<HTMLDivElement>(null);
-  const [quotes, setQuotes] = useState<Record<string, string>>({});
   const [drawer, setDrawer] = useState<"" | "tasks">("");
   const screenMenu = useMenu();
   // The message whose drawer is open (MessageDrawer.tsx).
@@ -1291,8 +1278,9 @@ function ChatViewBody({
     if (drawer === "tasks" && !hasTodos) setDrawer("");
   }, [drawer, hasTodos]);
 
-  const quote = quotes[chat.id] || "";
-  const setQuote = (q: string | ((current: string) => string)) => setQuotes(p => ({ ...p, [chat.id]: typeof q === "string" ? q : q(p[chat.id] ?? "") }));
+  const quoteKey = `${workspace}:${chat.id}`;
+  const quote = quotes[quoteKey] || "";
+  const setQuote = (q: string | ((current: string) => string)) => setQuotes(p => ({ ...p, [quoteKey]: typeof q === "string" ? q : q(p[quoteKey] ?? "") }));
   const focusComposer = () =>
     requestAnimationFrame(() =>
       document.querySelector<HTMLTextAreaElement>(".composewrap textarea[role=combobox]")?.focus(),
@@ -1720,6 +1708,12 @@ function ChatViewBody({
     const card = taskChatCard(m);
     return card && <TaskMessageCard card={card} recipient={bot.name} time={m.time} files={files} onToggle={disclosed} />;
   };
+  const recommendation = (m: Message) => {
+    if (!m.alert?.runId) return null;
+    const botId = m.botId ?? chat.botId;
+    return <AlertActions key={`${botId}:${m.alert.runId}`} state={state} botId={botId} alert={m.alert} {...alertText(m.text)}
+      open={openFreshChat ?? openChat} discuss={() => discussAlert(botId, m.text)} />;
+  };
   const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) => {
     const card = taskMessage(m);
     return !card && isAgentMessage(m) ? (
@@ -1762,7 +1756,7 @@ function ChatViewBody({
       ) : <b className="command-label">Command output</b>}
       {m.answer && <small className="answer-label">{m.answer.title}</small>}
       {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
-      {card ?? (m.actionCard ? (
+      {card ?? recommendation(m) ?? (m.actionCard ? (
         <WorkflowActionCard
           chatId={chat.id}
           card={m.actionCard}
@@ -1795,7 +1789,7 @@ function ChatViewBody({
       <Attachments list={m.attachments} files={files} />
       {sentRecords(m)}
       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
-      <Reactions state={state} message={m} botId={chat.botId} />
+      <ReactionList state={state} message={m} />
       {turnTagUnder(m, index)}
       {usageUnder(m, index)}
       {footer ?? restFooter(m, index)}
@@ -2090,10 +2084,9 @@ function ChatViewBody({
 
   // What every row of the transcript shows from outside its own messages and turn. A row draws
   // again when one of these changes (src/ChatView.tsx, Row); what is its own is in its deps.
-  const proactiveTeam = hasProactiveTeam(state);
   const rowShared = useMemo(
     () => ({}),
-    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, proactiveTeam, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canStop, chatWorkerIds, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel],
+    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canStop, chatWorkerIds, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel],
   );
   // One message that is not part of a turn's row (a turn's first message, a voice line, a command).
   const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
@@ -2203,7 +2196,7 @@ function ChatViewBody({
             )}
             {!interim && <>
               {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
-              {card ?? (m.actionCard ? (
+              {card ?? recommendation(m) ?? (m.actionCard ? (
                 <WorkflowActionCard
                   chatId={chat.id}
                   card={m.actionCard}
@@ -2236,7 +2229,7 @@ function ChatViewBody({
               <Attachments list={m.attachments} files={files} />
               {sentRecords(m)}
               {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
-              <Reactions state={state} message={m} botId={chat.botId} />
+              <ReactionList state={state} message={m} />
               {/* The turn's tag; a reply from before it keeps the router's quiet line. */}
               {turnTagUnder(m, i) ?? (m.role === "assistant" && m.router && (
                 <small className="message-router" title={routerDetail(m.router) || undefined}>
@@ -2580,7 +2573,7 @@ function ChatViewBody({
                       <span className="speaker-name">{speakerOf(message.botId).name}</span>
                     </b>
                   )}
-                  {card ?? (message.actionCard ? (
+                  {card ?? recommendation(message) ?? (message.actionCard ? (
                     <WorkflowActionCard
                       chatId={chat.id}
                       card={message.actionCard}
@@ -2609,7 +2602,7 @@ function ChatViewBody({
                       />
                     ))}
                   <Attachments list={message.attachments} files={files} />
-                  <Reactions state={state} message={message} botId={chat.botId} />
+                  <ReactionList state={state} message={message} />
                 </article>
               );
             });

@@ -249,6 +249,28 @@ for (const row of results) {
   if (row.name === "long") assert.deepEqual({ ...row.answer.answers }, { design: "Glass", opening: "Dashboard" });
   if (row.name === "short") assert.equal(row.answer.answer, "No");
 }
+for (const offer of ["Read notice", undefined]) {
+  await mount({ recommendation: {
+    id: "feed-note", botId: "demo", status: "open", kind: "feed", title: "Book ready", body: "Try the desk. ".repeat(70),
+    createdAt: Date.now(), read: true, alert: { runId: "run", offer, alternative: offer && "Move pickup" },
+    provenance: { rationale: "Your hold expires soon." },
+  } });
+  await p.locator(".board-row").click();
+  const card = p.locator(".board-detail .proactive-card");
+  await card.waitFor();
+  assert.equal(await btn("Discuss").count(), 1);
+  await btn("Discuss").click();
+  assert.deepEqual(await p.evaluate(() => [window.events, window.accepted]), [[["demo", false, "feed-note"]], []]);
+  await btn("Why this appeared").click();
+  await card.getByText("Your hold expires soon.").waitFor();
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await p.screenshot({ path: dir + `/proactive-feed-${offer ? 'two' : 'none'}.png` });
+  await btn(offer || "Not Now").click();
+  await card.locator(".proactive-receipt").waitFor();
+  assert.match(await card.locator(".proactive-receipt").innerText(), offer ? /Read notice/ : /Back in a day/);
+  assert.deepEqual(await p.evaluate(() => window.accepted), [["demo", "run", offer ? "take" : "later"]]);
+  assert.deepEqual(await p.evaluate(() => window.events.slice(1)), offer ? ["reply"] : []);
+}
 await mount({ goal: true });
 await p.locator(".goal-inline-form input").first().waitFor();
 assert.ok(await p.locator(".board-panel").evaluate((el) => el.scrollWidth <= el.clientWidth + 1));

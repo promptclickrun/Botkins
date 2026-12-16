@@ -277,6 +277,7 @@ test("a bot's Proactive agent is shown, turned on after a yes, set, and forgotte
   const gone = await botkins(["bots", "alert", "Nova", "run-x", "take"]);
   assert.equal(gone.exit, 1);
   assert.match(gone.err, /no longer available/);
+  assert.match((await botkins(["bots", "alert", "Nova", "run-x", "alternative"])).err, /no longer available/);
   assert.equal((await botkins(["bots", "alert", "Nova", "run-x", "sing"])).exit, 2);
   assert.equal((await botkins(["bots", "proactive", "Orbit", "--json"])).json().enabled, false, "another bot is untouched");
 

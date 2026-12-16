@@ -153,6 +153,20 @@ test("dedupe follows the bound record, not the changing list that contains it", 
   assert.ok((await choose([{ ...scan, start: rehearsal.start }], 0, "New start time", recent)).winner);
 });
 
+test("invalid second replies never replace a valid first reply or become extra buttons", async () => {
+  const offer = { label: "Check hours", prompt: "Check branch hours." };
+  const run = { id: "s", key: "run:1", kind: "signal", text: "Library pickup" };
+  for (const alternative of [
+    { label: "Not Now", prompt: "Skip it" }, { label: "Discuss…", prompt: "Talk to me" },
+    { label: "Check HOURS!", prompt: "Different action" }, { label: "Find hours", prompt: "Check branch hours" },
+    { label: "Draft message", prompt: "" },
+  ]) {
+    const { winner } = await evaluateSuggestions([{ ...proposal("pickup", run.id), offer, alternative }], [run], null, [], verifier());
+    assert.deepEqual(winner.offer, offer);
+    assert.equal(winner.alternative, undefined);
+  }
+});
+
 test("personal context can explain or offer help with a verified signal but cannot prove the event or deadline", async () => {
   const run = { id: "s", key: "run:1", kind: "signal", text: "Catalog export failed" };
   const goal = { id: "g", key: "goal:1", kind: "goal", text: "Prepare the catalog" };

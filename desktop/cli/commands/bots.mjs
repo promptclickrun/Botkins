@@ -404,20 +404,23 @@ export const botsCommands = {
         },
       },
       alert: {
-        summary: "List the alerts a bot sent you, or act on one: take its offer, or hear of it again later",
-        usage: "botkins bots alert <bot> [<alert> <take | later>]",
+        summary: "List recent recommendations. Choose a reply or snooze the topic for a day.",
+        usage: "botkins bots alert <bot> [<alert> <take | alternative | later>]",
         arguments: [{ name: "bot", required: true }, { name: "alert", required: false }, { name: "action", required: false }],
-        details: "A bot that looks out for you sends alerts, and an alert may offer one thing the bot can do. With only the bot, this lists the alerts you were sent lately with their ids. `take` starts a normal turn in your chat with the bot, with what it offered as your message: its tools still ask for approval as usual, so an alert never approves anything ahead of time. `later` holds what the alert was about back for a day. Each alert is acted on once. These are the owner's alerts: a team member acts on theirs in the app.",
+        details: "With only the bot, this lists recent alerts with their IDs and available actions. `take` starts the first action. `alternative` starts the second if one is listed. Both open a new private chat. Tools still ask for approval as usual. `later` holds the topic back for a day. Each alert is acted on once. These are the owner's alerts: a team member acts on theirs in the app.",
         async run(context) {
           const [ref, alert, action, ...extra] = context.args;
-          if (ref === undefined || extra.length || (alert !== undefined && action === undefined)) throw usage("Name the bot. To act on an alert, give its id and take or later.");
+          if (ref === undefined || extra.length || (alert !== undefined && action === undefined)) throw usage("Name the bot. To act on an alert, give its id and take, alternative or later.");
           if (alert === undefined) {
             const view = await call(context, "bots.proactive", ref);
-            return void context.print(view.alerts, (list) => (list.length ? table(["ALERT", "SENT", "OFFERS", "CHOSEN"], list.map((entry) => [entry.runId, new Date(entry.at).toLocaleString(), entry.offer ? safe(entry.offer) : "—", entry.chosen === "take" ? "taken" : entry.chosen === "later" ? "later" : "—"])) : named(view.name) + " has sent you no alert lately."));
+            return void context.print(view.alerts, (list) => list.length ? table(["ALERT", "SENT", "TAKE", "ALTERNATIVE", "CHOSEN"], list.map((entry) => [
+              entry.runId, new Date(entry.at).toLocaleString(), entry.offer ? safe(entry.offer) : "-", entry.alternative ? safe(entry.alternative) : "-",
+              entry.selected ?? entry.chosen ?? "-",
+            ])) : named(view.name) + " has sent you no alert lately.");
           }
           const chosen = action.toLowerCase();
-          if (!["take", "later"].includes(chosen)) throw usage("Say take or later.");
-          context.print(await call(context, "bots.proactive.act", ref, alert, chosen), (done) => (chosen === "take" ? named(done.name) + " is taking care of it in chat " + done.chatId + ". Its tools ask for approval as usual." : named(done.name) + " will bring it up again after a day."));
+          if (!["take", "alternative", "later"].includes(chosen)) throw usage("Say take, alternative or later.");
+          context.print(await call(context, "bots.proactive.act", ref, alert, chosen), (done) => (chosen !== "later" ? named(done.name) + " is taking care of it in chat " + done.chatId + ". Its tools ask for approval as usual." : named(done.name) + " will hold this topic for a day."));
         },
       },
       memory: {

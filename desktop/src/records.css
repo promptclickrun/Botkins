@@ -299,32 +299,109 @@
 .linkbutton:hover {
   background: none;
 }
-/* A proactive alert's actions, under the alert in a chat and on its Feed card. */
-.alert-actions {
+.a2ui-surface.proactive-card {
+  max-width: 490px;
+  min-width: 0;
+  padding: 0;
+  gap: 0;
+  border-color: var(--line);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  flex-direction: column;
   display: flex;
-  flex-wrap: wrap;
+}
+/* The Inbox sheet can be much shorter than the window. Leave space for the floating composer. */
+.messages-wrap:has(.proactive-card) { container-type: size; }
+.messages-wrap .proactive-card { scroll-margin-bottom: calc(var(--compose-room, 130px) + 12px); }
+.messages-wrap .proactive-scroll {
+  max-height: clamp(94px, 100cqh - var(--compose-room, 130px) - 235px, 360px);
+}
+.proactive-scroll {
+  min-height: 0;
+  max-height: clamp(120px, 40vh, 360px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 18px;
+}
+.proactive-scroll:has(.alert-why) { padding-bottom: 5px; }
+.proactive-heading, .proactive-tools, .proactive-receipt, .proactive-card .alert-why-toggle {
+  display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
 }
-.alert-actions strong,
-.alert-actions .field-error {
-  flex-basis: 100%;
+.proactive-heading { gap: 14px; }
+.proactive-heading .a2ui-column { min-width: 0; gap: 4px; }
+.proactive-heading .a2ui-text.h3 { font-size: calc(18px * var(--text-scale)); letter-spacing: -.025em; }
+.proactive-heading .a2ui-text.caption { font: inherit; font-size: calc(13px * var(--text-scale)); color: var(--muted); }
+.proactive-card .proactive-date {
+  flex: none;
+  min-width: 56px;
+  padding: 5px 0;
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-radius: 14px;
+  text-align: center;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 650;
+  letter-spacing: .05em;
 }
-.alert-chosen {
-  margin-top: 8px;
+.proactive-date strong {
+  display: block;
+  margin-top: 4px;
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  font-size: calc(24px * var(--text-scale));
+  line-height: 1.3;
+  letter-spacing: -.02em;
 }
-.alert-foot {
-  display: grid;
-  gap: 6px;
+.proactive-scroll > .a2ui-text, .proactive-scroll > .panel-prose {
+  margin: 14px 0 0;
+  color: var(--ink-2);
+  line-height: 1.48;
 }
-.alert-why {
-  margin-top: 2px;
-}
-.alert-why-toggle {
-  font-size: calc(12px * var(--text-scale));
+.proactive-card .alert-why-toggle {
+  width: 100%;
+  margin-top: 5px;
+  padding: 0;
+  min-height: 44px;
   color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
 }
+.proactive-card .alert-why-toggle svg:last-child { margin-left: auto; }
+.proactive-footer {
+  flex: none;
+  padding: 12px 14px 10px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.proactive-replies { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.proactive-replies .a2ui-btn {
+  width: 100%;
+  height: 100%;
+  min-height: 46px;
+  white-space: normal;
+  padding: 9px;
+  border-radius: 14px;
+  font-size: calc(14px * var(--text-scale));
+}
+.proactive-replies .a2ui-btn.primary {
+  --a2ui-primary-bg: var(--ink);
+  color: var(--canvas);
+  box-shadow: none;
+}
+.proactive-tools button { color: var(--ink-2); min-height: 44px; gap: 7px; }
+.proactive-receipt { color: var(--muted); font-size: calc(13px * var(--text-scale)); }
+.proactive-tools .proactive-discuss {
+  margin-left: auto;
+  flex: 0 0 44px;
+  border-radius: 50%;
+  background: var(--sunken);
+  padding: 0;
+}
+.proactive-tools .proactive-discuss:hover { background: var(--hover); }
+.proactive-card svg { flex: none; }
+.board-detail:has(.proactive-card) { min-width: 0; grid-template-columns: minmax(0, 1fr); padding-left: 12px; }
+.board-detail .proactive-scroll { max-height: min(33vh, 205px); }
 .alert-trace {
   margin-top: 6px;
   padding: 10px 12px;

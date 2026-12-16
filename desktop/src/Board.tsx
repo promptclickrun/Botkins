@@ -1,4 +1,4 @@
-import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
+import AlertActions from "./AlertActions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Clock, ExternalLink, HelpCircle, Mail, MessageCircle, Moon, Plus, RotateCcw, Sparkles, Target, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
@@ -190,6 +190,7 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
 export default function BoardPanel({
   state,
   startChat,
+  openNew,
   fail,
   cards,
   only,
@@ -207,6 +208,7 @@ export default function BoardPanel({
   targetSpace?: SpaceSummary;
   /** Starts a chat with a bot. With `item`, the message carries that Today item, and the chat shows a card for it. */
   startChat: (botId: string, text: string, send: boolean, item?: BoardItem) => Promise<void>;
+  openNew: (chatId: string) => void | Promise<void>;
   fail: (e: unknown) => void;
 }) {
   const [picked, setKind] = useState<Kind>("feed");
@@ -514,6 +516,39 @@ export default function BoardPanel({
             const deadline = formatDeadlineLabel(item.deadlineAt, now);
             const provenance = hasProvenance(item.provenance) ? item.provenance : null;
             const provOpen = provenanceId === item.id;
+            const alert = item.alert?.runId ? item.alert : undefined;
+            const links = open && !!item.links?.length && (
+              <div className="board-links">
+                {item.links.map((l) => (
+                  <button key={l.url} className="textbutton" onClick={() => window.botkins.openLink(l.url).catch(fail)}>
+                    <ExternalLink size={14} /> {l.title}
+                  </button>
+                ))}
+              </div>
+            );
+            const sources = open && provenance && (alert || provOpen) && (
+              <div className="board-provenance-drawer" role="region" aria-label="Why this appeared">
+                {provenance.rationale && <p className="board-provenance-rationale">{provenance.rationale}</p>}
+                {!!provenance.evidence?.length && (
+                  <ul className="board-provenance-sources">
+                    {provenance.evidence.map((src, idx) => {
+                      const url = verifiedSourceUrl(src);
+                      const time = sourceTime(src);
+                      const label = sourceLabel(src) + (time ? ` (${time})` : "");
+                      return (
+                        <li key={`${src.type}-${idx}`}>
+                          {url ? (
+                            <button type="button" className="textbutton" onClick={() => window.botkins.openLink(url).catch(fail)}>
+                              <ExternalLink size={12} /> {label}
+                            </button>
+                          ) : <span>{label}</span>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            );
             return (
               <li key={item.id} className={"board-item" + (open ? " open" : "")}>
                 <button className="board-row" aria-expanded={open} onClick={() => toggle(item)}>
@@ -532,7 +567,7 @@ export default function BoardPanel({
                       {item.answer === "yes" ? " · Said yes" : item.answer === "goal" ? " · Became a goal" : ""}
                       {item.status === "done" && item.kind === "goal" ? " · Done" : ""}
                       {item.status === "retired" ? " · " + retiredLabel(item.retiredReason) : ""}
-                      {deadline && (
+                      {deadline && !(open && alert) && (
                         <>
                           {" "}
                           <span className={"board-deadline board-deadline-" + deadline.tone}>
@@ -541,7 +576,7 @@ export default function BoardPanel({
                         </>
                       )}
                     </small>
-                    <A2uiSurface readOnly panel="label" chatId="" surface={panelText(item.title, "h3")} />
+                    {!(open && alert) && <A2uiSurface readOnly panel="label" chatId="" surface={panelText(item.title, "h3")} />}
                     {!open && item.body && <span className="board-preview"><A2uiSurface readOnly panel="label" chatId="" surface={panelText(item.body, "caption")} /></span>}
                   </span>
                   <time>{ago(item.createdAt)}</time>
@@ -549,17 +584,15 @@ export default function BoardPanel({
                 </button>
                 {open && (
                   <div className="board-detail">
-                    {item.body && <A2uiSurface readOnly panel="markdown" chatId="" surface={panelSurface({ type: "markdown", text: item.body })} />}
-                    {!!item.links?.length && (
-                      <div className="board-links">
-                        {item.links.map((l) => (
-                          <button key={l.url} className="textbutton" onClick={() => window.botkins.openLink(l.url).catch(fail)}>
-                            <ExternalLink size={14} /> {l.title}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {provenance && (
+                    {alert ? (
+                      <AlertActions key={alert.runId} state={state} botId={bot.id} alert={alert} title={item.title} body={item.body}
+                        deadlineAt={item.deadlineAt} showActions={item.status === "open"} open={openNew} provenance={sources}
+                        discuss={() => startChat(bot.id, "Let's talk about this.", false, item)}>{links}</AlertActions>
+                    ) : <>
+                      {item.body && <A2uiSurface readOnly panel="markdown" chatId="" surface={panelSurface({ type: "markdown", text: item.body })} />}
+                      {links}
+                    </>}
+                    {!alert && provenance && (
                       <div className="board-provenance">
                         <button
                           type="button"
@@ -571,39 +604,7 @@ export default function BoardPanel({
                           <span>Why this appeared</span>
                           {provOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                         </button>
-                        {provOpen && (
-                          <div className="board-provenance-drawer" role="region" aria-label="Why this appeared">
-                            {provenance.rationale && <p className="board-provenance-rationale">{provenance.rationale}</p>}
-                            {!!provenance.evidence?.length && (
-                              <ul className="board-provenance-sources">
-                                {provenance.evidence.map((src, idx) => {
-                                  const url = verifiedSourceUrl(src);
-                                  const time = sourceTime(src);
-                                  const label = sourceLabel(src);
-                                  return (
-                                    <li key={`${src.type}-${idx}`}>
-                                      {url ? (
-                                        <button
-                                          type="button"
-                                          className="textbutton"
-                                          onClick={() => window.botkins.openLink(url).catch(fail)}
-                                        >
-                                          <ExternalLink size={12} /> {label}
-                                          {time ? ` (${time})` : ""}
-                                        </button>
-                                      ) : (
-                                        <span>
-                                          {label}
-                                          {time ? ` (${time})` : ""}
-                                        </span>
-                                      )}
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            )}
-                          </div>
-                        )}
+                        {sources}
                       </div>
                     )}
                     {item.status !== "open" ? (
@@ -649,12 +650,12 @@ export default function BoardPanel({
                           </>
                         ) : (
                           <>
-                            <button
+                            {!alert && <button
                               className="primary"
                               onClick={() => startChat(bot.id, "Let's talk about this.", false, item).catch(fail)}
                             >
                               <MessageCircle size={15} /> Discuss
-                            </button>
+                            </button>}
                             {item.kind === "goal" ? (
                               <>
                                 <button onClick={() => act(item.id, "done")}>
@@ -688,15 +689,6 @@ export default function BoardPanel({
                           </button>
                         </span>
                       </div>
-                    )}
-                    {/* A proactive alert: what the bot offers to do, "Not now", and "Why this appeared". The ratings above teach it what helps. */}
-                    {item.alert?.runId && (
-                      <AlertActions
-                        botId={item.botId}
-                        alert={item.alert}
-                        showActions={item.status === "open" && hasProactiveTeam(state)}
-                        showWhy={hasProactiveTraces(state)}
-                      />
                     )}
                     {why === item.id && (
                       <div className="board-why" role="group" aria-label="Less like this because">

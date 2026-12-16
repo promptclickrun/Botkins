@@ -1,4 +1,6 @@
 import type { WalletProfile } from "./shared/walletProfile";
+import type { ProactiveAction, ProactiveAlert } from "./shared/proactiveCard";
+export type { ProactiveAlert } from "./shared/proactiveCard";
 import type { ChatGoal, ChatGoalChange } from "./shared/chatGoal";
 import type { WidgetDraft, WidgetReceipt, WidgetSave } from "./shared/homeWidgets";
 import type { ShopWalletAction, ShopWalletStatus } from "./shared/shopWallet";
@@ -2765,10 +2767,9 @@ declare global {
        */
       setBotProactive(botId: string, patch: ProactivePatch | null): Promise<void>;
       /**
-       * What a person does with a proactive alert they were sent ("proactive-team-v1"): "take" starts a normal turn in their chat with
-       * what the bot offered and answers that chat; "later" holds what it was about back for a day.
+       * "take" and "alternative" start a normal turn with the chosen offer. "later" snoozes the topic for a day.
        */
-      proactiveAct(botId: string, runId: string, action: "take" | "later"): Promise<{ chatId?: string; until?: number }>;
+      proactiveAct(botId: string, runId: string, action: ProactiveAction): Promise<{ chatId?: string; until?: number }>;
       /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
       setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): Promise<void>;
       /** Sets or resets per-connection source guidance (owner only). */
@@ -4556,8 +4557,6 @@ export type WorkspacePruneResult = {
 };
 /** One person a bot looks out for ("proactive-team-v1"): `on` is their own check, `notify: false` delivers their alerts with no notification. */
 export type ProactivePerson = { on: boolean; notify: boolean };
-/** What a delivered proactive alert carries: its run, the label of what the bot offers to do, and what the person chose. */
-export type ProactiveAlert = { runId: string; offer?: string; chosen?: "take" | "later" };
 /** A change to a bot's agent: only what it names. In `people` an entry changes what it names, and null takes that person out. */
 export type ProactivePatch = Partial<Omit<ProactiveBotSettings, "people" | "pausedBy">> & { people?: Record<string, Partial<ProactivePerson> | null> };
 /** What a bot's Proactive agent is set to (desktop/proactive-settings.mjs). Everything but `people` is shared by everyone it looks out for. */
