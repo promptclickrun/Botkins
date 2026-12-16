@@ -1,7 +1,7 @@
 import { SlidersHorizontal } from "lucide-react-native";
 import { A2uiSurface } from "./A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
-import { memo, useState } from "react";
+import { memo, useId, useState } from "react";
 import { Alert, Modal, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { SvgXml } from "react-native-svg";
@@ -25,7 +25,10 @@ type Face = { widget: WidgetDraft; options: WidgetOptions };
 
 function Sample({ widget, options }: Face) {
   const { dark, colors } = useTheme();
-  const { size, bg, description, svg } = widgetFace(widget, options, dark);
+  // SvgXml shares gradient ids across the screen. Each sample gets its own prefix.
+  const id = useId().replace(/[^A-Za-z0-9_-]/g, "");
+  const { size, bg, description, svg } = widgetFace(widget, options, dark, Date.now(),
+    { idPrefix: `w${id}`, platform: Platform.OS === "android" ? "android" : "ios" });
   return <View accessible accessibilityRole="image" accessibilityLabel={description} style={[styles.sample,
     { backgroundColor: bg, borderColor: colors.line, maxWidth: size.value === "tall" ? 214 : size.width, aspectRatio: size.width / size.height }]}>
     <SvgXml xml={svg} width="100%" height="100%" accessible={false} />
@@ -93,7 +96,7 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
   const [pin, setPin] = useState<"prompt" | "manual">();
   const saved = widget.revision > 0;
   const options = widgetOptions(widget);
-  const { connected, notes, join, needsConsent, nameError } = widgetSettings(widget, draft ?? options);
+  const { connected, notes, join, needsConsent, nameError, drawn } = widgetSettings(widget, draft ?? options);
   const invalid = !!nameError || (needsConsent && !approved) || (!!choice && !!iconUpdate);
   const close = () => { edit(undefined); choose(undefined); pick(false); approve(false); setError(""); };
   function ready(change?: WidgetSave) {
@@ -168,7 +171,7 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
       </View>}
       {draft && <Modal presentationStyle="pageSheet" onRequestClose={() => { if (picking) pick(false); else if (!busy) close(); }}>
         <SafeAreaView style={[styles.flex, { backgroundColor: colors.canvas }]} edges={Platform.OS === "ios" ? ["bottom", "left", "right"] : undefined}>
-          {picking ? <WidgetIconPicker widget={preview} options={draft} cancel={() => pick(false)}
+          {picking && !drawn ? <WidgetIconPicker widget={preview} options={draft} cancel={() => pick(false)}
             done={selection => { choose(selection); pick(false); }} sample={current => <Sample widget={current} options={draft} />} /> : <>
           <View style={[styles.row, styles.header]}>
             <Button title="Cancel" variant="ghost" disabled={busy} onPress={close} />
@@ -182,12 +185,14 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
               <Segmented options={[...(layouts ? widgetSizes : phoneSizes)]} value={draft.size} onChange={size => { if (!busy) edit({ ...draft, size }); }} />
             </ScrollView>
             <Field label="Name" value={draft.title} editable={!busy} maxLength={widgetNameLimit} onChangeText={title => edit({ ...draft, title })} error={nameError} />
-            <T variant="headline">Style</T>
-            <View style={styles.row}>
-              {styleChoices.map(style => <Chip key={style} label={widgetStyles[style].label} selected={style === draft.style} onPress={busy ? undefined : () => edit({ ...draft, style })} />)}
-            </View>
-            <Row title="Icon" subtitle={iconUpdate ?? iconLabel(preview.icon?.name ?? "")} subtitleLines={0} chevron={!iconUpdate}
-              disabled={busy || !!iconUpdate} onPress={() => pick(true)} />
+            {!drawn && <>
+              <T variant="headline">Style</T>
+              <View style={styles.row}>
+                {styleChoices.map(style => <Chip key={style} label={widgetStyles[style].label} selected={style === draft.style} onPress={busy ? undefined : () => edit({ ...draft, style })} />)}
+              </View>
+              <Row title="Icon" subtitle={iconUpdate ?? iconLabel(preview.icon?.name ?? "")} subtitleLines={0} chevron={!iconUpdate}
+                disabled={busy || !!iconUpdate} onPress={() => pick(true)} />
+            </>}
             {notes && <Row title="Show notes" titleLines={0} subtitle={notesNotice} subtitleLines={0} toggled={draft.showNotes} disabled={busy} onToggle={showNotes => edit({ ...draft, showNotes })} />}
             {join && <Row title="Show Join button" titleLines={0} toggled={draft.showJoin} disabled={busy} onToggle={showJoin => edit({ ...draft, showJoin })} />}
             <Source widget={widget} options={draft} />

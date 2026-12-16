@@ -683,7 +683,12 @@ export class Panels {
             !turnLive(this.ws, chat, task)
           )
             throw new Error("This turn is no longer active");
-          return JSON.stringify(handler(args));
+          const result = handler(args);
+          // A private widget proof has native model image parts. All existing
+          // panel receipts, including a widget shown in chat, stay JSON text.
+          if (name === "render_widget" && result instanceof Promise)
+            return result.then(value => value.content ? value : JSON.stringify(value));
+          return JSON.stringify(result);
         },
       });
     const tools = [

@@ -327,6 +327,27 @@ test("Home Screen widgets travel from a preview to the paired phone only after o
   await assert.rejects(phone.call(method, ...args), /changed/);
   await phone.call(method, chat.id, card.id, { remove: true, revision: widget.revision });
   assert.deepEqual(ws.snapshot().homeWidgets, []);
+
+  // The same owner-only route carries checked faces, not the underlying inputs.
+  const tree = { type: 'Text', padding: 12, text: '{{count}} stops' };
+  ws.active.set(chat.id, task);
+  const draft = await render.handler({ title: 'Ride', layout: { small: tree, medium: tree, large: tree }, data: { count: 5, unused: 'not on the phone' } });
+  await render.handler({ reviewId: JSON.parse(draft.content[0].text).reviewId });
+  ws.active.delete(chat.id);
+  const made = run.cards[1];
+  const display = { title: 'Ride', style: 'ink', size: 'small', revision: 0, everyMinutes: 0, showNotes: true, showJoin: false };
+  assert.deepEqual(linkBackend.snapshot().homeWidgets, []);
+  for (const key of ['data', 'drawing', 'layout']) assert.throws(() => remoteArgs(method, [chat.id, made.id, { ...display, [key]: {} }]));
+  await phone.call(method, chat.id, made.id, display);
+  const [onPhone] = linkBackend.snapshot().homeWidgets;
+  assert.equal(onPhone.drawing.faces.small.layers[0].text, '5 stops');
+  assert.deepEqual(onPhone.items, [{ label: '5 stops' }]);
+  assert.equal(onPhone.kind, 'list');
+  assert.equal(onPhone.layout, undefined);
+  assert.equal(onPhone.data, undefined);
+  assert.equal(made.widget.data.unused, 'not on the phone');
+  await phone.call(method, chat.id, made.id, { remove: true, revision: onPhone.revision });
+  assert.deepEqual(ws.snapshot().homeWidgets, []);
 });
 
 test("Card Studio Link calls require an owner device and an explicit review on the target host", async (t) => {

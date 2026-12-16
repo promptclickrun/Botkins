@@ -91,6 +91,14 @@ private fun resizedWidgets() {
     settings = """, "goal":24,"shape":"marks","unit":"books","tabletSize":"extraLarge","adaptive":true,"art":$art"""))).widgets.single()
   check(goal.size == "extraLarge")
   check(goal.art("small")!!.reserve(100,100)[1] == 40 && goal.art("large")!!.reserve(100,100)[2] == 20)
+  // The host normalizes a size-only scene into an empty top-level container.
+  // Other sizes must keep their real background, not draw an empty scene.
+  fun artFor(raw: String) = WidgetCatalog().replace(snapshot(widget("list", """{"label":"Entry"}""",
+    settings = """, "art":$raw"""))).widgets.single()
+  val single = artFor("""{"box":[340,160],"fit":"cover","anchor":"center","layers":[],"small":{"background":"#aadeff","layers":[]}}""")
+  check(single.art("small") != null && single.art("medium") == null && single.art("tall") == null)
+  check(artFor("""{"layers":[],"palette":{"bg":"#ffffff","fg":"#000000"}}""").art("large") != null)
+  check(artFor("""{"layers":[],"background":"#aadeff"}""").art("large") != null)
   check(goal.goal == 24.0 && goal.shape == "marks" && goal.unit == "books" && goal.adaptive)
   check(goal.progressLabel() == "75%")
   check(goal.history() == listOf(1.0))

@@ -4,6 +4,7 @@
 node_modules
 src/shared/generated/widget-icons.json
 src/shared/generated/widget-geometry.mjs
+src/shared/generated/widget-drawing.mjs
 dist
 release
 test-results

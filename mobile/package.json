@@ -7,7 +7,9 @@
   "expo": {
     "autolinking": {
       "ios": {
-        "exclude": ["expo-background-task"]
+        "exclude": [
+          "expo-background-task"
+        ]
       }
     }
   },
@@ -103,6 +105,7 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "@xmldom/xmldom": "0.8.15",
     "react-test-renderer": "19.3.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",

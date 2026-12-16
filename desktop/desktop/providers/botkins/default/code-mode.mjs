@@ -7,6 +7,7 @@ import { defineTool, typedSchema } from "../../provider.mjs";
 import { MAX_PARALLEL_READS, parallelReadTool } from "../../../tool-defer.mjs";
 import { scrubDetails, scrubText } from "../gate.mjs";
 import { hookedTool } from "./hooks.mjs";
+import { WidgetProof } from "../../widget-proof.mjs";
 
 export function codeModeEnabled(spec) {
   return spec.codeMode === true && !spec.sourcesOnly && !!spec.handlers;
@@ -59,6 +60,7 @@ async function run(session, offered, code, signal) {
       let text;
       try {
         text = await hookedTool(session, tool).handler(input, { toolCallId, signal: controller.signal });
+        if (text instanceof WidgetProof) throw new Error("Run render_widget directly or through a single tool_call outside Code Mode so you can inspect the images.");
         session.emit("tool.execution_complete", { toolCallId, toolName: tool.name, success: true, result: { content: text }, via: "execute" });
       } catch (error) {
         session.emit("tool.execution_complete", { toolCallId, toolName: tool.name, success: false, error: { message: scrubText(session, error.message) }, via: "execute" });

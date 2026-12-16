@@ -1,0 +1,40 @@
+<!-- A custom layout: the host's checked drawing painted into one bitmap per appearance. Action targets use
+     left margins in design order, so they stay put in right-to-left locales.
+     layout-night only swaps which picture shows, so the launcher follows dark mode without an update. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"
+  android:id="@+id/bw_root" android:layout_width="match_parent" android:layout_height="match_parent"
+  tools:ignore="RtlHardcoded">
+  <ImageView android:id="@+id/bw_light" android:layout_width="match_parent" android:layout_height="match_parent"
+    tools:ignore="ContentDescription" android:scaleType="fitXY" android:importantForAccessibility="yes" android:visibility="visible" />
+  <ImageView android:id="@+id/bw_dark" android:layout_width="match_parent" android:layout_height="match_parent"
+    tools:ignore="ContentDescription" android:scaleType="fitXY" android:importantForAccessibility="no" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action0" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action1" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action2" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action3" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action4" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action5" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action6" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action7" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action8" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action9" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action10" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <FrameLayout android:id="@+id/bw_action11" android:layout_width="0dp" android:layout_height="0dp"
+    android:layout_gravity="top|left" android:focusable="true" android:visibility="gone" />
+  <TextView android:id="@+id/bw_stale" android:layout_width="wrap_content" android:layout_height="wrap_content"
+    android:layout_gravity="bottom|start" android:layout_margin="10dp" android:paddingStart="8dp" android:paddingEnd="8dp"
+    android:paddingTop="3dp" android:paddingBottom="3dp" android:background="@drawable/bw_stale_badge"
+    android:textColor="#ffffff" android:textSize="12sp" android:fontFamily="sans-serif-medium" android:maxLines="1"
+    android:text="@string/bw_stale" android:visibility="gone" />
+</FrameLayout>

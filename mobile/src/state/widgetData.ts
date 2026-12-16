@@ -8,7 +8,7 @@ import { inboxDay } from "../../../desktop/src/shared/inboxUpdates";
 import { activityLabel, type AvatarState, botActivity, chatActivity } from "./sessionActivity";
 import type { QuietLive } from "./store";
 import type { HomeWidget } from "../../../desktop/src/shared/homeWidgets";
-import { widgetArtwork, widgetSizes } from "../../../desktop/src/shared/widgetPreview";
+import { widgetArtwork, widgetDrawing, widgetSizes } from "../../../desktop/src/shared/widgetPreview";
 
 /** A Botkin as a widget draws it. `state` is the avatar's state (sessionActivity.ts); `label` its words, else the role. */
 export type WidgetBot = {
@@ -241,6 +241,7 @@ export function ownChats(chats: ChatSummary[], botIds: string[]): Map<string, Ch
 // Snapshots also run for unrelated chat changes. Only compose the paths on a new widget object.
 const drawings = new WeakMap<HomeWidget, HomeWidget>();
 export function nativeWidget(widget: HomeWidget): HomeWidget {
+  if (widget.drawing !== undefined) return drawnWidget(widget);
   if (!widget.icon || !widget.iconPaths?.length) return widget;
   const cached = drawings.get(widget);
   if (cached) return cached;
@@ -252,6 +253,21 @@ export function nativeWidget(widget: HomeWidget): HomeWidget {
     if (size !== widget.size) art[size] = widgetArtwork(widget, { ...widget, size });
   }
   const drawn = { ...rest, art };
+  drawings.set(widget, drawn);
+  return drawn;
+}
+
+// The native widgets paint only a drawing this app checked (widget-drawing.mjs). A newer version
+// or a malformed face is dropped, so the extension draws `kind` and `items` and the other widgets
+// stay. The checked copy carries only the fields this version knows. The legacy fields keep their
+// usual native form for an extension that predates drawings. Stale handling stays native.
+function drawnWidget(widget: HomeWidget): HomeWidget {
+  const cached = drawings.get(widget);
+  if (cached) return cached;
+  const { drawing: _raw, ...legacy } = widget;
+  const drawing = widgetDrawing(widget);
+  const base = nativeWidget(legacy);
+  const drawn: HomeWidget = drawing ? { ...base, drawing } : base;
   drawings.set(widget, drawn);
   return drawn;
 }

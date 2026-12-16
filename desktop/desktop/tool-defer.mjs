@@ -695,6 +695,8 @@ export function createDeferralBridge({
   };
 
   const invokeBatch = async (calls, signal, toolCallId, restoring) => {
+    if (calls.some(call => offeredName(call?.name) === 'render_widget' && call.args?.layout))
+      throw new Error('Review a widget with a single tool_call, not a batch, so its images reach you.');
     const results = new Array(calls.length);
     let next = 0;
     while (next < calls.length) {

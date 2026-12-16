@@ -15,7 +15,7 @@ struct CustomWidgetView: View {
       let face = CustomWidgetFace(saved: saved, date: entry.date, points: entry.points, family: family,
                                   mode: mode, background: background, scheme: scheme)
       face.privacySensitive()
-        .widgetURL(Links.chat(saved.widget.chatId, host: saved.host))
+        .widgetURL(face.defaultURL)
         .containerBackground(for: .widget) { face.backdrop }
     } else {
       VStack(spacing: 8) {
@@ -59,7 +59,16 @@ struct CustomWidgetFace: View {
   var tall: Bool { family.isTallCustomWidget }
   var large: Bool { family == .systemLarge || wide || tall }
   var fullColor: Bool { background && mode == .fullColor }
-  var art: Snapshot.HomeWidget.Art? { fullColor ? widget.art?.scene(for: family) : nil }
+  var art: Snapshot.HomeWidget.Art? { fullColor && drawn == nil ? widget.art?.scene(for: family) : nil }
+  /// The compiled layout for the installed family (WidgetDrawingView.swift). A stale widget, a
+  /// family the host did not draw, or a drawing this build can't read uses the legacy layout below,
+  /// which says it is out of date.
+  var drawn: WidgetDrawing.Face? {
+    guard !widget.isStale(at: date), let name = family.drawingName else { return nil }
+    return widget.drawing?.face(named: name)
+  }
+  /// Tinted and clear Home Screens get the host's own tinted colors; full color follows the device.
+  var appearance: WidgetDrawing.Appearance { mode != .fullColor ? .tinted : scheme == .dark ? .dark : .light }
   var coast: Bool { fullColor && art == nil && !small && widget.style == "coast" && widget.kind == "agenda" }
   var colors: WidgetColors {
     guard fullColor else { return WidgetColors() }
@@ -74,6 +83,14 @@ struct CustomWidgetFace: View {
   }
 
   @ViewBuilder var backdrop: some View {
+    if let drawn {
+      WidgetDrawingBackground(paint: drawn.background, appearance: appearance)
+    } else {
+      legacyBackdrop
+    }
+  }
+
+  @ViewBuilder private var legacyBackdrop: some View {
     colors.paper
     if let art {
       WidgetArtView(art: art, first: items.first?.value)
@@ -97,6 +114,32 @@ struct CustomWidgetFace: View {
   }
 
   var body: some View {
+    if let drawn {
+      // Small widgets have one whole-face destination. Larger ones also support links.
+      WidgetDrawingView(face: drawn, appearance: appearance, link: small ? nil : actionLink)
+    } else {
+      legacyBody
+    }
+  }
+
+  /// Only the host's own places, through the app's existing links. Never a URL from the drawing.
+  var defaultURL: URL {
+    if small, let drawn {
+      for layer in drawn.layers {
+        if case let .action(target, _) = layer.kind { return actionLink(target) }
+      }
+    }
+    return actionLink(.chat)
+  }
+
+  func actionLink(_ target: WidgetDrawing.Target) -> URL {
+    switch target {
+    case .chat: return Links.chat(widget.chatId, host: saved.host)
+    case .usage: return Links.usage(host: saved.host)
+    }
+  }
+
+  private var legacyBody: some View {
     GeometryReader { box in
       let reserve = art?.insets(box.size) ?? EdgeInsets()
       let margin: CGFloat = small ? 14 : wide || tall ? 22 : 16

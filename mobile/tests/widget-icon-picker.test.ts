@@ -77,6 +77,23 @@ test("the phone picker stages an icon and cancels removal without committing pat
     await press("Save");
     assert.equal(changes.length, 2);
     assert.equal(Object.hasOwn(changes[1][2], "icon"), false);
+    capabilities.push('widget-layouts-v2');
+    const face = (width: number, height: number, text: string) => ({ width, height, background: '#ffffff', layers: [
+      { type: 'text', text, x: 14, y: 14, w: 120, h: 25, fontSize: 18, weight: 700, design: 'default', align: 'leading', fill: '#182022' },
+    ] });
+    const custom = { ...widget, kind: 'list', revision: 2, icon: undefined, iconPaths: undefined, drawing: { version: 1, faces: {
+      small: face(160, 160, '4 left'), medium: face(340, 160, 'Shelf 4'), large: face(340, 340, 'Reserved 4'),
+      extraLarge: face(700, 340, 'Wide 4'), tall: face(340, 700, 'Tall 4'),
+    } } };
+    await act(async () => screen.root.update(el(WidgetPreview, { widget: custom, chatId: 'main', cardId: 'reading', rich: true })));
+    assert.match(screen.root.root.findAllByType('SvgXml')[1].props.xml, /Shelf 4/);
+    await act(async () => screen.root.root.findByType('Segmented').props.onChange('tablet'));
+    assert.match(screen.root.root.findAllByType('SvgXml')[1].props.xml, /Tall 4/);
+    await press('Edit');
+    assert.equal(screen.root.root.findAllByProps({ title: 'Icon' }).length, 0);
+    await press('Save');
+    assert.deepEqual(changes[2], ['main', 'reading', { title: 'Reading', size: 'medium', revision: 2,
+      style: 'lilac', showNotes: false, showJoin: false, everyMinutes: 0 }]);
   } finally {
     await screen.unmount();
   }

@@ -33,7 +33,8 @@ import { sdkPrompt } from "../botkins/prompt.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CopilotClient, CopilotRequestHandler, CopilotWebSocketCloseStatus, CopilotWebSocketHandler, RuntimeConnection, defineTool as sdkTool } from "@microsoft/copilot-sdk";
+import { CopilotClient, CopilotRequestHandler, CopilotWebSocketCloseStatus, CopilotWebSocketHandler, RuntimeConnection, convertMcpCallToolResult, defineTool as sdkTool } from "@microsoft/copilot-sdk";
+import { WidgetProof } from "../widget-proof.mjs";
 import { ModelProvider, ProviderSession, typedSchema, usageData } from "../provider.mjs";
 import { versionOf } from "../cli.mjs";
 export { typedSchema };
@@ -104,7 +105,8 @@ export const spoken = (name, handler) => (...args) => {
   };
   try {
     const result = handler(...args);
-    return typeof result?.then === "function" ? result.then((value) => value, failed) : result;
+    const deliver = value => value instanceof WidgetProof ? convertMcpCallToolResult(value) : value;
+    return typeof result?.then === "function" ? result.then(deliver, failed) : deliver(result);
   } catch (error) {
     return failed(error);
   }

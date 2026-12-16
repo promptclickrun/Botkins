@@ -3,8 +3,8 @@
     "source": "desktop/desktop/skills/home-screen-widget/SKILL.md",
     "route": "Private chat > render_widget > preview",
     "test": "desktop/test/skill-home-screen-widget.test.mjs",
-    "action": "Parse every JSON example in the bundled skill and invoke the host tool in a private chat.",
-    "outcome": "All seven kinds produce unsaved drafts. Five independent artwork scenes survive validation. No scheduled run starts."
+    "action": "Read the skill, inspect all sizes in three appearances, present the reviewed tree and exercise the shortcut reference.",
+    "outcome": "The original example renders five independent trees and displays only after image review. All seven shortcut kinds and existing artwork scenes remain available."
   },
   {
     "source": "desktop/src/WidgetPreview.tsx",
@@ -23,8 +23,8 @@
   {
     "source": "desktop/src/shared/widgetFace.ts",
     "route": "Saved widget > shared comparison picture",
-    "test": "desktop/test/widget-layout.test.mjs",
-    "action": "Draw the checked data for forecast, progress and tablet scenes with the same model as both chat clients.",
-    "outcome": "The smaller families omit later days and the chart. Hidden detail is absent from drawing and accessible text."
+    "test": "desktop/test/widget-gallery.test.mjs",
+    "action": "Draw three independently authored widgets in all five family sizes, then replace their readings.",
+    "outcome": "The SVG includes the correct bound reading. Each size has a different layout and updates without a change to that layout."
   }
 ]
