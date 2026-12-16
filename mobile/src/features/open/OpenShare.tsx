@@ -43,13 +43,18 @@ export default function OpenShare() {
   const [selectedBotId, setSelectedBotId] = useState<string>("");
   const [matchedRequestedBot, setMatchedRequestedBot] = useState(false);
   const [note, setNote] = useState("");
-  const [sending, setSending] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "preparing" | "sending" | "dismissing">("idle");
+  const busy = phase !== "idle";
+  const sending = phase === "preparing" || phase === "sending";
+  const canCancel = phase === "idle" || phase === "preparing";
   const [progress, setProgress] = useState("");
   const autoSentRef = useRef(false);
   const transfer = useRef<AbortController | null>(null);
 
   useEffect(() => {
     autoSentRef.current = false;
+    setPhase("idle");
+    setProgress("");
     return () => {
       transfer.current?.abort();
       transfer.current = null;
@@ -104,19 +109,26 @@ export default function OpenShare() {
   }, [selectedBotId, visibleBots]);
 
   const dismiss = async () => {
+    if (!canCancel) return;
+    autoSentRef.current = true;
+    transfer.current?.abort();
+    const dismissing = new AbortController();
+    transfer.current = dismissing;
+    setPhase("dismissing");
+    setProgress("");
     if (id) await Activities?.clearShare?.(id).catch(() => {});
-    router.replace("/");
+    if (!dismissing.signal.aborted) router.replace("/");
   };
 
   const sendShare = useCallback(async () => {
-    if (!payload || !selectedBotId || sending) return;
+    if (!payload || !selectedBotId || busy || transfer.current) return;
     if (!canChat) {
       showToast("Your team role can't start chats.", "error");
       return;
     }
     const controller = new AbortController();
     transfer.current = controller;
-    setSending(true);
+    setPhase("preparing");
     try {
       // 1. Resolve target chat (Main chat where supported, else latest chat, else new chat).
       const want = homeChat(chats, selectedBotId, mainCap, person);
@@ -147,37 +159,36 @@ export default function OpenShare() {
       const message = formatSharedMessage({ ...payload, note }, uploaded.length);
       if (!message && uploaded.length === 0) {
         showToast("Nothing to send.", "error");
-        setSending(false);
-        setProgress("");
         return;
       }
+      setPhase("sending");
       setProgress("Sending…");
       const ok = await attempt(
         api.send(chatId, message || "See the shared file.", uploaded.length ? { attachments: uploaded } : undefined),
       );
       if (!controller.signal.aborted && ok !== undefined) {
         if (id) await Activities?.clearShare?.(id).catch(() => {});
-        showChat(chatId);
+        if (!controller.signal.aborted) showChat(chatId);
       }
     } catch (error) {
       if (!controller.signal.aborted) showToast(error instanceof Error ? error.message : "Could not send shared items.", "error");
     } finally {
       if (transfer.current === controller) {
         transfer.current = null;
-        setSending(false);
+        setPhase("idle");
         setProgress("");
       }
     }
-  }, [canChat, chats, id, mainCap, note, payload, person, selectedBotId, sending]);
+  }, [busy, canChat, chats, id, mainCap, note, payload, person, selectedBotId]);
 
   // If the fallback handoff already has a chosen bot from the Share Sheet, send once automatically
   // as soon as the app is online rather than asking the person to tap Send a second time.
   useEffect(() => {
-    if (loading || sending || autoSentRef.current) return;
+    if (loading || busy || autoSentRef.current) return;
     if (!shouldAutoSendSharedPayload(payload, matchedRequestedBot ? selectedBotId : "", online, canChat)) return;
     autoSentRef.current = true;
     void sendShare();
-  }, [canChat, loading, matchedRequestedBot, online, payload, selectedBotId, sendShare, sending]);
+  }, [busy, canChat, loading, matchedRequestedBot, online, payload, selectedBotId, sendShare]);
 
   if (loading) {
     return (
@@ -213,7 +224,7 @@ export default function OpenShare() {
                   title={b.name}
                   subtitle={b.role || hostNote}
                   trailing={selected ? <Check size={18} color={colors.accentText} strokeWidth={2.6} /> : undefined}
-                  onPress={sending ? undefined : () => setSelectedBotId(b.id)}
+                  onPress={busy ? undefined : () => setSelectedBotId(b.id)}
                 />
               );
             })}
@@ -227,7 +238,7 @@ export default function OpenShare() {
               <TextInput
                 value={note}
                 onChangeText={setNote}
-                editable={!sending}
+                editable={!busy}
                 placeholder="Add instructions or context…"
                 placeholderTextColor={colors.faint}
                 keyboardAppearance={dark ? "dark" : "light"}
@@ -279,12 +290,12 @@ export default function OpenShare() {
 
         <View style={{ flexDirection: "row", gap: space.sm }}>
           <View style={{ flex: 1 }}>
-            <Button title="Cancel" variant="secondary" disabled={sending} onPress={() => void dismiss()} />
+            <Button title="Cancel" variant="secondary" disabled={!canCancel} onPress={() => void dismiss()} />
           </View>
           <View style={{ flex: 2 }}>
             <Button
               title={sending ? "Sending…" : chosenBot ? `Send to ${chosenBot.name}` : "Send"}
-              disabled={sending || !online || !chosenBot}
+              disabled={busy || !online || !chosenBot}
               loading={sending}
               onPress={() => void sendShare()}
             />

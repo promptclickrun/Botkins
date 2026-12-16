@@ -93,6 +93,35 @@ test("the pairing link carries the relay, and a phone that can't reach the compu
   await link.stop();
 });
 
+for (const oneShot of [true, false]) test(`large attachments use ${oneShot ? "a one-shot Shortcut probe" : "an in-flight direct probe"} after a relay session opens`, async t => {
+  const { link, net, fetcher } = await setup();
+  net.direct = false;
+  const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
+  const client = new LinkClient(paired, { fetch: fetcher, probeMs: 60_000, onParts() {}, onState() {} });
+  t.after(async () => { client.stop(); await link.stop(); });
+  if (oneShot) await client.call("models");
+  else {
+    client.start();
+    await until(() => client.state === "online", "first sync");
+  }
+  assert.equal(client.transport, "relay");
+  net.direct = true;
+  const probe = oneShot ? undefined : client.probeDirect();
+  const calls = t.mock.method(link.uploads, "put");
+  const source = {
+    name: "clip.mov", size: 25 * 1024 * 1024 + 1, uploadId: crypto.randomUUID(),
+    async read(_offset: number, count: number) {
+      assert.equal(client.transport, "direct");
+      return Buffer.alloc(count, 7);
+    },
+    encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
+  };
+  const file = await client.uploadFile(source);
+  if (probe) assert.ok(await probe);
+  assert.equal(statSync(file.path).size, source.size);
+  assert.ok(calls.mock.calls.every(call => call.arguments[2] === "http"));
+});
+
 test("the relay carries exactly 25 MiB; cancelling a paused larger upload clears its partial without relaying file data", async t => {
   const { link, net, fetcher } = await setup();
   const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
