@@ -326,3 +326,16 @@ test('a waiting reply says why, and checkpoints slow down while the main thread 
   ws.saveTimer = null;
   assert.deepEqual(delays.slice(-2), [2000, 750]);
 });
+
+test('the first sample, taken as the sampler starts, does not judge the main thread', async t => {
+  const h = host();
+  t.after(() => h.work.close());
+  let reads = 0;
+  const read = h.loop.read;
+  h.loop.read = () => (reads++, read.call(h.loop));
+  h.loop.utilization = 1;
+  await fill(h.work, 1);
+  assert.deepEqual([reads, h.work.status().signal], [0, null]);
+  h.tick();
+  assert.deepEqual([reads, h.work.status().signal], [1, 'main thread']);
+});

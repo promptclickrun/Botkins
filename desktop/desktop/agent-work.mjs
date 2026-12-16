@@ -120,8 +120,9 @@ export class AgentWork {
     const { heap_size_limit, used_heap_size } = getHeapStatistics();
     const free = this.free();
     const memory = free < this.reserve || used_heap_size > heap_size_limit * 0.85 ? 2 : free < 2 * this.reserve ? 1 : 0;
-    // The main thread is judged only on whole intervals: a reading taken a moment after the last is all noise.
-    if (gap >= 0.8 * SAMPLE_MS || !this.levels.length) {
+    // The main thread is judged only on whole intervals: a reading taken a moment after the last (or
+    // the first, as the sampler starts) is all noise.
+    if (gap >= 0.8 * SAMPLE_MS) {
       const reading = this.loop.read();
       const utilization = reading.utilization;
       // A suspended laptop leaves a long gap with an idle loop: not evidence, so the window starts again.
