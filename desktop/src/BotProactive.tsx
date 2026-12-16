@@ -10,7 +10,7 @@ import { personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveStanding, WIZ
 import { ProfileFileEditor } from "./BotProfileFiles";
 import { openBotPage } from "./access";
 import { hasProactiveTeam } from "./AlertActions";
-import { canManageUpkeepLimit } from "./BotLearning";
+import { canManageUpkeepLimit, remoteHostFor } from "./BotLearning";
 import { useAsk } from "./Pages";
 import ProactiveSetup from "./ProactiveSetup";
 import { errorText } from "./SettingsRows";
@@ -39,8 +39,11 @@ const minutes = (m: number) => (m < 60 ? m + " minutes" : m / 60 + (m === 60 ? "
 
 /** Whether the computer this window uses has per-bot Proactive agents ("proactive-agent-v2"). */
 export const hasProactive = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("proactive-agent-v2");
-/** Whether the computer this window uses saves active hours and sends the next check ("proactive-active-hours-v1"). */
-export const hasActiveHours = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes(ACTIVE_HOURS_CAPABILITY);
+/** Unified profiles can belong to a different version of the app than the window. */
+export function hasActiveHours(state: State, bot: Pick<Bot, "hostId">) {
+  const host = remoteHostFor(state, bot);
+  return host === undefined || !!host?.capabilities?.includes(ACTIVE_HOURS_CAPABILITY);
+}
 
 /** A bot's agent as set, with the usual settings for what it leaves out. */
 export const proactiveOf = (entry?: ProactiveBot): ProactiveBotSettings & ProactiveBot => ({ ...PROACTIVE_DEFAULTS, ...entry, people: { ...entry?.people } });
@@ -102,7 +105,7 @@ export default function BotProactive({
   const paused = standing === "paused";
   const log: ProactiveLog[] = p.log ?? [];
   // Active hours and the next check ("proactive-active-hours-v1"). An older computer neither saves nor sends them.
-  const hoursSupported = hasActiveHours(state);
+  const hoursSupported = hasActiveHours(state, bot);
   const hours = activeHoursOf(p.activeHours);
   const status = hoursSupported ? checkStatusOf(p.checkStatus) : undefined;
   const now = Date.now();

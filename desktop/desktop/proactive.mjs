@@ -618,7 +618,9 @@ export class Proactive {
     // `instructions` reads back as the file's "Tell me about", so a device from before the file shows the rules it saved.
     const config = { ...stored, instructions: this.rulesOf(botId) };
     if (viewer !== OWNER) return { ...config, people: config.people[viewer] ? { [viewer]: config.people[viewer] } : {}, ...this.activity(botId, viewer, now, zone) };
-    const others = Object.keys(this.state.bots[botId]?.people ?? {}).filter((person) => person !== OWNER);
+    // A person added while paused has settings but no gate or routine yet. Include
+    // their own zero count and paused status without creating either on a read.
+    const others = Object.keys(config.people).filter((person) => person !== OWNER);
     return {
       ...config,
       ...this.activity(botId, OWNER, now, zone),
