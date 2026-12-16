@@ -1,12 +1,12 @@
-// The pull request segment of the rail over the message box, in the window, in an isolated data
+// The pull request pill over the message box, in the window, in an isolated data
 // folder. No turns, and no real GitHub: a stand-in `gh` program (a shell script that prints what
 // the real one prints for `pr view` and `api .../files`) is the first thing on PATH, and the
 // window's "open this link" call is replaced so nothing opens a browser.
 //
-//   - a chat whose messages name no pull request has no pull request segment;
-//   - with one pull request, the segment opens it in the side pane's pull request panel: its
+//   - a chat whose messages name no pull request has no pull request pill;
+//   - with one pull request, the pill opens it in the side pane's pull request panel: its
 //     header, the tabs Summary, Timeline, Code and Checks, and a file's diff with line numbers;
-//   - with several, the segment opens a short list over the message box; a row opens that pull
+//   - with several, the pill opens a short list over the message box; a row opens that pull
 //     request in the side pane and the list closes; Escape and a click elsewhere close it too.
 //
 // Set RAIL_PULLS_SHOTS to a folder for pictures.
@@ -106,25 +106,29 @@ try {
   };
   const rail = page.getByRole("toolbar", { name: "Attached to this chat" });
   const pane = page.getByRole("complementary", { name: "Studio" });
-  const pulls = (name) => rail.getByRole("button", { name });
+  const pulls = (name) => page.getByRole("button", { name, exact: true });
   const card = page.getByRole("region", { name: "Pull requests in this chat" });
 
-  // ---- A chat that names no pull request: no segment (an issue link and a repository link are not pull requests).
+  // An issue link and a repository link are not pull requests.
   await openChat("none", "The notes are at");
   await page.locator(".composer-glass").waitFor();
-  assert.equal(await page.getByRole("button", { name: /^Pull request/ }).count(), 0, "no pull request segment without a pull request link");
+  assert.equal(await page.getByRole("button", { name: /^Pull request/ }).count(), 0, "no pill without a pull request link");
+  await expect(page.locator(".canvas-chips")).toHaveCSS("height", "0px");
   assert.equal(await rail.count(), 0, "nothing is attached to this chat, so there is no rail");
 
-  // ---- One pull request: the segment opens it in the side pane.
+  // One pull request opens directly in Studio.
   await openChat("one", "I opened");
   const one = pulls("Pull request");
   await one.waitFor();
   assert.equal(await one.getAttribute("aria-description"), "Opens this chat's pull request");
-  assert.equal(((await one.textContent()) ?? "").trim(), "", "a single pull request shows no count");
-  const railBox = await rail.locator(".cw-rail-capsule").boundingBox();
+  await expect(one).toHaveText("PR");
+  await expect(rail).toHaveCount(0);
+  const pill = await one.boundingBox();
   const composerBox = await page.locator(".composer-glass").boundingBox();
-  assert.ok(railBox.y + railBox.height <= composerBox.y + 1, "the rail is over the message box, not on it");
-  await shot("1-one-segment");
+  assert.ok(pill.y + pill.height <= composerBox.y && Math.abs(pill.x - composerBox.x) < 2, "the PR pill aligns with the left edge above the composer");
+  assert.ok(pill.width > pill.height && pill.height < 44, "a compact pill, not a round rail button");
+  assert.deepEqual(ghCalls(), [], "showing the pill does not fetch a pull request");
+  await shot("1-one-pill");
   await one.click();
   const panel = pane.getByRole("region", { name: "Pull request" });
   await panel.waitFor();
@@ -162,16 +166,16 @@ try {
   assert.ok(ghCalls().some((call) => call.startsWith("pr view 41 ")), "the panel read the pull request through the stand-in gh: " + ghCalls().join(" | "));
   assert.deepEqual(await opened(), [], "nothing was opened outside the window");
 
-  // ---- Several: the segment opens a short list over the message box.
+  // Several: the pill opens a short list over the message box.
   await openChat("many", "Opened");
   const many = pulls("Pull requests, 3");
   await many.waitFor();
-  assert.equal(((await many.textContent()) ?? "").trim(), "3");
+  await expect(many).toHaveText("3 PRs");
   assert.equal(await many.getAttribute("aria-description"), "Shows this chat's pull requests");
-  await expect(many).not.toHaveAttribute("aria-pressed", "true");
+  await expect(many).toHaveAttribute("aria-expanded", "false");
   await many.click();
   await card.waitFor();
-  await expect(many).toHaveAttribute("aria-pressed", "true");
+  await expect(many).toHaveAttribute("aria-expanded", "true");
   const rowOf = (n) => card.getByRole("link").filter({ hasText: "#" + n });
   for (const n of [41, 42, 43]) await rowOf(n).waitFor();
   assert.equal(await card.getByRole("link").count(), 3, "one row for each pull request");
@@ -186,7 +190,7 @@ try {
   await rowOf(43).click();
   await expect(card).toHaveCount(0);
   await pane.getByRole("region", { name: "Pull request" }).getByRole("heading", { level: 2, name: PULLS[43].title }).waitFor();
-  await expect(many).not.toHaveAttribute("aria-pressed", "true");
+  await expect(many).toHaveAttribute("aria-expanded", "false");
   assert.deepEqual(await opened(), [], "a row opens in the side pane, not outside");
   // Escape closes the list.
   await many.click();
@@ -198,7 +202,7 @@ try {
   await card.waitFor();
   await page.locator(".messages-wrap").click({ position: { x: 30, y: 30 } });
   await expect(card).toHaveCount(0);
-  // The segment toggles it.
+  // The pill toggles it.
   await many.click();
   await card.waitFor();
   await many.click();
@@ -209,11 +213,11 @@ try {
   await pane.getByRole("heading", { level: 2, name: PULLS[42].title }).waitFor();
   await expect(pane.locator("header.pr-head")).toContainText("Merged");
 
-  // ---- Back on the chat with none: still no segment.
+  // Back on the chat with none: still no pill.
   await openChat("none", "The notes are at");
-  assert.equal(await page.getByRole("button", { name: /^Pull request/ }).count(), 0, "still no pull request segment");
+  assert.equal(await page.getByRole("button", { name: /^Pull request/ }).count(), 0, "still no pull request pill");
   assert.deepEqual(errors, []);
-  console.log("Rail pull requests: no segment without a pull request link; one opens in the side pane's panel (header, Summary/Timeline/Code/Checks, a diff with line numbers); several open a list over the message box whose rows open in the side pane, closing on a row, Escape and a click elsewhere.");
+  console.log("Left PR pill: one opens in Studio, several open a list. Verified the diff, row selection, Escape, toggle and outside click.");
 } finally {
   await app.close().catch(() => {});
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

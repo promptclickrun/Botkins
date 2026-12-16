@@ -10,7 +10,7 @@ import { T } from "./Text";
 import { type Colors, radius, slopFor, space, tint, useTheme } from "./theme";
 
 /** A pill a person picks: a filter, a choice. */
-export function Chip({ label, selected, onPress, icon: Icon, leading, accessibilityLabel, accessibilityActions, onAccessibilityAction }: { label: string; selected?: boolean; onPress?: () => void; icon?: LucideIcon; leading?: ReactNode; /** What VoiceOver reads in place of the label, when the chip says more than its words (a dot). */ accessibilityLabel?: string } & Pick<TapProps, "accessibilityActions" | "onAccessibilityAction">) {
+export function Chip({ label, selected, onPress, icon: Icon, leading, accessibilityLabel, accessibilityHint, accessibilityActions, onAccessibilityAction }: { label: string; selected?: boolean; onPress?: () => void; icon?: LucideIcon; leading?: ReactNode; /** What VoiceOver reads in place of the label, when the chip says more than its words (a dot). */ accessibilityLabel?: string } & Pick<TapProps, "accessibilityHint" | "accessibilityActions" | "onAccessibilityAction">) {
   const { colors, dark, control } = useTheme();
   const actions = accessibilityActions?.length ? { accessibilityActions, onAccessibilityAction } : {};
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
@@ -43,6 +43,7 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
       onPress={onPress}
       feel="select"
       accessibilityState={{ selected: !!selected }}
+      accessibilityHint={accessibilityHint}
       {...(accessibilityLabel && { accessibilityLabel })}
       {...actions}
       hitSlop={slopFor(control.chip)}

@@ -1467,8 +1467,10 @@ article:focus-within .msg-actions {
 .canvas-chips {
   pointer-events: none;
   display: flex;
-  gap: 6px;
+  column-gap: 6px;
   flex-wrap: wrap;
+}
+.canvas-chips .canvas-chip {
   margin-bottom: 8px;
 }
 .canvas-chip {

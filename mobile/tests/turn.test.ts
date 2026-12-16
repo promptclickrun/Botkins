@@ -11,7 +11,7 @@ import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, pair, type Pairing } from "../src/link/client";
 import { parsePairingUrl } from "../src/link/pairing";
 import type { ChatDetail, Live, Message, PanePanel, Run, Step, Subagent } from "../src/link/types";
-import { sessionTodos, todoLabel } from "../link-host/session-todos";
+import { sessionTodos, showTodoPill, todoLabel } from "../link-host/session-todos";
 import { helperDetail, latestTurn, railLabel } from "../src/features/chat/helpers";
 import { answerText, chatTimeline, createTimelineRunSelector, endingOf, indexMessageOwnership, isA2uiProtocolPrompt, liveRowVisible, resolveLiveBody, type Item, markKeys, noteMarks, type RunMarks, stepLabel, TIMELINE_V1, type TimelineInput, underWay, workSummary } from "../src/features/chat/turn";
 import { mergeChat } from "../src/state/store";
@@ -303,7 +303,22 @@ test("work lines and step labels use the desktop app's words", () => {
   assert.equal(stepLabel(step("a", 1)), "Ran a");
 });
 
-test("the session Todo rail keeps open work and retires a closed list only at the next turn", () => {
+test("the Todo pill retires an all-done list at turn end, without clearing the sheet or reviving it on the next turn", () => {
+  const done = [{ status: "done" }, { status: "done" }];
+  const list = sessionTodos(done, undefined);
+  assert.equal(showTodoPill(list, "Working"), true);
+  for (const status of ["Completed", "Stopped", "Needs you", undefined]) assert.equal(showTodoPill(list, status), false);
+  assert.equal(list, done);
+  assert.equal(showTodoPill(sessionTodos(undefined, done), "Working"), false);
+  assert.equal(showTodoPill(sessionTodos([], done), "Working"), false);
+  for (const status of ["pending", "in_progress", "blocked", "failed", "cancelled"]) {
+    const fresh = sessionTodos([...done, { status }], done);
+    assert.equal(showTodoPill(fresh, "Working"), true);
+    assert.equal(showTodoPill(fresh, "Completed"), true);
+  }
+});
+
+test("the session checklist preserves the latest list for details and carries only open steps forward", () => {
   const closed = ["done", "cancelled", "failed"].map((status) => ({ status }));
   assert.equal(todoLabel(closed), "Todos 3/3");
   assert.equal(sessionTodos(closed, undefined), closed);

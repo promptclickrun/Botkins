@@ -24,7 +24,6 @@ import { act, createElement as el, createRef } from "react";
 import { create } from "zustand";
 import type { ChildWorkRow } from "../src/features/chat/childWork";
 import { mount, phoneModule } from "./render-phone";
-import { pullsRailSegment } from "../../desktop/src/shared/contextRail";
 
 const T0 = 1_700_000_000_000;
 const row = (over: Partial<ChildWorkRow> & Pick<ChildWorkRow, "id">): ChildWorkRow => ({
@@ -206,12 +205,13 @@ test("the crowded rail drops counts, then time, then words without losing the Ac
     "@/state/chatPrefs": { useChatPrefs: () => true },
     "./useElapsedClock": { useElapsedClock: () => T0 + 3_642_000 },
   });
-  rail.registerRailSegment("pulls", () => ({ ...pullsRailSegment(12), onPress: () => {} }));
+  rail.registerRailSegment("extra", () => ({ key: "extra", order: 30, icon: "panel", text: "12", spoken: "Extra", hint: "Open", onPress: () => {} }));
   const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [], activeRunId: "r1" }));
   t.after(screen.unmount);
   const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
   const resize = (w: number) => act(() => byId(screen, "worker-dock-slot")[0].props.onLayout(layout(w)));
   const live = () => byId(screen, "rail-live")[0];
+  assert.equal(byId(screen, "rail-pulls").length, 0);
   const buttons = () => byId(screen, "rail-capsule")[0].findAll(n => n.type === "AnimatedView" && n.props.style.flexShrink === 0);
   assert.match(textOf(live()), /Needs you/, "no Brain flash before the slot is measured");
   await resize(364);

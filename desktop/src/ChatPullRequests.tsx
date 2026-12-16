@@ -1,5 +1,5 @@
 // A chat's pull requests: the github.com pull requests named in its messages, newest first. They
-// are a segment of the rail over the message box (ContextRail.tsx), registered here: one pull
+// appear in the leftmost pill above the message box. One pull
 // request opens in the side pane at a tap; several show first as a short list over the message
 // box, each one compact row (state, number, title, checks, review, +/−; then repository, branches
 // and time). A row is an `a.pr-reference`, which the chat's own link handling opens in the side
@@ -9,20 +9,14 @@
 // Rows follow T3 Code's linked pull request rows (apps/web/src/components/pullRequest/
 // PullRequestListRow.tsx and ThreadPullRequestsPanel.tsx) and the preview its PullRequestLinkPreview.tsx
 // (MIT, see desktop/THIRD-PARTY-NOTICES.txt).
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GitPullRequestArrow } from "lucide-react";
-import { registerRailSegment } from "./ContextRail";
-import { pullsRailSegment } from "./shared/contextRail";
 import type { Calls } from "../desktop/remote/client/types";
 import { DiffStat, LookIcon, LookPill } from "./pullRequestLook";
-import { CHECKS_LOOK, REVIEW_LOOK, checksStateOf, latestTurnTexts, pullRequestLinksIn, pullRequestUrlOf, reviewDecisionOf, rowOf, stateLookOf, type PullRequestView } from "./shared/pullRequest";
+import { CHECKS_LOOK, REVIEW_LOOK, chatPullRequests, checksStateOf, pullRequestPill, pullRequestUrlOf, reviewDecisionOf, rowOf, stateLookOf, type PullRequestView } from "./shared/pullRequest";
 import "./pull-request.css";
 
-/** How many pull requests a chat's card reads: the newest few named. */
-const CARD_LIMIT = 3;
-/** How far back in the chat's messages it looks. */
-const MESSAGES_READ = 200;
 const PREVIEW_DELAY_MS = 350;
 
 type Answer = ReturnType<Calls["link.pullRequest"]>;
@@ -168,86 +162,37 @@ function LinkPreview({ root, enabled }: { root: HTMLElement | null; enabled: boo
   );
 }
 
-/* ------------------------------------------------------------------ the rail's segment */
-
-// The chat whose list is open (one at a time), and how each mounted chat opens a pull request.
-let listOpenFor: string | undefined;
-const listListeners = new Set<() => void>();
-const setListOpen = (chatId: string | undefined) => {
-  if (listOpenFor === chatId) return;
-  listOpenFor = chatId;
-  for (const listener of listListeners) listener();
-};
-const subscribeList = (listener: () => void) => {
-  listListeners.add(listener);
-  return () => listListeners.delete(listener);
-};
-const readListOpen = () => listOpenFor;
-const openers = new Map<string, (url: string) => void>();
-
 const allowedOn = (host: Host) => !host || (!host.member && host.capabilities.includes("pr-panel-v1"));
-/**
- * The pull requests a chat's latest turn names (the person's newest message and what followed).
- * Nothing is read from the computer for this. An earlier turn's pull request is not in the rail:
- * the rail holds only what is happening, or happened, this turn.
- */
-const linksOf = (messages: readonly { role?: string; text?: string }[]) => pullRequestLinksIn(latestTurnTexts(messages.slice(-MESSAGES_READ)), CARD_LIMIT);
 
-registerRailSegment("pulls", (chat) => {
-  const open = useSyncExternalStore(subscribeList, readListOpen, readListOpen);
-  const messages = chat?.chat.messages;
-  const allowed = allowedOn(chat?.state.remote?.using);
-  const urls = useMemo(() => (messages && allowed ? linksOf(messages) : []), [messages, allowed]);
-  const words = pullsRailSegment(urls.length, !!chat && open === chat.chatId);
-  if (!chat || !words) return null;
-  return {
-    ...words,
-    Icon: GitPullRequestArrow,
-    onPress: () => {
-      const one = urls.length === 1 ? openers.get(chat.chatId) : undefined;
-      if (one) one(urls[0]!);
-      else setListOpen(listOpenFor === chat.chatId ? undefined : chat.chatId);
-    },
-  };
-});
-
-/**
- * A chat's pull request list (opened from the rail's segment, over the message box) and the link
- * previews in its messages. Nothing when the computer in use can't show pull requests. `open`
- * shows one pull request in the side pane.
- */
-export function ChatPullRequests({ chatId, messages, host, open }: { chatId: string; messages: readonly { role?: string; text?: string }[]; /** The other computer in use, if any (`state.remote.using`). */ host: Host; open: (url: string) => void }) {
+/** Link previews stay available in earlier messages even when this turn has no PR pill. */
+export function ChatPullRequests({ messages, host, showPill, open }: {
+  messages: readonly { role?: string; text?: string }[]; host: Host; showPill: boolean; open: (url: string) => void;
+}) {
   const allowed = allowedOn(host);
   const mount = useRef<HTMLDivElement>(null);
   const [root, setRoot] = useState<HTMLElement | null>(null);
-  const shown = useSyncExternalStore(subscribeList, readListOpen, readListOpen) === chatId;
-  const urls = useMemo(() => (allowed ? linksOf(messages) : []), [messages, allowed]);
+  const urls = useMemo(() => chatPullRequests(allowed && showPill ? messages : undefined), [allowed, showPill, messages]);
+  const pill = pullRequestPill(urls.length);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const listKey = urls.join(" ");
+  const [openList, setOpenList] = useState("");
+  const shown = urls.length > 1 && openList === listKey;
+  useEffect(() => setOpenList(""), [listKey]);
   // Read only while the list shows.
   const answers = useAnswers(urls, shown);
   const card = useRef<HTMLElement>(null);
   // The chat's column, for the link previews.
   useEffect(() => setRoot((mount.current?.parentElement?.closest(".chat-main") as HTMLElement | null) ?? mount.current?.parentElement ?? null), []);
-  // The rail's segment opens a lone pull request through this chat's own way of opening one.
-  const opener = useRef(open);
-  opener.current = open;
-  useEffect(() => {
-    const mine = (url: string) => opener.current(url);
-    openers.set(chatId, mine);
-    return () => {
-      if (openers.get(chatId) === mine) openers.delete(chatId);
-      if (listOpenFor === chatId) setListOpen(undefined);
-    };
-  }, [chatId]);
-  // The list closes on Escape and on a press anywhere else (the segment itself toggles it).
+  // The list closes on Escape and on a press anywhere else (the pill itself toggles it).
   useEffect(() => {
     if (!shown) return;
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setListOpen(undefined);
+      if (event.key === "Escape") setOpenList("");
     };
     const press = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (card.current?.contains(target) || target?.closest('.cw-rail-seg[data-key="pulls"]')) return;
-      setListOpen(undefined);
+      if (card.current?.contains(target) || trigger.current?.contains(target)) return;
+      setOpenList("");
     };
     // A row is a link the chat opens in its side pane (ChatView's onClickCapture, which stops the click
     // there), so the list hears the click on the way in, before the chat's own handler gets it. It
@@ -255,7 +200,7 @@ export function ChatPullRequests({ chatId, messages, host, open }: { chatId: str
     // without its target, and the link would be followed.
     const row = (event: MouseEvent) => {
       const target = event.target as Element | null;
-      if (card.current?.contains(target) && target?.closest("a.pr-reference")) setTimeout(() => setListOpen(undefined));
+      if (card.current?.contains(target) && target?.closest("a.pr-reference")) setTimeout(() => setOpenList(""));
     };
     document.addEventListener("keydown", key);
     document.addEventListener("pointerdown", press, true);
@@ -270,6 +215,12 @@ export function ChatPullRequests({ chatId, messages, host, open }: { chatId: str
   const rows = urls.filter((url) => !answers[url] || answers[url].available);
   return (
     <div className="pr-card-mount" ref={mount}>
+      {pill && <button type="button" className="canvas-chip" ref={trigger}
+        aria-label={pill.spoken} aria-description={pill.hint} title={pill.hint}
+        aria-expanded={urls.length > 1 ? shown : undefined}
+        onClick={() => urls.length === 1 ? open(urls[0]!) : setOpenList(shown ? "" : listKey)}>
+        <GitPullRequestArrow size={15} aria-hidden />{pill.label}
+      </button>}
       {shown && (
         // A row is a link the chat opens in the side pane; the list then gets out of the way.
         <section className="pr-card" ref={card} aria-label="Pull requests in this chat">

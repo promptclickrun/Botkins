@@ -256,12 +256,24 @@ try {
   const next = nextTurn();
   await publish();
   await expect(page.getByRole("button", { name: "Todos 1/2" })).toBeVisible();
-  next.todos = activeChat.todos = [
+  next.todos = activeChat.todos = activeChat.todos.map(todo => ({ ...todo, status: "done" }));
+  await publish();
+  await expect(taskRail).toHaveText("Todos 2/2");
+  await taskRail.click();
+  await expect(page.locator("#task-drawer")).toBeVisible();
+  next.status = "Completed";
+  await publish();
+  await expect(taskRail).toHaveCount(0);
+  await expect(page.locator("#task-drawer")).toHaveCount(0);
+  const followUp = nextTurn();
+  await publish();
+  await expect(taskRail).toHaveCount(0);
+  followUp.todos = activeChat.todos = [
     { id: "t1", title: "Done task", status: "done" },
     { id: "t2", title: "Cancelled task", status: "cancelled" },
     { id: "t3", title: "Failed task", status: "failed" },
   ];
-  next.status = "Completed";
+  followUp.status = "Completed";
   await publish();
   await expect(taskRail).toBeVisible();
   const fresh = nextTurn();
@@ -270,6 +282,7 @@ try {
   fresh.todos = [{ id: "t4", title: "Fresh task", status: "pending" }];
   await publish();
   await expect(taskRail).toHaveText("Todos 0/1");
+  await expect(taskRail).toHaveAttribute("aria-expanded", "false");
   await taskRail.click();
   await expect(page.locator("#task-drawer")).toContainText("Fresh task");
   // Back to the seeded turn, with its one step, for the display choices.

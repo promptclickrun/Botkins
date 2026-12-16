@@ -1,9 +1,42 @@
 // Phone-specific pull request links, patches and state presentation.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { act, createElement as el } from "react";
+import { mount, phoneModule } from "./render-phone";
 import { patchRows } from "../link-host/pr-review.mjs";
 import { pullRequestUrl } from "../link-host/pr-url.mjs";
 import { diffLines, pullRequestLinksIn, pullRequestUrlOf, stateOf } from "../src/features/pane/pullRequest";
+
+for (const platform of ["ios", "android"] as const) test(`${platform}: the PR pill opens one PR directly, lists several and clears on the next turn`, async t => {
+  const pushed: unknown[] = [];
+  const { usePullRequestPill } = phoneModule("../src/features/chat/PullRequestCard", {
+    "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
+    "lucide-react-native": { GitPullRequestArrow: "GitPullRequestArrow" },
+    "react-native": { View: "View" }, "@/ui": { Chip: "Chip" },
+    "@/state/link": {}, "@/state/store": {}, "@/state/hooks": {}, "../pane/pullRequestLook": {},
+  }, platform);
+  const one = "https://github.com/example/app/pull/1";
+  const two = "https://github.com/example/app/pull/2";
+  const Chat = ({ texts }: { texts: string[] }) => usePullRequestPill("chat", texts.map(text => ({ role: "user", text })));
+  const chat = (texts: string[]) => el(Chat, { texts });
+  const screen = await mount(chat([one]));
+  t.after(screen.unmount);
+  const pill = () => screen.root.root.findByType("Chip").props;
+  assert.equal(pill().label, "PR");
+  assert.equal(pill().accessibilityLabel, "Pull request");
+  assert.equal(pill().accessibilityHint, "Opens this chat's pull request");
+  pill().onPress();
+  await act(() => screen.root.update(chat([`${one} ${two}`])));
+  assert.equal(pill().label, "2 PRs");
+  assert.equal(pill().accessibilityHint, "Shows this chat's pull requests");
+  pill().onPress();
+  assert.deepEqual(pushed, [
+    { pathname: "/chat/pane", params: { chatId: "chat", pull: one } },
+    { pathname: "/chat/pane", params: { chatId: "chat", pulls: "1" } },
+  ]);
+  await act(() => screen.root.update(chat([one, "Next turn"])));
+  assert.equal(screen.root.toJSON(), null);
+});
 
 test("the phone's re-export is the shared logic", () => {
   assert.equal(stateOf({ state: "open", draft: true }), "draft");

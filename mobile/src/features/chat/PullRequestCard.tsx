@@ -1,7 +1,7 @@
 // A chat's pull requests: the github.com pull requests named in its messages, newest first. They
-// are a segment of the rail over the message box (ContextRail.tsx), registered here when this file
-// is loaded: one pull request opens at a tap; several open a sheet that lists them, each one
-// compact row (state, number, title, checks, review, +/−; then repository, branches and time), and
+// appear in a pill at the left edge above the message box. One pull request opens at a tap;
+// several open a sheet with one compact row each (state, number, title, checks, review, +/−;
+// then repository, branches and time), and
 // a tap on a row opens the full view. Self-contained, with its own reads.
 // Rows follow T3 Code's linked pull request rows (apps/mobile/src/features/threads/
 // LinkedPullRequestList.tsx, apps/web/src/components/pullRequest/PullRequestListRow.tsx; MIT, see
@@ -14,16 +14,9 @@ import type { Calls, Message, PullRequestDetail } from "@/link/types";
 import { api } from "@/state/link";
 import { usePart } from "@/state/hooks";
 import { useApp } from "@/state/store";
-import { EmptyState, Group, Sheet, T, Tap, space, useTheme } from "@/ui";
-import { latestTurnTexts, pullRequestLinksIn, pullRequestUrlOf, rowOf } from "../pane/pullRequest";
+import { Chip, EmptyState, Group, Sheet, T, Tap, space, useTheme } from "@/ui";
+import { chatPullRequests, pullRequestPill, pullRequestUrlOf, rowOf } from "../pane/pullRequest";
 import { DiffStat, LookIcon } from "../pane/pullRequestLook";
-import { pullsRailSegment } from "../../../../desktop/src/shared/contextRail";
-import { registerRailSegment } from "./ContextRail";
-
-/** How many pull requests a chat's card reads: the newest few named. */
-const CARD_LIMIT = 3;
-/** How far back in the chat's loaded messages it looks. */
-const MESSAGES_READ = 200;
 
 type Answer = ReturnType<Calls["link.pullRequest"]>;
 export type CardRow = { url: string; number: number; repository: string; pull?: PullRequestDetail };
@@ -38,25 +31,15 @@ function useCanShowPulls() {
   return meta?.you?.kind !== "member" && !!meta?.capabilities.includes("pr-panel-v1");
 }
 
-/**
- * The pull requests a chat's latest turn names (the person's newest message and what followed).
- * Nothing is read from the computer for this. An earlier turn's pull request is not in the rail:
- * the rail holds only what is happening, or happened, this turn.
- */
-function useChatPullRequestLinks(messages: readonly Message[] | undefined): string[] {
-  const texts = useMemo(() => latestTurnTexts((messages ?? []).slice(-MESSAGES_READ)), [messages]);
-  return useMemo(() => pullRequestLinksIn(texts, CARD_LIMIT), [texts]);
-}
-
-// The rail's segment: a pull request icon, with the count past one.
-registerRailSegment("pulls", (chatId) => {
-  const allowed = useCanShowPulls();
-  const messages = useApp((state) => state.chats[chatId]?.messages);
-  const urls = useChatPullRequestLinks(allowed ? messages : undefined);
-  const words = pullsRailSegment(urls.length);
+export function usePullRequestPill(chatId: string, messages: readonly Message[] | undefined) {
+  const urls = useMemo(() => chatPullRequests(messages), [messages]);
+  const words = pullRequestPill(urls.length);
   if (!words) return null;
-  return { ...words, Icon: GitPullRequestArrow, testID: "rail-pulls", onPress: () => router.push(urls.length === 1 ? pullSheet(chatId, urls[0]!) : pullsSheet(chatId)) };
-});
+  return (
+    <Chip icon={GitPullRequestArrow} label={words.label} accessibilityLabel={words.spoken} accessibilityHint={words.hint}
+      onPress={() => router.push(urls.length === 1 ? pullSheet(chatId, urls[0]!) : pullsSheet(chatId))} />
+  );
+}
 
 /**
  * The pull requests a chat names and what the computer says about each. Reads go through
@@ -64,7 +47,7 @@ registerRailSegment("pulls", (chatId) => {
  * link the computer can't read (no gh, no access) is left out.
  */
 export function useChatPullRequests(messages: readonly Message[] | undefined, enabled: boolean): CardRow[] {
-  const urls = useChatPullRequestLinks(messages);
+  const urls = useMemo(() => chatPullRequests(messages), [messages]);
   const key = urls.join(" ");
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   // Each link is asked for once while this is on screen; an answer that comes after it closed is dropped.
@@ -136,7 +119,7 @@ function PullRow({ row, chatId, last }: { row: CardRow; chatId: string; last: bo
   );
 }
 
-/** The sheet that lists a chat's pull requests: the rail's segment opens it when the chat names several. */
+/** The PR pill opens the list when the chat names several pull requests. */
 export function ChatPullRequestsSheet({ chatId }: { chatId: string }) {
   const allowed = useCanShowPulls();
   const messages = useApp((state) => state.chats[chatId]?.messages);

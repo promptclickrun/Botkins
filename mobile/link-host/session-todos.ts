@@ -11,6 +11,11 @@ export function sessionTodos<T extends TaskStatus>(current: T[] | undefined, pre
   return current ?? (previous?.some((todo) => !closed(todo)) ? previous : undefined);
 }
 
+/** Only the pill retires. Failed and cancelled steps are closed for handoff, not completed. */
+export function showTodoPill(todos: TaskStatus[] | undefined, turnStatus: string | undefined) {
+  return !!todos?.length && (turnStatus === "Working" || todos.some(todo => todo.status !== "done"));
+}
+
 export function todoLabel(todos: TaskStatus[]) {
   return "Todos " + todos.filter(closed).length + "/" + todos.length;
 }
