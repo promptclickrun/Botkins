@@ -68,6 +68,7 @@ function simulator(opts = {}) {
       },
       open: async (options) => {
         s.command = options.onCommand;
+        s.error = options.onError;
         return s.channel;
       },
       ...opts,
@@ -196,6 +197,51 @@ test("duplicate delivery, a declined action or an uncertain send all stop withou
     assert.equal(s.writes.length, mode === "denied" ? 0 : 1);
   }
 });
+test("channel failures and malformed commands have distinct safe pause summaries", async () => {
+  for (const mode of ["channel", "command", "json"]) {
+    const s = simulator(mode === "json" ? { open: (opts) => incrementalComputerChannel({
+      ...opts,
+      async *stream() {
+        yield "private-payload";
+      },
+    }) } : {});
+    const pending = s.run();
+    await s.ready;
+    if (mode === "channel") s.error(new Error("private-payload"));
+    if (mode === "command") await s.command("a", { ...click(1), action: "private-payload" });
+    const result = await pending;
+    assert.equal(result.status, "paused");
+    assert.match(result.summary, mode === "channel" ? /model connection/ : /invalid command/);
+    assert.doesNotMatch(result.summary, /private-payload/);
+    assert.equal(s.writes.length, 0);
+  }
+});
+
+test("a pause on the first upload survives the startup abort and closes both resources", async () => {
+  const s = simulator();
+  s.frame = () => s.error(new Error("private-payload"));
+  const result = await s.run();
+  assert.equal(result.status, "paused");
+  assert.match(result.summary, /model connection/);
+  assert.equal(s.closed, 2);
+  assert.deepEqual(s.text, []);
+});
+
+test("a connection failure during input keeps the uncertain dispatch warning", async () => {
+  const s = simulator();
+  s.display.send = async (events) => {
+    s.writes.push(events);
+    await Promise.resolve();
+    s.error(new Error("private-payload"));
+  };
+  const pending = s.run();
+  await s.ready;
+  await s.command("a", click(1));
+  const result = await pending;
+  assert.equal(result.summary, "Input may have reached the screen. Check the current state before continuing.");
+  assert.equal(s.writes.length, 1);
+});
+
 test("the same observation cannot authorize two commands even when the screen looks unchanged", async () => {
   const s = simulator();
   s.display.send = async (events) => s.writes.push(events);

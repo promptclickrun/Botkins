@@ -345,6 +345,40 @@ test(
   },
 );
 
+test("Gemini pauses preserve the failure category without echoing private event data", { timeout: 10000 }, async (t) => {
+  const f = await fixture(t);
+  f.ws.computerConnections = { voice: f.state.gemini };
+  await f.ws.setModel("computerUse", null, { provider: "gemini-live", model: "test-gemini" });
+  await f.ws.setModel("decision", null, decision);
+  f.ws.setPreferences({ realtimeComputerUse: true });
+  const marker = "private-event-data";
+  for (const [event, expected] of [
+    [null, /Gemini Live connection closed/],
+    [{ error: { message: marker, code: marker } }, /Gemini Live reported an error/],
+    [{ error: { message: marker, code: 429 } }, /rate or quota limit/],
+    [{ error: { message: marker, code: 403 } }, /denied access/],
+    [{ error: { message: marker, code: 400 } }, /rejected the request/],
+    [{ goAway: {} }, /Gemini Live ended the session/],
+    [{ serverContent: { interrupted: true } }, /interrupted/],
+    [{ toolCallCancellation: { ids: [marker] } }, /canceled the command/],
+    [{ serverContent: { turnComplete: true } }, /without a command/],
+    [{ toolCall: { functionCalls: [{ name: marker }] } }, /invalid tool call/],
+    [{ toolCall: { functionCalls: [{ name: "computer_command", id: marker, args: { action: marker } }] } }, /invalid command/],
+  ]) {
+    const pending = f.invoke();
+    await Promise.race([pending, f.incoming((e) => e.realtimeInput?.text)]);
+    if (event) f.send(event);
+    else f.state.socket.close(1011, marker);
+    const outcome = JSON.parse(await pending);
+    assert.equal(outcome.status, "paused");
+    assert.equal(outcome.actions, 0);
+    assert.match(outcome.summary, expected);
+    assert.doesNotMatch(JSON.stringify(outcome), /private-event-data/);
+  }
+  assert.deepEqual(f.inputs, []);
+  assert.deepEqual(f.native, []);
+});
+
 async function paired(t) {
   const f = await fixture(t),
     target = await fixture(t);
@@ -710,6 +744,7 @@ test(
       return release.promise;
     };
     const screen = new Screen({
+      dirs: [],
       adapter: () => f.source,
       mode: () => "control",
       inject: async () => f.inputs.push("owner"),
