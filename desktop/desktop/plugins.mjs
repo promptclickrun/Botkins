@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
 import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { PluginCatalog, snapshotStamp, verifySnapshot } from "./plugin-catalog.mjs";
 import { describeStarts, folderReader, lineOf, pluginStarts, STARTS, startWarnings } from "./plugin-reading.mjs";
 import { MIN_SECRET_LENGTH, newStops, pluginSession, pluginOAuthServers, secretField } from "./plugin-runtime.mjs";
@@ -611,6 +612,19 @@ export class Plugins {
       const row = this.get(id);
       this.lookedAt(row, options);
       this.save({ ...row, bots: this.scope(bots), includeFutureBots: bots === "all" });
+    });
+  }
+  // Only a pack can restore a saved list, which may be empty after deleting the last bot.
+  restoreBots(id, { previous, next }, revision) {
+    return this.serialize(() => {
+      const row = this.get(id);
+      this.lookedAt(row, { revision });
+      const current = new Set(this.ws.state.bots.map(bot => bot.id));
+      const expected = next === "all" ? next : next.filter(botId => current.has(botId));
+      if (!isDeepStrictEqual(row.bots, expected)) {
+        throw new Error("The plugin's bot selection changed during installation.");
+      }
+      this.save({ ...row, bots: previous, includeFutureBots: false });
     });
   }
   setEnabled(id, enabled, options, verify) {

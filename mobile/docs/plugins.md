@@ -167,7 +167,8 @@ computer's name where the phone says "your computer"):
    on the computer can be added as a plugin too (today's Settings › Skills "Add from folder", which
    should also accept `.plugin/plugin.json` and `.codex-plugin/plugin.json`).
 3. **Per bot.** Deleting a bot removes it from plugin selections. Removing the last selected bot
-   leaves the plugin unassigned. Only an explicit **All bots** includes future bots. A bot's Copilot session
+   leaves the plugin unassigned. Only an explicit **All bots** includes future bots. If a pack install
+   fails, Botkins restores the previous selection, even if it was empty. A bot's Copilot session
    gets the plugin's folder in `plugins.directories`. Other harnesses get what they can load (skills
    at least); what a bot's harness can't load is said in `limits`.
 4. **Hooks run through the SDK.** The computer reads each plugin's hooks file and runs its command

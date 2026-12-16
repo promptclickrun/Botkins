@@ -330,6 +330,65 @@ test("version 3 template install refuses mismatched installed plugin revisions w
   assert.equal(ws.plugins.records.find((r) => r.preview.id === pluginId).revision, revB);
 });
 
+test("a late pack conflict restores an unassigned plugin for current and future bots", async t => {
+  const { ws, id, v2 } = await setup(t);
+  const pluginId = "timer@" + id;
+  const { revision } = await ws.plugins.preview(pluginId);
+  await ws.plugins.install(pluginId, { revision, bots: ["scout"] });
+  await ws.agents.deleteBot("scout");
+  assert.deepEqual(ws.plugins.get(pluginId).bots, []);
+  const review = await v2.packPreview("presentation-studio@" + id);
+  const prepare = v2.skills.prepare;
+  v2.skills.prepare = async (...args) => {
+    const plan = await prepare(...args);
+    return {
+      ...plan,
+      commit() {
+        assert.equal(ws.plugins.hasFor("pip"), true, "the pack already widened the plugin");
+        return { conflicts: [plan.name] };
+      },
+    };
+  };
+  const result = await v2.packInstall(review.token, { bots: "all", commit: review.commit });
+  assert.deepEqual(result.conflicts, ["visual-presentation"]);
+  assert.equal(ws.plugins.hasFor("pip"), false);
+  const reopened = new Workspace(ws.dir, fakeClient().client, () => {});
+  const later = reopened.addBot({ name: "Later", role: "Helper", instructions: "Help." });
+  assert.deepEqual(reopened.plugins.get(pluginId).bots, []);
+  assert.equal(reopened.plugins.hasFor(later), false);
+  await assert.rejects(reopened.plugins.setBots(pluginId, [], { revision }), /Choose existing bots/);
+});
+
+test("a later plugin failure restores only surviving recipients and respects newer selections", async t => {
+  const { ws, id, v2 } = await setup(t);
+  const pluginId = "timer@" + id;
+  const { revision } = await ws.plugins.preview(pluginId);
+  await ws.plugins.install(pluginId, { revision, bots: ["scout"] });
+  const { rollback } = await v2.applyPlugins([{ id: pluginId, revision }], ["pip"]);
+  await ws.agents.deleteBot("scout");
+  await rollback();
+  assert.deepEqual(ws.plugins.get(pluginId).bots, []);
+  const next = await v2.applyPlugins([{ id: pluginId, revision }], "all");
+  await ws.plugins.setBots(pluginId, ["pip"], { revision });
+  await assert.rejects(next.rollback(), /couldn't undo all plugin changes/);
+  assert.deepEqual(ws.plugins.get(pluginId).bots, ["pip"]);
+});
+
+test("plugin rollback reports a changed revision instead of overwriting its new selection", async t => {
+  const { ws, root, id, v2 } = await setup(t);
+  const pluginId = "timer@" + id;
+  const { revision } = await ws.plugins.preview(pluginId);
+  await ws.plugins.install(pluginId, { revision });
+  const { rollback } = await v2.applyPlugins([{ id: pluginId, revision }], ["pip"]);
+  writeFileSync(join(root, "plugins", "timer", "plugin.json"), JSON.stringify({ name: "timer", version: "1.0.0", description: "Updated" }));
+  await reread(ws, id);
+  const updated = await ws.plugins.preview(pluginId);
+  await ws.plugins.update(pluginId, { revision: updated.revision });
+  await ws.plugins.setBots(pluginId, ["scout"], { revision: updated.revision });
+  await assert.rejects(rollback(), /couldn't undo all plugin changes/);
+  assert.deepEqual(ws.plugins.get(pluginId).bots, ["scout"]);
+});
+
 test("post-preview plugin drift, tampered copies, and mid-install failures never widen scope or leave partial plugins", async (t) => {
   const { ws, root, id, v2 } = await setup(t, { requires: { skills: ["visual-presentation@^1.0.0"], packs: ["presentation-studio@^1.0.0"] } });
   const pluginId = "timer@" + id;
