@@ -138,7 +138,10 @@ try {
   await button("Resume").click();
   assert.deepEqual((await calls()).at(-1), ["own-main", { action: "resume", expected: "r3" }]);
   await setGoal("complete", "r4");
-  await button("Manage goal: Completed").click();
+  await input.fill("/goal clear");
+  await input.press("Enter");
+  await expect(button("Clear")).toBeVisible();
+  assert.equal((await calls()).length, 4);
   await button("Clear").click();
   await button("Cancel").click();
   await button("New goal").click();

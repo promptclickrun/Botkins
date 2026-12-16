@@ -12,9 +12,13 @@ const goal = {
 
 for (const platform of ["ios", "android"] as const) test(`${platform} keeps goal controls outside overflowing text and links, even above the keyboard`, async t => {
   let keyboard = 0;
+  let confirm: (() => void) | undefined;
   const calls: unknown[] = [];
   const { ChatGoalSheet } = phoneModule("../src/features/chat/ChatGoalSheet", {
     "react-native": {
+      Alert: { alert: (_title: string, _text: string, actions: { style: string; onPress?: () => void }[]) => {
+        confirm = actions.find(a => a.style === "destructive")?.onPress;
+      } },
       Platform: { OS: platform }, Modal: "Modal", View: "View", ScrollView: "ScrollView", KeyboardAvoidingView: "KeyboardAvoidingView",
       StyleSheet: { absoluteFill: { position: "absolute" }, hairlineWidth: 1 },
       useWindowDimensions: () => ({ height: 568, width: 320, fontScale: 1.7 }),
@@ -48,6 +52,14 @@ for (const platform of ["ios", "android"] as const) test(`${platform} keeps goal
   };
   await check(568, ["Pause", "Stop"]);
   keyboard = 368;
+  await act(async () => root.update(el(ChatGoalSheet, { ...props, goal: { ...goal, revision: "done", status: "complete" } })));
+  await check(200, ["New goal", "Clear"]);
+  await act(async () => root.root.findByProps({ title: "Clear" }).props.onPress());
+  assert.deepEqual(calls, []);
+  assert.ok(confirm);
+  await act(async () => confirm?.());
+  assert.deepEqual(calls.splice(0), [["chat", { action: "stop", expected: "done" }]]);
+  await act(async () => root.update(el(ChatGoalSheet, props)));
   await act(async () => root.root.findByProps({ label: "Edit goal" }).props.onPress());
   await check(200, ["Save changes"]);
   const save = () => root.root.findByProps({ title: "Save changes" }).props;

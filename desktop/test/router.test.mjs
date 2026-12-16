@@ -426,6 +426,23 @@ test("/model router and subagent_run model \"router\" work like any model", asyn
   assert.equal(ws.effectiveModel(ws.chat(chat.id)).provider, "copilot", "everything that runs the chat sees a real model");
 });
 
+test("a goal keeps the selected parent without scheduling another review after the native verdict", async t => {
+  const { ws } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }) });
+  ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };
+  await ws.setRouter({ enabled: true, pool });
+  const chat = ws.chat(ws.createChat("pip"));
+  await ws.setModel("chat", chat.id, routerChoice("balanced"));
+  const run = { id: "goal", chatId: chat.id, goalRevision: "r1", steps: [] };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  try {
+    await ws.router.prepare(chat, ws.bot("pip"), "/goal Fix the race and verify the result", run, task);
+    assert.ok(run.router.parent.model);
+    assert.equal(run.router.reason, "command");
+    assert.equal(run.router.plan, undefined);
+  } finally { ws.active.delete(chat.id); }
+});
+
 test("guards: Plan mode keeps the parent alone, secrets never reach the decision model, members can't make it a default", async (t) => {
   const { ws, log, calls } = setup(t, { answer: answerOf({ fast: 0.05, balanced: 0.15, frontier: 0.8 }) });
   ws.state.settings.decisionModel = { provider: "openrouter", model: "microsoft/microsoft-decision-1.1" };

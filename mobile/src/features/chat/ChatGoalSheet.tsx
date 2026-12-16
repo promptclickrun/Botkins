@@ -126,14 +126,14 @@ export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
         </ScrollView>
         <View style={{ flexShrink: 0, flexDirection: "row", paddingHorizontal: space.lg, paddingVertical: tight ? 0 : space.sm, gap: space.sm, borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth }}>
           {draft ? <Button style={foot} wrapLabel title={draft.action === "start" ? "Start goal" : "Save changes"} loading={saving}
-            disabled={disabled || stale || !draft.title.trim() || (!!link.trim() && !url)} onPress={save} /> : done || !goal ?
-            <Button style={foot} wrapLabel title="New goal" icon={Plus} disabled={disabled} onPress={() => setDraft({ ...blank, action: "start", expected: goal?.revision })} /> : <>
+            disabled={disabled || stale || !draft.title.trim() || (!!link.trim() && !url)} onPress={save} /> : <>
+              {done || !goal ? <Button style={foot} wrapLabel title="New goal" icon={narrow ? undefined : Plus} disabled={disabled} onPress={() => setDraft({ ...blank, action: "start", expected: goal?.revision })} /> :
               <Button style={foot} wrapLabel icon={narrow ? undefined : active ? Pause : Play} title={active ? (narrow ? "Pause" : "Pause goal") : "Resume"}
-                disabled={disabled} onPress={() => void submit({ action: active ? "pause" : "resume", expected: goal.revision })} />
-              <Button style={{ ...foot, flex: 0.67 }} wrapLabel title="Stop" icon={narrow ? undefined : Square} variant="danger" disabled={disabled}
-                onPress={() => Alert.alert("Stop this goal?", "You won’t be able to resume it. Your chat will stay here.", [
-                  { text: "Cancel", style: "cancel" }, { text: "Stop goal", style: "destructive", onPress: () => void submit({ action: "stop", expected: goal.revision }) },
-                ])} />
+                disabled={disabled} onPress={() => void submit({ action: active ? "pause" : "resume", expected: goal.revision })} />}
+              {goal && <Button style={{ ...foot, flex: 0.67 }} wrapLabel title={done ? "Clear" : "Stop"} icon={narrow ? undefined : Square} variant="danger" disabled={disabled}
+                onPress={() => Alert.alert(done ? "Clear completed goal?" : "Stop this goal?", done ? "This removes the goal from this chat." : "You won’t be able to resume it. Your chat will stay here.", [
+                  { text: "Cancel", style: "cancel" }, { text: done ? "Clear goal" : "Stop goal", style: "destructive", onPress: () => void submit({ action: "stop", expected: goal.revision }) },
+                ])} />}
             </>}
         </View>
       </View>

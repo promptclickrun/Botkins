@@ -547,7 +547,9 @@ export function chatGoalChange(input) {
     return url.href;
   });
   const change = { action, ...(expected && { expected }), ...(agent && { agent }), title: title.trim(), description: description.trim(), links: [...new Set(urls)] };
-  if (goalObjective(change).length > 4000) refuse("Shorten the goal to 4,000 characters, including links.");
+  const objective = goalObjective(change);
+  if (/^(pause|resume|clear)$/i.test(objective)) refuse("Describe the goal. Pause, resume and clear are goal commands.");
+  if (objective.length > 4000) refuse("Shorten the goal to 4,000 characters, including links.");
   return change;
 }
 /** A usage report's options from a phone: { harness?, botId?, chatId?, billing?, group? }, each checked. */
