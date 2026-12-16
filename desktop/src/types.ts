@@ -1865,6 +1865,7 @@ export type State = {
   intents: Record<string, string>;
   settings: Preferences;
   taskLimits?: TaskLimits;
+  replyLimits?: ReplyLimits;
   requests: AgentRequest[];
   sections: Section[];
   /** The person's own sections on the Chats page, in their order ("chat-sections-v1"). Left out when the computer in use has none. */
@@ -2253,13 +2254,15 @@ declare global {
       /** Ends one hold early; answers the holds left. */
       clearModelHold(key: string): Promise<ModelHold[]>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "quickChat" | "holdDictate">> & {
+        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
           chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
           /** null clears the setting: the limit is then the environment's, else the default. */
           tasksMax?: number | null;
           tasksPerBot?: number | null;
+          /** null clears the setting: the limit is then BOTKINS_REPLIES_MAX, else Auto. */
+          repliesMax?: number | null;
           /** Only what changes: the computer lays it over what it has (desktop/proactive-settings.mjs). */
           proactive?: Partial<ProactiveSettings>;
           workspacePrune?: Partial<WorkspacePruneSettings>;
@@ -4523,9 +4526,13 @@ export type Preferences = {
   tasksPerBot?: number;
   /** Opt-in migration: hand existing bot-created tasks in Review to their creator bot. */
   tasksCreatorReviewExisting?: boolean;
+  /** Replies that run at once on the computer when the person chose a number (desktop/host-capacity.mjs). Unset means BOTKINS_REPLIES_MAX, else Auto. */
+  repliesMax?: number;
 };
 /** The Task Board's limits in force, and each one's value without the person's setting (the environment's, else unlimited). 0 is unlimited. Missing on an older computer. */
 export type TaskLimits = { tasksMax: number; tasksPerBot: number; defaults: { tasksMax: number; tasksPerBot: number } };
+/** Replies at once in force, what Auto allows on that computer, and the value without the person's setting. Missing on an older computer. */
+export type ReplyLimits = { repliesMax: number; auto: number; defaults: { repliesMax: number } };
 export type ProactiveWatch = "runs" | "tasks" | "requests" | "context";
 /** The computer's switch for the Proactive agent. Off pauses every bot's agent without forgetting its settings. */
 export type ProactiveSettings = { enabled: boolean };

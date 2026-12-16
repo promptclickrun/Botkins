@@ -18,6 +18,7 @@ import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
 import { defaultProactive } from "../proactive-settings.mjs";
 import { normalizeTimeZone, timezonesField } from "../time-location.mjs";
 import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
+import { REPLY_LIMIT } from "../host-capacity.mjs";
 import { BILLING_KINDS, USAGE_GROUPS, usageCsv, withoutSamples } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { TOOL_LOADING_VALUES, toolLoadingField } from "../tool-defer.mjs";
@@ -83,6 +84,7 @@ export const PREFERENCES = {
   autoSummarize: { type: "turns", about: "Turns between a chat's summaries into a new title, on the Default routines model: off, or 5 to 30" },
   tasksMax: { type: "limit", min: TASK_LIMITS.tasksMax.min, max: TASK_LIMITS.tasksMax.max, about: "Task Board tasks that run at once on this computer: a number, unlimited, or default ($BOTKINS_TASKS_MAX, else unlimited)" },
   tasksPerBot: { type: "limit", min: TASK_LIMITS.tasksPerBot.min, max: TASK_LIMITS.tasksPerBot.max, about: "Task Board tasks that one bot runs at once, each in its own chat: a number, unlimited, or default ($BOTKINS_TASKS_PER_BOT, else unlimited)" },
+  repliesMax: { type: "count", min: REPLY_LIMIT.min, max: REPLY_LIMIT.max, about: "Replies that run at once on this computer, all chats together (more wait their turn): " + REPLY_LIMIT.min + " to " + REPLY_LIMIT.max + ", or default ($BOTKINS_REPLIES_MAX, else Auto from this computer's memory)" },
   tasksCreatorReviewExisting: switches("Hand existing bot-created tasks currently in Review to their creator bot"),
   approval: choice(["ask", "read", "assisted", "all"], "How tool requests are approved: ask for each, read-only tools without asking, the provider decides, or all without asking"),
   clarify: { type: "list", values: Object.keys(clarificationPrompts), about: "When a bot asks a clarifying question: any of " + Object.keys(clarificationPrompts).join(", ") + ", or none" },
@@ -174,7 +176,7 @@ export const WIDENS = {
 };
 
 /** The settings made whole, as the app shows them. */
-function wholeSettings(settings = {}) {
+function wholeSettings(settings = {}, replies) {
   const notifications = { ...defaultSettings.notifications, ...settings.notifications };
   return {
     ...defaultSettings,
@@ -205,6 +207,8 @@ function wholeSettings(settings = {}) {
     // The limits in force: the person's setting, else the environment's, else unlimited (0).
     tasksMax: taskLimits(settings).tasksMax,
     tasksPerBot: taskLimits(settings).tasksPerBot,
+    // Replies at once in force: the person's setting, else the environment's, else Auto (desktop/host-capacity.mjs).
+    ...(replies !== undefined && { repliesMax: replies }),
     // The computer's number of changes per self-improvement review, else the built-in 3 (desktop/hill-climber.mjs).
     selfImprovementMaxChanges: settings.selfImprovementMaxChanges ?? MAX_CHANGES,
   };
@@ -358,7 +362,7 @@ const macTools = () => MAC_TOOLS.map((id) => ({ id, name: MAC_TOOL_NAMES[id] ?? 
  */
 export function prefsApi({ workspace, handlers }) {
   const settings = () => {
-    const prefs = wholeSettings(workspace.state.settings);
+    const prefs = wholeSettings(workspace.state.settings, workspace.replyLimits?.().repliesMax);
     prefs.proactive.chatMode = workspace.proactive.chatMode();
     return prefs;
   };

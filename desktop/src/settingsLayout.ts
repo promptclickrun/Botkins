@@ -92,7 +92,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   permissions: { label: "Permissions", about: "Access and sharing.", words: "safety" },
   zones: { label: "Time zones and location", about: "Your home and work clocks.", words: "timezone home work location geofence places" },
   this: { label: "Devices", about: "Computers, phones and storage.", words: "this computer" },
-  running: { label: "Running", about: "Quick Chat, background, startup, and parallel tasks.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
+  running: { label: "Running", about: "Quick Chat, background, startup, parallel tasks and replies.", words: "background startup run keep running tray tasks parallel limits replies at once concurrent sessions capacity queue quick chat shortcut option space alt space" },
   tools: { label: "Apps & skills", about: "Connections for your bots.", words: "tools connections integrations connected apps" },
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },

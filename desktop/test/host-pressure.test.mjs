@@ -174,6 +174,8 @@ test('a burst of chats queues before session open; Stop drops only its waiter an
     return { data: { content: 'ok' } };
   });
   const ws = new Starter(scratch(t), fake.client, () => {});
+  // Auto follows this machine's memory; a fixed number keeps the burst larger than the limit anywhere.
+  ws.agentWork.configure(4);
   const ids = Array.from({length: 16}, () => ws.createChat('pip'));
   const turns = ids.map(id => ws.send(id, 'work'));
   try {
