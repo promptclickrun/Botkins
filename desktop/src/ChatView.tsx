@@ -2893,8 +2893,11 @@ function ChatViewBody({
 export default function ChatView(props: Parameters<typeof ChatViewBody>[0]) {
   const { state, chat, workspace } = props;
   const host = state.remote?.using ?? state.remote?.unifiedHosts?.find(item => item.id === chat.hostId);
-  const scope = JSON.stringify([workspace, state.remote?.selection, chat.hostId, chat.id, chat.activeFork]);
-  return <PlanReaderHost chatId={chat.id} scope={scope} owner={!(state.team && "me" in state.team) && !host?.member}>
+  const hostId = state.remote?.using?.id ?? listHost(state, chat.hostId) ?? "local";
+  const guard = useMemo(() => ({ hostId, unified: !!state.remote?.unified, selection: state.remote?.selection ?? 0 }),
+    [hostId, state.remote?.unified, state.remote?.selection]);
+  const scope = JSON.stringify([workspace, hostId, chat.id, chat.activeFork]);
+  return <PlanReaderHost chatId={chat.id} scope={scope} guard={guard} owner={!(state.team && "me" in state.team) && !host?.member}>
     <ChatViewBody {...useStableFunctions(props)} />
   </PlanReaderHost>;
 }

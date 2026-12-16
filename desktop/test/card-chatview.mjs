@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { finishPlanDraft, planAdmission, startPlanTurn } from "../desktop/chat-plan.mjs";
+import { finishPlanDraft, planAdmission, settlePlanTurn, startPlanTurn } from "../desktop/chat-plan.mjs";
 import { attachRunA2uiSurfaces, handleChatA2uiAction } from "../desktop/a2ui-host.mjs";
 const out = process.env.OUT || "../chatview";
 mkdirSync(out, { recursive: true });
@@ -71,7 +71,7 @@ try {
           if (run.planTurn.kind === "revise") {
             assert.match(text, /test offline/);
             draft(run);
-          }
+          } else settlePlanTurn(chat, { ...run, status: "Completed" });
           return Promise.resolve();
         },
       };
@@ -82,7 +82,8 @@ try {
         attachRunA2uiSurfaces(chat, run, chat.botId);
       }
       draft({ id: "first", planTurn: { kind: "draft" } });
-      await p.exposeFunction("planFixture", async (id, payload) => {
+      await p.exposeFunction("planFixture", async (id, payload, guard) => {
+        assert.deepEqual(guard, { hostId: "local", unified: false, selection: 1 });
         r.calls.push(payload.name);
         const { turn, ...result } = handleChatA2uiAction(ws, id, payload);
         await turn;
@@ -136,8 +137,8 @@ try {
             installedFaces: async () => [],
             importableAgents: async () => [],
             mainChat: async () => chat.id,
-            "chat.a2uiAction": async (id, payload) => {
-              const { result, update } = await window.planFixture(id, payload);
+            "chat.a2uiAction": async (id, payload, guard) => {
+              const { result, update } = await window.planFixture(id, payload, guard);
               window.update(update);
               return result;
             },
@@ -202,7 +203,7 @@ try {
         await editor.locator("h1").click();
         await p.keyboard.press("End");
         await p.keyboard.type(" revised");
-        await btn("Save").click();
+        await btn("Save").evaluate(button => { button.click(); button.click(); });
         await expect(reader.locator("article h1")).toHaveText("Offline drafts revised");
         const [download] = await Promise.all([p.waitForEvent("download"), btn("Download Markdown").click()]);
         assert.match(readFileSync(await download.path(), "utf8"), /^# Offline drafts revised/m);
@@ -228,9 +229,35 @@ try {
         await shot("receipt");
         await calendar.click();
         await expect(reader).toContainText("Accepted 3");
+        await reader.getByRole("button", { name: "Edit", exact: true }).click();
+        await editor.locator("h1").click();
+        await p.keyboard.press("End");
+        await p.keyboard.type(" branch");
+        await p.evaluate(() => window.update({ remote: { using: null, hosts: [], selection: 2 } }));
+        await expect(reader).toHaveCount(0);
+        await p.evaluate(() => window.update({ remote: { using: null, hosts: [], selection: 1 } }));
+        await btn("Scout, Main chat").click();
+        await calendar.click();
+        await expect(editor.locator("h1")).toHaveText("Offline drafts branch");
+        await btn("Close plan").click();
+        await btn("Keep editing").click();
+        await btn("Save draft").click();
+        await expect(reader).toContainText("Draft 4");
+        await reader.getByRole("button", { name: "Edit", exact: true }).click();
+        await editor.locator("h1").click();
+        await p.keyboard.press("End");
+        await p.keyboard.type(" again");
+        await btn("Save").click();
+        await expect(reader).toContainText("Draft 5");
+        await expect(reader.locator("article h1")).toHaveText("Offline drafts branch again");
+        await btn("Close plan").click();
+        await calendar.click();
+        await expect(reader).toContainText("Accepted 3");
+        await expect(reader.locator("article h1")).toHaveText("Offline drafts");
+        await expect(reader.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
         await btn("Close plan").click();
         assert.equal(r.wakes, 2);
-        assert.deepEqual(r.calls, ["plan_read", "plan_save", "plan_change", "plan_accept", "plan_read"]);
+        assert.deepEqual(r.calls, ["plan_read", "plan_save", "plan_change", "plan_accept", "plan_read", "plan_read", "plan_save", "plan_save", "plan_read"]);
         assert.equal(await input.inputValue(), "Local draft");
         continue;
       }

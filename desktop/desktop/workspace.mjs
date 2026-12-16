@@ -5744,6 +5744,7 @@ export class Workspace {
       approval: access.agent ? "ask" : this.effectiveApproval(chat),
       autonomous: !access.agent && this.effectiveApproval(chat) === "all",
       ...(nativePlan && { nativePlan: true }),
+      ...(drafting(run) && { planReview: true }),
       ...(provider.id === "botkins" && !nativePlan && !profileTools && this.state.settings.codeMode === true && { codeMode: true }),
       // How long a provider that can choose keeps the prompt cache (Settings › General › Keep prompt cache longer).
       cacheRetention: this.state.settings.longPromptCache === false ? "short" : "long",

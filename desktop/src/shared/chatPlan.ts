@@ -6,7 +6,7 @@ export type PlanReview = {
   revision: number;
   status: PlanWorkStatus | "draft" | "revising" | "superseded";
 };
-export type PlanDocument = { markdown: string; revision: number; accepted: boolean };
+export type PlanDocument = { markdown: string; revision: number; accepted: boolean; editable?: boolean };
 
 export function planAction(surfaceId: string, revision: number, action: "read" | "accept" | "change" | "save", value?: string) {
   return {

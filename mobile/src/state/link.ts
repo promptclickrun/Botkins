@@ -2161,9 +2161,31 @@ function applyCardResult(chatId: string, surface: A2uiSurface) {
   });
 }
 
+/** A scoped chat may live on a different connection from the primary computer. */
+export async function chatPlanAction(serverId: string, chatId: string, payload: A2uiActionPayload) {
+  const target = () => {
+    const state = useApp.getState();
+    if (!state.synced || state.pendingBaselines?.includes(serverId)) return null;
+    if (pool.size) {
+      const entry = pool.get(serverId);
+      if (entry?.link !== "online" || hostOfId(chatId, currentOf(kept)?.serverId ?? null) !== serverId) return null;
+      return entry.client;
+    }
+    return state.pairing?.serverId === serverId && !parseScopedId(chatId) && state.link === "online" ? client : null;
+  };
+  const pinned = target();
+  if (!pinned) throw new LinkError("offline", "Reconnect to that computer and reopen the plan.");
+  const result = await api["chat.a2uiAction"](chatId, payload);
+  if (target() !== pinned) throw new LinkError("offline", "The connected computer changed. Reopen the plan.");
+  if (result.route !== "plan") throw new Error("The computer did not confirm the plan action.");
+  if (payload.name !== "plan_read") applyCardResult(chatId, result.surface);
+  return result;
+}
+
 /** Sends an A2UI v1.0 surface user action to the host and updates the visible card. */
 export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
   confirm?: (prompt: string) => Promise<boolean>) {
+  if (/^plan_(?:read|save|accept|change)$/.test(payload.name)) throw new Error("Reopen the plan in its chat.");
   const host = client;
   const result = await api["chat.a2uiAction"](chatId, payload);
   if (result?.route === "recipeWorkflow") {
@@ -2174,8 +2196,6 @@ export async function chatA2uiAction(chatId: string, payload: A2uiActionPayload,
     return started ? result : null;
   }
   if (client !== host && result?.route === "payment") throw new Error("The connected computer changed. Reopen the Link review.");
-  if (result?.route === "plan" && client !== host) throw new Error("The connected computer changed. Reopen the plan.");
-  if (result?.route === "plan" && payload.name === "plan_read") return result;
   if (client === host && result?.surface) applyCardResult(chatId, result.surface);
   return result;
 }

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic-write.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
@@ -30,20 +31,16 @@ function documentText(ws, chat, ref) {
 function outline(markdown) {
   if (typeof markdown !== "string" || !markdown.trim() || Buffer.byteLength(markdown) > PLAN_DOCUMENT_BYTES)
     throw new Error("The plan must contain text and fit in 128 KB.");
-  let title, fence;
+  // Phone-only installs also load the card dispatcher, but only the host parses documents.
+  const { marked } = createRequire(import.meta.url)("marked");
+  let title;
   const sections = [];
-  for (const line of markdown.split(/\r?\n/)) {
-    if (fence) {
-      if (line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0], "")) fence = undefined;
-      continue;
-    }
-    fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    const match = /^ {0,3}(#{1,2})[ \t]+(.+?)\s*$/.exec(line);
-    if (!match) continue;
-    const heading = match[2].replace(/\s+#+$/, "").trim().slice(0, 160);
-    if (match[1] === "#") title ??= heading;
-    else if (sections.length < 100) sections.push(heading);
-  }
+  marked.walkTokens(marked.lexer(markdown), token => {
+    if (token.type !== "heading") return;
+    const heading = token.text.replace(/\s+/g, " ").trim().slice(0, 160);
+    if (token.depth === 1) title ??= heading;
+    if (token.depth === 2 && sections.length < 100) sections.push(heading || `Section ${sections.length + 1}`);
+  });
   return { title: title || "Plan", sections, digest: hash(markdown) };
 }
 
@@ -79,6 +76,7 @@ function writeDraft(ws, chat, botId, surfaceId, revision, markdown, previous) {
   const surface = makeSurface(botId, surfaceId, { ...outline(markdown), revision, status: "draft" }, previous);
   mkdirSync(directory(ws, chat), { recursive: true, mode: 0o700 });
   writeAtomic(file(ws, chat, { surfaceId, revision }), markdown);
+  if (chat.acceptedPlan) chat.acceptedPlan.lastDraftRevision = Math.max(chat.acceptedPlan.lastDraftRevision ?? 0, revision);
   return surface;
 }
 
@@ -222,29 +220,36 @@ export function handlePlanAction(ws, chat, target, action, actor) {
   const accepted = chat.acceptedPlan?.surfaceId === surfaceId && chat.acceptedPlan.revision === context.revision;
   const current = reference(surface);
   const stale = () => new Error("This plan changed. Open the latest draft and review it first.");
-  if (context.revision !== current.revision && !(accepted && id === "read")) throw stale();
+  if (context.revision !== current.revision && !(accepted && (id === "read" || id === "save"))) throw stale();
   const result = { ok: true, route: "plan", actionId, idempotent: false, surface };
   const markdown = documentText(ws, chat, accepted ? chat.acceptedPlan : current);
+  const draft = surface.hostPlan.status === "draft" && chat.planning === surfaceId;
+  const busy = ws.active.has(chat.id) || ws.isCompacting(chat.id) || chat.chatGoal?.status === "active" || chat.acceptedPlan?.status === "active";
+  const editable = !busy && (draft || (accepted && !chat.planning));
   if (id === "read") {
     if (accepted && context.revision !== current.revision) {
       result.surface = makeSurface(surface.ownerBotId, surfaceId, { ...outline(markdown), revision: context.revision, status: chat.acceptedPlan.status });
     }
-    return { ...result, planDocument: { markdown, revision: context.revision, accepted } };
+    return { ...result, planDocument: { markdown, revision: context.revision, accepted, editable } };
   }
   if (accepted && id === "accept") return { ...result, idempotent: true };
-  const draft = surface.hostPlan.status === "draft" && chat.planning === surfaceId;
-  if (!draft && !(id === "save" && accepted && !chat.planning)) throw stale();
   if (id === "save") {
-    if (chat.chatGoal?.status === "active" || (ws.active.has(chat.id) && !accepted)) throw new Error("Wait for the current reply to finish before saving this draft.");
+    if (busy) throw new Error("Wait for the current reply to finish before saving this draft.");
+    if (!editable) throw stale();
     const next = action.dataModel?.markdown;
-    if (markdown === next) return { ...result, idempotent: true, planDocument: { markdown, revision: current.revision, accepted } };
-    const revision = current.revision + 1;
-    const saved = writeDraft(ws, chat, surface.ownerBotId, surfaceId, revision, next, surface);
-    target.replace(saved);
-    chat.planning = surfaceId;
+    if (markdown === next) return { ...result, idempotent: true, planDocument: { markdown, revision: context.revision, accepted, editable } };
+    // The receipt may be outside the loaded transcript. Put its new draft in the latest page.
+    const revision = (accepted ? Math.max(current.revision, chat.acceptedPlan.lastDraftRevision ?? 0) : current.revision) + 1;
+    const saved = writeDraft(ws, chat, surface.ownerBotId, accepted ? "plan_" + randomUUID() : surfaceId, revision, next, accepted ? undefined : surface);
+    if (accepted) {
+      chat.time = Date.now();
+      chat.messages.push({ role: "assistant", time: chat.time, botId: surface.ownerBotId, text: "Plan draft saved.", textFromCards: true, a2uiSurfaces: [saved] });
+    } else target.replace(saved);
+    chat.planning = saved.surfaceId;
     ws.save();
-    return { ...result, surface: saved, planDocument: { markdown: next, revision, accepted: false } };
+    return { ...result, surface: saved, planDocument: { markdown: next, revision, accepted: false, editable: true } };
   }
+  if (!draft) throw stale();
   if (ws.active.has(chat.id) || ws.isCompacting(chat.id)) throw new Error("Wait for the current reply to finish before deciding.");
   if (chat.chatGoal?.status === "active") throw new Error("Pause the goal before continuing the plan.");
   const feedback = typeof context.feedback === "string" ? context.feedback.trim() : "";

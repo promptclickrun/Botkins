@@ -63,7 +63,10 @@ const FILE_CHANGES = ["edit", "write", "patch"];
 
 /** Native read-only file inspection tools that ask in "ask" mode (matching legacy Gate). */
 const NATIVE_READ_TOOLS = ["read", "grep", "glob", "list"];
-const PLAN_REVIEW = `Plan mode: inspect only what you need. Do not run commands, change files, delegate or implement.
+/** Every native plan-mode turn is read-only. */
+const PLAN_MODE = "Plan mode: inspect only what you need. Do not run commands, change files, delegate or implement.";
+/** Only a host draft (spec.planReview) is saved as a plan file and reviewed in chat. */
+const PLAN_REVIEW = `${PLAN_MODE}
 The person has asked for a written plan. Botkins saves your response as a Markdown file and asks for approval in chat. Do not write the file yourself or wait for an answer.
 Return exactly two short plain sentences summarizing the proposed work, then a blank line, a single '# Title' and the complete Markdown plan with '## Section' headings. Include how to verify the result. Do not wrap the document in a code fence.`;
 
@@ -331,8 +334,9 @@ export class BotkinsSession extends OpenCodeSession {
    * fails on types it can't send.
    */
   promptPayload(message, options) {
-    const plan = this.mode === "plan" && options?.includePlan;
-    const { files: _files, ...payload } = super.promptPayload(plan ? { ...message, prompt: PLAN_REVIEW + "\n\n" + message.prompt } : message, { ...options, includePlan: false });
+    // Other plan-mode turns keep the shared plan line (OpenCodeSession.promptPayload).
+    const review = this.mode === "plan" && this.spec.planReview && options?.includePlan;
+    const { files: _files, ...payload } = super.promptPayload(review ? { ...message, prompt: PLAN_REVIEW + "\n\n" + message.prompt } : message, review ? { ...options, includePlan: false } : options);
     const attachments = (message?.attachments ?? []).filter((a) => a.path);
     const images = this.takesImages() ? attachments.filter((a) => a.kind !== "directory" && IMAGE_FILE.test(a.path)).map((a) => ({ uri: pathToFileURL(a.path).href, name: a.name })) : [];
     const text = payload.text + (attachments.length ? "\n\nAttached:\n" + attachments.map((a) => "- " + a.path).join("\n") : "");
@@ -889,7 +893,7 @@ export class BotkinsSession extends OpenCodeSession {
     const planning = this.mode === "plan";
     const codeMode = !planning && codeModeEnabled(this.spec);
     const spec = planning ? { ...this.spec, profileTools: new Set(NATIVE_READ_TOOLS.filter(name => !this.spec.profileTools || this.spec.profileTools.has(name))) } : this.spec;
-    return sessionPrompt(spec, { model: this.model, instructions: planning ? instructions + "\n\n" + PLAN_REVIEW : instructions, codeMode, bridgeTools: codeMode ? bridgeTools.filter(t => t.name !== "execute") : bridgeTools, toolPrefix: STABLE_BRIDGE + "_", project: this.project ?? "" });
+    return sessionPrompt(spec, { model: this.model, instructions: planning ? instructions + "\n\n" + (this.spec.planReview ? PLAN_REVIEW : PLAN_MODE) : instructions, codeMode, bridgeTools: codeMode ? bridgeTools.filter(t => t.name !== "execute") : bridgeTools, toolPrefix: STABLE_BRIDGE + "_", project: this.project ?? "" });
   }
   async instruct(api, info) {
     // A resumed session goes on as the agent whose prompt matches this turn's.

@@ -17,7 +17,7 @@ function standIn(path: string, exports: unknown) {
 type Options = { onParts(parts: Record<string, unknown>): void; onState(link: string): void; onHosts(hosts: string[]): void; onRoute(route: string): void };
 const clients = new Map<string, Options>();
 const usageReads: string[] = [];
-let cardReply: ((method: string) => unknown) | undefined;
+let cardReply: ((method: string, serverId: string) => unknown) | undefined;
 const pairings = ["h1", "h2"].map((serverId) => ({ serverId, secretKey: "s", serverKey: "k", name: serverId, deviceId: "phone", hosts: ["localhost"] }));
 
 const app = { currentState: "active" as string | null, addEventListener: (_: string, listener: (state: string) => void) => {
@@ -53,7 +53,7 @@ standIn("../src/link/client", {
   LinkClient: class {
     constructor(private pairing: { serverId: string }, options: Options) { clients.set(pairing.serverId, options); }
     async call(method: string) {
-      if (cardReply && (method === "chat.a2uiAction" || method === "chat.a2uiPatchData")) return cardReply(method);
+      if (cardReply && (method === "chat.a2uiAction" || method === "chat.a2uiPatchData")) return cardReply(method, this.pairing.serverId);
       assert.equal(method, "usage");
       usageReads.push(this.pairing.serverId);
       return { days: 7, totals: { turns: 1, input: 50, output: 10, cacheRead: 0, cost: 0, priced: 0 }, byDay: [], byModel: [], byBot: [], byHarness: [] };
@@ -95,6 +95,26 @@ test("card receipts patch the working run, survive promotion and never overwrite
   const current = useApp.getState();
   await chatA2uiAction("c", action);
   assert.equal(useApp.getState(), current);
+});
+
+test("a paired plan edit goes only to the chat's computer and a late reply cannot follow a switch", async t => {
+  const { boot, chatPlanAction, setUnifiedHosts } = load("../src/state/link");
+  const { useApp } = load("../src/state/store");
+  const { scopeId } = load("../src/state/unified");
+  await boot();
+  const saved = useApp.getState();
+  t.after(() => { cardReply = undefined; setUnifiedHosts(true); useApp.setState(saved); });
+  clients.get("h2")!.onState("online");
+  useApp.setState({ synced: true, pendingBaselines: [] });
+  const calls: string[] = [];
+  cardReply = (_, server) => { calls.push(server); return { route: "plan", surface: { surfaceId: "plan_test" } }; };
+  const save = (host: string) => chatPlanAction(host, scopeId("h2", "c"), { name: "plan_save", sourceComponentId: "save", surfaceId: "plan_test" });
+  await assert.rejects(save("h1"), /Reconnect/);
+  await save("h2");
+  const pending = save("h2");
+  setUnifiedHosts(false);
+  await assert.rejects(pending, /changed/);
+  assert.deepEqual(calls, ["h2", "h2"]);
 });
 
 test("unified text ticks pace like one computer; a message, approval or run status commits at once", async (t) => {

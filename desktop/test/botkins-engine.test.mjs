@@ -1775,6 +1775,41 @@ test("setMode and switchModel before send on a reopened warm session defer to sy
   await s2.close({ discard: true });
 });
 
+test("a warm chat enters plan mode read-only, and only a host draft is told its reply becomes a reviewed plan", async (t) => {
+  const { provider, mainEngine, log } = await engineSetup(t);
+  const first = await provider.openSession(spec({ sessionId: "plan-warm" }));
+  await first.send({ prompt: "Turn 1" });
+  await first.close();
+  const engineId = first.sessionId;
+  const REVIEW = /Botkins saves your response as a Markdown file/;
+  const turn = async (over) => {
+    const before = log.requests.length;
+    const session = await provider.openSession(spec({ sessionId: "plan-warm", established: true, hasReplies: true, nativePlan: true, ...over }));
+    assert.equal(session, first, "the warm session is reused");
+    await session.send({ prompt: "Plan the change" });
+    await session.close();
+    return log.requests.slice(before);
+  };
+  const reads = (requests) => requests.find(([m, p]) => m === "PATCH" && p === "/api/session/" + engineId)?.[2].permissions;
+
+  // A project chat in plan mode: not a host draft.
+  const plain = await turn({});
+  assert.deepEqual(plain.filter(([m, p]) => m === "POST" && p.endsWith("/agent")).map(([, , body]) => body.agent), ["plan"]);
+  assert.deepEqual(reads(plain).filter(r => r.effect === "deny").map(r => r.action), ["*", "edit", "shell"]);
+  assert.ok(!plain.some(([m, p]) => m === "PUT" && p.endsWith("/environment")), "no shell environment in plan mode");
+  assert.equal(log.prompts.at(-1).agent, "plan");
+  assert.match(log.prompts.at(-1).text, /^Plan mode: do not change any file\./);
+  assert.doesNotMatch(log.prompts.at(-1).text, REVIEW);
+  const entry = registered(mainEngine, engineId);
+  assert.match(entry.prompt, /Plan mode: inspect only what you need\. Do not run commands, change files/);
+  assert.doesNotMatch(entry.prompt, REVIEW);
+  assert.deepEqual([...entry.allowedPlanTools].sort(), ["glob", "grep", "list", "read"]);
+
+  await turn({ planReview: true });
+  assert.match(log.prompts.at(-1).text, /^Plan mode: inspect only what you need\.[\s\S]*Botkins saves your response[\s\S]*Plan the change$/);
+  assert.match(registered(mainEngine, engineId).prompt, REVIEW);
+});
+
 test("doDispose recomputes replacement after awaiting DELETE so a concurrent new session keeps its bridge endpoint, and abort during 404 recovery does not post", async (t) => {
   const { provider, mainEngine, bridge, log } = await engineSetup(t);
   const tool = defineTool("x", { description: "x", parameters: { type: "object", properties: {} }, handler: async () => "ok" });
