@@ -11,10 +11,17 @@
 }
 .pdf-studio[hidden], .pdf-scrim[hidden], .pdf-docked[hidden] { display: none; }
 .pdf-docked { display: contents; }
+.pane-body.pdf-slot { anchor-name: --pdf-slot; }
 .pdf-studio.in-studio {
   position: fixed;
+  position-anchor: --pdf-slot;
+  top: anchor(top);
+  left: anchor(left);
+  width: anchor-size(width);
+  height: anchor-size(height);
   z-index: 30;
-  border-left: 1px solid var(--line);
+  overflow: hidden;
+  border-radius: 13px;
 }
 .pdf-scrim {
   position: fixed;
@@ -117,9 +124,6 @@
   .pdf-studio.as-sheet { animation: pdf-rise 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
 }
 @keyframes pdf-rise { from { opacity: 0; transform: translateY(8px); } }
-
-.side-pane.pdf-open { width: clamp(420px, 52vw, 900px); }
-.side-pane.drawer.pdf-open { width: min(100%, 900px); }
 
 /* A PDF the person sent: the chip opens it in the editor. */
 .attach-chips button.attach-chip-open {

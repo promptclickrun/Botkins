@@ -142,6 +142,7 @@ const KIND_NAMES = { rich_ui: "View", table: "Table", web: "Website", screen: "S
 const DETAILS = "details";
 const PLAN = "plan";
 const ARTIFACTS = "artifacts";
+const PDF = "pdf";
 // A chat's workspace files (FilesPanel.tsx): a tab of the pane's own, there when the computer has them.
 const FILES = "files";
 // The turn's work (ActivityInspector.tsx): local tabs, like Artifacts, for the chat's latest turn or the one clicked in the chat.
@@ -285,9 +286,17 @@ export default function Studio({
   const [made, setMade] = useState<Artifact>();
   const live = useLive();
   const pdfRequest = (item: Artifact, local: boolean) => ({ item, local, host: pdfHost(state), chatId: chat.id });
-  const pdfOpen = useSyncExternalStore(pdfStore.subscribe, () => pdfStore.get().current?.chatId === chat.id);
-  const studio = useRef<HTMLElement>(null);
-  useEffect(() => registerPdfSlot(chat.id, studio.current!), [chat.id]);
+  const pdf = useSyncExternalStore(pdfStore.subscribe, () => {
+    const request = pdfStore.get().current;
+    return request?.chatId === chat.id && request.host === pdfHost(state) ? request : null;
+  });
+  const previousTab = useRef<string | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (pdf) {
+      if (picked !== PDF) previousTab.current = picked;
+      setPicked(PDF);
+    } else if (picked === PDF) setPicked(previousTab.current);
+  }, [pdf]);
   const wanted = picked !== undefined ? picked : active;
   // A chat-path preview is an explicit navigation request from ChatView. Keep this
   // local to the pane so it does not mutate the bot's persisted pane selection.
@@ -305,6 +314,7 @@ export default function Studio({
     ...(showFiles ? [{ id: FILES, title: "Files" }] : []),
     { id: ACTIVITY, title: "Activity" },
     { id: ARTIFACTS, title: "Artifacts", icon: File },
+    ...(pdf ? [{ id: PDF, title: "PDF", icon: FileText }] : []),
     ...(workerRow ? [{ id: WORKER, title: "Agents", icon: Users }] : []),
     ...(crew ? [{ id: CREW, title: "Crew", icon: Users }] : []),
     ...(routeRun ? [{ id: ROUTE, title: "Route", icon: GitFork }] : []),
@@ -314,6 +324,9 @@ export default function Studio({
   ];
   const selectedTab = tabs.find((t) => t.id === wanted) ?? (group ? tabs.filter((t) => t.panel && t.panel.kind !== "screen" && t.panel.kind !== "device").at(-1) : undefined);
   const front = selectedTab?.id ?? (group ? ARTIFACTS : DETAILS);
+  useLayoutEffect(() => {
+    if (pdf) return registerPdfSlot(chat.id, front === PDF);
+  }, [chat.id, !!pdf, front === PDF]);
   const shownPanel = selectedTab?.panel;
   const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
   const project = front === PLAN && chat.projectId && !memberTeam(state) && !state.remote?.using?.member
@@ -423,8 +436,7 @@ export default function Studio({
   const deviceFull = shownPanel?.kind === "device" && front === shownPanel.id;
   return (
     <aside
-      ref={studio}
-      className={"side-pane" + (pdfOpen ? " pdf-open" : "") + (shownPanel || inspecting || front === COMPUTER ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
+      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER || front === PDF ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
       aria-label="Studio"
       data-compact={compact}
       data-view={shownPanel?.kind ?? front}
@@ -540,6 +552,7 @@ export default function Studio({
         </div>
       )}
       <div className="pane-bodies">
+        {front === PDF && <Body chatId={chat.id} id={PDF} className="pdf-slot">{null}</Body>}
         {front === PLAN && (
           <Body chatId={chat.id} id={PLAN} className="plan chat-side-todos">
             {details?.todos.length ? (

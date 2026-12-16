@@ -1,5 +1,5 @@
 // The PDF editor (EmbedPDF, served by botkins-app://pdf-editor/) wherever a PDF opens in the app.
-// One host, mounted once (src/app.tsx): it covers the chat's Studio, or is a larger sheet from
+// One host, mounted once (src/app.tsx): it fills a Studio tab, or is a larger sheet from
 // anywhere else. The editor runs in a sandboxed frame; this file reads the file for it, takes its
 // exports only when asked, and keeps edits safe from navigation (src/pdfSession.ts holds the rules).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -9,7 +9,7 @@ import { FrostSheet } from "./FrostSheet";
 import { PASTE_MAX_BYTES } from "./pasteAttach";
 import {
   acceptPdfChanged, answerPdfConfirm, pdfDraft, pdfKey, closePdf, dismissPdfChanged, editorMessage, fromFrame,
-  PdfExport, pdfSlotFor, pdfStore, readPdf, setPdfDirty, type PdfRead, type PdfRequest,
+  PdfExport, pdfStore, readPdf, setPdfDirty, type PdfRead, type PdfRequest,
 } from "./pdfSession";
 import "./pdfstudio.css";
 
@@ -37,7 +37,8 @@ export default function PdfStudioHost({ using }: { using: string }) {
   if (!current) return null;
   return (
     <>
-      <PdfView key={pdfKey(current)} request={current} using={using} dirty={snap.dirty} changed={snap.changed} slots={snap.slots} />
+      <PdfView key={pdfKey(current)} request={current} using={using} dirty={snap.dirty} changed={snap.changed}
+        tab={current.host === using && snap.tab?.chatId === current.chatId ? snap.tab?.visible : undefined} />
       {snap.confirm && (
         <FrostSheet title="Discard changes?" close={() => answerPdfConfirm(false)}>
           <h3>Discard changes?</h3>
@@ -52,7 +53,7 @@ export default function PdfStudioHost({ using }: { using: string }) {
   );
 }
 
-function PdfView({ request, using, dirty, changed, slots }: { request: PdfRequest; using: string; dirty: boolean; changed: PdfRequest | null; slots: number }) {
+function PdfView({ request, using, dirty, changed, tab }: { request: PdfRequest; using: string; dirty: boolean; changed: PdfRequest | null; tab?: boolean }) {
   const { item, local, chatId } = request;
   const frame = useRef<HTMLIFrameElement>(null);
   const data = useRef<PdfRead | undefined>(undefined);
@@ -72,9 +73,7 @@ function PdfView({ request, using, dirty, changed, slots }: { request: PdfReques
   const [asking, setAsking] = useState<"close" | "share" | null>(null);
   const [tries, setTries] = useState(0);
   const [settled, setSettled] = useState(false);
-  const slot = request.host === using ? pdfSlotFor(chatId) : undefined;
   const hadSlot = useRef(false);
-  const [rect, setRect] = useState<{ left: number; top: number; width: number; height: number }>();
 
   const post = (message: unknown) => frame.current?.contentWindow?.postMessage(message, "*");
   const send = () => {
@@ -218,34 +217,18 @@ function PdfView({ request, using, dirty, changed, slots }: { request: PdfReques
     void work.catch((e) => setNote(e instanceof Error ? e.message : String(e)));
   };
 
-  // Over the chat's Studio, kept in line with it; a Studio that goes away takes a clean editor with it.
-  useLayoutEffect(() => {
-    if (!slot) {
-      setRect(undefined);
-      return;
-    }
-    const measure = () => {
-      const box = slot.getBoundingClientRect();
-      setRect({ left: box.left, top: box.top, width: Math.min(box.width, innerWidth - box.left), height: Math.min(box.height, innerHeight - box.top) });
-    };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(slot);
-    if (slot.parentElement) watch.observe(slot.parentElement);
-    window.addEventListener("resize", measure);
-    return () => { watch.disconnect(); window.removeEventListener("resize", measure); };
-  }, [slot, slots]);
+  // An absent Studio takes a clean editor with it, but a draft stays mounted in a sheet.
+  const studio = tab !== undefined;
   useEffect(() => {
-    if (slot) hadSlot.current = true;
+    if (studio) hadSlot.current = true;
     else if (hadSlot.current && !dirty && !busy) closePdf();
-  }, [slot, dirty, busy]);
+  }, [studio, dirty, busy]);
   useEffect(() => {
     const timer = window.setTimeout(() => setSettled(true), 700);
     return () => window.clearTimeout(timer);
   }, []);
 
-  const studio = !!slot && !!rect;
-  const waiting = !!chatId && !slot && !settled;
+  const waiting = studio ? !tab : !!chatId && !settled;
   const status = busy ? "Preparing a copy…"
     : dirty ? "Unsaved changes"
     : saved ? "Copy saved"
@@ -262,7 +245,6 @@ function PdfView({ request, using, dirty, changed, slots }: { request: PdfReques
   const body = (
     <section
       className={"pdf-studio" + (studio ? " in-studio" : " as-sheet")}
-      style={studio ? rect : undefined}
       hidden={waiting}
       role={studio ? "region" : "dialog"}
       aria-modal={studio ? undefined : true}

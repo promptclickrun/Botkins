@@ -26,8 +26,7 @@ export type PdfState = {
   /** The open file was replaced on its computer while edits were unsaved: they are kept. */
   changed: PdfRequest | null;
   dirty: boolean;
-  /** Changes whenever a Studio shows or hides, so the editor finds its place again. */
-  slots: number;
+  tab?: { chatId: string; visible: boolean };
 };
 
 const pdfSlot = (request: PdfRequest) => JSON.stringify([request.host, request.local, request.chatId, request.item.botId, request.item.path]);
@@ -45,7 +44,7 @@ export function nextOnOpen(state: PdfState, request: PdfRequest): PdfState {
 }
 
 const listeners = new Set<() => void>();
-let state: PdfState = { current: null, confirm: null, changed: null, dirty: false, slots: 0 };
+let state: PdfState = { current: null, confirm: null, changed: null, dirty: false };
 const set = (next: PdfState) => {
   if (next === state) return;
   state = next;
@@ -56,10 +55,14 @@ export const pdfStore = {
   subscribe(fn: () => void) { listeners.add(fn); return () => void listeners.delete(fn); },
   get: () => state,
   /** Test hook: back to nothing open. */
-  reset() { slotElements.clear(); set({ current: null, confirm: null, changed: null, dirty: false, slots: 0 }); },
+  reset() { set({ current: null, confirm: null, changed: null, dirty: false }); },
 };
 
-export function openPdf(request: PdfRequest) { set(nextOnOpen(state, request)); }
+export function openPdf(request: PdfRequest) {
+  const next = nextOnOpen(state, request);
+  // Reopening the same PDF brings its tab forward without remounting the frame.
+  set(next.current && next.current === state.current && !next.confirm ? { ...next, current: { ...next.current } } : next);
+}
 export function closePdf() { set({ ...state, current: null, confirm: null, changed: null, dirty: false }); }
 export function setPdfDirty(dirty: boolean) { if (state.dirty !== dirty) set({ ...state, dirty }); }
 export function answerPdfConfirm(discard: boolean) {
@@ -72,17 +75,14 @@ export function acceptPdfChanged() {
   if (state.changed) set({ ...state, current: state.changed, changed: null, confirm: null, dirty: false });
 }
 
-const slotElements = new Map<string, HTMLElement>();
-/** A chat's Studio says it is showing, so a PDF opened from that chat covers it. */
-export function registerPdfSlot(chatId: string, element: HTMLElement) {
-  slotElements.set(chatId, element);
-  set({ ...state, slots: state.slots + 1 });
+/** Switching tabs hides the frame. Closing the whole Studio detaches it. */
+export function registerPdfSlot(chatId: string, visible: boolean) {
+  const tab = { chatId, visible };
+  set({ ...state, tab });
   return () => {
-    if (slotElements.get(chatId) === element) slotElements.delete(chatId);
-    set({ ...state, slots: state.slots + 1 });
+    if (state.tab === tab) set({ ...state, tab: undefined });
   };
 }
-export const pdfSlotFor = (chatId?: string) => (chatId ? slotElements.get(chatId) : undefined);
 
 /** A draft is offered only while its composer accepts attachments. */
 const drafts = new Map<string, (files: Attachment[]) => void>();
