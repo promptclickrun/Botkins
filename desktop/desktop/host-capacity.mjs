@@ -11,9 +11,11 @@
 //    read with `sysctl` instead (the green, yellow and red of Activity Monitor).
 // A container may also be held to fewer CPUs than the machine has (`docker run --cpus`); Node's core
 // count does not see that quota, so it is read from the cgroup.
+// CPU saturation is Linux PSI where the kernel has it (a container's own cgroup first), and `os.cpus()`
+// time deltas elsewhere, which work the same on macOS and Windows.
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { availableParallelism, freemem, platform as osPlatform, totalmem } from "node:os";
+import { availableParallelism, cpus, freemem, platform as osPlatform, totalmem } from "node:os";
 
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
@@ -141,5 +143,45 @@ export function availableMemory({
     // 4 is critical: macOS is compressing and swapping hard. Treat it as none left.
     if (reading.level >= 4) return 0;
     return (total() * reading.percent) / 100;
+  };
+}
+
+/** The share of time some task waited for a CPU over the last 10 s (Linux PSI `some avg10`), from 0 to 1, or null. */
+export function parsePsi(text) {
+  const match = /^some\s.*?\bavg10=([\d.]+)/m.exec(String(text ?? ""));
+  return match ? Number(match[1]) / 100 : null;
+}
+
+/** The share of CPU time spent busy across every core between two `os.cpus()` readings, from 0 to 1, or null. */
+export function busyBetween(before, after) {
+  let busy = 0, total = 0;
+  for (let i = 0; i < Math.min(before?.length ?? 0, after?.length ?? 0); i++) {
+    const a = before[i].times, b = after[i].times;
+    const idle = b.idle - a.idle;
+    const all = b.user - a.user + (b.nice - a.nice) + (b.sys - a.sys) + (b.irq - a.irq) + idle;
+    busy += all - idle;
+    total += all;
+  }
+  return total > 0 ? busy / total : null;
+}
+
+/**
+ * A function that answers whether the CPU is saturated, for `AgentWork`. Agent processes already run at
+ * a lower priority than the host, so a busy CPU only stops new background turns and the limit's growth;
+ * it never takes slots away. Linux reads CPU pressure (the container's own cgroup first, then the
+ * machine's): hot when some task waited for a CPU 40% of the last 10 s. macOS, Windows and a Linux
+ * without PSI compare `os.cpus()` times between calls: hot when 95% of all cores were busy.
+ */
+export function cpuPressure({ platform = osPlatform(), read = readText, cpus: readCpus = cpus } = {}) {
+  if (platform === "linux") {
+    const path = ["/sys/fs/cgroup/cpu.pressure", "/proc/pressure/cpu"].find((file) => parsePsi(read(file)) !== null);
+    if (path) return () => parsePsi(read(path)) >= 0.4;
+  }
+  let last = null;
+  return () => {
+    const now = readCpus();
+    const busy = busyBetween(last, now);
+    last = now;
+    return busy !== null && busy >= 0.95;
   };
 }
