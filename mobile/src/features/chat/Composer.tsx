@@ -516,7 +516,6 @@ export function Composer({
   textOnly,
   inputRef,
   isClearEcho,
-  fontScale,
   keyboardProgress,
 }: {
   chatId: string;
@@ -553,7 +552,6 @@ export function Composer({
   textOnly?: string;
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
   isClearEcho?: (text: string) => boolean;
-  fontScale: number;
   keyboardProgress: SharedValue<number>;
 }) {
   const compactionPill = useCompactionPill(chatId);
@@ -690,9 +688,6 @@ export function Composer({
     </Text>
   )) : null;
   const hasInlineTags = taggedText !== null;
-  // iOS keeps the last run's typing attributes when clear() leaves no character to sample.
-  // Give tagged drafts their own default so removing the last tag reinstalls the body ink.
-  const inputColor = Platform.OS === "ios" && hasInlineTags ? tagColor : colors.ink;
   const activeMentions = mentions.filter(m => labels.includes("#" + m.label));
   const activeRefs = refs.filter(ref => labels.includes(refLabel(ref)));
   useEffect(() => {
@@ -731,30 +726,33 @@ export function Composer({
   // A subcommand list shows only when something in it fits what is typed.
   const listOpen = !!argument || (typedSub ? options.length > 0 : !!trigger);
 
-  // TextInput paints its own attributed text. Never mix native `text` props with children:
-  // Fabric concatenates them. Keep plain typing native to preserve predictions and marked text.
+  // An ordinary draft has no React text child. Once a draft needs one (tags,
+  // picker edits or a restore), always use the live text. Fabric can replay a
+  // frozen prefix on Dynamic Type changes, even before JS sees the new size.
   const shown = useRef(value);
-  const { fontFamily, fontSize, lineHeight } = type.body;
-  const bodyStyle = useMemo(() => ({ ink: colors.ink, fontFamily, fontSize, lineHeight, fontScale }),
-    [colors.ink, fontFamily, fontSize, lineHeight, fontScale]);
-  const [plain, setPlain] = useState({ text: value, style: bodyStyle });
-  // Fabric reapplies children when their attributes change. Never replay an
-  // old seed over edits made natively since the last theme or text-size change.
-  if (plain.text && !hasInlineTags && plain.style !== bodyStyle) {
-    setPlain({ text: value, style: bodyStyle });
-  }
-  // A clear or blur can leave UIKit's insertion attributes on the last tag even
-  // after the default color changes. Keep that history across an empty field so
-  // the first real edit supplies a body run for iOS to sample. Then stay native.
-  const needsBodyRun = useRef(false);
+  const [run, setRun] = useState<"tag" | "afterTag" | "body" | null>(hasInlineTags ? "tag" : value ? "body" : null);
+  // On iOS Fabric updates props BEFORE clearing text. UIKit then copies the
+  // deleted tag's ink back into typingAttributes. Install body ink on the empty
+  // field in the next frame, before relying on a first edit (which may be IME).
+  const inputColor = Platform.OS === "ios" && (hasInlineTags || (!value && run === "tag")) ? tagColor : colors.ink;
   useLayoutEffect(() => {
-    if (value) needsBodyRun.current = Platform.OS === "ios" && hasInlineTags;
-    if (shown.current !== value) {
-      shown.current = value;
-      if (!value) inputRef.current?.clear();
-      if (!hasInlineTags) setPlain(current => current.text === value ? current : { text: value, style: bodyStyle });
+    const replaced = shown.current !== value;
+    shown.current = value;
+    if (!value) {
+      if (replaced) inputRef.current?.clear();
+      if (Platform.OS === "ios" && run === "tag" && inputRef.current) {
+        // The first edit can already be on its way from UIKit. Keep a live
+        // body run for that draft whether the event arrives before or after us.
+        const frame = requestAnimationFrame(() => setRun(current => current === "tag" ? "afterTag" : current));
+        return () => cancelAnimationFrame(frame);
+      }
+      if (run === "body" || run === "tag") setRun(null);
+    } else if (hasInlineTags) {
+      if (run !== "tag") setRun("tag");
+    } else if (run !== "body" && (run || replaced)) {
+      setRun("body");
     }
-  }, [value, inputRef, hasInlineTags, bodyStyle]);
+  }, [value, inputRef, hasInlineTags, run]);
 
   // Syncing plain text must not cancel the picker's pending caret placement.
   useLayoutEffect(() => {
@@ -1190,7 +1188,6 @@ export function Composer({
                       return;
                     }
                     shown.current = text;
-                    if (hasInlineTags || needsBodyRun.current || (!text && plain.text)) setPlain({ text, style: bodyStyle });
                     // Typing at the end keeps the caret at the end until the field reports where it is.
                     if (caret >= value.length) setCaret(text.length);
                     onChange(text, "keyboard");
@@ -1237,7 +1234,7 @@ export function Composer({
                   textAlignVertical="top"
                   style={[StyleSheet.absoluteFill, type.body, { color: inputColor, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
                 >
-                  {value ? taggedText ?? (plain.text || null) : null}
+                  {value ? taggedText ?? (run ? value : null) : null}
                 </TextInput>
               </PasteWrap>
             </Animated.View>

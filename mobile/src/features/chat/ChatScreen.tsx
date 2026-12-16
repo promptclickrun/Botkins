@@ -819,7 +819,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const leave = () => (leavePane ? leavePane() : router.back());
   const openChat = (id: string) => (onOpen ? onOpen(id) : paneId ? useChatSplit.setState({ id, pin: undefined }) : openChatRoute(id));
   const insets = useSafeAreaInsets();
-  const { width: screenWidth, height: windowHeight, fontScale } = useWindowDimensions();
+  const { width: screenWidth, height: windowHeight } = useWindowDimensions();
   const screenHeight = sheet?.height ?? windowHeight;
   // The request overlay shares the chat's keyboard-adjusted viewport.
   const keyboardUp = useKeyboardState((state) => state.isVisible);
@@ -1640,7 +1640,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     } : undefined}
                     allowFiles={projectChat}
                     inputRef={input}
-                    fontScale={fontScale}
                     keyboardProgress={keyboard.progress}
                   />}
                 </View>

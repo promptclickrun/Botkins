@@ -355,6 +355,7 @@ test("typed and picked skills share one native run, offer options and delete in 
 });
 
 test("clearing a skill or script resets the iOS typing color before the next plain edit", async t => {
+  const frame = mockFrames(t);
   const skill = { name: "review", command: "/review", kind: "Skill", source: "Botkins" };
   const script = { name: "report", command: "/report", kind: "Command", source: "Script" };
   const { ComposerMod } = loadComposer({ suggestions: {
@@ -373,7 +374,7 @@ test("clearing a skill or script resets the iOS typing color before the next pla
       draft.setState("");
       return true;
     },
-  }));
+  }), { createNodeMock: node => node.type === "TextInput" ? { clear() {}, focus() {}, setSelection() {} } : null });
   t.after(screen.unmount);
   const field = () => screen.root.root.findByProps({ testID: "composer-input" });
   const input = field();
@@ -400,13 +401,15 @@ test("clearing a skill or script resets the iOS typing color before the next pla
     assert.deepEqual(sent.at(-1)?.tags, [command.command]);
     assert.equal(field(), input, "do not remount the keyboard");
     assert.equal(field().children.length, 0);
+    assert.equal(ink(), beforeClear, "remove the attributed text before changing the default");
+    await act(async () => frame());
     assert.notEqual(ink(), beforeClear, "reset the native default even though the field is empty");
     assert.equal(ink(), body);
     await type("H");
-    assert.deepEqual(field().children, ["H"], "give iOS a nonempty run in body ink to sample");
+    assert.deepEqual(field().children, ["H"], "also cover an edit already in flight when the frame ran");
     await type("Hello again");
     assert.equal(field().props.value, undefined);
-    assert.deepEqual(field().children, ["H"], "subsequent typing stays native");
+    assert.deepEqual(field().children, ["Hello again"], "a rejected first commit cannot leave a stale prefix");
     await send();
     assert.deepEqual(sent.at(-1), { text: "Hello again", tags: undefined });
   }
@@ -415,6 +418,7 @@ test("clearing a skill or script resets the iOS typing color before the next pla
   assert.equal(flattenStyle(command.props.style).color, "#a54");
   assert.equal(flattenStyle(words.props.style).color, body, "arguments stay plain in a tagged draft");
   await type("");
+  await act(async () => frame());
   assert.equal(ink(), body, "deleting the draft also resets the color");
 });
 
@@ -449,7 +453,7 @@ test("iOS starts the next draft in body ink after a slash command leaves the fie
     const clearDraft = () => { ref.current?.clear(); draft.setState(""); };
     const props = {
       draft, chatId: "tint", botId: "bot", bots: new Map(), inputRef: ref, onModel, onGoal,
-      model: { name: "Model" }, keyboardProgress: { value: 1 }, fontScale: 1,
+      model: { name: "Model" }, keyboardProgress: { value: 1 },
       onSend: async (text: string, options: { promptTags?: string[] }) => {
         sent.push({ text, tags: options.promptTags });
         if (text === command && exit.endsWith("reset")) return reset.promise.then(compose.finishDraftCommand(draft, text, clearDraft));
@@ -477,7 +481,7 @@ test("iOS starts the next draft in body ink after a slash command leaves the fie
       assert.equal(onCompact.mock.callCount(), Number(command === "/compact"));
       assert.equal(onGoal.mock.callCount(), Number(command === "/goal"));
       if (exit === "keep suffix") {
-        frame();
+        await act(async () => frame());
         assert.deepEqual(field().children, ["keep this"]);
         assert.equal(flattenStyle(field().props.style).color, body.ink);
         assert.deepEqual(setSelection.mock.calls.at(-1)?.arguments, [0, 0]);
@@ -512,40 +516,93 @@ test("iOS starts the next draft in body ink after a slash command leaves the fie
       await type(command); // A blur echoes the old text before the native clear commits.
       assert.equal(draft.getState(), "", "the echo must not reinstate the command");
       const before = clear.mock.callCount();
-      frame();
+      await act(async () => frame());
       assert.equal(clear.mock.callCount(), before + 1);
     }
     assert.equal(draft.getState(), "");
     assert.equal(field(), input);
     assert.equal(field().children.length, 0);
+    await act(async () => frame());
     assert.equal(flattenStyle(field().props.style).color, "#111");
-    frame();
     await type("Di");
-    // An empty string can't reset a stale run. A raw child inherits the field's body attributes.
-    assert.deepEqual(field().children, ["Di"]);
+    assert.deepEqual(field().children, ["Di"], "the first input event could have been queued before the reset frame");
     assert.equal(flattenStyle(field().props.style).color, "#111");
     await type("Did it work?");
-    assert.deepEqual(field().children, ["Di"], "no per-key rewrite");
+    assert.deepEqual(field().children, ["Did it work?"], "never freeze an earlier prefix");
     assert.equal(field().props.value, undefined);
     let expected = "Did it work?";
     if (command === "/reload-tools") {
       body.ink = "#fff";
       await act(async () => screen.root.update(el(ComposerMod.ComposerWithDraft, { ...props, placeholder: "Dark" })));
-      assert.deepEqual(field().children, ["Did it work?"], "a theme change must not replay the seed over native edits");
+      assert.deepEqual(field().children, [expected], "a theme change must not replay the seed over native edits");
+      assert.equal(flattenStyle(field().props.style).color, "#fff");
       expected += " Yes";
       await type(expected);
       body.fontSize = 18;
       await act(async () => screen.root.update(el(ComposerMod.ComposerWithDraft, { ...props, placeholder: "Large" })));
-      assert.deepEqual(field().children, [expected]);
-      expected += "!";
-      await type(expected);
-      await act(async () => screen.root.update(el(ComposerMod.ComposerWithDraft, { ...props, fontScale: 1.2 })));
-      assert.deepEqual(field().children, [expected], "preserve the draft through Dynamic Type changes");
+      assert.deepEqual(field().children, [expected], "keep the current text through a font size change");
     }
     await send();
     assert.deepEqual(sent.at(-1), { text: expected, tags: undefined });
     frame();
+    await type("Ordinary next draft");
+    assert.deepEqual(field().children, [], "an ordinary draft stays entirely native");
   });
+});
+
+test("losing a tag without a text event preserves the entire draft in body ink", async t => {
+  let projects = ["Sam"];
+  const { ComposerMod } = loadComposer({ suggestions: {
+    useMentionables: () => ({ data: { projects: projects.map(name => ({ name })) } }),
+  } });
+  const { createStore } = await import("zustand");
+  const draft = createStore<string>(() => "");
+  const props = { draft, chatId: "tint", botId: "bot", bots: new Map(), inputRef: createRef(),
+    model: { name: "Model" }, keyboardProgress: { value: 1 }, onSend: async () => true };
+  const screen = await mount(el(ComposerMod.ComposerWithDraft, props));
+  t.after(screen.unmount);
+  const field = () => screen.root.root.findByProps({ testID: "composer-input" });
+  const input = field();
+  const text = "Status for #Sam this week";
+  await act(async () => input.props.onChangeText(text));
+  assert.equal(flattenStyle(field().children[1].props.style).color, "#a54");
+  projects = [];
+  await act(async () => screen.root.update(el(ComposerMod.ComposerWithDraft, { ...props, working: true })));
+  assert.equal(field(), input);
+  assert.deepEqual(field().children, [text]);
+  assert.equal(flattenStyle(field().props.style).color, "#111");
+  assert.equal(draft.getState(), text);
+});
+
+test("iOS never leaves an obsolete prefix in Fabric after rapid edits or a restored draft", async t => {
+  const frame = mockFrames(t);
+  const { ComposerMod } = loadComposer({ suggestions: {
+    useCatalog: () => ({ items: [{ name: "clear", command: "clear", kind: "Command" }] }),
+  } });
+  const { createStore } = await import("zustand");
+  const draft = createStore<string>(() => "/clear");
+  const props = { draft, chatId: "tint", botId: "bot", bots: new Map(), inputRef: createRef(),
+    model: { name: "Model" }, keyboardProgress: { value: 1 }, onSend: async () => true };
+  const screen = await mount(el(ComposerMod.ComposerWithDraft, props), {
+    createNodeMock: node => node.type === "TextInput" ? { clear() {} } : null,
+  });
+  t.after(screen.unmount);
+  const input = screen.root.root.findByProps({ testID: "composer-input" });
+  await act(async () => draft.setState(""));
+  // A newer native event may overtake the first commit. A native layout pass
+  // may also run before the new fontScale prop. Neither can use a stale child.
+  for (const text of ["D", "Di", "Did", "Did it work?", "Did it work? 🚀"]) {
+    await act(async () => input.props.onChangeText(text));
+    if (text === "Di") await act(async () => frame());
+    assert.equal(input.props.value, undefined);
+    assert.deepEqual(input.children, [text]);
+    assert.equal(flattenStyle(input.props.style).color, "#111");
+    assert.equal(draft.getState(), text);
+  }
+  await act(async () => draft.setState("Restored"));
+  assert.deepEqual(input.children, ["Restored"]);
+  await act(async () => input.props.onChangeText("Restored with changes"));
+  assert.deepEqual(input.children, ["Restored with changes"]);
 });
 
 test("Android keeps ordinary edits native after a command and a manual delete can be undone immediately", async t => {
