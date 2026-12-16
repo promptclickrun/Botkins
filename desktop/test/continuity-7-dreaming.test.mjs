@@ -43,7 +43,7 @@ function setupWorkspace(t, { now = Date.UTC(2026, 11, 11, 3, 5, 0), timeZone = "
   const fake = fakeClient();
   const ws = new Workspace(dir, fake.client, () => {});
   ws.hostId = "test-host-c7";
-  ws.state.settings.proactive = { ...(ws.state.settings.proactive ?? {}), timezone: timeZone };
+  ws.state.settings.timezones.home = timeZone;
   ws.peopleOf = (chatId) => {
     const chat = ws.state.chats.find((c) => c.id === chatId);
     const createdBy = chat?.createdBy ?? "owner";

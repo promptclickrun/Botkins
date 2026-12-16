@@ -313,8 +313,11 @@ test("a changed preference triggers a targeted lookup, recovering a personal-onl
   const calls = [];
   const { client } = fakeClient(async (id, { prompt }, session) => {
     calls.push([id.split("-")[0], session.config().model]);
-    if (id.startsWith("silence-")) return { data: { content: "no" } };
     if (id.startsWith("upkeep-")) {
+      if (prompt.startsWith("The person asked never")) {
+        assert.match(prompt, /shoe sales/);
+        return { data: { content: "no" } };
+      }
       const { candidates, evidence } = JSON.parse(prompt);
       const verdict = verdictFor(candidates[0], evidence, { quote: "Kiln ready" });
       return { data: { content: JSON.stringify({ verdicts: [verdict] }) } };
@@ -348,7 +351,8 @@ test("a changed preference triggers a targeted lookup, recovering a personal-onl
   await dispatch(ws, chat, entry, "scheduled");
   assert.equal(gate.log[0]?.outcome, "alerted", JSON.stringify(gate.log));
   assert.equal(gate.lastSweepAt, last);
-  assert.deepEqual(calls, ["proactive", "proactive", "upkeep", "silence"].map((name) => [name, "chosen-mini"]));
+  assert.deepEqual(calls, ["proactive", "proactive", "upkeep", "upkeep"].map((name) => [name, "chosen-mini"]));
+  assert.equal(ws.state.runs.filter(r => r.upkeep === "proactive-verification").length, 2);
   assert.equal(ws.proactive.wake("pip", "scheduled"), null);
 });
 

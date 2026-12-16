@@ -8450,7 +8450,7 @@ export class Workspace {
         }
         return;
       }
-      if (check && !this.proactive.current(chat, check.person)) {
+      if (check && (!this.proactive.current(chat, check.person) || !this.proactive.extraBudgetAvailable(chat.botId, run, check))) {
         proposals = { candidates: [] };
         return;
       }
@@ -8541,21 +8541,26 @@ export class Workspace {
           }
           return;
         }
-        if (!task.stopped && !this.closing && this.proactive.current(chat, check.person)) {
+        const mayPropose = () => this.proactive.extraBudgetAvailable(chat.botId, run, check) &&
+          !task.stopped && !this.closing && this.proactive.current(chat, check.person);
+        if (mayPropose()) {
           // Keep the original wake reserved and restartable. Live reads and draft decisions stay in this attempt.
           run.recovery.proactiveCheck = { ...check };
           check.live = [];
           this.proactive.refreshEvidence(chat.botId, check);
           const result = await session.send({ prompt: this.proactive.prompt(chat.botId, check) });
           proposals = proposalsFrom(result.text);
+          if (!mayPropose()) return;
           const followUp = this.proactive.sourceFollowUp(chat, check, proposals);
-          if (followUp && !task.stopped && !this.closing) {
+          if (followUp) {
             const answer = await session.send({ prompt: followUp });
             proposals = proposalsFrom(answer.text);
+            if (!mayPropose()) return;
           }
           const update = await this.proactive.refreshSources(chat, check, proposals);
-          if (update && !task.stopped && !this.closing && this.proactive.current(chat, check.person)) {
+          if (update && mayPropose()) {
             proposals = proposalsFrom((await session.send({ prompt: update })).text);
+            this.proactive.extraBudgetAvailable(chat.botId, run, check);
           }
         }
         proposals ??= { candidates: [] };

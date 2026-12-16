@@ -254,9 +254,8 @@ export class Upkeep {
 
   timeZone() {
     return (
-      this.ws?.state?.settings?.proactive?.timezone ||
-      this.ws?.state?.settings?.timezones?.home ||
       this.ws?.proactive?.zone ||
+      this.ws?.state?.settings?.timezones?.home ||
       Intl.DateTimeFormat().resolvedOptions().timeZone ||
       "UTC"
     );
@@ -629,7 +628,7 @@ export class Upkeep {
     const abortSession = () => Promise.resolve().then(() => session.abort?.()).catch(() => {});
 
     // Recheck cancellation immediately after session setup before attaching listeners or sending any prompt.
-    if (ctx.signal?.aborted) {
+    if (ctx.signal?.aborted || (ctx.canSend && !ctx.canSend())) {
       try {
         await abortSession();
       } finally {

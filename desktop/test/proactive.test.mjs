@@ -285,6 +285,86 @@ test("the upkeep limit stops additional post-cap checks before any session opens
   assert.equal(ws.upkeep.dailySpendUsd("pip"), 0.02, "post-cap proposal spend is metered even without a candidate");
 });
 
+test("the proposal debits the post-cap budget before any extra prompt or verification", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 1, maxPerDay: 3, watch: ["runs"] });
+  const p = ws.proactive, gate = p.gate("pip");
+  p.canInterrupt(gate, p.config("pip"), Date.now());
+  gate.pings = 3;
+  ws.state.settings.upkeepLimit = .02;
+  failedRun(ws, "over", ws.createChat("patch"), "Report");
+  seen.reply = prompt => {
+    const run = ws.state.runs.find(r => r.proactive);
+    run.usage = { ...run.usage, apiCost: .02, priced: true };
+    return proposal("Check the report.")(prompt);
+  };
+  p.sourceFollowUp = () => "Follow up";
+  const calls = stubVerifier(ws);
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 1);
+  assert.equal(calls.length, 0);
+  assert.equal(ws.upkeep.dailySpendUsd("pip"), .02);
+  assert.equal(gate.seen["run:over"], undefined);
+  assert.equal(gate.log[0].budgetReached, true);
+  assert.equal(ws.board.items.length, 0);
+});
+
+test("an extra check crossing home midnight delivers against the new day without overriding a person's mute", async t => {
+  const { ws, seen } = setup(t);
+  ws.setPreferences({ timezones: { home: "America/Chicago" } });
+  const p = ws.proactive;
+  let now = Date.parse("2026-12-16T05:59:59Z");
+  t.mock.method(Date, "now", () => now);
+  for (const [i, notify] of [true, false].entries()) {
+    on(ws, "pip", { people: { owner: { on: true, notify } }, maxPerDay: 3, watch: ["runs"], sweepHours: 0 });
+    const gate = p.gate("pip");
+    p.canInterrupt(gate, p.config("pip"), now);
+    gate.pings = 3;
+    failedRun(ws, `roll-${i}`, ws.createChat("patch"), `Report ${i}`);
+    seen.reply = prompt => {
+      assert.equal(ws.state.runs.find(r => r.proactive).recovery.proactiveCheck.capped, true);
+      now += 2000;
+      return proposal(`Check report ${i}.`)(prompt);
+    };
+    await tick(ws, "pip");
+    const run = ws.state.runs.find(r => r.proactive);
+    assert.equal(run.delivery?.to, "chat");
+    assert.equal(run.notify !== false, notify);
+    assert.equal(gate.pings, 1);
+    assert.equal(gate.log[0].outcome, "alerted");
+    assert.equal(ws.proactiveTraces("pip", { runId: run.id })[0].filters.some(f => f.name === "rate_limit"), false);
+    now += 24 * HOUR - 2000;
+  }
+});
+
+test("rechecking a held finding forces one sweep, even if verification fails or the turn is deferred", t => {
+  const { ws } = setup(t);
+  on(ws, "pip", { sweepHours: 6, watch: [] });
+  const p = ws.proactive, gate = p.gate("pip"), { chat } = p.routine("pip");
+  const start = Date.now();
+  for (const [index, result] of [{ held: { reason: "verifier_unavailable" } }, { deferred: true }, { failed: true }].entries()) {
+    const at = start + index * 24 * HOUR;
+    gate.overflow = { keys: [] };
+    gate.lastSweepAt = at - HOUR;
+    const check = p.wake("pip", "scheduled", at);
+    assert.ok(check?.sweep);
+    p.finished({ id: `retry-${index}`, chatId: chat.id, status: result.failed ? "Failed" : "Completed", silent: true, finished: at }, { ...check, ...result });
+    assert.ok(gate.overflow, "a failed verification is not a receipt");
+    assert.equal(p.wake("pip", "scheduled", at + HOUR), null, "no off-cadence account poll");
+    assert.ok(p.wake("pip", "scheduled", at + 6 * HOUR)?.sweep);
+  }
+});
+
+test("a geofence receipt counts only bots whose owner check actually started", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { watch: [], sweepHours: 0 });
+  ws.proactive.current = () => false;
+  const reply = await ws.proactive.onGeofence({ label: "Test", event: "enter", at: Date.now() });
+  assert.equal(reply.delivered, false);
+  assert.deepEqual(reply.bots, []);
+  assert.equal(seen.options.length, 0);
+});
+
 test("a cap reached while a check runs still redirects it; closing active hours prevents verification", async t => {
   const { ws, seen } = setup(t);
   on(ws, "pip", { sweepHours: 1, maxPerDay: 3, watch: ["runs"] });

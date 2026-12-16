@@ -948,6 +948,9 @@ export class Routines {
         // A per-run override only. Never change the routine's next delivery or notification settings.
         run.notify = false;
         to = "feed";
+      } else if (run.proactive && proactiveCheck?.extraCheck && entry.notify !== false) {
+        // Undo only the cap override from dispatch, never the person's mute.
+        delete run.notify;
       }
       if (run.proactive && to === "feed") {
         const person = personOf(maker);
@@ -1403,6 +1406,7 @@ export function dispatch(ws, chat, entry, trigger, extra = {}) {
     }
     const turn = ws.send(chat.id, "Check for a helpful suggestion.", { trigger, scheduleId: entry.id, title: entry.name, proactive: true, proactiveCheck,
       ...(proactiveCheck.capped && { notify: false }) });
+    extra.onStarted?.();
     chat.title = "Routine · " + entry.name;
     return turn;
   }
