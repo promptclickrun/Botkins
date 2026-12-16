@@ -24,6 +24,7 @@ import {
 import { useVoiceOptions } from "./options";
 import { setPhoneVoice, usePhoneVoice } from "./prefs";
 import { builtFor } from "./settings/LiveVoice";
+import { liveModelRow } from "./settings/LiveModelField";
 import { LOCAL_MODELS } from "./settings/LocalModels";
 import { Choice, LocalModelChoice, Note, type Option, ProviderMark, providerOptions, save, SetupRow, speedLabel, TypedChoice, useProviderSheet, useSpeed, withDefault, WorkingChoice } from "./settings/shared";
 import { botVoiceSummary, dictationSummary, keysSummary, LIVE_INPUTS, liveInputLine, type LiveInput, readingSummary, UNBUILT } from "./settings/summary";
@@ -514,14 +515,7 @@ function AdvancedMatrix({
               save({ live: { provider: (next || null) as LiveProvider | null } });
             }}
           />
-          {liveProvider === "azure" ? (
-            <TypedChoice title="Model" value={voice.live.model ?? ""} items={withDefault(liveOptions?.models ?? [])} typing={OTHER_MODEL} onChange={(model) => save({ live: { model } })} />
-          ) : (
-            !!liveProvider &&
-            !!liveOptions?.models.length && (
-              <Choice title="Model" value={voice.live.model ?? ""} options={withDefault(liveOptions.models)} onChange={(model) => save({ live: { model: model || undefined } })} />
-            )
-          )}
+          {liveModelRow({ provider: liveProvider, model: voice.live.model, example: liveOptions?.models[0]?.id })}
           {liveProvider === "azure" ? (
             <TypedChoice
               title="Voice"

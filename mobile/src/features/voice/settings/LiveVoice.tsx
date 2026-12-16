@@ -7,7 +7,7 @@ import { View } from "react-native";
 import type { LiveProvider } from "@/link/types";
 import { useOnline } from "@/state/hooks";
 import { Button, Group, Label, Loading, Page, Row, Segmented } from "@/ui";
-import { LIVE_PROVIDERS, missing, OTHER_LIVE_VOICE, OTHER_MODEL, providerName } from "../choices";
+import { LIVE_PROVIDERS, missing, OTHER_LIVE_VOICE, providerName } from "../choices";
 import { planFor } from "../live/index";
 import { duplexAudio, webrtcModule } from "../native";
 import { useVoiceOptions } from "../options";
@@ -16,6 +16,7 @@ import { UPDATE_COMPUTER, useLiveVoicePreviewSupported, useVoiceSettings, useVoi
 import { canPreviewLiveProvider, previewLiveVoice, stopSpeech, useSpeakingNow } from "../tts";
 import { Choice, Note, type Option, save, SetupRow, TypedChoice, useProviderSheet, withDefault, WorkingChoice } from "./shared";
 import { LIVE_INPUTS, liveInputLine, UNBUILT } from "./summary";
+import { liveModelRow } from "./LiveModelField";
 
 const LIVE_SAMPLE_ID = "voice-live-sample";
 
@@ -67,12 +68,7 @@ export default function LiveVoice() {
             save({ live: { provider: (next || null) as LiveProvider | null } });
           }}
         />
-        {/* On Azure the model is the realtime deployment's name, so it may be typed. */}
-        {provider === "azure" ? (
-          <TypedChoice title="Model" value={voice.live.model ?? ""} items={withDefault(options?.models ?? [])} typing={OTHER_MODEL} onChange={(model) => save({ live: { model } })} />
-        ) : (
-          !!provider && !!options?.models.length && <Choice title="Model" value={voice.live.model ?? ""} options={withDefault(options.models)} onChange={(model) => save({ live: { model: model || undefined } })} />
-        )}
+        {liveModelRow({ provider, model: voice.live.model, example: options?.models[0]?.id })}
         {/* On Azure a voice may be typed: MAI-Realtime-1 publishes none, so it lists only Default. */}
         {provider === "azure" ? (
           <TypedChoice

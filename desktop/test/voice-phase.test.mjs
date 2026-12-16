@@ -37,6 +37,16 @@ test("the computer and the phone say the same line for the same state", () => {
   assert.equal(secondLine({ phase: "listening", bot: "Mira", asking: true, captions }), "Mira needs you");
 });
 
+test("a realtime model refusal reaches the person instead of a microphone error", () => {
+  const where = { micSettings: "Settings" };
+  for (const message of [
+    "OpenAI returned 404: The model voice-next is not available.",
+    "Azure couldn't find the deployment “voice-NotFound” on this resource. Check its name in Microsoft Foundry.",
+    "Gemini refused the call: models/next is not found for API version v1alpha, or is not supported for bidiGenerateContent. Call ListModels to see the list of available models and their supported methods.",
+  ]) assert.equal(problemLine(new Error(message), where), message);
+  assert.equal(problemLine(new Error("OpenAI returned 404: <html>model</html>"), where), problemWords("start-failed", where));
+});
+
 test("failures are five plain messages; Electron's and the browser's words never show", () => {
   const where = { micSettings: "System Settings › Privacy & Security › Microphone" };
   assert.equal(new Set(VOICE_PROBLEMS.map((problem) => problemWords(problem, where))).size, 5);

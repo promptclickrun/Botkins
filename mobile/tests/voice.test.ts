@@ -937,12 +937,20 @@ test("live with OpenAI and no offer: a short-lived secret and the session.update
   assert.deepEqual(session.session.session, body.session);
   assert.equal(session.session.session.tools[0].type, "function");
   assert.equal(JSON.stringify(session).includes(KEY), false);
-  // A chosen model, and a server of the person's own address, are followed.
-  voice.set({ live: { provider: "openai", model: "gpt-realtime-2.1-mini" } });
-  const mini = await voice.live({});
-  assert.equal(mini.url, "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini");
-  assert.equal(json(net.last()).session.model, "gpt-realtime-2.1-mini");
+  // A typed model can be outside the suggestions. Only the URL needs escaping.
+  voice.set({ live: { provider: "openai", model: "team/Voice:2" } });
+  const typed = await voice.live({});
+  assert.equal(typed.url, "wss://api.openai.com/v1/realtime?model=team%2FVoice%3A2");
+  assert.equal(json(net.last()).session.model, "team/Voice:2");
   assert.equal(json(net.last()).session.instructions, undefined);
+});
+
+test("an unknown live model reaches OpenAI and returns the provider's error", async () => {
+  const { voice, net } = make({ "POST api.openai.com/v1/realtime/client_secrets": () => say(404, { error: { message: "Model voice-next not found." } }) });
+  voice.setKey("openai", KEY);
+  voice.set({ live: { provider: "openai", model: "voice-next" } });
+  await assert.rejects(voice.live(), { message: "OpenAI returned 404: Model voice-next not found." });
+  assert.equal(json(net.last()).session.model, "voice-next");
 });
 
 test("live with Gemini: a one-use token, the constrained socket, and the setup message with tools as function declarations", async () => {
@@ -982,6 +990,15 @@ test("live with Gemini: a one-use token, the constrained socket, and the setup m
   assert.equal(plain.setup.setup.tools, undefined);
   assert.equal(plain.setup.setup.systemInstruction, undefined);
   assert.equal(plain.setup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Kore");
+});
+
+test("Gemini accepts unlisted live IDs with or without the models/ prefix", async () => {
+  const { voice } = make({ "POST generativelanguage.googleapis.com/v1beta/auth_tokens": () => ({ name: "auth_tokens/abc", uses: 1 }) });
+  voice.setKey("gemini", KEY);
+  for (const model of ["custom-live", "models/custom-live"]) {
+    voice.set({ live: { provider: "gemini", model } });
+    assert.equal((await voice.live()).setup.setup.model, "models/custom-live");
+  }
 });
 
 test("live with Gemini: the chosen speech language goes in its instructions, so unclear sound isn't answered in another language", async () => {
@@ -1730,19 +1747,18 @@ test("options: a MAI model the voice list doesn't have gets the documented voice
   voice.set({ tts: { provider: "azure", model: "MAI-Voice-2.1-Flash", voice: ids[0] } });
 });
 
-test("options: Azure live voice offers the realtime models, the Azure OpenAI voices for gpt-realtime, none for MAI, and asks nobody", async () => {
+test("Azure live suggestions are local hints and the deployment determines voice choices", async () => {
   const { voice, net } = make();
   voice.set({ providers: { azure: SPEECH } });
   const live = await voice.options("live", "azure");
-  assert.deepEqual(live.models.map((m: any) => m.id), ["MAI-Realtime-1", "gpt-realtime", "gpt-realtime-mini"]);
+  assert.equal(live.models[0].id, "gpt-realtime-2.1");
   // MAI-Realtime-1 is the default and publishes no voices: none is offered, so none is guessed.
   assert.deepEqual(live.voices, []);
   assert.deepEqual((await voice.options("live", "azure", "MAI-Realtime-1")).voices, []);
-  const gpt = await voice.options("live", "azure", "gpt-realtime");
+  const gpt = await voice.options("live", "azure", "my-voice-prod");
   assert.deepEqual(gpt.voices.map((v: any) => v.id), ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"]);
-  assert.ok((await voice.options("live", "azure", "my-realtime-deployment")).voices.some((v: any) => v.id === "marin"));
   voice.set({ providers: { azure: { kind: "openai" } } });
-  assert.deepEqual((await voice.options("live", "azure")).models.length, 3);
+  assert.deepEqual((await voice.options("live", "azure")).models, live.models);
   assert.equal(net.seen.length, 0);
 });
 
@@ -1765,9 +1781,9 @@ test("live on Azure over WebRTC: the computer posts the offer to the resource wi
   assert.equal(sent.type, "realtime");
   assert.equal(sent.model, "MAI-Realtime-1", "the default is the MAI realtime deployment");
   assert.equal(sent.audio.output.voice, undefined, "MAI-Realtime-1 publishes no voices, so with none chosen it speaks in its own");
-  voice.set({ live: { model: "gpt-realtime" } });
+  voice.set({ live: { model: "my-voice-prod" } });
   await voice.live({ sdp: OFFER });
-  assert.equal(JSON.parse(String((net.last().body as FormData).get("session"))).audio.output.voice, "marin", "gpt-realtime falls back to marin");
+  assert.equal(JSON.parse(String((net.last().body as FormData).get("session"))).audio.output.voice, "marin", "a non-MAI deployment falls back to marin");
   assert.equal(sent.instructions, "Be brief.");
   assert.equal(sent.tools.length, 2);
   assert.equal(JSON.stringify(session).includes(AZURE_KEY), false);
@@ -1784,9 +1800,9 @@ test("live on Azure over WebRTC: the computer posts the offer to the resource wi
   await assert.rejects(odd.voice.live({ sdp: OFFER }), { message: "Azure sent back something unexpected." });
 });
 
-test("live on Azure over a socket: an ephemeral secret from the resource, and the wss address with the deployment", async () => {
+test("Azure sends an unlisted deployment unchanged in the session and socket URL", async () => {
   const { voice, net } = make({ "POST contoso.openai.azure.com/openai/v1/realtime/client_secrets": () => ({ value: "ephemeral_azure_secret_value", expires_at: Math.floor(NOW / 1000) + 600 }) });
-  voice.set({ live: { provider: "azure", model: "gpt-realtime" }, providers: { azure: { kind: "openai", endpoint: "https://contoso.openai.azure.com/" } } });
+  voice.set({ live: { provider: "azure", model: "my-voice-prod" }, providers: { azure: { kind: "openai", endpoint: "https://contoso.openai.azure.com/" } } });
   voice.setKey("azure", AZURE_KEY);
   const session = await voice.live({ instructions: "Be brief.", tools: TOOLS });
   const seen = net.last();
@@ -1795,10 +1811,10 @@ test("live on Azure over a socket: an ephemeral secret from the resource, and th
   assert.equal(seen.headers.get("authorization"), null);
   const body = json(seen);
   assert.deepEqual(body.expires_after, { anchor: "created_at", seconds: 600 });
-  assert.equal(body.session.model, "gpt-realtime");
+  assert.equal(body.session.model, "my-voice-prod");
   assert.deepEqual(body.session.audio.input.format, { type: "audio/pcm", rate: 24000 });
   assert.equal(session.kind, "openai-ws");
-  assert.equal(session.url, "wss://contoso.openai.azure.com/openai/v1/realtime?model=gpt-realtime");
+  assert.equal(session.url, "wss://contoso.openai.azure.com/openai/v1/realtime?model=my-voice-prod");
   assert.equal(session.token, "ephemeral_azure_secret_value");
   assert.equal(session.expiresAt, NOW + 600_000);
   assert.deepEqual(session.session.session, body.session);
@@ -1831,11 +1847,19 @@ test("live on Azure: a resource without realtime, and a deployment it doesn't ha
   const { voice } = make({ "POST contoso.cognitiveservices.azure.com/openai/v1/realtime/calls": () => say(404, { error: { code: "Not Found", message: "API Not Found" } }) });
   voice.set({ live: { provider: "azure" }, providers: { azure: SPEECH } });
   voice.setKey("azure", AZURE_KEY);
-  await assert.rejects(voice.live({ sdp: OFFER }), { message: "Your Azure resource doesn't offer realtime voice at its address. Live voice needs a Microsoft Foundry resource in a region with realtime models, and a realtime deployment such as MAI-Realtime-1 or gpt-realtime." });
-  const missing = make({ "POST contoso.cognitiveservices.azure.com/openai/v1/realtime/client_secrets": () => say(404, { error: { code: "DeploymentNotFound", message: "The API deployment for this resource does not exist." } }) });
-  missing.voice.set({ live: { provider: "azure", model: "MAI-Realtime-1" }, providers: { azure: SPEECH } });
+  await assert.rejects(voice.live({ sdp: OFFER }), { message: "Azure couldn't find the realtime API at this endpoint. Check that your resource and region support realtime voice." });
+  const missing = make({
+    "POST contoso.cognitiveservices.azure.com/openai/v1/realtime/client_secrets": () => say(404, { error: { code: "DeploymentNotFound", message: "No such deployment." } }),
+    "POST contoso.cognitiveservices.azure.com/openai/v1/realtime/calls": () => say(404, { error: { message: "The API deployment for this resource does not exist." } }),
+  });
+  missing.voice.set({ live: { provider: "azure", model: "my-voice-prod" }, providers: { azure: SPEECH } });
   missing.voice.setKey("azure", AZURE_KEY);
-  await assert.rejects(missing.voice.live({}), { message: "Your Azure resource has no deployment named \u201cMAI-Realtime-1\u201d. Deploy one in Microsoft Foundry, or type your deployment's name as the live model." });
+  const message = "Azure couldn't find the deployment “my-voice-prod” on this resource. Check its name in Microsoft Foundry.";
+  await assert.rejects(missing.voice.live({}), { message });
+  await assert.rejects(missing.voice.live({ sdp: OFFER }), { message });
+  const longName = "my-production-realtime-deployment-stage-blue";
+  missing.voice.set({ live: { model: longName } });
+  await assert.rejects(missing.voice.live(), { message: message.replace("my-voice-prod", longName) });
 });
 
 test("live voice preview over the link: advertises capability, returns base64 audio for Gemini, and caches repeats", async () => {
@@ -1867,4 +1891,3 @@ test("live voice preview over the link: advertises capability, returns base64 au
     await link.stop();
   }
 });
-

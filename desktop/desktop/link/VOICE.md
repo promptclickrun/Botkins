@@ -80,7 +80,7 @@ Rules for `set(patch)`:
 - Addresses must be `https:`. Plain `http:` is allowed for `localhost`, `127.0.0.1` and `[::1]`, and for the `custom` server (a person's own server on their network). No login, query or fragment may be in an address. A trailing `/` is dropped.
 - A bad value throws a plain sentence and nothing is saved.
 - `apiVersion` is not filled in. When it is empty, Azure OpenAI uses `2025-04-01-preview`.
-- **An Azure model is a plain name** (up to 64 letters, digits, `-`, `_` or `.`), chosen from the list or typed: a model the list doesn't have, or the deployment of Azure OpenAI audio or live voice. Anything else is refused ("Use up to 64 plain characters for the model."), here and when a bot's own voice names one. Another provider's model may still hold a space, a slash or a colon.
+- **Azure names** start with a letter or digit and contain up to 64 letters, digits, `-`, `_` or `.`. For Azure OpenAI audio and live voice, use the deployment name on your resource. Other providers' model IDs can also contain spaces, slashes and colons.
 
 ## Providers
 
@@ -119,17 +119,19 @@ The module reads `format` (`wav`, `m4a`, `mp3`, `webm`) to name the file and set
 
 ### Models and voices (`options(kind, provider, model?)`)
 
+**Live model suggestions are optional.** In Settings or a bot's Live voice section, enter an OpenAI or Gemini **Model** ID. For Azure, enter the **Deployment name** (for example, `my-voice-prod`). You can type a name even if the suggestions are empty. The provider decides whether the name exists. Clear the field to restore the default or the bot's inherited setting. ChatGPT sign-in and ElevenLabs manage their own live models.
+
 Where a provider has a list route, it is called (15 s limit) and the answer is kept for 5 minutes. Any change to the settings or a key clears the kept lists. Otherwise the documented list is returned. `model` is optional and only Azure uses it: it is the model whose voices are wanted (`""` is the standard voices). Without it the saved model of that part counts. `link.voice.options` takes it as a third argument; an older computer ignores it.
 
 | Provider | Models | Voices |
 | --- | --- | --- |
-| `openai` | STT: `gpt-transcribe`, and the three older ids marked "retires Feb 2027". TTS: `gpt-4o-mini-tts`, `tts-1-hd`, `tts-1` (marked "retires Jan 2027"). Live: `gpt-realtime-2.1`, `gpt-realtime-2.1-mini`, `gpt-realtime-2`, `gpt-realtime`. | TTS: the 13 on the page. Live: the 10 on the realtime page. |
+| `openai` | STT: `gpt-transcribe`, and the three older ids marked "retires Feb 2027". TTS: `gpt-4o-mini-tts`, `tts-1-hd`, `tts-1` (marked "retires Jan 2027"). Live: a realtime model ID, default `gpt-realtime-2.1`. | TTS: the 13 on the page. Live: the 10 on the realtime page. |
 | `azure` openai | the deployment names in the settings (a deployment may be typed as the model) | TTS: `alloy echo fable onyx nova shimmer` |
 | `azure` speech, STT | `""` (Azure Transcribe, standard), `MAI-Transcribe-2`, `MAI-Transcribe-1.5` (a model may be typed) | none |
 | `azure` speech, TTS | from the voice list: `""` (the standard neural voices) and one model for each distinct suffix after `:` in a `ShortName` (`MAI-Voice-2.1`, `MAI-Voice-2.1-Flash`, `MAI-Voice-2`, `MAI-Voice-2-Flash`, `DragonLatestNeural`, …), the MAI ones newest first. `MAI-Voice-2.1` and `MAI-Voice-2.1-Flash` are offered even when the list has none. | `GET …/cognitiveservices/voices/list` (or `{endpoint}/tts/cognitiveservices/voices/list`): `ShortName`, `DisplayName`, `Gender`, `Locale`. The voices of a model are the entries whose `ShortName` ends in `:model` (the standard ones: no `:`). When the list has none for a `MAI-Voice…` model, the documented voices (en-US Ethan Grant Harper Iris Jasper Olivia Sage, and the other locales of the MAI-Voice page) as `{locale}-{Name}:{model}`. Any other model with no voices in the list has none, and the voice may be typed. |
-| `azure`, live | `MAI-Realtime-1` (limited preview), `gpt-realtime`, `gpt-realtime-mini`; the model is a deployment name and may be typed | for a gpt-realtime deployment (or any typed one not starting `MAI-`), the Azure OpenAI realtime voices, the same 10 as OpenAI (Microsoft Foundry REST reference, `VoiceIdsShared`). For `MAI-Realtime-1` none: Microsoft hasn't published its voices, so the list is only Default and a voice may be typed. With no voice chosen, a MAI session sends no `audio.output.voice`, so MAI speaks in its own default; a gpt-realtime one falls back to `marin`. |
+| `azure`, live | The deployment name. Suggestions are examples, not a list of deployments on your resource. | Names starting with `MAI-` have no published voices. With no voice selected, Botkins omits `audio.output.voice` for those names. Other names get the 10 Azure OpenAI realtime voices and default to `marin`. |
 | `elevenlabs` | STT: `scribe_v2`, `scribe_v3`, `scribe_v2_medical`. TTS: `GET /v1/models` filtered on `can_do_text_to_speech`. | `GET /v2/voices?page_size=100`, up to 3 pages |
-| `gemini` | TTS: `gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `gemini-3.1-flash-tts-preview`, `gemini-2.5-pro-preview-tts`. Live: `gemini-3.8-live`, `gemini-3.8-live-extended-thinking`, `gemini-3.1-flash-live-preview`, `gemini-2.5-flash-native-audio-preview-12-2025`. | the 30 prebuilt voices |
+| `gemini` | TTS: `gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `gemini-3.1-flash-tts-preview`, `gemini-2.5-pro-preview-tts`. Live: a model ID with or without the `models/` prefix. | the 30 prebuilt voices |
 | `custom` | `GET {baseUrl}/models` (`data[].id`) | `GET {baseUrl}/audio/voices` when it answers (a list, or `voices` or `data`), else 11 standard OpenAI voice names |
 | `local` | the installed models of that kind | the voices of the installed TTS models |
 | `codex`, `device` | none | none |
@@ -255,7 +257,7 @@ Read: <https://developers.openai.com/api/docs/guides/speech-to-text>, `…/text-
 - **Unclear:** `speed` is not on the TTS page (it names speed only as something `gpt-4o-mini-tts` can be told in its instructions). It is sent only when the speed is not 1, and a model that doesn't take it will answer 400.
 - **Unclear:** the page says "11 built-in voices" and lists 13. The 13 are used. `tts-1` and `tts-1-hd` support only 9 of them.
 - **Unclear:** the `Location` header of `POST /realtime/calls` is forwarded in the docs' example, but no page says what it holds. The last path part is used as the id when it looks like an id. No page documents a hang-up route, so `endLive` does not call the provider; a closed peer connection ends the call.
-- The realtime pages list `gpt-realtime-2.1`, `gpt-realtime-2` and `gpt-realtime`. `gpt-realtime-2.1-mini` appears on the TTS page as "through the Realtime API". The `session` for a WebRTC call leaves the audio formats out on purpose (WebRTC sets its own); the socket version sends `audio/pcm` at 24000.
+- WebRTC negotiates its own audio formats, so the `session` omits them. The socket version sends `audio/pcm` at 24000 Hz.
 - `POST /realtime/client_secrets` returns `{ value, expires_at (seconds), session }`. `expires_at` is turned into milliseconds. The socket URL and the `["realtime", "openai-insecure-api-key." + token]` subprotocols are from the WebSocket page. The `openai-beta.realtime-v1` subprotocol is not on it.
 - **Not implemented:** the audio guide says a new conversational voice app should "start with GPT-Live" (`POST /v1/live/sessions`, model `gpt-live-1`, a separate API from Realtime). The owner asked for the Realtime API, so GPT-Live is left for later.
 

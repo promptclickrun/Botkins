@@ -9,6 +9,13 @@ export type SttProvider = "device" | "openai" | "azure" | "elevenlabs" | "custom
 export type TtsProvider = "device" | "openai" | "azure" | "elevenlabs" | "gemini" | "custom" | "local";
 export type LiveProvider = "codex" | "openai" | "azure" | "gemini" | "elevenlabs" | null;
 
+/** Sessions with a model parameter accept typed names even when the host has no suggestions. */
+export function liveModelLabel(provider: LiveProvider) {
+  if (provider === "azure") return "Deployment name";
+  if (provider === "openai" || provider === "gemini") return "Model";
+  return null;
+}
+
 export type CuratedVoiceEngineId = "device" | "local" | "openai" | "gemini" | "elevenlabs" | "azure";
 export type ResolvedVoiceEngineId = CuratedVoiceEngineId | "custom";
 

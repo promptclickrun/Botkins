@@ -244,6 +244,15 @@ test("routeMobileCall routes scoped IDs, explicit addBot hostId, settings calls,
   const settingsRoute = routeMobileCall("setPreferences", [{ theme: "dark" }], ctx);
   assert.deepEqual(settingsRoute, { kind: "single", hostId: "host-b", args: [{ theme: "dark" }] });
 
+  // Suggestions and the typed deployment belong to the computer shown in Settings, never a fallback.
+  for (const [method, args] of [
+    ["link.voice.options", ["live", "azure", "my-voice-prod"]],
+    ["link.voice.set", [{ live: { provider: "azure", model: "my-voice-prod" } }]],
+  ] as [string, unknown[]][]) {
+    assert.deepEqual(routeMobileCall(method, args, ctx), { kind: "single", hostId: "host-b", args });
+    assert.equal(routeMobileCall(method, args, { ...ctx, poolIds: ["host-a"] }).kind, "unavailable");
+  }
+
   // The computer's own app (what it runs, its updates) and GitHub are the chosen computer's too: Settings
   // shows that computer's name and version, so "Update" there must not update another one.
   for (const method of ["appInfo", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "githubAgentStatus", "githubAgentRefresh", "githubAgentInstallUrl"]) {

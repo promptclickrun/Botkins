@@ -10,6 +10,7 @@ import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type Workin
 import type { Bot, BotVoice, BotVoiceContext, DeskVoiceSettings, LiveProvider, TtsProvider } from "./types";
 import { errorText } from "./SettingsRows";
 import { useOptions } from "./VoiceSettings";
+import { LiveModelField } from "./LiveModelField";
 import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
 import VibeShortlist from "./VibeShortlist";
 import "./voice.css";
@@ -171,7 +172,7 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
   const live = shared ? effectiveLive(shared.live, own?.live) : undefined;
   const stamp = JSON.stringify(shared?.providers ?? null);
   const ttsOptions = useOptions("tts", tts?.provider ?? null, stamp, tts?.model ?? "");
-  const liveOptions = useOptions("live", live?.provider ?? null, stamp);
+  const liveOptions = useOptions("live", live?.provider ?? null, stamp, live?.model ?? "");
   const [speed, setSpeed] = useState(1);
   // The speed is saved a moment after the slider stops: into the bot's voice as it is then, so a
   // provider or voice picked meanwhile is not undone.
@@ -190,9 +191,15 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
     return () => clearTimeout(timer);
   }, [speed]);
   /** Saves the bot's voice with the bot. A voice with nothing set clears it. */
-  function save(next: BotVoice | null) {
+  async function save(next: BotVoice | null) {
     setError("");
-    void api.updateBot(bot.id, { voice: tidyVoice(next ?? undefined) }).catch((e) => setError(errorText(e)));
+    try {
+      await api.updateBot(bot.id, { voice: tidyVoice(next ?? undefined) });
+      return true;
+    } catch (e) {
+      setError(errorText(e));
+      return false;
+    }
   }
   if (!shared || !tts || !live)
     return (
@@ -314,9 +321,17 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
           }}
         />
         {lackOf("live", live.provider) && <small className="muted">This provider {lackOf("live", live.provider)}. Set it up in Settings › Voice.</small>}
-        {!!live.provider && liveOptions.options.models.length > 0 && (
-          <Pick label="Model" value={own?.live?.model ?? ""} empty={none(live.provider === shared.live.provider)} items={liveOptions.options.models} change={(model) => save(unpinIfBare(withSection(own, "live", { ...(model ? { provider: own?.live?.provider ?? live.provider ?? undefined } : {}), model: model || undefined }), "live", shared.live.provider))} />
-        )}
+        <LiveModelField
+          key={bot.id}
+          provider={live.provider}
+          model={own?.live?.model}
+          botPlaceholder={none(live.provider === shared.live.provider)}
+          suggestions={liveOptions.options.models}
+          save={(model) => {
+            const next = withSection(own, "live", { ...(model && { provider: live.provider ?? undefined }), model: model || undefined });
+            return save(unpinIfBare(next, "live", shared.live.provider));
+          }}
+        />
         {!!live.provider && liveOptions.options.voices.length > 0 && (
           <Pick
             label="Voice"

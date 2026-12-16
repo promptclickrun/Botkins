@@ -3,6 +3,7 @@ export {
   CURATED_ENGINE_BY_ID,
   describeCustomMix,
   engineReadiness,
+  liveModelLabel,
   providerDisplayName,
   resolveVoiceEngine,
   suggestVoicesByVibe,
