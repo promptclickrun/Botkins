@@ -1,0 +1,34 @@
+[
+  {
+    "source": "desktop/src/PdfStudio.tsx",
+    "client": "desktop",
+    "route": "Chat > PDF tab > Open another PDF > Discard changes?",
+    "action": "Fill the Name field, switch to Artifacts and reopen the same PDF. Open a second PDF and choose Keep editing.",
+    "outcome": "The sheet closed and the first PDF kept Avery Moss in its Name field. No chat message, receipt or continuation was created.",
+    "test": "desktop/test/pdf-studio-smoke.mjs"
+  },
+  {
+    "source": "desktop/src/PdfStudio.tsx",
+    "client": "desktop",
+    "route": "Chat > PDF tab > Share a copy > Add to draft",
+    "action": "Add the unsaved PDF to the current chat draft.",
+    "outcome": "The sheet closed and the editor reported Added to the draft. Nothing was sent. The composer contained one form-signed.pdf. The chat stayed at three messages with zero continuations. This action did not invoke a native sharing app.",
+    "test": "desktop/test/pdf-studio-smoke.mjs"
+  },
+  {
+    "source": "desktop/src/PdfStudio.tsx",
+    "client": "desktop",
+    "route": "Chat > PDF tab > Close > Discard changes?",
+    "action": "Discard the open edits. Reopen the original through its chat path link.",
+    "outcome": "The sheet and editor closed. The original reopened with an empty field and unchanged bytes. No chat receipt or continuation.",
+    "test": "desktop/test/pdf-studio-smoke.mjs"
+  },
+  {
+    "source": "desktop/src/PdfStudio.tsx",
+    "client": "desktop",
+    "route": "Chat path link > A newer PDF is available > Save a copy",
+    "action": "Edit the Name field. Rewrite the file with a City field and open its path again. Choose Save a copy.",
+    "outcome": "Electron wrote a separate edited PDF before opening the City field. The replacement source stayed intact. Three messages remained, with no chat receipt or continuation. The desktop save picker supplied a test destination. The native phone pickers were exercised separately with simulator fixtures.",
+    "test": "desktop/test/pdf-studio-smoke.mjs"
+  }
+]

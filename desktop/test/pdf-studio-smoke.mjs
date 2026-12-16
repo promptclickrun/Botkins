@@ -15,7 +15,8 @@ try {
   seedApp(dir);
   const file = join(dir, "form.pdf");
   writeFileSync(file, pdfForm());
-  const { path, identity } = fileDetails(file);
+  const other = join(dir, "second.pdf");
+  writeFileSync(other, pdfForm());
   const workspace = join(dir, "data", "workspace.json");
   const state = JSON.parse(readFileSync(workspace, "utf8"));
   const botId = state.bots[0].id;
@@ -24,20 +25,35 @@ try {
   state.chats.push({ id: chatId, botId, title: "PDF", time, established: true, messages: [
     { role: "assistant", text: `MEDIA: ${file}`, botId, time },
     { role: "assistant", text: `Open ${file} to sign.`, botId, time },
+    { role: "assistant", text: `MEDIA: ${other}`, botId, time },
   ] });
   writeFileSync(workspace, JSON.stringify(state));
-  writeFileSync(join(dir, "data", "artifacts.json"), JSON.stringify([{ id: "form", chatId, botId, path, identity, time, source: "media", messageIndex: 0 }]));
+  writeFileSync(join(dir, "data", "artifacts.json"), JSON.stringify([file, other].map((path, i) => ({
+    ...fileDetails(path), id: `form-${i}`, chatId, botId, time, source: "media", messageIndex: i * 2,
+  }))));
   const env = { ...process.env, BOTKINS_DATA_DIR: dir };
   delete env.ELECTRON_RUN_AS_NODE;
   const executablePath = process.env.BOTKINS_BINARY;
   app = await _electron.launch({ args: executablePath ? [] : ["."], executablePath, env });
   const page = await home(app);
   await atHome(page);
+  const copy = join(dir, "signed.pdf");
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    dialog.showMessageBoxSync = () => 1; // Let teardown close a dirty window after an assertion failure.
+  }, copy);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   page.setDefaultTimeout(12000);
   const editor = page.locator(".pdf-studio");
   const field = editor.frameLocator("iframe").getByRole("textbox", { name: "Name", exact: true });
   const close = editor.getByRole("button", { name: "Close form.pdf" });
+  const link = page.getByRole("link", { name: /form\.pdf/ });
+  const choose = async (title, action) => {
+    const sheet = page.getByRole("dialog", { name: title, exact: true });
+    await sheet.getByRole("button", { name: action }).click();
+    await expect(sheet).toBeHidden();
+  };
+  const messageCount = () => page.evaluate(async id => (await window.botkins.snapshot()).chats.find(c => c.id === id).messages.length, chatId);
   await page.locator(".chat-media-chip", { hasText: "form.pdf" }).click();
   await field.fill("Avery Moss");
   await expect(editor).toContainText("Unsaved changes");
@@ -45,14 +61,32 @@ try {
   await expect(editor).toBeHidden();
   await page.locator(".artifact-row", { hasText: "form.pdf" }).click();
   await expect(field).toHaveValue("Avery Moss");
+  await page.locator(".chat-media-chip", { hasText: "second.pdf" }).click();
+  await choose("Discard changes?", "Keep editing");
+  await expect(field).toHaveValue("Avery Moss");
+  await editor.getByRole("button", { name: "Share" }).click();
+  await choose("Share a copy", /Add to draft/);
+  await expect(editor).toContainText("Added to the draft. Nothing was sent.");
+  await expect(page.getByRole("button", { name: "Remove form-signed.pdf" })).toHaveCount(1);
+  assert.equal(await messageCount(), 3);
   await close.click();
-  await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await choose("Discard changes?", "Discard changes");
   await expect(editor).toHaveCount(0);
-  await page.getByRole("link", { name: /form\.pdf/ }).click();
+  await link.click();
   await expect(field).toHaveValue("");
-  await close.click();
   assert.deepEqual(readFileSync(file), pdfForm());
-  console.log("PDF Studio: chat, tab switch, Artifacts, discard and path link passed.");
+  await field.fill("New draft");
+  await expect(editor).toContainText("Unsaved changes");
+  const newer = pdfForm().toString().replace("(Name)", "(City)");
+  writeFileSync(file, newer);
+  await link.click();
+  await choose("A newer PDF is available", "Save a copy");
+  await expect(editor.frameLocator("iframe").getByRole("textbox", { name: "City" })).toBeVisible();
+  assert.equal(readFileSync(file, "utf8"), newer);
+  assert.notDeepEqual(readFileSync(copy), pdfForm());
+  assert.equal(await messageCount(), 3, "PDF dialogs do not continue the chat");
+  await close.click();
+  console.log("PDF Studio: chat, tab switch, Artifacts, keep, draft, discard, path link, save before reload and zero continuations passed.");
 } finally {
   await app?.close();
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
