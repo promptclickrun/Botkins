@@ -457,7 +457,7 @@ export class AcpProvider extends ModelProvider {
     if (this.spawn) rpc = await this.spawn(botId);
     else {
       const file = await this.locate();
-      if (!file) throw new Error(this.name + " isn't installed.");
+      if (!file) throw Object.assign(new Error(this.name + " isn't installed."), { code: "ENOENT" });
       this.spawnedBinary = file;
       rpc = new StdioRpc(file, this.args, { jsonrpc: true, env: await cliEnv({ BOTKINS_BOT_ID: botId }) });
     }

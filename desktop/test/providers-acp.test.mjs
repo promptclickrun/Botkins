@@ -421,8 +421,12 @@ test("a paired dispatch to an ACP bot honors the destination's denial of a tool 
   assert.deepEqual(await ws.hostDispatch.receive(peer, "status", body), { status: "answered", reply: "Decision: no" });
 });
 
-test("an unavailable destination ACP agent gives a useful startup reason without its command or paths", async t => {
+test("a missing ACP executable on the first send reports startup failure without exposing provider details", async t => {
   const { dir, provider } = setup(t, () => {});
+  // Exercise the real lazy connection: openSession succeeds and send looks for the executable.
+  provider.spawn = undefined;
+  provider.locate = async () => null;
+  provider.name = "Fake /private/path --private-input";
   const copilot = new CopilotProvider({ connect: fakeClient().client });
   t.after(() => copilot.stop());
   const ws = new Workspace(join(dir, "data"), new Providers([copilot, provider]), () => {});
@@ -430,17 +434,18 @@ test("an unavailable destination ACP agent gives a useful startup reason without
   ws.setPreferences({ harness: "provider" });
   await ws.setProviderEnabled("fake", true);
   ws.bot("scout").model = { provider: "fake", model: "sonnet" };
-  provider.openSession = async () => { throw Object.assign(new Error("Could not run /private/path/fake --private-input"), { code: "ENOENT" }); };
   const peer = { profileId: "owner", serverId: "left", serverKey: "left-key", name: "Laptop",
     targetId: "right", targetKey: "right-key", targetName: "Desktop", verify: async () => {} };
   const body = { id: crypto.randomUUID(), sourceBotId: "pip", sourceBotName: "Pip", targetBotId: "scout", message: "Check the log", createdAt: Date.now() };
   await ws.hostDispatch.receive(peer, "submit", body);
   const [task] = ws.hostDispatch.live.values();
   await task.done;
+  assert.ok(task.session, "the destination opened the session before discovering the missing executable");
   const result = await ws.hostDispatch.receive(peer, "status", body);
   assert.equal(result.status, "failed");
   assert.match(result.error, /ACP agent.*start/);
-  assert.doesNotMatch(result.error, /private|fake|\n|--/);
+  assert.doesNotMatch(result.error, /private|fake|\n|--/i);
+  assert.deepEqual(await ws.hostDispatch.receive(peer, "submit", body), result);
 });
 
 test("a usage update without a size lists no window", async (t) => {
