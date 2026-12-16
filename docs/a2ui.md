@@ -34,6 +34,10 @@ Both catalogs are advertised in `render_ui` and in Link `Meta.a2uiRendererCapabi
 
 ## When a card needs a response
 
+Botkins creates the plan review card when a private chat finishes `/plan`. It shows the title and section links. The card body scrolls independently of **Read Plan**, **Accept** and **Change**. Change keeps **Read Plan**, **Cancel** and **Submit** visible while you enter feedback. It sends one request for a revision. Reading, saving and downloading the Markdown file do not start a turn.
+
+**Accept** starts work on the saved revision and leaves normal tool approvals in place. The calendar button below the chat menu reopens that revision. Saving an edit after acceptance creates a draft. It does not replace the accepted version until you accept again. Only the host can create or change a plan review. `update_plan` still tracks steps within a turn.
+
 Use a status card for a notification. Add a link if there is somewhere useful to go. Omit the button row when there is nothing to do. A `dismiss` button is optional and stays on the card. Do not send a one-option `QuestionCard` to acknowledge a report.
 
 | Card intent | Chat | Inbox |

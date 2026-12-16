@@ -142,6 +142,8 @@ Where the app on the computer opens a file or folder dialog, the phone has its o
 
 ## Chat: composer, pickers, attachments and requests
 
+For a native `/plan`, open a private Botkins chat. Review the numbered outline, jump to a section, edit and save the Markdown, then close the reader. Read and Save must not start a turn. Scroll a long card with the keyboard open. Only the body scrolls. The complete action row stays visible. **Change** sends one planning turn. **Accept** sends one implementation turn with the saved revision. Reopen the accepted version with the calendar below the chat menu. Repeat on a paired host and after changing computers.
+
 **Chat goals.** In a supported owner chat, pick or send `/goal` or choose **Start goal** from Chat options. Tap the target to reopen the goal. With large text and many links, focus **Links** and rotate with the software keyboard open. Check that the field and the entire action row stay above the keyboard while the body scrolls. When two rows would crowd out the field, the header controls and Save share one fixed row. Back returns to the goal and asks before discarding edits.
 
 New requests in the visible, focused chat open without a tap. **Respond** returns to a dismissed request. Dismissal leaves ordinary edits in place and clears secure fields. The working turn owns live catalog forms outside virtualized rows, so scrolling cannot reopen them. Check a group with three approvals and two questions: edit a choice, decline one and verify Send stays disabled until all required answers are present. Verify that opening a checkout sends no payment action.

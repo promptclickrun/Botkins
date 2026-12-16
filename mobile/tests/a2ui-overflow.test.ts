@@ -24,6 +24,7 @@ function loadSurface() {
   const icons = new Proxy({}, { get: (_t, prop) => String(prop) });
   return phoneModule("../src/features/chat/A2uiSurface", {
     "./WalletPanel": { WalletPanel: "WalletPanel" },
+    "./PlanReview": {},
     "lucide-react-native": icons,
     "expo-blur": { BlurView: "BlurView" },
     "expo-clipboard": { setStringAsync: async () => true },

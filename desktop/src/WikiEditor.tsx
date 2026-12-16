@@ -32,7 +32,7 @@ export default function WikiEditor({
 }: {
   markdown: string;
   label: string;
-  pages: PageChoice[];
+  pages?: PageChoice[];
   changed: (markdown: string) => void;
   ready: (markdown: string, handle: WikiEditorHandle) => void;
   /** Cmd/Ctrl+S. */
@@ -88,7 +88,7 @@ export default function WikiEditor({
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey) {
       e.preventDefault();
       run("link");
-    } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "k") {
+    } else if (pages && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
       setPicking(true);
     }
@@ -138,7 +138,7 @@ export default function WikiEditor({
         {tool("table", "Table", <Table size={16} />)}
         <span className="wiki-tool-gap" />
         {tool("link", "Web link (" + key("K") + ")", <Link size={16} />, active.link)}
-        <span className="wiki-pick-anchor">
+        {pages && <span className="wiki-pick-anchor">
           <button
             ref={pickButton}
             type="button"
@@ -167,7 +167,7 @@ export default function WikiEditor({
               }}
             />
           )}
-        </span>
+        </span>}
         <span className="wiki-tool-spacer" />
         {tool("undo", "Undo (" + key("Z") + ")", <Undo2 size={16} />)}
         {tool("redo", "Redo (" + (mac ? "⇧⌘Z" : "Ctrl+Y") + ")", <Redo2 size={16} />)}

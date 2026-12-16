@@ -3,6 +3,7 @@ import { phoneModule } from "./render-phone";
 export function requestPanel(imports: Record<string, unknown>) {
   const controls = {};
   const surface = phoneModule("../src/features/chat/A2uiSurface", {
+    "./PlanReview": {},
     "./WalletPanel": {}, "@/ui/HtmlFrame": {}, "@/features/voice/native": {}, "expo-clipboard": {},
     "react-native-svg": {}, "@/state/hooks": { usePart: () => [], useBots: () => [] }, "@/ui/LinkHold": {}, "./navigate": {},
     ...imports, "./RequestPanel": controls,

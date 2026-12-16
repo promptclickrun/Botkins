@@ -132,6 +132,7 @@ import type {
   Bot as BotRecord,
 } from "./types";
 import "./a2uiSurface.css";
+import { PlanReview } from "./PlanReview";
 import "./a2uiEditorial.css";
 import { claimActiveMedia, releaseActiveMedia } from "./activeMedia";
 
@@ -458,7 +459,15 @@ export function pendingDecision(surface: A2uiSurfaceData) {
   return pendingA2uiDecisions(surface).length > 0;
 }
 
-export default function A2uiSurface({
+export default function A2uiSurface(props: Props) {
+  const { surface, chatId } = props;
+  if (surface.hostPlan && !surface.deleted) {
+    return <PlanReview key={surface.surfaceId} chatId={chatId} surfaceId={surface.surfaceId} plan={surface.hostPlan} readOnly={props.readOnly || props.preview} />;
+  }
+  return <SurfaceBody {...props} />;
+}
+
+function SurfaceBody({
   localCard,
   localActionPending,
   panel,

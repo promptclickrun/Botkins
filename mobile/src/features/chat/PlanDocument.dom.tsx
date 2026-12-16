@@ -1,0 +1,92 @@
+"use dom";
+
+import { Editor } from "@tiptap/core";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { TableKit } from "@tiptap/extension-table";
+import { Markdown } from "@tiptap/markdown";
+import StarterKit from "@tiptap/starter-kit";
+import { useDOMImperativeHandle, type DOMProps } from "expo/dom";
+import { useEffect, useRef, type Ref } from "react";
+
+export type DocumentHandle = { save: () => void; download: () => void; close: () => void };
+type Props = {
+  ref: Ref<DocumentHandle>;
+  markdown: string;
+  section: number;
+  editing: boolean;
+  saving: boolean;
+  fontSize: number;
+  dark: boolean;
+  onReady: () => Promise<void>;
+  onRequest: (action: string, markdown: string, dirty: boolean) => Promise<void>;
+  onError: (message: string) => Promise<void>;
+  dom?: DOMProps;
+};
+
+// Keep edits in the web view. Only a deliberate Save, Download or Close crosses the native bridge.
+export default function PlanDocument({ ref, markdown, section, editing, saving, dark, fontSize, onReady, onRequest, onError }: Props) {
+  const mount = useRef<HTMLDivElement>(null);
+  const editor = useRef<Editor | null>(null);
+  const initial = useRef("");
+  const callbacks = useRef({ onReady, onRequest, onError });
+  callbacks.current = { onReady, onRequest, onError };
+  useEffect(() => {
+    if (!mount.current) return;
+    const element = mount.current;
+    let instance: Editor;
+    try {
+      instance = new Editor({
+        element, content: markdown, contentType: "markdown", editable: false,
+        extensions: [StarterKit.configure({ link: { openOnClick: false, autolink: false } }), Markdown, TaskItem.configure({ nested: true }), TaskList, TableKit],
+        editorProps: { attributes: { "aria-label": "Plan document" }, handleClick: (_, __, event) => {
+          if (event.target instanceof Element && event.target.closest("a")) { event.preventDefault(); return true; }
+          return false;
+        } },
+      });
+      editor.current = instance;
+      initial.current = instance.getMarkdown();
+      if (section >= 0) element.querySelectorAll("h2")[section]?.scrollIntoView({ block: "start" });
+      void callbacks.current.onReady();
+    } catch (e) {
+      void callbacks.current.onError(e instanceof Error ? e.message : "Could not read this plan.");
+      return;
+    }
+    return () => { editor.current = null; instance.destroy(); };
+  }, [markdown, section]);
+  useEffect(() => { editor.current?.setEditable(editing && !saving); }, [editing, saving, markdown]);
+  useDOMImperativeHandle(ref, () => {
+    function send(action: string) {
+      const text = editor.current?.getMarkdown();
+      const dirty = text !== undefined && text !== initial.current;
+      void callbacks.current.onRequest(action, dirty ? text : markdown, dirty);
+    }
+    return { save: () => send("save"), download: () => send("download"), close: () => send("close") };
+  }, [markdown]);
+  const tools = [
+    ["Bold", <b>B</b>, () => editor.current?.chain().focus().toggleBold().run()],
+    ["Italic", <i>I</i>, () => editor.current?.chain().focus().toggleItalic().run()],
+    ["Heading", "H₂", () => editor.current?.chain().focus().toggleHeading({ level: 2 }).run()],
+    ["Bulleted list", "• ≡", () => editor.current?.chain().focus().toggleBulletList().run()],
+    ["Numbered list", "1.", () => editor.current?.chain().focus().toggleOrderedList().run()],
+    ["Undo", "↶", () => editor.current?.chain().focus().undo().run()],
+    ["Redo", "↷", () => editor.current?.chain().focus().redo().run()],
+  ] as const;
+  return <main style={{ colorScheme: dark ? "dark" : "light", fontSize }}>
+    <style>{`
+      html, body { margin:0; padding:0; font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif }
+      main { background:Canvas; color:CanvasText; min-height:100dvh; line-height:1.6 }
+      .tiptap { max-width:44rem; margin:auto; outline:none; padding:1rem 1.35rem 4rem; overflow-wrap:anywhere }
+      .tiptap > :first-child { margin-top:0 } h1,h2,h3 { letter-spacing:-.035em; line-height:1.2; margin:1.35em 0 .5em; scroll-margin-top:1em }
+      h1 { font-size:2em } h2 { font-size:1.38em } p { margin:.6em 0 } ul,ol { padding-left:1.35em }
+      pre { overflow:auto; padding:.8em; border-radius:12px; white-space:pre-wrap } code,pre,th { background:#8282891c }
+      blockquote { margin:1em 0; padding-left:.85em; border-left:3px solid #82828960 } a { color:inherit }
+      table { border-collapse:collapse; width:100%; table-layout:fixed } td,th { padding:.4em; border:1px solid #82828970 }
+      ul[data-type=taskList] { list-style:none; padding:0 } ul[data-type=taskList] li { display:flex; align-items:baseline; gap:.4em }
+      nav { display:flex; position:sticky; top:0; z-index:1; padding:3px; background:Canvas; justify-content:center; border-bottom:1px solid #82828940 }
+      button { border:0; background:none; color:CanvasText; font:600 17px/1 system-ui; flex:1; max-width:55px; min-height:44px; touch-action:manipulation }
+      button:active { opacity:.55 }
+    `}</style>
+    {editing && <nav aria-label="Format text">{tools.map(([label, child, run]) => <button key={label} aria-label={label} disabled={saving} onMouseDown={e => e.preventDefault()} onClick={run}>{child}</button>)}</nav>}
+    <div ref={mount} />
+  </main>;
+}

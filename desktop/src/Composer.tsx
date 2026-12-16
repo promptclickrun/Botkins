@@ -41,12 +41,13 @@ import { OPEN_DIALOG, noFilesWhy, planPaste, takesLoosePaste, PASTE_MAX_FILES } 
 import ProviderIcon, { hasProviderMark } from "./ProviderIcon";
 import { clicksGuarded, settleStopPhase, stopDisabled, stopPhaseTimer, type StopPhase } from "./composerStop";
 import "./composer.css";
+import { UpdateHost } from "./UpdateHost";
 
 /** A reply's quoted text, set by a message's Reply action in ChatView. */
 export const QuoteContext = createContext<{ quote: string; setQuote: (q: string | ((current: string) => string)) => void } | null>(null);
 /** A chat may attach a control to the message box itself. */
 export const ComposerDockContext = createContext<ReactNode>(null);
-export const GoalContext = createContext<{ open?: () => void; update?: () => void } | null>(null);
+export const GoalContext = createContext<{ open?: () => void; update?: () => void; planUpdate?: { id: string; name: string } } | null>(null);
 const goalCommand: Capability = {
   command: "goal", name: "/goal", kind: "Command", source: "Botkins", duringTurn: true,
   description: "Start or manage a goal in this chat.",
@@ -401,6 +402,7 @@ export default function Composer({
   async function submit(override?: "steer" | "queue" | "interrupt") {
     stopTyping();
     setAttachError("");
+    if (goal?.planUpdate && /^\/plan(?:\s|$)/i.test(draft.trim())) return;
     if (goal && /^\/goal(?:\s|$)/i.test(draft.trim())) {
       if (goal.update) return goal.update();
       if (!goal.open) return setAttachError("Goals aren’t available in this chat.");
@@ -592,6 +594,7 @@ export default function Composer({
           input.current?.focus();
         }} />}
       </>}
+      {goal?.planUpdate && /^\/plan(?:\s|$)/i.test(draft.trim()) && <UpdateHost name={goal.planUpdate.name} hostId={goal.planUpdate.id} what="do this from here" />}
       {(quote || mentions.some(m => m.kind === "board") || attachError) && (
         <div className="composer-extras">
           {quote && (

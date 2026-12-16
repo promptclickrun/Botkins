@@ -108,6 +108,7 @@ import { usePane } from "../pane/usePane";
 import { ScreenCard } from "../pane/ScreenCard";
 import { RequestOverlay } from "./RequestOverlay";
 import { A2uiSurface, LiveCardIds, pendingDecision, pendingPurchase } from "./A2uiSurface";
+import { PlanButton, PlanReaderHost } from "./PlanReview";
 import { ConnectCard } from "./ConnectCard";
 import { readAloudText } from "./readAloudText";
 import { helloLine, starterPrompts } from "./starterPrompts";
@@ -828,6 +829,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const requestSource = useRef<ComponentRef<typeof View>>(null);
   const ledgerMaxHeight = Math.max(88, Math.min(280, Math.round(visibleChatHeight * 0.42)));
   const chat = useChat(chatId);
+  const planHost = useApp(state => chat?.hostId ?? state.pairing?.serverId);
   const context = useApp((state) => chatContext(state, chat));
   const { forChat, setPin, loaded: phonePinsLoaded } = useMessagePins();
   const pins = useMemo(() => chat && forChat(chat), [chat, forChat]);
@@ -887,7 +889,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const showingGoal = !!openGoal && goalChat === chatId;
   // Own live decisions outside the virtualized transcript, even before the first reply.
   const cards = useMemo(() => (turnRun?.a2uiSurfaces ?? []).filter(surface =>
-    (!member || (surface.allowMembers && !pendingPurchase(surface))) && pendingDecision(surface))
+    !surface.hostPlan && (!member || (surface.allowMembers && !pendingPurchase(surface))) && pendingDecision(surface))
     .map(surface => ({ surface, id: `${pendingPurchase(surface) ? "purchase" : "surface"}:${surface.surfaceId}` })), [turnRun?.a2uiSurfaces, member]);
   const managed = useMemo(() => canChat && cards.length ? new Set(cards.map(card => card.surface.surfaceId)) : null, [cards, canChat]);
   const connects = useMemo(() => member ? [] : (turnRun?.connects ?? []).filter(c => c.status === "needed"), [member, turnRun?.connects]);
@@ -1056,6 +1058,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const typed = value.trim();
     // Expand picked pull requests into links without moving them in the prompt.
     const composed = withRail(typed, fromComposer ? options?.refs : undefined);
+    if (fromComposer && /^\/plan(?:\s|$)/i.test(composed) && !picker.access.capabilities?.includes("chat-plan-v1")) {
+      showToast("Update Botkins on your computer to use plan mode.", "error");
+      return Promise.resolve(false);
+    }
     const intent = fromComposer && goalIntent(composed);
     if (intent && openGoal) {
       if (options?.attachments?.length || options?.mentions?.length || pinned || quote) {
@@ -1481,6 +1487,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
   const chatColumn = (
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
+    <PlanReaderHost chatId={chatId} scope={JSON.stringify([planHost, chatId, chat.activeFork])} owner={!member && canChat} online={online} available={visibleChatHeight}>
     <VeiledChat.Provider value={!!veil}>
     <View
       {...outsideTap.chat}
@@ -1647,6 +1654,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           </View>
         </View>
         </BlurTargetView>
+        {!member && chat.acceptedPlan && !openRequest && <PlanButton plan={chat.acceptedPlan} top={room.top + space.sm} />}
         {canChat && requests.map(request => (
           <RequestOverlay key={request.id} request={request} bot={bots.get(request.botId) ?? bot} count={requests.length}
             source={requestSource} folded={openRequest !== request.id} onFold={() => foldRequest(request.id)} onReveal={() => setOpenRequest(request.id)}
@@ -1659,6 +1667,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       <Animated.View style={spacer} />
     </View>
     </VeiledChat.Provider>
+    </PlanReaderHost>
     </MessageLink.Provider>
   );
   const column = bar && bot ? <VoiceAvatarTransition key={bot.id} bot={bot} chatId={chatId}>{chatColumn}</VoiceAvatarTransition> : chatColumn;

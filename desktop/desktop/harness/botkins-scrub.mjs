@@ -146,7 +146,7 @@ function scrubTools(tools, dropped, session, api) {
   }
   const kept = tools.filter((tool) => {
     const name = toolName(tool);
-    const omit = session?.deniedNativeTools?.has(name) || ENGINE_ONLY_TOOLS.has(name) || ENGINE_TOOL.test(JSON.stringify(tool));
+    const omit = (session?.allowedPlanTools && !session.allowedPlanTools.has(name)) || session?.deniedNativeTools?.has(name) || ENGINE_ONLY_TOOLS.has(name) || ENGINE_TOOL.test(JSON.stringify(tool));
     if (omit) dropped.push({ name: "tool", text: name ?? "" });
     return !omit;
   });

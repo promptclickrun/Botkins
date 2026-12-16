@@ -30,6 +30,14 @@ Only the owner's phone or desktop can call `shopWalletStatus()` and `shopWalletA
 
 Both calls return `ShopWalletStatus` from `desktop/src/shared/shopWallet.ts`. `input` is one `ShopWalletAction`: `action` is `connect`, `disconnect`, `refresh`, `grant`, `revoke`, or `verify`, with `id`, `shop`, `currency`, `limit`, `perOrder`, `period`, and `intent` as that action needs. Amounts are positive integers in minor units. Open `approvalUrl` only on the owner's tapping device, and never copy it to chat, surfaces, or the model. Tokens never leave the host. Keep both calls out of agent tools and the terminal control socket.
 
+### Plan review in chat
+
+Check the selected computer for `chat-plan-v1` before sending `/plan`. An older computer may interpret it as an ordinary request.
+
+A host-issued `plan_` A2UI surface carries `hostPlan` with the title, section names, revision and status. `chat.acceptedPlan` holds the accepted surface ID, revision and work status even after the card scrolls out of history. Never infer approval from the title, visible text or a normal card event. Older clients can show the card summary. Only a matching host surface can be acted on.
+
+Use `chat.a2uiAction` on the same computer and chat with `name: plan_read | plan_save | plan_accept | plan_change`, `sourceComponentId: read | save | accept | change` respectively, and `context: { revision }`. Change also sends `context.feedback`. Save sends `dataModel: { markdown }`. The owner receives `route: "plan"` and the current `surface`. Read and Save also return `planDocument: { markdown, revision, accepted }`. The Markdown stays off chat summaries. Reading or saving starts no turn. Saving an accepted document creates a new draft. Only Accept starts implementation. Change asks for a revision without leaving planning. Reopen a stale draft before acting. Never resubmit on another host.
+
 ### Private Link checkout reviews
 
 Only the owner can act on a host-issued payment review. On an explicit Review in Link tap, a client that can open Link locally sends `context: { openOnDevice: true }` with the existing `chat.a2uiAction` event. Only the matching `route: "payment"` reply may carry `reviewUrl`. The client checks the Link origin and opens the URL on the tapping device. Never copy that URL to chat, a surface, history, analytics, or the model. Clients that do not request a local link keep the host opening behavior. A tap is not approval: the host verifies the spend with Link and checks the order again before any purchase.

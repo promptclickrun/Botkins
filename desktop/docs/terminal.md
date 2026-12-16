@@ -394,6 +394,8 @@ botkins templates use inbox-sorter@botkins --name Sorter
 
 ### Chats
 
+In a private chat with the Botkins harness, send `/plan` followed by a request to draft a plan before making changes. A bare `/plan` puts the next message in plan mode. Send `/plan off` to leave without approving the draft. Review the Markdown and accept it on the desktop or a paired owner device. Only acceptance starts implementation. The host keeps the file with that chat, outside the project checkout.
+
 `botkins chat <bot>` opens your Main chat with that bot. Use `--new` to start a separate chat, or `--chat <id>` to open an existing thread. Each person's Main chat is private and keeps its address through model and harness changes, compaction and restarts.
 
 - `botkins chats compact <id>` compacts the active conversation. An ACP model summarizes in a separate session because ACP has no native compact command.

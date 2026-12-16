@@ -7,11 +7,11 @@ import { PROMPT_PLACEHOLDER, WARMING_PROMPT } from "../../../harness/botkins-ses
 /** The agent every Botkins session runs as: Botkins' prompt, never the engine's own. */
 export const AGENT = "botkins";
 /**
- * The engine's own agents. Turned off, so no session or subagent call can reach their prompts.
+ * Engine agents not used by Botkins. Plan uses the native agent with our own prompt and tool policy.
  * `title` and `summary` are its hidden helpers (a chat's title, a summary): Botkins names chats
  * itself, and their prompts are the engine's own.
  */
-export const BUILT_IN_AGENTS = ["build", "plan", "general", "explore", "title", "summary"];
+export const BUILT_IN_AGENTS = ["build", "general", "explore", "title", "summary"];
 
 /**
  * The system prompt of the engine's compaction agent: the Botkins legacy harness's own (Pi's
@@ -222,9 +222,8 @@ export function sharedCompaction(list) {
 }
 
 /**
- * The engine's whole config: Botkins' connections, one agent for every session (the gateway puts
- * each session's prompt in place of its text), the engine's agents off, compaction as Botkins sets
- * it, and nothing shared or updated.
+ * The engine's config: Botkins' connections, normal and planning agents, and compaction.
+ * Both modes use the chat's own instructions, without the engine's other helpers.
  */
 export function engineConfig({ providers, compaction, cacheWarming = false }) {
   return {
@@ -239,7 +238,8 @@ export function engineConfig({ providers, compaction, cacheWarming = false }) {
     agents: {
       ...Object.fromEntries(BUILT_IN_AGENTS.map((id) => [id, { disabled: true }])),
       compaction: { system: COMPACTION_SYSTEM },
-      // One agent for every session: the gateway puts each session's own prompt in place of this text.
+      // Both agents get the session's Botkins prompt from the gateway.
+      plan: { mode: "primary", hidden: true, system: PROMPT_PLACEHOLDER },
       [AGENT]: { mode: "primary", hidden: true, system: PROMPT_PLACEHOLDER },
     },
     ...(compaction && { compaction }),

@@ -272,6 +272,7 @@ function createShellHarness(options: {
   const a2uiMod = phoneModule("../src/features/chat/A2uiSurface", {
     "./RequestPanel": panelControls,
     "./WalletPanel": { WalletPanel: "WalletPanel" },
+    "./PlanReview": {},
     "@/ui/HtmlFrame": {},
     "@/features/voice/native": { audioModule: () => null },
     "expo-clipboard": { setStringAsync: async () => true },

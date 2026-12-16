@@ -521,6 +521,7 @@ export type A2uiComponent = {
 };
 
 export type A2uiSurface = {
+  hostPlan?: import("../../../desktop/src/shared/chatPlan").PlanReview;
   surfaceId: string;
   version: "1.0";
   catalogId?: string;
@@ -621,7 +622,8 @@ export type ChatA2uiActionResult = {
   ok: true;
   idempotent: boolean;
   actionId: string;
-  route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow";
+  route: "builtin" | "workflow" | "bot" | "payment" | "recipeWorkflow" | "plan";
+  planDocument?: import("../../../desktop/src/shared/chatPlan").PlanDocument;
   request?: import("../../../desktop/src/shared/recipeDrafts").RecipeWorkflowRequest;
   reviewUrl?: string;
   walletReview?: import("../../../desktop/src/shared/paymentReview").WalletReview;
@@ -944,6 +946,7 @@ export type MessagePin = { index: number; preview: string; time?: number; fork?:
 export type ChatSummary = {
   canGoal?: boolean;
   chatGoal?: ChatGoal;
+  acceptedPlan?: import("../../../desktop/src/shared/chatPlan").AcceptedPlan;
   /** Only navigation references to outstanding decisions, never the form or its data. */
   inboxActions?: import("../../../desktop/src/shared/inboxDecisions").InboxAction[];
   waitingForOwner?: boolean;

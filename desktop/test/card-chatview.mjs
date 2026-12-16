@@ -4,14 +4,18 @@ import { defaultSettings } from "../desktop/preferences.mjs";
 import { Interactions } from "../desktop/interactions.mjs";
 import { EventEmitter, once } from "node:events";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { finishPlanDraft, planAdmission, startPlanTurn } from "../desktop/chat-plan.mjs";
+import { attachRunA2uiSurfaces, handleChatA2uiAction } from "../desktop/a2ui-host.mjs";
 const out = process.env.OUT || "../chatview";
 mkdirSync(out, { recursive: true });
 const { output } = await build({ configLoader: "runner", logLevel: "error", build: { write: false } });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
 const rows = [];
 try {
-  for (const kind of ["short", "long", "group", "deny", "cancel", "review", "full", "blocked", "proactive"]) {
+  for (const kind of ["short", "long", "group", "deny", "cancel", "review", "full", "blocked", "proactive", "plan"]) {
     const p = await browser.newPage({ viewport: { width: 1230, height: 820 }, reducedMotion: "reduce" });
     p.setDefaultTimeout(3500);
     const r = { kind, errors: [], wakes: 0, calls: [] };
@@ -54,6 +58,37 @@ try {
         projects: { folderFor: () => "/fixture" },
       });
     const snap = () => ({ requests: host.snapshot(), chats: [chat] });
+    let planDir;
+    if (kind === "plan") {
+      planDir = mkdtempSync(join(tmpdir(), "plan-card-"));
+      chat.canGoal = true;
+      chat.chatGoal = { id: "previous", title: "Example", status: "paused", description: "", links: [], revision: "abc" };
+      const ws = {
+        dir: planDir, state: { chats: [chat], runs: [] }, chat: () => chat, save() {}, active: new Map(), isCompacting: () => false,
+        send(_id, text, options) {
+          const run = { id: "turn" + ++r.wakes, planTurn: options[planAdmission] };
+          startPlanTurn(chat, run);
+          if (run.planTurn.kind === "revise") {
+            assert.match(text, /test offline/);
+            draft(run);
+          }
+          return Promise.resolve();
+        },
+      };
+      function draft(run) {
+        const outline = Array.from({ length: 18 }, (_, i) => `## Step ${i + 1}\n\nCheck the draft.`).join("\n\n");
+        const text = finishPlanDraft(ws, chat, run, { id: chat.botId }, `I drafted the steps. Review them before I start.\n\n# Offline drafts\n\n${outline}`);
+        chat.messages.push({ role: "assistant", text, runId: run.id, time: Date.now() });
+        attachRunA2uiSurfaces(chat, run, chat.botId);
+      }
+      draft({ id: "first", planTurn: { kind: "draft" } });
+      await p.exposeFunction("planFixture", async (id, payload) => {
+        r.calls.push(payload.name);
+        const { turn, ...result } = handleChatA2uiAction(ws, id, payload);
+        await turn;
+        return { result, update: snap() };
+      });
+    }
     let fail = ["short", "long", "group", "full", "blocked"].includes(kind);
     await p.exposeFunction("respondFixture", async (id, a) => {
       r.calls.push(a.action);
@@ -101,6 +136,11 @@ try {
             installedFaces: async () => [],
             importableAgents: async () => [],
             mainChat: async () => chat.id,
+            "chat.a2uiAction": async (id, payload) => {
+              const { result, update } = await window.planFixture(id, payload);
+              window.update(update);
+              return result;
+            },
             respond: async (id, a) => {
               const result = await window.respondFixture(id, a);
               if (result.error) throw Error(result.error);
@@ -134,6 +174,66 @@ try {
       const input = p.getByRole("combobox", { name: "Message", exact: true });
       await input.fill("Local draft");
       await p.locator(".chat-main").first().waitFor();
+      if (kind === "plan") {
+        const card = p.locator(".plan-review").last();
+        const verifyPinned = async (names) => {
+          const actions = card.locator(".plan-buttons button");
+          assert.deepEqual(await actions.allTextContents(), names);
+          const before = await actions.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+          const distance = await card.locator(".plan-body").evaluate(el => {
+            const start = el.scrollTop;
+            el.scrollTop = start > 1 ? 0 : el.scrollHeight;
+            return Math.abs(el.scrollTop - start);
+          });
+          assert.ok(distance > 40);
+          assert.deepEqual(await actions.evaluateAll(items => items.map(item => item.getBoundingClientRect().top)), before);
+          for (const action of await actions.all()) assert.ok((await measure(action)).hit, await action.innerText());
+        };
+        await card.waitFor();
+        await verifyPinned(["Read Plan", "Accept", "Change"]);
+        await shot("outline");
+        await card.locator(".plan-outline button").nth(7).click();
+        const reader = p.getByRole("dialog", { name: "Plan reader" });
+        await expect(reader.getByRole("heading", { name: "Step 8", exact: true })).toBeInViewport();
+        await shot("reader");
+        await reader.getByRole("button", { name: "Edit", exact: true }).click();
+        const editor = reader.locator(".ProseMirror[contenteditable=true]").first();
+        await editor.waitFor({ timeout: 12000 });
+        await editor.locator("h1").click();
+        await p.keyboard.press("End");
+        await p.keyboard.type(" revised");
+        await btn("Save").click();
+        await expect(reader.locator("article h1")).toHaveText("Offline drafts revised");
+        const [download] = await Promise.all([p.waitForEvent("download"), btn("Download Markdown").click()]);
+        assert.match(readFileSync(await download.path(), "utf8"), /^# Offline drafts revised/m);
+        await btn("Close plan").click();
+        assert.equal(r.wakes, 0);
+        await card.getByRole("button", { name: "Change", exact: true }).click();
+        await expect(btn("Submit")).toBeDisabled();
+        await p.getByLabel("Additional context").fill("Also test offline");
+        await shot("change");
+        await verifyPinned(["Read Plan", "Cancel", "Submit"]);
+        await btn("Submit").click();
+        await expect(p.locator(".plan-review")).toHaveCount(2);
+        assert.equal(r.wakes, 1);
+        await card.getByRole("button", { name: "Accept", exact: true }).click();
+        await expect(card.getByRole("heading")).toHaveText("Plan accepted");
+        const calendar = p.locator(".chathead .plan-float");
+        assert.ok((await measure(calendar)).hit);
+        const ellipsis = await p.locator(".chathead .chathead-menu > button.lg-button").boundingBox();
+        const planner = await calendar.boundingBox();
+        assert.ok(planner.y >= ellipsis.y + ellipsis.height);
+        assert.ok(Math.abs(planner.x + planner.width / 2 - ellipsis.x - ellipsis.width / 2) <= 2);
+        assert.ok((await measure(p.locator(".goal-capsule button:has(.goal-mark)").first())).hit);
+        await shot("receipt");
+        await calendar.click();
+        await expect(reader).toContainText("Accepted 3");
+        await btn("Close plan").click();
+        assert.equal(r.wakes, 2);
+        assert.deepEqual(r.calls, ["plan_read", "plan_save", "plan_change", "plan_accept", "plan_read"]);
+        assert.equal(await input.inputValue(), "Local draft");
+        continue;
+      }
       if (kind === "proactive") {
         const card = p.locator(".chat-main .proactive-card");
         await expect(card).toHaveCount(1);
@@ -402,6 +502,7 @@ try {
       await shot("error");
     } finally {
       await p.close();
+      if (planDir) rmSync(planDir, { recursive: true, force: true });
       writeFileSync(`${out}/results.json`, JSON.stringify(rows, null, 2));
     }
   }

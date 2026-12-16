@@ -9,6 +9,7 @@ import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { textField } from "./panels.mjs";
 import { addProjectMember, isGroup } from "./groups.mjs";
+import { leavePlan } from "./chat-plan.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { assertProject, canUseProject } from "./access.mjs";
 
@@ -210,6 +211,7 @@ export function parseStatus(text) {
 
 const MAX_TODOS = 500;
 function restart(chat) {
+  leavePlan(chat);
   for (const fork of Object.values(chat.savedForks ?? {})) restart(fork);
   if (chat.established || chat.messages?.length) chat.restartSession = true;
   for (const session of [...Object.values(chat.members ?? {}), ...Object.values(chat.helpers ?? {})])
@@ -528,6 +530,7 @@ export class Projects {
     mode ??= (projectId && this.get(projectId).mode) || "default";
     if (!MODES.includes(mode)) throw new Error("Use default, plan or yolo.");
     const previousId = chat.projectId;
+    const previousMode = chat.mode;
     const before = this.folderFor(chat);
     if (projectId) {
       const project = this.get(projectId);
@@ -550,6 +553,7 @@ export class Projects {
       chat.mode = mode;
     }
     if (previousId !== chat.projectId || before !== this.folderFor(chat)) restart(chat);
+    else if (chat.mode !== previousMode && chat.mode !== "plan") leavePlan(chat);
     this.ws.save();
     if (previousId !== chat.projectId) this.ws.inbox?.recheckAccess();
   }

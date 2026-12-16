@@ -17,6 +17,7 @@ import { activeThoughtParagraph } from "./shared/workStory";
 import { cacheNeedsTick, cacheTone, formatCacheStatus } from "./shared/cacheWindow";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface, { pendingDecision } from "./A2uiSurface";
+import { PlanButton, PlanReaderHost } from "./PlanReview";
 import { groupReceipt } from "./shared/interactionGroup";
 import { CompactionPill } from "./CompactionPill";
 import { dismissCompaction, triggerCompaction, useCompactionPill } from "./compactionStore";
@@ -320,6 +321,7 @@ export function ChatOptions({
   }
   return (
     <span className="chathead-menu">
+      {chat.acceptedPlan && <PlanButton plan={chat.acceptedPlan} />}
       <Button ref={trigger} aria-label="Chat options" aria-haspopup="menu" aria-expanded={expanded} icon={<Ellipsis size={17} />}
         popoverTarget={menuId} onClick={position}
         onKeyDown={e => {
@@ -1514,7 +1516,8 @@ function ChatViewBody({
   const outdated = owner && goalRemote && responseHost && !responseHost.capabilities?.includes("chat-goal-v1") ? responseHost : undefined;
   const canGoal = owner && !!(chat.canGoal || chat.chatGoal) && (!goalRemote || !!responseHost) && !outdated;
   const showGoal = useCallback(() => setGoalTarget(target), [target]);
-  const goalActions = useMemo(() => ({ open: canGoal ? showGoal : undefined, update: outdated ? showGoal : undefined }), [canGoal, outdated, showGoal]);
+  const planUpdate = owner && goalRemote && responseHost && !responseHost.capabilities?.includes("chat-plan-v1") ? responseHost : undefined;
+  const goalActions = useMemo(() => ({ open: canGoal ? showGoal : undefined, update: outdated ? showGoal : undefined, planUpdate }), [canGoal, outdated, showGoal, planUpdate]);
   const goalOpen = onScreen && goalTarget === target && (canGoal || !!outdated);
   useEffect(() => { if (!goalOpen) setGoalTarget(undefined); }, [goalOpen]);
   useLiveResponses(main, target, canSend && !focusStudio && (!responseHost || responseHost.state === "online"), [
@@ -2888,5 +2891,10 @@ function ChatViewBody({
 
 /** The window's functions from the page above are made anew on every render; the rows below keep what they were given. */
 export default function ChatView(props: Parameters<typeof ChatViewBody>[0]) {
-  return <ChatViewBody {...useStableFunctions(props)} />;
+  const { state, chat, workspace } = props;
+  const host = state.remote?.using ?? state.remote?.unifiedHosts?.find(item => item.id === chat.hostId);
+  const scope = JSON.stringify([workspace, state.remote?.selection, chat.hostId, chat.id, chat.activeFork]);
+  return <PlanReaderHost chatId={chat.id} scope={scope} owner={!(state.team && "me" in state.team) && !host?.member}>
+    <ChatViewBody {...useStableFunctions(props)} />
+  </PlanReaderHost>;
 }

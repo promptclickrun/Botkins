@@ -1,0 +1,118 @@
+.plan-review {
+  display: flex;
+  flex-direction: column;
+  max-height: clamp(170px, 52dvh, 520px);
+  max-width: 660px;
+  margin-top: 14px;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  overflow: hidden;
+}
+.plan-body, .plan-document, .plan-reader nav {
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.plan-body { padding: 17px 18px 6px; }
+.plan-body h3 { font-size: 1.25em; letter-spacing: -.03em; margin: 0; }
+.plan-body h3 svg { vertical-align: -.15em; }
+.plan-body p { color: var(--muted); margin: 4px 0 9px; font-size: .92em; }
+.plan-outline button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  font-weight: 540;
+  color: inherit;
+}
+.plan-outline button + button { border-top: 1px solid var(--line); }
+.plan-outline button span:first-child { font-size: .85em; font-variant-numeric: tabular-nums; color: var(--muted); }
+.plan-outline button span + span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plan-outline button svg { color: var(--muted); flex: none; }
+.plan-outline button:hover, .plan-reader header button:hover { background: var(--hover); }
+.plan-body label { display: block; padding-block: 10px; font-weight: 600; }
+.plan-body textarea { display: block; width: 100%; margin-top: 8px; font: inherit; font-weight: 400; padding: 12px; background: var(--canvas); color: var(--ink); border-radius: 13px; border: 1px solid var(--line); resize: vertical; }
+.plan-buttons, .plan-reader header { flex: none; display: flex; align-items: center; gap: 8px; }
+.plan-buttons { padding: 12px 15px 15px; border-top: 1px solid var(--line); }
+.plan-buttons button, .plan-reader header button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 9px 14px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--canvas);
+  border-radius: 99px;
+}
+.plan-buttons button { flex: 1 1 max-content; box-shadow: inset 0 0 0 1px var(--line); padding-inline: clamp(5px, 1vw, 14px); }
+.plan-buttons button.plan-primary, .plan-reader header button.plan-primary { color: var(--canvas); background: var(--ink); }
+:is(.plan-reader,.plan-review) button:active { opacity: .72; }
+:is(.plan-reader,.plan-review) button:disabled { opacity: .48; }
+.plan-review [role=alert], .plan-reader [role=alert] { color: var(--danger); padding: 8px 12px; }
+.chathead-menu:has(.plan-float) { position: relative; }
+.chathead-menu .plan-float {
+  position: absolute;
+  top: calc(100% + 14px);
+  right: 0;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-fill);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+}
+.plan-float:active { opacity: .72; }
+dialog.plan-reader[open] {
+  padding: 0;
+  margin: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background: var(--canvas);
+  border: none;
+  border-radius: 0;
+}
+.plan-reader header { padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.plan-reader header span { flex: 1; color: var(--muted); }
+.plan-reader header button:first-child { padding: 0; background: var(--card); }
+.plan-reader-body { display: flex; flex: 1; min-height: 0; }
+.plan-reader nav { width: clamp(210px, 23vw, 300px); flex: none; padding: 34px 20px; background: var(--card); border-right: 1px solid var(--line); }
+.plan-reader nav strong { display: block; margin-bottom: 15px; }
+.plan-document { min-width: 0; flex: 1; scroll-padding: 28px; padding: 0 28px 40px; }
+.plan-document > * { margin: 0 auto; max-width: 750px; }
+.plan-document .md { padding-top: 36px; font-size: calc(17px * var(--text-scale, 1)); line-height: 1.65; }
+.plan-document .md h1 { font-size: 2.2em; letter-spacing: -.04em; }
+.plan-document .md h2 { font-size: 1.45em; letter-spacing: -.025em; margin-top: 24px; }
+.plan-document .wiki-editor { min-height: 100%; background: var(--canvas); }
+.plan-document .wiki-toolbar { position: sticky; top: 0; background: var(--canvas); }
+.plan-discard { padding: 22px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 20px; }
+.plan-discard .plan-buttons { padding: 12px 0 0; }
+.plan-discard .plan-buttons button:last-child { color: var(--danger); }
+@media (max-width: 700px) {
+  .plan-reader nav { display: none; }
+  .plan-reader header { padding: 8px; }
+  .plan-document { padding-inline: 18px; }
+}

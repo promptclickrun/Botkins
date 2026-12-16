@@ -312,6 +312,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   gated.add(PROVIDER_CLI_UPDATE);
   for (const [capability, methods] of [
     ["chat-goal-v1", ["changeChatGoal"]],
+    ["chat-plan-v1", ["send", "chat.a2uiAction"]],
     ["install-bots-v1", ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"]],
     ["computer-use-model-v1", ["models", "setModel", "setPreferences"]],
   ]) {

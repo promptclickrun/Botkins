@@ -4,6 +4,10 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+## Chat plan reviews
+
+Host-issued `plan_` surfaces use `chat.a2uiAction` on the originating chat for `plan_read`, `plan_save`, `plan_accept` and `plan_change`. Send the displayed revision. Only the owner can open the document or submit a decision. See [Plan review in chat](../../../mobile/docs/link-contract.md#plan-review-in-chat) for the fields and revision rules.
+
 ## Private Wallet profile
 
 Only the owner's phone or desktop can call `walletProfile()` and `walletSaveProfile(profile)` on the selected Settings computer. Require `wallet-profile-v1` on that computer. A host advertises it only when it carries both calls. `payments-v1` covers Stripe Link and does not imply profile support. If the capability is missing, ask the owner to update that computer. Never fall back to another computer.

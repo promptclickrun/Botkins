@@ -63,6 +63,9 @@ const FILE_CHANGES = ["edit", "write", "patch"];
 
 /** Native read-only file inspection tools that ask in "ask" mode (matching legacy Gate). */
 const NATIVE_READ_TOOLS = ["read", "grep", "glob", "list"];
+const PLAN_REVIEW = `Plan mode: inspect only what you need. Do not run commands, change files, delegate or implement.
+The person has asked for a written plan. Botkins saves your response as a Markdown file and asks for approval in chat. Do not write the file yourself or wait for an answer.
+Return exactly two short plain sentences summarizing the proposed work, then a blank line, a single '# Title' and the complete Markdown plan with '## Section' headings. Include how to verify the result. Do not wrap the document in a code fence.`;
 
 // "question" is the engine's own way to ask the person. Botkins' ask_user and ask_person on the
 // bridge are the only ones, so the tool policy that keeps them from helpers, routines, tasks,
@@ -98,8 +101,10 @@ export function botkinsWording(text) {
  */
 export class BotkinsSession extends OpenCodeSession {
   harnessEngine = "botkins";
+  supportsNativePlan = true;
   constructor(provider, spec) {
     super(provider, spec);
+    if (spec.nativePlan) this.mode = "plan";
     this.model = { ...spec.model };
     this.plan = this.storedPlan() ?? { rows: [], dependencies: [] };
     this.mcpSecrets = new Set();
@@ -193,8 +198,9 @@ export class BotkinsSession extends OpenCodeSession {
     const menu = await super.inventory(options);
     const { pluginCommands, pluginAuthorized, sourcesOnly, unattended } = this.spec;
     if (!sourcesOnly && !unattended) {
-      menu.choices = menu.choices.filter(item => item.command !== "goal");
+      menu.choices = menu.choices.filter(item => item.command !== "goal" && item.command !== "plan");
       menu.choices.push({ name: "goal", command: "goal", kind: "Command", source: "Botkins", description: "Start or manage a goal in this chat.", hint: "[objective | pause | resume | stop]", duringTurn: true });
+      menu.choices.push({ name: "plan", command: "plan", kind: "Command", source: "Botkins", description: "Draft a plan before making changes.", hint: "[request | off]", duringTurn: false });
     }
     if (sourcesOnly || !pluginCommands?.size || !pluginAuthorized?.()) return menu;
     const taken = commandNames(menu.choices);
@@ -325,7 +331,8 @@ export class BotkinsSession extends OpenCodeSession {
    * fails on types it can't send.
    */
   promptPayload(message, options) {
-    const { files: _files, ...payload } = super.promptPayload(message, options);
+    const plan = this.mode === "plan" && options?.includePlan;
+    const { files: _files, ...payload } = super.promptPayload(plan ? { ...message, prompt: PLAN_REVIEW + "\n\n" + message.prompt } : message, { ...options, includePlan: false });
     const attachments = (message?.attachments ?? []).filter((a) => a.path);
     const images = this.takesImages() ? attachments.filter((a) => a.kind !== "directory" && IMAGE_FILE.test(a.path)).map((a) => ({ uri: pathToFileURL(a.path).href, name: a.name })) : [];
     const text = payload.text + (attachments.length ? "\n\nAttached:\n" + attachments.map((a) => "- " + a.path).join("\n") : "");
@@ -338,6 +345,7 @@ export class BotkinsSession extends OpenCodeSession {
     return !Array.isArray(input) || !input.length || input.includes("image");
   }
   async resolveServers() {
+    if (this.mode === "plan") return {};
     const servers = await super.resolveServers();
     // A server whose sign-in renews (oauthId) reaches the engine through Botkins' relay, which adds
     // a current token to each request: a turn that outlasts a token keeps working.
@@ -520,6 +528,7 @@ export class BotkinsSession extends OpenCodeSession {
     this.parked = false;
     this.closed = false;
     this.spec = spec;
+    this.mode = spec.nativePlan ? "plan" : "interactive";
     this.model = { ...spec.model };
     if (pluginsChanged || !isDeepStrictEqual(spec.skills, prevSkills) || Boolean(spec.sourcesOnly) !== Boolean(prevSourcesOnly)) this.skills = skillSupport(spec);
     this.provider.addConnections(spec);
@@ -552,6 +561,8 @@ export class BotkinsSession extends OpenCodeSession {
   async start() {
     // A connection just written to the config: the engine has it before the session names its model.
     await this.provider.connectionsLoaded(this.location);
+    // Activate the native Plan plugin before session.created, so its reminder joins the first prompt.
+    if (this.mode === "plan") await (await this.provider.server()).get("/api/agent", this.location);
     const id = await super.start();
     this.serverRunning = this.provider.running;
     this.needsSync = false;
@@ -589,7 +600,7 @@ export class BotkinsSession extends OpenCodeSession {
         await api.patch("/api/session/" + this.sessionId, { permissions: rules });
         this.appliedRules = structuredClone(rules);
       }
-      if (!spec.sourcesOnly) {
+      if (!spec.sourcesOnly && this.mode !== "plan") {
         const variables = shellEnv(await provider.shellBase(), spec.botId);
         if (!isDeepStrictEqual(this.appliedEnv, variables)) {
           await api.put("/api/session/" + this.sessionId + "/environment", { variables });
@@ -627,6 +638,11 @@ export class BotkinsSession extends OpenCodeSession {
   rules() {
     const deny = (action) => ({ action, resource: "*", effect: "deny" });
     const ask = (action) => ({ action, resource: "*", effect: "ask" });
+    if (this.mode === "plan") {
+      const reads = NATIVE_READ_TOOLS.filter(name => !this.spec.profileTools || this.spec.profileTools.has(name));
+      // The engine uses the last matching permission across all sessions sharing a directory.
+      return [deny("*"), ...reads.map(action => ({ action, resource: "*", effect: this.spec.approval === "ask" ? "ask" : "allow" })), deny("edit"), deny("shell")];
+    }
     const readAsks = !this.spec.sourcesOnly && this.spec.approval === "ask" ? NATIVE_READ_TOOLS.map(ask) : [];
     // Botkins' own subagent tool runs helpers on the bridge, as on the Botkins legacy harness; the engine's is off.
     // "opencode_*" is the engine's own namespace (worktrees, sessions, artifacts, automations, models).
@@ -649,6 +665,7 @@ export class BotkinsSession extends OpenCodeSession {
     })];
   }
   bridgeTools() {
+    if (this.mode === "plan") return [];
     const plan = !this.spec.temporary && !this.spec.sourcesOnly ? [updatePlanTool(this)] : [];
     // Plugin hooks and secret scrubbing run on every Botkins tool call, as the Botkins legacy harness's Gate runs them.
     const tools = [...super.bridgeTools(), ...plan];
@@ -717,6 +734,9 @@ export class BotkinsSession extends OpenCodeSession {
     return index >= 0;
   }
   async permission(request) {
+    if (this.mode === "plan" && (!NATIVE_READ_TOOLS.includes(request.action) || (this.spec.profileTools && !this.spec.profileTools.has(request.action)))) {
+      return this.permissionReply(await this.provider.serverIfRunning(), request)("reject", "Plan mode allows file inspection only.");
+    }
     const profileChange = this.spec.profileTools && FILE_CHANGES.includes(request.action);
     const guard = profileChange || request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
     if (!guard && !hasPreToolHook(this.spec)) return super.permission(request);
@@ -818,7 +838,7 @@ export class BotkinsSession extends OpenCodeSession {
     return out;
   }
   /**
-   * Every session runs as the one stable agent. Its prompt is the session's own, kept in the
+   * The active agent's prompt is the session's own, kept in the
    * gateway's session registry (harness/botkins-sessions.mjs) and put in each request there, so a new
    * chat, a changed context or a new model never rewrites the engine's config.
    */
@@ -829,7 +849,16 @@ export class BotkinsSession extends OpenCodeSession {
       this.project = await projectContext(this.spec, this.provider.dirs.home).catch(() => "");
       this.register(this.sessionId);
     }
-    return AGENT;
+    return this.mode === "plan" ? "plan" : AGENT;
+  }
+  async setMode(mode) {
+    const next = mode === "plan" ? "plan" : "interactive";
+    if (this.mode !== next) {
+      this.mode = next;
+      // Let warm sync update the agent, permissions, tools and gateway prompt together before send.
+      if (this.sessionId) this.needsSync = true;
+    }
+    return true;
   }
   /** Puts this session's prompt and addresses where the gateway finds them by the engine's session id. */
   register(engineId) {
@@ -838,7 +867,8 @@ export class BotkinsSession extends OpenCodeSession {
     this.engineId = engineId;
     registry.set(engineId, {
       owner: this, bridge: this.bridgeName, prompt: this.prompt(), compactionPrompt: COMPACTION_SYSTEM,
-      codeMode: codeModeEnabled(this.spec), routes: connectionRoutes(this.spec.inference), maxOutputTokens: this.spec.maxOutputTokens,
+      codeMode: this.mode !== "plan" && codeModeEnabled(this.spec), routes: connectionRoutes(this.spec.inference), maxOutputTokens: this.spec.maxOutputTokens,
+      ...(this.mode === "plan" && { allowedPlanTools: new Set(NATIVE_READ_TOOLS) }),
       outputSchema: this.spec.outputSchema,
       // Filter by tool name here, not by the engine's shared permission action.
       ...(this.spec.profileTools && { deniedNativeTools: new Set(NATIVE_TOOLS.filter(name => !this.spec.profileTools.has(name))) }),
@@ -856,8 +886,10 @@ export class BotkinsSession extends OpenCodeSession {
     const bridgeTools = this.bridgeTools();
     const plan = bridgeTools.some((tool) => tool.name === "update_plan");
     const instructions = (this.spec.instructions ?? "") + (plan ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (this.spec.context ?? "");
-    const codeMode = codeModeEnabled(this.spec);
-    return sessionPrompt(this.spec, { model: this.model, instructions, codeMode, bridgeTools: codeMode ? bridgeTools.filter(t => t.name !== "execute") : bridgeTools, toolPrefix: STABLE_BRIDGE + "_", project: this.project ?? "" });
+    const planning = this.mode === "plan";
+    const codeMode = !planning && codeModeEnabled(this.spec);
+    const spec = planning ? { ...this.spec, profileTools: new Set(NATIVE_READ_TOOLS.filter(name => !this.spec.profileTools || this.spec.profileTools.has(name))) } : this.spec;
+    return sessionPrompt(spec, { model: this.model, instructions: planning ? instructions + "\n\n" + PLAN_REVIEW : instructions, codeMode, bridgeTools: codeMode ? bridgeTools.filter(t => t.name !== "execute") : bridgeTools, toolPrefix: STABLE_BRIDGE + "_", project: this.project ?? "" });
   }
   async instruct(api, info) {
     // A resumed session goes on as the agent whose prompt matches this turn's.
@@ -866,7 +898,7 @@ export class BotkinsSession extends OpenCodeSession {
     this.appliedAgent = agent;
     // Shell commands run with the person's own environment (home, git and gh settings), as on the
     // Botkins legacy harness; the engine itself stays in Botkins' folders.
-    if (!this.spec.sourcesOnly) {
+    if (!this.spec.sourcesOnly && this.mode !== "plan") {
       const variables = shellEnv(await this.provider.shellBase(), this.spec.botId);
       await api.put("/api/session/" + info.id + "/environment", { variables });
       this.appliedEnv = variables;
