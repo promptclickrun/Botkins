@@ -121,3 +121,40 @@ test("render_widget saves checked art and sends it to the phone", async t => {
   const [saved] = ws.snapshot().homeWidgets;
   assert.deepEqual(saved.art, card.widget.art, "the phone gets the art");
 });
+
+test("a named icon resolves to local paths and never accepts arbitrary drawing data through settings", async t => {
+  const ws = new Workspace(join(tempDir(t), "data"), fakeClient().client, () => {});
+  const bot = ws.bot("pip");
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "icon", botId: bot.id, chatId: chat.id, time: Date.now(), steps: [] };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  ws.state.runs.unshift(run);
+  t.after(() => ws.active.delete(chat.id));
+  const render = ws.panels.tools(bot, chat, run, task).find(tool => tool.name === "render_widget");
+  const input = { title: "Reading", size: "medium", kind: "metric", items: [{ label: "Books", value: 18 }] };
+  for (const icon of [{ name: "reading" }, { name: "../book" }, { name: "book", weight: "huge" },
+    { name: "book", size: 97 }, { name: "book", color: "#zzz" }, { name: "book", position: "ring" }, { name: "book", d: "M 0 0 Z" }]) {
+    assert.throws(() => render.handler({ ...input, icon }), /icon|Phosphor/i);
+  }
+  const full = Array.from({ length: 48 }, () => ({ type: "circle", cx: 20, cy: 20, r: 1, fill: "#ffffff" }));
+  assert.throws(() => render.handler({ ...input, icon: { name: "book" }, art: { layers: full } }), /layers|art/i);
+  await render.handler({ ...input, icon: { name: "book-open" }, art: { reserve: scene.reserve, layers: [scene.layers[0]] } });
+  assert.equal(run.cards.length, 1);
+  const [card] = run.cards;
+  assert.deepEqual(card.widget.icon, { name: "book-open", weight: "duotone", position: "ring" });
+  assert.equal(card.widget.iconPaths[0].opacity, 0.2);
+  const save = change => ws.panels.widgets.save(chat.id, card.id, { ...widgetOptions(card.widget), ...change }, "owner");
+  assert.throws(() => save({ iconPaths: [] }), /settings/);
+  assert.throws(() => save({ icon: { name: "bad-name" } }), /Phosphor/);
+  save({ icon: { name: "books", weight: "bold", color: "#ac2261", size: 36, position: "ring" } });
+  save({ title: "Older client" });
+  const [saved] = ws.snapshot().homeWidgets;
+  assert.equal(saved.icon.name, "books");
+  assert.equal(saved.iconPaths.length, 1);
+  assert.match(widgetSample(saved, widgetOptions(saved)).art.svg, /#ac2261/);
+  save({ icon: null });
+  const [cleared] = ws.snapshot().homeWidgets;
+  assert.ok(!cleared.icon && !cleared.iconPaths);
+  assert.deepEqual(cleared.art, saved.art);
+});

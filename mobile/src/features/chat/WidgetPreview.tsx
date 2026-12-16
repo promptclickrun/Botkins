@@ -12,8 +12,10 @@ import { hostOfId } from "@/state/unified";
 import { pinHomeWidget } from "@/state/widgets";
 import { Button, Chip, Field, radius, Row, Segmented, space, T, useTheme } from "@/ui";
 import type { WidgetDraft, WidgetOptions, WidgetSave } from "../../../../desktop/src/shared/homeWidgets";
+import { editedWidgetOptions, iconLabel, type IconSelection } from "../../../../desktop/src/shared/widgetIconPicker";
+import { WidgetIconPicker } from "./WidgetIconPicker";
 import {
-  coastHills, notesNotice, refreshNotice, removalNotice, styleChoices, widgetCadences, widgetCapability,
+  coastHills, notesNotice, refreshNotice, removalNotice, styleChoices, widgetCadences, widgetCapability, widgetIconCapability,
   widgetNameLimit, widgetOptions, widgetSample, widgetSettings, widgetSizes, widgetStyles,
 } from "../../../../desktop/src/shared/widgetPreview";
 
@@ -82,6 +84,7 @@ export function WidgetPreview(props: Props) {
   const unified = useApp(state => state.unified);
   const host = hostOfId(props.chatId, primary);
   const capable = useHostCapability(widgetCapability, host);
+  const icons = useHostCapability(widgetIconCapability, host);
   const member = useHostMember(host);
   const live = useApp(state => state.synced && state.fromDevice[props.chatId] == null && (unified
     ? state.unifiedHosts.some(h => h.id === host && h.included && h.state === "online")
@@ -90,14 +93,18 @@ export function WidgetPreview(props: Props) {
   const problem = member ? "Only the computer's owner can save widgets." : !live || !host ? "Reconnect to manage this widget."
     : !capable ? `Update ${name} to do this from here.` : "";
   const key = JSON.stringify([primary, unified, host, props.chatId, props.cardId, props.widget.revision, props.widget.source, props.widget.refresh]);
-  return <WidgetCard key={key} {...props} host={host} primary={primary} unified={unified} problem={problem} />;
+  return <WidgetCard key={key} {...props} host={host} primary={primary} unified={unified} problem={problem}
+    iconUpdate={icons ? undefined : `Update ${name} to edit widget icons.`} />;
 }
 
-function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, problem }: Props & {
-  host: string | null; primary: string | null; unified: boolean; problem: string;
+function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, problem, iconUpdate }: Props & {
+  host: string | null; primary: string | null; unified: boolean; problem: string; iconUpdate?: string;
 }) {
   const { colors } = useTheme();
   const [draft, edit] = useState<WidgetOptions>();
+  const [choice, choose] = useState<IconSelection>();
+  const [picking, pick] = useState(false);
+  const preview = choice ? { ...widget, ...choice } : widget;
   const [approved, approve] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -105,21 +112,22 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
   const saved = widget.revision > 0;
   const options = widgetOptions(widget);
   const { connected, notes, join, needsConsent, nameError } = widgetSettings(widget, draft ?? options);
-  const invalid = !!nameError || (needsConsent && !approved);
-  const close = () => { edit(undefined); approve(false); setError(""); };
-  function ready() {
+  const invalid = !!nameError || (needsConsent && !approved) || (!!choice && !!iconUpdate);
+  const close = () => { edit(undefined); choose(undefined); pick(false); approve(false); setError(""); };
+  function ready(changingIcon = false) {
     const state = useApp.getState();
     const target = unified ? pooledEntries().find(entry => entry.pairing.serverId === host) : state;
     const meta = target?.parts.meta;
     if (!host || state.pairing?.serverId !== primary || state.unified !== unified || !state.synced || state.fromDevice[chatId] != null ||
-        target?.pairing?.serverId !== host || !target.synced || target.link !== "online" || meta?.you?.kind === "member" || !meta?.capabilities.includes(widgetCapability)) {
+        target?.pairing?.serverId !== host || !target.synced || target.link !== "online" || meta?.you?.kind === "member" || !meta?.capabilities.includes(widgetCapability) ||
+        (changingIcon && !meta.capabilities.includes(widgetIconCapability))) {
       setError("The computer changed or disconnected. Reopen this thread and try again.");
       return false;
     }
     return true;
   }
   async function save(change: WidgetSave) {
-    if (busy || problem || (!("remove" in change) && invalid) || !ready()) return;
+    if (busy || problem || (!("remove" in change) && invalid) || !ready("icon" in change)) return;
     setBusy(true);
     setError("");
     try {
@@ -175,22 +183,26 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
         {saved ? <Button title="Remove widget" variant="danger" wrapLabel disabled={busy} onPress={remove} />
           : <Button title="Save widget" style={styles.flex} wrapLabel disabled={busy || invalid} loading={busy && !draft} onPress={() => void save(options)} />}
       </View>}
-      {draft && <Modal presentationStyle="pageSheet" onRequestClose={() => { if (!busy) close(); }}>
+      {draft && <Modal presentationStyle="pageSheet" onRequestClose={() => { if (picking) pick(false); else if (!busy) close(); }}>
         <SafeAreaView style={[styles.flex, { backgroundColor: colors.canvas }]} edges={Platform.OS === "ios" ? ["bottom", "left", "right"] : undefined}>
+          {picking ? <WidgetIconPicker widget={preview} options={draft} cancel={() => pick(false)}
+            done={selection => { choose(selection); pick(false); }} sample={current => <Sample widget={current} options={draft} />} /> : <>
           <View style={[styles.row, styles.header]}>
             <Button title="Cancel" variant="ghost" disabled={busy} onPress={close} />
             <T variant="headline" center style={styles.flex} accessibilityRole="header">Edit widget</T>
-            <Button title="Save" disabled={busy || invalid || !!problem} loading={busy} onPress={() => void save({ ...draft, title: draft.title.trim() })} />
+            <Button title="Save" disabled={busy || invalid || !!problem} loading={busy} onPress={() => void save(editedWidgetOptions(draft, choice))} />
           </View>
           {!!status && <View style={styles.header}>{status}</View>}
           <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.editor}>
-            <Sample widget={widget} options={draft} />
+            <Sample widget={preview} options={draft} />
             <Segmented options={[...widgetSizes]} value={draft.size} onChange={size => { if (!busy) edit({ ...draft, size }); }} />
             <Field label="Name" value={draft.title} editable={!busy} maxLength={widgetNameLimit} onChangeText={title => edit({ ...draft, title })} error={nameError} />
             <T variant="headline">Style</T>
             <View style={styles.row}>
               {styleChoices.map(style => <Chip key={style} label={widgetStyles[style].label} selected={style === draft.style} onPress={busy ? undefined : () => edit({ ...draft, style })} />)}
             </View>
+            <Row title="Icon" subtitle={iconUpdate ?? iconLabel(preview.icon?.name ?? "")} subtitleLines={0} chevron={!iconUpdate}
+              disabled={busy || !!iconUpdate} onPress={() => pick(true)} />
             {notes && <Row title="Show notes" titleLines={0} subtitle={notesNotice} subtitleLines={0} toggled={draft.showNotes} disabled={busy} onToggle={showNotes => edit({ ...draft, showNotes })} />}
             {join && <Row title="Show Join button" titleLines={0} toggled={draft.showJoin} disabled={busy} onToggle={showJoin => edit({ ...draft, showJoin })} />}
             <Source widget={widget} options={draft} />
@@ -200,6 +212,7 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
             </View>}
             {needsConsent && <Row title="Allow scheduled bot runs" titleLines={0} toggled={approved} disabled={busy} onToggle={approve} />}
           </ScrollView>
+          </>}
         </SafeAreaView>
       </Modal>}
     </View>

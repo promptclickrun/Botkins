@@ -299,6 +299,48 @@ try {
         r.noticeLink = await measure(link);
         assert.ok(r.noticeLink.hit);
         await shot("notice");
+
+        const widget = { id: "reading", chatId: chat.id, title: "Reading goal", style: "lilac", size: "medium", kind: "metric",
+          revision: 0, everyMinutes: 0, showJoin: false, showNotes: true, updatedAt: Date.now(),
+          items: [{ label: "Reading goal", value: 18, detail: "of 24 books" }],
+          art: { box: [340, 160], anchor: "right", fit: "cover", reserve: { side: "right", fraction: 0.4 },
+            layers: [{ type: "ring", cx: 270, cy: 80, r: 52, max: 24, bind: "first", width: 9, track: "#d9c9f4", stroke: "#6842a5" }] } };
+        const turn = { id: "goal", chatId: chat.id, time: Date.now(), title: widget.title, steps: [], status: "Completed", detail: "",
+          cards: [{ id: widget.id, title: widget.title, blocks: [], replies: [], widget }] };
+        chat.messages.push({ role: "assistant", text: "Reading this year", time: turn.time, runId: turn.id });
+        await p.evaluate(data => {
+          window.changes = [];
+          window.botkins.remoteHosts = async () => window.fixture.remote;
+          window.botkins["chat.saveWidget"] = async (...args) => { window.changes.push(args); return { id: args[1], title: args[2].title }; };
+          window.update(data);
+        }, { ...snap(), runs: [turn] });
+        const editor = p.locator("dialog.int-sheet[open]");
+        await p.locator(".widget-preview").getByRole("button", { name: "Edit" }).click();
+        await editor.getByLabel("Icon", { exact: true }).click();
+        const search = editor.getByRole("searchbox");
+        await search.fill("book");
+        await btn("Book open").click();
+        await btn("Violet").click();
+        await expect(editor.getByLabel("Icon placement")).toHaveValue("ring");
+        await expect(editor.locator(".widget-icon-preview .widget-art")).toHaveAttribute("src", /opacity%3D%220.2%22/);
+        await shot("icon");
+        await btn("Done").click();
+        await editor.getByLabel("Icon", { exact: true }).click();
+        await expect(editor.locator(".widget-icon-grid button").first()).toHaveAccessibleName("Book open");
+        await expect(editor.locator(".widget-icon-grid button").first()).toHaveAttribute("aria-pressed", "true");
+        await search.fill("airplane");
+        await btn("Airplane tilt").click();
+        await btn("Cancel").click();
+        assert.deepEqual(await p.evaluate(() => window.changes), []);
+        await btn("Save").click();
+        await expect(editor).toHaveCount(0);
+        const changes = await p.evaluate(() => window.changes);
+        assert.equal(changes.length, 1);
+        assert.deepEqual(changes[0].slice(0, 2), [chat.id, widget.id]);
+        assert.deepEqual(changes[0][2].icon, { name: "book-open", weight: "duotone", position: "ring", color: "#6842a5" });
+        assert.ok(!("iconPaths" in changes[0][2]) && !("art" in changes[0][2]));
+        assert.equal(r.wakes, 1, "saving a widget must not resume the chat");
+        await expect(input).toHaveValue("Local draft");
       }
       if (kind === "group") assert.deepEqual(r.answer, [{ answer: "No", wasFreeform: false }, { allow: false }]);
       if (kind === "review") assert.ok(r.review, "not a protected request");

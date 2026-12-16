@@ -96,6 +96,7 @@
     "cron-parser": "5.10.6",
     "effect": "4.1.0",
     "electron-updater": "6.8.11",
+    "fflate": "0.8.4",
     "mime": "2.6.0",
     "parse5": "8.0.0",
     "sax": "1.6.1",

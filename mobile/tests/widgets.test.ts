@@ -9,6 +9,23 @@ import { changedKinds, computerPart, PANEL_WIDGET, panelHeadline, panelParts, sa
 
 const NOW = 1_795_200_000_000;
 
+test("native widget snapshots keep the icon inside the reserved edge, with no extra catalog data", () => {
+  const original = { id: "list", kind: "list", size: "small", style: "lilac", items: [{ label: "Oats" }],
+    icon: { name: "basket", position: "left", weight: "regular", size: 96 },
+    iconPaths: [{ d: "M 0 0 L 256 256 Z" }] };
+  const part = computerPart(input({ widgets: [original] }));
+  const saved = part.widgets![0];
+  assert.ok(saved.art && !saved.iconPaths && !saved.icon);
+  assert.equal(saved.art.reserve?.side, "left");
+  const layer = saved.art.layers[0];
+  assert.ok(layer.type === "path");
+  const [, left, top, , right, bottom] = layer.d.split(" ").map(Number);
+  assert.ok(left > 0 && top > 0 && right < saved.art.reserve!.fraction * saved.art.box[0] && bottom < saved.art.box[1]);
+  assert.equal(layer.fill, "#604280");
+  assert.equal("art" in original, false);
+  assert.deepEqual(computerPart(input({ widgets: [original] })).widgets, part.widgets);
+});
+
 function source(host: string, overrides: Record<string, unknown> = {}) {
   const parts = input({ meta: { serverId: host, name: host, capabilities: [] }, live: live(), ...overrides });
   return { host, member: false, parts };

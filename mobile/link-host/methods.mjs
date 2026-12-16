@@ -647,16 +647,31 @@ function fileArgs(method, args) {
 export const PLUGIN_LIMITS = { id: 300, source: 300, query: 200, values: 32, value: 4000, bots: 200 };
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
+export function widgetIcon(value) {
+  if (value === null) return null;
+  const keys = ["name", "weight", "position", "color", "size"];
+  if (!plain(value) || Object.keys(value).some(key => !keys.includes(key)) || !clean(value.name) ||
+      value.name.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.name) ||
+      (value.weight !== undefined && !["thin", "light", "regular", "bold", "fill", "duotone"].includes(value.weight)) ||
+      (value.position !== undefined && !["left", "right", "ring"].includes(value.position)) ||
+      (value.color !== undefined && (!clean(value.color) || !/^#[0-9a-f]{6}$/i.test(value.color))) ||
+      (value.size !== undefined && !whole(value.size, 12, 96))) {
+    throw new Error("Choose a valid Phosphor icon name, weight, position, size and color.");
+  }
+  return Object.fromEntries(keys.filter(key => value[key] !== undefined).map(key => [key, value[key]]));
+}
+
 export function widgetOptions(request) {
   if (!plain(request) || !Number.isSafeInteger(request.revision) || request.revision < 0) throw new Error("Reopen the latest widget preview.");
   const { title, size, style, showNotes, showJoin, everyMinutes, revision } = request;
   if (request.remove === true && Object.keys(request).length === 2 && revision > 0) return { remove: true, revision };
-  if (Object.keys(request).length !== 7 || !clean(title) || !title.trim() || title.length > 60 || /[\r\n]/.test(title) ||
+  const hasIcon = Object.hasOwn(request, "icon");
+  if (Object.keys(request).length !== (hasIcon ? 8 : 7) || !clean(title) || !title.trim() || title.length > 60 || /[\r\n]/.test(title) ||
       !["small", "medium", "large"].includes(size) || !["coast", "ink", "meadow", "lilac"].includes(style) ||
       typeof showNotes !== "boolean" || typeof showJoin !== "boolean" || ![0, 30, 60, 180, 360, 1440].includes(everyMinutes)) {
     throw new Error("Choose valid widget settings.");
   }
-  return { title: title.trim(), size, style, showNotes, showJoin, everyMinutes, revision };
+  return { title: title.trim(), size, style, showNotes, showJoin, everyMinutes, revision, ...(hasIcon && { icon: widgetIcon(request.icon) }) };
 }
 const pluginText = (value, limit) => typeof value === "string" && value.length > 0 && value.length <= limit && !value.includes("\0");
 const pluginId = (value) => {

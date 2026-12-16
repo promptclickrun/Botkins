@@ -58,6 +58,9 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+# npm prepare builds the offline Phosphor library for the window.
+COPY scripts/build-widget-icons.mjs ./scripts/
+COPY desktop/widget-art.mjs desktop/widget-icon-catalog.mjs ./desktop/
 RUN npm ci --include=dev
 # npm 11 may leave Electron's platform binary to its first invocation. Install the
 # Linux binary while building so the read-only runtime never downloads or mutates

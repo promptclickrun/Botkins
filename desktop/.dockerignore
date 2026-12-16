@@ -2,6 +2,7 @@
 .git/**
 .DS_Store
 node_modules
+src/shared/generated/widget-icons.json
 dist
 release
 test-results

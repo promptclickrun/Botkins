@@ -15,7 +15,7 @@ import { loadProviderUsage, providerUsageNow, watchProviderUsage } from "./provi
 import { type QuietLive, useApp } from "./store";
 import { missionSnapshot, offlineMission } from "./mission";
 import { hostOfId, unscopeId, unscopeValueForHost } from "./unified";
-import { changedKinds, computerPart, panelParts, type WidgetPrints, type WidgetSnapshot, widgetPrints, widgetWrite, withComputer } from "./widgetData";
+import { changedKinds, computerPart, nativeWidget, panelParts, type WidgetPrints, type WidgetSnapshot, widgetPrints, widgetWrite, withComputer } from "./widgetData";
 
 /** Plans and limits older than this are asked for again when the app comes to the front and a usage widget is on show. */
 const USAGE_OLD_MS = 10 * 60_000;
@@ -83,7 +83,7 @@ function syncAndroid() {
   const entries = isUnifiedActive() ? pooledEntries() : state.pairing ? [{ ...state, pairing: state.pairing }] : [];
   const hosts = Object.fromEntries(entries.filter(e => paired.has(e.pairing.serverId) && e.synced).map(e => [e.pairing.serverId, {
     name: e.parts.meta?.name ?? e.pairing.name,
-    widgets: e.parts.meta?.capabilities.includes("home-widgets-v1") ? e.parts.homeWidgets ?? [] : [],
+    widgets: e.parts.meta?.capabilities.includes("home-widgets-v1") ? e.parts.homeWidgets?.map(nativeWidget) ?? [] : [],
   }]));
   const json = JSON.stringify(hosts);
   const keep = [...paired];

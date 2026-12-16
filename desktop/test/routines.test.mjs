@@ -93,7 +93,7 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
   ws.state.runs.unshift(run);
   const tool = ws.panels.tools(ws.bot("pip"), chat, run, task).find(t => t.name === "render_widget");
   const draft = { kind: "list", title: "Calendar", source: "Office", refresh: "Read event titles.", items: [{ label: "First draft" }] };
-  await tool.handler({ ...draft, readTool: "mcp__LocalHub__list.events" });
+  await tool.handler({ ...draft, icon: { name: "calendar" }, readTool: "mcp__LocalHub__list.events" });
   await tool.handler({ ...draft, readTool: "botkins_LocalHub__list_events" });
   assert.equal(run.cards[0].widget.readTool, run.cards[1].widget.readTool);
   ws.active.delete(chat.id);
@@ -110,7 +110,8 @@ test("a widget refresh uses its connected read only and keeps the last snapshot 
   assert.deepEqual(saved.items, [{ label: "Cover review" }], ws.state.runs[0].detail);
   assert.equal(saved.refresh, undefined);
   assert.equal(ws.state.runs[0].noOutput, true);
-  assert.deepEqual(open().snapshot().homeWidgets[0].items, saved.items);
+  assert.equal(saved.icon.name, "calendar");
+  assert.deepEqual(open().snapshot().homeWidgets[0], saved);
   attempt++;
   await routines.run(refresh.id);
   assert.deepEqual(ws.snapshot().homeWidgets[0], { ...saved, stale: true });

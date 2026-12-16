@@ -91,3 +91,47 @@
 .widget-foot b { border-radius: 99px; padding: 10px 18px; }
 .widget-sample[data-art] { position: relative; isolation: isolate; }
 .widget-sample > .widget-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; pointer-events: none; }
+.widget-icon-preview {
+  display: flex;
+  justify-content: center;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.widget-icon-preview[data-large="true"] .widget-sample { zoom: .5; }
+.widget-icon-search, .widget-icon-controls, .widget-icon-colors {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.widget-icon-search { background: var(--sunken); border-radius: 24px; padding-inline: 14px; flex-wrap: nowrap; }
+.widget-icon-search:focus-within { outline: 2px solid var(--accent); }
+.widget-icon-search input[type="search"] { flex: 1; min-width: 0; min-height: 42px; border: 0; background: transparent; color: inherit; }
+.widget-icon-controls strong { flex: 1; }
+.widget-icon-controls label { grid-template-columns: auto auto; align-items: center; }
+.widget-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(48px, 1fr));
+  gap: 6px;
+  max-height: clamp(108px, 20vh, 210px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+}
+.widget-icon-grid :is(span, .set-button) { grid-column: 1 / -1; text-align: center; }
+.widget-icon-grid button, .widget-icon-colors button { display: grid; place-items: center; min-height: 48px; border-radius: 12px; background: var(--sunken); }
+.widget-icon-grid button:hover { background: var(--accent-soft); }
+.widget-icon-grid button[aria-pressed=true] { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--ink); }
+.widget-icon-colors { gap: 0; }
+.widget-icon-colors button { min-width: 44px; background: transparent; }
+.widget-icon-colors span { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 50%; box-shadow: inset 0 0 0 1px #80808066; }
+.widget-icon-colors button:is([aria-pressed=true], :hover) span { outline: 2px solid var(--ink); outline-offset: 3px; }
+.widget-icon-license { font-size: calc(12px * var(--text-scale)); color: var(--muted); white-space: pre-line; }
+.widget-icon-license summary { cursor: pointer; }
+@media (max-height: 640px) {
+  .widget-icon-preview .widget-sample { zoom: .7; }
+  .widget-icon-preview[data-large="true"] .widget-sample { zoom: .34; }
+}

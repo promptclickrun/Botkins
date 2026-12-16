@@ -20,6 +20,10 @@ For a custom Home Screen widget use `render_widget` in a private owner chat. The
 - **coast** draws a sun and layered hills only on medium or large agendas. Keep the subject short so the artwork can breathe. Other layouts get a navy palette. **ink** is high contrast, **meadow** is light green and **lilac** is pale purple. Changing the palette or adding emoji does not fix a weak hierarchy.
 - For a redesign, fix the specific failure. Shrink dead space, replace an unexplained graph with a meaningful comparison, or use an illustrated native surface. Don't resubmit the same rows in a new color. Inspect the actual preview if available; never claim a device check from a tool receipt alone.
 
+## Phosphor icons
+
+When `render_widget` offers `icon`, choose one recognizable illustration by name instead of hand-drawing it. For example, use `"icon":{"name":"airplane-tilt"}` for a flight. Use the default **duotone** for illustrations. Other weights are `thin`, `light`, `regular`, `bold` and `fill`. Omit `color` to follow the widget accent or give `#rrggbb`. `size` is a preferred width from 12 to 96. The icon fits inside the first `art` ring, or on the right if there is no ring. Override `position` with `left`, `right` or `ring`. Leave the center of the ring empty. If the name is unknown, try a suggested name. Keep meaning in text for tinted or background-free widgets. The person can change the icon under Edit > Icon.
+
 ## Custom artwork
 
 `art` is a vector scene the phone draws natively behind the widget's text, on iPhone and Android. Use it when the stock styles don't fit the subject. Design it like a poster, not wallpaper: one focal shape, a few supporting layers and calm space where the text sits.
@@ -70,7 +74,7 @@ These are fictional input shapes. Replace all values with verified data before c
 **Shopping.** Group by actual aisle or section, not guessed store numbers.
 
 ```json
-{"title":"Market","kind":"groceries","size":"medium","style":"meadow","items":[{"label":"Pears","aisle":"Produce"},{"label":"Bread","aisle":"Bakery"}]}
+{"title":"Market","kind":"groceries","size":"medium","style":"meadow","icon":{"name":"basket"},"items":[{"label":"Pears","aisle":"Produce"},{"label":"Bread","aisle":"Bakery"}]}
 ```
 
 ## Keep the data honest
