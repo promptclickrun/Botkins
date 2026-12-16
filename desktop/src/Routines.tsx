@@ -722,7 +722,7 @@ function RoutineDetail({
             <MessageCircle size={15} aria-hidden="true" />
             Open chat
           </button>
-          <button type="button" className="btn" disabled={busy || !can("manage")} onClick={edit}>
+          <button type="button" className="btn" disabled={busy || !can("manage") || !!entry.scriptInput} onClick={edit}>
             <Pencil size={15} aria-hidden="true" />
             Edit
           </button>
@@ -806,6 +806,10 @@ function RoutineDetail({
         <section className="page-section routine-instructions" aria-label="Script">
           <h2 className="group-label">Script</h2>
           <div className="group padded">
+            {entry.scriptInput && <>
+              <p className="muted">Botkins sends the response to this script, not the saved API key. Ask the bot in a private chat to review changes. Revoke access in Credentials.</p>
+              <pre className="routine-script-text">GET {entry.scriptInput.url}{"\n"}{entry.scriptInput.header ?? "Authorization: Bearer"}</pre>
+            </>}
             <pre className="routine-script-text">{entry.script}</pre>
           </div>
         </section>
@@ -871,7 +875,7 @@ function RoutineDetail({
           <button
             type="button"
             className="group-row"
-            disabled={busy || !others.length || !can("create")}
+            disabled={busy || !others.length || !can("create") || !!entry.scriptInput}
             aria-expanded={copyTo !== null}
             onClick={() => setCopyTo(copyTo === null ? others[0]?.id ?? "" : null)}
           >
@@ -880,7 +884,7 @@ function RoutineDetail({
             </span>
             <span className="row-main">
               <span className="row-title">Duplicate for…</span>
-              <span className="row-sub">{others.length ? "Run the same routine with another bot" : "There's no other bot to run it"}</span>
+              <span className="row-sub">{entry.scriptInput ? "Another bot needs separate approval for this API key" : others.length ? "Run the same routine with another bot" : "There's no other bot to run it"}</span>
             </span>
           </button>
           {copyTo !== null && (
@@ -1127,8 +1131,8 @@ function RoutineEditor({
               />
               <small className="muted">
                 {scripted
-                  ? "A script runs on your computer with no model. Add a follow-up to have " + botName + " act on it."
-                  : botName + " follows your instructions."}
+                  ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.'
+                  : "Each run uses a model. For status checks, use a script. For events Botkins receives, use a workflow."}
               </small>
             </fieldset>
           )}
@@ -1172,7 +1176,7 @@ function RoutineEditor({
                         rows={4}
                         maxLength={4000}
                         value={prompt}
-                        placeholder={'If the disk is over 90% full, tell me what to clean up. Otherwise reply "All good".'}
+                        placeholder="Explain what changed and what I should do next."
                         onChange={(e) => setPrompt(e.target.value)}
                       />
                     </label>

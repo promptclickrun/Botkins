@@ -168,6 +168,33 @@ test("RunsView renders realistic completed, failed, and waiting_approval runs wi
   assert.deepEqual(apiCalls.retry, [["run-failed", "a1"]]);
 });
 
+test("New workflow waits for a choice, then pins just the selected script and creates once, paused", async t => {
+  const saves: Workflow[] = [], routes: unknown[] = [];
+  const bot = { id: "b", name: "Harper" };
+  const chats = ["one", "two"].map(id => ({ id, botId: bot.id, schedules: [{ name: id, routine: true, script: "echo changed" }] }));
+  const { WorkflowDesigner } = phoneModule("../src/features/workflows/Designer", {
+    "expo-router": { Stack: { Screen: "Screen" }, router: { replace: (route: unknown) => routes.push(route) } },
+    "expo-router/react-navigation": { HeaderHeightContext: createContext(0) }, "expo-screen-orientation": {},
+    "react-native": { ScrollView: "ScrollView", View: "View" }, "react-native-safe-area-context": {},
+    "lucide-react-native": {}, "@react-native-menu/menu": {}, "@/features/chat/navigate": {},
+    "@/state/hooks": { useCan: () => true, useBots: () => [bot], useChats: () => chats },
+    "@/state/link": { api: { workflowCreate: async (wf: Workflow) => { saves.push(wf); return { id: "new-id" }; } }, attempt: (p: unknown) => p },
+    "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ parts: { meta: { you: { kind: "owner" } } } }) },
+    "@/state/prefs": {}, "@/ui": { space: {}, T: "T", Label: "Label", Group: "Group", Row: "Row", Loading: "Loading" },
+    "./parts": {}, "./Canvas": {}, "./StepSheet": {}, "./Runs": {},
+  });
+  const screen = await mount(el(WorkflowDesigner, { id: "new" }));
+  t.after(screen.unmount);
+  assert.equal(saves.length, 0);
+  const pick = screen.root.root.findByProps({ title: "two" }).props.onPress;
+  await act(async () => { pick(); pick(); });
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].enabled, false);
+  assert.equal(saves[0].nodes[0].config.routineChatId, "two");
+  assert.equal(saves[0].edges[1].branch, "yes");
+  assert.deepEqual(routes, [{ pathname: "/workflow/[id]", params: { id: "new-id" } }]);
+});
+
 test("a workflow link with a run id opens Runs, not Design, with the member's actual rights", async (t) => {
   const run = makeRun({ id: "older", status: "waiting_approval", pendingApproval: { nodeId: "ap1", label: "Release", message: "Ship?" } });
   const parts = { meta: { you: { kind: "member", memberId: "m" } }, team: { me: { role: { perms: { today: ["view", "use"] } } } } };

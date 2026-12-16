@@ -1,5 +1,7 @@
 // Script routines (a script with no model, with or without a follow-up action) and a routine's model.
 import test from "node:test";
+import { CredentialGrants } from "../desktop/credential-grants.mjs";
+import { performSecureUse } from "../desktop/secure-input.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -164,6 +166,215 @@ function routineTools(ws, { answer = { action: "approve" }, member } = {}) {
 }
 
 const WATCH = { name: "Task watch", script: "echo '{\"wakeAgent\": false}'", followUp: true, instructions: "Tell me which task changed.", cadence: "custom", cron: "*/15 * * * *" };
+
+const input = { credentialId: "cred-saved", url: "https://service.example/v1/status" };
+const key = "fictional-api-value";
+const bound = { ...WATCH, scriptInput: input, script: `node -e 'const {status}=JSON.parse(require("node:fs").readFileSync(0,"utf8")); console.log(status==="ready"?status:JSON.stringify({wakeAgent:false}))'` };
+
+function savedApi(ws, getBody = () => '{"status":"pending"}') {
+  const reads = [], requests = [];
+  const store = {
+    list: () => [{ id: input.credentialId, name: "Service status", source: "vault", kind: "api-key" }],
+    read: async id => { reads.push(id); return key; },
+  };
+  ws.secureInputs.credentials = store;
+  const grants = ws.secureInputs.credentialGrants = new CredentialGrants({ dir: ws.dir });
+  ws.secureInputs.use = (plan, values, adapters) => performSecureUse(plan, values, { ...adapters, fetch: async (url, init) => {
+    requests.push({ url, ...init });
+    return new Response(await getBody(init));
+  } });
+  return { store, reads, requests, grants };
+}
+
+test("a reviewed script input uses an exact, revocable GET and receives just its response on stdin", { skip: process.platform === "win32" }, async t => {
+  const { ws, seen: { prompts }, dir } = setup(t);
+  let status = "pending";
+  const { reads, requests, grants } = savedApi(ws, () => JSON.stringify({ status }));
+  const { tools, views, done } = routineTools(ws);
+  const made = JSON.parse(await tools.get("routine_create").handler(bound));
+  assert.equal(reads.length, 0, "metadata only at approval");
+  assert.match(views[0].detail, /Service status/);
+  assert.ok(views[0].detail.includes(input.url));
+  assert.ok(views[0].detail.includes(bound.script));
+  assert.equal(views[0].review, true);
+  assert.equal(made.scriptInput.credentialId, input.credentialId);
+  const [grant] = grants.list();
+  assert.notEqual(grant.destination, new URL(input.url).origin, "not a site-wide grant");
+  const r = ws.panels.routines;
+  await r.run(made.id);
+  assert.deepEqual(reads, [input.credentialId]);
+  assert.equal(requests[0].url, input.url);
+  assert.equal(requests[0].method, "GET");
+  assert.equal(requests[0].headers.Authorization, "Bearer " + key);
+  assert.equal(requests[0].redirect, "error");
+  assert.equal(requests[0].credentials, "omit");
+  assert.equal(ws.state.runs[0].silent, true);
+  assert.equal(prompts.length, 0);
+  status = "ready";
+  await r.run(made.id);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /ready/);
+  assert.equal(grants.audit()[0].outcome, "allowed");
+  assert.equal(new CredentialGrants({ dir }).list()[0].useCount, 2);
+  assert.equal(JSON.stringify([made, views, ws.state, grants.list(), grants.audit(), prompts]).includes(key), false);
+  grants.revoke(grant.id);
+  await r.run(made.id);
+  assert.equal(ws.state.runs[0].status, "Needs you");
+  assert.equal(prompts.length, 1);
+  assert.equal(reads.length, 2, "no read on revoked permission");
+  done();
+});
+
+test("the documented scriptInput example reports an API transition once, not on every poll", { skip: process.platform === "win32" }, async t => {
+  const { ws, seen } = setup(t);
+  let status = "queued";
+  const { requests, grants } = savedApi(ws, () => JSON.stringify({ status }));
+  const { tools, done } = routineTools(ws);
+  const create = tools.get("routine_create");
+  const example = create.inputExamples.find(example => example.scriptInput);
+  const { id } = JSON.parse(await create.handler({ ...example, scriptInput: input }));
+  const r = ws.panels.routines;
+  await r.run(id);
+  const snapshot = JSON.stringify(r.find(id).entry);
+  ws.chat(id).schedules[0] = JSON.parse(snapshot);
+  ws.secureInputs.credentialGrants = new CredentialGrants({ dir: ws.dir });
+  await r.run(id);
+  assert.equal(seen.prompts.length, 0);
+  status = "completed";
+  await r.run(id);
+  await r.run(id);
+  assert.equal(requests.length, 4);
+  assert.equal(seen.prompts.length, 1);
+  assert.match(seen.prompts[0], /external API data.*\n[\s\S]*completed/);
+  assert.equal(grants.list().length, 1);
+  await r.remove(id);
+  assert.equal(ws.secureInputs.credentialGrants.list().length, 0);
+  done();
+});
+
+test("a key revoked while the vault is reading it never reaches the transport or the script", async t => {
+  const { ws, seen } = setup(t);
+  const { requests, store, grants } = savedApi(ws);
+  const { tools, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler(bound));
+  store.read = async () => { grants.revoke(grants.list()[0].id); return key; };
+  await ws.panels.routines.run(id);
+  assert.equal(requests.length, 0);
+  assert.equal(seen.prompts.length, 0);
+  assert.equal(ws.state.runs[0].status, "Needs you");
+  done();
+});
+
+test("a scheduled read honors a later routine scope, explicit denial and member invitation before reading", async t => {
+  const { ws } = setup(t);
+  const { reads, grants } = savedApi(ws);
+  const { tools, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler(bound));
+  const r = ws.panels.routines;
+  ws.setRoutineToolScope(id, "secureInputs", "off");
+  await r.run(id);
+  assert.equal(reads.length, 0, "a routine scope can turn off saved key use");
+  ws.setRoutineToolScope(id, "secureInputs", "inherit");
+  ws.peopleOf = chatId => ({ invited: chatId === id ? ["guest"] : [] });
+  await r.run(id);
+  assert.equal(reads.length, 0, "no API access after sharing");
+  ws.peopleOf = () => ({ invited: [] });
+  const deny = grants.setGrant({ botId: "pip", credentialId: input.credentialId, destination: new URL(input.url).origin, operation: "bearer_get", level: "deny" });
+  await r.run(id);
+  assert.equal(reads.length, 0, "site-level denial wins");
+  grants.revoke(deny.id);
+  await r.run(id);
+  assert.equal(reads.length, 1);
+  done();
+});
+
+test("an edit racing the review cannot silently inherit the reviewed API input", async t => {
+  const { ws } = setup(t);
+  const { grants } = savedApi(ws);
+  const { tools, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler(WATCH));
+  const r = ws.panels.routines;
+  ws.interactions.request = async () => {
+    r.update(id, { script: "echo different" });
+    return { action: "approve" };
+  };
+  await assert.rejects(tools.get("routine_update").handler({ id, scriptInput: input }), /routine changed/);
+  assert.equal(grants.list().length, 0);
+  assert.equal(r.find(id).entry.scriptInput, undefined);
+  done();
+});
+
+test("routine API inputs require private owner review and cannot be attached by data alone", async t => {
+  const { ws } = setup(t);
+  const r = ws.panels.routines;
+  const { store, grants, reads } = savedApi(ws);
+  const declined = routineTools(ws, { answer: { action: "deny" } });
+  assert.equal(await declined.tools.get("routine_create").handler(bound), "The person declined.");
+  assert.equal(grants.list().length, 0);
+  declined.done();
+  const { tools, views, done } = routineTools(ws);
+  const create = args => tools.get("routine_create").handler(args);
+  for (const scriptInput of [{ ...input, url: "http://example.com" }, { ...input, url: "https://someone@example.com" }, { ...input, header: "Host" }, { ...input, method: "POST" }, { ...input, credentialId: "missing" }]) {
+    await assert.rejects(create({ ...bound, scriptInput }));
+  }
+  await assert.rejects(create({ ...bound, script: undefined, followUp: false }), /script/i);
+  ws.peopleOf = () => ({ invited: ["guest"] });
+  await assert.rejects(create(bound), /owner|private/);
+  ws.peopleOf = () => ({ invited: [] });
+  store.list = () => [{ id: input.credentialId, kind: "login" }];
+  await assert.rejects(create(bound), /API key/);
+  assert.equal(views.length, 0);
+  assert.equal(reads.length, 0);
+  assert.throws(() => r.create({ ...bound, botId: "pip", cadence: { kind: "daily", time: "10:00" }, prompt: "Check.", approved: true }), /review|approv/i);
+  assert.equal(r.list("pip").length, 0);
+  done();
+});
+
+test("credentialed edits need a fresh review including the unchanged script; removing the input revokes access", async t => {
+  const { ws } = setup(t);
+  const r = ws.panels.routines;
+  const { grants, reads } = savedApi(ws);
+  const { tools, views, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler(bound));
+  const edit = args => tools.get("routine_update").handler({ id, ...args });
+  assert.throws(() => r.update(id, { script: "echo changed" }), /review|approv/i);
+  assert.throws(() => r.update(id, { deliver: { to: "feed" } }), /review|approv/i);
+  assert.throws(() => r.duplicate(id, "scout"), /credential|API/i);
+  const changed = JSON.parse(await edit({ scriptInput: { ...input, header: "X-Api-Key" } }));
+  assert.equal(views.length, 2);
+  assert.match(views[1].detail, /X-Api-Key/);
+  assert.ok(views[1].detail.includes(bound.script));
+  assert.equal(changed.scriptInput.header, "X-Api-Key");
+  assert.equal(grants.list().length, 1);
+  const { entry } = r.find(id);
+  entry.scriptInput.url = "https://unexpected.example";
+  await r.run(id);
+  assert.equal(reads.length, 0, "modified request cannot reuse approval");
+  entry.scriptInput.url = input.url;
+  await edit({ scriptInput: null });
+  assert.equal(entry.scriptInput, undefined);
+  assert.equal(grants.list().length, 0);
+  done();
+});
+
+test("a failed API read never starts a shell, persists a provider error or wakes a follow-up", async t => {
+  const { ws, seen: { prompts } } = setup(t);
+  const bodies = [() => { throw new Error(key); }, () => key, () => Buffer.from(key).toString("base64"), () => "x".repeat(1024 * 1024 + 1)];
+  const { store, requests, grants } = savedApi(ws, () => bodies.shift()());
+  const { tools, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler({ ...bound, script: "echo started", scriptInput: { ...input, header: "X-Access" } }));
+  for (let i = 0; i < 5; i++) {
+    if (i === 4) store.locked = true;
+    await ws.panels.routines.run(id);
+    assert.equal(ws.state.runs[0].status, "Needs you");
+    assert.equal(ws.state.runs[0].steps[0].output, "(no output)");
+  }
+  assert.equal(requests.length, 4);
+  assert.equal(requests[0].headers["X-Access"], key);
+  assert.equal(prompts.length, 0);
+  assert.equal(JSON.stringify([ws.state, grants.audit()]).includes(key), false);
+  done();
+});
 
 test("routine_create with a script shows the whole script in a card and saves it only on a yes", async (t) => {
   const { ws } = setup(t);

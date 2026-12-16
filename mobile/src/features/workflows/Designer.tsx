@@ -11,7 +11,8 @@ import { Alert, Modal, Platform, ScrollView, Switch, useWindowDimensions, View }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openChat } from "@/features/chat/navigate";
 import type { Workflow, WorkflowNode, WorkflowTriggerKind } from "@/link/types";
-import { useBots, useCan, useCapability, useWorkflowRuns, useWorkflows } from "@/state/hooks";
+import { useBots, useCan, useCapability, useChats, useWorkflowRuns, useWorkflows } from "@/state/hooks";
+import { checkStarter, scriptSources } from "../../../../desktop/src/shared/checkStarter";
 import { api, attempt, hostView } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -64,26 +65,46 @@ export function WorkflowDesigner({ id }: { id: string }) {
   return <Designer id={id} />;
 }
 
-/** Makes a workflow that runs by hand and posts to a chat, then opens it in place of this screen. */
+/** Select the source before saving. Never make a catch-all routine trigger. */
 function NewWorkflow() {
   const canCreate = useCan("workflows", "create");
+  const primary = useApp(state => state.pairing?.serverId ?? null);
+  const host = useApp(state => state.unified ? state.settingsHostId ?? state.pairing?.serverId : null);
+  const owner = useApp(state => (host ? hostView(host).parts.meta : state.parts.meta)?.you?.kind === "owner");
+  const bots = useBots();
+  const chats = useChats();
+  const local = (id: string) => !host || hostOfId(id, primary) === host;
+  const bot = bots.find(b => !b.hidden && local(b.id));
+  const sources = owner ? scriptSources(chats.filter(c => local(c.id))) : [];
   const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
   const started = useRef(false);
-  useEffect(() => {
+  const create = async (data: Parameters<typeof api.workflowCreate>[0]) => {
     if (!canCreate || started.current) return;
     started.current = true;
-    let live = true;
-    void attempt(api.workflowCreate({ name: "New workflow", enabled: true, ...starter() })).then((made) => {
-      if (!live) return;
-      if (made) router.replace({ pathname: "/workflow/[id]", params: { id: made.id } });
-      else setFailed(true);
-    });
-    return () => {
-      live = false;
-    };
-  }, [canCreate]);
+    setSaving(true);
+    const made = await attempt(api.workflowCreate(data));
+    if (!started.current) return;
+    if (made) router.replace({ pathname: "/workflow/[id]", params: { id: made.id } });
+    else setFailed(true);
+  };
+  useEffect(() => () => { started.current = false; }, []);
   if (!canCreate || failed) return <EmptyState title={canCreate ? "Couldn't make the workflow" : "You can't make workflows"} action="Back" onAction={() => router.back()} />;
-  return <Loading />;
+  if (saving) return <Loading />;
+  return (
+    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ gap: space.lg, padding: space.lg }}>
+      <Stack.Screen options={{ title: "New workflow" }} />
+      <Group>
+        {bot && <Row title="Scheduled check" subtitle="Check each morning. Ask for a brief on the first of the month. Starts paused so you can edit the rule." subtitleLines={4} chevron onPress={() => void create(checkStarter(bot.id))} />}
+        <Row title="Start from scratch" subtitle="Run by hand and post to a chat" chevron onPress={() => void create({ name: "New workflow", enabled: true, ...starter() })} />
+      </Group>
+      {owner && <View style={{ gap: space.sm }}>
+        <Label>After a script</Label>
+        <T variant="footnote" color="muted">{sources.length ? "Choose a routine. Its bot only runs when the script succeeds and has a result. The workflow starts paused." : 'Save a script routine with a result and no follow-up first. Print {"wakeAgent":false} when nothing changed.'}</T>
+        {sources.length > 0 && <Group>{sources.map(s => <Row key={s.id} title={s.name} subtitle={bots.find(b => b.id === s.botId)?.name} chevron onPress={() => void create(checkStarter(s.botId, s))} />)}</Group>}
+      </View>}
+    </ScrollView>
+  );
 }
 
 function Designer({ id }: { id: string }) {

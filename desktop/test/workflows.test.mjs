@@ -99,6 +99,60 @@ function setup(t, opts = {}) {
   };
 }
 
+test("the scheduled check starter is paused and only asks a bot on the Yes branch", async t => {
+  const { checkStarter } = await import("../src/shared/checkStarter.ts");
+  const { ws, prompts } = setup(t);
+  const flow = ws.workflows.create(checkStarter("pip"), { strictFields: true });
+  assert.equal(flow.enabled, false);
+  assert.equal(flow.nodes[0].triggerKind, "schedule");
+  assert.equal(flow.nodes[0].config.cron, "0 9 * * *");
+  assert.ok(!flow.edges.some(e => e.branch === "no"));
+  ws.workflows.resume(flow.id);
+  for (const date of ["2026-12-02", "2027-01-01"]) {
+    const run = ws.workflows.startRun(flow, flow.nodes[0], { local_date: date });
+    await waitFor(() => run.status === "completed");
+    assert.equal(prompts.length, date.endsWith("01") ? 1 : 0);
+  }
+  assert.match(prompts[0], /2027-01-01/);
+});
+
+test("a script starter ignores a different routine, a failed check and a silent run with stale history", { skip: process.platform === "win32" }, async t => {
+  const { checkStarter, scriptSources } = await import("../src/shared/checkStarter.ts");
+  const { ws, prompts } = setup(t);
+  const r = ws.panels.routines;
+  const options = { botId: "pip", name: "Watch", cadence: { kind: "custom", cron: "*/20 * * * *" }, script: "echo changed" };
+  const id = r.create(options);
+  const source = scriptSources(ws.state.chats)[0];
+  assert.equal(source.id, id);
+  r.create({ ...options, name: "No result", deliver: { to: "none" } });
+  r.create({ ...options, name: "Already wakes a bot", followUp: true, prompt: "React" });
+  assert.deepEqual(scriptSources(ws.state.chats), [source]);
+  assert.throws(() => checkStarter("pip", { ...source, id: "" }), /specific routine/);
+  const flow = ws.workflows.create(checkStarter("pip", source), { strictFields: true });
+  assert.equal(flow.enabled, false);
+  assert.equal(flow.nodes[0].config.routineChatId, id);
+  ws.workflows.resume(flow.id);
+  await r.run(r.create(options));
+  r.update(id, { script: "exit 1" });
+  await r.run(id);
+  assert.equal(ws.workflows.runs.length, 0);
+  ws.chat(id).messages.push({ role: "assistant", text: "old result" });
+  r.update(id, { script: `echo '{"wakeAgent":false}'` });
+  await r.run(id);
+  await waitFor(() => ws.workflows.runs[0]?.status === "completed");
+  assert.equal(ws.workflows.runs[0].context.result, "");
+  assert.equal(prompts.length, 0);
+  r.update(id, { script: "exit 0" });
+  await r.run(id);
+  await waitFor(() => ws.workflows.runs.length === 2 && ws.workflows.runs[0].status === "completed");
+  assert.equal(prompts.length, 0, "a successful exit message is not script output");
+  r.update(id, { script: "echo ready" });
+  await r.run(id);
+  await waitFor(() => ws.workflows.runs.length === 3 && ws.workflows.runs[0].status === "completed");
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /ready/);
+});
+
 test("an app mention posts one installation-authenticated reply after the workspace turn finishes", { timeout: 4000 }, async (t) => {
   const writes = [];
   const { ws } = setup(t, {

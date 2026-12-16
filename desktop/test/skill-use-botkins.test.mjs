@@ -12,6 +12,14 @@ import { find } from "../cli/commands/index.mjs";
 const skillFile = fileURLToPath(new URL("../desktop/skills/use-botkins/SKILL.md", import.meta.url));
 const secureInput = fileURLToPath(new URL("../desktop/secure-input.mjs", import.meta.url));
 
+test("the built-in skill does not teach polling a native event or putting a key in a script", () => {
+  const text = readFileSync(skillFile, "utf8");
+  assert.match(text, /workflow_create.*task changes status/);
+  assert.doesNotMatch(text, /tasks list --status review/);
+  assert.match(text, /scriptInput.*stdin/);
+  assert.match(text, /confirmAgentLed/);
+});
+
 test("a bot is offered the skill only where its shell can run `botkins`", async (t) => {
   const dir = tempDir(t);
   const fake = fakeClient();

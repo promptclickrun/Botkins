@@ -362,7 +362,7 @@ export function summary(node: WorkflowNode, botName?: (id?: string, name?: strin
         case "chat":
           return c.textContains ? `Message contains “${c.textContains}”` : c.mentionOnly ? "When a bot is mentioned" : "Any new message";
         case "routine":
-          return c.routineName ? `After ${c.routineName}` : "After any routine";
+          return c.routineName ? `After ${c.routineName}` : c.routineChatId ? "After the selected routine" : "After any routine";
         case "webhook":
           return c.routeId ? "Webhook URL ready" : "URL made when saved";
         case "github": {

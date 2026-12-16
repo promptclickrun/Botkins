@@ -129,6 +129,10 @@ test("each export option adds only its own part", (t) => {
   assert.equal(disk.script, "df -h <path removed>", "a script keeps no host path");
   assert.equal(disk.followUp, true);
   assert.ok(scripts.warnings.some((line) => /runs on the computer that imports it, outside any sandbox/.test(line)));
+  ws.panels.routines.list(bot.id).find(({ entry }) => entry.name === "Disk check").entry.scriptInput = { credentialId: "local-only", url: "https://service.example/" };
+  const restricted = exported(ws, bot.id, { routines: true, scripts: true });
+  assert.doesNotMatch(JSON.stringify(restricted.data), /Disk check|local-only/);
+  assert.ok(restricted.warnings.some(line => /saved API key/.test(line)));
   assert.throws(() => exportAgent(ws, bot.id, { scripts: true }), /add --include-routines too/);
 
   const noUser = exported(ws, bot.id, { userProfile: false });

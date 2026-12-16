@@ -3237,7 +3237,7 @@ export class Tasks {
       ),
       tool(
         "task_list",
-        "List tasks and Epics on the board that are given to you, created by you, or orchestrated/reviewed by you, with their status, priority, project, Epic progress, bot, reviewer/orchestrator, updates, result and problem. Use task_interject to send a live update or correction to a running task instead of hunting for its chat id. To watch a task on a schedule, don't poll with this from an instructions routine: use routine_create with a script that reads `botkins tasks list --json` and wakes you (followUp) only when a status changes.",
+        "List tasks and Epics on the board that are given to you, created by you, or orchestrated/reviewed by you, with their status, priority, project, Epic progress, bot, reviewer/orchestrator, updates, result and problem. Use task_interject to send a live update or correction to a running task instead of hunting for its chat id. To watch a task status, use workflow_create with a task trigger instead of polling.",
         {
           kind: { type: "string", enum: KINDS },
           project: { type: "string", description: "Optional project name or id filter." },
