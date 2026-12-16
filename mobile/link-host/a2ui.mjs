@@ -3245,6 +3245,7 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
     const approval = checkout || buttons.some(c => approvalEvent.test(c.action.event.name.trim()));
     const answers = checkout ? buttons : buttons.filter(c => {
       const name = c.action.event.name.trim();
+      if (surface.hostPlan) return name === "plan_accept" || name === "plan_change";
       return approvalEvent.test(name) || answerEvent.test(name) || /^(?:confirm|dispatch)$/i.test(name) ||
         workflowAction(surface) || (preference && /^(?:save|send|apply)$/i.test(name));
     });

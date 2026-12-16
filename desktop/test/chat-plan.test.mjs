@@ -156,6 +156,48 @@ test("a project plan survives restart and the picked speaker gets the exact save
   assert.equal(sent.length, 2);
 });
 
+test("a retry of a failed plan stays read-only and cannot replay a retired revision or a finished implementation", async t => {
+  const { ws, chat, sent, provider } = setup(t);
+  const failNext = () => t.mock.method(provider, "openSession", async () => { throw new Error("Fixture unavailable"); }, { times: 1 });
+  await ws.send(chat.id, "/plan");
+  failNext();
+  await ws.send(chat.id, "Add offline drafts");
+  const failed = ws.state.runs[0];
+  assert.equal(failed.status, "Needs you");
+  await ws.retry(failed.id);
+  assert.equal(sent.at(-1).mode, "plan");
+  const draft = result(ws, chat);
+  failNext();
+  await action(ws, chat, draft, "change", "Cover desktop").turn;
+  const change = ws.state.runs[0];
+  assert.equal(change.status, "Needs you");
+  const saved = action(ws, chat, draft, "save", document + "\nAdd a backup.").surface;
+  assert.throws(() => ws.retry(change.id), /latest plan/);
+  failNext();
+  await action(ws, chat, saved, "accept").turn;
+  const paused = ws.state.runs[0];
+  assert.equal(chat.acceptedPlan.status, "paused");
+  await ws.retry(paused.id);
+  assert.equal(chat.acceptedPlan.status, "done");
+  assert.throws(() => ws.retry(paused.id), /latest plan/);
+  assert.deepEqual(sent.map(s => s.mode), ["plan", "interactive"]);
+});
+
+test("a queued bare /plan drains its request and Main reset retires the pending review", async t => {
+  const { ws, sent } = setup(t);
+  const chat = ws.chat(ws.mainChat("pip"));
+  ws.queues.set(chat.id, ["/plan", "Keep offline drafts"].map((text, i) => ({ id: `q${i}`, text, attachments: [] })));
+  ws.drain(chat.id);
+  await new Promise(resolve => setImmediate(resolve));
+  await ws.active.get(chat.id)?.done;
+  assert.deepEqual(sent.map(s => s.mode), ["plan"]);
+  const review = result(ws, chat);
+  assert.equal(pendingA2uiDecisions(review).length, 1);
+  await ws.changeMainFork(chat.id, "reset");
+  assert.deepEqual(pendingA2uiDecisions(action(ws, chat, review, "read").surface), []);
+  assert.throws(() => action(ws, chat, review, "accept"), /changed/);
+});
+
 test("the native project mode uses the same draft and exits when the person leaves Plan", async t => {
   const { ws, chat, sent, root } = setup(t);
   const repo = join(root, "repo");

@@ -342,7 +342,7 @@ import { HowToBotkins } from "./how-to-botkins.mjs";
 import { turnGrants, agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, attachRunLegacyCards, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
-import { canPlan, drafting, finishPlanDraft, planAdmission, planCommand, planPrompt, settlePlanTurn, startPlanTurn } from "./chat-plan.mjs";
+import { assertPlanRetry, canPlan, drafting, finishPlanDraft, leavePlan, planAdmission, planCommand, planPrompt, settlePlanTurn, startPlanTurn } from "./chat-plan.mjs";
 import { canUseRecipeLibrary, recipeSuggestions } from "./recipe-agent.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
 import { enrichUsageBreakdown, specContextBreakdown, toolSchemaField } from "./tool-schema-size.mjs";
@@ -2445,7 +2445,11 @@ export class Workspace {
     if (!chat || this.active.has(chatId) || this.isCompacting(chatId))
       throw new Error("Chat unavailable or already working");
     const planTurn = !agentSent && !context.goalRevision && !context.inbox ? planCommand(this, chat, prompt, options) : undefined;
-    if (planTurn?.kind === "command") return Promise.resolve();
+    if (planTurn?.kind === "command") {
+      // Mode toggles have no turn to drain the next message when they finish.
+      if (this.queues.has(chatId)) setImmediate(() => this.drain(chatId));
+      return Promise.resolve();
+    }
     // Reactions waiting for their turn are seen with this message's turn instead.
     this.reactionTurns?.forget(chatId);
     // A project's own chat: the agent the person picked for this message, and its model (desktop/projects.mjs).
@@ -3274,9 +3278,8 @@ export class Workspace {
     if (run.goalRevision) throw new Error("Use the goal button to resume or start a goal.");
     if (run.inbox) throw new Error("This request belongs to the Inbox. Ask the sending agent to start a new request.");
     const chat = this.chat(run.chatId);
+    if (run.planTurn) assertPlanRetry(this, chat, run);
     if (run.planTurn?.kind === "implement") {
-      if (chat.acceptedPlan?.surfaceId !== run.planTurn.source.surfaceId || chat.acceptedPlan.revision !== run.planTurn.source.revision || chat.planning || run.status === "Completed")
-        throw new Error("Review the latest plan before starting more work.");
       return this.send(chat.id, "Resume the accepted plan.", { [planAdmission]: run.planTurn, agent: run.agent, keepTitle: true });
     }
     if (run.proactive) {
@@ -3310,6 +3313,7 @@ export class Workspace {
       .filter((item) => this.canSend(chat, item));
     return this.submit(chat.id, message.text, {
       attachments,
+      ...(run.planTurn && run.agent && { agent: run.agent }),
       promptTags: message.promptTags,
       quote: message.quote,
       author: message.author,
@@ -3736,6 +3740,7 @@ export class Workspace {
     // Prewarming and side questions also open a session. Never park one while it is opening.
     return this.locked(chatId, () => {
       idle();
+      if (action === "reset") leavePlan(chat);
       changeMainContext(chat, action, value);
       this.inbox.recover();
       this.recordCacheBreak(chat, "new_session");

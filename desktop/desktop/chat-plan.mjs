@@ -121,13 +121,13 @@ export function planCommand(ws, chat, text, options) {
     return;
   }
   const request = command && text.replace(PLAN_COMMAND, "").trim();
-  if (request !== "off") {
+  const off = command && /^off$/i.test(request);
+  if (!off) {
     assertOwner(ws, chat);
     if (chat.chatGoal?.status === "active") throw new Error("Pause the goal before starting a plan.");
   }
-  if (command && (!request || request === "off")) {
+  if (command && (!request || off)) {
     if (options.attachments?.length || options.mentions?.length || options.quote) throw new Error("Include your plan request with the attachment or quote.");
-    const off = request === "off";
     if (off) {
       leavePlan(chat);
       if (chat.mode === "plan") chat.mode = "default";
@@ -156,6 +156,7 @@ export function startPlanTurn(chat, run) {
     if (chat.mode === "plan") chat.mode = "default";
     setStatus(chat, source.surfaceId, "active", source.revision);
   } else {
+    // Keep planning armed if the first draft fails, including for queued follow-ups.
     chat.planning = source?.surfaceId ?? true;
     if (source) setStatus(chat, source.surfaceId, "revising", source.revision);
   }
@@ -194,12 +195,22 @@ export function finishPlanDraft(ws, chat, run, bot, text) {
 export function settlePlanTurn(chat, run) {
   if (!chat || !run.planTurn) return;
   const { kind, source } = run.planTurn;
-  if (kind === "draft" && chat.planning === true && run.status !== "Completed") delete chat.planning;
   if (kind === "revise" && chat.planning === source.surfaceId) setStatus(chat, source.surfaceId, "draft", source.revision);
   if (kind !== "implement" || chat.acceptedPlan?.surfaceId !== source.surfaceId || chat.acceptedPlan.revision !== source.revision) return;
   const status = run.status === "Completed" && !run.stoppedOpen && !run.failures?.length ? "done" : "paused";
   chat.acceptedPlan = { ...chat.acceptedPlan, status };
   setStatus(chat, source.surfaceId, status, source.revision);
+}
+
+export function assertPlanRetry(ws, chat, run) {
+  assertOwner(ws, chat);
+  const { kind, source } = run.planTurn;
+  const accepted = chat.acceptedPlan;
+  const matches = (kind === "draft" && chat.planning === true) ||
+    (kind === "revise" && chat.planning === source.surfaceId && locate(chat, chat.planning)?.surface.hostPlan.revision === source.revision) ||
+    (kind === "implement" && !chat.planning && accepted?.status === "paused" && accepted.surfaceId === source.surfaceId && accepted.revision === source.revision);
+  if (!matches || run.status === "Completed" || ws.active.has(chat.id) || ws.isCompacting(chat.id) || chat.chatGoal?.status === "active")
+    throw new Error("Review the latest plan before starting more work.");
 }
 
 export function handlePlanAction(ws, chat, target, action, actor) {
