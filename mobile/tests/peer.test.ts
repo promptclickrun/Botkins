@@ -492,6 +492,39 @@ async function startPeerFollow(t: TestContext, adapter = weriftAdapter()) {
   return { ...fixture, client, session, fallback };
 }
 
+test("a share started during peer negotiation waits for proof; cancelling another share leaves the handshake alone", async t => {
+  const { link, fetcher } = await setupHost();
+  const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
+  const client = new LinkClient(paired, {
+    fetch: fetcher, peer: { adapter: weriftAdapter(), pingMs: 0 }, onParts() {}, onState() {},
+  });
+  const gate = Promise.withResolvers<void>();
+  const connect = PeerClient.connect.bind(PeerClient);
+  t.mock.method(PeerClient, "connect", async (options: Parameters<typeof connect>[0]) => {
+    await gate.promise;
+    return connect(options);
+  });
+  t.after(async () => { gate.resolve(); client.stop(); await link.stop(); });
+  client.start();
+  await until(() => client.peerState === "connecting", "peer negotiation");
+  const source = {
+    name: "clip.mov", size: 26 * 1024 * 1024, uploadId: crypto.randomUUID(),
+    async read() { assert.fail("no file reads before proof"); }, encode() { assert.fail(); },
+  };
+  const controller = new AbortController();
+  const cancelled = assert.rejects(client.uploadFile({ ...source, signal: controller.signal }), { name: "AbortError" });
+  await tick();
+  controller.abort();
+  await cancelled;
+  const firstRead = new Error("reached the file");
+  const waiting = assert.rejects(client.uploadFile({ ...source, async read() {
+    assert.equal(client.transport, "peer");
+    throw firstRead;
+  } }), error => error === firstRead);
+  gate.resolve();
+  await waiting;
+});
+
 test("large uploads wait through peer pressure and loss, then resume on LAN without relaying a part", async t => {
   const { client, link, relay, net } = await startPeerFollow(t);
   const size = 25 * 1024 * 1024 + 1;

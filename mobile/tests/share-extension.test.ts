@@ -3,12 +3,50 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { act, createElement } from "react";
+import { mount, phoneModule } from "./render-phone";
 import {
   formatSharedMessage,
   parseSharedPayload,
   serializeSharePairings,
   shouldAutoSendSharedPayload,
 } from "../src/features/open/share";
+
+test("Cancel stops a paused Share Sheet handoff before clearing the staged file and prevents a late send", async t => {
+  const order: string[] = [];
+  const bots = [{ id: "bot", name: "Test" }];
+  const state = { parts: { bots } };
+  const result = Promise.withResolvers<{ path: string }>();
+  const { default: OpenShare } = phoneModule("../src/features/open/OpenShare", {
+    "react-native": { View: "View", TextInput: "TextInput" },
+    "expo-router": { router: { replace: () => order.push("dismiss") }, useLocalSearchParams: () => ({ id: "share" }) },
+    "lucide-react-native": { Check: "Check", Film: "Film" },
+    "../../../modules/botkins-activity": { Activities: {
+      readShare: async () => JSON.stringify({ id: "share", botId: "bot", attachments: [{ name: "clip.mov", kind: "video", uri: "file:///clip.mov" }] }),
+      clearShare: async () => order.push("clear"),
+    } },
+    "@/features/chat/uploads": { upload: (_uri: string, _name: string, { signal, onPaused }) => {
+      signal.addEventListener("abort", () => order.push("abort"));
+      onPaused(true);
+      return result.promise;
+    } },
+    "@/features/home/homeBot": { homeBots: () => bots, homeChat: () => ({ id: "chat" }) },
+    "@/state/hooks": { useBots: () => bots, useChats: () => [], useCan: () => true, useCapability: () => true, useOnline: () => true },
+    "@/state/link": { api: { send: () => order.push("send") }, attempt: value => value },
+    "@/state/store": { useApp: Object.assign(read => read(state), { getState: () => state }), showToast: () => order.push("error") },
+    "@/state/unified": {}, "./opening": { whenSynced: async () => true },
+    "@/ui": { useTheme: () => ({ colors: {}, type: {} }), radius: {}, space: {}, Loading: "Loading", Page: "Page", Label: "Label", Group: "Group", Row: "Row", BotAvatar: "BotAvatar", Button: "Button", T: "T" },
+  });
+  const screen = await mount(createElement(OpenShare));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  assert.match(root.findByType("T").props.children, /Waiting for a direct connection/);
+  const cancel = root.findByProps({ title: "Cancel" });
+  assert.ok(!cancel.props.disabled);
+  await act(async () => cancel.props.onPress());
+  await act(async () => result.resolve({ path: "late.mov" }));
+  assert.deepEqual(order, ["abort", "clear", "dismiss"]);
+});
 
 test("parseSharedPayload parses links, text, context note, and attachments safely", () => {
   assert.equal(parseSharedPayload(null), null);

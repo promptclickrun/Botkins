@@ -860,16 +860,20 @@ export class LinkClient {
     for (const wake of this.directWaiters) wake();
   }
 
-  private waitForDirect(signal?: AbortSignal) {
+  /** A new upload waits only for current connection attempts. A paused one waits for reconnection. */
+  private waitForDirect(signal?: AbortSignal, preflight?: Session) {
     return new Promise<void>(resolve => {
-      const done = () => {
-        this.directWaiters.delete(done);
-        signal?.removeEventListener("abort", done);
+      const check = () => {
+        const connected = this.transport === "direct" || this.transport === "peer";
+        const pending = !preflight || this.probing?.session === preflight || this.peerNegotiating?.session === preflight;
+        if (!connected && pending && !signal?.aborted && this.lifetime && this.state !== "revoked") return;
+        this.directWaiters.delete(check);
+        signal?.removeEventListener("abort", check);
         resolve();
       };
-      this.directWaiters.add(done);
-      signal?.addEventListener("abort", done);
-      if (signal?.aborted || !this.lifetime || this.state === "revoked" || this.transport === "direct" || this.transport === "peer") done();
+      this.directWaiters.add(check);
+      signal?.addEventListener("abort", check);
+      check();
     });
   }
 
@@ -1026,6 +1030,8 @@ export class LinkClient {
       else if (error instanceof Error && error.name === "AbortError") count("linkPeerTimeouts");
       else count("linkPeerSetupFailures");
       this.backOffPeer(error instanceof PeerDisabledError);
+    } finally {
+      this.wakeUploads();
     }
   }
 
@@ -1226,7 +1232,8 @@ export class LinkClient {
    */
   async probeDirect(backOff = true): Promise<boolean> {
     const seen = this.session;
-    if (!this.running || this.resting || !seen || this.probing?.session === seen || routeOf(seen) !== "relay") return false;
+    // Shortcuts open a session for individual calls without starting a background follow.
+    if (!this.lifetime || (backOff && !this.running) || this.resting || !seen || this.probing?.session === seen || routeOf(seen) !== "relay") return false;
     const probe = { session: seen, controller: new AbortController() };
     this.probing = probe;
     const current = () => !probe.controller.signal.aborted && this.probing === probe && this.session === seen && !this.opening;
@@ -1254,8 +1261,9 @@ export class LinkClient {
     } finally {
       if (this.probing === probe) {
         this.probing = null;
-        if (this.session === seen && !this.resting) this.scheduleProbe();
+        if (this.running && this.session === seen && !this.resting) this.scheduleProbe();
       }
+      this.wakeUploads();
     }
   }
 
@@ -1519,7 +1527,10 @@ export class LinkClient {
       check();
       if (!session.directUploads) throw new LinkError("remote", UPDATE_UPLOAD_HOST);
       if (isRelayHost(session.host) && !this.peerFor(session)) {
-        await this.probeDirect(false);
+        // Join any existing probe or peer negotiation. Cancelling this upload must not
+        // cancel the connection another call is waiting for.
+        void this.probeDirect(false);
+        await this.waitForDirect(signal, session);
         check();
         if (this.transport !== "direct" && this.transport !== "peer") throw new LinkError("remote", DIRECT_REQUIRED);
       }
