@@ -4,6 +4,7 @@ import { act, createElement as el, useState } from "react";
 import { useApp } from "../src/state/store";
 import { scopeId } from "../src/state/unified";
 import { rowTop } from "../src/features/home/strip";
+import { EDGE_SWIPE } from "../src/ui/edgeSwipe";
 import { mount, phoneModule } from "./render-phone";
 
 for (const inboxPinView of ["half", "full"]) test(`Inbox ${inboxPinView} chat resolves only this viewer’s Main and does not create offline`, async t => {
@@ -71,11 +72,12 @@ test("an open Inbox sheet never follows a raw chat ID into another computer or v
   assert.ok(tree.findByType("Unavailable"));
 });
 
-async function mountedSheet(t, initiallyExpanded = false, inset = 44) {
+async function mountedSheet(t, initiallyExpanded = false, inset = 44, { platform = "ios", rtl = false, history = true, reduced = false } = {}) {
   const events = [];
   let insets = { top: inset, left: 0, right: 0, bottom: 20 };
   const ui = { space: { xs: 4, sm: 8 }, radius: { xl: 28 }, Glass: "Glass", Tap: "Tap", IconButton: "IconButton", useTheme: () => ({ colors: {} }) };
   let keyboard = false;
+  let focused = true;
   // Keep shared values across React renders. Sample a timing animation before it reaches
   // its destination, using the actual worklet style, not a copy of the layout math.
   const clocks = [];
@@ -95,15 +97,18 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44) {
   const { InboxChatSheet } = phoneModule("../src/features/chat/InboxChatSheet", {
     "@/ui": ui,
     "@/features/home/strip": { rowTop },
-    "expo-router": { router: { back: () => events.push("back"), canGoBack: () => true }, useIsFocused: () => true },
+    "expo-router": {
+      router: { back: () => events.push("back"), canGoBack: () => history, replace: path => events.push(path) },
+      useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }),
+    },
     "lucide-react-native": { X: "X", Maximize2: "Maximize2" },
-    "react-native": { View: "View", StyleSheet: {}, useWindowDimensions: () => ({ height: 800 }), Keyboard: { dismiss: () => events.push("dismiss") } },
+    "react-native": { View: "View", StyleSheet: {}, I18nManager: { isRTL: rtl }, Platform: { OS: platform }, useWindowDimensions: () => ({ height: 800, width: 390 }), Keyboard: { dismiss: () => events.push("dismiss") } },
     "react-native-gesture-handler": { GestureDetector: "Detector", usePanGesture: config => config },
-    "react-native-reanimated": { View: "AnimatedView", useSharedValue, withTiming: to => ({ to }), useAnimatedStyle: fn => fn, useReducedMotion: () => false },
+    "react-native-reanimated": { View: "AnimatedView", useSharedValue, withTiming: to => ({ to }), useAnimatedStyle: fn => fn, useReducedMotion: () => reduced },
     "react-native-worklets": { scheduleOnRN: fn => fn() },
     "react-native-keyboard-controller": { useKeyboardState: selector => selector({ isVisible: keyboard }) },
     "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
-  });
+  }, platform);
   let mounts = 0;
   function Chat({ header }) {
     const [state] = useState(() => ({ instance: ++mounts, draft: "", scroll: 0, stream: [] }));
@@ -116,7 +121,16 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44) {
   assert.ok(tree.findByType("Glass").findByType("Title"));
   const state = () => tree.findByType("Chat").props.state;
   Object.assign(state(), { draft: "Still typing", scroll: 714, stream: ["part"] });
-  const gesture = () => tree.findByType("Detector").props.gesture;
+  const headerDetector = () => tree.findAllByType("Detector").find(node => node.props.gesture.activeOffsetY);
+  const gesture = () => headerDetector().props.gesture;
+  const edge = () => tree.findAllByType("Detector").find(node => node.props.gesture.activeOffsetX)?.props.gesture;
+  const setFocus = value => act(async () => { focused = value; screen.root.update(render()); });
+  const swipe = (translationX, velocityX = 0, canceled = false) => act(async () => {
+    const event = { translationX, velocityX, canceled };
+    const pan = edge();
+    pan.onUpdate?.(event);
+    pan.onDeactivate(event);
+  });
   const move = translationY => {
     gesture().onActivate?.({});
     gesture().onUpdate({ translationY });
@@ -138,14 +152,58 @@ async function mountedSheet(t, initiallyExpanded = false, inset = 44) {
   const setInsets = next => act(async () => { insets = next; screen.root.update(render()); });
   const headerInsets = () => {
     const style = tree.findByType("AnimatedView").props.style.at(-1)();
-    const header = tree.findByType("Detector").findByType("View");
+    const header = headerDetector().findByType("View");
     assert.deepEqual(header.children.map(child => child.type), ["Glass"], "no grabber or spacer above the draggable bar");
     assert.equal(header.findByProps({ label: "Close chat" }).props.size, 44);
     const { paddingTop = 0, paddingLeft, paddingRight } = header.props.style;
     return [style.marginTop + style.paddingTop + paddingTop, paddingLeft, paddingRight];
   };
-  return { events, expand, drag, state, frame, move, setKeyboard, setInsets, headerInsets };
+  return { events, expand, drag, state, frame, move, setKeyboard, setInsets, headerInsets, edge, swipe, setFocus };
 }
+
+for (const full of [false, true]) test(`a leading-edge swipe closes only the top ${full ? "full" : "compact"} chat`, async t => {
+  const { edge, events, swipe, frame, state, setKeyboard, setFocus } = await mountedSheet(t, full);
+  const before = state();
+  assert.ok(edge()?.enabled, "the whole chat sheet accepts an edge swipe");
+  assert.deepEqual(edge().hitSlop, { left: 0, width: EDGE_SWIPE.ZONE });
+  assert.equal(edge().activeOffsetX, EDGE_SWIPE.ACTIVATE_X);
+  assert.deepEqual(edge().failOffsetY, [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y]);
+  await swipe(24);
+  await swipe(140, 750, true);
+  await swipe(-120, -800);
+  assert.deepEqual(frame(1), [full ? 0 : 240, 800]);
+  assert.equal(state(), before);
+  assert.equal(state().draft, "Still typing");
+  const pending = edge();
+  await setFocus(false);
+  assert.equal(edge().enabled, false);
+  pending.onDeactivate({ translationX: 150, velocityX: 0, canceled: false });
+  assert.deepEqual(events, [], "a covered sheet cannot pop the chat above it");
+  await setFocus(true);
+  await setKeyboard(true);
+  await swipe(full ? 24 : 95, full ? 650 : 0);
+  await swipe(120);
+  assert.deepEqual(events, ["dismiss", "back"]);
+});
+
+test("the chat edge mirrors in RTL, respects Reduce Motion and uses the same no-history fallback as Close", async t => {
+  const { edge, events, frame, swipe } = await mountedSheet(t, true, 44, { rtl: true, reduced: true, history: false });
+  assert.deepEqual(edge().hitSlop, { right: 0, width: EDGE_SWIPE.ZONE });
+  assert.equal(edge().activeOffsetX, -EDGE_SWIPE.ACTIVATE_X);
+  edge().onUpdate?.({ translationX: -60 });
+  assert.deepEqual(frame(1), [0, 800]);
+  await swipe(120);
+  assert.deepEqual(events, []);
+  await swipe(-100);
+  assert.deepEqual(events, ["dismiss", "/"]);
+});
+
+test("Android keeps the OS back gesture and can still drag the chat header down", async t => {
+  const { edge, events, drag } = await mountedSheet(t, true, 44, { platform: "android" });
+  assert.ok(!edge()?.enabled);
+  await drag(120);
+  assert.deepEqual(events, ["dismiss", "back"]);
+});
 
 test("the chat header clears the Dynamic Island throughout expansion without a handle row", async t => {
   const { headerInsets, move, drag, frame } = await mountedSheet(t, false, 62);
