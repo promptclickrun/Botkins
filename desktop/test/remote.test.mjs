@@ -5,7 +5,7 @@
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { Workspace } from "./starter.mjs";
@@ -107,10 +107,15 @@ async function host(t, name = "Studio", workingTab) {
     usage: () => ({ days: 30 }),
     startPhonePairing: () => "never from a client",
   };
+  const call = (method, args, { principal } = {}) => {
+    if (method === "artifacts.resolve") return ws.artifacts.resolve(args[0], principal?.memberId);
+    if (method === "artifacts.read") return ws.artifacts.read(args[0], args[1], principal?.memberId);
+    return handlers[method](...args);
+  };
   const link = new LinkHost({
     dir: join(tempDir(t), "link"),
     port: 0,
-    backend: { workingTab, info: () => ({ app: "botkins", version: "9.9.9", platform: process.platform }), capabilities: [REMOTE_HOSTS, ...(workingTab ? ["screen-tab-v1"] : [])], liveContext: (args) => liveContextFor(ws, args), snapshot: () => ws.snapshot(), call: (method, args) => handlers[method](...args), subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)) },
+    backend: { workingTab, info: () => ({ app: "botkins", version: "9.9.9", platform: process.platform }), capabilities: [REMOTE_HOSTS, ...(workingTab ? ["screen-tab-v1"] : [])], liveContext: (args) => liveContextFor(ws, args), snapshot: () => ws.snapshot(), call, subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)) },
   });
   t.after(() => link.stop());
   await link.start();
@@ -225,6 +230,29 @@ test("a team member's window: its own chats, a chat it is invited into, and leav
   await until("the member's own chat", () => chats().includes(mine));
   assert.deepEqual(chats(), [mine]);
   assert.deepEqual(await b.remote.call("chatPeople", [mine]), { createdBy: me, invited: [] });
+
+  // A member's download checks every chunk against the version resolved in chat.
+  const path = join(tempDir(t), "report.pdf");
+  writeFileSync(path, "first");
+  const sent = a.ws.artifacts.record(path, { botId: "pip", chatId: mine, source: "media", time: 10 });
+  const readReport = async () => {
+    const { items } = await b.remote.call("artifacts.resolve", [{ chatId: mine, paths: [path] }]);
+    const chunk = await b.remote.call("artifacts.read", [sent.id, { length: 5 }]);
+    assert.ok(items[0].version);
+    assert.equal(chunk.artifact.version, items[0].version);
+    assert.equal(chunk.artifact.path, "");
+    assert.equal(chunk.artifact.botId, "");
+    assert.equal(chunk.artifact.chatId, undefined);
+    return chunk;
+  };
+  const original = await readReport();
+  assert.equal(original.artifact.version, sent.version);
+  writeFileSync(path, "other");
+  utimesSync(path, 1000, 1000);
+  const replacement = await readReport();
+  assert.notEqual(replacement.artifact.version, original.artifact.version);
+  assert.equal(Buffer.from(replacement.data, "base64").toString(), "other");
+
   // In their own chat the member may invite: here, the owner.
   assert.deepEqual(await b.remote.call("inviteToChat", [mine, "owner"]), ["owner"]);
   assert.equal(a.link.notifiesOwner(mine), true);

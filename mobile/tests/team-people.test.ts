@@ -510,8 +510,12 @@ test("two members can share a file and edit a wiki page without losing each othe
     const files = await ben.call<any>("projectArtifacts", project.id);
     assert.equal(files.items[0].id, attached.item.id);
     assert.equal(files.items[0].path, "");
+    assert.ok(attached.item.version);
+    assert.equal(files.items[0].version, attached.item.version);
     const read = await ana.call<any>("artifacts.read", attached.item.id, { offset: 0, length: 12 });
     assert.equal(read.data, attached.data.subarray(0, 12).toString("base64"));
+    assert.equal(read.artifact.version, files.items[0].version);
+    assert.equal(read.artifact.chatId, undefined);
     assert.equal(read.artifact.path, "");
     assert.equal(read.artifact.botId, "");
     const saved = await ana.call<any>("saveWikiPage", path, first.content + "\nReady for review.", first.base);

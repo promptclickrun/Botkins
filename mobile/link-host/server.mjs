@@ -3189,8 +3189,11 @@ export class LinkHost extends EventEmitter {
         if (method === "wikiTree") return memberTree(current, answer);
         if (method === "wikiPage" || method === "saveWikiPage") return memberPage(current, answer);
         if (method === "mentionables" && answer?.wiki) return { ...answer, wiki: answer.wiki.filter(p => pageAllowed(current, p.path)) };
-        // Share just the attached file, without the host path, origin chat or bot.
-        const file = ({ id, name, kind, mime, size, time, source }) => ({ id, name, kind, mime, size, time, botId: "", path: "", source });
+        // Keep the version from chat resolution on each chunk, without the host path, origin chat or bot.
+        const file = ({ id, name, kind, mime, size, time, source, version }) => ({
+          id, name, kind, mime, size, time, botId: "", path: "", source,
+          ...(typeof version === "string" && { version }),
+        });
         if (method === "projectArtifacts") return { items: answer.items.filter((item) => item.kind !== "folder").map(file) };
         if (method === "artifacts.read") return { ...answer, artifact: file(answer.artifact) };
       }
