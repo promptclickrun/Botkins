@@ -3,8 +3,8 @@
     "source": "mobile/src/app/inbox-update.tsx",
     "route": "Phone Inbox > While you were away > Update sheet",
     "test": "mobile/tests/brief.test.ts",
-    "action": "Open the mounted feed item, sync its read flag, press Clear and sync its cleared status. Switch computers and remove the item.",
-    "outcome": "One read and one clear. The sheet waits for confirmation, then shows You’re all caught up! for the last update. A different computer or missing item stays unavailable. No chat opens."
+    "action": "Open a feed item during reconnect. Switch computers or revoke access before sync. In Unified, open the secondary computer's update, press Clear and sync its cleared status while the primary reconnects.",
+    "outcome": "No action before the source syncs. Revocation and a switch show unavailable, not a spinner. One read and one clear target the secondary only. The receipt changes from Update cleared to You’re all caught up! once the last computer syncs an empty list. No chat opens."
   },
   {
     "source": "mobile/src/features/home/InboxUpdates.tsx",

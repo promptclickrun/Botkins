@@ -7,7 +7,7 @@ import { inboxUpdates } from "../src/features/home/inbox";
 import { InboxTabPress } from "../src/features/home/inboxTab";
 import { needsYou } from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
-import { rescopeMobileResult, routeMobileCall, scopeId, scopePartsForHost } from "../src/state/unified";
+import { buildUnifiedHostsStatus, rescopeMobileResult, routeMobileCall, scopeId, scopePartsForHost } from "../src/state/unified";
 import { mount, phoneModule } from "./render-phone";
 
 const today = new Date().setHours(0, 0, 0, 0);
@@ -163,28 +163,35 @@ function screens(pool = [], inboxPinView = "half") {
   return { Work: work.default, loadBrief, opened, usePrefs, imports, updates };
 }
 
-test("clearing the last Inbox update confirms an empty live list, not a missing update", async t => {
+const item = { id: "learned", botId: "pip", kind: "feed", title: "Pip learned from recent chats", body: "Updated a skill.", status: "open", read: false, createdAt: today + 10 };
+const parts = { meta: { serverId: "a" }, board: [item], chats: [], tasks: [] };
+const online = { unified: false, pairing: { serverId: "a" }, synced: true, link: "online", parts };
+
+async function mountUpdate(t, initial = online, id = item.id, pool = []) {
   const previous = useApp.getState();
-  const { imports, updates, usePrefs, opened } = screens();
+  const { imports, updates, usePrefs, opened } = screens(pool);
   const calls = [];
-  const item = { id: "learned", botId: "pip", kind: "feed", title: "Pip learned from recent chats", body: "Updated a skill.", status: "open", read: false, createdAt: today + 10 };
-  const other = { ...item, id: "second", title: "A new update" };
-  const parts = { meta: { serverId: "a" }, board: [item], chats: [], tasks: [] };
-  useApp.setState({ unified: false, pairing: { serverId: "a" }, synced: true, link: "online", parts });
   const todayModule = phoneModule("../src/features/today/Today", {
     ...imports, "expo-web-browser": {}, "react-native-reanimated": {}, "@/features/bots/AlertActions": {},
     "../chat/A2uiSurface": { A2uiSurface: "Surface" }, "./GoalWorkspace": {}, "@/features/work/cron": {},
     "@/state/link": { attempt: async p => p, api: { boardAct: async (id, action) => { calls.push([id, action]); } } },
   });
   const Route = phoneModule("../src/app/inbox-update", {
-    ...imports, "expo-router": { useLocalSearchParams: () => ({ id: item.id }) },
+    ...imports, "expo-router": { useLocalSearchParams: () => ({ id }) },
     "@/features/home/InboxUpdates": updates, "@/features/today/Today": todayModule,
     "@/features/home/useInboxViewer": phoneModule("../src/features/home/useInboxViewer", { "./useWorkAccess": imports["@/features/home/useWorkAccess"] }),
   }).default;
+  useApp.setState(initial);
   const screen = await mount(el(Route));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
-  const show = (...board) => act(async () => useApp.setState({ parts: { ...parts, board } }));
   const title = () => screen.root.root.findByType("EmptyState").props.title;
+  return { screen, Route, title, calls, opened, usePrefs };
+}
+
+test("clearing the last Inbox update confirms an empty live list, not a missing update", async t => {
+  const { screen, Route, title, calls, opened, usePrefs } = await mountUpdate(t);
+  const show = (...board) => act(async () => useApp.setState({ parts: { ...parts, board } }));
+  const other = { ...item, id: "second", title: "A new update" };
   const read = { ...item, read: true };
   const cleared = { ...read, status: "cleared" };
   await show(read);
@@ -212,6 +219,55 @@ test("clearing the last Inbox update confirms an empty live list, not a missing 
   assert.equal(title(), "This update is no longer available", "a stale link did not clear anything");
   assert.equal(calls.length, 2, "never mark a different update read");
   assert.deepEqual(opened, []);
+});
+
+test("a revoked or switched computer ends the Inbox update even while unsynced", async t => {
+  const { title, calls } = await mountUpdate(t);
+  await act(async () => useApp.setState({ link: "revoked", synced: false, parts: {} }));
+  assert.equal(title(), "This update is no longer available");
+  await act(async () => useApp.setState({ pairing: { serverId: "b" }, link: "connecting", synced: false }));
+  assert.equal(title(), "This update is no longer available");
+  await act(async () => useApp.setState({ ...online, parts: { ...parts, board: [{ ...item, status: "cleared" }] } }));
+  assert.equal(title(), "This update is no longer available", "returning after access loss does not restore a receipt");
+  assert.deepEqual(calls, [[item.id, "read"]]);
+});
+
+test("opening an Inbox update during reconnect cannot turn a stale row into a clear", async t => {
+  const { title, calls, screen } = await mountUpdate(t, { ...online, synced: false });
+  assert.ok(screen.root.root.findByType("Loading"));
+  await act(async () => useApp.setState({ synced: true, link: "offline" }));
+  assert.equal(title(), "Reconnect to check this update");
+  await act(async () => useApp.setState({ link: "online", pendingBaselines: ["a"] }));
+  assert.ok(screen.root.root.findByType("Loading"));
+  assert.deepEqual(calls, []);
+  await act(async () => useApp.setState({ pendingBaselines: [], parts: { ...parts, board: [{ ...item, status: "cleared" }] } }));
+  assert.equal(title(), "This update is no longer available");
+});
+
+test("a Unified Inbox update waits for its own computer and checks the whole list before reporting caught up", async t => {
+  const id = scopeId("b", item.id);
+  const secondary = { pairing: { serverId: "b" }, synced: false, link: "online", parts: { meta: { serverId: "b" } } };
+  const pool = [online, secondary];
+  const hosts = () => buildUnifiedHostsStatus(pool.map(e => e.pairing), "a", [], new Map(pool.map(e => [e.pairing.serverId, e])));
+  const { screen, title, calls } = await mountUpdate(t, { ...online, unified: true, unifiedHosts: hosts() }, id, pool);
+  assert.ok(screen.root.root.findByType("Loading"));
+  assert.deepEqual(calls, [], "the primary has an item with the same raw ID");
+  const row = { ...item, id, hostId: "b" };
+  secondary.synced = true;
+  await act(async () => useApp.setState({ unifiedHosts: hosts(), pendingBaselines: ["b"], parts: { ...parts, board: [row] } }));
+  assert.deepEqual(calls, [], "a reconnect can still replace the row");
+  await act(async () => useApp.setState({ pendingBaselines: [] }));
+  await act(async () => screen.root.root.findByProps({ title: "Clear" }).props.onPress());
+  assert.deepEqual(calls, [[id, "read"], [id, "clear"]]);
+  await act(async () => useApp.setState({ pendingBaselines: ["a"], parts: { ...parts, board: [{ ...row, status: "cleared" }] } }));
+  assert.equal(title(), "Update cleared");
+  await act(async () => useApp.setState({ pendingBaselines: [] }));
+  assert.equal(title(), "You’re all caught up!");
+  secondary.link = "revoked";
+  secondary.synced = false;
+  secondary.parts = {};
+  await act(async () => useApp.setState({ unifiedHosts: hosts(), parts }));
+  assert.equal(title(), "This update is no longer available");
 });
 
 test("Needs you opens a pending card at its message and reconnects only from the real chat", async (t) => {
