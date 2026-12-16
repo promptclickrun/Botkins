@@ -69,6 +69,7 @@ People who previously configured a second Mac or Linux computer as a full Botkin
 - **Safe transfer & routine de-duplication** (`desktop/desktop/node-convert.mjs`):
   - **Snapshot first**: before moving or deleting anything, Botkins saves a local snapshot under `<data-dir>/node-convert-snapshots/<id>/` (preserving `link/` and `vault.json` outside the snapshot restore path).
   - **Verify before delete**: each moved bot bundle is sent over same-owner encrypted Teamwork in chunked packets (`migrate.begin`/`chunk`/`commit`/`verify`) under the 160 KiB transport cap with per-chunk and whole-bundle SHA-256 verification and item-count read-back. Nothing is removed from the source unless target verification succeeds.
+  - **Shared skills**: bots moving the same skill share one copy on the destination. Each bot keeps its own assignment. A different set of files in the same folder, or the same skill name in another folder, stops the move without replacing the destination's copy.
   - **Routines never run twice**: schedules and timezones are disabled on the source *before* transfer, imported disabled on the target, and activated on the target (`migrate.activate`) only *after* source cleanup finishes. If a transfer fails or is interrupted before source removal, source routines are restored automatically.
   - **Idempotent & resumable**: conversion jobs persist in `workspace.json` (`nodeHost.conversionJobs`) and target imports are keyed by deterministic `transferId`, so re-running after an offline interruption skips completed bots and never creates duplicates.
   - **Vault secrets stay local**: encrypted vault files (`vault.json` / `vault.key`) are never read in plaintext, transmitted over the wire, or logged. Only metadata counts are shown, with a note explaining what stayed behind.
@@ -101,4 +102,3 @@ Another computer signed in to the **same owner profile** can inspect and manage 
 - Offering OS startup / background service installation directly inside the desktop Node Host setup step.
 - Encrypted cross-host vault secret migration (currently vault entries stay encrypted on the original computer with a clear note).
 - Cross-host Task Board creation & creator-bot identity: today's `teamwork-peers` RPC supports `ask_teammate` conversations and `node_*` operations, not remote `task_create`. When a task is dispatched onto a remote host via local CLI/SSH, the local board records `createdBy: "person"` rather than the remote orchestrator bot ID; carrying cross-host creator bot identity (`{ hostId, botId }`) awaits a dedicated cross-host task RPC.
-

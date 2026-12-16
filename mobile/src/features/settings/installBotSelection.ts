@@ -2,16 +2,17 @@ import type { InstallBots, Parts } from "@/link/types";
 import { parseScopedId, SCOPED_PREFIX } from "@/state/unified";
 
 export type InstallChoice = { host?: string; item?: string; bots: InstallBots };
+export type InstallCapability = "install-bots-v1" | "plugins-v1";
 
 // Unified keeps a scoped id for display. Role grants and install calls use this computer's own ids.
-export function installBotSelection(host: string | undefined, parts: Partial<Parts>, choice?: InstallChoice, item?: string) {
+export function installBotSelection(host: string | undefined, parts: Partial<Parts>, choice?: InstallChoice, item?: string, capability: InstallCapability = "install-bots-v1") {
   const nativeId = (id: string) => {
     if (!id.startsWith(SCOPED_PREFIX)) return id;
     const scoped = parseScopedId(id);
     return scoped && scoped.hostId === host ? scoped.rawId : undefined;
   };
   const sameHost = !!host && (!parts.meta?.serverId || parts.meta.serverId === host);
-  const supported = sameHost && parts.meta?.capabilities.includes("install-bots-v1");
+  const supported = sameHost && parts.meta?.capabilities.includes(capability);
   const role = parts.team && "me" in parts.team ? parts.team.me.role : undefined;
   const allowAll = sameHost && ((!role && parts.meta?.you?.kind !== "member") || role?.bots === "all");
   const available = (parts.bots ?? []).flatMap(bot => {

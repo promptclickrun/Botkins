@@ -10,7 +10,7 @@ import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBo
 import { showToast } from "@/state/store";
 import { EmptyState, Field, Label, Loading, Sheet, space } from "@/ui";
 import { shownText } from "@/ui/shownText";
-import { loadPreview, pluginCalls, useComputerKey, usePreview } from "./calls";
+import { loadPreview, PLUGINS_CAPABILITY, pluginCalls, useComputerKey, usePreview } from "./calls";
 import { configValues, type FieldDraft, missingFields } from "./logic";
 import { WhereItGoes } from "./PluginPage";
 
@@ -21,7 +21,7 @@ export default function InstallSheet() {
 function InstallForm() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const preview = usePreview(id)?.preview;
-  const selection = useInstallBots(id);
+  const selection = useInstallBots(id, PLUGINS_CAPABILITY);
   const [drafts, setDrafts] = useState<Record<string, FieldDraft>>({});
   const [busy, setBusy] = useState(false);
 

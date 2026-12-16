@@ -15,7 +15,7 @@ import { useCan, useOnline } from "@/state/hooks";
 import { attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { BotAvatar, Button, EmptyState, Field, Group, IconTile, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
-import { installHref, loadPreview, pluginCalls, updateHref, useComputerKey, useInstalledPlugin, useOlderComputer, usePluginMarketplaces, usePluginsReady, usePreview } from "./calls";
+import { installHref, loadPreview, PLUGINS_CAPABILITY, pluginCalls, updateHref, useComputerKey, useInstalledPlugin, useOlderComputer, usePluginMarketplaces, usePluginsReady, usePreview } from "./calls";
 import { botsLine, byLine, consent, fieldState, hostOf, switchedOff, safeLink, sentToLines, statusLine } from "./logic";
 import { Said, WhatItAdds, Warnings } from "./parts";
 
@@ -115,7 +115,7 @@ export default function PluginPage() {
 function Installed({ plugin, older }: { plugin: InstalledPlugin; older: boolean }) {
   const online = useOnline();
   const canManage = useCan("plugins", "manage");
-  const selection = useInstallBots(plugin.id);
+  const selection = useInstallBots(plugin.id, PLUGINS_CAPABILITY);
   const names = Object.fromEntries(selection.available.map(({ bot, id }) => [id, bot.name]));
   const [busy, setBusy] = useState(false);
   const turn = (on: boolean) => {

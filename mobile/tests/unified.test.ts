@@ -98,6 +98,19 @@ test("the Settings picker sends the chosen computer's native ids through Unified
   }
 });
 
+test("an older plugin host accepts exact plugin recipients without enabling newer install routes", () => {
+  const host = "secondary";
+  const source = sampleParts("legacy");
+  source.meta.capabilities = ["plugins-v1"];
+  const parts = scopePartsForHost(source, host, "Older Mac", "primary");
+  const choice = { host, item: "notes@market", bots: [scopeId(host, "bot-legacy")] };
+  const plugin = () => installBotSelection(host, parts, choice, choice.item, "plugins-v1");
+  assert.deepEqual(plugin().bots, ["bot-legacy"]);
+  assert.equal(installBotSelection(host, parts, choice, choice.item).bots, undefined);
+  parts.meta.capabilities = ["install-bots-v1"];
+  assert.equal(plugin().bots, undefined);
+});
+
 test("mobile scopeId/parseScopedId preserve primary host IDs unscoped and scope secondary hosts reversibly", () => {
   assert.equal(idForHost("host-a", "bot-1", "host-a"), "bot-1");
   const scoped = idForHost("host-b", "bot-1", "host-a");

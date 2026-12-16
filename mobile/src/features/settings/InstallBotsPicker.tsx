@@ -5,21 +5,21 @@ import { hostView } from "@/state/link";
 import { useApp } from "@/state/store";
 import { installHost } from "@/state/unified";
 import { BotAvatar, Group, Label, Row, T } from "@/ui";
-import { installBotSelection, type InstallChoice } from "./installBotSelection";
+import { installBotSelection, type InstallCapability, type InstallChoice } from "./installBotSelection";
 import { useHostView } from "./useFleet";
 
-export function useInstallBots(item?: string) {
+export function useInstallBots(item?: string, capability?: InstallCapability) {
   const host = useApp(installHost);
   const synced = useApp(state => state.synced);
   const { parts, link } = useHostView(host ?? "");
   const [choice, setChoice] = useState<InstallChoice>();
-  const selection = installBotSelection(host, parts, choice, item);
+  const selection = installBotSelection(host, parts, choice, item, capability);
   const online = synced && link === "online";
   const current = () => {
     const state = useApp.getState();
     if (!host || host !== installHost(state) || !state.synced) return false;
     const view = hostView(host);
-    return view.link === "online" && (!selection.bots || !!installBotSelection(host, view.parts, choice, item).bots);
+    return view.link === "online" && (!selection.bots || !!installBotSelection(host, view.parts, choice, item, capability).bots);
   };
   return { ...selection, host, online, current,
     bots: online ? selection.bots : undefined,

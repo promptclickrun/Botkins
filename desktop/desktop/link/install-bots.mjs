@@ -59,6 +59,11 @@ export function sharedSkillOff(state, bot, name) {
   return skillSource(bot, name) === "shared" ? !!bot.skillsOff?.includes(name) : hiddenIndex(state, bot, name, "shared") >= 0;
 }
 
+/** An existing shared copy can be granted without changing its other users or its future defaults. */
+export function grantSharedSkill(state, bot, name) {
+  setSwitch(state, bot, "skillsOff", [name], true);
+}
+
 function setSwitch(state, bot, field, keys, on) {
   const off = new Set(bot[field]);
   for (const key of keys) {
