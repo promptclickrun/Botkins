@@ -1485,7 +1485,8 @@ article:focus-within .msg-actions {
   min-height: 28px;
 }
 .canvas-chip[aria-expanded="true"] {
-  background: var(--active);
+  /* The selected tint is translucent. Keep the messages scrolling underneath out of the label. */
+  background: linear-gradient(var(--active), var(--active)), var(--sunken);
   color: var(--ink);
 }
 .canvas-drawer {

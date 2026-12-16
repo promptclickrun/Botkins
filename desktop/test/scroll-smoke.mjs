@@ -5,13 +5,14 @@
 // reply streams. With no font picked the app reads in the system's face, code in its mono face,
 // and a font saved by an earlier version is kept. Set SCROLL_SHOTS to a folder to save screenshots.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
+import { SqliteWorkspaceStore } from "../desktop/workspace-sqlite.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-scroll-"));
 const shots = process.env.SCROLL_SHOTS;
@@ -23,16 +24,25 @@ process.on("exit", () => rmSync(dir, { recursive: true, force: true, maxRetries:
 delete env.ELECTRON_RUN_AS_NODE;
 const launch = () => _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env, timeout: 300000 });
 const long = { timeout: 120000 };
+const [systemName, systemFamily] = process.platform === "win32" ? ["Segoe UI", /^"Segoe UI"/]
+  : process.platform === "darwin" ? ["San Francisco", /^-apple-system/] : ["System", /^system-ui/];
 
 let app = await launch();
 await atHome(await home(app));
 await app.close();
 
+// The first launch migrates the fixture to SQLite. Only edit it with the window closed.
+function editWorkspace(edit) {
+  const store = new SqliteWorkspaceStore(join(dir, "data"));
+  try {
+    const state = store.load();
+    edit(state);
+    store.save(state);
+  } finally {
+    store.close();
+  }
+}
 // A chat long enough to scroll, in made-up words.
-const file = join(dir, "data", "workspace.json");
-const ws = JSON.parse(readFileSync(file, "utf8"));
-ws.settings.onboarded = true;
-const bot = ws.bots[0];
 const chatId = randomUUID(), now = Date.now();
 const messages = [], runs = [];
 for (let i = 1; i <= 14; i++) {
@@ -47,9 +57,11 @@ for (let i = 1; i <= 14; i++) {
   });
   runs.unshift({ id: runId, chatId, title: `Question ${i}`, time: now - (15 - i) * 60000, status: "Completed", detail: "" });
 }
-ws.chats.unshift({ id: chatId, botId: bot.id, title: "Garden plan", time: now, established: false, messages });
-ws.runs.unshift(...runs);
-writeFileSync(file, JSON.stringify(ws));
+editWorkspace(ws => {
+  ws.settings.onboarded = true;
+  ws.chats.unshift({ id: chatId, botId: ws.bots[0].id, title: "Garden plan", time: now, established: false, messages });
+  ws.runs.unshift(...runs);
+});
 
 const errors = [];
 let page;
@@ -103,7 +115,7 @@ try {
     block: getComputedStyle(document.querySelector("article.assistant pre code, article.assistant pre")).fontFamily,
   }));
   console.log("Fonts: " + JSON.stringify(families));
-  for (const family of [families.body, families.text]) assert.match(family, process.platform === "win32" ? /^"Segoe UI"/ : /^-apple-system/);
+  for (const family of [families.body, families.text]) assert.match(family, systemFamily);
   for (const family of [families.code, families.block]) assert.match(family, /^ui-monospace/);
 
   // ---- At the bottom: no button, and it is out of the tab order.
@@ -193,13 +205,13 @@ try {
   await back();
   await entry.fill("");
 
-  // ---- Settings › Appearance: San Francisco is the font chosen on a fresh folder.
+  // ---- Settings › Appearance: the system font is chosen on a fresh folder.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Appearance", exact: true }).click();
   const fontChoice = settings.getByLabel("Font", { exact: true });
   assert.equal(await fontChoice.inputValue(), "system");
-  assert.equal(await fontChoice.locator("option:checked").textContent(), process.platform === "win32" ? "Segoe UI" : "San Francisco");
+  assert.equal(await fontChoice.locator("option:checked").textContent(), systemName);
   await fontChoice.scrollIntoViewIfNeeded();
   await shot("6-settings-font-system-light");
   await page.keyboard.press("Escape");
@@ -219,12 +231,11 @@ try {
 }
 
 // ---- A font saved by an earlier version (no fontPicked) is the person's choice and is kept.
-{
-  const saved = JSON.parse(readFileSync(file, "utf8"));
-  saved.settings.appearance = { ...saved.settings.appearance, font: "georgia" };
+const savedFont = process.platform === "linux" ? "lora" : "georgia";
+editWorkspace(saved => {
+  saved.settings.appearance = { ...saved.settings.appearance, font: savedFont };
   delete saved.settings.appearance.fontPicked;
-  writeFileSync(file, JSON.stringify(saved));
-}
+});
 app = await launch();
 try {
   page = await home(app);
@@ -232,12 +243,12 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 830));
   await atHome(page);
   const appearance = (await page.evaluate(() => window.botkins.snapshot())).settings.appearance;
-  assert.deepEqual([appearance.font, appearance.fontPicked], ["georgia", true]);
-  await page.locator('html[data-font="georgia"]').waitFor(long);
+  assert.deepEqual([appearance.font, appearance.fontPicked], [savedFont, true]);
+  await page.locator(`html[data-font="${savedFont}"]`).waitFor(long);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   await expect(page.locator("article.assistant")).toHaveCount(14, long);
-  assert.match(await page.evaluate(() => getComputedStyle(document.querySelector("article.assistant p")).fontFamily), /Georgia/);
-  await shot("7-saved-georgia-kept-light");
+  assert.ok((await page.evaluate(() => getComputedStyle(document.querySelector("article.assistant p")).fontFamily)).toLowerCase().includes(savedFont));
+  await shot(`7-saved-${savedFont}-kept-light`);
   assert.deepEqual(errors, [], "no errors on the page");
   console.log("A font saved before is kept; with none, the app reads in the system's face.");
   console.log("scroll smoke: ok." + (shots ? " Screenshots in " + shots : ""));
