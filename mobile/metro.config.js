@@ -1,5 +1,9 @@
 const path = require("path");
+const { execFileSync } = require("node:child_process");
 const { getDefaultConfig } = require("expo/metro-config");
+
+// Release and local builds can reuse node_modules. Refresh the offline editor before Metro indexes assets.
+execFileSync(process.execPath, ["../desktop/scripts/build-pdf-editor.mjs", "--mobile"], { cwd: __dirname, stdio: "inherit" });
 
 const config = getDefaultConfig(__dirname);
 

@@ -115,20 +115,24 @@ function PdfView({ request, using, dirty, changed, tab }: { request: PdfRequest;
     const onMessage = (event: MessageEvent) => {
       if (!fromFrame(event, frame.current?.contentWindow)) return;
       const message = editorMessage(event.data);
-      const fail = (text: string) => {
+      const cancelExport = (text = "") => {
         pending.current = null;
         afterSave.current = false;
         setBusy(null);
         setNote(text);
       };
       if (!message) {
-        if (pending.current) fail("The PDF export was incomplete. Try again.");
+        if (pending.current) cancelExport("The PDF export was incomplete. Try again.");
         return;
       }
       switch (message.type) {
         case "ready":
           frameReady.current = true;
           if (sent.current) {
+            cancelExport();
+            setPdfDirty(false);
+            setSaved(false);
+            setAsking(null);
             setProblem("The PDF editor stopped. Reopen the file to continue.");
             setPhase("error");
             return;
@@ -147,21 +151,21 @@ function PdfView({ request, using, dirty, changed, tab }: { request: PdfRequest;
           if (message.dirty) { setSaved(false); setNote(""); }
           break;
         case "error":
-          if (pending.current) fail(message.message);
+          if (pending.current) cancelExport(message.message);
           else { setProblem(message.message); setPhase("error"); }
           break;
         case "start":
-          try { pending.current?.start(message.size); } catch (e) { fail((e as Error).message); }
+          try { pending.current?.start(message.size); } catch (e) { cancelExport((e as Error).message); }
           break;
         case "chunk":
-          try { pending.current?.chunk(message.data); } catch (e) { fail((e as Error).message); }
+          try { pending.current?.chunk(message.data); } catch (e) { cancelExport((e as Error).message); }
           break;
         case "end": {
           const exporting = pending.current;
           if (!exporting) break;
           pending.current = null;
           let bytes: Uint8Array;
-          try { bytes = exporting.end(); } catch (e) { fail((e as Error).message); break; }
+          try { bytes = exporting.end(); } catch (e) { cancelExport((e as Error).message); break; }
           void deliver(exporting.action, bytes);
           break;
         }
@@ -210,7 +214,7 @@ function PdfView({ request, using, dirty, changed, tab }: { request: PdfRequest;
   };
 
   const close = () => { if (!busy) dirty ? setAsking("close") : closePdf(); };
-  const elsewhere = using !== "local" || item.id.startsWith("rh~");
+  const elsewhere = !local && ((using !== "local" && using !== "unified") || item.id.startsWith("rh~"));
   const external = () => {
     if (using !== request.host) return setNote("Switch back to the original computer to open this PDF.");
     const work = elsewhere ? window.botkins.artifactCopy(item.id, "open") : window.botkins.openChatPath(item.path, "open");

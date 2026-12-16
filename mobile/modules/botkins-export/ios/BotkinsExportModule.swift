@@ -19,6 +19,7 @@ public final class BotkinsExportModule: Module {
     AsyncFunction("savePdfCopy") { (uri: String, promise: Promise) in
       guard self.copyPicker == nil,
             let presenter = self.appContext?.utilities?.currentViewController(), presenter.viewIfLoaded?.window != nil,
+            presenter.presentedViewController == nil, !presenter.isBeingDismissed,
             let source = URL(string: uri), source.isFileURL, source.pathExtension.lowercased() == "pdf",
             let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
             source.resolvingSymlinksInPath().path.hasPrefix(cache.appendingPathComponent("pdf-copies").resolvingSymlinksInPath().path + "/"),

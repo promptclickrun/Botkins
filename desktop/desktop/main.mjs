@@ -117,6 +117,7 @@ let updateQuit = false;
 let pdfDirty = false;
 function allowPdfDiscard() {
   if (!pdfDirty || !win || win.isDestroyed()) return true;
+  if (!win.isVisible() || win.isMinimized()) showWindow();
   return dialog.showMessageBoxSync(win, {
     type: "warning", message: "Discard unsaved PDF changes?", detail: "Save a copy first to keep your edits.",
     buttons: ["Keep editing", "Discard changes"], defaultId: 0, cancelId: 0,

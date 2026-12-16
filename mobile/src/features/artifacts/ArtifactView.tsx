@@ -367,19 +367,16 @@ function FileViewer({ artifact, kind, pdf }: { artifact: Artifact; kind: Preview
     </>} />
   );
 
-  if (!wanted)
-    return (
+  if (!wanted || state?.error || !state?.uri || pdf) {
+    const pending = !wanted || state?.error ? (
       <View style={{ flex: 1, justifyContent: "center" }}>
-        <EmptyState icon={Download} title={sizeWords(artifact.size)} action="Download" onAction={() => setAsked(true)} />
+        {!wanted
+          ? <EmptyState icon={Download} title={sizeWords(artifact.size)} action="Download" onAction={() => setAsked(true)} />
+          : <EmptyState icon={CircleAlert} title="Couldn't download this file" text={state?.error} action="Try again" onAction={() => setTries((n) => n + 1)} />}
       </View>
-    );
-  if (state?.error)
-    return (
-      <View style={{ flex: 1, justifyContent: "center" }}>
-        <EmptyState icon={CircleAlert} title="Couldn't download this file" text={state.error} action="Try again" onAction={() => setTries((n) => n + 1)} />
-      </View>
-    );
-  if (!state?.uri || pdf) return <Fetching artifact={artifact} progress={state?.progress ?? 0} />;
+    ) : <Fetching artifact={artifact} progress={state?.progress ?? 0} />;
+    return pdf ? <Page title={artifact.name} scroll={false}>{pending}</Page> : pending;
+  }
   if (kind === "image") return <Zoomable uri={state.uri} name={artifact.name} />;
   if (kind === "video") {
     return <NativeVideo id={artifact.id} uri={state.uri} name={artifact.name} active autoPlay={false} inline={false} contentFit="contain" style={{ flex: 1, borderRadius: radius.md }} />;

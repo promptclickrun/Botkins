@@ -714,7 +714,7 @@ function ChatViewBody({
   }, [paneBeside, onPaneBeside]);
   useEffect(() => () => onPaneBeside?.(false), [onPaneBeside]);
   // Switching threads restores the full canvas. Resizing the same thread keeps its current view.
-  useEffect(() => { setPaneChat(undefined); setFocusStudio(false); }, [chat.id]);
+  useEffect(() => { setPaneChat(undefined); setFocusStudio(false); setPreview(undefined); }, [chat.id]);
   const showPane = (open: boolean) => setPaneChat(open ? chat.id : undefined);
   // The person opens or closes the pane: the app hears of it, so a bot doesn't open it again this turn.
   const toggleSide = () => {

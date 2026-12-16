@@ -29,6 +29,7 @@ const place = button("place");
 let drawing: number | undefined;
 let busy = false;
 let revision = 0;
+let inputRevision = 0;
 let exported = -1;
 let lastCopy: Uint8Array | undefined;
 let dirty = false;
@@ -247,7 +248,10 @@ function configure(api: Viewer, readOnly: boolean) {
   // An active form field may not commit until blur. Guard a back gesture while typing, too.
   container.addEventListener("input", event => {
     const field = event.composedPath()[0];
-    if (field instanceof HTMLElement && (field.isContentEditable || api.get("form").getFocusedField())) changed();
+    if (field instanceof HTMLElement && (field.isContentEditable || api.get("form").getFocusedField())) {
+      inputRevision++;
+      changed();
+    }
   });
   api.documents.onUnsavedChangesChanged(event => { if (event.hasUnsavedChanges) changed(); });
   tools.hidden = false;
@@ -312,14 +316,15 @@ async function exportCopy(api: Viewer) {
   if (api.get("annotation").stamps.isArmed()) return fail("Place the mark on the page or cancel it before exporting.");
   busy = true;
   try {
-    // Download flushes the text editor and form writes. It also resets the SDK's dirty
-    // flag, but sharing or cancelling a picker must not discard our unsaved state.
-    // Never consult the cache before the document has drained pending annotation writes.
+    // A download commits existing edits, which also advances revision. Input typed during the
+    // download may still be in a focused field, invisible to the SDK's unsaved-changes flag.
+    const target = inputRevision;
     const snapshot = await api.documents.download();
-    const bytes = lastCopy && exported === revision && !api.documents.get()?.hasUnsavedChanges ? lastCopy : snapshot;
-    exported = api.documents.get()?.hasUnsavedChanges ? -1 : revision;
-    if (bytes.byteLength > 128 * 1024 * 1024) return fail("The edited PDF exceeds the 128 MB export limit.");
-    lastCopy = exported >= 0 ? bytes : undefined;
+    if (snapshot.byteLength > 128 * 1024 * 1024) return fail("The edited PDF exceeds the 128 MB export limit.");
+    const current = target === inputRevision && !api.documents.get()?.hasUnsavedChanges;
+    const bytes = current && exported === revision && lastCopy ? lastCopy : snapshot;
+    exported = current ? revision : -1;
+    lastCopy = current ? bytes : undefined;
     send({ type: "start", size: bytes.length });
     const chunk = 96 * 1024;
     for (let offset = 0; offset < bytes.length; offset += chunk) {

@@ -86,8 +86,15 @@ class BotkinsExportModule : Module() {
         val resolver = appContext.throwingActivity.contentResolver
         appContext.mainQueue.launch(Dispatchers.IO) {
           try {
-            val stream = checkNotNull(resolver.openOutputStream(destination, "wt"))
-            stream.use { out -> source.inputStream().use { input -> check(input.copyTo(out) == source.length()) } }
+            // Some document providers support only plain write mode for a newly created file.
+            val stream = try {
+              resolver.openOutputStream(destination, "wt")
+            } catch (_: IllegalArgumentException) {
+              resolver.openOutputStream(destination, "w")
+            } catch (_: UnsupportedOperationException) {
+              resolver.openOutputStream(destination, "w")
+            }
+            checkNotNull(stream).use { out -> source.inputStream().use { input -> check(input.copyTo(out) == source.length()) } }
             promise.resolve(true)
           } catch (e: Exception) {
             promise.reject("ERR_SAVE_PDF", "Couldn't save the PDF. Choose another destination.", e)
