@@ -8,6 +8,7 @@ import test from "node:test";
 import { tempDir } from "./fake-copilot.mjs";
 import { RemoteHosts } from "../desktop/remotehosts.mjs";
 import { DICTATION_SWITCHED, remoteWindow } from "../desktop/remote-window.mjs";
+import { scopeId } from "../desktop/unified-hosts.mjs";
 import { NOT_SELECTED, PENDING_GONE, SWITCHED } from "../desktop/remote-live.mjs";
 
 const CHAT = "chat-same-id";
@@ -102,6 +103,26 @@ function computers(t, { live = { "host-a": gemini("voice-A"), "host-b": gemini("
   return { remote, sent, told, posted, local, ipc, use, view, destinations, uploads, here };
 }
 const toB = (sent) => sent.filter((s) => s.host === "host-b");
+
+test("plan decisions stay on the rendered computer and ignore late results after switching", async () => {
+  const sent = [];
+  const remote = {
+    selection: 3, isUnified: () => true, inUse: () => null,
+    bindHost: id => ({ capabilities: ["chat-plan-v1"], still: () => true, call: (_, args) => { sent.push([id, ...args]); return "saved"; } }),
+  };
+  const view = remoteWindow({ remote, host: { window: {} }, local: () => assert.fail("not local") });
+  const request = { name: "plan_save" };
+  const guard = { selection: 3, unified: true, hostId: "other" };
+  const save = () => view.call("chat.a2uiAction", [scopeId("other", "chat"), request, guard]);
+  assert.deepEqual(await save(), { handled: true, value: "saved" });
+  assert.deepEqual(sent, [["other", "chat", request]]);
+  await assert.rejects(view.call("chat.a2uiAction", ["chat", { name: "plan_accept" }, guard]), /changed/);
+  const late = save();
+  remote.selection++;
+  await assert.rejects(late, /changed/);
+  await assert.rejects(save(), /changed/);
+  assert.equal(sent.length, 2);
+});
 
 test("a Settings speech sample cannot follow a switch to another single computer", async () => {
   const sent = [];

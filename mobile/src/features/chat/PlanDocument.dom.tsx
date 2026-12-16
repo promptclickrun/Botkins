@@ -12,6 +12,8 @@ export type DocumentHandle = { save: () => void; download: () => void; close: ()
 type Props = {
   ref: Ref<DocumentHandle>;
   markdown: string;
+  recovery?: string;
+  onDraft: (markdown: string | null) => Promise<void>;
   section: number;
   editing: boolean;
   saving: boolean;
@@ -23,13 +25,12 @@ type Props = {
   dom?: DOMProps;
 };
 
-// Keep edits in the web view. Only a deliberate Save, Download or Close crosses the native bridge.
-export default function PlanDocument({ ref, markdown, section, editing, saving, dark, fontSize, onReady, onRequest, onError }: Props) {
+export default function PlanDocument({ ref, markdown, recovery, section, editing, saving, dark, fontSize, onDraft, onReady, onRequest, onError }: Props) {
   const mount = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
   const initial = useRef("");
-  const callbacks = useRef({ onReady, onRequest, onError });
-  callbacks.current = { onReady, onRequest, onError };
+  const callbacks = useRef({ onDraft, onReady, onRequest, onError });
+  callbacks.current = { onDraft, onReady, onRequest, onError };
   useEffect(() => {
     if (!mount.current) return;
     const element = mount.current;
@@ -45,6 +46,12 @@ export default function PlanDocument({ ref, markdown, section, editing, saving, 
       });
       editor.current = instance;
       initial.current = instance.getMarkdown();
+      if (recovery !== undefined) instance.commands.setContent(recovery, { contentType: "markdown", emitUpdate: false });
+      instance.on("update", ({ transaction }) => {
+        if (!transaction.docChanged) return;
+        const text = instance.getMarkdown();
+        void callbacks.current.onDraft(text === initial.current ? null : text);
+      });
       if (section >= 0) element.querySelectorAll("h2")[section]?.scrollIntoView({ block: "start" });
       void callbacks.current.onReady();
     } catch (e) {
@@ -52,8 +59,8 @@ export default function PlanDocument({ ref, markdown, section, editing, saving, 
       return;
     }
     return () => { editor.current = null; instance.destroy(); };
-  }, [markdown, section]);
-  useEffect(() => { editor.current?.setEditable(editing && !saving); }, [editing, saving, markdown]);
+  }, [markdown, recovery, section]);
+  useEffect(() => { editor.current?.setEditable(editing && !saving, false); }, [editing, saving, markdown, recovery, section]);
   useDOMImperativeHandle(ref, () => {
     function send(action: string) {
       const text = editor.current?.getMarkdown();

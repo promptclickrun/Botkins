@@ -218,6 +218,21 @@ export function remoteWindow({ remote, host, local }) {
   return {
     /** `{ handled: true, value }` when this computer answered the call, `{ handled: false }` otherwise. */
     async call(name, args, settingsHost) {
+      if (name === "chat.a2uiAction" && /^plan_(read|save|change|accept)$/.test(args[1]?.name)) {
+        const [chatId, payload, guard] = args;
+        const unified = remote.isUnified();
+        const using = remote.inUse();
+        const scoped = unified && parseScopedId(chatId);
+        const target = scoped ? scoped.hostId : using?.id ?? "local";
+        if (args.length !== 3 || !sameView(guard?.selection) || guard.unified !== unified || guard.hostId !== target || (using && using.state !== "online"))
+          throw new Error("The computer changed. Reopen the plan.");
+        const bound = scoped ? remote.bindHost(target) : using ? remote.bind() : null;
+        if (bound && !bound.capabilities.includes("chat-plan-v1")) throw new Error(updateHost(bound.name));
+        const call = [scoped ? scoped.rawId : chatId, payload];
+        const value = await (bound ? bound.call(name, call) : local(name, call));
+        if (!sameView(guard.selection) || (bound && !bound.still())) throw new Error("The computer changed. Reopen the plan.");
+        return { handled: true, value };
+      }
       if (name === "inboxTodos") {
         // Consume the renderer's guard here. Neither the guard nor a caller-
         // supplied person travels to the handler. No ID scanning of free text.

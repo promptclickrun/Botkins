@@ -21,8 +21,8 @@ export function phoneModule(path: string, imports: Record<string, unknown>, plat
   return mod.exports;
 }
 
-export async function mount(element: ReactElement) {
+export async function mount(element: ReactElement, options?: Parameters<typeof create>[1]) {
   let root: ReactTestRenderer;
-  await act(async () => { root = create(element); });
+  await act(async () => { root = create(element, options); });
   return { root: root!, unmount: () => act(async () => root!.unmount()) };
 }

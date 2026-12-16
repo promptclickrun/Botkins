@@ -167,7 +167,7 @@ async function groupedTurn() {
 let failed = false;
 try {
   const found = await install.locate();
-  const session = await engine.openSession({
+  const liveSpec = {
     sessionId: "live-1",
     established: false,
     hasReplies: false,
@@ -183,11 +183,11 @@ try {
     compaction: { triggerPercent: 70, keepPercent: 20 },
     history: () => [],
     handlers: { permission: async (request) => (approvals.push(request.kind), { allow: true }), question: async () => ({ answer: "" }) },
-  });
+  };
+  let session = await engine.openSession(liveSpec);
   const events = [];
   session.on((event) => events.push(event));
   const { text } = await session.send({ prompt: "Say hello." }, 120000);
-  const agents = await engine.agents({ directory: work });
   const chat = requests.find((r) => r.body?.tools?.length);
   const shellOutput = String(requests.flatMap((r) => r.body?.messages ?? []).find((m) => m.role === "tool")?.content ?? "");
   const system = chat.body.messages.filter((m) => m.role === "system").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
@@ -199,6 +199,42 @@ try {
   const tools = (chat.body.tools ?? []).map((t) => t.function?.name);
   const usage = events.find((e) => e.type === "assistant.usage")?.data;
   const config = readFileSync(engine.dirs.file, "utf8");
+  const planRequest = async () => {
+    await session.send({ prompt: "Plan how to check both documents." }, 120000);
+    const body = requests.at(-1).body;
+    const said = (role) => JSON.stringify(body.messages.filter(m => m.role === role));
+    return { tools: body.tools.map(t => t.function.name).sort(), system: said("system"), user: said("user") };
+  };
+  // The warm interactive session enters plan mode on a cold engine: nothing has listed its agents yet.
+  const beforePlan = requests.length;
+  await session.setMode("plan");
+  const plan = await planRequest();
+  assert.equal(session.appliedAgent, "plan");
+  assert.equal(requests.length, beforePlan + 1);
+  assert.deepEqual(plan.tools, ["glob", "grep", "read"]);
+  assert.match(plan.user, /You are in Plan mode\./, "the engine's Plan reminder reached the first plan request");
+  assert.match(plan.system, /Plan mode: inspect only what you need/);
+  assert.ok(!/Botkins saves your response/.test(plan.system + plan.user), "a plan-mode turn that isn't a host draft isn't promised a review");
+  // A host draft reopens the parked session with the review spec (workspace drafting(run)).
+  const reopen = async (over) => {
+    const parked = session;
+    await parked.close();
+    session = await engine.openSession({ ...liveSpec, established: true, hasReplies: true, ...over });
+    assert.equal(session, parked, "the warm session is reused");
+  };
+  await reopen({ nativePlan: true, planReview: true });
+  const draft = await planRequest();
+  assert.equal(session.appliedAgent, "plan");
+  assert.deepEqual(draft.tools, ["glob", "grep", "read"]);
+  assert.match(draft.system, /Botkins saves your response/);
+  assert.match(draft.user, /Botkins saves your response/);
+  await reopen({});
+  await session.send({ prompt: "Follow the saved revision." }, 120000);
+  assert.equal(session.appliedAgent, "botkins");
+  assert.equal(requests.length, beforePlan + 3);
+  assert.ok(requests.at(-1).body.tools.some(t => t.function.name === "shell"));
+  assert.match(JSON.stringify(requests.at(-1).body.messages), /You are NO LONGER in Plan mode/);
+  const agents = await engine.agents({ directory: work });
   const all = JSON.stringify(requests) + JSON.stringify(agents);
   console.log(JSON.stringify({ engine: found.version, reply: text, requests: requests.length, agents, tools, approvals, shellOutput, engineNamed, gatewayLog, usage: usage && { model: usage.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, systemPromptChars: system.length, systemPromptTail: system.slice(-200), seconds: (Date.now() - started) / 1000 }, null, 2));
   assert.deepEqual(engineNamed, [], "no system message or tool the model received names the engine");
@@ -228,18 +264,6 @@ try {
   assert.match(shellOutput, /PW=\n/);
   assert.ok(!/synthetic-live/.test(shellOutput) && /\n0\n?$/.test(shellOutput), "no secret of the app's environment reached the shell");
   assert.deepEqual(Object.keys(JSON.parse(config).providers), ["botkins-live"]);
-  const beforePlan = requests.length;
-  await session.setMode("plan");
-  await session.send({ prompt: "Plan how to check both documents." }, 120000);
-  assert.equal(session.appliedAgent, "plan");
-  assert.equal(requests.length, beforePlan + 1);
-  assert.deepEqual(requests.at(-1).body.tools.map(t => t.function.name).sort(), ["glob", "grep", "read"]);
-  await session.setMode("interactive", { from: "plan" });
-  await session.send({ prompt: "Follow the saved revision." }, 120000);
-  assert.equal(session.appliedAgent, "botkins");
-  assert.equal(requests.length, beforePlan + 2);
-  assert.ok(requests.at(-1).body.tools.some(t => t.function.name === "shell"));
-  assert.deepEqual(approvals, ["shell"]);
   await session.close();
 
   // A sources-only session: Botkins' own tools only, nothing of the engine's.

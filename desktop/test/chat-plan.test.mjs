@@ -66,6 +66,7 @@ test("/plan sends only the summary and outline, pins decisions to the file, and 
   const first = result(ws, chat);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].spec.nativePlan, true);
+  assert.equal(sent[0].spec.planReview, true);
   assert.deepEqual(sent[0].spec.tools, []);
   assert.equal(sent[0].mode, "plan");
   assert.equal(chat.messages.at(-1).text, summary);
@@ -89,6 +90,9 @@ test("/plan sends only the summary and outline, pins decisions to the file, and 
   assert.equal(sent.length, 1);
   const accepted = action(ws, chat, saved, "accept");
   assert.equal(chat.acceptedPlan.status, "active");
+  assert.equal(action(ws, chat, saved, "read").planDocument.editable, false);
+  assert.throws(() => action(ws, chat, saved, "save", document), /finish/);
+  assert.equal(chat.planning, undefined);
   assert.equal(action(ws, chat, saved, "accept").idempotent, true);
   await accepted.turn;
   assert.equal(sent.length, 2);
@@ -99,12 +103,33 @@ test("/plan sends only the summary and outline, pins decisions to the file, and 
   assert.deepEqual(pendingA2uiDecisions(action(ws, chat, saved, "read").surface), []);
   assert.equal(action(ws, chat, saved, "read").planDocument.accepted, true);
   const draft = action(ws, chat, saved, "save", document).surface;
+  assert.notEqual(draft.surfaceId, saved.surfaceId);
+  assert.equal(chat.messages.at(-1).a2uiSurfaces[0].surfaceId, draft.surfaceId);
+  assert.equal(action(ws, chat, saved, "read").planDocument.editable, false);
+  assert.equal(action(ws, chat, saved, "read").surface.hostPlan.status, "done");
+  assert.throws(() => action(ws, chat, saved, "save", document), /changed/);
   assert.equal(action(ws, chat, draft, "read").planDocument.accepted, false);
   assert.equal(action(ws, chat, saved, "read").planDocument.markdown, edit);
   assert.equal(action(ws, chat, saved, "read").surface.hostPlan.sections.at(-1), "Testing");
+  await ws.send(chat.id, "/plan off");
+  assert.equal(action(ws, chat, draft, "read").planDocument.editable, false);
+  assert.equal(action(ws, chat, saved, "read").planDocument.editable, true);
+  const again = action(ws, chat, saved, "save", document + "\nRetry.").surface;
+  assert.notEqual(again.surfaceId, draft.surfaceId);
+  assert.ok(again.hostPlan.revision > draft.hostPlan.revision);
+  assert.throws(() => action(ws, chat, draft, "accept"), /changed/);
+  assert.equal(action(ws, chat, again, "save", document).planDocument.markdown, document);
+  assert.equal(action(ws, chat, saved, "read").planDocument.markdown, edit);
   assert.equal(sent.length, 2);
   await ws.agents.deleteChat(chat.id);
   assert.deepEqual(readdirSync(join(root, "chat-plans")), []);
+});
+
+test("the outline counts Setext headings and ignores fenced samples without losing later sections", async t => {
+  const { ws, chat } = setup(t);
+  await ws.send(chat.id, "/plan Markdown headings");
+  const text = "# Format\n\nFirst\n----\n\n```inline```\n\n## Second\n\n```md\n## Example\n```\n\n## Last";
+  assert.deepEqual(action(ws, chat, result(ws, chat), "save", text).surface.hostPlan.sections, ["First", "Second", "Last"]);
 });
 
 test("bare /plan arms the next message; Change includes saved edits, remains read-only and retires the old card", async t => {

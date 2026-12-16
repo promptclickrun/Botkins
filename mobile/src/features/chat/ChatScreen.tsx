@@ -963,6 +963,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const outsideTap = useMemo(() => composerOutsideTap(input), [input]);
   const feed = useRef<ChatFeedHandle>(null);
+  const revealPlan = useCallback((top: number, bottom: number) => feed.current?.holdFold({ was: top, top, bottom }), []);
   // An automatic completion jump lasts one turn. An intentional scroll into history lasts until
   // the person returns to the latest content or sends a message.
   const [position, setPosition] = useState<ChatPosition>("latest");
@@ -1487,7 +1488,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
   const chatColumn = (
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
-    <PlanReaderHost chatId={chatId} scope={JSON.stringify([planHost, chatId, chat.activeFork])} owner={!member && canChat} online={online} available={visibleChatHeight}>
+    <PlanReaderHost chatId={chatId} serverId={planHost} scope={JSON.stringify([planHost, chatId, chat.activeFork])} owner={!member && canChat} online={online}
+      available={Math.min(visibleChatHeight, Math.max(160, screenHeight - room.top - room.bottom))} reveal={revealPlan}>
     <VeiledChat.Provider value={!!veil}>
     <View
       {...outsideTap.chat}

@@ -2574,7 +2574,7 @@ declare global {
       pathForFile(file: File): string;
       reactToMessage(chatId: string, index: number, time: number | null, emoji: string, writeId?: string): Promise<NonNullable<Message["reactions"]>>;
       "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): Promise<ChatCardActionResult>;
-      "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload, walletTarget?: { hostId: string | null; unified: boolean }): Promise<ChatA2uiActionResult>;
+      "chat.a2uiAction"(chatId: string, payload: A2uiActionPayload, target?: { hostId: string | null; unified: boolean; selection?: number }): Promise<ChatA2uiActionResult>;
       "chat.confirmRecipeWorkflow"(chatId: string, token: string, approved: boolean): Promise<{ started: boolean }>;
       "chat.saveWidget"(chatId: string, cardId: string, options: WidgetSave): Promise<WidgetReceipt>;
       "chat.a2uiFunction"(chatId: string, payload: A2uiFunctionRpcPayload): Promise<ChatA2uiFunctionResult>;
