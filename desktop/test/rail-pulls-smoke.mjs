@@ -76,10 +76,16 @@ const ghCalls = () => { try { return readFileSync(join(bin, "calls.log"), "utf8"
     id, botId: "pip", title, time: time - offset, established: false,
     messages: [{ role: "user", text: "What happened?", time: time - offset }, { role: "assistant", text, time: time - offset, botId: "pip" }],
   });
+  const many = talk("many", "Three pull requests", "Opened " + link(41) + ", then " + link(42) + " and " + link(43) + ".", 2000);
+  // Enough history to scroll and see the timeline behind the PR list.
+  for (let i = 1; i <= 24; i++) {
+    const at = many.time - 1000 * i;
+    many.messages.unshift({ role: "user", text: `Earlier question ${i}`, time: at }, { role: "assistant", text: `Answer ${i}`, botId: "pip", time: at + 1 });
+  }
   data.chats.push(
     talk("none", "No pull requests", "The notes are at https://github.com/" + REPO + "/issues/7 and https://github.com/" + REPO + ".", 0),
     talk("one", "One pull request", "I opened " + link(41) + " for the greeting.", 1000),
-    talk("many", "Three pull requests", "Opened " + link(41) + ", then " + link(42) + " and " + link(43) + ".", 2000),
+    many,
   );
   writeFileSync(file, JSON.stringify(data));
 }
@@ -173,6 +179,20 @@ try {
   await expect(many).toHaveText("3 PRs");
   assert.equal(await many.getAttribute("aria-description"), "Shows this chat's pull requests");
   await expect(many).toHaveAttribute("aria-expanded", "false");
+  const minimum = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const previous = win.getMinimumSize();
+    win.setMinimumSize(600, 560);
+    win.setSize(620, 650);
+    return previous;
+  });
+  const messages = page.locator(".messages");
+  await expect.poll(() => messages.evaluate(el => el.clientWidth)).toBeLessThan(620);
+  await messages.hover({ position: { x: 40, y: 90 } });
+  await page.mouse.wheel(0, -480);
+  const latest = page.getByRole("button", { name: "Scroll to latest message" });
+  await expect(latest).toBeVisible();
+  await expect(page.locator(".scroll-timeline.visible")).toBeAttached();
   await many.click();
   await card.waitFor();
   await expect(many).toHaveAttribute("aria-expanded", "true");
@@ -186,8 +206,32 @@ try {
   const composer = await page.locator(".composer-glass").boundingBox();
   assert.ok(listBox.y + listBox.height <= composer.y + 4, "the list sits over the message box, not on it: " + JSON.stringify({ listBox, composer }));
   await shot("3-list-open");
+  // At the bottom edge and the right edge the scroll controls must not intercept the list.
+  const hits = await card.evaluate(async el => {
+    await Promise.all([el, document.querySelector(".to-latest")].flatMap(node => node.getAnimations().map(a => a.finished)));
+    const box = el.getBoundingClientRect();
+    const points = [[box.left + box.width / 2, box.bottom - 3], [box.right - 12, box.top + 52]];
+    return points.map(([x, y]) => {
+      const hit = document.elementFromPoint(x, y);
+      return el.contains(hit) ? "list" : hit?.className;
+    });
+  });
+  assert.deepEqual(hits, ["list", "list"]);
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await latest.click();
+  await expect(latest).toBeHidden();
+  await app.evaluate(({ BrowserWindow }, minimum) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setSize(1280, 860);
+    win.setMinimumSize(...minimum);
+  }, minimum);
+  await many.click();
   // A row opens that pull request in the side pane, and the list closes.
-  await rowOf(43).click();
+  await many.focus();
+  await page.keyboard.press("Tab");
+  await expect(rowOf(43)).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(card).toHaveCount(0);
   await pane.getByRole("region", { name: "Pull request" }).getByRole("heading", { level: 2, name: PULLS[43].title }).waitFor();
   await expect(many).toHaveAttribute("aria-expanded", "false");

@@ -75,7 +75,8 @@ try {
 
   // Empty chat: a role-fitting question with starter prompts that fill the composer.
   const id = await openChat();
-  await expect(page.getByRole("heading", { name: "What can Pip help with?" })).toBeVisible();
+  await expect(page.locator(".emptychat").getByRole("heading", { name: "Pip" })).toBeVisible();
+  await expect(page.locator(".emptychat")).toContainText("What would you like to work on first?");
   const starter = page.locator(".starters button").first();
   const starterText = await starter.textContent();
   await starter.click();
@@ -105,9 +106,9 @@ try {
     assert.equal((await snap()).queued[id]?.[0]?.text, queuedText);
     // Wait for visible work so the live screenshot shows it.
     await wait(async () => ((await runOf(id, main))?.steps?.length ?? 0) > 0, 180000).toBe(true);
-    const liveRail = page.getByRole("region", { name: "Turn status" });
+    const liveRail = page.locator(".cw-rail-seg.live");
     await expect(liveRail).toBeVisible();
-    await expect(liveRail).toContainText(/Pip.*·.*step/);
+    await expect(liveRail).toHaveAccessibleName(/Pip.*\d+ steps?/);
     await shot("live-turn");
     const run = await done(id, main);
     assert.ok(run.steps.length >= 1, "steps recorded");
@@ -145,7 +146,7 @@ try {
     await summary.click();
     const rail = page.getByRole("button", { name: /^Todos / });
     const carried = (await chatOf(id)).todos?.some((todo) => ["pending", "in_progress", "blocked"].includes(todo.status));
-    if (queuedRun.todos ? queuedRun.todos.length > 0 : carried) {
+    if (queuedRun.todos?.some(todo => todo.status !== "done") ?? carried) {
       await rail.click();
       await expect(page.locator("#task-drawer")).toBeVisible();
     } else await expect(rail).toHaveCount(0);
