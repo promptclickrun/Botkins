@@ -89,6 +89,8 @@ export async function examine({ paths, client, env, fetcher = fetch, node = proc
     checks.push(check("Service", true, "Running, version " + seen.version + ", Node.js " + seen.node + "."));
     const loop = seen.health?.eventLoop;
     if (loop) checks.push(check("Event loop", loop.ok !== false ? true : null, (loop.stalls ? loop.stalls + " stall(s) of 1 s or more since start" + (loop.window ? ", " + loop.window.stalls + " in the last " + loop.window.minutes + " min" : "") : "No stalls of 1 s or more since start") + (loop.sleeps ? "; " + loop.sleeps + " sleep(s) of the computer not counted." : "."), loop.ok === false ? "See `botkins doctor --json` for the minute-by-minute delays." : undefined));
+    const work = seen.health?.agentWork;
+    if (work?.limit) checks.push(check("Replies at once", work.pressured ? null : true, work.running + " running, " + work.waiting + " waiting. Up to " + work.limit + " now, of at most " + work.ceiling + (work.signal ? "; held back because " + ({ memory: "memory is low", "main thread": "Botkins is busy", cpu: "the processor is busy" }[work.signal] ?? work.signal) + "." : "."), work.pressured && work.signal === "memory" ? "Close other programs, or lower Replies at once (`botkins preferences set repliesMax`)." : undefined));
     const full = seen.health?.disk;
     if (full) checks.push(check("Disk space", full.length === 0, full.length ? full.map((problem) => problem.message).join(" ") : "Botkins has written its files with no full disk or quota.", full.length ? "Free space on that disk, or raise this user's quota there. Stale clones and worktrees under /tmp are a common cause." : undefined));
     const socketMode = existsSync(paths.socket) ? mode(paths.socket) : null;

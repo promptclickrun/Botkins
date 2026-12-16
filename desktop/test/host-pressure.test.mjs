@@ -73,17 +73,19 @@ test('provider framing caps unterminated messages and drains the final reply in 
 });
 
 test('memory pressure reserves interactive capacity and clears only after sustained recovery', async t => {
-  let free = 1024;
-  const work = new AgentWork({ cores: 8, bytes: 8 * 1024 ** 3, free: () => free });
+  let free = 1024, now = 0;
+  const loop = { start() {}, stop() {}, read: () => ({ utilization: 0, delay: 0 }) };
+  const work = new AgentWork({ cores: 8, bytes: 8 * 1024 ** 3, free: () => free, cpu: () => false, loop, now: () => now });
   t.after(() => work.close());
   await work.acquire({}, 'turn', true);
   const next = work.acquire({}, 'turn', true);
   await work.acquire({}, 'turn');
   assert.equal(work.status().waiting, 1);
+  assert.equal(work.status().signal, 'memory');
   free = 1024 ** 3;
-  work.sample();
-  assert.equal(work.status().waiting, 1);
-  work.sample(); work.sample(); work.sample();
+  for (let i = 0; i < 29; i++) { now += 500; work.sample(); }
+  assert.equal(work.status().waiting, 1, 'still held 15 s after the last pressure');
+  now += 500; work.sample();
   await next;
   assert.equal(work.status().waiting, 0);
   assert.equal(work.status().running, 3);
