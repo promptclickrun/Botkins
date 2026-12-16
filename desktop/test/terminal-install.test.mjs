@@ -15,7 +15,7 @@ import { examine } from "../cli/commands/service.mjs";
 import { keyFrom } from "../desktop/host/keystore.mjs";
 import { serviceManager } from "../desktop/terminal/manager.mjs";
 import { launchdJob, systemUnit, updateUnits, userUnit } from "../desktop/terminal/units.mjs";
-import { applyUpdate, asOwnerOf, assetName, cleanLastUpdate, folderName, installLayout, lastUpdateFile, notRootOwned, notRootOwnedWords, readLastUpdate, switchTo, takeRequest, unmanaged, writeLastUpdate } from "../desktop/terminal/update-install.mjs";
+import { applyUpdate, asOwnerOf, assetName, cleanLastUpdate, folderName, installLayout, lastUpdateFile, notRootOwned, notRootOwnedWords, pruneVersions, readLastUpdate, switchTo, takeRequest, unmanaged, writeLastUpdate } from "../desktop/terminal/update-install.mjs";
 import { defaults } from "../desktop/terminal/config.mjs";
 import { terminalUpdates } from "../desktop/terminal/updates.mjs";
 import { AppUpdates } from "../desktop/updates.mjs";
@@ -354,6 +354,32 @@ test("an update moves `current` to the new version in one step, and back when th
   assert.equal(readdirNames(installRoot).some((name) => name.startsWith(".update-")), false, "nothing is left half unpacked");
   // As root, an install folder somebody else could write to is refused.
   await assert.rejects(switchTo({ archive: release(dir, "1.7.0").archive, installRoot, version: "1.7.0", platform: "linux", arch: "arm64", checkOwner: true }), (error) => error.code === "INSTALL_FOLDER" && /does not belong to root, so Botkins can't be updated in /.test(error.message));
+});
+
+test("once the new version stays up, only it and the one before it are kept", { skip }, async (t) => {
+  const dir = tempDir(t);
+  const { installRoot } = installed(dir, "1.2.3");
+  // Versions an older updater left behind, and things that aren't versions at all.
+  for (const old of ["1.0.0", "1.1.0"]) execFileSync("cp", ["-R", join(installRoot, folderName("1.2.3", "linux", "arm64")), join(installRoot, folderName(old, "linux", "arm64"))]);
+  mkdirSync(join(installRoot, "node"));
+  mkdirSync(join(installRoot, ".rollback-something"));
+  writeFileSync(join(installRoot, "last-update.json"), "{}");
+  symlinkSync(join(installRoot, "node"), join(installRoot, folderName("0.9.0", "linux", "arm64")));
+  const order = [];
+  const steady = { restart: async () => void order.push("restart"), status: async () => (order.push("status"), { active: true, pid: 5 }) };
+  // A failed update prunes nothing.
+  const bad = release(dir, "1.2.5");
+  await assert.rejects(switchTo({ archive: bad.archive, installRoot, version: "1.2.5", platform: "linux", arch: "arm64", manager: { restart: async () => {}, status: async () => ({ active: false }) }, healthMs: 20, pollMs: 5, checkOwner: false }), /was put back/);
+  assert.ok(existsSync(join(installRoot, folderName("1.0.0", "linux", "arm64"))), "nothing is pruned when the update is put back");
+  const next = release(dir, "1.3.0");
+  await switchTo({ archive: next.archive, installRoot, version: "1.3.0", platform: "linux", arch: "arm64", manager: steady, healthMs: 30, pollMs: 5, checkOwner: false });
+  assert.equal(order[0], "restart", "the service restarts before anything is pruned");
+  assert.deepEqual(readdirNames(installRoot).filter((name) => !["", ".", ".."].includes(name)).sort(), [".rollback-something", "botkins-terminal-0.9.0-linux-arm64", folderName("1.2.3", "linux", "arm64"), next.name, "current", "last-update.json", "node"].sort());
+  assert.ok(existsSync(join(installRoot, "node")), "a symlink named like a version is not followed");
+  // On its own: what `current` points at is kept even when it isn't named.
+  assert.deepEqual(await pruneVersions(installRoot, []), { removed: [folderName("1.2.3", "linux", "arm64")], failed: [] });
+  assert.ok(existsSync(join(installRoot, next.name)));
+  assert.deepEqual(await pruneVersions(join(dir, "nowhere"), []), { removed: [], failed: [] });
 });
 
 test("an install folder that is not root's alone is found, said in words with the commands that fix it, and nothing is downloaded for it", { skip }, async (t) => {

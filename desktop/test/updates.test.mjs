@@ -242,7 +242,7 @@ test("Linux install waits for the person's turn before starting the updater unit
   assert.equal(calls.length, 1);
 });
 
-test("Linux upgrade preserves existing directories and restores the running version on failed health checks", t => {
+test("Linux upgrade keeps the previous version, prunes older ones, and restores the running version on failed health checks", t => {
   const root = mkdtempSync(join(tmpdir(), "botkins-update-"));
   t.after(() => rmSync(root, { force:true, recursive:true }));
   const current = join(root, "current");
@@ -285,6 +285,16 @@ test("Linux upgrade preserves existing directories and restores the running vers
   assert.equal(activeVersion(),"0.15.7");
   assert.equal(restarts,2);
   assert.equal(existsSync(target),false);
+  assert.ok(existsSync(previous), "a failed update prunes nothing");
+  // A good update keeps only itself and the one before it; non-version entries and symlinks stay.
+  rmSync(join(stage, versionDir("0.15.8")), {recursive:true});
+  mkdirSync(join(root, "node"));
+  symlinkSync(join(root, "node"), join(root, versionDir("0.15.1")));
+  performUpdate({...fixture("0.15.8"),execFile:invoke});
+  assert.equal(activeVersion(),"0.15.8");
+  assert.equal(existsSync(previous), false, "versions older than the previous one are removed");
+  assert.ok(existsSync(join(root, versionDir("0.15.7"))), "the previous version stays for rollback");
+  assert.ok(existsSync(join(root, "node")) && lstatSync(join(root, versionDir("0.15.1"))).isSymbolicLink());
 });
 
 test("agent update tools use the active person's turn and wait for its reply", async () => {

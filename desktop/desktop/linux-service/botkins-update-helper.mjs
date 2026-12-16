@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, chownSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdtempSync,
-  readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
+  readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
@@ -31,6 +31,26 @@ function newer(next, current) {
   const a = next.split(".").map(BigInt), b = current.split(".").map(BigInt);
   const different = a.findIndex((part, i) => part !== b[i]);
   return different >= 0 && a[different] > b[different];
+}
+
+// Takes away every version directory but the ones in `keep` and the one `current` resolves to.
+// Only real directories named like a version go; nothing here throws, since an update that went
+// well is not undone by an old directory that wouldn't go.
+export function pruneVersions(installRoot, currentLink, keep) {
+  const removed = [];
+  let inUse;
+  try { inUse = basename(realpathSync(currentLink)); } catch { return removed; }
+  let names;
+  try { names = readdirSync(installRoot); } catch { return removed; }
+  for (const name of names) {
+    if (!/^botkins-desktop-\d+\.\d+\.\d+(?:-arm64)?$/.test(name) || keep.includes(name) || name === inUse) continue;
+    try {
+      if (!lstatSync(join(installRoot, name)).isDirectory()) continue;
+      rmSync(join(installRoot, name), {force:true, recursive:true});
+      removed.push(name);
+    } catch {}
+  }
+  return removed;
 }
 
 export function performUpdate({ archive, installRoot, currentLink, service, version, arch = process.arch,
@@ -75,6 +95,9 @@ export function performUpdate({ archive, installRoot, currentLink, service, vers
       if (Date.now() >= until) break;
       execFile("sleep", ["1"]);
     }
+    // Up and healthy: keep only this version and the one before it. After the restart and the
+    // health window, so the service is never held back by it.
+    pruneVersions(installRoot, currentLink, [top, basename(prior)]);
   } catch (error) {
     if (switched) {
       renameSync(join(temp,"previous"), currentLink);
