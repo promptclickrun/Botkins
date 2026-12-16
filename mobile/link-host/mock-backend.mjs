@@ -2391,7 +2391,6 @@ export class MockBackend {
     }
     return bot.id;
   }
-  /** A made-up proactive alert in a person's own chat with a bot, with one offer ("proactive-team-v1"). The offer's prompt stays here. */
   mainChat(botId, person) {
     this.bot(botId);
     const held = findMainChat(this.state.chats, botId, person);
@@ -2400,6 +2399,7 @@ export class MockBackend {
     this.state.chats.push(chat);
     return chat.id;
   }
+  /** The demo sends only the labels to the phone, as the real host does. */
   demoAlert(bot, person) {
     let chat;
     if (this.state.proactive.newChatPeople?.includes(person)) {
@@ -2409,10 +2409,11 @@ export class MockBackend {
     else chat = this.chat(this.mainChat(bot.id, person));
     const runId = "run-look-" + randomUUID().slice(0, 8);
     const text = "The launch checklist has three items with no owner.\n\nThe launch is in four days and nobody has picked up the press kit, the status page or the support macros.\n\nI can draft who takes what for you to send.";
-    chat.messages.push({ role: "assistant", text, time: now(), proactiveRunId: runId, alert: { runId, offer: "Draft who takes what" } });
+    const alternative = { label: "Review gaps", prompt: "Review the three unassigned launch tasks and tell me which one needs attention first." };
+    chat.messages.push({ role: "assistant", text, time: now(), proactiveRunId: runId, alert: { runId, offer: "Draft who takes what", alternative: alternative.label, deadlineAt: now() + 96 * HOUR } });
     chat.time = now();
     chat.unread = true;
-    this.proactiveAlerts.set(runId, { botId: bot.id, person, chatId: chat.id, label: "Draft who takes what", prompt: "Draft who should take the press kit, the status page and the support macros, and show it to me before anything is sent." });
+    this.proactiveAlerts.set(runId, { botId: bot.id, person, chatId: chat.id, alternative, label: "Draft who takes what", prompt: "Draft who should take the press kit, the status page and the support macros, and show it to me before anything is sent." });
     this.proactiveTraceList ??= [];
     const iso = new Date(now()).toISOString();
     this.proactiveTraceList.push({
@@ -3784,14 +3785,14 @@ export class MockBackend {
     // What a person does with an alert they were sent: only the person it was for has it.
     proactiveAct(id, runId, action) {
       this.bot(id);
-      if (action !== "take" && action !== "later") throw new Error("Choose take or later.");
+      if (action !== "take" && action !== "alternative" && action !== "later") throw new Error("Choose a reply or Not Now.");
       const alert = this.proactiveAlerts.get(runId);
       if (!alert || alert.botId !== id || alert.person !== this.caller.id) throw new Error("This alert is no longer available.");
       if (alert.chosen) throw new Error("You already chose what to do with this alert.");
       const mark = () => {
-        alert.chosen = action;
+        alert.chosen = action === "later" ? "later" : "take";
         const message = this.chat(alert.chatId).messages.find((item) => item.proactiveRunId === runId);
-        if (message) message.alert = { ...message.alert, chosen: action };
+        if (message) message.alert = { ...message.alert, chosen: alert.chosen, ...(action === "alternative" && { selected: action }) };
       };
       if (action === "later") {
         mark();
@@ -3799,11 +3800,13 @@ export class MockBackend {
       }
       // Taking it starts a turn with the bot, as sending a message does.
       if (this.teamOf?.() && !proactiveChats(this.teamOf(), this.caller.id)) throw new Error("Your team role can't chat with this bot.");
+      const offer = action === "alternative" ? alert.alternative : alert;
+      if (!offer?.prompt) throw new Error("This reply is no longer available.");
       const chatId = this.handlers.createChat.call(this, id);
       const chat = this.chat(chatId);
-      Object.assign(chat, { title: alert.label, titleSet: true, ...(this.caller.id !== "owner" && { createdBy: this.caller.id }) });
+      Object.assign(chat, { title: offer.label, titleSet: true, ...(this.caller.id !== "owner" && { createdBy: this.caller.id }) });
       // A normal turn, as the person's own message: the demo bot answers it as it answers any message.
-      this.handlers.send.call(this, chatId, alert.prompt, this.caller.id === "owner" ? undefined : { author: { memberId: this.caller.id, name: this.caller.name } });
+      this.handlers.send.call(this, chatId, offer.prompt, this.caller.id === "owner" ? undefined : { author: { memberId: this.caller.id, name: this.caller.name } });
       // Marked once the turn has started: a start that fails leaves the alert to try again.
       mark();
       return { chatId };

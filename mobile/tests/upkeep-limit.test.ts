@@ -31,9 +31,9 @@ test("budget links use the owning host and never open the picker for a member or
     const calls: unknown[][] = [];
     const pushed: unknown[] = [];
     const mocks = {
-      "@react-native-community/datetimepicker": {},
       "expo-router": { router: { push: (href: unknown) => pushed.push(href) }, useLocalSearchParams: () => upkeepLimitHref(bot.id).params },
       "react-native": { Alert: {}, View: "View" },
+      "@react-native-community/datetimepicker": {},
       "@/state/store": { useApp: (fn: Function) => fn(state) },
       "@/state/hooks": {
         useBot: () => bot, useBots: () => [bot], useSettings: () => ({}), useCan: () => true, useCapability: () => true,
@@ -50,7 +50,7 @@ test("budget links use the owning host and never open the picker for a member or
           return { on: true, hostOn: true, upkeep: true, upkeepLimit: .75, upkeepDailyCap: .75 };
         },
       },
-      "@/ui": new Proxy({ space: { xs: 4 }, useTheme: () => ({ dark: false, colors: {} }) }, { get: (o, k) => Reflect.get(o, k) ?? String(k) }),
+      "@/ui": new Proxy({ space: { xs: 4 }, useTheme: () => ({ colors: {} }) }, { get: (o, k) => Reflect.get(o, k) ?? String(k) }),
       "@/features/settings/Chat": { ChoiceMenu: "ChoiceMenu" }, "./ProfileFiles": { ProfileFileField: "ProfileFileField" },
       "@/features/chat/people": { myself: () => "owner" },
     };

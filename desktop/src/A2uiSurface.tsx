@@ -315,6 +315,8 @@ type AccessibleSpace = {
 };
 
 type Props = {
+  /** Locally projected cards can place their controls outside the scrolling content. Never read from the wire. */
+  localCard?: (node: (id: string) => ReactNode, error: string) => ReactNode;
   panel?: "markdown" | "label" | "table";
   decision?: GroupBinding | ({ mode: "direct" } & Parameters<typeof ApprovalCard>[0]);
   inChat?: boolean;
@@ -465,6 +467,7 @@ export default function A2uiSurface(props: Props) {
 }
 
 function SurfaceBody({
+  localCard,
   panel,
   decision,
   inChat = false,
@@ -4598,6 +4601,7 @@ function SurfaceBody({
     }
   }
 
+  if (localCard && onAction) return localCard(id => renderNode(id, { scopePath: "" }, 0), error);
   if (panel && readOnly) return renderNode(rootRenderId, { scopePath: "" }, 0);
   const content = (
     <section
