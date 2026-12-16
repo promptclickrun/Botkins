@@ -45,6 +45,8 @@ Use a status card for a notification. Add a link if there is somewhere useful to
 
 Prefer `ApprovalCard` or `QuestionCard` for a decision. Use `ActionRow` for explicit alternatives and a named submit event for forms. The host evaluates the rendered tree, dynamic status and row-specific receipts. Clearing a suggestion never submits it. Protected checkout requires its own explicit approval.
 
+`shared/proactiveCard.ts` projects a proactive chat message or Feed item into a local A2UI surface. The heading, optional deadline, body, links and “Why this appeared” scroll together. Both agent replies, **Not Now** and the **Discuss** bubble stay outside that scroller. Only the recipient can choose a stored action. A discussion opens a draft and leaves the recommendation unanswered.
+
 ## In-Place Mutation Loop
 
 When a user clicks an action button on a surface or background progress advances, bots update the existing card by reusing its `surfaceId` with `updateDataModel` or `updateComponents` instead of calling `createSurface` to emit a duplicate card.

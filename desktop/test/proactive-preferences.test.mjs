@@ -189,6 +189,7 @@ test("the model check drops a near miss, and an error or an unreadable answer dr
   assert.equal(termMatch(items, alert), null, "no term match: the model decides");
   assert.equal(termMatch(["bills"], { title: "Your BILLS are due" }), "bills", "case-insensitive");
   assert.equal(termMatch(["bill"], { title: "Billing changed" }), null, "at word boundaries");
+  assert.equal(termMatch(["bills"], { title: "New mail", alternative: { label: "Review bills" } }), "bills");
   assert.deepEqual(silenceAnswer("Yes 1", items), { silence: true, item: "newsletters" });
   assert.deepEqual(silenceAnswer("no.", items), { silence: false });
   assert.equal(silenceAnswer("I think so", items), null);

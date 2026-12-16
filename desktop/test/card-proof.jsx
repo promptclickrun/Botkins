@@ -14,6 +14,7 @@ import "../src/redo.css";
 import "../src/desk/desktop.css";
 import "../src/board.css";
 import GoalWorkspace from "../src/GoalWorkspace";
+import BoardPanel from "../src/Board";
 window.theme = (theme) => applyAppearance({ theme, colorTheme: "ink", textSize: "default", bubble: "theme" });
 const root = createRoot(document.getElementById("root"));
 function Scene({ spec }) {
@@ -43,6 +44,18 @@ function Scene({ spec }) {
     true,
     req ? [req.surface ? "surface:" + req.surface.surfaceId : "request:" + req.id] : [],
   );
+  if (req?.recommendation) {
+    const bot = { id: "demo", name: "Demo" };
+    window.botkins.proactiveAct = async (...args) => {
+      window.accepted.push(args);
+      return args[2] === "later" ? { until: Date.now() + 86400000 } : { chatId: "reply" };
+    };
+    window.botkins.proactiveTrace = async () => null;
+    const state = { bots: [bot], settings: {}, board: [req.recommendation] };
+    return <div style={{width: 318}}><BoardPanel state={state} only="feed" fail={e => { throw e; }}
+      startChat={async (id, text, send, item) => window.events.push([id, send, item.id])}
+      openNew={id => window.events.push(id)} /></div>;
+  }
   if (req?.goal) {
     window.botkins.goalRead = async () => ({notes:{files:[]},files:{files:[]}});
     window.botkins.goalCreate = async () => {};

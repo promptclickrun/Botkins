@@ -119,14 +119,14 @@ export function reviewFrom(revisit, evidence, now) {
   return { at, ...plan, key: "review:" + digest(JSON.stringify([at, plan])) };
 }
 
-/**
- * The one thing a candidate offers to do for the person: a short label for a button, and the request the
- * bot is sent when the person takes it. Anything else is no offer; the suggestion itself still stands.
- */
-export function offerFrom(offer) {
+/** Reject the button, not the recommendation, if its label is unusable or it repeats another action. */
+export function offerFrom(offer, primary) {
   const label = shortText(offer?.label, 60);
   const prompt = shortText(offer?.prompt, 1200);
-  return label && prompt && !label.includes("\n") ? { label, prompt } : null;
+  const key = normalized(label);
+  if (!key || !normalized(prompt) || /[\r\n\u2028\u2029]/.test(label) || ["not now", "discuss", "why this appeared"].includes(key)) return null;
+  if (primary && (normalized(primary.label) === key || normalized(primary.prompt) === normalized(prompt))) return null;
+  return { label, prompt };
 }
 
 // A proposal may point to evidence or flag a pending item, but never certify it.
@@ -200,6 +200,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const why = shortText(proposal.why, 600);
     const next = shortText(proposal.next, 4000);
     const offer = offerFrom(proposal.offer);
+    const alternative = offer && offerFrom(proposal.alternative, offer);
     if (!title || !why || (proposal.next && !next) || title.includes("\n")) {
       counts.invalid++;
       traceEntry.filter = "invalid";
@@ -228,17 +229,18 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const rawDeadline = typeof proposal.deadlineAt === "string" ? Date.parse(proposal.deadlineAt) : proposal.deadlineAt;
     const deadlineAt = Number.isFinite(rawDeadline) && rawDeadline > 0 && rawDeadline <= 8.64e15 ? Math.trunc(rawDeadline) : undefined;
     const fields = { title, why, ...(next && { next }), ...(rationale && { rationale }), ...(offer && { offer: offer.label, request: offer.prompt }),
+      ...(alternative && { alternative: alternative.label, alternativeRequest: alternative.prompt }),
       ...(deadlineAt && { deadline: new Date(deadlineAt).toISOString() }) };
     const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => Number.isFinite(weight));
     const input = { id: candidateId, method, steps, refs: validRefs, fields, ...identity, ...(pendingCheck && { pending: true }),
       evidenceId: validEvidenceId || undefined,
       recipe: recipe && { up: recipe.up, down: recipe.down }, feedback: Object.fromEntries(feedback) };
-    pending.set(candidateId, { input, identity, traceEntry, offer, deadlineAt, steps, features, localKey, wording });
+    pending.set(candidateId, { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, localKey, wording });
   }
 
   const decisions = await verifySuggestions([...pending.values()].map((entry) => entry.input), byId, options);
   for (const [id, decision] of decisions) {
-    const { input, identity, traceEntry, offer, deadlineAt, steps, features, localKey, wording } = pending.get(id);
+    const { input, identity, traceEntry, offer, alternative, deadlineAt, steps, features, localKey, wording } = pending.get(id);
     const { id: candidateId, method, refs, fields: { title, why, next, rationale } } = input;
     const { sources } = traceEntry;
     if (decision?.repair) traceEntry.repair = decision.repair;
@@ -278,12 +280,13 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     if (ordered.length) traceEntry.filter = "ranking";
     ordered.push({
       candidateId, ...identity, text: [title, why, next].filter(Boolean).join("\n\n"), refs, offer,
+      ...(alternative && { alternative }),
       ...(decision.auditDropped && { auditDropped: true }),
       ...(traceEntry.verification && { verification: traceEntry.verification }),
       ...(rationale && { rationale }),
       ...(deadlineAt !== undefined && { deadlineAt }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
-      candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }) },
+      candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }), ...(alternative && { alternative: { label: alternative.label } }) },
       example: { method, sources, steps, features, key, wording },
     });
   }

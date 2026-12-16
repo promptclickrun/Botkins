@@ -13,6 +13,8 @@ import type {
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { ChatGoal, ChatGoalChange } from "../../../desktop/src/shared/chatGoal";
 import type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
+import type { ProactiveAction, ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
+export type { ProactiveAlert } from "../../../desktop/src/shared/proactiveCard";
 import type { HomeWidget, WidgetDraft, WidgetReceipt, WidgetSave } from "../../../desktop/src/shared/homeWidgets";
 export type { WalletProfile } from "../../../desktop/src/shared/walletProfile";
 import type { ShopWalletAction, ShopWalletStatus } from "../../../desktop/src/shared/shopWallet";
@@ -2699,8 +2701,6 @@ export type WorkspacePruneResult = {
 };
 /** One person a bot looks out for ("proactive-team-v1"): `on` is their own check, `notify: false` delivers their alerts with no notification. */
 export type ProactivePerson = { on: boolean; notify: boolean };
-/** What a delivered proactive alert carries: its run, the label of what the bot offers to do, and what the person chose. Never the offer's own request. */
-export type ProactiveAlert = { runId: string; offer?: string; chosen?: "take" | "later" };
 /**
  * What a bot's Proactive agent is set to. Everything but `people` is shared by everyone the bot looks out for. With
  * "proactive-team-v1": `setUp` says its setup steps were finished (until then it never wakes), and `people` holds each
@@ -3879,11 +3879,9 @@ export type Calls = {
    */
   setBotProactive(botId: string, patch: ProactivePatch | null): void;
   /**
-   * What a person does with a proactive alert they were sent ("proactive-team-v1"). "take" starts a normal turn in their chat with
-   * the bot, with what the bot offered as their message (its tools ask for approval as usual), and answers that chat. "later" holds
-   * what the alert was about back for a day. Only the person the alert was for has it; anyone else is told it is gone.
+   * "take" and "alternative" start a normal turn with the chosen offer. "later" snoozes the topic for a day.
    */
-  proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
+  proactiveAct(botId: string, runId: string, action: ProactiveAction): { chatId?: string; until?: number };
   /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
   setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): void;
   /** Sets or resets per-connection source guidance (owner only). */

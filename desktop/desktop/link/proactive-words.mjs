@@ -41,7 +41,7 @@ export const PREFERENCES_TITLE = "What to tell you about";
 export const PREFERENCES_HELP = 'Under "Never tell me about", one topic per line: an alert about it is never sent. A thumbs-down on one alert changes nothing here.';
 export const ALERT = {
   take: "Take care of it",
-  later: "Not now",
+  later: "Not Now",
   taken: "Taking care of it",
   held: "Not now. Back in a day if it still matters.",
   why: "Why this appeared",

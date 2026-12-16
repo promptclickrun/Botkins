@@ -227,6 +227,78 @@ test("board titles retain heading semantics and only the panel binding interpret
   assert.equal(calls.actions.length, 0);
 });
 
+test("proactive chat and Feed keep the entire action row outside the scroller and never dispatch a second turn", async t => {
+  const calls = makeCalls();
+  const views = loadSurface(calls);
+  const choices: string[][] = [], drafts: unknown[] = [];
+  const api = {
+    proactiveAct: async (...args: string[]) => { choices.push(args); return args[2] === "later" ? { until: 42 } : { chatId: "work" }; },
+    proactiveTrace: async () => null,
+  };
+  const state = { synced: true, link: "online", parts: {} };
+  const imports = {
+    "@/features/chat/A2uiSurface": views, "./A2uiSurface": views, "../chat/A2uiSurface": views,
+    "@/features/chat/navigate": { openChat: (id: string) => calls.openedChats.push(id) },
+    "@/features/chat/split": { keepDraft: (...args: unknown[]) => drafts.push(args) },
+    "@/state/store": { useApp: (get: (s: typeof state) => unknown) => get(state) },
+    "@/state/link": { api, attempt: (work: Promise<unknown>) => work, startBotThread: async () => "new", boundApi: () => ({ api, isCurrent: () => true }) },
+    "@/state/hooks": { useHostCapability: () => true, useHostMember: () => false, useCan: () => true },
+    "@/state/unified": { hostOfId: () => "local" },
+    "@/ui": { ...decisionKit(), MessageHold: "MessageHold", Button: "Button", BotAvatar: "BotAvatar", IconButton: "IconButton", T: "T", Tap: "Tap", radius: {}, space: {}, lift: () => ({}), useTheme: () => ({ colors: {} }) },
+    "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 568, width: 320 }) },
+    "lucide-react-native": new Proxy({}, { get: (_, name) => String(name) }), "expo-web-browser": {}, "expo-router": {}, "react-native-reanimated": {},
+  };
+  const alertModule = phoneModule("../src/features/bots/AlertActions", imports);
+  const { MessageRow } = phoneModule("../src/features/chat/Messages", {
+    ...imports, "@/features/bots/AlertActions": alertModule,
+    "./feedLook": { useFeedLook: () => ({ rich: true, chatBotId: "agent" }) }, "./ChatPeopleLook": { useChatPeople: () => ({}) },
+    "@/features/artifacts/data": { useMessageLinks: () => ({}) }, "./readAloudText": { readAloudText: () => "" },
+    "./agentRailModel": { isAgentMessage: () => false, isAnswerReceipt: () => false },
+    "./chatSides": { sideOf: () => "bot" }, "./modelSwitch": { isModelSwitch: () => false },
+    "@/features/projects/coordinator": {}, "@/features/models/modelRouter": {}, "./TurnRoute": {}, "expo-clipboard": {}, "../../../modules/botkins-export": {},
+    "@/state/chatPrefs": {}, "@/features/projects/projectChat": {}, "./contextMath": {}, "./costMeter": {}, "./agentBubble": {}, "./MessageDates": {},
+    "@/features/voice/tts": {}, "./FeedTouch": {}, "@/features/artifacts/ArtifactBits": {}, "@/features/market/recipeIntent": {}, "@/features/artifacts/logic": {},
+    "./bits": {}, "./keep": {}, "./compose": {}, "./ConnectCard": {}, "./McpAppCard": {}, "./WidgetPreview": {}, "./WorkflowActionCard": {},
+    "./IncomingAgentMessage": {}, "./TaskMessageCard": {}, "@/features/projects/ProjectResultCard": {}, "./PersonBadge": {}, "./personLook": {}, "./selecting": {},
+    "./fold": {}, "./FoldRow": {}, "./turn": {}, "./WorkRows": {}, "@/ui/LinkHold": {}, "@/ui/HtmlFrame": {}, "./messageReminder": {}, "./messageExport": {}, "./messageMenuOpen": {},
+  });
+  const { ItemCard } = phoneModule("../src/features/today/Today", {
+    ...imports, "@/features/bots/AlertActions": alertModule, "@/state/sessionActivity": {}, "@react-native-menu/menu": { MenuView: "MenuView" },
+    "@/features/chat/open": { discussBoardItem: async (item: { id: string }) => drafts.push(item.id) },
+    "@/state/prefs": { usePrefs: () => false }, "@/state/time": { ago: () => "now" }, "@/features/work/cron": {}, "./GoalWorkspace": {},
+  });
+  const props = { botId: "agent", title: "Flight change", body: "Check the new times.", alert: { runId: "r1", offer: "Find flights", alternative: "Check gates" } };
+  const message = { role: "assistant", text: `${props.title}\n\n${props.body}`, alert: props.alert };
+  const screen = await mount(el(MessageRow, { chatId: "main", item: { kind: "message", key: "note", index: 0, message }, bots: new Map() }));
+  t.after(screen.unmount);
+  const tree = () => screen.root.root;
+  const press = async (props: Record<string, string>) => act(async () => { await tree().findByProps(props).props.onPress(); });
+  const scroll = tree().findByType("ScrollView" as never);
+  assert.equal(scroll.findAllByType("Markdown" as never).length, 1);
+  assert.equal(scroll.findAllByType("Button" as never).length, 0);
+  assert.equal(scroll.findAllByProps({ accessibilityLabel: "Not Now" }).length + scroll.findAllByProps({ label: "Discuss" }).length, 0);
+  await press({ label: "Discuss" });
+  assert.deepEqual(drafts, [["new", { quote: "Flight change\n\nCheck the new times." }]]);
+  assert.deepEqual(choices, []);
+  await press({ title: "Check gates" });
+  assert.deepEqual(choices, [["agent", "r1", "alternative"]]);
+  assert.deepEqual(calls.openedChats, ["new", "work"]);
+  assert.equal(tree().findAllByType("Button" as never).length, 0);
+  assert.equal(tree().findByProps({ accessibilityLiveRegion: "polite" }).props.children, "Check gates");
+  const item = { ...props, id: "board", kind: "feed", status: "open", read: true, alert: { runId: "r2", offer: "Review" }, provenance: { rationale: "New timing" } };
+  await act(async () => screen.root.update(el(ItemCard, { item })));
+  assert.equal(tree().findAllByProps({ title: "Discuss" }).length, 0);
+  await press({ accessibilityLabel: "Why this appeared" });
+  assert.equal(tree().findByType("ScrollView" as never).findAllByProps({ children: "New timing" }).length, 1);
+  await press({ label: "Discuss" });
+  assert.equal(drafts.at(-1), "board");
+  await press({ accessibilityLabel: "Not Now" });
+  assert.deepEqual(choices.at(-1), ["agent", "r2", "later"]);
+  assert.match(tree().findByProps({ accessibilityLiveRegion: "polite" }).props.children, /Back in a day/);
+  assert.deepEqual(calls.openedChats, ["new", "work"]);
+  assert.deepEqual(calls.actions, []);
+});
+
 test("a live event form owns one sheet outside recycled rows and preserves edits on reopening", async t => {
   const calls = makeCalls();
   const { A2uiSurface, LiveCardIds, pendingDecision } = loadSurface(calls, { ui: decisionKit() });
