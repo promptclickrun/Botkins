@@ -62,13 +62,22 @@ test("a same-path PDF rewrite refreshes the editor without replacing a dirty dra
     "@/ui/LinkHold": {}, "@/features/chat/navigate": {}, "@/features/chat/GifMedia": {}, "@/state/files": {},
     "expo-image": { Image: "Image" }, "@react-native-menu/menu": {}, "lucide-react-native": {},
     "react-native": { View: "View" }, "react-native-webview": { WebView: "WebView" },
-    "@/ui": { Page: "Page", Loading: "Loading", T: "Text", radius: {}, space: {}, useTheme: () => ({ colors: {} }) },
+    "@/ui": { Page: "Page", Loading: "Loading", EmptyState: "EmptyState", T: "Text", radius: {}, space: {}, useTheme: () => ({ colors: {} }) },
   });
   async function open() {
     const mounted = await mount(el(Preview));
     try { return mounted.root.root.findByType("PdfEditor" as never).props.uri as string; }
     finally { await mounted.unmount(); }
   }
+  host.item = { ...pdf, size: 30 * 1024 * 1024 };
+  const large = await mount(el(Preview));
+  try {
+    const page = large.root.root.findByType("Page" as never);
+    assert.equal(page.props.title, pdf.name);
+    assert.equal(page.findByType("EmptyState" as never).props.action, "Download");
+    assert.equal(host.reads, 0);
+  } finally { await large.unmount(); }
+  host.item = pdf;
   const first = await open();
   assert.equal(files.get(first), "old");
   assert.equal(await open(), first);
@@ -94,6 +103,37 @@ test("a same-path PDF rewrite refreshes the editor without replacing a dirty dra
   files.delete(second);
   assert.equal(files.get(await data.download(changed)), "new", "the OS may evict cached files");
   assert.equal(host.reads, 3);
+});
+
+test("losing the PDF process or its computer releases the pinned draft and back guard", async () => {
+  const useApp = create(() => ({ pairing: { serverId: "first" } }));
+  let guarded = false;
+  const { PdfEditor } = phoneModule("../src/features/artifacts/PdfEditor.tsx", {
+    "expo-asset": { Asset: { fromModule: () => ({ downloadAsync: async () => ({ localUri: "file:///editor" }) }) } },
+    "../../../assets/pdf-editor.html": 1, "expo-file-system": { File: class { async text() { return "<html></html>"; } } },
+    "expo-router": { Stack: { Screen: "Screen" } }, "lucide-react-native": {}, "react-native": { View: "View", Platform: { OS: "ios" } },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0 }) },
+    "react-native-webview": { WebView: "WebView" }, "@/state/store": { useApp }, "@/state/files": {}, "@/link/crypto": {},
+    "@/ui": { Page: "Page", Button: "Button", T: "Text", Loading: "Loading", EmptyState: "EmptyState", space: {}, useTheme: () => ({ colors: {} }) },
+    "@/ui/useDraftExit": { useDraftExit: (value: boolean) => { guarded = value; } },
+    "../../../modules/botkins-export": {}, "../chat/split": {}, "../chat/uploads": {},
+  });
+  for (const stop of ["crash", "switch"]) {
+    const pins: boolean[] = [];
+    const view = await mount(el(PdfEditor, { artifact: pdf, uri: "file:///form.pdf", onDirty: (dirty: boolean) => pins.push(dirty) }), { createNodeMock: () => ({}) });
+    try {
+      const web = view.root.root.findByType("WebView" as never).props;
+      await act(async () => web.onMessage({ nativeEvent: { data: JSON.stringify({ type: "dirty", dirty: true }) } }));
+      assert.equal(guarded, true);
+      await act(async () => {
+        if (stop === "crash") web.onContentProcessDidTerminate();
+        else useApp.setState({ pairing: { serverId: "other" } });
+      });
+      assert.equal(view.root.root.findAllByType("WebView" as never).length, 0);
+      assert.deepEqual(pins, [true, false]);
+      assert.equal(guarded, false);
+    } finally { await view.unmount(); }
+  }
 });
 
 test("inline images and video posters use the current version without refetching unchanged media", async () => {

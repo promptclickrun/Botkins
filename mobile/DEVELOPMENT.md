@@ -382,7 +382,7 @@ A marketplace can offer agent templates: a bot's name, role, about line, instruc
 
 ## Artifacts
 
-**PDFs.** `PdfEditor` opens the authorized artifact download in a dedicated WebView. `npm run prepare` bundles `desktop/pdf` and the portable EmbedPDF runtime into `assets/pdf-editor.html` for Metro. Rebuild it after editing that source. The app sends data in chunks, never a file path or a host URL. Save and Share export a new PDF from the same editing session. Android shares a content URI with temporary read access. The platform document picker saves a separate copy. A visible signature isn't certificate signing. Keep PDF scripts and form submissions disabled.
+**PDFs.** `PdfEditor` opens the authorized artifact download in a dedicated WebView. `npm run prepare` bundles `desktop/pdf` and the portable EmbedPDF runtime into `assets/pdf-editor.html`. Metro refreshes it at startup, including release builds that skip installation. Restart Metro after editing the shared editor. The app sends data in chunks, never a file path or a host URL. Save and Share export a new PDF from the same editing session. Android shares a content URI with temporary read access. The platform document picker saves a separate copy. A visible signature isn't certificate signing. Keep PDF scripts and form submissions disabled.
 
 What a bot made or was given: files it wrote, pictures, video and sound it sent, uploads, exports (`artifacts-v1`; built 2026-11-19). The computer keeps the index; the phone never looks at the computer's disk.
 

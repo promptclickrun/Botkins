@@ -65,7 +65,8 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
   const transfer = useRef<Transfer | null>(null);
   const connection = useApp(s => s.pairing?.serverId);
   const [computer] = useState(connection);
-  useDraftExit(dirty || working);
+  const active = computer === connection && !issue;
+  useDraftExit(active && (dirty || working));
 
   const partial = () => {
     const job = transfer.current;
@@ -76,6 +77,17 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
     }
   };
   useEffect(() => {
+    if (active) return;
+    setLoaded(false);
+    setWorking(false);
+    setSource(undefined);
+    if (dirty) {
+      setDirty(false);
+      onDirty(false);
+    }
+  }, [active, dirty, onDirty]);
+  useEffect(() => {
+    if (!active) return;
     let live = true;
     void bundledEditor().then(value => { if (live) setSource(value); }, error => { if (live) setIssue(label(error)); });
     return () => {
@@ -83,7 +95,7 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
       pending.current = null;
       partial();
     };
-  }, []);
+  }, [active]);
 
   function post(message: object) {
     web.current?.injectJavaScript(`window.pdfEditor(${JSON.stringify(message)});true;`);
@@ -117,13 +129,6 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
     setWorking(false);
     if (loaded) showToast(label(error), "error");
     else setIssue(label(error));
-  }
-
-  function stopped(message: string) {
-    pending.current = null;
-    partial();
-    setWorking(false);
-    setIssue(message);
   }
 
   async function finish(job: Transfer) {
@@ -197,7 +202,12 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
       { text: "Cancel", style: "cancel" },
     ]);
   }
-  if (computer !== connection) return <Page title="PDF"><EmptyState title="Computer changed" text="Reopen the PDF on its original computer." /></Page>;
+  if (computer !== connection) return (
+    <Page title="PDF">
+      <Stack.Screen options={{ headerTitle: "PDF", headerRight: () => null }} />
+      <EmptyState title="Computer changed" text="Reopen the PDF on its original computer." />
+    </Page>
+  );
   return (
     <View style={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom + space.sm, backgroundColor: colors.canvas }}>
       <Stack.Screen options={{
@@ -207,7 +217,7 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
           <IconButton icon={Share} size={44} disabled={working || (!loaded && !issue)} label={readOnly || issue ? "Share original" : "Share a copy"} onPress={chooseShare} />
         </View>,
       }} />
-      {(dirty || changed || readOnly) && <T variant="subhead" color="muted" style={{ textAlign: "center", paddingBottom: space.xs }}>
+      {!issue && (dirty || changed || readOnly) && <T variant="subhead" color="muted" style={{ textAlign: "center", paddingBottom: space.xs }}>
         {changed ? "File changed. Your edits are kept here." : dirty ? "Unsaved changes" : "Read only"}
       </T>}
       {issue ? <EmptyState icon={CircleAlert} title="Couldn't open this PDF" text={issue} action="Share original" onAction={original} /> : !source ? <Loading label="Opening PDF" /> : (
@@ -216,8 +226,8 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
           mixedContentMode="never" javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows onOpenWindow={() => showToast("Open the link outside the PDF editor.", "error")}
           onShouldStartLoadWithRequest={({ url }) => url === "about:blank" || url.startsWith("data:text/html,")}
           style={{ flex: 1, backgroundColor: colors.canvas }} onMessage={event => receive(event.nativeEvent.data)}
-          onError={() => stopped("The PDF editor couldn't load.")} onContentProcessDidTerminate={() => stopped("The PDF editor stopped. Reopen the original to continue.")}
-          onRenderProcessGone={() => stopped("The PDF editor stopped. Reopen the original to continue.")} />
+          onError={() => setIssue("The PDF editor couldn't load.")} onContentProcessDidTerminate={() => setIssue("The PDF editor stopped. Reopen the original to continue.")}
+          onRenderProcessGone={() => setIssue("The PDF editor stopped. Reopen the original to continue.")} />
       )}
       {!issue && !readOnly && <View style={{ paddingHorizontal: space.lg, paddingTop: space.xs }}>
         <Button title="Save a copy" wide disabled={!loaded || working} loading={working} onPress={() => request("save")} />

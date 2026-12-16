@@ -22,6 +22,8 @@ try {
   const botId = state.bots[0].id;
   const chatId = "pdf-smoke";
   const time = Date.now();
+  state.chats.push({ id: "other-chat", botId, title: "Other chat", time, established: true,
+    messages: [{ role: "assistant", text: "A different thread", botId, time }] });
   state.chats.push({ id: chatId, botId, title: "PDF", time, established: true, messages: [
     { role: "assistant", text: `MEDIA: ${file}`, botId, time },
     { role: "assistant", text: `Open ${file} to sign.`, botId, time },
@@ -42,7 +44,8 @@ try {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
     dialog.showMessageBoxSync = () => 1; // Let teardown close a dirty window after an assertion failure.
   }, copy);
-  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
+  const openChat = id => app.evaluate(({ BrowserWindow }, chat) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", chat), id);
+  await openChat(chatId);
   page.setDefaultTimeout(12000);
   const editor = page.locator(".pdf-studio");
   const field = editor.frameLocator("iframe").getByRole("textbox", { name: "Name", exact: true });
@@ -86,7 +89,34 @@ try {
   assert.notDeepEqual(readFileSync(copy), pdfForm());
   assert.equal(await messageCount(), 3, "PDF dialogs do not continue the chat");
   await close.click();
-  console.log("PDF Studio: chat, tab switch, Artifacts, keep, draft, discard, path link, save before reload and zero continuations passed.");
+  await openChat("other-chat");
+  await expect(page.getByText("A different thread", { exact: true })).toBeVisible();
+  await openChat(chatId);
+  await expect(link).toBeVisible();
+  await page.getByRole("button", { name: "Open Studio", exact: true }).click();
+  await expect(page.locator("aside.side-pane")).toBeVisible();
+  await expect(editor).toHaveCount(0);
+  await link.click();
+  const city = editor.frameLocator("iframe").getByRole("textbox", { name: "City" });
+  await city.fill("Paris");
+  await expect(editor).toContainText("Unsaved changes");
+  const quitVisible = await app.evaluate(({ app, BrowserWindow, dialog }) => {
+    const original = dialog.showMessageBoxSync;
+    let visible = false;
+    BrowserWindow.getAllWindows()[0].hide();
+    dialog.showMessageBoxSync = win => { visible = win.isVisible(); return 0; };
+    try { app.quit(); } finally { dialog.showMessageBoxSync = original; }
+    return visible;
+  });
+  assert.equal(quitVisible, true, "the discard prompt must have a visible parent when quitting from the tray");
+  await expect(city).toHaveValue("Paris");
+  await editor.locator("iframe").evaluate(frame => { frame.src = frame.src; });
+  await editor.getByRole("button", { name: "Try again" }).click();
+  await expect(city).toHaveValue("");
+  await expect(editor).not.toContainText("Unsaved changes");
+  await close.click();
+  await expect(editor).toHaveCount(0);
+  console.log("PDF Studio: chat, tabs, draft, discard, save before reload, zero continuations, chat switch, tray quit and crash recovery passed.");
 } finally {
   await app?.close();
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
