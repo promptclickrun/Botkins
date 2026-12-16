@@ -2,6 +2,7 @@
 // the picker scope, the live switch under Computer use, its prerequisites and caveat, and older or member hosts.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { pickerChange, pickerScopes, pickerTarget, routerAllowed } from "../src/shared/modelPicker.ts";
@@ -52,7 +53,7 @@ test("Settings: the live switch under Computer use, its labels, prerequisites an
         const root = createRoot(document.getElementById('app'));
         window.show = (settings, host = null) => root.render(<ComputerUseSection enabled={settings.computerUse === true} remote={!!host}
           modes={<ComputerUseModes settings={settings} host={host} openDefaults={() => window.opened.push('defaults')} openDecision={() => window.opened.push('decision')} />} />);`,
-      loader: "tsx", resolveDir: new URL("../src/", import.meta.url).pathname,
+      loader: "tsx", resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
     },
     bundle: true, write: false, jsx: "automatic", outdir: "out", loader: { ".ttf": "empty", ".png": "empty", ".svg": "empty", ".webp": "empty" },
     // Avatars come from Vite's kit (virtual:botkins-kit); this section draws none.

@@ -201,8 +201,17 @@ test("Gemini refuses a second command while the first awaits a result", { timeou
   channel.frame(frame(1));
   channel.steer("Blue");
   for (const id of ["a", "b"]) f.send({ toolCall: { functionCalls: [{ id, name: "computer_command", args: cmd(1) }] } });
-  await stopped.promise;
+  assert.match((await stopped.promise).message, /before receiving the previous result/);
   assert.deepEqual(f.calls, [["a", cmd(1)]]);
+});
+
+test("an unusable Gemini endpoint never reaches the setup error", async (t) => {
+  const f = await geminiFixture(t);
+  const offer = f.voice.liveGemini;
+  f.voice.liveGemini = async (opts) => ({ ...(await offer(opts)), url: "private-endpoint" });
+  await assert.rejects(openComputerDuplex(f.ws, gemini, f.options), {
+    message: "The Gemini Live connection failed. Check the screen before continuing.",
+  });
 });
 
 test("the Gemini pacing timer aborts without sending a queued frame", { timeout: 5000 }, async (t) => {
