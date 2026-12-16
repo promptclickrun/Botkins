@@ -1892,6 +1892,7 @@ function App() {
             onScreen={onScreen === deferredChat.id}
             state={state}
             chat={deferredChat}
+            goalAgent={messageAgent(deferredChat)}
             pending={pending}
             bot={deferredBot}
             back={() => projects()}

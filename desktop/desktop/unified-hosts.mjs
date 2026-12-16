@@ -1361,6 +1361,7 @@ const SETTINGS_ONLY = new Set([
  *   - `{ kind: "fanout", calls: [{ hostId, name, args }] }` (for multi-host batches like `markChatsRead` / `reorderBots`)
  */
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "changeChatGoal",
   "chat.saveWidget",
   "chat.confirmRecipeWorkflow",
   "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
@@ -1429,6 +1430,9 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     if (parsed) {
       if (Array.isArray(availableHostIds) && !availableHostIds.includes(parsed.hostId)) {
         return { kind: "unavailable", hostId: parsed.hostId, error: "Computer is not connected." };
+      }
+      if (name === "changeChatGoal" && args[1]?.agent) {
+        args = [args[0], { ...args[1], agent: unscopeValueForHost(args[1].agent, parsed.hostId) }];
       }
       return { kind: "remote", hostId: parsed.hostId, name, args: [parsed.rawId, ...args.slice(1)] };
     }

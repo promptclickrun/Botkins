@@ -500,6 +500,7 @@ export function Composer({
   onChange,
   onSend,
   onStop,
+  onGoal,
   working,
   placeholder,
   model,
@@ -530,6 +531,7 @@ export function Composer({
   /** Resolves to false when the message didn't go, so the attachments and references come back. */
   onSend: (options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
   onStop: () => void;
+  onGoal?: () => void;
   working: boolean;
   placeholder: string;
   model: ModelPill;
@@ -757,6 +759,12 @@ export function Composer({
       return;
     }
     if (!trigger) return;
+    if (onGoal && trigger.start === 0 && option.slashCommand === "goal" && option.capability?.kind === "Command" && !value.slice(trigger.end).trim()) {
+      placeCaret.current = null;
+      onChange("");
+      onGoal();
+      return;
+    }
     if (option.action) {
       const next = stripSlashRange(value, trigger.start, trigger.end);
       replace(next.text, next.caret);

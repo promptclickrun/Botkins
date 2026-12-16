@@ -14,6 +14,7 @@ import { readPersistedWorkspaceText } from "./starter.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
 import { controlClient } from "../desktop/terminal/socket.mjs";
+import { chatsApi } from "../desktop/terminal/control-chats.mjs";
 import { baseParts } from "../desktop/link/parts.mjs";
 
 const skip = process.platform === "win32" && "The terminal host runs on Linux and macOS.";
@@ -65,6 +66,57 @@ async function service(t) {
 }
 /** The ids and titles of the chats, for a short comparison. */
 const titles = async (botkins) => (await botkins(["chats", "list", "--json"])).json().filter(c => !c.main).map((chat) => chat.title).sort();
+
+test("chat goals bind changes to the shown revision, confirm stop and refuse agent identities", { skip }, async (t) => {
+  const { botkins, client, chatWith, changes, workspace, handlers } = await service(t);
+  await client.call("bots.add", { name: "Nova" });
+  const id = await chatWith("Nova", "Quarterly plan");
+  const chat = workspace.chat(id);
+  workspace.goalsAvailable = () => true;
+  const calls = [];
+  handlers.changeChatGoal = async (...args) => { calls.push(args); };
+  const goal = (...args) => botkins(["chats", "goal", "Quarterly", ...args]);
+  assert.match((await goal("start", "--title", "Plan", "--link", "https://user@example.org/")).err, /without credentials/);
+  const start = await goal("start", "--title", "Plan", "--description", "Milestones", "--link", "https://example.org/a", "--link", "https://example.org/b", "--json");
+  assert.equal(start.exit, 0, start.err);
+  assert.deepEqual(start.json(), { id, hostId: "local", action: "start", accepted: true });
+  assert.deepEqual(calls[0], [id, { action: "start", title: "Plan", description: "Milestones", links: ["https://example.org/a", "https://example.org/b"] }]);
+  chat.chatGoal = { id: "g", revision: "v2", title: "Plan", description: "Milestones", links: [], status: "active" };
+  assert.deepEqual((await goal("--json")).json().chatGoal, chat.chatGoal);
+  assert.match((await goal("start", "--title", "Replace")).err, /already has a goal/);
+  assert.match((await goal("stop")).err, /--yes/);
+  await assert.rejects(client.call("chats.goal", id, "local", { action: "stop", expected: "v1" }, { agreed: true }), /changed/);
+  assert.equal((await goal("stop", "--yes")).exit, 0);
+  assert.deepEqual(calls[1], [id, { action: "stop", expected: "v2" }]);
+  await client.call("identity.set", { name: "Muse" });
+  assert.match((await goal("pause")).err, /agent identity/);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(await changes(), ["chats.goal " + id, "chats.goal " + id]);
+});
+
+test("chat goals on a selected host require owner access, capability and the same target", async () => {
+  const host = { id: "studio", name: "Studio", capabilities: ["chat-goal-v1"] };
+  const chat = { id: "c", canGoal: true, chatGoal: { revision: "v1", status: "complete" } };
+  const calls = [];
+  const remote = {
+    focusedHost: () => host,
+    ensureFocusedReady: async () => ({ host, snapshot: { chats: [chat] } }),
+    remote: () => ({ callHost: async (...args) => { calls.push(args); } }),
+  };
+  const api = chatsApi({ workspace: { state: { chats: [] } }, remote, sentFrom: () => null });
+  const change = { action: "start", title: "Plan", description: "Milestones", links: [], expected: "v1" };
+  const send = () => api["chats.goal"](["c", "studio", change]);
+  await send();
+  assert.deepEqual(calls, [["studio", "changeChatGoal", ["c", change]]]);
+  host.id = "other";
+  await assert.rejects(send(), /changed/);
+  host.member = true;
+  await assert.rejects(send(), /owner/);
+  host.member = false;
+  host.capabilities = [];
+  await assert.rejects(send(), /Update Studio/);
+  assert.equal(calls.length, 1);
+});
 
 test("a chat is found by its id or its title, and rename, flags, show and list work with text and --json", { skip }, async (t) => {
   const { botkins, client, chatWith, changes, everything, workspace } = await service(t);

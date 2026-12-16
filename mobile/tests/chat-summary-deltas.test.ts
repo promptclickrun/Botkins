@@ -70,6 +70,24 @@ async function setup(t: TestContext) {
 
 const chats = () => useApp.getState().parts.chats ?? [];
 
+test("goal controls reach a paired phone without a new chat message", async t => {
+  const { phone } = await setup(t);
+  const client = await phone({ chatSummaryDeltas: true });
+  client.start();
+  const id = await client.call<string>("mainChat", "bot-mira");
+  const row = () => chats().find(c => c.id === id);
+  await until(() => !!row()?.canGoal);
+  await client.call("changeChatGoal", id, { action: "start", title: "Check links", description: "Open the project.", links: ["https://example.org/"] });
+  await until(() => row()?.chatGoal?.status === "active");
+  assert.deepEqual(row()?.chatGoal?.links, ["https://example.org/"]);
+  const expected = row()!.chatGoal!.revision;
+  await client.call("changeChatGoal", id, { action: "pause", expected });
+  await until(() => row()?.chatGoal?.status === "paused");
+  await assert.rejects(client.call("changeChatGoal", id, { action: "stop", expected }), /changed/);
+  await client.call("changeChatGoal", id, { action: "stop", expected: row()!.chatGoal!.revision });
+  await until(() => !row()?.chatGoal);
+});
+
 test("Main canvas clear and restore sync without a message or context change", async t => {
   const { backend, phone } = await setup(t);
   const client = await phone({ chatSummaryDeltas: true });

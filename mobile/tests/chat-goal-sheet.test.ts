@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act, createContext, createElement as el } from "react";
+import { mount, phoneModule } from "./render-phone";
+import { layoutBoxes } from "./yoga-layout";
+
+const goal = {
+  title: "Check reading position", description: "Keep the last message in view. ".repeat(72),
+  links: Array.from({ length: 25 }, (_, i) => `https://github.com/org/project/issues/${i + 1}`),
+  revision: "before", id: "g1", status: "active",
+};
+
+for (const platform of ["ios", "android"] as const) test(`${platform} keeps goal controls outside overflowing text and links, even above the keyboard`, async t => {
+  let keyboard = 0;
+  const calls: unknown[] = [];
+  const { ChatGoalSheet } = phoneModule("../src/features/chat/ChatGoalSheet", {
+    "react-native": {
+      Platform: { OS: platform }, Modal: "Modal", View: "View", ScrollView: "ScrollView", KeyboardAvoidingView: "KeyboardAvoidingView",
+      StyleSheet: { absoluteFill: { position: "absolute" }, hairlineWidth: 1 },
+      useWindowDimensions: () => ({ height: 568, width: 320, fontScale: 1.7 }),
+    },
+    "react-native-keyboard-controller": { useKeyboardState: () => keyboard },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 25, bottom: 34, left: 0, right: 0 }) },
+    "react-native-reanimated": { useReducedMotion: () => true },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+    "@/state/link": { api: { changeChatGoal: async (...args: unknown[]) => calls.push(args) }, attempt: async (p: Promise<unknown>) => p },
+    "@/ui/LinkHold": {},
+    "@/ui": {
+      FullTextScale: createContext(false), Button: "Button", Field: "TextInput", IconButton: "IconButton", Tap: "Tap", FrostLayer: () => null,
+      T: ({ style, ...props }: { style?: object }) => el("T", { ...props, style: { fontSize: 28, lineHeight: 36, ...style } }),
+      useTheme: () => ({ colors: {} }), space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 }, radius: {},
+    },
+  }, platform);
+  const props = { id: "chat", online: true, goal, close() {} };
+  const { root, unmount } = await mount(el(ChatGoalSheet, props));
+  t.after(unmount);
+  const check = async (height: number, expected: string[]) => {
+    const tree = root.toJSON();
+    assert.ok(tree && !Array.isArray(tree));
+    const boxes = await layoutBoxes(tree, 320, height);
+    const body = boxes.find(b => b.contentHeight !== undefined)!;
+    assert.ok(body.height > 0 && body.contentHeight! > body.height, JSON.stringify(body));
+    for (const title of expected) {
+      const button = boxes.find(b => b.label.includes(`:Button("${title}")`))!;
+      assert.ok(button.height >= 44 && button.width >= 44 && button.y >= body.y + body.height - 1, JSON.stringify({ body, button }));
+      assert.ok(button.y + button.height <= height - (keyboard ? 0 : 34) + 1, JSON.stringify({ height, button }));
+    }
+  };
+  await check(568, ["Pause", "Stop"]);
+  keyboard = 368;
+  await act(async () => root.root.findByProps({ label: "Edit goal" }).props.onPress());
+  await check(200, ["Save changes"]);
+  const save = () => root.root.findByProps({ title: "Save changes" }).props;
+  await act(async () => root.root.findByProps({ label: "Links" }).props.onChangeText("https://example.org/notes"));
+  await act(async () => save().onPress());
+  assert.deepEqual(calls, [["chat", { action: "edit", expected: goal.revision, title: goal.title, description: goal.description.trim(), links: [...goal.links, "https://example.org/notes"] }]]);
+  await act(async () => root.update(el(ChatGoalSheet, { ...props, goal: { ...goal, revision: "after", status: "paused" } })));
+  assert.equal(save().disabled, true);
+});

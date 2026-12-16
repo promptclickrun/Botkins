@@ -1,4 +1,5 @@
 import { teamPeople } from "./link/team.mjs";
+import { GOAL_COMMAND } from "./chat-goals.mjs";
 import { installBots } from "./link/install-bots.mjs";
 import { ownerHandlers } from "./link/team-events.mjs";
 import { reconcileTeamWork } from "./team-revocation.mjs";
@@ -257,13 +258,15 @@ export const INBOX_TODOS = "inbox-todos-v1";
 export const HOME_WIDGETS = "home-widgets-v1";
 export const EXTERNAL_AGENTS_CAPABILITY = "external-agents-v1";
 const SIMULATOR_TOUCH = "simulator-touch-v1";
-CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
+const CHAT_GOAL = "chat-goal-v1";
+CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT_GOAL, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
  */
 export const linkCapabilities = (methods = REMOTE_METHODS) =>
   carriedCapabilities(methods).filter(name =>
+    (name !== CHAT_GOAL || methods.has("changeChatGoal")) &&
     (name !== "install-bots-v1" || ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"].every(call => methods.has(call))) &&
     (name !== WALLET_PROFILE_CAPABILITY || WALLET_PROFILE_METHODS.every(call => methods.has(call))) &&
     (name !== SHOP_WALLET_CAPABILITY || SHOP_WALLET_METHODS.every(call => methods.has(call))) &&
@@ -1637,10 +1640,12 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
         // In a project's own chat, the agent (and model) the person picked for this message.
         ...(options?.agent && { agent: options.agent }),
       });
+      if (typeof text === "string" && GOAL_COMMAND.test(text.trim()) && !from) return turn;
       turn?.catch((err) => console.error("Workspace turn:", err.message));
     },
     stop: (id, externalTaskRequestId) => workspace.stop(id, { externalTaskRequestId }),
     stopHelper: (id, helperId) => workspace.stopHelper(id, helperId),
+    changeChatGoal: (id, change) => workspace.changeChatGoal(id, change),
     // One subagent or teammate worker in full, for its Open view ("child-work-v1"). Stop is stopHelper.
     childWorkDetail: (chatId, id) => workspace.childWorkDetail(chatId, id),
     // On-demand step input/output for SQLite lazy steps (maxChars: 12000 for desktop detail views).

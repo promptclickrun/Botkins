@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { ControlError } from "./socket.mjs";
 import { isRoutineChat } from "../link/routine-chat.mjs";
+import { supportsGoal } from "../chat-goals.mjs";
 import { isSilentMessage } from "../link/silent-reply.mjs";
 import { withoutProactiveAlerts } from "../link/team.mjs";
 import { toolKind } from "../tool-kind.mjs";
@@ -48,7 +49,7 @@ function pick(list, ref, { what, see, name = (entry) => entry.name }) {
  * @param bot        (ref) → a bot, by id or by a name only one bot has (desktop/terminal/control.mjs).
  * @param remote     Remote host view helper (desktop/terminal/control-remote.mjs).
  */
-export function chatsApi({ workspace, handlers, bot, remote }) {
+export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
   const reactionSession = randomUUID();
   let reactionSequence = 0;
   const state = () => workspace.state;
@@ -229,6 +230,18 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
     }
     remote?.refuseInactiveScopedId?.(ref, "chat");
     return { kind: "local", chat: chat(ref) };
+  };
+
+  const goalView = (resolved) => {
+    const { host, chat } = resolved;
+    if (host ? host.member : !workspace.inChat(chat.id, "owner")) throw new ControlError("Only the owner can manage goals in their own chats.", "FORBIDDEN");
+    if (host && !host.capabilities?.includes("chat-goal-v1")) throw new ControlError("Update " + host.name + " to do this from here.", "UNSUPPORTED");
+    const goal = chat.chatGoal;
+    return {
+      id: resolved.id ?? chat.id, title: chat.title, hostId: host?.id ?? "local",
+      canGoal: host ? chat.canGoal === true : workspace.goalsAvailable() && supportsGoal(chat),
+      chatGoal: goal ? { id: goal.id, revision: goal.revision, title: goal.title, description: goal.description, links: goal.links, status: goal.status, reason: goal.reason } : null,
+    };
   };
 
   /** Re-reads a remote chat's view after a mutation (or overlays known changes when sync has not pushed yet). */
@@ -416,6 +429,38 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
         .slice(-last)
         .map(({ interim, ...message }) => message);
       return { chatId: found.id, title: found.title, working: workspace.active.has(found.id), count: found.messages.length, messages };
+    },
+    async "chats.goalLook"([ref], { signal } = {}) {
+      return goalView(await resolveChat(ref, signal));
+    },
+    async "chats.goal"([id, hostId, change, mark], { signal } = {}) {
+      const resolved = await resolveChat(id, signal);
+      if (sentFrom()) throw new ControlError("An agent identity cannot change a chat goal.", "FORBIDDEN");
+      const current = goalView(resolved);
+      const goal = current.chatGoal;
+      if (id !== current.id || hostId !== current.hostId || change?.expected !== goal?.revision || (goal && !goal.revision))
+        throw new ControlError("The chat or goal changed. Check it and try again.", "STALE");
+      if (!current.canGoal) throw new ControlError("This chat doesn't support goals.", "UNSUPPORTED");
+      const action = change?.action;
+      if (!["start", "edit", "pause", "resume", "stop"].includes(action)) throw new ControlError("Choose start, edit, pause, resume or stop.", "BAD_ARGUMENT");
+      if (action === "start" && goal && goal.status !== "complete") throw new ControlError("This chat already has a goal. Edit or stop it first.", "BAD_ARGUMENT");
+      if (action !== "start" && !goal) throw new ControlError("This chat has no goal.", "BAD_ARGUMENT");
+      if (action === "stop" && mark?.agreed !== true) throw new ControlError("Stopping a chat goal needs a yes.", "NEEDS_YES");
+      const request = { action, ...(goal && { expected: goal.revision }) };
+      if (action === "start" || action === "edit") {
+        const { title, description, links } = change;
+        if (typeof title !== "string" || !title.trim() || typeof description !== "string" || !Array.isArray(links) || links.some(link => typeof link !== "string"))
+          throw new ControlError("Give a goal title, description and list of links.", "BAD_ARGUMENT");
+        for (const link of links) {
+          const url = URL.canParse(link) && new URL(link);
+          if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password)
+            throw new ControlError("Use an HTTP or HTTPS link without credentials.", "BAD_ARGUMENT");
+        }
+        Object.assign(request, { title: title.trim(), description: description.trim(), links });
+      }
+      if (resolved.kind === "remote") await callRemote(hostId, "changeChatGoal", [resolved.rawId, request]);
+      else await handlers.changeChatGoal(id, request);
+      return { id, hostId, action, accepted: true };
     },
     async "chats.rename"([ref, title], { signal } = {}) {
       const resolved = await resolveChat(ref, signal);

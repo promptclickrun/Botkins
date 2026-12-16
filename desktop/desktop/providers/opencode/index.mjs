@@ -214,6 +214,9 @@ export class OpenCodeSession extends ProviderSession {
   async preparePrompt(message) {
     return { message, block: false };
   }
+  postInitial(api, sessionId, message) {
+    return api.post("/api/session/" + sessionId + "/prompt", this.promptPayload(message, { includeLost: true, includePlan: true }));
+  }
   /** Runs prompt hooks before a mid-turn steer (overridden by BotkinsSession). */
   async prepareSteer(message) {
     return { message, block: false };
@@ -667,10 +670,9 @@ export class OpenCodeSession extends ProviderSession {
         onDead: (error) => turn.reject(error),
       });
       try {
-        const payload = () => this.promptPayload(initialMessage, { includeLost: true, includePlan: true });
         let data;
         try {
-          ({ data } = await api.post("/api/session/" + sessionId + "/prompt", payload()));
+          ({ data } = await this.postInitial(api, sessionId, initialMessage));
         } catch (error) {
           if (!(this.reusedWarm && (error?.status === 404 || missingConversation(error)) && this.recoverMissingSession)) throw error;
           sessionId = await this.recoverMissingSession();
@@ -679,7 +681,7 @@ export class OpenCodeSession extends ProviderSession {
             turn.ended = true;
             return { text: "" };
           }
-          ({ data } = await api.post("/api/session/" + sessionId + "/prompt", payload()));
+          ({ data } = await this.postInitial(api, sessionId, initialMessage));
         }
         // Only an ending that comes after the message was handed over is this turn's.
         turn.posted = true;

@@ -1,5 +1,5 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Eraser, Info, MessagesSquare, Minimize2, RotateCcw, Search } from "lucide-react-native";
+import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Eraser, Info, MessagesSquare, Minimize2, RotateCcw, Search, Target } from "lucide-react-native";
 import { useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,7 +25,8 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
   const restore = actions.find(a => a.id === "restore");
   const compact = actions.find(a => a.id === "compact");
   const reset = actions.find(a => a.id === "reset");
-  const more = actions.filter(a => !a.attributes?.hidden && a !== clear && a !== archive && a !== restore && a !== compact && a !== reset)
+  const goal = actions.find(a => a.id === "goal");
+  const more = actions.filter(a => !a.attributes?.hidden && a !== clear && a !== archive && a !== restore && a !== compact && a !== reset && a !== goal)
     .flatMap(a => a.displayInline && a.subactions ? a.subactions : [a]);
   const choices = submenu && more.find(a => a.id === submenu)?.subactions;
   const questions = {
@@ -73,6 +74,7 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
                 <T variant="footnote" weight="600" color="muted" accessibilityRole="header" style={heading}>Chat</T>
                 {started && <Row title="Find in chat" leading={<Search {...icon} />} onPress={() => onPick("find")} />}
                 <Row title="Threads" leading={<MessagesSquare {...icon} />} onPress={() => onPick("threads")} />
+                {goal && <Row title={goal.title} leading={<Target {...icon} />} onPress={() => onPick("goal")} />}
                 {clear && <Row title={clear.title} subtitle="Hide messages. Keep context." subtitleLines={0} leading={<Eraser {...icon} />} onPress={() => setPending("clearCanvas")} />}
                 {archive && <Row title={archive.title} subtitle="Move this chat out of your list." subtitleLines={0} leading={<Archive {...icon} />} onPress={() => setPending("archive")} />}
                 {restore && <Row title={restore.title} leading={<ArchiveRestore {...icon} />} onPress={() => onPick("restore")} />}

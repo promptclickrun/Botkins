@@ -1126,6 +1126,7 @@ export type MobileRouteResult =
   | { kind: "unavailable"; hostId: string; error: string };
 
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "changeChatGoal",
   "chat.saveWidget",
   "chat.confirmRecipeWorkflow",
   "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
@@ -1509,6 +1510,10 @@ export function routeMobileCall(
     if (parsed) {
       if (!ctx.poolIds.includes(parsed.hostId)) {
         return { kind: "unavailable", hostId: parsed.hostId, error: "Computer is not connected." };
+      }
+      const change = args[1];
+      if (method === "changeChatGoal" && change && typeof change === "object" && "agent" in change) {
+        args = [args[0], { ...change, agent: unscopeValueForHost(change.agent, parsed.hostId) }];
       }
       return {
         kind: "single",
