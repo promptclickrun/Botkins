@@ -743,7 +743,7 @@ test("cost cap, off switches, nightly missed window, due() zero-model check, mod
     now: () => clock,
     isOnBattery: () => onBattery,
   });
-  ws.state.settings.proactive = { ...(ws.state.settings.proactive ?? {}), timezone: "UTC" };
+  ws.state.settings.timezones.home = "UTC";
 
   assert.equal(UPKEEP_DEFAULT_CAP_USD, 0.25);
 

@@ -212,6 +212,48 @@ test("the model check drops a near miss, and an error or an unreadable answer dr
   assert.equal(asked, 0, "an empty never list makes no model call");
 });
 
+test("the final never-list check is metered as verification and stops at the upkeep cap", async t => {
+  const { ws } = setup(t);
+  on(ws, "pip");
+  delete ws.upkeep.runPassModel;
+  ws.state.settings.upkeepModel = { provider: "claude", model: "claude-haiku-4.5" };
+  ws.state.settings.upkeepLimit = .01;
+  const sessions = [];
+  ws.runnerFor = async () => ({ provider: { async openSession(options) {
+    sessions.push(options);
+    return { async send() { return { text: "no", usage: { model: "claude-haiku-4.5", inputTokens: 20000, outputTokens: 500 } }; }, async close() {} };
+  } } });
+  writeProfile(ws, "pip", { file: FILE, previous: readProfile(ws, "pip", FILE), text: setSection(DEFAULT_PREFERENCES, "Never tell me about", "- newsletters") });
+  const draft = { title: "Private report needs attention", why: "Report is late.", next: "Review." };
+  assert.equal(await ws.proactive.silence("pip", draft), null);
+  assert.equal(ws.upkeep.isOverCap("pip"), true);
+  assert.ok(await ws.proactive.silence("pip", draft), "an exhausted budget cannot approve a candidate");
+  assert.equal(sessions.length, 1);
+  assert.deepEqual(sessions[0].tools, []);
+  assert.deepEqual(sessions[0].mcpServers, {});
+  const records = ws.state.runs.filter(run => run.upkeep === "proactive-verification");
+  assert.equal(records.length, 1);
+  assert.doesNotMatch(JSON.stringify(records), /Private report|newsletters/);
+});
+
+test("a budget hold in the last rule check preserves the signal for a fresh decision", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { watch: ["runs"] });
+  writeProfile(ws, "pip", { file: FILE, previous: readProfile(ws, "pip", FILE), text: setSection(DEFAULT_PREFERENCES, "Never tell me about", "- newsletters") });
+  failedRun(ws, "report", "Report");
+  seen.reply = proposal("Report failed.");
+  ws.proactive.askSilence = async () => { throw Object.assign(new Error(), { code: "UPKEEP_CAP_REACHED" }); };
+  await tick(ws, "pip");
+  const gate = ws.proactive.gate("pip");
+  assert.equal(gate.log[0].budgetReached, true);
+  assert.equal(gate.log[0].outcome, "held");
+  assert.equal(gate.seen["run:report"], undefined);
+  assert.equal(ws.proactiveTraces("pip", {})[0].candidates[0].status, "held");
+  ws.proactive.askSilence = async () => "no";
+  await tick(ws, "pip");
+  assert.equal(gate.log[0].outcome, "alerted");
+});
+
 test("a changed file while a check runs defers it, as a rules change did", async (t) => {
   const { ws, seen } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });

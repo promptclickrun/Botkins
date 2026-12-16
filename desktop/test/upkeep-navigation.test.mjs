@@ -57,6 +57,15 @@ test("Proactive shows the paused clock, edits opening days and links to the owne
         root.render(<><ExperimentalSettings bots={[bot]} settings={{}} state={state} />
           <BotProactive bot={bot} state={state}/></>);
       };
+      window.showHost = (id, member = false) => {
+        const old = { id: "old", capabilities: ["proactive-agent-v2", "proactive-team-v1"] };
+        const updated = { id: "updated", capabilities: [...old.capabilities, "proactive-active-hours-v1"] };
+        const remote = id === "single" ? { using: old } : { unified: true, unifiedHosts: [old, updated], hosts: [{ ...updated, id: "paired" }] };
+        const team = member ? { me: { memberId: "m1", name: "Member", role: { perms: { agents: ["view"] } } } } : undefined;
+        const mine = { ...entry, people: { m1: { on: true, notify: false } }, pings: 0, checkStatus: { zone: "UTC", paused: "off" } };
+        const proactive = { enabled: !member, bots: { pip: member ? mine : entry } };
+        root.render(<BotProactive key={id} bot={{ ...bot, hostId: id }} state={{ ...state, remote, team, proactive, chats: [] }} />);
+      };
       window.show(false);` },
   });
   await page.addScriptTag({ content: outputFiles[0].text });
@@ -86,5 +95,15 @@ test("Proactive shows the paused clock, edits opening days and links to the owne
   await page.evaluate(() => window.show(false, false));
   await page.getByText(/Check the upkeep model/).first().waitFor();
   assert.equal(await links.count(), 0);
+  for (const [id, supported] of [["old", false], ["updated", true], ["unknown", false], ["paired", true], ["single", false], ["local", true]]) {
+    await page.evaluate(id => window.showHost(id), id);
+    await panel.getByLabel("From", { exact: true }).waitFor({ state: supported ? "visible" : "detached" });
+    assert.equal(await panel.getByText(/Paused until/).count(), Number(supported), id);
+  }
+  await page.evaluate(() => window.showHost("updated", true));
+  await panel.getByText("Alerts today: 0 of 3", { exact: true }).waitFor();
+  await panel.getByText("Paused (turned off)", { exact: true }).waitFor();
+  assert.equal(await panel.getByLabel("From", { exact: true }).count(), 0, "no management controls for a viewer");
+  assert.equal(await panel.getByRole("button", { name: "Check now" }).count(), 0, "no routine access");
   assert.deepEqual(errors, []);
 });

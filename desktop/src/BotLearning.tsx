@@ -13,7 +13,8 @@ import { fmtUsd, upkeepLimitMenu } from "./shared/upkeepLimit";
 import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, State, UpkeepRun } from "./types";
 import "./access.css";
 
-function remoteHostFor(state: State, bot?: Pick<Bot, "hostId" | "hostMember">) {
+/** Undefined is local. Null means a remote bot whose host is not currently known. */
+export function remoteHostFor(state: State, bot?: Pick<Bot, "hostId" | "hostMember">) {
   if (state.remote?.using) return state.remote.using;
   if (state.remote?.unified && bot?.hostId && bot.hostId !== "local") {
     return state.remote.unifiedHosts?.find((h) => h.id === bot.hostId) ?? state.remote.hosts?.find((h) => h.id === bot.hostId) ?? null;

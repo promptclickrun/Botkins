@@ -253,6 +253,9 @@ test("routines, proactive, and upkeep default time zones follow client -> home -
   // Proactive and upkeep fall back to settings.timezones.home before host localZone
   assert.equal(ws.proactive.zone, "America/Chicago");
   assert.equal(ws.upkeep.timeZone(), "America/Chicago");
+  ws.state.settings.proactive.timezone = "Asia/Tokyo"; // obsolete key must not split the two daily counters
+  assert.equal(ws.upkeep.timeZone(), ws.proactive.zone);
+  delete ws.state.settings.proactive.timezone;
 
   // Routine without explicit timezone uses messageTz when given, else home, else host
   const idFromClient = ws.panels.routines.create(
@@ -595,6 +598,7 @@ test("geofence payload validation rejects coordinates/radius/unknown fields, deb
   assert.equal(neverResult.reason, "never-rule");
 
   // Outside quiet hours for allowed place ("Office") -> delivered to active owner proactive bot
+  t.mock.method(Date, "now", () => Date.UTC(2026, 11, 10, 15, 30, 0));
   const okProactive = await ws.proactive.onGeofence({ label: "Office", event: "enter", at: Date.UTC(2026, 11, 10, 15, 30, 0), receivedAt: Date.UTC(2026, 11, 10, 15, 30, 0) });
   assert.equal(okProactive.delivered, true);
   assert.deepEqual(okProactive.bots, [bot.id]);

@@ -400,6 +400,30 @@ test("the host enforces it: the owner sets anyone, a member only their own entry
   assert.equal(managed(ws).filter(({ chat }) => chat.botId === "pip").length, 0);
 });
 
+test("a member added while paused sees their own status before the first routine exists", t => {
+  const current = team();
+  current.roles.find(role => role.id === "r_see").perms.routines = []; // Omitted grants inherit view.
+  const { ws } = setup(t, { team: current });
+  ws.proactive.setBot("pip", wizard(["owner"]));
+  const ownerGate = ws.proactive.gate("pip");
+  ws.proactive.canInterrupt(ownerGate, ws.proactive.config("pip"), Date.now());
+  ownerGate.pings = 3;
+  ws.proactive.setBot("pip", { enabled: false, people: { m_blake: { on: true, notify: true } } });
+  const memberParts = () => filterParts({ bots: [{ id: "pip" }], chats: ws.state.chats, proactive: ws.snapshot().proactive }, blake, current);
+  const paused = memberParts().proactive.bots.pip;
+  assert.deepEqual(paused.checkStatus, { zone: ws.proactive.zone, paused: "off" });
+  assert.equal(paused.pings, 0);
+  assert.equal(paused.chatId, undefined);
+  assert.equal(ws.proactive.held("pip", "m_blake"), undefined, "rendering status must not create a routine or activity");
+  ws.proactive.setBot("pip", { enabled: true });
+  const live = memberParts();
+  const { entry, chat } = ws.proactive.routine("pip", "m_blake");
+  assert.ok(!live.chats.some(c => c.id === chat.id), "member has no routines.view permission");
+  assert.equal(live.proactive.bots.pip.checkStatus.nextAt, entry.nextAt);
+  assert.equal(live.proactive.bots.pip.pings, 0);
+  assert.equal(live.proactive.bots.pip.activity, undefined);
+});
+
 test("a member is sent the shared settings and only their own entry and activity", async (t) => {
   const current = team();
   const { ws, seen } = setup(t, { team: current });
