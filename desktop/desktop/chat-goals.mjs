@@ -46,7 +46,6 @@ export function settleGoal(chat, run, status = "paused", reason = "") {
 /** Only the turn that started a goal can settle it. Ordinary turns, queued or otherwise, never own it. */
 export function goalForTurn(ws, chat, task, session) {
   const { run } = task;
-  if (!run.goalRevision) return;
   const goal = chat.chatGoal;
   if (goal?.revision !== run.goalRevision || goal.status !== "active") throw stale();
   if (session.harnessEngine !== "botkins" || !session.readGoal) throw new Error("This model needs the Botkins harness to run a goal.");

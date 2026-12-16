@@ -7412,7 +7412,7 @@ export class Workspace {
     // The model meter rides with the turn on the Botkins harness alone (providers/botkins/capabilities/meter.capability.mjs).
     const meter = session.providerId === "botkins" ? this.meterFor(chat, run) : null;
     // No time limit: the person stops a turn that runs too long, and a turn whose harness is gone ends by itself.
-    const goal = goalForTurn(this, chat, task, session);
+    const goal = run?.goalRevision && goalForTurn(this, chat, task, session);
     return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }), ...(meter && { meter }), ...(goal && { goal }) }, undefined, onReady);
   }
   /**
