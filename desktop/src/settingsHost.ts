@@ -32,7 +32,7 @@ export function settingsState(state: State): State | undefined {
       work: state.settings.work, tools: state.settings.tools, showThinking: state.settings.showThinking, botTap: state.settings.botTap,
       completionPosition: state.settings.completionPosition, busyDelivery: state.settings.busyDelivery, inboxPinView: state.settings.inboxPinView,
     },
-    nodeHost: undefined, taskLimits: undefined, modelHolds: undefined,
+    nodeHost: undefined, taskLimits: undefined, replyLimits: undefined, modelHolds: undefined,
     proactive: proactive && { ...proactive, bots: Object.fromEntries(scoped.bots.flatMap(({ id }) => {
       const agent = state.proactive?.bots[id];
       return agent ? [[id, agent]] : [];

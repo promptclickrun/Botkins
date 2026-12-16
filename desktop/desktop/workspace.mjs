@@ -298,6 +298,7 @@ import { Artifacts } from "./artifacts.mjs";
 import { ArtifactEvents } from "./artifact-events.mjs";
 import { Tasks } from "./tasks.mjs";
 import { taskLimits } from "./task-limits.mjs";
+import { replyLimits } from "./host-capacity.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
 import { createVoiceDigestUpkeepPass, VoiceContext } from "./voice-context.mjs";
@@ -719,6 +720,8 @@ export class Workspace {
     // A new workspace has no default model yet: it becomes the recommended model of the provider
     // the person connects first (firstDefaultModel). A workspace that already exists keeps its own.
     if (isNew) this.state.settings.modelUnset = true;
+    // Replies at once: the person's choice, else BOTKINS_REPLIES_MAX, else what this computer allows (desktop/host-capacity.mjs).
+    this.configureReplies();
     // Harness and engine defaults: new workspaces start on Botkins. Deliberate harness or
     // engine picks stay untouched. Defaulted existing workspaces move once to Botkins when
     // the Botkins harness is available on this platform, gated by settings.harnessDefaultsVersion.
@@ -1487,6 +1490,8 @@ export class Workspace {
       modelHolds: this.holds.list(),
       // The Task Board's limits in force, and each one's value without the person's setting (desktop/task-limits.mjs).
       taskLimits: taskLimits(this.state.settings),
+      // Replies at once in force, what Auto allows on this computer, and the value without the person's setting.
+      replyLimits: this.replyLimits(),
       // Node host role, advertised folders, pause state, last completed job and active grants.
       nodeHost: this.nodeHost.view(),
       // Each space with what it holds, for the link to make each person's own list from
@@ -1760,6 +1765,12 @@ export class Workspace {
     const { harnessEngine, cacheWarming } = this.state.settings;
     this.providers.byId.get(BOTKINS)?.mainEngine?.setCacheWarming?.(harnessEngine === DEFAULT_HARNESS_ENGINE && cacheWarming === true);
   }
+  replyLimits() {
+    return replyLimits(this.state.settings, this.agentWork.auto);
+  }
+  configureReplies() {
+    this.agentWork.configure(this.replyLimits().repliesMax);
+  }
   setPreferences(patch) {
     const before = this.state.settings;
     const next = changeSettings(before, patch);
@@ -1793,6 +1804,7 @@ export class Workspace {
     }
     if (patch && (Object.hasOwn(patch, "cacheWarming") || Object.hasOwn(patch, "harnessEngine") || patch.harness === "omp")) this.configureBotkinsWarming();
     if (patch && Object.hasOwn(patch, "pricing")) this.prices.apply(this.state.settings.pricing?.overrides);
+    if (patch && Object.hasOwn(patch, "repliesMax")) this.configureReplies();
     if (patch && (Object.hasOwn(patch, "proactive") || patch.timezones || patch.notifications?.quietHours)) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
       this.tasks?.applyCreatorReviewMigration(true);

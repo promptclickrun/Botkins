@@ -8,6 +8,7 @@ import { AUTO_SUMMARIZE_DEFAULT, autoSummarizeField } from "./summaries.mjs";
 import { maxChangesField } from "./hill-climber.mjs";
 import { defaultProactive, proactiveField } from "./proactive-settings.mjs";
 import { taskLimitField } from "./task-limits.mjs";
+import { replyLimitField } from "./host-capacity.mjs";
 import { defaultWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
 import { validateExtraChromiumArgs } from "./browser/chromium.mjs";
 import {
@@ -820,6 +821,11 @@ export function changeSettings(settings, patch) {
         // null clears the setting: the limit is then the environment's, else none. 0 is unlimited (desktop/task-limits.mjs).
         if (taskLimitField(key, value) === null) delete next[key];
         else next[key] = value;
+        break;
+      case "repliesMax":
+        // null clears the setting: the limit is then BOTKINS_REPLIES_MAX, else Auto (desktop/host-capacity.mjs).
+        if (replyLimitField(value) === null) delete next.repliesMax;
+        else next.repliesMax = value;
         break;
       case "decisionSensitivity":
         // How sure a decision model must be to send a project message straight to a specialist (desktop/decisions.mjs).

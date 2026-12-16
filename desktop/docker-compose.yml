@@ -20,6 +20,8 @@ services:
     environment:
       BOTKINS_DATA_DIR: /var/lib/botkins
       BOTKINS_DESKTOP: "${BOTKINS_DESKTOP:-auto}"
+      # Replies that run at once, all chats together. Empty: Auto, from the memory this container may use.
+      BOTKINS_REPLIES_MAX: "${BOTKINS_REPLIES_MAX:-}"
       # A container's own address is not one a phone can reach: the pairing code offers this one.
       # Set it to the server's address on your network, or its public name (no port).
       BOTKINS_PAIR_ADDRESS: "${BOTKINS_PAIR_ADDRESS:-127.0.0.1}"

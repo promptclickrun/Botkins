@@ -11,7 +11,7 @@ import { useAsk } from "./Pages";
 import { GlassTabBar } from "./GlisseUI";
 import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import { canRedeemBankedResets } from "./providers";
-import { AppearanceSettings, AppearanceStudio, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
+import { AppearanceSettings, AppearanceStudio, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, ReplySettings, SummarySettings, TaskSettings } from "./Preferences";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shared/harnessEngine";
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
 import Usage from "./Usage";
@@ -307,6 +307,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                 windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
               />
               <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
+              <ReplySettings settings={preferences} limits={state.replyLimits} change={changePreferences} fail={fail} />
               <div className="access-settings set-advanced-browser">
                 <NativeBrowserSection
                   remote={!!settingsRemote}
@@ -325,6 +326,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               <QuickChatSettings settings={preferences} change={changePreferences} fail={fail} />
               <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />
               <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
+              <ReplySettings settings={preferences} limits={state.replyLimits} change={changePreferences} fail={fail} />
             </>
           )}
           {section === "profile" && <>

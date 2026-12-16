@@ -9,7 +9,7 @@ import { BotAvatar } from "./Avatar";
 import { SettingsLink } from "./SettingsNavigation";
 import type { SectionId } from "./settingsLayout";
 import { Button, Slider } from "glisse";
-import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, State, TaskLimits } from "./types";
+import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, ReplyLimits, State, TaskLimits } from "./types";
 import { readStartScreen, saveStartScreen, START_SCREENS } from "./startScreen";
 import { BackdropPreview } from "./Backdrop";
 import { ThinkingSlider } from "./ThinkingSlider";
@@ -1063,6 +1063,35 @@ export function TaskSettings({ settings, limits, change, fail }: Props & { limit
         checked={settings.tasksCreatorReviewExisting === true}
         onChange={(on) => void change({ tasksCreatorReviewExisting: on }).catch(fail)}
       />
+    </Group>
+  );
+}
+
+/** The numbers a person can pick for Replies at once; any other from 2 to 64 works from the command line. */
+const REPLY_CAPS = [2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64];
+
+/**
+ * Settings › Running › Replies: how many replies run at once on this computer, all chats together (desktop/host-capacity.mjs).
+ * Default clears the setting, so BOTKINS_REPLIES_MAX or Auto (from this computer's memory) decides. More replies wait their
+ * turn. Hidden for an older computer.
+ */
+export function ReplySettings({ settings, limits, change, fail }: Props & { limits?: ReplyLimits }) {
+  if (!limits) return null;
+  const saved = settings.repliesMax;
+  const caps = typeof saved === "number" && !REPLY_CAPS.includes(saved) ? [...REPLY_CAPS, saved].sort((a, b) => a - b) : REPLY_CAPS;
+  const fallback = limits.defaults.repliesMax === limits.auto ? "Auto (" + limits.auto + ")" : "Default (" + limits.defaults.repliesMax + ")";
+  return (
+    <Group title="Replies">
+      <Row label="Replies at once" help="All chats together. More replies wait their turn. Auto follows this computer's memory.">
+        {(id) => (
+          <select id={id} value={saved ?? ""} onChange={(e) => void change({ repliesMax: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
+            <option value="">{fallback}</option>
+            {caps.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        )}
+      </Row>
     </Group>
   );
 }

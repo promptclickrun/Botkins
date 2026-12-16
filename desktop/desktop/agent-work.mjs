@@ -1,11 +1,8 @@
 import { spawn } from "node:child_process";
-import { availableParallelism, constants, freemem, getPriority, setPriority, totalmem } from "node:os";
+import { constants, getPriority, setPriority } from "node:os";
 import { performance } from "node:perf_hooks";
 import { getHeapStatistics } from "node:v8";
-
-const MiB = 1024 * 1024;
-const memory = () => Math.min(totalmem(), process.constrainedMemory?.() || Infinity);
-const available = () => process.availableMemory?.() ?? freemem();
+import { autoReplies, availableMemory, hostCores, hostMemory, memoryReserve } from "./host-capacity.mjs";
 
 // Change only children we start. In particular never pass pid 0 (the host itself).
 // Node maps the below-normal priority class to the equivalent nice value on Unix.
@@ -24,6 +21,7 @@ export function spawnAgent(file, args, options) {
 
 // Sessions are mostly waiting on I/O. A turn can wait for a helper which can itself
 // wait for router pre-work. Each level needs independent progress even on one core.
+// How many turns may run follows memory (desktop/host-capacity.mjs), or the person's choice.
 export class AgentWork {
   running = new Map();
   waiting = new Map();
@@ -31,16 +29,28 @@ export class AgentWork {
   pressured = false;
   healthy = 0;
 
-  constructor({ cores = availableParallelism(), bytes = memory(), free = available } = {}) {
-    const slots = Math.max(2, Math.min(8, cores - 1, Math.floor(bytes / (512 * MiB))));
+  constructor({ cores = hostCores(), bytes = hostMemory(), free = availableMemory(), turns } = {}) {
+    this.auto = autoReplies({ cores, bytes });
+    this.configure(turns ?? this.auto);
+    this.free = free;
+    this.reserve = memoryReserve(bytes);
+  }
+
+  /** Sets how many turns may run at once (Auto, the environment's or the person's), and the lanes that follow from it. */
+  configure(turns) {
+    const slots = Math.max(2, turns);
     const small = Math.min(2, Math.ceil(slots / 2));
     this.capacity = { turn: slots, helper: Math.max(2, Math.ceil(slots / 2)), router: small, auxiliary: small };
-    this.free = free;
-    this.reserve = Math.min(512 * MiB, bytes / 8);
+    this.drain();
   }
 
   limits() {
     return this.pressured ? { turn: 2, helper: 1, router: 1, auxiliary: 1 } : this.capacity;
+  }
+
+  /** Turns started by people always find room: automation leaves a quarter of the turn slots, at least one. */
+  static automationLimit(turns) {
+    return Math.max(1, turns - Math.max(1, Math.floor(turns / 4)));
   }
 
   status() {
@@ -99,6 +109,7 @@ export class AgentWork {
   drain() {
     if (this.closed || !this.waiting.size) return;
     const limits = this.limits();
+    const automation = AgentWork.automationLimit(limits.turn);
     const used = { turn: 0, helper: 0, router: 0, auxiliary: 0 };
     let automatic = 0;
     const activeRuns = new Set();
@@ -111,7 +122,7 @@ export class AgentWork {
     for (const spare of [false, true]) {
       for (const [task, slot] of this.waiting) {
         const { lane, background } = slot;
-        if (used[lane] >= limits[lane] || (background && automatic >= limits.turn - 1)) continue;
+        if (used[lane] >= limits[lane] || (background && automatic >= automation)) continue;
         if (lane === "helper" && !spare && activeRuns.has(task.run)) continue;
         this.waiting.delete(task);
         this.running.set(task, { lane, background });
