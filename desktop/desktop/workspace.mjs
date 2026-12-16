@@ -3870,8 +3870,8 @@ export class Workspace {
         asking: chat.helper ? "" : (autonomous ? AUTONOMY_GUIDANCE : "") + clarificationMessage(this.state.settings, { autonomous }),
         project: grants.project(chat.projectId) ? this.projects.context(chat, bot, grants.member) : "",
         space: this.spaces.context(chat),
-        team: chat.hostDispatch ? "" : this.teamwork.brief(bot, chat),
-        subagents: chat.hostDispatch ? "" : this.subagents.brief(chat),
+        team: this.teamwork.brief(bot, chat),
+        subagents: this.subagents.brief(chat),
         router: this.routerBrief(chat),
         wiki: this.wiki.context(),
         // How working notes work, where there is a project or a task to note on (desktop/notes.mjs). No note is in it.
@@ -4740,10 +4740,9 @@ export class Workspace {
                 ...this.sidepane.tools(bot, chat, run, task),
                 ...this.tasks.tools(bot, chat, run, task),
                 ...projectInboxTools(this, bot, chat, run, task),
-                // A one-shot ask cannot own a later reply or start another chain of asks.
-                ...(chat.hostDispatch ? [] : this.teamwork.tools(bot, chat, run, task)),
+                ...this.teamwork.tools(bot, chat, run, task),
                 ...inboxTools(this, bot, chat, run, task),
-                ...(chat.hostDispatch ? [] : this.subagents.tools(bot, chat, run, task)),
+                ...this.subagents.tools(bot, chat, run, task),
               ]),
         ];
     const turnAllowed = chat.channel ? this.channels.filterToolsForChat(chat, candidates) : candidates;
@@ -5179,7 +5178,7 @@ export class Workspace {
     // A coding chat works in its project's folder; a subagent may override cwd; other chats use the bot's folder.
     const projectFolder = this.projects.folderFor(chat);
     // A Botkins Router Cascade draft that may write works in its turn's throwaway worktree (desktop/router-sandbox.mjs).
-    let folder = (chat.hostDispatch && task?.temporaryFolder) || (chat.routerDraft && task?.routerSandbox?.folder) || (chat.subagent && chat.folder) || projectFolder;
+    let folder = (chat.hostDispatch && chat.folder) || (chat.routerDraft && task?.routerSandbox?.folder) || (chat.subagent && chat.folder) || projectFolder;
     if (!folder) {
       folder = join(this.dir, "files", bot.id);
       mkdirSync(folder, { recursive: true });
@@ -5226,7 +5225,9 @@ export class Workspace {
     const choice = previous?.choice ?? this.effectiveModel(chat);
     const originId = agentOriginOf(task)?.agentId;
     if (access.agent && !originId) throw new Error("The external agent identity has no ID.");
-    const baseKey = chat.routerDraft ? chat.sessionId : chat.temporary ? ("tmp-" + (chat.id ?? randomUUID())) : (chat.sessionId ?? chat.id);
+    // A temporary dispatch and its helpers share an Inbox chat, not a gateway tool catalog.
+    const temporaryKey = chat.hostDispatch ? chat.sessionId ?? chat.id : chat.id;
+    const baseKey = chat.routerDraft ? chat.sessionId : chat.temporary ? ("tmp-" + (temporaryKey ?? randomUUID())) : (chat.sessionId ?? chat.id);
     const claudeSessionKey = originId ? `${baseKey}-external-${originId}` : baseKey;
     // A recovered turn goes on where it ran; one saved before program harnesses says only whether Copilot hosted it.
     const previousVia = previous ? (previous.via ?? (previous.hosted ? "copilot" : null)) : undefined;

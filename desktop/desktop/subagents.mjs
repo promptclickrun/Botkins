@@ -130,7 +130,8 @@ export class Subagents {
       (this.ws.state.settings.subagentModel?.model
         ? "It runs on the default subagents model (" + modelName(this.ws.state.settings.subagentModel) + ") unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). "
         : "It runs on your model unless you pass `model`: any model of any provider switched on here (\"provider/model\" or the model's name). Give simple or bulk work a cheaper, faster model. ") +
-      "You can finish this turn before the worker. Any result you have not collected will come back to this chat. Prefer these over your harness's own subagent tools."
+      (chat?.hostDispatch ? "Collect results with subagent_wait before replying. Unfinished workers stop when this request ends. " :
+        "You can finish this turn before the worker. Any result you have not collected will come back to this chat. ") + "Prefer these over your harness's own subagent tools."
     );
   }
 
@@ -176,7 +177,8 @@ export class Subagents {
         description:
           "Run one or more isolated Botkins subagents using Botkins' configured providers and models. " +
           "Pass `task` for a single child, or `tasks` (up to " + MAX_PARALLEL + ") to run independent children in parallel. " +
-          "A child keeps working after this turn. Its undelivered result comes back to this chat. By default waits up to four minutes; pass `async: true` to return immediately with IDs for subagent_status/subagent_wait.",
+          (chat?.hostDispatch ? "Collect results before replying. Unfinished workers stop when this request ends. " : "A child keeps working after this turn. Its undelivered result comes back to this chat. ") +
+          "By default waits up to four minutes; pass `async: true` to return immediately with IDs for subagent_status/subagent_wait.",
         parameters: {
           type: "object",
           properties: {
@@ -219,7 +221,7 @@ export class Subagents {
       }),
       defineTool("subagent_status", {
         family: "subagents",
-        description: "Check subagents started in this turn. A result you do not collect returns to this chat later.",
+        description: "Check subagents started in this turn." + (chat?.hostDispatch ? "" : " A result you do not collect returns to this chat later."),
         parameters: {
           type: "object",
           properties: {
@@ -232,7 +234,7 @@ export class Subagents {
       }),
       defineTool("subagent_wait", {
         family: "subagents",
-        description: "Wait for subagents started in this turn. If the wait expires, they keep working and the results return to this chat.",
+        description: "Wait for subagents started in this turn. " + (chat?.hostDispatch ? "If the wait expires, wait again before replying." : "If the wait expires, they keep working and the results return to this chat."),
         parameters: {
           type: "object",
           properties: {
@@ -499,6 +501,7 @@ export class Subagents {
         messages: [],
         projectId: chat.projectId,
         folder: spec.folderOverride ?? chat.folder,
+        ...(chat.hostDispatch && { hostDispatch: true }),
         ...(spec.modelOverride && { model: spec.modelOverride }),
         helper: true,
         subagent: true,
@@ -634,6 +637,7 @@ export class Subagents {
         if (session) {
           task.helpers?.delete(session);
           await session.close({ discard: true }).catch(() => {});
+          if (chat.hostDispatch && session.promptKey) this.ws.sessionPrompts.delete(session.promptKey);
         }
       }
     };
@@ -642,6 +646,10 @@ export class Subagents {
       if (spec.plan) this.ws.router?.settleDispatch(run, spec.plan, id);
       this.ws.childWork.finish(chat, id, result);
       return result;
+    }).catch(error => {
+      // Even if cleanup throws, never strand a dispatch waiting for the worker to close.
+      if (chat.hostDispatch) this.ws.childWork.finish(chat, id);
+      throw error;
     });
     return record;
   }
@@ -679,7 +687,7 @@ export class Subagents {
   report(run, rec) {
     const chat = this.ws.state.chats.find((c) => c.id === run.chatId);
     if (rec.status !== "Running" && chat && this.ws.active.get(chat.id)?.run === run && !this.ws.active.get(chat.id).ended) this.ws.childWork.received(chat, rec.id);
-    return { ...this._summary(rec), ...(rec.status === "Running" && { message: "Still running. You'll get the result in this chat when it finishes." }) };
+    return { ...this._summary(rec), ...(rec.status === "Running" && { message: chat?.hostDispatch ? "Still running. Use subagent_wait before replying." : "Still running. You'll get the result in this chat when it finishes." }) };
   }
 
   statusTool(run, args = {}) {

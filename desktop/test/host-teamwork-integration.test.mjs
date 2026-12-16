@@ -82,6 +82,94 @@ test("paired owner hosts dispatch without a permission card and return the desti
   }
 });
 
+test("the destination can ask its local teammate and run a subagent with only one helper slot", { timeout: 15000 }, async t => {
+  const directory = [];
+  const b = await computer(t, "Studio", directory, async (id, _options, session) => {
+    if (id.includes("-team-")) return { data: { content: "Patch checked the build" } };
+    if (id.includes("-sub-")) return { data: { content: "worker checked the log" } };
+    const local = JSON.parse(await session.tool("ask_teammate", { teammate: "Patch", message: "Check the build" }));
+    const child = JSON.parse(await session.tool("subagent_run", { task: "Check the log", async: true }));
+    const worker = JSON.parse(await session.tool("subagent_wait", { id: child.id }));
+    return { data: { content: `${local.reply}; ${worker.reply}` } };
+  });
+  b.workspace.agentWork.capacity.helper = 1;
+  b.workspace.setPreferences({ approval: "ask", toolLoading: "always" });
+  const a = await computer(t, "Laptop", directory, async (_id, _options, session) => {
+    const { reply } = JSON.parse(await session.tool("ask_teammate", { host: b.row.serverId, teammate: "scout", message: "Check with Patch and a worker" }));
+    return { data: { content: reply } };
+  });
+  const chat = a.workspace.mainChat("pip");
+  const requests = [];
+  b.workspace.events.on("request", request => requests.push(request));
+  try {
+    await a.workspace.send(chat, "Ask Studio");
+    assert.equal(a.workspace.chat(chat).messages.at(-1).text, "Patch checked the build; worker checked the log");
+    assert.equal(a.log.sent.length, 1);
+    assert.equal(b.log.sent.length, 3);
+    const [[parent], [helper, question], [child, task]] = b.log.sent;
+    assert.match(question, /Message from Scout.*\nCheck the build/);
+    assert.match(task, /Task:\nCheck the log/);
+    for (const id of [helper, child]) {
+      assert.equal(b.log.configs.get(id).workingDirectory, b.log.configs.get(parent).workingDirectory);
+      assert.ok(!b.log.sessions.get(id).toolNames().some(name => ["ask_teammate", "subagent_run", "payment_request"].includes(name)));
+    }
+    assert.deepEqual(requests, []);
+    assert.equal(b.workspace.childWork.live.size, 0);
+    assert.equal(b.workspace.subagents.runs.size, 0);
+    assert.deepEqual(b.workspace.chat(b.workspace.mainChat("patch")).messages, []);
+  } finally {
+    b.workspace.hostDispatch.close();
+    await a.workspace.stop(chat);
+  }
+});
+
+test("verified asks may reach a third computer once, without bouncing or authorizing node tools", { timeout: 15000 }, async t => {
+  const directory = [];
+  let others, bounce, overLimit;
+  const ask = async (session, host, message) => JSON.parse(await session.tool("ask_teammate", { host, teammate: "scout", message })).reply;
+  const a = await computer(t, "Laptop", directory, async (_id, _options, session) => {
+    return { data: { content: await ask(session, b.row.serverId, "Check with Studio") } };
+  });
+  const b = await computer(t, "Studio", directory, async (_id, _options, session) => {
+    others = JSON.parse(await session.tool("list_host_teammates", {})).hosts;
+    bounce = await ask(session, a.row.serverId, "Back to Laptop").catch(e => e.message);
+    return { data: { content: await ask(session, c.row.serverId, "Ask the build host") } };
+  });
+  const c = await computer(t, "Build", directory, async (_id, _options, session) => {
+    overLimit = await ask(session, a.row.serverId, "Third hop").catch(e => e.message);
+    return { data: { content: "Build checked" } };
+  });
+  const chat = a.workspace.mainChat("pip");
+  await a.workspace.send(chat, "Check the build");
+  assert.equal(a.workspace.chat(chat).messages.at(-1).text, "Build checked");
+  assert.deepEqual(others.map(host => host.serverId), [c.row.serverId]);
+  assert.match(bounce, /cannot go back/);
+  assert.match(overLimit, /cross-host limit/);
+  for (const computer of [a, b, c]) assert.equal(computer.log.sent.length, 1);
+  for (const computer of [b, c]) {
+    const [session] = computer.log.sessions.values();
+    assert.ok(!session.toolNames().includes("list_node_hosts"));
+    assert.ok(session.toolNames().includes("ask_teammate"));
+    assert.equal(computer.workspace.teamwork.outgoing.pending.size, 0);
+  }
+});
+
+test("a safe provider failure reaches the source teammate instead of raw exception text", async t => {
+  const directory = [];
+  const b = await computer(t, "Studio", directory, async () => {
+    throw Object.assign(new Error("Rate limit. Private prompt: red balloon\n    at mock (/home/private/test.js:1:1)"), { status: 429 });
+  });
+  const a = await computer(t, "Laptop", directory, async (_id, _options, session) => {
+    const error = await session.tool("ask_teammate", { host: b.row.serverId, teammate: "scout", message: "Check the build" }).catch(e => e.message);
+    return { data: { content: error } };
+  });
+  const chat = a.workspace.mainChat("pip");
+  await a.workspace.send(chat, "Ask Studio");
+  const text = a.workspace.chat(chat).messages.at(-1).text;
+  assert.match(text, /Scout couldn't answer: .*limit/i);
+  assert.doesNotMatch(text, /private|balloon|mock|test\.js/i);
+});
+
 test("only the destination owner's Inbox receives the bot's tool approval and question", async t => {
   const directory = [];
   const b = await computer(t, "Studio", directory, async (_id, _options, session) => {

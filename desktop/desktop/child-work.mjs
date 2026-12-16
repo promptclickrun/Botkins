@@ -12,12 +12,22 @@ export class ChildWork {
     const agentOrigin = agentOriginOf(parent) ?? agentOriginOf(run);
     const identity = { author: parent.author, also: parent.also, ...(agentOrigin && { agentOrigin }) };
     const item = { id, kind, label, runId: run.id, forkId: run.forkId, botId: chat.botId, scheduleId: run.scheduleId, taskId: run.taskId, panelId: run.panelId, ...identity };
-    // Scoped Inbox asks finish inside their parent. They must never start an independent wake.
-    if (!run.inbox) (chat.childWork ??= []).push(item);
+    // Scoped Inbox and dispatch asks finish inside their parent, never in an independent wake.
+    if (!run.inbox && !chat.hostDispatch) (chat.childWork ??= []).push(item);
     const task = { childId: id, run, ...identity, pluginHooks: parent.pluginHooks, pluginAuthorized: parent.pluginAuthorized, reads: new Set(), stopped: false, ended: false, helpers: new Set() };
-    this.live.set(id, { chat, task });
-    this.ws.save();
+    this.live.set(id, { chat, task, ...(chat.hostDispatch && { closed: Promise.withResolvers() }) });
+    if (!chat.hostDispatch) this.ws.save();
     return task;
+  }
+
+  // A one-shot request owns its children's scratch directory. Keep it until their
+  // providers have closed, including children that were already stopping.
+  stopDispatch(parent) {
+    for (const [id, child] of this.live) {
+      if (child.task.run !== parent.run || !child.closed) continue;
+      parent.reads.add(child.closed.promise);
+      if (!child.task.stopped) this.stop(parent.run.chatId, id);
+    }
   }
 
   stop(chatId, id) {
@@ -34,6 +44,7 @@ export class ChildWork {
     const live = this.live.get(id);
     if (live) live.task.ended = true;
     this.live.delete(id);
+    live?.closed?.resolve();
     const item = chat.childWork?.find((row) => row.id === id);
     if (!item || this.ws.closing || !this.ws.state.chats.includes(chat)) return;
     // The person stopped it. Activity shows that, and it does not start a turn of its own.

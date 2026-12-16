@@ -421,6 +421,28 @@ test("a paired dispatch to an ACP bot honors the destination's denial of a tool 
   assert.deepEqual(await ws.hostDispatch.receive(peer, "status", body), { status: "answered", reply: "Decision: no" });
 });
 
+test("an unavailable destination ACP agent gives a useful startup reason without its command or paths", async t => {
+  const { dir, provider } = setup(t, () => {});
+  const copilot = new CopilotProvider({ connect: fakeClient().client });
+  t.after(() => copilot.stop());
+  const ws = new Workspace(join(dir, "data"), new Providers([copilot, provider]), () => {});
+  t.after(() => ws.close());
+  ws.setPreferences({ harness: "provider" });
+  await ws.setProviderEnabled("fake", true);
+  ws.bot("scout").model = { provider: "fake", model: "sonnet" };
+  provider.openSession = async () => { throw Object.assign(new Error("Could not run /private/path/fake --private-input"), { code: "ENOENT" }); };
+  const peer = { profileId: "owner", serverId: "left", serverKey: "left-key", name: "Laptop",
+    targetId: "right", targetKey: "right-key", targetName: "Desktop", verify: async () => {} };
+  const body = { id: crypto.randomUUID(), sourceBotId: "pip", sourceBotName: "Pip", targetBotId: "scout", message: "Check the log", createdAt: Date.now() };
+  await ws.hostDispatch.receive(peer, "submit", body);
+  const [task] = ws.hostDispatch.live.values();
+  await task.done;
+  const result = await ws.hostDispatch.receive(peer, "status", body);
+  assert.equal(result.status, "failed");
+  assert.match(result.error, /ACP agent.*start/);
+  assert.doesNotMatch(result.error, /private|fake|\n|--/);
+});
+
 test("a usage update without a size lists no window", async (t) => {
   const { provider } = setup(t, async (turn) => {
     turn.update({ sessionUpdate: "usage_update", used: 1800 });

@@ -7,23 +7,36 @@ import { isGroup } from "./groups.mjs";
 import { turnLive } from "./child-work.mjs";
 import { STATUS_WAIT_MS } from "./dispatch-wait.mjs";
 
-export function remoteTeamworkAllowed(ws, bot, chat, run, task) {
+export const MAX_DISPATCH_HOPS = 2;
+
+export function remoteTeamworkAllowed(ws, bot, chat, run, task, { teammate = false } = {}) {
   if (!ws.teamworkPeers?.available()) return false;
   const source = ws.state.bots.find(item => item.id === bot.id);
   if (!source || chat.botId !== source.id || ws.state.settings.teamwork === false || source.teamwork === false ||
       source.hidden || (source.createdBy && source.createdBy !== "owner") ||
-      isGroup(chat) || chat.group || chat.helper || chat.hostDispatch || run?.panelId) return false;
+      isGroup(chat) || chat.group || chat.helper || run?.panelId) return false;
+  // Only a verified, live request can forward a teammate message. This never grants
+  // node operations, and a stored transcript cannot act as the dispatcher.
+  if (chat.hostDispatch) {
+    const parent = ws.active.get(chat.id);
+    if (!teammate || parent?.dispatchView !== chat || parent.run !== run || parent.stopped || parent.ended ||
+        !Number.isInteger(chat.dispatchHops) || chat.dispatchHops >= MAX_DISPATCH_HOPS) return false;
+  }
   // A restricted project's grants name local bots. An identically named bot elsewhere
   // has no project grant. Remote teammates never receive a project folder or transcript.
   if (ws.projects.projectOf(chat) && !globalAccess(ws.state)) return false;
   return ws.turnPeople(chat, task).people.every((person) => person === "owner") && !ws.chatPeople(chat.id).invited.length;
 }
 
-export function requireRemoteTurn(ws, bot, chat, run, task) {
+export function requireRemoteTurn(ws, bot, chat, run, task, options) {
   if (!run || task.stopped || task.ended || task.signal?.aborted || ws.closing || !turnLive(ws, chat, task))
     throw new Error("This turn is no longer active.");
-  if (!remoteTeamworkAllowed(ws, bot, chat, run, task))
+  if (options?.teammate && chat.hostDispatch && chat.dispatchHops >= MAX_DISPATCH_HOPS)
+    throw new Error("This request reached the cross-host limit. Ask a local teammate instead.");
+  if (!remoteTeamworkAllowed(ws, bot, chat, run, task, options))
     throw new Error("Cross-host Teamwork is available in a private owner chat with Teamwork and access enabled.");
+  if (chat.hostDispatch && options?.hostId === chat.sourceHostId)
+    throw new Error("A teammate request cannot go back to the computer that sent it.");
 }
 
 export function normalizeHostId(hostId) {
@@ -188,10 +201,12 @@ export class OutgoingDispatches {
 }
 
 export async function remoteReply(ws, bot, chat, run, task, entry, message, pin) {
-  requireRemoteTurn(ws, bot, chat, run, task);
   const { hostId } = entry.remote;
+  const check = () => requireRemoteTurn(ws, bot, chat, run, task, { teammate: true, hostId });
+  check();
   const peers = ws.teamworkPeers;
-  const submit = { id: entry.id, sourceBotId: bot.id, sourceBotName: bot.name, targetBotId: entry.botId, message, createdAt: entry.started };
+  const submit = { id: entry.id, sourceBotId: bot.id, sourceBotName: bot.name, targetBotId: entry.botId, message, createdAt: entry.started,
+    hops: chat.hostDispatch ? chat.dispatchHops + 1 : 1 };
   const receipt = { id: entry.id, waitMs: STATUS_WAIT_MS };
   const controller = new AbortController();
   const outgoing = ws.teamwork.outgoing;
@@ -205,10 +220,10 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
   let delay = 0;
   try {
     while (true) {
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       if (delay) await wait(delay, undefined, { signal: controller.signal });
       controller.signal.throwIfAborted();
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       let result;
       const started = performance.now();
       try {
@@ -220,7 +235,7 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
         delay = Math.min(15000, Math.max(1500, delay * 2));
         continue;
       }
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       if (result?.status === "pending" || result?.status === "working") {
         const status = result.status === "pending" ? "waiting" : "working";
         if (entry.status !== status) {
