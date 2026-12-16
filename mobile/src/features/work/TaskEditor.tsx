@@ -23,7 +23,7 @@ import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { documentPickerModule } from "@/features/chat/native";
-import { MAX_BYTES, MAX_FILES, sizeOf, upload } from "@/features/chat/uploads";
+import { MAX_FILES, upload } from "@/features/chat/uploads";
 import type {
   Bot,
   BotTask,
@@ -467,7 +467,7 @@ function Editor({
   const [updateKind, setUpdateKind] = useState<"update" | "correction">("update");
   const [sendingUpdate, setSendingUpdate] = useState(false);
 
-  type TaskFile = { key: string; name: string; path?: string; kind?: "file" | "directory"; status: "done" | "uploading" | "failed"; progress: number; error?: string };
+  type TaskFile = { key: string; name: string; path?: string; kind?: "file" | "directory"; status: "done" | "uploading" | "failed"; progress: number; paused?: boolean; error?: string };
   const [attachments, setAttachments] = useState<TaskFile[]>(() =>
     (task?.attachments ?? []).map((file, idx) => ({
       key: file.path + ":" + idx,
@@ -478,7 +478,11 @@ function Editor({
       progress: 1,
     })),
   );
-  const removedKeys = useRef(new Set<string>());
+  const transfers = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const active = transfers.current;
+    return () => { for (const controller of active.values()) controller.abort(); };
+  }, []);
   const draft = JSON.stringify([kind, title, body, assignee, orchestrator, reviewers, reviewRule, targetDate,
     projectId, parentId, priority, start, pipelineId, shipBypass, attachments.map(file => file.key)]);
   const [initialDraft, setInitialDraft] = useState(draft);
@@ -540,36 +544,32 @@ function Editor({
     const room = Math.max(0, MAX_FILES - attachments.length);
     if (result.assets.length > room) showToast(`Attach up to ${MAX_FILES} files.`, "info");
     for (const asset of result.assets.slice(0, room)) {
-      const size = asset.size ?? sizeOf(asset.uri);
-      if (size > MAX_BYTES) {
-        showToast(`"${asset.name}" is too large (max 25 MB).`, "error");
-        continue;
-      }
       const key = "upload:" + (++fileCounter.current);
+      const controller = new AbortController();
+      transfers.current.set(key, controller);
       setAttachments((prev) => [...prev, { key, name: asset.name, status: "uploading", progress: 0 }]);
-      void upload(
-        asset.uri,
-        asset.name,
-        (progress) => setAttachments((prev) => prev.map((f) => (f.key === key ? { ...f, progress } : f))),
-        () => removedKeys.current.has(key),
-      ).then(
+      void upload(asset.uri, asset.name, {
+        target: task?.id ?? parentId ?? projectId ?? undefined, signal: controller.signal,
+        onProgress: progress => setAttachments(prev => prev.map(f => f.key === key ? { ...f, progress } : f)),
+        onPaused: paused => setAttachments(prev => prev.map(f => f.key === key ? { ...f, paused } : f)),
+      }).then(
         (uploaded) => {
-          if (removedKeys.current.has(key)) return;
+          if (controller.signal.aborted) return;
           setAttachments((prev) =>
             prev.map((f) => (f.key === key ? { ...f, name: uploaded.name || f.name, path: uploaded.path, kind: "file", status: "done", progress: 1 } : f)),
           );
         },
         (error: unknown) => {
-          if (removedKeys.current.has(key)) return;
+          if (controller.signal.aborted) return;
           const message = error instanceof Error ? error.message : "Upload failed";
           setAttachments((prev) => prev.map((f) => (f.key === key ? { ...f, status: "failed", error: message } : f)));
         },
-      );
+      ).finally(() => transfers.current.delete(key));
     }
   };
 
   const removeAttachment = (key: string) => {
-    removedKeys.current.add(key);
+    transfers.current.get(key)?.abort();
     setAttachments((prev) => prev.filter((f) => f.key !== key));
   };
 
@@ -885,16 +885,16 @@ function Editor({
                 title={file.name}
                 subtitle={
                   file.status === "uploading"
-                    ? `Uploading ${Math.round(file.progress * 100)}%…`
+                    ? file.paused ? "Waiting for a direct connection…" : `Uploading ${Math.round(file.progress * 100)}%…`
                     : file.status === "failed"
                       ? file.error || "Upload failed"
                       : undefined
                 }
                 trailing={
-                  file.status === "uploading" ? (
+                  file.status === "uploading" && !file.paused ? (
                     <ActivityIndicator size="small" color={colors.accent} />
                   ) : !locked ? (
-                    <Tap onPress={() => removeAttachment(file.key)} accessibilityLabel={"Remove " + file.name} hitSlop={10}>
+                    <Tap onPress={() => Alert.alert("Remove " + file.name + "?", "", [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => removeAttachment(file.key) }])} accessibilityLabel={"Remove " + file.name} hitSlop={10}>
                       <X size={16} color={colors.muted} />
                     </Tap>
                   ) : undefined

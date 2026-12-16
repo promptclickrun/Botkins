@@ -5,8 +5,8 @@
 // Wire protocol matches mobile/src/link/{crypto,client,relay}.ts and mobile/link-host/{server,uploads}.mjs:
 // - Strict server pinning (serverId + serverKey from the isolated Share Keychain group).
 // - X25519 + HKDF-SHA256 + ChaCha20-Poly1305 via CryptoKit.
-// - Disk-streaming chunked `link.upload` (2 MB chunks, 25 MB max per file) to stay well within
-//   the iOS Share Extension memory budget.
+// - Disk-streaming chunked `link.upload` (2 MB chunks). The app handles larger transfers
+//   so they can wait for a direct connection beyond the lifetime of this extension.
 import CryptoKit
 import Foundation
 import Security
@@ -51,7 +51,7 @@ enum ShareLinkError: LocalizedError, Sendable {
     case .revoked:
       return "This phone is no longer paired with that computer. Open Botkins to pair again."
     case .fileTooLarge(let name):
-      return "\(name) is over 25 MB and can't be sent."
+      return "Open Botkins to send \(name) over a direct connection."
     case .unreadableFile(let name):
       return "Could not read \(name)."
     case .remote(let message):
@@ -361,7 +361,7 @@ private actor RelaySocketClient {
 
 actor ShareLinkClient {
   private static let protocolVersion = 1
-  private static let maxFileBytes = 25 * 1024 * 1024
+  static let maxFileBytes = 25 * 1024 * 1024
   /// 2 MB raw chunks keep base64 + JSON + ciphertext under ~2.8 MB (well below the 4 MB RPC cap and 120 MB extension RAM cap).
   private static let uploadChunkBytes = 2 * 1024 * 1024
 

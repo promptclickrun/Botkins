@@ -8,7 +8,7 @@
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { createStore, type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -55,7 +55,7 @@ import {
   useMentionables,
   usePullRequests,
 } from "./Suggestions";
-import { type Attachment, MAX_BYTES, MAX_FILES, sizeOf, upload } from "./uploads";
+import { type Attachment, MAX_FILES, sizeOf, upload } from "./uploads";
 
 const COMPRESSED_WIDTH = 260;
 /** The thumbnails' row (T3 Code's strip, 14pt in): its 12pt-radius clip stays inside the box's corners. */
@@ -214,7 +214,7 @@ function UploadBadge({ file, compact }: { file: Attachment; compact?: boolean })
   const { colors } = useTheme();
   if (file.status === "done") return null;
   const failed = file.status === "failed";
-  const Icon = failed ? CircleAlert : ArrowUp;
+  const Icon = failed ? CircleAlert : file.paused ? Pause : ArrowUp;
   return (
     <View
       pointerEvents="none"
@@ -223,14 +223,14 @@ function UploadBadge({ file, compact }: { file: Attachment; compact?: boolean })
       <Icon size={compact ? 8 : 10} color={brand.cream} strokeWidth={2.8} />
       {!compact && (
         <T variant="caption" style={{ color: brand.cream, fontSize: 10, lineHeight: 12 }}>
-          {failed ? "Failed" : Math.round(file.progress * 100) + "%"}
+          {failed ? "Failed" : file.paused ? "Paused" : Math.round(file.progress * 100) + "%"}
         </T>
       )}
     </View>
   );
 }
 
-const fileState = (file: Attachment) => (file.status === "failed" ? ", failed" + (file.error ? ": " + file.error : "") : file.status === "uploading" ? ", uploading, " + Math.round(file.progress * 100) + "%" : "");
+const fileState = (file: Attachment) => (file.status === "failed" ? ", failed" + (file.error ? ": " + file.error : "") : file.paused ? ", waiting for a direct connection" : file.status === "uploading" ? ", uploading, " + Math.round(file.progress * 100) + "%" : "");
 
 /** One attached file as a square: the picture itself, or a file's mark and name. */
 function Thumbnail({ file, size, corner, compact }: { file: Attachment; size: number; corner: number; compact?: boolean }) {
@@ -606,7 +606,11 @@ export function Composer({
   useEffect(() => {
     keepDraft(chatId, { mentions, refs, files: files.filter((file) => file.status === "done") });
   }, [chatId, mentions, refs, files]);
-  const removed = useRef(new Set<string>());
+  const transfers = useMemo(() => new Map<string, AbortController>(), [chatId]);
+  useEffect(() => () => {
+    for (const controller of transfers.values()) controller.abort();
+    transfers.clear();
+  }, [transfers]);
   const placeCaret = useRef<number | null>(null);
   const typingRef = useRef({ active: false, lastSent: 0 });
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -807,33 +811,36 @@ export function Composer({
         showToast("Up to " + MAX_FILES + " files in one message.", "error");
         break;
       }
-      if (file.size > MAX_BYTES) {
-        showToast(file.name + " is over 25 MB.", "error");
-        continue;
-      }
       room--;
       accepted.push({ ...file, key: file.uri + ":" + Date.now() + ":" + accepted.length, progress: 0, status: "uploading" });
     }
     if (!accepted.length) return;
     setFiles((list) => [...list, ...accepted]);
-    for (const file of accepted)
-      upload(
-        file.uri,
-        file.name,
-        (progress) => update(file.key, { progress }),
-        () => removed.current.has(file.key),
-      ).then(
-        (result) => update(file.key, { status: "done", progress: 1, path: result.path, name: result.name || file.name }),
+    for (const file of accepted) {
+      const controller = new AbortController();
+      transfers.set(file.key, controller);
+      void upload(file.uri, file.name, {
+        target: chatId, signal: controller.signal,
+        onProgress: progress => update(file.key, { progress }),
+        onPaused: paused => {
+          update(file.key, { paused });
+          if (paused) showToast("Upload paused until a direct connection returns.", "info");
+        },
+      }).then(
+        (result) => {
+          if (!controller.signal.aborted) update(file.key, { status: "done", progress: 1, path: result.path, name: result.name || file.name });
+        },
         (error: unknown) => {
-          if (removed.current.has(file.key)) return;
+          if (controller.signal.aborted) return;
           const message = error instanceof Error ? error.message : "Couldn't send this file.";
-          update(file.key, { status: "failed", error: message });
+          update(file.key, { status: "failed", paused: false, error: message });
           showToast(file.name + ": " + message, "error");
         },
-      );
+      ).finally(() => transfers.delete(file.key));
+    }
   };
   const removeFile = (key: string) => {
-    removed.current.add(key);
+    transfers.get(key)?.abort();
     setFiles((list) => list.filter((file) => file.key !== key));
   };
 
@@ -997,7 +1004,7 @@ export function Composer({
   }));
   // The expanded controls take the row the text is leaving; they show once the text has lifted.
   const controlsEntering = animate && expanded ? FadeIn.delay(COMPOSER_TRANSITION_MS / 2).duration(COMPOSER_TRANSITION_MS / 2).reduceMotion(ReduceMotion.System) : undefined;
-  const compactThumbs = !focused && files.length > 0 && !files.some(file => isGif(file) || file.name === "Sketch.png" || file.status === "failed");
+  const compactThumbs = !focused && files.length > 0 && !files.some(file => isGif(file) || file.name === "Sketch.png" || file.paused || file.status === "failed");
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
   const plus = (

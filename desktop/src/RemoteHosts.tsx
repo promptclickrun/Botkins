@@ -267,6 +267,15 @@ export function HostBanner({ state, pairAgain }: { state: State; pairAgain: () =
   const unified = state.remote?.unified === true;
   const unifiedHosts = state.remote?.unifiedHosts ?? [];
   const [busy, setBusy] = useState(false);
+  const paused = state.remote?.hosts?.find(host => host.pausedUpload);
+  const uploadId = paused?.pausedUpload;
+  if (paused && uploadId) return (
+    <div className="host-banner" data-state="connecting" role="status" aria-label="Upload paused">
+      <MonitorSmartphone size={15} aria-hidden="true" />
+      <span className="host-banner-text">Upload paused until a direct connection to <strong>{paused.name}</strong> returns.</span>
+      <button type="button" className="secondary" onClick={() => void api.cancelPausedUpload(uploadId).catch(e => window.alert(said(e)))}>Cancel upload</button>
+    </div>
+  );
   if (unified) {
     const troubled = unifiedHosts.filter((h) => !h.local && h.state !== "online");
     if (!troubled.length) return null;

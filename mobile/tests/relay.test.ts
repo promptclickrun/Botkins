@@ -2,7 +2,7 @@
 // the in-memory relay (tests/fake-relay.ts) to a real LinkHost with its own relay link. Nothing
 // here plays either side by hand; the two halves were written apart and meet in this file.
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -91,6 +91,40 @@ test("the pairing link carries the relay, and a phone that can't reach the compu
 
   client.stop();
   await link.stop();
+});
+
+test("the relay carries exactly 25 MiB; cancelling a paused larger upload clears its partial without relaying file data", async t => {
+  const { link, net, fetcher } = await setup();
+  const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
+  const { client } = follow(paired, fetcher);
+  t.after(async () => { client.stop(); await link.stop(); });
+  await until(() => client.transport === "direct", "the direct connection");
+  const limit = 25 * 1024 * 1024;
+  const source = {
+    name: "limit.bin", uploadId: crypto.randomUUID(), size: limit,
+    async read(_offset: number, count: number) { return Buffer.alloc(count, 1); },
+    encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
+  };
+  const controller = new AbortController();
+  const calls = t.mock.method(link.uploads, "put");
+  const uploading = client.uploadFile({
+    ...source, size: limit + 1, signal: controller.signal,
+    async read(offset, count) {
+      if (offset) {
+        net.direct = false;
+        client.wake();
+        await until(() => client.transport === "relay", "relay after losing direct");
+      }
+      return source.read(offset, count);
+    },
+    onPaused: paused => { if (paused) controller.abort(); },
+  });
+  await assert.rejects(uploading, { name: "AbortError" });
+  await until(() => !link.uploads.open.size, "partial removed");
+  assert.deepEqual(calls.mock.calls.map(({ arguments: [, part, via] }) => [via, !!part.data]), [["http", true], ["relay", false]]);
+  const file = await client.uploadFile({ ...source, uploadId: crypto.randomUUID() });
+  assert.equal(statSync(file.path).size, limit);
+  assert.equal(client.transport, "relay");
 });
 
 test("a phone on the same network uses the direct path, moves to the relay when it leaves, and comes back", async () => {

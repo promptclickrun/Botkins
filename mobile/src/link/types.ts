@@ -2570,6 +2570,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * "shop-wallet-v1" (owner-only native shop checkout: per-shop spending permissions and orders, in minor units),
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
  * "pr-panel-v2" (the same details with mergeability, labels, reviewers, totals, check links and a timeline),
+ * "direct-uploads-v1" (large staged files on direct paths with offset acknowledgements),
  * "screen-v1", "prs-v1", "uploads-v1", "relay-v1" (the computer keeps a relay open, so a phone away
  * from its network can reach it), "push-v1" (notifications and Live Activities), "device-v1" (tools
  * that run on a phone), "phone-alarms-v1" (Botkins alarms on a connected owner phone),
@@ -4480,7 +4481,8 @@ export type Calls = {
   "link.frame.page"(frame: string): { html: string; data: unknown };
   /** The chat a custom view's answer goes to, for a view in a Today panel. */
   "link.frame.chat"(frame: string): { chatId: string | null };
-  "link.upload"(file: { id?: string; uploadId?: string; offset?: number; name: string; data: string; last?: boolean; type?: string }): UploadedFile;
+  "link.upload"(cancel: { cancelUploadId: string }): null;
+  "link.upload"(file: { id?: string; uploadId?: string; offset?: number; totalBytes?: number; name: string; data: string; last?: boolean; type?: string }): UploadedFile;
   /** Pull requests of the repository behind a chat's project. `available: false` says why there are none to offer. */
   "link.pullRequest"(input: { url: string }): PullAnswer<{ pull: PullRequestDetail }>;
   "link.pullRequestDiff"(input: { url: string; path: string }): PullAnswer<{ text: string }>;

@@ -3,27 +3,10 @@
 import * as Crypto from "expo-crypto";
 import { File, FileMode } from "expo-file-system";
 import type { LinkClient } from "@/link/client";
-import { nextTransferChunkBytes, relayPressure, transferYieldMs } from "@/link/relay";
 import type { UploadedFile } from "@/link/types";
-import { api, holdBackgroundLink } from "@/state/link";
-import { useApp } from "@/state/store";
+import { attachmentLink, holdBackgroundLink } from "@/state/link";
 
 export const MAX_FILES = 10;
-export const MAX_BYTES = 25 * 1024 * 1024;
-const PART = 3 * 1024 * 1024;
-
-function pauseTransfer(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0 || signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener("abort", done, { once: true });
-  });
-}
 
 export type Attachment = {
   key: string;
@@ -34,6 +17,7 @@ export type Attachment = {
   /** 0 to 1. */
   progress: number;
   status: "uploading" | "done" | "failed";
+  paused?: boolean;
   /** Where the computer saved it, once uploaded. */
   path?: string;
   error?: string;
@@ -78,102 +62,59 @@ export function sizeOf(uri: string): number {
   }
 }
 
-type UploadLink = Pick<LinkClient, "call"> & { route?: LinkClient["route"] };
-
 /** Sends a file over a specific LinkClient in adaptive parts without mutating foreground app state. */
 export async function uploadWithLink(
-  link: UploadLink,
+  link: Pick<LinkClient, "uploadFile">,
   uri: string,
   name: string,
   signal?: AbortSignal,
   onProgress?: (fraction: number) => void,
+  onPaused?: (paused: boolean) => void,
 ): Promise<UploadedFile> {
   signal?.throwIfAborted();
-  const handle = new File(uri).open(FileMode.ReadOnly);
+  const file = new File(uri);
+  const handle = file.open(FileMode.ReadOnly);
   try {
-    const total = handle.size ?? 0;
-    if (total > MAX_BYTES) throw new Error(`"${name}" is too large. Files can be up to 25 MB.`);
-    let sent = 0;
-    let previous: UploadedFile | undefined;
-    const uploadId = Crypto.randomUUID();
-    let chunkSize = nextTransferChunkBytes({
-      route: link.route ?? "direct",
-      direction: "upload",
-      pressure: link.route === "relay" ? relayPressure().level : 0,
-      cap: PART,
+    return await link.uploadFile({
+      name, size: handle.size ?? file.size, uploadId: Crypto.randomUUID(), signal, onProgress, onPaused,
+      read: (_offset, count) => handle.readBytes(count), encode: toBase64,
     });
-    for (;;) {
-      const bytes = await handle.readBytes(chunkSize);
-      const last = bytes.length < chunkSize || (total > 0 && sent + bytes.length >= total);
-      signal?.throwIfAborted();
-      if (sent + bytes.length > MAX_BYTES) throw new Error(`"${name}" is too large. Files can be up to 25 MB.`);
-      const started = Date.now();
-      const result: UploadedFile = await link.call<UploadedFile>("link.upload", {
-        ...(previous ? { id: previous.id, ...(previous.acceptsOffset && { offset: sent }) } : { uploadId }), name, data: toBase64(bytes), last,
-      });
-      previous = result;
-      const rttMs = Math.max(0, Date.now() - started);
-      sent += bytes.length;
-      onProgress?.(total ? Math.min(1, sent / total) : 1);
-      if (last) return result;
-      const route = link.route ?? "direct";
-      const pressure = route === "relay" ? relayPressure().level : 0;
-      chunkSize = nextTransferChunkBytes({ current: chunkSize, route, direction: "upload", rttMs, pressure, cap: PART });
-      await pauseTransfer(transferYieldMs({ route, rttMs, pressure }), signal);
-      signal?.throwIfAborted();
-    }
   } finally {
     handle.close();
   }
 }
 
-// One file at a time, so several big files never sit in memory together.
-let queue: Promise<unknown> = Promise.resolve();
+// A paused computer must not hold up attachments to another computer in Unified.
+const queues = new WeakMap<LinkClient, Promise<unknown>>();
 
-/** Sends a file to the computer in adaptive parts. `stopped` is checked before each part; a stopped upload rejects. */
-export function upload(uri: string, name: string, onProgress: (fraction: number) => void, stopped: () => boolean): Promise<UploadedFile> {
+export async function upload(uri: string, name: string, options: {
+  target?: string;
+  signal?: AbortSignal;
+  onProgress?: (fraction: number) => void;
+  onPaused?: (paused: boolean) => void;
+} = {}): Promise<UploadedFile> {
+  const link = attachmentLink(options.target);
   const run = async () => {
-    if (stopped()) throw new Error("Removed");
-    const releaseHold = holdBackgroundLink("upload");
-    const handle = new File(uri).open(FileMode.ReadOnly);
+    options.signal?.throwIfAborted();
+    if (link !== attachmentLink(options.target)) throw new Error("The computer changed. Attach the file again.");
+    let release: (() => void) | undefined = holdBackgroundLink("upload");
     try {
-      const total = handle.size ?? 0;
-      let sent = 0;
-      let previous: UploadedFile | undefined;
-      const uploadId = Crypto.randomUUID();
-      const initialRoute = useApp.getState().route;
-      let chunkSize = nextTransferChunkBytes({
-        route: initialRoute,
-        direction: "upload",
-        pressure: initialRoute === "relay" ? relayPressure().level : 0,
-        cap: PART,
+      return await uploadWithLink(link, uri, name, options.signal, options.onProgress, paused => {
+        if (paused) {
+          release?.();
+          release = undefined;
+        } else release ??= holdBackgroundLink("upload");
+        options.onPaused?.(paused);
       });
-      for (;;) {
-        const bytes = await handle.readBytes(chunkSize);
-        const last = bytes.length < chunkSize || (total > 0 && sent + bytes.length >= total);
-        if (stopped()) throw new Error("Removed");
-        const started = Date.now();
-        const result: UploadedFile = await api["link.upload"]({
-          ...(previous ? { id: previous.id, ...(previous.acceptsOffset && { offset: sent }) } : { uploadId }), name, data: toBase64(bytes), last,
-        });
-        previous = result;
-        const rttMs = Math.max(0, Date.now() - started);
-        sent += bytes.length;
-        onProgress(total ? Math.min(1, sent / total) : 1);
-        if (last) return result;
-        const route = useApp.getState().route;
-        const pressure = route === "relay" ? relayPressure().level : 0;
-        chunkSize = nextTransferChunkBytes({ current: chunkSize, route, direction: "upload", rttMs, pressure, cap: PART });
-        const delay = transferYieldMs({ route, rttMs, pressure });
-        if (delay > 0) await pauseTransfer(delay);
-        if (stopped()) throw new Error("Removed");
-      }
     } finally {
-      handle.close();
-      releaseHold();
+      release?.();
     }
   };
-  const next = queue.then(run, run);
-  queue = next.catch(() => {});
-  return next;
+  const next = (queues.get(link) ?? Promise.resolve()).then(run, run);
+  queues.set(link, next);
+  try {
+    return await next;
+  } finally {
+    if (queues.get(link) === next) queues.delete(link);
+  }
 }

@@ -6,8 +6,8 @@
 // A phone may name a file with its own `uploadId` (an RFC 4122 UUID). Such a file is written to
 // "<dest>.partial" and committed with link() then unlink(), so a phone that sends the same file
 // again (its answer was lost) gets the same record back instead of a second copy: 409 when the
-// bytes differ, 507 when the phone's room is taken by files still being sent.
-import { createReadStream, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
+// bytes differ, 507 when the computer doesn't have enough free space.
+import { createReadStream, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync, statfsSync } from "node:fs";
 import { appendFile, link, unlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -70,20 +70,26 @@ const cleanDevice = (id) => {
   return id;
 };
 
+function availableBytes(folder) {
+  const { bavail, bsize } = statfsSync(folder);
+  return bavail * bsize;
+}
+
 export class Uploads {
   /**
-   * `limits` is for tests: { file, device, age, idle, step } in bytes and milliseconds, and { files } in files.
+   * `file` caps relay and legacy transfers. Direct transfers declare the full size instead.
    * `referenced(paths)` resolves to the subset of `paths` that a chat still names (the desktop app reads
    * workspace.db for it). With it, a file older than `age` goes only when no chat names it, and nothing
    * goes when that check fails. Without it (a host with no chats of its own), old files go by age alone.
    */
-  constructor({ dir, limits = {}, now = Date.now, log = () => {}, referenced = null }) {
+  constructor({ dir, limits = {}, now = Date.now, log = () => {}, referenced = null, available = availableBytes }) {
     this.root = join(dir, "uploads");
-    this.limits = { file: 25 * MB, device: 200 * MB, files: 200, open: 8, age: 7 * 24 * 60 * 60_000, idle: 10 * 60_000, step: MB, ...limits };
+    this.limits = { file: 25 * MB, reserve: 256 * MB, open: 8, age: 7 * 24 * 60 * 60_000, idle: 10 * 60_000, directIdle: 24 * 60 * 60_000, ...limits };
+    this.available = available;
     this.now = now;
     this.log = log;
     this.referenced = typeof referenced === "function" ? referenced : null;
-    this.open = new Map(); // "<device>/<id>" → { path, partial?, uploadId?, name, size, reserved?, used }
+    this.open = new Map(); // "<device>/<id>" → { path, partial?, uploadId?, name, size, totalBytes?, used }
     this.receipts = new Map(); // Last acknowledged continuation per transfer, including the final part.
     this.commits = new Map(); // "<device>/<uploadId>" → the last commit of that file, so commits run one at a time
     this.gone = new Set(); // phones that were removed
@@ -107,11 +113,12 @@ export class Uploads {
   folder(device) {
     return join(this.root, cleanDevice(device));
   }
-  /** A file that was started and then left alone for 10 minutes is dropped: the file and its entry. */
+  /** A paused direct transfer may outlive a network change. Keep its retry receipt just as long. */
   expire() {
-    for (const [key, receipt] of this.receipts) if (this.now() - receipt.used > this.limits.idle) this.receipts.delete(key);
+    const idle = entry => entry.totalBytes ? this.limits.directIdle : this.limits.idle;
+    for (const [key, receipt] of this.receipts) if (this.now() - receipt.used > idle(receipt)) this.receipts.delete(key);
     for (const [key, entry] of this.open) {
-      if (this.now() - entry.used <= this.limits.idle) continue;
+      if (this.now() - entry.used <= idle(entry)) continue;
       this.open.delete(key);
       rmSync(entry.partial ?? entry.path, { force: true });
     }
@@ -196,23 +203,43 @@ export class Uploads {
     }
   }
   /** Receives one call: a whole small file, or one part of a larger one. Calls are handled one at a time. */
-  put(device, input) {
-    const run = this.chain.then(() => this.write(device, input));
+  put(device, input, via) {
+    const run = this.chain.then(() => this.write(device, input, via));
     this.chain = run.catch(() => {});
     return run;
   }
-  async write(deviceId, input) {
+  async write(deviceId, input, via) {
     const device = cleanDevice(deviceId);
     if (!input || typeof input !== "object") throw new Failure("That file can't be sent.");
     this.expire();
+    if (input.cancelUploadId !== undefined) {
+      if (typeof input.cancelUploadId !== "string" || !UPLOAD_ID.test(input.cancelUploadId) || input.data !== undefined) throw new Failure("Invalid upload cancellation.");
+      for (const [key, entry] of this.open) {
+        if (key.startsWith(device + "/") && entry.totalBytes && entry.uploadId === input.cancelUploadId.toLowerCase()) {
+          this.drop(device, key.slice(device.length + 1), entry);
+          break;
+        }
+      }
+      return null;
+    }
+    const { totalBytes } = input;
+    const key = device + "/" + input.id;
+    const entryForId = this.open.get(key);
+    const prior = this.receipts.get(key);
+    const expected = entryForId?.totalBytes ?? prior?.totalBytes;
+    if (totalBytes !== undefined || expected !== undefined) {
+      if (via !== "http" && via !== "peer") throw new Failure("Files over 25 MB need a direct connection.");
+      if (!Number.isSafeInteger(totalBytes) || totalBytes <= this.limits.file ||
+        (input.id == null ? !input.uploadId : totalBytes !== expected || input.offset === undefined)) {
+        throw new UploadFailure("That part doesn't match the upload. Send the file again.", 409);
+      }
+    }
     const bytes = decode(input.data);
     if (input.offset !== undefined) {
-      const key = device + "/" + input.id;
-      const entry = this.open.get(key);
+      const entry = entryForId;
       if (typeof input.id !== "string" || !Number.isSafeInteger(input.offset) || input.offset <= 0 || (!bytes.length && !input.last)) {
         throw new Failure("Invalid file offset.");
       }
-      const prior = this.receipts.get(key);
       const digest = createHash("sha256").update(bytes).digest("hex");
       if (prior?.offset === input.offset && prior.digest === digest && prior.last === input.last && (input.last || entry?.size === prior.result.size)) {
         return prior.result;
@@ -220,12 +247,12 @@ export class Uploads {
       if (!entry?.uploadId || input.offset !== entry.size) throw new UploadFailure("That part doesn't match the upload. Send the file again.", 409);
       const result = await this.writeStaged(device, input, bytes);
       this.receipts.delete(key);
-      this.receipts.set(key, { result, digest, offset: input.offset, last: input.last, used: this.now() });
+      this.receipts.set(key, { result, digest, offset: input.offset, last: input.last, totalBytes, used: this.now() });
       if (this.receipts.size > 256) this.receipts.delete(this.receipts.keys().next().value);
       return result;
     }
     if (input.id == null && input.uploadId != null) return this.writeStaged(device, input, bytes);
-    if (input.id != null && this.open.get(device + "/" + input.id)?.uploadId) return this.writeStaged(device, input, bytes);
+    if (input.id != null && entryForId?.uploadId) return this.writeStaged(device, input, bytes);
     let entry;
     let id;
     if (input.id == null) {
@@ -247,14 +274,14 @@ export class Uploads {
       this.drop(device, id, entry);
       throw new Failure("Files up to " + Math.round(this.limits.file / MB) + " MB can be sent.");
     }
-    this.makeRoom(device, bytes.length, entry.path, entry.fresh);
     try {
       mkdirSync(this.folder(device), { recursive: true, mode: 0o700 });
+      this.checkSpace(device, bytes.length);
       await appendFile(entry.path, bytes, { mode: 0o600, flag: entry.fresh ? "wx" : "a" });
-    } catch {
+    } catch (error) {
       // A write that failed leaves no half file behind.
       this.drop(device, id, entry);
-      throw new Failure("That file couldn't be saved on your computer.");
+      throw this.writeFailure(error);
     }
     if (this.gone.has(device)) {
       // The phone was removed while this part was being written: nothing of it stays.
@@ -283,36 +310,39 @@ export class Uploads {
       if (!UPLOAD_ID.test(uploadId)) throw new Failure("That file can't be sent.");
       if (!bytes.length) throw new Failure("That file is empty.");
       // A first part sent again (its answer was lost) starts that file over.
-      for (const [key, open] of this.open) if (key.startsWith(device + "/") && open.uploadId === uploadId) this.drop(device, key.slice(device.length + 1), open);
+      for (const [key, open] of this.open) if (key.startsWith(device + "/") && open.uploadId === uploadId) {
+        if (open.totalBytes !== input.totalBytes) throw new UploadFailure("That file size changed. Send the file again.", 409);
+        this.drop(device, key.slice(device.length + 1), open);
+      }
       let unfinished = 0;
       for (const key of this.open.keys()) if (key.startsWith(device + "/")) unfinished++;
       if (input.last === false && unfinished >= this.limits.open) throw new Failure("Too many files are being sent at once.");
       id = b64u(random(9));
       const name = inertName(input.name, input.type);
       const path = join(this.folder(device), uploadId + "-" + name);
-      entry = { path, partial: path + PARTIAL, uploadId, name, size: 0, reserved: 0, fresh: true, used: this.now() };
+      entry = { path, partial: path + PARTIAL, uploadId, name, size: 0, totalBytes: input.totalBytes, fresh: true, used: this.now() };
     } else {
       id = String(input.id);
       entry = this.open.get(device + "/" + id);
     }
-    if (entry.size + bytes.length > this.limits.file) {
+    const finished = input.last === true || (input.id == null && input.last !== false);
+    const size = entry.size + bytes.length;
+    if (entry.totalBytes !== undefined) {
+      if (size > entry.totalBytes || finished !== (size === entry.totalBytes)) {
+        throw new UploadFailure("That part doesn't match the file size. Send the file again.", 409);
+      }
+    } else if (size > this.limits.file) {
       this.drop(device, id, entry);
       throw new Failure("Files up to " + Math.round(this.limits.file / MB) + " MB can be sent.");
     }
     try {
-      this.reserve(device, entry, entry.size + bytes.length);
-    } catch (error) {
-      this.drop(device, id, entry);
-      throw error;
-    }
-    try {
       mkdirSync(this.folder(device), { recursive: true, mode: 0o700 });
       this.contained(device, entry.partial, true);
+      this.checkSpace(device, (entry.totalBytes ?? size) - entry.size);
       await appendFile(entry.partial, bytes, { mode: 0o600, flag: entry.fresh ? "wx" : "a" });
     } catch (error) {
       this.drop(device, id, entry);
-      if (error instanceof Failure) throw error;
-      throw new Failure("That file couldn't be saved on your computer.");
+      throw this.writeFailure(error);
     }
     if (this.gone.has(device)) {
       this.forget(device);
@@ -321,7 +351,6 @@ export class Uploads {
     entry.size += bytes.length;
     entry.fresh = false;
     entry.used = this.now();
-    const finished = input.last === true || (input.id == null && input.last !== false);
     if (!finished) {
       this.open.set(device + "/" + id, entry);
       return { id, uploadId: entry.uploadId, name: entry.name, path: entry.path, size: entry.size, acceptsOffset: true };
@@ -346,8 +375,7 @@ export class Uploads {
     } catch (error) {
       if (error?.code !== "EEXIST") {
         rmSync(entry.partial, { force: true });
-        if (error instanceof Failure) throw error;
-        throw new Failure("That file couldn't be saved on your computer.");
+        throw this.writeFailure(error);
       }
       // Sent before: the same bytes are the same file, different bytes are a different file.
       try {
@@ -390,51 +418,33 @@ export class Uploads {
     if (!info.isFile() || info.isSymbolicLink()) throw new Failure("That file couldn't be saved on your computer.");
     return info;
   }
-  /**
-   * Reserves room for a staged file in steps of 1 MiB (limits.step), so files being sent together
-   * can't overrun the phone's room between parts. Old finished files make room as for any upload;
-   * when that isn't enough, 507. A file that was already kept under this uploadId isn't counted
-   * twice while it is sent again.
-   */
-  reserve(device, entry, need) {
-    if (need <= entry.reserved) return;
-    const next = Math.min(Math.max(need, Math.ceil(need / this.limits.step) * this.limits.step), Math.max(need, this.limits.file));
-    let pending = 0;
-    for (const [key, other] of this.open) if (key.startsWith(device + "/") && other !== entry && other.reserved) pending += Math.max(0, other.reserved - other.size);
-    let kept = 0;
+  /** Check the receiving volume before every append. Never evict a finished file for space. */
+  checkSpace(device, remaining) {
+    let free;
     try {
-      const info = lstatSync(entry.path);
-      if (info.isFile()) kept = info.size;
-    } catch {}
-    // The partial file on disk is counted by makeRoom already; what is asked for is the rest.
-    const onDisk = entry.fresh ? 0 : entry.size;
-    this.makeRoom(device, Math.max(0, next - onDisk - kept) + pending, entry.path, entry.fresh && !kept, UploadFailure);
-    entry.reserved = next;
+      free = this.available(this.folder(device));
+    } catch (error) {
+      this.log("uploads: couldn't check free space: " + (error?.message ?? error));
+      throw new UploadFailure("Couldn't check free space on your computer.", 507);
+    }
+    if (!Number.isFinite(free) || remaining > free - this.limits.reserve) {
+      throw new UploadFailure("Not enough free space on your computer. Free up space and try again.", 507);
+    }
+  }
+  writeFailure(error) {
+    if (error instanceof Failure) return error;
+    if (error?.code === "ENOSPC" || error?.code === "EDQUOT" || error?.errno === -122) {
+      return new UploadFailure("Not enough free space on your computer. Free up space and try again.", 507);
+    }
+    return new Failure("That file couldn't be saved on your computer.");
   }
   /** Stops a file that went over its limit and removes what was received. */
   drop(device, id, entry) {
     this.open.delete(device + "/" + id);
+    this.receipts.delete(device + "/" + id);
     try {
       rmSync(entry.partial ?? entry.path, { force: true });
     } catch {}
-  }
-  /**
-   * Makes room for `more` bytes in a phone's folder by removing its oldest finished files, and for a
-   * new file by keeping the finished ones under their count.
-   */
-  makeRoom(device, more, keep, starting, full = Failure) {
-    const all = this.files(device);
-    const busy = new Set([...this.open.values()].flatMap((entry) => [entry.path, entry.partial]));
-    const finished = all.filter((f) => f.path !== keep && !busy.has(f.path) && !f.path.endsWith(PARTIAL)).sort((a, b) => a.mtimeMs - b.mtimeMs);
-    let total = all.reduce((sum, file) => sum + file.size, 0) + more;
-    let count = finished.length;
-    for (const file of finished) {
-      if (total <= this.limits.device && !(starting && count >= this.limits.files)) break;
-      rmSync(file.path, { force: true });
-      total -= file.size;
-      count--;
-    }
-    if (total > this.limits.device) throw new full("Too many files are waiting on your computer. Send fewer, or try again later.", 507);
   }
   /** A phone was removed: its files go with it. */
   forget(device) {

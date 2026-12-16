@@ -4,7 +4,7 @@ import type { LinkClient } from "@/link/client";
 import type { Bot, ChatDetail, Live, Meta, ModelInfo, Preferences, ProviderStatus } from "@/link/types";
 import { chooseModel, effectiveModel, findModel, modelKey, providerName } from "@/state/models";
 
-type Link = Pick<LinkClient, "call">;
+type Link = Pick<LinkClient, "call" | "uploadFile">;
 type News = { epoch: string; v: Record<string, number> | null; parts: Record<string, unknown> };
 type Context = { bots?: Bot[]; settings?: Preferences; meta?: Meta };
 

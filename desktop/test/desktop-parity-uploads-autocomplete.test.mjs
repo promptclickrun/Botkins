@@ -124,7 +124,28 @@ test("desktop sends an attachment to a remote host via link.upload and the turn 
   assert.equal(indexed.source, "upload");
 });
 
-test("desktop sends a multi-chunk (>3 MB) attachment in unified mode to a remote host", async (t) => {
+test("a paused desktop upload can be cancelled only by its own pending ID", async t => {
+  const desktop = makeDesktopClient(t);
+  const host = { id: "studio", name: "Studio" };
+  desktop.hosts.push(host);
+  const file = join(tempDir(t), "video.mov");
+  writeFileSync(file, "test");
+  const pending = desktop.uploadAttachment(host, {
+    async uploadFile({ signal, onPaused }) {
+      onPaused(true);
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    },
+  }, file);
+  await until("upload paused", () => desktop.list()[0].pausedUpload);
+  const id = desktop.list()[0].pausedUpload;
+  desktop.cancelPausedUpload("old");
+  assert.equal(desktop.list()[0].pausedUpload, id);
+  desktop.cancelPausedUpload(id);
+  await assert.rejects(pending, /cancelled/);
+  assert.equal(desktop.list()[0].pausedUpload, undefined);
+});
+
+test("desktop sends an attachment over 25 MB in unified mode to a direct host", async (t) => {
   const remoteHost = await startRemoteHost(t, "Unified Linux");
   const desktop = makeDesktopClient(t);
   const { id: hostId } = await desktop.pair({
@@ -142,7 +163,8 @@ test("desktop sends a multi-chunk (>3 MB) attachment in unified mode to a remote
   const scopedChatId = scopeId(hostId, rawChatId);
 
   const localFile = join(tempDir(t), "big-archive.bin");
-  const bigBytes = Buffer.alloc(3 * 1024 * 1024 + 50_000, 0x42);
+  const bigBytes = Buffer.alloc(25 * 1024 * 1024 + 1, 0x42);
+  bigBytes[bigBytes.length - 1] = 0x43;
   writeFileSync(localFile, bigBytes);
 
   const sendRoute = routeUnifiedCall("send", [scopedChatId, "Inspect binary", {
@@ -154,7 +176,6 @@ test("desktop sends a multi-chunk (>3 MB) attachment in unified mode to a remote
   await until("multi-chunk turn completed", () => remoteHost.ws.chat(rawChatId).messages.some((m) => m.role === "assistant"));
   const userMsg = remoteHost.ws.chat(rawChatId).messages.find((m) => m.role === "user");
   assert.equal(userMsg.attachments?.length, 1);
-  assert.equal(readFileSync(userMsg.attachments[0].path).length, bigBytes.length);
   assert.ok(readFileSync(userMsg.attachments[0].path).equals(bigBytes));
 });
 

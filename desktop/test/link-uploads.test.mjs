@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Uploads, UploadFailure } from "../desktop/link/uploads.mjs";
@@ -29,7 +29,7 @@ const age = (path, ms) => {
 };
 
 test("a file sent again with the same uploadId returns the same record and counts once", async (t) => {
-  const u = uploads(t, { limits: { device: 40, step: 8 } });
+  const u = uploads(t);
   const uploadId = randomUUID();
   const first = await u.put("phone", { uploadId, name: "a.txt", data: b64("x".repeat(20)) });
   assert.equal(first.uploadId, uploadId);
@@ -68,14 +68,42 @@ test("different bytes under a kept uploadId are refused with 409", async (t) => 
   assert.deepEqual(readdirSync(join(u.root, "phone")), [uploadId + "-d.txt"]);
 });
 
-test("a phone whose room is taken by files still being sent is refused with 507", async (t) => {
-  const u = uploads(t, { limits: { device: 3 * 1024 * 1024, file: 4 * 1024 * 1024 } });
-  const part = Buffer.alloc(1024 * 1024 + 1, 1).toString("base64");
-  // Each open file holds 2 MiB (1 MiB steps); the second can't fit beside the first.
-  await u.put("phone", { uploadId: randomUUID(), name: "e.bin", data: part, last: false });
-  await assert.rejects(u.put("phone", { uploadId: randomUUID(), name: "f.bin", data: part, last: false }), (error) => error instanceof UploadFailure && error.status === 507);
-  assert.equal(readdirSync(join(u.root, "phone")).length, 1, "the refused file left nothing");
+test("low disk space refuses the full size and drops only the failing partial if space changes", async (t) => {
+  let free = 13;
+  const u = uploads(t, { limits: { file: 4, reserve: 5 }, available: () => free });
+  const kept = await u.put("phone", { name: "kept", data: b64("keep") });
+  const part = { uploadId: randomUUID(), name: "f.bin", data: b64("abc"), totalBytes: 9, last: false };
+  await assert.rejects(u.put("phone", part, "http"), { status: 507 });
+  free = 14;
+  const first = await u.put("phone", part, "http");
+  free = 10;
+  await assert.rejects(u.put("phone", { id: first.id, offset: 3, totalBytes: 9, data: b64("defghi"), last: true }, "http"), { status: 507 });
+  assert.deepEqual(readdirSync(join(u.root, "phone")), [basename(kept.path)]);
+  free = 5;
+  await assert.rejects(u.put("phone", { name: "new", data: b64("x") }), { status: 507 });
   await assert.rejects(u.put("phone", { uploadId: "not-a-uuid", name: "g.bin", data: b64("x") }), /can't be sent/);
+});
+
+test("direct totals are immutable across paths, retries, pauses and the final receipt", async t => {
+  let now = Date.now();
+  const u = uploads(t, { now: () => now, limits: { file: 4 } });
+  const start = { uploadId: randomUUID(), name: "video", data: b64("abcd"), totalBytes: 8, last: false };
+  await assert.rejects(u.put("phone", { ...start, via: "peer" }, "relay"), /direct/);
+  const first = await u.put("phone", start, "peer");
+  const end = { id: first.id, offset: 4, totalBytes: 8, data: b64("efgh"), last: true };
+  for (const totalBytes of [undefined, 4, 8]) await assert.rejects(u.put("phone", { ...end, totalBytes }, "relay"));
+  await assert.rejects(u.put("phone", { ...end, totalBytes: 9 }, "http"));
+  await assert.rejects(u.put("phone", { ...end, data: b64("e") }, "http"));
+  now += 15 * 60_000;
+  u.sweep();
+  const result = await u.put("phone", end, "http");
+  assert.equal(readFileSync(result.path, "utf8"), "abcdefgh");
+  await assert.rejects(u.put("phone", end, "relay"), /direct/);
+  assert.deepEqual(await u.put("phone", end, "peer"), result);
+  const next = await u.put("phone", { ...start, uploadId: randomUUID() }, "peer");
+  now += 25 * 60 * 60_000;
+  u.sweep();
+  assert.ok(!existsSync(next.path + ".partial"));
 });
 
 test("pages, SVG and scripts are kept as inert .bin files", async (t) => {

@@ -4,7 +4,7 @@
 //
 // The bytes are kept where the app already keeps what a message attaches: the uploads folder of the
 // phone link (link/uploads.mjs), under the id of this window, so they get its checks and its clean-up
-// (one file up to 25 MB, 200 MB and 200 files together, a name that is safe on any system, a page or
+// (one in-memory paste up to 25 MB, a check for free disk space, a name safe on any system, a page or
 // script kept as plain bytes, and, after a week, removal when no chat or task names the file).
 // Nothing here takes a path from the window: it sends a name, a type and the bytes, and the path is
 // the one the store made.
@@ -83,7 +83,6 @@ export async function savePastedFile(uploads, input, now = new Date()) {
       }
     }
   } catch (error) {
-    // The store's own sentences ("Files up to 25 MB can be sent.", "Too many files are waiting…") say what happened.
     throw new Error(String(error?.message || "That file couldn't be saved on your computer."));
   }
   return { name: saved.name, path: saved.path };

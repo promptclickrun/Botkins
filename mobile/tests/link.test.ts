@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
+import { box, unbox } from "../link-host/crypto.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, LinkError, type LinkState, pair, type Pairing } from "../src/link/client";
 import { parsePairingUrl } from "../src/link/pairing";
@@ -191,6 +192,31 @@ test("closing a screen read after its HTTP headers aborts the frame body", async
     body.resolve(new ArrayBuffer(0));
     await assert.rejects(frame);
   }
+});
+
+test("an older computer still accepts small files and declines a large transfer before the first read", async t => {
+  const { link } = await host();
+  t.after(() => link.stop());
+  const paired = await pair(fetcher, { ...parsePairingUrl(link.startPairing().url)!, hosts: [loopback(link)] }, device);
+  const session = link.session.bind(link);
+  link.session = async (...args) => {
+    const answer = await session(...args);
+    const key = link.deviceKey(link.store.device(paired.deviceId));
+    const aad = "session-ok:" + paired.serverId;
+    const meta = unbox(key, answer.box, aad);
+    delete meta.directUploads;
+    delete meta.uploadOffsets;
+    return { box: box(key, meta, aad) };
+  };
+  const client = new LinkClient(paired, { fetch: fetcher, onState() {}, onParts() {} });
+  t.after(() => client.stop());
+  const source = {
+    name: "greeting.txt", size: 2, uploadId: crypto.randomUUID(),
+    async read() { return Buffer.from("hi"); }, encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
+  };
+  const file = await client.uploadFile(source);
+  assert.equal(readFileSync(file.path, "utf8"), "hi");
+  await assert.rejects(client.uploadFile({ ...source, size: 4 * 1024 ** 3, async read() { assert.fail("read from an unsupported source"); } }), /Update Botkins/);
 });
 
 test("a lost final upload acknowledgement resumes on a fresh session without duplicating bytes", async (t) => {
