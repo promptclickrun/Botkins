@@ -11,9 +11,9 @@ import { effortRows, modelFacts } from "./facts";
 import { isRouterChoice, LEVEL_TEXT, type RouterLevel } from "./modelRouter";
 
 export default function ModelInfo() {
-  const params = useLocalSearchParams<{ model?: string; provider?: string; hostId?: string }>();
+  const params = useLocalSearchParams<{ model?: string; provider?: string; hostId?: string; computerUse?: string }>();
   const listHost = useItemListHost(params.hostId);
-  const modelsState = useModelsFor(params.hostId);
+  const modelsState = useModelsFor(params.hostId, params.computerUse === "1");
   const providersState = useProvidersFor(params.hostId);
   const hostMeta = useListHostMeta(listHost);
   const models = modelsState.value;

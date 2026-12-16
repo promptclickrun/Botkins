@@ -6,7 +6,7 @@ const tools = new Set([
   "browser_open", "browser_navigate", "browser_tabs", "browser_close_tab", "browser_snapshot",
   "browser_screenshot", "browser_type", "browser_select", "browser_click", "browser_press",
   "browser_scroll", "browser_wait", "browser_batch", "browser_goal", "browser_verify",
-  "computer_apps", "computer_observe", "computer_act", "computer_batch", "computer_sequence", "computer_goal", "computer_desktop",
+  "computer_apps", "computer_observe", "computer_act", "computer_batch", "computer_sequence", "computer_goal", "computer_desktop", "computer_task", "node_computer_task",
 ]);
 const actions = new Set(["click", "double_click", "right_click", "type_text", "set_value",
   "press_key", "hotkey", "scroll", "drag", "type", "select", "press", "wait", "navigate", "verify", "fill"]);
@@ -42,7 +42,7 @@ function measure(driver, name, args, result, threw, ms) {
   const attempted = Array.isArray(result?.results) ? rows.length : threw ? 0 : steps?.length;
   const ops = batch ? (Array.isArray(steps) ? steps.slice(0, attempted) : []) : [args];
   const checks = [proof(result), ...rows.flatMap(row => [proof(row), proof(row?.result)])];
-  const rejected = threw || failed(result) || rows.some(row => failed(row) || failed(row?.result));
+  const rejected = threw || failed(result) || (tool.endsWith("computer_task") && result?.status === "paused") || rows.some(row => failed(row) || failed(row?.result));
   const mismatch = checks.includes(false);
   const claimed = result?.ok === true || result?.success === true || result?.clicked === true || result?.typed === true || result?.selected === true;
   const reason = result?.takeoverReason ?? result?.takeover?.reason ?? result?.handoff?.reason

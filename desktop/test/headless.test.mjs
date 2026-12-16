@@ -389,7 +389,12 @@ test("a paired phone grants view and control across the workspace socket and can
   const socket = join(dir, "work.sock");
   const input = [];
   const workspace = stubWorkspace();
-  const actions = workspaceActions(workspace.backend, (job) => input.push(...job.events));
+  let ready = false;
+  workspace.backend.beforeScreenInput = async () => { await Promise.resolve(); ready = true; };
+  const actions = workspaceActions(workspace.backend, (job) => {
+    assert.ok(ready, 'active computer control drains before the phone injects input');
+    input.push(...job.events);
+  });
   const close = await listenWorkspace(socket, actions.dispatch);
   const { backend, refresh, screenInput } = headlessBackend((method, args) => workspaceRequest(socket, method, args), "test");
   const host = new LinkHost({ dir, backend, screenInput, relay: false, port: 0 });

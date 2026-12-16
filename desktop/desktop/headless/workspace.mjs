@@ -112,8 +112,12 @@ export function workspaceActions(backend, inject) {
     videoOpen: (id, options) => { requireDisplay(); return video.open(id, id, signal => backend.screen.openVideo({ ...options, signal })); },
     videoRead: (id, seq) => { requireDisplay(); return video.read(id, id, seq); },
     videoClose: id => video.close(id, id),
-    input: (batch) => {
-      if (!batch.release) requireDisplay();
+    input: async (batch) => {
+      if (!batch.release) {
+        requireDisplay();
+        await backend.beforeScreenInput?.();
+        requireDisplay();
+      }
       const bounds = !batch.release && backend.screen.inputBounds?.(batch.display.id);
       return inject(bounds ? { ...batch, bounds } : batch);
     },

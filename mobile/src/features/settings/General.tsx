@@ -13,7 +13,7 @@ import { useApp } from "@/state/store";
 import { api, attempt } from "@/state/link";
 import { chooseModel, effortLabel, findModel } from "@/state/models";
 import { BotAvatar, Button, Group, Label, Loading, Page, ProviderIcon, Row, space, T } from "@/ui";
-import { modelPicker, modelScopes } from "./directory";
+import { modelPicker, modelScopes, ownerScopes } from "./directory";
 import { useSettingsAccess } from "./SettingsGate";
 
 function Effort({ slider, viewport }: { slider: SliderTarget & { model: ModelInfo }; viewport: ReturnType<typeof useThinkingViewport> }) {
@@ -50,7 +50,7 @@ function Models({ defaults = false }: { defaults?: boolean }) {
   const slider = choice && model?.available && sliderTarget(choice, model, undefined, undefined);
   const bots = useBots().filter(bot => !bot.hostId || bot.hostId === meta?.serverId);
   const overrides = bots.filter(bot => bot.model);
-  const supported = modelScopes.filter(entry => access.capabilities.includes(entry.capability) && (entry.scope !== "upkeep" || access.owner));
+  const supported = modelScopes.filter(entry => access.capabilities.includes(entry.capability) && (!ownerScopes.includes(entry.scope) || access.owner));
   const editable = access.manage && online && !!settings;
   const error = catalog.error || providers.error;
   return (

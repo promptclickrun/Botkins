@@ -35,6 +35,8 @@ import {
   verifyExecBinding,
 } from "./node-exec.mjs";
 import { nodeScreenCapture, nodeScreenInfo, nodeScreenInput } from "./node-screen.mjs";
+import { beginNodeView } from "./computer-node-display.mjs";
+import { cleanEvents } from "./link/input.mjs";
 import { withWorkingTab } from "./browser/working-tab.mjs";
 import { filterComputerApps, formatVisibleText, normalizeAppsArgs } from "./computer-use.mjs";
 import {
@@ -74,6 +76,7 @@ export const NODE_OPERATIONS = Object.freeze([
   "system.which",
   "screen.info",
   "screen.capture",
+  "screen.live",
   "screen.input",
   "computer.apps",
   "computer.observe",
@@ -94,7 +97,7 @@ const FILE_OPERATIONS = new Set([
   "fs.stat",
   "fs.search",
 ]);
-const SCREEN_OPERATIONS = new Set(["screen.info", "screen.capture", "screen.input"]);
+const SCREEN_OPERATIONS = new Set(["screen.info", "screen.capture", "screen.live", "screen.input"]);
 const COMPUTER_OPERATIONS = new Set(["computer.apps", "computer.observe", "computer.act", "computer.step"]);
 const SYSTEM_OPERATIONS = new Set(["system.run", "system.which"]);
 const IMESSAGE_CHANNEL_OPERATIONS = new Set(["channel.imessage.watch", "channel.imessage.send", "channel.imessage.presence"]);
@@ -328,7 +331,7 @@ function summarizeArgs(operation, params = {}, extra = {}) {
     return Array.isArray(params.names) ? params.names.join(", ") : "";
   }
   if (operation === "screen.info") return "displays";
-  if (operation === "screen.capture") return `display=${params.display || "primary"}`;
+  if (operation === "screen.capture" || operation === "screen.live") return `display=${params.display || "primary"}`;
   if (operation === "screen.input") return `display=${params.display || "primary"} events=${Array.isArray(params.events) ? params.events.length : 0}`;
   if (operation === "computer.apps") {
     const parts = [];
@@ -421,6 +424,11 @@ function describeApproval(row, nodeLabel) {
     };
   }
   if (SCREEN_OPERATIONS.has(row.operation)) {
+    if (row.operation === "screen.live") return {
+      title: `${who} wants to share a live display from ${nodeLabel}`,
+      detail: `Share screen changes from ${row.params.display || "the primary display"} with the computer-use model for this task. Inputs are checked separately.`,
+      label: "This approval applies only to the current live view.",
+    };
     const verb =
       row.operation === "screen.info"
         ? "inspect displays"
@@ -430,9 +438,9 @@ function describeApproval(row, nodeLabel) {
     const summary = summarizeArgs(row.operation, row.params);
     return {
       title: `${who} wants to ${verb} on ${nodeLabel}`,
-      preview: summary || undefined,
+      preview: row.params?.session ? JSON.stringify(row.params.events) : summary || undefined,
       detail: `Operation: ${row.operation}\nDetails: ${summary}`,
-      label: `Allow for today and Always allow apply only to ${row.operation} for this source bot on these two computers.`,
+      label: row.noGrant ? "This approval applies only to this action." : `Allow for today and Always allow apply only to ${row.operation} for this source bot on these two computers.`,
     };
   }
   if (COMPUTER_OPERATIONS.has(row.operation)) {
@@ -598,7 +606,7 @@ export class NodeHost {
         grants: this.grants,
         // Persist the replay guard, never typed text, approval previews, pixels or accessibility data.
         records: this.records.map(row => {
-          if (!COMPUTER_OPERATIONS.has(row.operation)) return row;
+          if (!COMPUTER_OPERATIONS.has(row.operation) && !SCREEN_OPERATIONS.has(row.operation)) return row;
           const { id, host, operation, fingerprint, createdAt, status } = row;
           return { id, host, operation, fingerprint, createdAt,
             ...(["denied", "cancelled"].includes(status) ? { status } : { status: "failed", error: "The native job is no longer available. Observe again before retrying." }) };
@@ -699,6 +707,7 @@ export class NodeHost {
   }
 
   computerUseAdapter() {
+    if (this.ws.state.settings?.realtimeComputerUse || this.computerView || this.ws.computerUse?.sessions?.current) return null;
     if (this.adapters().computerUse) return this.adapters().computerUse;
     if (this.ws.computerUse?.enabled?.()) return this.ws.computerUse;
     return null;
@@ -737,6 +746,7 @@ export class NodeHost {
         operations.push(
           { id: "screen.info", version: 1, readOnly: true },
           { id: "screen.capture", version: 1, readOnly: true },
+          ...(this.ws.state.settings?.computerUse && this.adapters().screen ? [{ id: "screen.live", version: 1, readOnly: true }] : []),
           { id: "screen.input", version: 1, readOnly: false },
         );
       }
@@ -946,6 +956,7 @@ export class NodeHost {
   revokeGrant(grantId) {
     const targetScope = grantId ? this.grants.find((g) => g.id === grantId)?.scope : null;
     if (grantId && !targetScope) throw new Error("Unknown node grant.");
+    if (!grantId || this.grants.some(g => g.scope === targetScope && SCREEN_OPERATIONS.has(g.operation))) this.cancelComputerJobs();
     for (const [row, task] of this.live) {
       if ((!targetScope || row.scope === targetScope) && (row.status === "working" || task.sourceReady)) {
         task.grantsCleared = true;
@@ -995,10 +1006,12 @@ export class NodeHost {
   }
 
   cancelComputerJobs() {
+    const draining = this.computerView?.close();
     for (const { controller } of this.#preflights.values()) controller.abort();
     for (const row of this.records) {
-      if (active(row) && COMPUTER_OPERATIONS.has(row.operation)) this.cancel(row, "Computer use paused.");
+      if (active(row) && (COMPUTER_OPERATIONS.has(row.operation) || SCREEN_OPERATIONS.has(row.operation))) this.cancel(row, "Computer use paused.");
     }
+    return draining;
   }
 
   cancel(row, reason = "Cancelled.") {
@@ -1224,12 +1237,25 @@ export class NodeHost {
         throw new Error("Screen control is not available on this node.");
       }
       const screenParams = params && typeof params === "object" ? params : {};
+      const live = jobOp === "screen.live";
+      if (live && (this.ws.state.settings?.computerUse !== true || this.computerView)) throw new Error("Live control is unavailable on this node.");
+      if (live && screenParams.display != null && !validName(screenParams.display)) throw new Error("Choose a display on this node.");
+      if (jobOp === "screen.input" && screenParams.session != null) {
+        const view = this.computerView?.row;
+        if (!view || view.id !== screenParams.session || view.host !== digest(identity) || view.sourceBotId !== sourceBotId ||
+            screenParams.display !== this.computerView.display || !UUID.test(screenParams.frame) || screenParams.events?.length !== 1 ||
+            !["move", "click", "doubleClick", "rightClick", "text", "key", "scroll"].includes(screenParams.events[0]?.type) ||
+            cleanEvents(screenParams.events).events.length !== 1) throw new Error("The live display changed.");
+      } else if (!live && this.computerView && jobOp !== "screen.info") throw new Error("A live session owns this display.");
+      const oneOff = live || (jobOp === "screen.input" && screenParams.session && ["text", "key"].includes(screenParams.events[0].type));
       return {
         grantOperation: jobOp,
         resourceId: SCREEN_RESOURCE,
         resourceName: "Screen",
-        params: screenParams,
-        scope: digest(["node-job", ...identity, sourceBotId, jobOp, SCREEN_RESOURCE]),
+        params: live ? { display: screenParams.display } : screenParams,
+        ...(oneOff && { noGrant: true }),
+        scope: digest(["node-job", ...identity, sourceBotId, jobOp, SCREEN_RESOURCE,
+          ...(oneOff ? [randomUUID()] : screenParams.session ? ["live", screenParams.display] : [])]),
       };
     }
 
@@ -1413,7 +1439,7 @@ export class NodeHost {
             sourceBotId, sourceBotName, jobOp, resourceId, path: relPath, params, signal: controller.signal,
           });
           planning = { controller, promise, fingerprint };
-          if (COMPUTER_OPERATIONS.has(jobOp)) this.#preflights.set(key, planning);
+          if (COMPUTER_OPERATIONS.has(jobOp) || SCREEN_OPERATIONS.has(jobOp)) this.#preflights.set(key, planning);
         }
         let planned;
         try { planned = await planning.promise; }
@@ -1456,6 +1482,13 @@ export class NodeHost {
     }
 
     if (!row) throw new Error("Unknown node job request.");
+    if (operation === "job.status" && payload.liveFrame === true) {
+      if (row.operation !== "screen.live" || row.status !== "completed" || this.computerView?.row !== row) throw new Error("The live display is closed.");
+      await peer.verify();
+      if (this.computerView?.row !== row) throw new Error("The live display is closed.");
+      return this.computerView.read(payload.previous);
+    }
+    if (operation === "job.cancel" && this.computerView?.row === row) await this.computerView.close();
     if (operation === "job.answer") this.answerSource(row, payload);
     if (operation === "job.cancel" && active(row)) this.cancel(row, "Cancelled by caller.");
     if (operation === "job.status" || operation === "job.submit") this.live.get(row)?.sourceReady?.resolve();
@@ -1696,9 +1729,20 @@ export class NodeHost {
         row.result = execResult;
       } else if (row.operation === "screen.info") {
         row.result = await screenStep(() => nodeScreenInfo(this.adapters().screen));
+      } else if (row.operation === "screen.live") {
+        row.result = await screenStep(() => beginNodeView(this, row, task.controller.signal));
+      } else if (row.operation === "screen.input" && row.params.session) {
+        const view = this.computerView;
+        if (!view || view.row.id !== row.params.session) throw new Error("The live display is closed.");
+        row.result = await screenStep(() => view.send(row, task.controller.signal, () => {
+          assertAvailable();
+          if (task.grantsCleared || (!this.allowAllApprovals() && !action && !hasGrant())) throw new Error("Screen access changed.");
+        }));
       } else if (row.operation === "screen.capture") {
+        if (this.computerView) throw new Error("A live session owns this display.");
         row.result = await screenStep(() => nodeScreenCapture(this.adapters().screen, row.params));
       } else if (row.operation === "screen.input") {
+        if (this.computerView) throw new Error("A live session owns this display.");
         row.result = await screenStep(() => nodeScreenInput(this.adapters(), row.params));
       } else if (COMPUTER_OPERATIONS.has(row.operation)) {
         const cu = this.computerUseAdapter();
@@ -1847,7 +1891,7 @@ export class NodeHost {
     } finally {
       delete row.output;
       task.wake?.();
-      if (COMPUTER_OPERATIONS.has(row.operation)) {
+      if (COMPUTER_OPERATIONS.has(row.operation) || SCREEN_OPERATIONS.has(row.operation)) {
         delete row.params;
         if (row.status !== "completed") delete row.result;
       }

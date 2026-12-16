@@ -160,7 +160,7 @@ export function KeyedSettings({ provider, keyed, sourceHostId }: { provider: Pro
                   autoFocus={!r.id && !r.name && i > 0 && i === form.models.length - 1}
                 />
                 <Field label={words.models.name} placeholder={words.models.namePlaceholder} value={r.name} onChangeText={(name) => setRow(r.row, { name })} autoCorrect={false} />
-                {parts.modelApi && (
+                {parts.modelApi && r.api !== "realtime" && (
                   <View style={{ gap: 6 }}>
                     <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
                       API
@@ -168,7 +168,11 @@ export function KeyedSettings({ provider, keyed, sourceHostId }: { provider: Pro
                     <Segmented options={MODEL_API_CHOICES} value={r.api} onChange={(value) => setRow(r.row, { api: value })} />
                   </View>
                 )}
-                {r.api !== "decisions" && (
+                {keyed.realtime && r.api !== "decisions" && (
+                  <Row title="Realtime API" subtitle="For models that accept screen updates and return commands." subtitleLines={0}
+                    value={r.api === "realtime" ? "On" : "Off"} onPress={() => setRow(r.row, {api: r.api === "realtime" ? "completions" : "realtime"})} />
+                )}
+                {r.api !== "decisions" && r.api !== "realtime" && (
                   <View style={{ gap: 6 }}>
                     <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
                       {words.models.reasoning}

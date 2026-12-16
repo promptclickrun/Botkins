@@ -32,7 +32,7 @@ import { adaptiveReplyPaceMs, baseParts, CHAT_PAGE, CHUNK_DIRECT_MS, CHUNK_HOLD_
 import { chatPageFor, chatRowsFor, rememberChatPageBase, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, requiresComputerUseModelCapability } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
@@ -403,6 +403,7 @@ export class LinkHost extends EventEmitter {
     this.screen = new Screen({
       workingTab: this.backend.workingTab,
       adapter: () => this.backend.screen,
+      beforeInput: this.backend.beforeScreenInput,
       mode: () => this.store.data.screen,
       paired: (deviceId) => !!this.store.device(deviceId),
       pressure: (via) => this.screenPressure(via),
@@ -2946,6 +2947,9 @@ export class LinkHost extends EventEmitter {
     if (refusal) {
       if (principal.kind === "member" && operation(method, args)) this.audit(principal.memberId, "Denied · " + method);
       throw new Failure(refusal);
+    }
+    if (requiresComputerUseModelCapability(method, args) && !this.backend.capabilities?.includes(COMPUTER_USE_MODEL_CAP)) {
+      throw new Failure("Update Botkins on this computer to change computer-use settings.");
     }
     if (method === "link.profile.bind") {
       if (this.store.device(session.deviceId)?.kind === "gadget") throw new Failure("A gadget cannot bind a profile.");

@@ -17,6 +17,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { defineTool } from "./providers/provider.mjs";
+import { COMPUTER_CONTROL, ComputerTasks, usesComputerModel } from "./computer-tasks.mjs";
 import { CUA_DRIVER_LICENSE, resolveBundledCuaDriver } from "./cua-driver-bundle.mjs";
 import { turnLive } from "./child-work.mjs";
 import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters, validateStep, verifyOutcome } from "./computer-sequence.mjs";
@@ -819,6 +820,7 @@ export class ComputerUse {
     this.ws = ws;
     this.resolveBinary = resolveBinary ?? (() => resolveBundledCuaDriver({ platform, arch, env }));
     this.client = client ?? new CuaDriverClient({ resolveBinary: this.resolveBinary, command, args, env });
+    this.sessions = new ComputerTasks(this);
     this.onActivity = onActivity;
     this.hasScreenViewer = hasScreenViewer;
     this.screenAdapter = typeof screenAdapter === "function" ? screenAdapter : () => screenAdapter;
@@ -832,6 +834,24 @@ export class ComputerUse {
     return this.ws?.state?.settings?.computerUse === true;
   }
 
+  get controlling() {
+    return this.#pending.size > 0 || this.#draining != null || this.#generation.signal.aborted;
+  }
+
+  cancelSessions() {
+    this.sessions.cancel();
+    this.ws.nodeHost?.cancelComputerJobs?.();
+    // An already-open tool or approval must not outlive a mode/model change,
+    // even if the owner flips it back again before the approval returns.
+    if (!this.#generation.signal.aborted) {
+      this.#generation.abort(new Error("Computer-use settings changed. Start a new task."));
+      this.#generation = new AbortController();
+    }
+    this.client.stop?.();
+    this.#observed.clear();
+    this.#focusedSecure.clear();
+  }
+
   #viewing() {
     try { return this.hasScreenViewer() === true; } catch { return false; }
   }
@@ -842,10 +862,10 @@ export class ComputerUse {
     this.#pauseVersion++;
     if (this.#draining) return this.#draining;
     this.#generation.abort(new Error("Computer use paused for takeover."));
-    this.ws.nodeHost?.cancelComputerJobs?.();
+    const paired = this.ws.nodeHost?.cancelComputerJobs?.();
     this.client.stop?.();
     this.#observed.clear();
-    this.#draining = Promise.allSettled([...this.#pending, this.client.drain?.()]);
+    this.#draining = Promise.allSettled([...this.#pending, this.client.drain?.(), paired]);
     return this.#draining;
   }
 
@@ -883,6 +903,8 @@ export class ComputerUse {
   async #call(name, args, { signal } = {}) {
     signal = this.#signal(signal);
     if (!this.enabled()) throw new Error("Computer use was turned off in Settings.");
+    if (this.ws.nodeHost?.computerView) throw new Error("A paired live session owns this display.");
+    if (this.ws.state.settings.realtimeComputerUse) throw new Error("Standard control is parked during real-time computer use.");
     const call = this.client.callTool(name, args, { signal });
     this.#pending.add(call);
     try {
@@ -1407,13 +1429,17 @@ export class ComputerUse {
     }
     const isActive = () =>
       !(task?.stopped || task?.ended || this.ws.closing || (run && !turnLive(this.ws, chat, task)));
-    const checkActive = () => {
+    const checkActive = (control) => {
       if (!isActive()) throw new Error("This turn is no longer active.");
       if (this.ws.accessForTurn(chat, task).member) throw new Error("Computer use requires an owner chat.");
       if (!this.enabled()) throw new Error("Computer use was turned off in Settings.");
+      if (this.ws.state.settings.realtimeComputerUse || (!control && usesComputerModel(this.ws.state.settings)))
+        throw new Error("Use computer_task for the configured computer model.");
+      control?.check();
     };
-    const withTurnSignal = async (fn) => {
-      checkActive();
+    const withTurnSignal = async (fn, invocation) => {
+      const control = invocation?.[COMPUTER_CONTROL];
+      checkActive(control);
       const gone = new AbortController();
       const onTaskAbort = () => gone.abort();
       if (task?.signal?.aborted) gone.abort();
@@ -1423,21 +1449,21 @@ export class ComputerUse {
       }, TURN_WATCH_MS);
       watch.unref?.();
       try {
-        return await this.withControl(gone.signal, fn);
+        return await this.withControl(control ? AbortSignal.any([gone.signal, control.signal]) : gone.signal, signal => fn(signal, control));
       } finally {
         clearInterval(watch);
         task?.signal?.removeEventListener?.("abort", onTaskAbort);
       }
     };
 
-    const approvedAct = async (args, signal, index, count) => {
+    const approvedAct = async (args, signal, control, index, count) => {
       const check = () => {
-        checkActive();
+        checkActive(control);
         if (index) requireSequenceAccess(this.ws, bot, chat, run, task);
       };
       check();
       const validated = await this.preflightAct(args, { signal, step: !!index });
-      checkActive();
+      check();
       const meta = validated[binding];
       const summary = summarizeAction(validated);
       const typed = validated.action === "type_text" || validated.action === "set_value";
@@ -1461,11 +1487,11 @@ export class ComputerUse {
       }, { signal });
       signal.throwIfAborted();
       if (!decision?.allow) throw new Error("The person declined this computer action.");
-      checkActive();
+      check();
       return this.act(validated, { botId: bot?.id, botName: bot?.name, signal, checkActive: check });
     };
 
-    return [
+    const tools = [
       defineTool("computer_apps", {
         family: "computerUse",
         description:
@@ -1480,11 +1506,11 @@ export class ComputerUse {
           },
         },
         skipPermission: true,
-        handler: async (args) =>
+        handler: async (args, invocation) =>
           withTurnSignal(async (signal) => {
             const result = await this.apps(args ?? {}, { signal });
             return JSON.stringify(result);
-          }),
+          }, invocation),
       }),
       defineTool("computer_observe", {
         family: "computerUse",
@@ -1503,11 +1529,11 @@ export class ComputerUse {
           },
         },
         skipPermission: true,
-        handler: async (args) =>
+        handler: async (args, invocation) =>
           withTurnSignal(async (signal) => {
             const result = await this.observe(args, { botId: bot?.id, botName: bot?.name, signal });
             return JSON.stringify(result);
-          }),
+          }, invocation),
       }),
       defineTool("computer_act", {
         family: "computerUse",
@@ -1536,12 +1562,12 @@ export class ComputerUse {
           },
         },
         skipPermission: true,
-        handler: (args) => withTurnSignal(async signal => JSON.stringify(await approvedAct(args, signal))),
+        handler: (args, invocation) => withTurnSignal(async (signal, control) => JSON.stringify(await approvedAct(args, signal, control)), invocation),
       }),
       defineTool("computer_sequence", {
         family: "computerUse", description: sequenceDescription, parameters: sequenceParameters(), skipPermission: true,
-        handler: (args) => withTurnSignal(async signal => JSON.stringify(await runSequence(args,
-          (step, index, count) => approvedAct(step, signal, index, count)))),
+        handler: (args, invocation) => withTurnSignal(async (signal, control) => JSON.stringify(await runSequence(args,
+          (step, index, count) => approvedAct(step, signal, control, index, count))), invocation),
       }),
       defineTool("computer_desktop", {
         family: "computerUse",
@@ -1555,13 +1581,14 @@ export class ComputerUse {
           },
         },
         skipPermission: true,
-        handler: async (args) =>
+        handler: async (args, invocation) =>
           withTurnSignal(async (signal) => {
             const result = await this.desktop(args ?? {}, { botId: bot?.id, botName: bot?.name, signal });
             return JSON.stringify(result);
-          }),
+          }, invocation),
       }),
     ];
+    return this.sessions.tools({ bot, chat, run, task }, tools, { catalog });
   }
 
   /**
@@ -1593,7 +1620,7 @@ export class ComputerUse {
         const g = screen.granted();
         accessibility = Boolean(g?.accessibility);
         screenRecording = Boolean(g?.screenRecording);
-      } else if (bundled && enabled) {
+      } else if (bundled && enabled && !this.ws.state.settings.realtimeComputerUse) {
         // No window (the terminal host): ask the embedded driver itself, read-only and with no prompt.
         try {
           const { data } = await this.client.callTool("check_permissions", { prompt: false });
@@ -1678,6 +1705,7 @@ export class ComputerUse {
   }
 
   close() {
+    this.sessions.cancel();
     this.#generation.abort();
     this.client.close();
     this.#observed.clear();

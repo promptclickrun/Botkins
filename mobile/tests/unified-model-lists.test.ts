@@ -84,7 +84,7 @@ test("a computer's models are asked again when its providers change or it reconn
 
 test("every picker for a bot, chat, routine or task reads its own computer's models", () => {
   const picker = source("../src/features/models/ModelPicker.tsx");
-  assert.match(picker, /useModelsFor\(itemHost\)/);
+  assert.match(picker, /useModelsFor\(itemHost, scope === "computerUse"\)/);
   assert.match(picker, /useProvidersFor\(itemHost\)/);
   assert.match(picker, /useProviderUsage\(listHost \?\? undefined\)/);
   assert.match(picker, /ITEM_SCOPES[^\n]*\["chat", "bot", "botBackup", "routine", "message"\]/);

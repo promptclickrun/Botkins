@@ -11,6 +11,14 @@ const openrouter: KeyedProvider = { fields: [], hasKey: false, keyOptional: fals
 const foundry: KeyedProvider = { fields: ["name", "endpoint", "apiVersion", "models"], hasKey: true, keyOptional: false, config: {}, needs: "Add the endpoint." };
 const endpoint: KeyedProvider = { fields: ["name", "baseUrl", "api", "models"], hasKey: false, keyOptional: true, config: { baseUrl: "http://localhost:11434/v1", api: "completions" }, needs: null };
 
+test("a realtime deployment keeps its API when editing either a custom endpoint or Foundry", () => {
+  for (const provider of [endpoint, foundry]) {
+    const model = { id: "custom-screen-model", api: "realtime" as const };
+    const form = formFromConfig({ ...provider.config, models: [model] });
+    assert.deepEqual(configFromForm(provider, form).models, [model]);
+  }
+});
+
 test("each provider shows only its own fields", () => {
   assert.deepEqual(keyedParts(openrouter), { name: false, endpoint: false, baseUrl: false, api: false, apiVersion: false, models: false, modelApi: false, any: false });
   const f = keyedParts(foundry);

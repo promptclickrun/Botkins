@@ -169,6 +169,7 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
 const INHERIT_LABELS = {
   routines: "Use each bot's default",
   subagents: "Use the parent chat's model",
+  computerUse: "Use the current chat's model",
   compaction: "Use the chat's model",
   upkeep: "Use the bot's cheap model",
   backup: "No backup model",
@@ -236,7 +237,7 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
   const { scope, inherited, source, saved: value } = target;
   const speedSettings = ["global", "chat", "bot"].includes(scope) && (initialSpeed || host.settings) && supports(host.access, "fast-mode-v1")
     ? { value: target.savedSpeed, inherited: target.inheritedSpeed } : undefined;
-  const catalog = useModelCatalog(hostId);
+  const catalog = useModelCatalog(hostId, scope === "computerUse");
   const { providers } = useProviders(hostId);
   // What is left of each provider's plan, for the line under its name.
   const { usage } = useProviderUsage(hostId);
@@ -477,7 +478,7 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
     setRefreshing(true);
     setError("");
     try {
-      if (!host.access.member && supports(host.access, "models-refresh-v1")) await refreshModels(hostId ? { hostId } : undefined);
+      if (!host.access.member && supports(host.access, "models-refresh-v1")) await refreshModels({ hostId, computerUse: scope === "computerUse" });
       else await catalog.reload();
     } catch (e) {
       setError(plainError(e));
@@ -635,6 +636,8 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
                     ? <ModelBadge choice={inherited} models={models} hostId={hostId} size={12} />
                     : scope === "subagents"
                       ? "Whichever model the chat that starts it runs on"
+                      : scope === "computerUse"
+                        ? "Whichever model the chat that asks for computer use runs on"
                       : scope === "compaction"
                         ? "Whichever model the chat runs on"
                         : scope === "upkeep"

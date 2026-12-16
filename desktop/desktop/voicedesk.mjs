@@ -401,6 +401,16 @@ export class VoiceDesk {
     if (entry.author && !workspace.inChat(chatId, entry.author.memberId)) throw new Failure("This chat is no longer shared with you.");
     const chat = workspace.chat(chatId);
     const botName = workspace.state.bots.find((bot) => bot.id === (chat.botId ?? chat.botIds?.[0]))?.name ?? "The bot";
+    const correction = String(args?.request ?? args?.message ?? '').trim();
+    const current = workspace.active.get(chatId);
+    if (correction && correction.length <= 4000 && !correction.startsWith("/") && !entry.author && current?.computerSteer) {
+      const voiceId = (entry.speech ??= new VoiceTurns(id)).claim();
+      workspace.submit(chatId, correction, { delivery: "steer", voiceId });
+      await current.steering;
+      return chat.messages.some(m => m.voiceId === voiceId && m.computerSteer && m.steeredRunId === current.run.id)
+        ? "The active computer task received your correction. Wait for the result before describing what changed."
+        : "The chat received your message. Check the screen before continuing.";
+    }
     // A request from earlier in this session: its reply is waiting to be said, or it is still under way.
     if (entry.turn) {
       if (entry.turn.reply !== undefined) {

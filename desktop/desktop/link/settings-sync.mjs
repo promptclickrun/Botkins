@@ -11,7 +11,21 @@
 import { isFaceId } from "./face-market.mjs";
 
 export const SYNC_SETTINGS_CAP = "sync-settings-v1";
+export const COMPUTER_USE_MODEL_CAP = "computer-use-model-v1";
 export const THINKING_STYLES = ["coast", "current", "orbit"];
+
+function patchesComputerUse(method, args, key) {
+  const patch = args[0];
+  return method === "setPreferences" && !!patch && typeof patch === "object" && Object.hasOwn(patch, key);
+}
+
+export function requiresComputerUseModelCapability(method, args) {
+  return (method === "setModel" && args[0] === "computerUse") || (method === "models" && args[0]?.computerUse === true) || patchesComputerUse(method, args, "realtimeComputerUse");
+}
+
+export function isComputerUseSettingsCall(method, args) {
+  return requiresComputerUseModelCapability(method, args) || patchesComputerUse(method, args, "computerUse");
+}
 
 // ── Chat Display ────────────────────────────────────────────────────────────────────────────────
 

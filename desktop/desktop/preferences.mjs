@@ -462,6 +462,7 @@ export const defaultSettings = {
   // Off by default: native desktop computer use via bundled cua-driver (desktop/computer-use.mjs).
   // Owner chats only; turns on curated computer_apps / computer_observe / computer_act / computer_desktop tools.
   computerUse: false,
+  realtimeComputerUse: false,
   // Off by default: built-in isolated Chromium browser engine over --remote-debugging-pipe
   // (desktop/browser/native-engine.mjs). Interactive owner chats only; paired extensions still take precedence.
   nativeBrowser: false,
@@ -659,6 +660,7 @@ export function changeSettings(settings, patch) {
       case "selfImprovement":
       case "upkeep":
       case "computerUse":
+      case "realtimeComputerUse":
       case "nativeBrowserPersist":
       case "deviceSimulators":
       case "deviceSimulatorAgentControl":

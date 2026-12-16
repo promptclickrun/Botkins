@@ -214,6 +214,7 @@ import { AgentWork } from "./agent-work.mjs";
 import { NodeHost } from "./node-host.mjs";
 import { createGoalStudyPass } from "./goal-study.mjs";
 import { ComputerUse } from "./computer-use.mjs";
+import { computerCatalog, GEMINI } from "./computer-models.mjs";
 import { DeviceSimulators } from "./simulators.mjs";
 import { Interactions } from "./interactions.mjs";
 import { MAX_CONTINUATIONS, mergedPrompt, nextMove, openSteps, senderKey, takeBatch } from "./keep-moving.mjs";
@@ -467,8 +468,12 @@ function matchesSteerTarget(task, { agent }) {
     sameChoice(choice, agent.model) && choice.source === agent.model.source && choice.reasoningEffort === agent.model.reasoningEffort);
 }
 
+function canSteerComputer(task, item) {
+  return !!task?.computerSteer && !item.author?.memberId && !item.from && !item.agentOrigin &&
+    !item.attachments?.length && !item.mentions?.length && !item.quote && item.text.length <= 4000;
+}
 function canSteerMessage(task, item) {
-  return !!task?.deliverSteer && !task.stopped && !task.ended && !item.recipeEvent && !item.steerFailed && !item.text.startsWith("/") &&
+  return (!!task?.deliverSteer || canSteerComputer(task, item)) && !task.stopped && !task.ended && !item.recipeEvent && !item.steerFailed && !item.text.startsWith("/") &&
     senderKey(item) === senderKey(task) && matchesSteerTarget(task, item);
 }
 
@@ -1189,6 +1194,7 @@ export class Workspace {
   }
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
+    this.computerUse?.sessions?.cancel();
     this.agentWork.close();
     this.agentPayments.receipts.close();
     this.shopWallet.close();
@@ -1456,7 +1462,7 @@ export class Workspace {
         return externalTaskRequestId ? { ...summary, externalTaskRequestId } : summary;
       }), shownRuns),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
-      settings: { ...this.state.settings, harness: this.harness.effective() },
+      settings: { ...this.state.settings, realtimeComputerUse: this.state.settings.realtimeComputerUse === true, harness: this.harness.effective() },
       // Decision-model calls are read through the usage reports (desktop/decision-savings.mjs), never sent whole.
       decisionCalls: undefined,
       // Per-person Feed Briefs stay isolated on the host and are fetched per principal via feedBrief().
@@ -1535,7 +1541,7 @@ export class Workspace {
           .filter(([, task]) => task.thinking)
           .map(([id, task]) => [id, task.thinking]),
       ),
-      steerable: Object.fromEntries(this.shownTurns().map(([id, task]) => [id, !!task.deliverSteer])),
+      steerable: Object.fromEntries(this.shownTurns().map(([id, task]) => [id, !!(task.deliverSteer || task.computerSteer)])),
       queued: Object.fromEntries(
         [...this.queues]
           .map(([id, list]) => [
@@ -1583,7 +1589,10 @@ export class Workspace {
   }
   /** The models of every provider that is on and connected, in one list. Each entry names its provider. */
   models(options) {
-    return this.providers.models(options).then((catalog) => (routerReady(this.state.settings) ? [...catalog, this.routerEntry(catalog)] : catalog));
+    return this.providers.models(options).then((catalog) => {
+      if (options?.computerUse === true) return computerCatalog(this, catalog);
+      return routerReady(this.state.settings) ? [...catalog, this.routerEntry(catalog)] : catalog;
+    });
   }
   /** True while a turn, worker, or background upkeep/hill-climber job is actively using `providerId` (blocks CLI replacement). */
   isProviderBusy(providerId) {
@@ -1664,6 +1673,7 @@ export class Workspace {
     this.state.settings.providers = { ...this.state.settings.providers, [provider.id]: { enabled } };
     // A provider that is switched off lets go of what it holds open and of what it keeps running.
     if (!enabled) {
+      this.computerUse?.sessions?.providerChanged(id);
       await provider.releaseSessions({ busy: true }).catch(() => {});
       await provider.suspend().catch(() => {});
     }
@@ -1671,6 +1681,7 @@ export class Workspace {
   }
   /** A provider was signed in or out, switched, or given a new model service: everything about it is read again. */
   async providerChanged(id) {
+    this.computerUse?.sessions?.providerChanged(id);
     this.providers.invalidate(id);
     // A provider that is signed in again isn't held for its sign-out any more (desktop/providers/failover.mjs).
     if (id) {
@@ -1735,7 +1746,16 @@ export class Workspace {
     this.providers.byId.get(BOTKINS)?.mainEngine?.setCacheWarming?.(harnessEngine === DEFAULT_HARNESS_ENGINE && cacheWarming === true);
   }
   setPreferences(patch) {
-    this.state.settings = changeSettings(this.state.settings, patch);
+    const before = this.state.settings;
+    const next = changeSettings(before, patch);
+    if (patch.realtimeComputerUse === true || (patch.computerUse === true && before.computerUse !== true && next.realtimeComputerUse === true)) {
+      this.requireComputerUseDecisionModel(next);
+    }
+    if (patch.computerUse === false) next.realtimeComputerUse = false;
+    this.state.settings = next;
+    if ((before.computerUse === true) !== (next.computerUse === true) || (before.realtimeComputerUse === true) !== (next.realtimeComputerUse === true)) {
+      this.computerUse?.cancelSessions?.();
+    }
     if (patch?.chatDisplay?.realtimeReactions !== undefined) this.reactionTurns.resume("owner");
     if (patch?.deviceSimulators === false) void this.simulators?.close();
     if (patch && patch.harness === "omp") {
@@ -1959,6 +1979,21 @@ export class Workspace {
     const bot = this.bot(chat.botId);
     return chat.model ?? (routine ? this.state.settings.routineModel : undefined) ?? chat.botModel ?? bot.model ?? this.state.settings.model;
   }
+  /** Standard and live use the same model. Match its exact catalog ID, never a replacement or alias. */
+  async resolveComputerUseModel(chatModel) {
+    const choice = this.state.settings.computerUseModel ?? chatModel;
+    const unavailable = () => new Error("That computer-use model is unavailable in your account.");
+    if (choice?.provider === GEMINI) {
+      const catalog = await this.models({ computerUse: true });
+      return validateSelection(catalog.filter(m => m.provider === GEMINI && m.id === choice.model && m.computerDuplex), choice);
+    }
+    const provider = this.providers.byId.get(choice?.provider ?? this.providers.default.id);
+    if (!choice?.model || !provider || !this.providers.isEnabled(provider)) throw unavailable();
+    const catalog = await this.models({ computerUse: true });
+    const entry = catalog.find((model) => model.id === choice.model && model.provider === provider.id && (!choice.source || model.source === choice.source));
+    if (!entry || entry.enabled === false || entry.disabled === true || !this.providers.isEnabled(provider)) throw unavailable();
+    return validateSelection([entry], choice);
+  }
   /** The Botkins Router's settings and pool as Settings shows them ("model-router-v1"). */
   routerStatus() {
     return this.router.status();
@@ -1973,21 +2008,34 @@ export class Workspace {
   }
   /**
    * Sets a model choice. `scope` is "global" (the default model), "routines" (the Default routines
-   * model, null clears it), "subagents" (the Default subagents model, null clears it), "compaction"
+   * model, null clears it), "subagents" (the Default subagents model, null clears it), "computerUse"
+   * (the Default computer-use model, null inherits the chat), "compaction"
    * (the Default compaction model, null clears it), "backup" (the Backup model, null clears it),
    * "bot" or "chat" (null clears them), and "botBackup" (a bot's own backup model, null clears it).
    * A routine's own model is its chat's.
    */
   async setModel(scope, id, value, fastMode) {
-    const defaults = { routines: "routineModel", subagents: "subagentModel", compaction: "compactionModel", backup: "backupModel", upkeep: "upkeepModel" };
+    const defaults = { routines: "routineModel", subagents: "subagentModel", computerUse: "computerUseModel", compaction: "compactionModel", backup: "backupModel", upkeep: "upkeepModel" };
     // The Decision model ("decision-routing-v1"): a classifier from a keyed provider, never a chat model, so it is
     // checked against the decision models that provider lists (decisionModels), not the chat catalog. null clears it.
     if (scope === "decision") {
       if (fastMode !== undefined) throw new Error("Unknown fast mode or scope");
-      if (value == null) delete this.state.settings.decisionModel;
-      else this.state.settings.decisionModel = await this.checkDecisionModel(value);
+      const settings = this.state.settings;
+      const before = settings.decisionModel;
+      const choice = value == null ? null : this.checkDecisionModel(value);
+      const wasLive = settings.realtimeComputerUse === true;
+      if (choice) settings.decisionModel = choice;
+      else {
+        delete settings.decisionModel;
+        if (wasLive) settings.realtimeComputerUse = false;
+      }
+      if (before?.provider !== choice?.provider || before?.model !== choice?.model || (wasLive && !choice)) this.computerUse?.cancelSessions?.();
       this.save();
       return;
+    }
+    if (scope === "computerUse") {
+      if (id !== null || value === undefined) throw new Error("Choose a computer-use model or clear it with null.");
+      if (isRouterChoice(value) || (value?.model === "router" && !value.provider)) throw new Error("Botkins Router can't be the computer-use model.");
     }
     if (fastMode !== undefined && (Object.hasOwn(defaults, scope) || (fastMode !== null && !["off", "fast", "ultrafast"].includes(fastMode))))
       throw new Error("Unknown fast mode or scope");
@@ -2001,7 +2049,7 @@ export class Workspace {
       if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Models first.");
     }
     // Validate before changing either setting. Three-argument callers only change the model.
-    const selection = value == null ? null : routed ? routerChoice(value.reasoningEffort ?? "balanced") : validateSelection(await this.models(), value);
+    const selection = value == null ? null : routed ? routerChoice(value.reasoningEffort ?? "balanced") : validateSelection(await this.models(scope === "computerUse" ? { computerUse: true } : undefined), value);
     if (scope === "botBackup") {
       if (fastMode !== undefined) throw new Error("Unknown fast mode or scope");
       const bot = this.bot(id);
@@ -2012,9 +2060,13 @@ export class Workspace {
       return;
     }
     if (Object.hasOwn(defaults, scope)) {
-      // The Default routines model, the Default subagents model and the Backup model: null clears them.
-      if (value == null) delete this.state.settings[defaults[scope]];
-      else this.state.settings[defaults[scope]] = selection;
+      const key = defaults[scope];
+      const before = this.state.settings[key];
+      if (selection === null) delete this.state.settings[key];
+      else this.state.settings[key] = selection;
+      if (scope === "computerUse" && (before?.provider !== selection?.provider || before?.model !== selection?.model || before?.source !== selection?.source || before?.reasoningEffort !== selection?.reasoningEffort)) {
+        this.computerUse?.cancelSessions?.();
+      }
       this.clearCatalogs();
       this.save();
       return;
@@ -2834,7 +2886,10 @@ export class Workspace {
     if (!agentSent && !options.from && this.teamwork.externalAddress(chat, String(text).trimStart(), options)) throw new Error("Wait for this turn to finish before addressing an external teammate directly.");
     if (isGroup(chat) && !chat.projectChat && options.attachments?.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
-    const defaultDelivery = this.state.settings.chatDisplay?.busyDelivery ?? "steer";
+    // A voice turn already belongs to this session. A phone's ask_bot should
+    // correct the display now, even if ordinary typed messages default to Queue.
+    const voiceSteer = options.voiceId && !options.author && !agentSent && this.active.get(chat.id)?.computerSteer;
+    const defaultDelivery = voiceSteer ? "steer" : this.state.settings.chatDisplay?.busyDelivery ?? "steer";
     const asked =
       delivery === "steer" || delivery === "queue" || delivery === "interrupt"
         ? delivery
@@ -2905,7 +2960,7 @@ export class Workspace {
   /** Try the provider's live input channel. Other providers deliver after the reply. */
   flushSteering(chat) {
     const task = this.active.get(chat.id);
-    if (!task?.deliverSteer || task.stopped) return;
+    if ((!task?.deliverSteer && !task?.computerSteer) || task.stopped) return;
     if (task.steering) return task.steering;
     // A live session carries the active turn's tool/MCP permissions: never let a different sender steer into it
     // (they must queue for a fresh turn under their own permissions). An outside agent is a sender of its
@@ -2914,7 +2969,7 @@ export class Workspace {
     const pending = item => item.steer && canSteerMessage(task, item);
     if (!this.queues.get(chat.id)?.some(pending)) return;
     const deliver = async () => {
-      while (task.deliverSteer && !task.stopped) {
+      while ((task.deliverSteer || task.computerSteer) && !task.stopped) {
         const list = this.queues.get(chat.id);
         const item = list?.find(pending);
         if (!item) break;
@@ -2934,7 +2989,11 @@ export class Workspace {
           const steerMeta = steerTz || botkins
             ? this.turnTimeZoneMetadata(chat, null, { message: { tz: steerTz } }, { botkins, privateContext: !agentOriginOf(item) })
             : "";
-          const accepted = await task.deliverSteer({ prompt: (steerMeta ? steerMeta + "\n\n" : "") + quotedPrompt(authored, item.quote) + (refs.context || ""), attachments: [...attachments, ...mentioned] });
+          // Plain corrections go straight to the active display, even when the
+          // parent provider cannot steer during a tool call. Deliver only once.
+          const computer = canSteerComputer(task, item);
+          const accepted = computer ? task.computerSteer(item.text) :
+            await task.deliverSteer?.({ prompt: (steerMeta ? steerMeta + "\n\n" : "") + quotedPrompt(authored, item.quote) + (refs.context || ""), attachments: [...attachments, ...mentioned] });
           if (!accepted) {
             if (task.deliverSteer && !task.stopped && !task.ended) {
               item.steer = false;
@@ -2947,6 +3006,7 @@ export class Workspace {
           this.previewCacheFollowUp(chat, task);
           if (steerTz && task.run?.recovery && isOwnerOnlyChat(this, chat)) task.run.recovery.tz = steerTz;
           addUserMessage(chat, { role: "user", text: item.text, ...clientMessageTag(item.clientMessageId), steeredRunId: task.run.id, time: Date.now(),
+            ...(computer && item.voiceId && { computerSteer: true }),
             ...messageTags(item.text, item.promptTags),
             ...(item.agent && { agent: item.agent }),
             ...(steerTz && { tz: steerTz }),
@@ -3741,7 +3801,7 @@ export class Workspace {
             ? " Otherwise search Composio before proposing a new plugin or using a browser. To connect a Composio app, call request_app_connection with its toolkit slug; this overrides any Composio instruction to post a redirect URL. Never share a raw connection link."
             : " Otherwise check plugins before using a browser.") +
           "\nBefore editing or deleting a calendar event, resolve the source calendar and exact event ID first, change only what was asked, and read the event back to verify." +
-          COMPUTER_USE_GUIDANCE +
+          (this.state.settings.computerUseModel || this.state.settings.realtimeComputerUse ? COMPUTER_TASK_GUIDANCE : COMPUTER_USE_GUIDANCE) +
           SECRETS_GUIDANCE +
           "\n\n## Where things go\nDurable non-profile facts, standing decisions and action rules the person gave: memory (memory_save, memory_forget, memory_search, memory_explain). Your profile files (profile_write): AGENTS.md for your operating instructions and working habits, USER.md for who the person is (name, time zone, location, role) and how they want you to communicate (brevity, tone, formatting; current directives only), IDENTITY.md for your own role and voice, TOOLS.md for notes about this computer and the person's devices (device, speaker and camera names, hosts and their quirks), and PROACTIVE_PREFERENCES.md for what you tell the person about on your own and what you never bring up. When the person says \"stop telling me about X\" or \"always tell me about Y\", save it with proactive_rule; a thumbs-down or \"Not now\" on one alert is not a standing rule. When the person asks why you pinged them or whether a scheduled check ran, look it up with proactive_trace. Do not duplicate an entry across memory, AGENTS.md and USER.md." +
           (ownerOnly && !continuityOff
@@ -4652,7 +4712,7 @@ export class Workspace {
         if (run?.inbox) this.inbox.validate(run, task);
         const check = evaluateToolScopeDecision(this, bot, chat, run, task, tool.name, { tool });
         if (!check.allowed) throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
-        if (tool.family === "computerUse") {
+        if (tool.family === "computerUse" || tool.name === "node_computer_task") {
           // The computer driver returns JSON strings. Measure the parsed outcome without changing the wire reply.
           let reply;
           return this.automationMetrics.wrap("computer", tool.name, args[0], async () => {
@@ -6837,10 +6897,18 @@ export class Workspace {
     return out;
   }
   /** A decision-model choice, checked: its provider is on and set up. A model it doesn't list is kept as typed. */
-  async checkDecisionModel(value) {
+  checkDecisionModel(value) {
     const choice = decisionModelField(value);
+    if (!choice) throw new Error("Choose a Decision model in Settings first.");
     const provider = this.providers.enabled().find((p) => p.id === choice.provider);
     if (!provider || typeof provider.connection !== "function" || !provider.connection()) throw new Error("Switch on and set up " + choice.provider + " in Settings › Model providers first.");
+    return choice;
+  }
+  requireComputerUseDecisionModel(settings = this.state.settings) {
+    if (settings.computerUse !== true) throw new Error("Turn on Computer use on this computer first.");
+    if (!settings.decisionModel) throw new Error("Choose a Decision model in Settings before turning on live computer use.");
+    const choice = this.checkDecisionModel(settings.decisionModel);
+    if (!this.coordinator.decisionEndpoint(choice)) throw new Error("The Decision model needs HTTPS or a loopback endpoint for live computer use.");
     return choice;
   }
   /**
@@ -9348,14 +9416,19 @@ export function deliveryGuidance(folder, ownerChat = true) {
  * Which tool drives a browser or a computer, said the same way on every harness: Copilot models
  * pieced this together from long tool descriptions, smaller Pi models didn't.
  */
-export const COMPUTER_USE_GUIDANCE =
+const COMPUTER_GUIDANCE_START =
   "\n\n## Websites and computers\nUse the first of these that is offered and fits. Call a tool by the exact name your tool list shows. Pi, for example, lists browser_click as mcp__botkins__browser_click." +
   "\n1. An API, a first-party tool or a Composio app for the service." +
-  "\n2. The person's browser (browser_*): get a snapshot with the page. Prefer browser_batch for related steps by ref. Fill ordinary fields together. Wait for dependent controls and verify the resulting values or cart, not just the click. Keep the same browser and tab. Request a screenshot only for visual details." +
+  "\n2. The person's browser (browser_*): get a snapshot with the page. Prefer browser_batch for related steps by ref. Fill ordinary fields together. Wait for dependent controls and verify the resulting values or cart, not just the click. Keep the same browser and tab. Request a screenshot only for visual details.";
+const COMPUTER_STEPS =
   "\n3. Apps on this computer (computer_*): computer_apps for the pid, computer_observe for element_token handles, then computer_act by token or computer_sequence for related steps. Prefer background delivery. Check the changed controls." +
   "\n4. The person's other computers (node_*): node_exec, the node file tools, node_computer_* by token; node_screen_input only for an app with no other way in. Use node_computer_sequence for related actions in one observed window. On a failed check, stop and observe again." +
-  "\n5. Clicking raw screen coordinates is the last resort, after a capture shows exactly where." +
+  "\n5. Clicking raw screen coordinates is the last resort, after a capture shows exactly where.";
+const SHOPPING_GUIDANCE =
   "\nFor shopping, use merchant_discover for supported stores. If available, check payment_profile before asking for checkout details. Fill saved fields only for the requested merchant. Recheck variant, quantity, delivery and final price, not cart estimates. For requested purchases use the protected payment_request flow if available. Saved Wallet card: credentialType wallet, native browser; only the owner approves in Wallet. Never authorize or retry an order yourself. Only a merchant confirmation proves an order was placed. On a human check, offer the same working tab and pause. Respect site denials. After handback read fresh state before acting.";
+export const COMPUTER_USE_GUIDANCE = COMPUTER_GUIDANCE_START + COMPUTER_STEPS + SHOPPING_GUIDANCE;
+const COMPUTER_TASK_GUIDANCE = COMPUTER_GUIDANCE_START +
+  "\n3. For desktop apps use computer_task, or node_computer_task on a paired computer. Give the requested outcome and how to verify it. Never include secrets. Stop on uncertainty. Do not replay actions or use shell input as a fallback." + SHOPPING_GUIDANCE;
 const SECRETS_GUIDANCE =
   "\n\n## Secrets\nNever ask for a secret in chat, read a password field back, or pass a credential through a shell command or the clipboard, and never type one with browser_type or computer_act. Use find_saved_credentials + use_credential for saved credentials, or request_secure_input and pass its handles unchanged to use_secure_input for unsaved values:" +
   "\n- Websites: browser_* + use_credential(page_fill) (or request_secure_input(page_fill) for a browser tab or the desktop side_pane_web viewer)." +

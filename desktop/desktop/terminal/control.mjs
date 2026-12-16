@@ -136,11 +136,11 @@ export function controlApi(service) {
     working: state().chats.some((chat) => chat.botId === entry.id && workspace.active.has(chat.id)),
   });
   /** A model as `provider/id`, looked up in the catalog. */
-  const selection = async (ref) => {
+  const selection = async (ref, options) => {
     const wanted = text(ref, 300, "a model, as provider/model (see `botkins models`)");
     // Botkins Router ("model-router-v1"): "router" names the virtual model; its level is the thinking level (--effort).
     if (wanted === "router" || wanted === "botkins-router/router") return { model: "router", provider: "botkins-router" };
-    const catalog = await workspace.models();
+    const catalog = await workspace.models(options);
     const slash = wanted.indexOf("/");
     const found = catalog.find((model) => model.provider + "/" + model.id === wanted) ?? catalog.find((model) => model.id === wanted) ?? (slash > 0 ? catalog.find((model) => model.provider === wanted.slice(0, slash) && model.name.toLowerCase() === wanted.slice(slash + 1).toLowerCase()) : null);
     if (!found) throw new ControlError("No connected provider offers " + wanted + ". See `botkins models`.", "NOT_FOUND");
@@ -652,11 +652,12 @@ export function controlApi(service) {
     models: async ([options] = []) => {
       const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
       const refresh = opts.refresh === true;
+      const computerUse = opts.computerUse === true;
       const provider = typeof opts.provider === "string" && opts.provider.trim() ? opts.provider.trim() : undefined;
       if (opts.provider !== undefined && !provider) throw new ControlError("Choose a valid model provider.", "BAD_ARGUMENT");
       let list;
       try {
-        list = await workspace.models(refresh || provider ? { ...(refresh && { refresh: true }), ...(provider && { provider }) } : undefined);
+        list = await workspace.models(refresh || provider || computerUse ? { ...(refresh && { refresh: true }), ...(provider && { provider }), ...(computerUse && { computerUse }) } : undefined);
       } catch (error) {
         if (provider && /Unknown model provider/i.test(String(error?.message ?? ""))) {
           throw new ControlError("Unknown model provider: " + provider + ".", "BAD_ARGUMENT");
@@ -671,6 +672,7 @@ export function controlApi(service) {
         providerName: model.providerName,
         ...(model.group && { group: model.group }),
         available: model.available !== false,
+        ...(computerUse && { computerDuplex: !!model.computerDuplex, computerProbe: !!model.computerProbe, vision: model.vision }),
         ...(model.recommended && { recommended: true }),
         ...(model.fastModes && { fastModes: Object.keys(model.fastModes) }),
         efforts: model.efforts ?? [],
@@ -706,6 +708,11 @@ export function controlApi(service) {
       if (ref === null || ref === "") await workspace.setModel("subagents", null, null);
       else if (ref !== undefined) await workspace.setModel("subagents", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.subagentModel ?? null;
+    },
+    "models.computerUse": async ([ref, effort]) => {
+      if (ref === null || ref === "") await workspace.setModel("computerUse", null, null);
+      else if (ref !== undefined) await workspace.setModel("computerUse", null, { ...(await selection(ref, { computerUse: true })), ...(effort && { reasoningEffort: String(effort) }) });
+      return state().settings.computerUseModel ?? null;
     },
     /**
      * The Decision model ("decision-routing-v1", desktop/decisions.mjs): `ref` "provider/model" sets it, null clears it,

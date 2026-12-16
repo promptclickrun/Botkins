@@ -16,6 +16,12 @@ Only the owner's phone or desktop can call `shopWalletStatus()` and `shopWalletA
 
 Both calls return `ShopWalletStatus` from `desktop/src/shared/shopWallet.ts`. `input` is one `ShopWalletAction`: `action` is `connect`, `disconnect`, `refresh`, `grant`, `revoke`, or `verify`, with `id`, `shop`, `currency`, `limit`, `perOrder`, `period`, and `intent` as that action needs. Amounts are positive integers in minor units. Open `approvalUrl` only on the owner's tapping device, and never copy it to chat, surfaces, or the model. Tokens never leave the host. Keep both calls out of agent tools and the terminal control socket.
 
+## Computer-use settings (`computer-use-model-v1`)
+
+Only the owner's phone or computer receives this capability and settings. Ask `models({ computerUse: true })` for its catalog, including computer-use-only models. Use `setModel("computerUse", null, choice)` for the shared default model for standard and live computer use. This choice has the subagent model's shape and does not accept Botkins Router. `null` inherits the current chat's model. An unavailable saved choice is not replaced.
+
+`setPreferences({ realtimeComputerUse: boolean })` defaults to off. Turning it on requires Computer use and a Decision model from a provider that is enabled and set up, with an HTTPS or loopback endpoint. Turning Computer use off or clearing the Decision model turns live mode off without clearing the computer-use model. Read and write these settings on the selected computer; do not fall back to another computer or fan out the write. The existing Computer use switch does not need the new capability.
+
 ## Words
 
 - **Host**: the computer whose Botkins app holds the bots, chats and settings. It runs `LinkHost`.

@@ -64,6 +64,8 @@ export const PREFERENCES = {
   upkeep: switches("Run background learning and memory upkeep passes when chats go quiet and overnight (each bot's own switch is `botkins bots learning`)"),
   continuityShare: choice(["off", "people", "all"], "Whether owner-scoped continuity is shared across bots: off (per bot, the default), people (people and group pages), or all (non-sensitive bank entries too)"),
   continuityParts: choice(CONTINUITY_PARTS_VALUES, "Include personal continuity context parts (tools, preferences, people, domains, synthesis, repairs, memory) in owner-only prompts: on (the default) or off"),
+  computerUse: switches("Allow bots in owner chats to use native desktop apps on this computer"),
+  realtimeComputerUse: switches("Use live computer use on this computer (requires Computer use and a Decision model)"),
   nativeBrowser: switches("Allow interactive owner chats to use the built-in isolated Chromium browser"),
   nativeBrowserDisplay: choice(["auto", "visible", "headless"], "How the built-in Chromium browser displays: auto (visible on Linux X11 Screen, headless elsewhere), visible, or headless"),
   nativeBrowserArgs: { type: "text", max: 2000, about: "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)" },
@@ -161,6 +163,8 @@ export const WIDENS = {
   approval: (now, next) => (APPROVAL_ORDER.indexOf(next) > APPROVAL_ORDER.indexOf(now) ? "The approval level " + next + " is looser than " + now + ": bots get more room, and some of their requests get a yes with no question to the person." : null),
   "access.allBots": (now, next) => (next === true && now !== true ? "Turning on access for all bots lets every bot use every project: the grant that each bot has no longer limits it, so bots get more room." : null),
   teamwork: (now, next) => (next === true && now !== true ? "Turning teamwork on lets a bot bring other bots into a chat to work for it: bots get more room." : null),
+  computerUse: (now, next) => (next === true && now !== true ? "Turning on computer use lets bots in owner chats inspect and interact with native apps on this computer." : null),
+  realtimeComputerUse: (now, next) => (next === true && now !== true ? "Turning on live computer use allows streaming computer use in owner chats on this computer." : null),
   nativeBrowser: (now, next) => (next === true && now !== true ? "Turning on the built-in browser lets interactive owner-chat bots drive an isolated Chromium instance on this computer to browse public web pages." : null),
   deviceSimulatorAgentControl: (now, next) => (next === true && now !== true ? "Turning on bot simulator control lets attended owner-chat bots list, open, screenshot, and send tap/swipe/text/key input to booted iOS Simulators and Android Emulators." : null),
   // It makes a login item on this computer (desktop/runtime.mjs, setPreferences): a program that starts at each login.

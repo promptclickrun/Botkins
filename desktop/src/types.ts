@@ -2227,9 +2227,10 @@ declare global {
        * The models of every switched-on, connected provider. `hostId` asks one computer of the unified
        * view (a bot's or chat's own); without it, the computer Settings applies to.
        */
-      models(options?: { refresh?: boolean; provider?: string; hostId?: string }): Promise<ModelInfo[]>;
+      models(options?: { refresh?: boolean; provider?: string; hostId?: string; computerUse?: boolean }): Promise<ModelInfo[]>;
+      /** "computerUse" is the Default computer-use model ("computer-use-model-v1", the owner's); null follows the current chat's model. */
       setModel(
-        scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
+        scope: "global" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
         id: string | null | { hostId: string },
         value: ModelChoice | null,
         fastMode?: FastMode | null,
@@ -2241,7 +2242,7 @@ declare global {
       /** Ends one hold early; answers the holds left. */
       clearModelHold(key: string): Promise<ModelHold[]>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "quickChat" | "holdDictate">> & {
+        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "quickChat" | "holdDictate">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
           chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
@@ -3978,6 +3979,8 @@ export type ModelChoice = {
 };
 export type FastMode = "off" | "fast" | "ultrafast";
 export type ModelInfo = {
+  computerDuplex?: boolean;
+  computerProbe?: boolean;
   fastModes?: Partial<Record<Exclude<FastMode, "off">, string>>;
   id: string;
   /** For a family alias ("opus"), the concrete model it stands for today ("claude-opus-5-5"). */
@@ -4056,13 +4059,14 @@ export type HarnessStatus = {
 /** Which of OpenAI's APIs a model is spoken to in ("keyed-providers-v1"). */
 export type KeyApi = "responses" | "completions";
 /** Per-model API mode, including "decisions" for System One / Decisions models. */
-export type KeyModelApi = KeyApi | "decisions";
+export type KeyModelApi = KeyApi | "decisions" | "realtime";
 /** A model a person names for Azure Foundry (a deployment) or an OpenAI endpoint. */
 export type KeyedModel = { id: string; name?: string; api?: KeyModelApi; contextWindow?: number; maxOutput?: number; efforts?: string[] };
 /** The settings of OpenRouter (none), Azure Foundry and an OpenAI endpoint. Never a key. */
 export type KeyedConfig = { name?: string; endpoint?: string; baseUrl?: string; api?: KeyApi; apiVersion?: string; models?: KeyedModel[] };
 /** What the app shows for a provider that answers on a key (`ProviderStatus.keyed`; its `signIn` is "key"). */
 export type KeyedProvider = {
+  realtime?: boolean;
   /** The settings this provider takes. OpenRouter: none; Azure Foundry: name, endpoint, apiVersion, models; an OpenAI endpoint: name, baseUrl, api, models. */
   fields: Array<"name" | "endpoint" | "baseUrl" | "api" | "apiVersion" | "models">;
   /** A key is kept on the computer (it is never sent back). */
@@ -4345,6 +4349,8 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The Default computer-use model ("computer-use-model-v1", the owner's): standard and real-time computer use run on it, else on the current chat's model. */
+  computerUseModel?: ModelChoice;
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
@@ -4405,6 +4411,8 @@ export type Preferences = {
   access?: { allBots: boolean };
   /** Off by default: allows owner-chat bots (and approved node jobs) to inspect and act on native apps via bundled CUA Driver. */
   computerUse?: boolean;
+  /** Off by default ("computer-use-model-v1", the owner's): stream the screen to the computer-use model; standard control is parked while on. Needs Computer use and a Decision model. */
+  realtimeComputerUse?: boolean;
   /** Off by default: allows interactive owner-chat bots to browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
   /** Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless". */

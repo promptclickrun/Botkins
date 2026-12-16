@@ -8,6 +8,12 @@ A host serves many clients at once. Each client has its own credential. Pairing 
 
 Send an optional fifth argument `writeId` as `<client-session UUID>:<positive sequence number>`. Increment the sequence for each new choice and reuse the same ID on retry. The host remembers the highest sequence per message, actor and client session even after removal. Older clients without IDs retain arrival ordering.
 
+### Computer-use settings (`computer-use-model-v1`)
+
+The selected Settings computer must advertise `computer-use-model-v1`. Only its owner, on a phone or computer, receives the capability and settings. Ask `models({ computerUse: true })` for its catalog, including computer-use-only models. Call `setModel("computerUse", null, choice)` with the same `ModelChoice` as the subagents default, excluding Botkins Router. `null` clears the choice. Standard and live computer use share this choice; only an unset choice inherits the current chat's model. A saved choice stays visible even if unavailable. It is not replaced with another model.
+
+Use `setPreferences({ realtimeComputerUse: boolean })` for live mode. It defaults to false. Turning it on requires Computer use to be on and a configured Decision model whose provider is enabled and set up on that computer, with an HTTPS or loopback endpoint. Turning Computer use off or clearing the Decision model turns live mode off without clearing the saved computer-use model. Route these writes to one computer without fallback or fan-out. The existing Computer use switch does not need the new capability.
+
 ### Simulator controls
 
 Owner-only `simulators.frame` can include `inputMode` (`touch`, `actions`, `preparing`, or `unavailable`) and `inputError` from the computer running the device. Missing mode means legacy tap/swipe. Only when the Link host advertises `simulator-touch-v1` and the frame says `touch`, send `simulators.input` actions `{kind:"touch", phase:"begin"|"move"|"end"|"cancel", gestureId, x, y}`. Use a fresh 1-64 character ASCII alphanumeric, dash or underscore ID per contact and normalized coordinates in the displayed image. Serialize each contact, coalesce pending moves, and release on cancellation or disconnect. A successful frame does not acknowledge input.

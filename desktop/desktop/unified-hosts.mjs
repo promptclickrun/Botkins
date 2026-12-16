@@ -10,6 +10,7 @@
 
 import { OWNER_CALLS, ownerRoute } from "./owner-calls.mjs";
 import { SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
+import { isComputerUseSettingsCall } from "./link/settings-sync.mjs";
 
 // Private Wallet forms and shop grants follow the Settings computer only. Their values never pick a computer.
 const SETTINGS_WALLET_CALLS = new Set([...WALLET_PROFILE_METHODS, ...SHOP_WALLET_METHODS]);
@@ -553,7 +554,7 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
     // defaults and grants of the computer whose catalog they are showing.
     modelPickerHosts: Object.fromEntries(remotes.map(({ host, snapshot }) => {
       const me = snapshot?.team?.me;
-      const keys = ["model", "fastMode", "backupModel", "routineModel", "subagentModel", "compactionModel", "upkeepModel"];
+      const keys = ["model", "fastMode", "backupModel", "routineModel", "subagentModel", "computerUseModel", "compactionModel", "upkeepModel"];
       const defaults = Object.fromEntries(keys.filter((key) => snapshot?.settings?.[key] !== undefined).map((key) => [key, snapshot.settings[key]]));
       return [host.id, { defaults, ...(me && { memberId: me.memberId, agents: me.role?.perms?.agents, today: me.role?.perms?.today }) }];
     })),
@@ -1412,7 +1413,7 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
   // Only remoteWindow's guarded, bound route may carry personal titles.
   if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
   // Wallet form values never select a computer. Model lists can explicitly name theirs.
-  const target = SETTINGS_WALLET_CALLS.has(name) ? { hostId: settingsHost, args } : hostListRoute(name, args);
+  const target = hostListRoute(name, args) ?? (SETTINGS_WALLET_CALLS.has(name) || isComputerUseSettingsCall(name, args) ? { hostId: settingsHost, args } : null);
   if (target) {
     if (target.hostId === LOCAL_HOST_ID) return { kind: "local", args: target.args };
     if (Array.isArray(availableHostIds) && !availableHostIds.includes(target.hostId)) {

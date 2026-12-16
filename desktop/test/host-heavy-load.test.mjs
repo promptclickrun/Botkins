@@ -13,12 +13,21 @@ import { clearFilterOverrides, configStamp, filterOverrides, newFileLines } from
 import { ArtifactEvents } from "../desktop/artifact-events.mjs";
 import { RelayLink } from "../desktop/link/relay.mjs";
 
-function busyFor(ms) {
-  const until = performance.now() + ms;
-  while (performance.now() < until);
+// A busy runner can spend most of a wall-clock spin off CPU. The host measures
+// thread CPU for the build, then wall time for the pause. Control both clocks.
+function buildClock(t) {
+  let ms = 0;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  if (typeof process.threadCpuUsage === "function") {
+    t.mock.method(process, "threadCpuUsage", () => ({ user: ms * 1000, system: 0 }));
+  } else {
+    t.mock.method(performance, "now", () => ms);
+  }
+  return (cost) => { ms += cost; };
 }
 
-test("the link paces an expensive rebuild by its cost and still delivers the latest state", async (t) => {
+test("the link paces an expensive rebuild by its cost and still delivers the latest state", (t) => {
+  const busyFor = buildClock(t);
   const dir = mkdtempSync(join(tmpdir(), "botkins-heavy-link-"));
   let builds = 0;
   let title = "v0";
@@ -50,15 +59,18 @@ test("the link paces an expensive rebuild by its cost and still delivers the lat
     host.changed();
     sync(news.v);
   }
+  // A 40 ms build holds the next one for exactly 160 ms.
+  t.mock.timers.tick(159);
+  sync(news.v);
   assert.equal(builds, 1, "no rebuild inside the pause that follows an expensive build");
-  // Once the pause is over, the next poll sees the latest state in one build.
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  t.mock.timers.tick(1);
   news = sync(news.v);
   assert.equal(builds, 2);
   assert.equal(news.parts.chats.find((chat) => chat.id === "c").title, "v20");
 });
 
 test("a chat watched for the first time is never held back by the pacing", (t) => {
+  const busyFor = buildClock(t);
   const dir = mkdtempSync(join(tmpdir(), "botkins-heavy-watch-"));
   let builds = 0;
   const backend = {
@@ -84,6 +96,7 @@ test("a chat watched for the first time is never held back by the pacing", (t) =
 });
 
 test("phone alerts look at the link's own build instead of making another", (t) => {
+  const busyFor = buildClock(t);
   const dir = mkdtempSync(join(tmpdir(), "botkins-heavy-push-"));
   let builds = 0;
   const backend = {

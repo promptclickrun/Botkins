@@ -285,21 +285,41 @@ export class CodexVoice {
    * Uses a receive-only offer from the client (no microphone needed) and auto-stops after PREVIEW_MAX_MS.
    */
   async preview({ sdp, voice } = {}) {
-    const id = "codex-preview-" + randomUUID();
-    const session = { id, threadId: null, rpc: null, dir: null, ended: false, preview: true, watchdog: null };
+    return this.isolatedRealtime({ sdp, voice });
+  }
+  // A separate read-only negotiation, never the person's active voice call.
+  // The app server cannot act: only the host's checked display loop can.
+  computer({ sdp, instructions, signal, onClose }) {
+    signal.throwIfAborted();
+    return this.isolatedRealtime({ sdp, instructions, signal, onClose, computer: true });
+  }
+  async stopComputer(id) {
+    const session = this.sessions.get(id);
+    if (session?.computer) await this.stop(session);
+  }
+  async isolatedRealtime({ sdp, voice, computer = false, instructions = PREVIEW_VOICE_RULES, signal, onClose }) {
+    const id = (computer ? "codex-computer-" : "codex-preview-") + randomUUID();
+    const session = { id, threadId: null, rpc: null, dir: null, ended: false, preview: !computer, computer, onClose, watchdog: null };
     this.sessions.set(id, session);
     try {
       session.dir = await mkdtemp(join(tmpdir(), "botkins-voice-preview-"));
+      signal?.throwIfAborted();
       const rpc = (session.rpc = await this.connect());
+      signal?.throwIfAborted();
       let answer;
       const answered = new Promise((resolve, reject) => (answer = { resolve, reject }));
       answered.catch(() => {});
+      if (computer) {
+        const abort = () => { answer.reject(signal.reason); void this.stop(session); };
+        signal.addEventListener("abort", abort, { once: true });
+        session.detach = () => signal.removeEventListener("abort", abort);
+      }
       rpc.onNotification((method, params) => {
         if (!method.startsWith("thread/realtime/") || !session.threadId || params?.threadId !== session.threadId) return;
         if (method === "thread/realtime/sdp" && typeof params.sdp === "string") answer.resolve(params.sdp);
         else if (method === "thread/realtime/error") {
           const message = String(params.message ?? "Codex reported an error.");
-          this.log("Codex voice preview error: " + message);
+          if (!computer) this.log("Codex voice preview error: " + message);
           answer.reject(new Error(message));
           this.closed(session, "Codex ended the voice preview.");
         } else if (method === "thread/realtime/closed") {
@@ -313,8 +333,14 @@ export class CodexVoice {
       rpc.exited?.then(() => this.closed(session, session.ended ? null : "Codex stopped."));
       await rpc.request("initialize", { clientInfo: { name: "botkins-voice", title: "Botkins voice", version: "1" }, capabilities: { experimentalApi: true } }, 30_000);
       rpc.notify("initialized");
+      if (computer) {
+        const { account } = await rpc.request("account/read", { refreshToken: false }, 15000);
+        if (account?.type !== "chatgpt") throw new Error("Sign in with a ChatGPT subscription first.");
+      }
       const config = await rpc.request("config/read", { includeLayers: false }, 15_000).catch(() => null);
+      if (computer && !config?.config) throw new Error("Could not isolate the ChatGPT session.");
       const servers = Object.keys(config?.config?.mcp_servers ?? {});
+      signal?.throwIfAborted();
       const started = await rpc.request(
         "thread/start",
         {
@@ -324,7 +350,7 @@ export class CodexVoice {
           sandbox: "read-only",
           approvalPolicy: "never",
           dynamicTools: [],
-          baseInstructions: PREVIEW_VOICE_RULES,
+          baseInstructions: instructions,
           config: {
             web_search: "disabled",
             mcp_servers: Object.fromEntries(servers.map((s) => [s, { enabled: false }])),
@@ -347,29 +373,34 @@ export class CodexVoice {
       }
       session.threadId = started?.thread?.id;
       if (!session.threadId) throw new Error("Codex didn't start a thread.");
+      signal?.throwIfAborted();
       await rpc.request(
         "thread/realtime/start",
         {
           threadId: session.threadId,
-          outputModality: "audio",
+          outputModality: computer ? "text" : "audio",
           transport: { type: "webrtc", sdp },
           version: "v3",
           includeStartupContext: false,
           delegationAckFiller: false,
-          realtimeStartInstructions: PREVIEW_VOICE_RULES,
-          initialItems: [{ role: "developer", text: PREVIEW_VOICE_RULES }],
+          realtimeStartInstructions: instructions,
+          initialItems: [{ role: "developer", text: instructions }],
           ...(usable && { voice }),
         },
         30_000,
       );
       const timer = setTimeout(() => answer.reject(new Error("Codex didn't answer in time.")), ANSWER_MS);
       const remote = await answered.finally(() => clearTimeout(timer));
-      session.watchdog = setTimeout(() => void this.stop(session), PREVIEW_MAX_MS);
-      session.watchdog.unref?.();
+      signal?.throwIfAborted();
+      if (!computer) {
+        session.watchdog = setTimeout(() => void this.stop(session), PREVIEW_MAX_MS);
+        session.watchdog.unref?.();
+      }
       return { sdp: remote, id };
     } catch (error) {
-      this.log("Codex voice preview: " + (error?.message ?? error));
+      if (!computer) this.log("Codex voice preview: " + (error?.message ?? error));
       void this.stop(session);
+      if (computer) throw new Error("The signed-in ChatGPT account did not start a real-time computer session.");
       throw error;
     }
   }
@@ -379,7 +410,7 @@ export class CodexVoice {
    */
   async say(id, text) {
     const session = this.sessions.get(id);
-    if (!session?.rpc || !session.threadId || session.ended) return false;
+    if (!session?.rpc || !session.threadId || session.ended || session.computer) return false;
     try {
       await session.rpc.request("thread/realtime/appendText", { threadId: session.threadId, text: String(text).slice(0, 8000), role: "user" }, 15_000);
       return true;
@@ -396,6 +427,7 @@ export class CodexVoice {
   async stop(session) {
     const first = !session.ended;
     session.ended = true;
+    session.detach?.();
     if (session.watchdog) {
       clearTimeout(session.watchdog);
       session.watchdog = null;
@@ -413,7 +445,8 @@ export class CodexVoice {
   closed(session, reason) {
     if (session.told) return;
     session.told = true;
-    this.onEvent(session.id, { type: "ended", ...(reason && { reason }) });
+    if (session.computer) session.onClose?.();
+    else this.onEvent(session.id, { type: "ended", ...(reason && { reason }) });
     void this.stop(session);
   }
   async close() {

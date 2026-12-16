@@ -51,6 +51,8 @@ const KEYS = [
   ["upkeep", "on | off", "Run background learning and memory upkeep passes when chats go quiet and overnight (each bot's own switch is `botkins bots learning`)"],
   ["continuityShare", "off | people | all", "Whether bots stay separate (off), share people and group pages (people), or share non-sensitive bank memories too (all); sensitive memories are never shared"],
   ["continuityParts", "on | off", "Include live personal continuity parts (tools, preferences, people, domains, synthesis) alongside MEMORY.md in owner chats"],
+  ["computerUse", "on | off", "Allow bots in owner chats to use native desktop apps on this computer"],
+  ["realtimeComputerUse", "on | off", "Stream the selected display for real-time control (requires computer use and a Decision model)"],
   ["nativeBrowser", "on | off", "Allow interactive owner chats to use the built-in isolated Chromium browser"],
   ["nativeBrowserDisplay", "auto | visible | headless", "How the built-in Chromium browser displays (auto shows on Linux X11 Screen, headless elsewhere)"],
   ["nativeBrowserArgs", "text", "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)"],
@@ -133,6 +135,8 @@ const APPROVAL_GIVES = {
 const ON = ["on", "true", "yes", "1"];
 /** What a switch gives bots, for each preference that gives them more room. `(now, word)` is null when the new value gives nothing more. */
 const WIDENS = {
+  computerUse: (now, word) => (ON.includes(word) && now !== true ? { gives: "Bots in owner chats can inspect and control native apps on this computer.", question: "Turn on computer use?" } : null),
+  realtimeComputerUse: (now, word) => (ON.includes(word) && now !== true ? { gives: "The computer-use model can receive changes to the selected display and control the foreground during an approved task.", question: "Turn on real-time computer use?" } : null),
   approval: (now, word) => (APPROVAL.indexOf(word) > APPROVAL.indexOf(now) ? { gives: APPROVAL_GIVES[word], question: "Change the approval level from " + now + " to " + word + "?" } : null),
   "access.allBots": (now, word) => (ON.includes(word) && now !== true ? { gives: "Every bot can then use every project. The grant that each bot has in its own Access settings no longer limits it.", question: "Let every bot use every project?" } : null),
   teamwork: (now, word) => (ON.includes(word) && now !== true ? { gives: "A bot can then bring other bots into a chat to work for it. A teammate works with its own tools, memory and model. What it needs approved is asked in the chat.", question: "Let bots ask each other for help from a chat?" } : null),

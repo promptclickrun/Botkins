@@ -22,6 +22,7 @@ import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
 import { allocateDemo, DEMO_IDLE_MS, DEMO_KEY, type DemoLease, demoTransport, type HostedDemo, readDemo, releaseDemo } from "./hostedDemo";
 import { currentOf, hasRoom, indexOf, type Kept, NO_COMPUTERS, pairingKey, readKeptComputers, savedIds, startupComputers, tidy, TOO_MANY, using, withDetails, withPairing, without } from "./computers";
+import { COMPUTER_USE_MODEL_CAP, requiresComputerUseModelCapability } from "../../link-host/settings-sync.mjs";
 import { applyParts, forgetComputer, mergeChat, onComputerChange, showToast, useApp } from "./store";
 import {
   buildUnifiedHostsStatus,
@@ -184,6 +185,9 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
 function guardHostCall(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
   if (INSTALL_METHODS.has(method) && args.some(arg => arg && typeof arg === "object" && "bots" in arg) && !caps?.includes("install-bots-v1"))
     return { args, reject: new LinkError("remote", "Update the app on your computer to choose bots.") };
+  if (requiresComputerUseModelCapability(method, args) && !caps?.includes(COMPUTER_USE_MODEL_CAP)) {
+    return { args, reject: new LinkError("remote", "Update the app on that computer to change computer-use settings.") };
+  }
   if (WALLET_PROFILE_METHODS.has(method) && (!Array.isArray(caps) || !caps.includes("wallet-profile-v1"))) {
     return { args, reject: new LinkError("remote", "Update the app on that computer to manage Wallet details.") };
   }
@@ -195,7 +199,7 @@ function guardHostCall(method: string, args: unknown[], caps: string[] | undefin
     if (first && typeof first === "object" && (first as { refresh?: unknown }).refresh === true) {
       return { args, reject: new LinkError("remote", "Update the app on your computer to refresh models from here.") };
     }
-    return { args: [] };
+    return { args: requiresComputerUseModelCapability(method, args) ? [{ computerUse: true }] : [] };
   }
   if (method === "updateProviderCli" && Array.isArray(caps) && !caps.includes("provider-cli-update-v1")) {
     return { args, reject: new LinkError("remote", "Update the app on your computer to update provider tools from here.") };

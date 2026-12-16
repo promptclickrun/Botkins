@@ -554,9 +554,9 @@ test("stale ref recovery on AcpProvider falls back to session/new with transcrip
   const provider = new AcpProvider({ id: "acp-test", name: "ACP Test", command: "fake-acp", dataDir: dir });
   provider.sessions.set("stale-chat-1", { ref: "gone-acp-id", told: "" });
   provider.bridge = { open: async () => ({ url: "http://127.0.0.1:1", headers: {}, close() {} }), forget() {} };
-  provider.attach = () => {};
-  provider.detach = () => {};
   provider.agent = async () => ({
+    live: new Map(),
+    open: new Map(),
     capabilities: { loadSession: true, mcpCapabilities: {} },
     rpc: {
       request: async (method, params) => {
@@ -573,6 +573,7 @@ test("stale ref recovery on AcpProvider falls back to session/new with transcrip
   const session = await provider.openSession(baseSpec(dir));
   await session.send({ prompt: "What was the word?" });
   assert.equal(provider.sessions.get("stale-chat-1").ref, "fresh-acp-7");
+  assert.deepEqual(requests.filter(({ method }) => ["session/load", "session/new"].includes(method)).map(({ method }) => method), ["session/load", "session/new"]);
   const promptReq = requests.find((r) => r.method === "session/prompt");
   assert.match(promptReq.params.prompt[0].text, /<earlier-conversation>[\s\S]*marmalade[\s\S]*<\/earlier-conversation>/);
 });

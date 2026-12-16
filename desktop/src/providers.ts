@@ -30,6 +30,7 @@ const normalize = (p: ProviderStatus): ProviderStatus =>
 
 const onFirstUse = () => watchRevision();
 const catalogs = createHostLists<ModelInfo[]>((hostId) => api().models(hostArg(hostId)), { onFirstUse, plainError });
+const computerCatalogs = createHostLists<ModelInfo[]>((hostId, refresh) => api().models({ ...hostArg(hostId), computerUse: true, refresh }), { onFirstUse, plainError });
 const statuses = createHostLists<ProviderStatus[]>(
   (hostId, refresh) => (hostId ? api().providers(refresh, { hostId }) : api().providers(refresh)).then((list) => list.map(normalize)),
   { onFirstUse, plainError },
@@ -57,12 +58,14 @@ function apply(signal: HostListSignal) {
   if (signal.kind === "reset") {
     // Another computer now answers for this key: its old list must never show, not even for a moment.
     catalogs.reset(signal.key);
+    computerCatalogs.reset(signal.key);
     statuses.reset(signal.key);
     limits.reset(signal.key);
     return;
   }
   // Only a computer whose lists were shown or loaded is asked: one nobody looked at costs nothing.
   catalogs.reloadIfUsed(signal.key);
+  computerCatalogs.reloadIfUsed(signal.key);
   statuses.reloadIfUsed(signal.key);
   // A provider that was signed in, out or switched has other limits (or none).
   if (limits.get(signal.key).value) void limits.reload(signal.key);
@@ -73,13 +76,14 @@ function apply(signal: HostListSignal) {
  * updates the shared `catalogs` store immediately so every open ModelPicker reflects new models
  * right away, and returns the refreshed catalog (throws on failure for inline UI feedback).
  */
-export async function refreshModels(options?: { provider?: string; hostId?: string }): Promise<ModelInfo[]> {
+export async function refreshModels(options?: { provider?: string; hostId?: string; computerUse?: boolean }): Promise<ModelInfo[]> {
   const key = hostListKey(options?.hostId);
   const args = {
     refresh: true as const,
     ...(options?.provider ? { provider: options.provider } : {}),
     ...(options?.hostId ? { hostId: options.hostId } : {}),
   };
+  if (options?.computerUse) return computerCatalogs.update(key, () => api().models({ ...args, computerUse: true }));
   return catalogs.update(key, () => api().models(args));
 }
 
@@ -102,9 +106,10 @@ export function reloadProviders(refresh = false, hostId?: string) {
  * Every model of every switched-on, connected provider, in one list. `hostId` (from `listHost`) is the
  * computer whose models these are; without it, the computer Settings applies to.
  */
-export function useModelCatalog(hostId?: string) {
+export function useModelCatalog(hostId?: string, computerUse = false) {
   const key = hostListKey(hostId);
-  const entry = useSyncExternalStore(catalogs.subscribe(key), catalogs.getter(key));
+  const lists = computerUse ? computerCatalogs : catalogs;
+  const entry = useSyncExternalStore(lists.subscribe(key), lists.getter(key));
   return {
     models: entry.value ?? [],
     /** True until the first answer arrives. */
@@ -112,7 +117,7 @@ export function useModelCatalog(hostId?: string) {
     /** A reload is running (the old list is still shown). */
     refreshing: entry.loading,
     error: entry.error,
-    reload: () => catalogs.reload(key),
+    reload: () => lists.reload(key),
   };
 }
 
