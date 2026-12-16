@@ -206,6 +206,7 @@ test("plan review keeps all controls outside the scroll view and hands the edite
   let markdown = body;
   let revision = 1;
   let accepted = false;
+  let work: "active" | "paused" | "done" = "active";
   const plan = phoneModule("../src/features/chat/PlanReview", {
     "react-native": { View: "View", ScrollView: "ScrollView", Modal: "Modal", TextInput: "TextInput", StyleSheet: { create: (x: object) => x },
       Alert: { alert: (_: string, __: string, actions: { onPress?: () => void }[]) => { discard = actions[1].onPress; } } },
@@ -231,10 +232,10 @@ test("plan review keeps all controls outside the scroll view and hands the edite
   });
   const { A2uiSurface } = loadSurface(makeCalls(), undefined, undefined, plan);
   const draw = () => {
-    const surface: A2uiSurfaceData = { ...makeSurface(), hostPlan: { title: "Draft", sections: Array.from({ length: 18 }, (_, i) => `Part ${i + 1}`), revision, status: accepted ? "active" : "draft" } };
+    const surface: A2uiSurfaceData = { ...makeSurface(), hostPlan: { title: "Draft", sections: Array.from({ length: 18 }, (_, i) => `Part ${i + 1}`), revision, status: accepted ? work : "draft" } };
     return el(plan.PlanReaderHost, { chatId: "chat", serverId: "one", scope, owner: true, online, available, reveal: (top: number, bottom: number) => reveals.push([top, bottom]) },
       el(A2uiSurface, { chatId: "chat", surface, rich: true }),
-      accepted && el(plan.PlanButton, { plan: { surfaceId: surface.surfaceId, revision, status: "active" }, top: 8 }));
+      accepted && el(plan.PlanButton, { plan: { surfaceId: surface.surfaceId, revision, status: work }, top: 8 }));
   };
   type Measure = (x: number, y: number, width: number, height: number) => void;
   const screen = await mount(draw(), { createNodeMock(element) {
@@ -258,6 +259,7 @@ test("plan review keeps all controls outside the scroll view and hands the edite
   pinned(["Read Plan", "Change", "Accept"]);
   await press("Read Part 8");
   const document = () => tree.findByType("Document" as never);
+  const source = () => JSON.parse(decodeURIComponent(document().props.source));
   assert.equal(document().props.section, 7);
   await act(async () => document().props.onReady());
   await act(async () => tree.findByProps({ title: "Edit" }).props.onPress());
@@ -266,11 +268,11 @@ test("plan review keeps all controls outside the scroll view and hands the edite
   await act(async () => screen.root.update(draw()));
   assert.equal(tree.findAllByType("Document" as never).length, 0);
   await press("Read Plan");
-  assert.equal(document().props.recovery, undefined);
+  assert.equal(source().recovery, undefined);
   scope = "test";
   await act(async () => screen.root.update(draw()));
   await press("Read Plan");
-  assert.equal(document().props.recovery, body + " Added.");
+  assert.equal(source().recovery, body + " Added.");
   assert.equal(document().props.editing, true);
   await act(async () => document().props.onReady());
   online = false;
@@ -283,7 +285,8 @@ test("plan review keeps all controls outside the scroll view and hands the edite
   await act(async () => screen.root.update(draw()));
   await act(async () => document().props.onRequest("save", body + " Added.", true));
   assert.equal(drafts.size, 0);
-  assert.equal(document().props.markdown, body + " Added.");
+  assert.equal(source().markdown, body + " Added.");
+  await act(async () => document().props.onReady());
   await act(async () => tree.findByProps({ title: "Edit" }).props.onPress());
   await act(async () => document().props.onDraft("unsaved"));
   await act(async () => document().props.onRequest("close", "unsaved", true));
@@ -317,10 +320,19 @@ test("plan review keeps all controls outside the scroll view and hands the edite
   await act(async () => screen.root.update(draw()));
   assert.equal(tree.findAllByProps({ accessibilityLabel: "Accept" }).length, 0);
   await act(async () => tree.findByProps({ label: "Read accepted plan. Working from this plan" }).props.onPress());
-  assert.equal(document().props.markdown, body + " Added.");
+  assert.equal(source().markdown, body + " Added.");
   await act(async () => document().props.onReady());
   assert.equal(tree.findByProps({ title: "Edit" }).props.disabled, true);
-  assert.deepEqual(events, ["plan_read", "plan_read", "plan_read", "plan_save", "plan_change", "plan_accept", "plan_read"]);
+  await act(async () => tree.findByProps({ label: "Close plan" }).props.onPress());
+  work = "paused";
+  await act(async () => screen.root.update(draw()));
+  assert.ok(tree.findByProps({ label: "Read accepted plan. Work paused" }));
+  work = "done";
+  await act(async () => screen.root.update(draw()));
+  assert.equal(tree.findAllByType("IconButton" as never).length, 0);
+  await press("Read Plan");
+  assert.equal(source().markdown, body + " Added.");
+  assert.deepEqual(events, ["plan_read", "plan_read", "plan_read", "plan_save", "plan_change", "plan_accept", "plan_read", "plan_read"]);
 });
 
 test("a mixed group routes the ordered catalog cards to staged controls without A2UI actions", async t => {

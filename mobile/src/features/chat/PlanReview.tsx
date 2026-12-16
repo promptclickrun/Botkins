@@ -34,8 +34,8 @@ export function PlanReaderHost({ children, chatId, scope, owner, online, availab
 export function PlanButton({ plan, top }: { plan: AcceptedPlan; top: number }) {
   const reader = useContext(Reader);
   const { dark } = useTheme();
-  if (!reader) return null;
-  const color = goalColor(plan.status === "done" ? "complete" : plan.status, dark);
+  if (!reader || plan.status === "done") return null;
+  const color = goalColor(plan.status, dark);
   return <View style={{ position: "absolute", top, right: space.sm, zIndex: 2 }}>
     <IconButton variant="glass" size={44} icon={plan.status === "paused" ? CalendarClock : CalendarCheck} color={color}
       disabled={!reader.online} label={`Read accepted plan. ${status[plan.status]}`} onPress={() => reader.open(plan)} />
@@ -159,7 +159,9 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
   const [doc, setDoc] = useState<PlanDocument & { surfaceId: string; recovery?: string }>();
   const [error, fail] = useState("");
   const [editing, edit] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [view, setView] = useState<"opening" | "ready" | "raw">("opening");
+  const ready = view === "ready";
   const [saving, setSaving] = useState(false);
   const handle = useRef<DocumentHandle>(null);
   const active = useRef(false);
@@ -171,24 +173,65 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     if (unsaved.current === undefined) return;
-    try { local.write(unsaved.current ?? undefined); unsaved.current = undefined; }
+    try { local.write(unsaved.current?.trim() ? unsaved.current : undefined); unsaved.current = undefined; }
     catch (e) { showToast(explain(e), "error"); }
   }, [local]);
   useLayoutEffect(() => flush, [flush]);
   useLayoutEffect(() => {
     active.current = true;
     let current = true;
+    fail("");
+    const deadline = setTimeout(() => {
+      current = false;
+      fail("Your computer didn't respond. Check the connection and try again.");
+    }, 15_000);
     void chatPlanAction(serverId, chatId, planAction(target.surfaceId, target.revision, "read")).then(result => {
       if (!current) return;
-      if (!result?.planDocument) throw new Error("This computer did not return the plan.");
+      clearTimeout(deadline);
+      const plan = result?.planDocument;
+      if (!plan) throw new Error("This computer did not return the plan.");
       let recovery: string | undefined;
       try { recovery = planDraft(serverId, scope, target.surfaceId, target.revision, "edit").read(); }
       catch (e) { fail(explain(e)); }
-      setDoc({ ...result.planDocument, surfaceId: target.surfaceId, recovery });
-      edit(recovery !== undefined && result.planDocument.editable !== false);
-    }).catch(e => { if (current) fail(explain(e)); });
-    return () => { active.current = current = false; };
-  }, [chatId, target, serverId, scope]);
+      if (!recovery?.trim()) recovery = undefined;
+      if (!plan.markdown?.trim()) {
+        console.warn("Plan reader: empty document");
+        fail("Your computer returned an empty plan.");
+        if (!recovery) return;
+        setView("raw");
+      }
+      setDoc({ ...plan, surfaceId: target.surfaceId, recovery });
+      edit(!!plan.markdown?.trim() && recovery !== undefined && plan.editable !== false);
+    }).catch(e => {
+      clearTimeout(deadline);
+      if (current) fail(explain(e));
+    });
+    return () => { active.current = current = false; clearTimeout(deadline); };
+  }, [chatId, target, serverId, scope, attempt]);
+  const readerFailed = useCallback((reason: string) => {
+    if (!active.current) return;
+    console.warn("Plan reader: showing plain text", reason);
+    // A renderer can exit in the middle of an edit. Keep the newest text accessible
+    // even when the editor cannot reopen it or a local write fails.
+    const queued = unsaved.current;
+    flush();
+    try {
+      const draft = queued === undefined ? local.read() : queued;
+      setDoc(prev => prev && { ...prev, recovery: draft?.trim() ? draft : undefined });
+    } catch (e) { fail(explain(e)); }
+    edit(false);
+    setView("raw");
+  }, [flush, local]);
+  useLayoutEffect(() => {
+    if (!doc || view !== "opening") return;
+    const deadline = setTimeout(() => readerFailed("startup timed out"), 8_000);
+    return () => clearTimeout(deadline);
+  }, [doc, view, readerFailed]);
+  // react-native-webview embeds Expo's initial JSON in a JS template literal on both
+  // platforms. Send the plan and unsent edits as data that survives that extra parse.
+  const markdown = doc?.markdown;
+  const recovery = editing ? doc?.recovery : undefined;
+  const source = useMemo(() => markdown && encodeURIComponent(JSON.stringify({ markdown, recovery })), [markdown, recovery]);
   function discard() {
     unsaved.current = null;
     flush();
@@ -215,9 +258,10 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
       setSaving(true);
       fail("");
       const result = await chatPlanAction(serverId, chatId, planAction(doc.surfaceId, doc.revision, "save", markdown));
-      if (!result?.planDocument) throw new Error("The computer did not confirm the save.");
+      if (!result?.planDocument?.markdown?.trim()) throw new Error("The computer did not confirm the save.");
       discard();
       if (!active.current) return;
+      if (result.planDocument.markdown !== doc.markdown || doc.recovery !== undefined) setView("opening");
       setDoc({ ...result.planDocument, surfaceId: result.surface.surfaceId });
       edit(false);
     } catch (e) {
@@ -230,34 +274,40 @@ function PlanReader({ chatId, target, reader, close }: { chatId: string; target:
     }
   }
   const leave = () => { if (!pending.current) { if (editing && ready && handle.current) handle.current.close(); else close(); } };
-  function readerFailed(message: string) {
-    if (!active.current) return;
-    setReady(false);
-    fail(message);
-    flush();
-  }
+  const raw = view === "raw" && doc ? doc.recovery ?? doc.markdown : undefined;
   return <Modal visible animationType="none" onRequestClose={leave} presentationStyle="fullScreen">
     <View accessibilityViewIsModal onAccessibilityEscape={leave} style={[styles.fill, { backgroundColor: colors.canvas, paddingTop: safe.top, paddingBottom: safe.bottom, paddingHorizontal: Math.max(safe.left, safe.right) }]}>
       <View style={[styles.row, { paddingHorizontal: space.md, paddingVertical: space.xs }]}>
         <IconButton icon={X} variant="soft" label="Close plan" onPress={leave} disabled={saving} />
         <View style={styles.fill}><T variant="headline">Plan</T>{doc && <T color="muted" variant="caption">{editing ? "Editing" : `${doc.accepted ? "Accepted" : "Draft"} ${doc.revision}`}</T>}</View>
-        <IconButton icon={Download} label="Download Markdown" disabled={!ready || saving} onPress={() => handle.current?.download()} />
-        <Button title={editing ? (doc?.accepted ? "Save draft" : "Save") : "Edit"} disabled={!ready || saving || doc?.editable === false || (editing && !online)} onPress={() => editing ? handle.current?.save() : edit(true)} />
+        <IconButton icon={Download} label="Download Markdown" disabled={(!ready && !raw) || saving} onPress={() => raw ? void perform("download", raw, false) : handle.current?.download()} />
+        {!raw && <Button title={editing ? (doc?.accepted ? "Save draft" : "Save") : "Edit"} disabled={!ready || saving || doc?.editable === false || (editing && !online)} onPress={() => editing ? handle.current?.save() : edit(true)} />}
       </View>
       {!!error && <T accessibilityRole="alert" color="danger" style={{ padding: space.md }}>{error}</T>}
-      {!ready && !error && <T color="muted" style={{ padding: space.md }}>Opening plan…</T>}
-      {doc && <Document ref={handle} markdown={doc.markdown} recovery={editing ? doc.recovery : undefined} editing={editing} saving={saving} section={target.section ?? -1} dark={dark} fontSize={type.body.fontSize}
+      {!!error && !doc && <Button title="Try again" style={{ marginHorizontal: space.md }} onPress={() => setAttempt(n => n + 1)} />}
+      {view === "opening" && !error && <T color="muted" style={{ padding: space.md }}>Opening plan…</T>}
+      {raw && doc && <ScrollView style={styles.fill} contentContainerStyle={{ padding: space.md, gap: space.md }}>
+        <T color="muted" variant="footnote">{doc.recovery ? "Showing your unsaved draft. Download keeps these edits." : "The formatted view couldn't open. Showing the saved Markdown."}</T>
+        <T selectable>{raw}</T>
+        {!!doc.recovery && !!doc.markdown?.trim() && <>
+          <Button title="Discard draft" variant="danger" disabled={saving} onPress={() => void perform("close", raw, true)} />
+          <T variant="headline">Saved plan</T>
+          <T selectable>{doc.markdown}</T>
+        </>}
+      </ScrollView>}
+      {source && view !== "raw" && <Document ref={handle} source={source} editing={editing} saving={saving} section={target.section ?? -1} dark={dark} fontSize={type.body.fontSize}
         onDraft={async text => {
           if (!active.current || !editing || pending.current) return;
           unsaved.current = text;
           clearTimeout(timer.current);
           timer.current = setTimeout(flush, 350);
-        }} onReady={async () => { if (active.current) setReady(true); }} onRequest={perform} onError={async message => readerFailed(message)}
+        }} onReady={async () => { if (active.current) setView(value => value === "opening" ? "ready" : value); }}
+        onRequest={perform} onError={async () => readerFailed("could not render document")}
         dom={{ useExpoDOMWebView: false, style: { flex: 1, backgroundColor: colors.canvas }, originWhitelist: ["*"], allowFileAccessFromFileURLs: false,
           allowUniversalAccessFromFileURLs: false, setSupportMultipleWindows: false, javaScriptCanOpenWindowsAutomatically: false, dataDetectorTypes: "none",
           onShouldStartLoadWithRequest: request => request.url === "about:blank" || request.url.startsWith("file://") || (__DEV__ && request.url.startsWith("http://")),
-          onContentProcessDidTerminate: () => readerFailed("Reopen the plan reader."), onRenderProcessGone: () => readerFailed("Reopen the plan reader."),
-          onError: () => readerFailed("Could not open the plan reader.") }} />}
+          onContentProcessDidTerminate: () => readerFailed("content process terminated"), onRenderProcessGone: () => readerFailed("renderer exited"),
+          onError: () => readerFailed("load failed") }} />}
     </View>
   </Modal>;
 }

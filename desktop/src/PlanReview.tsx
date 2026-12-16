@@ -29,10 +29,11 @@ export function PlanReaderHost({ chatId, scope, guard, owner, children }: { chat
 
 export function PlanButton({ plan }: { plan: AcceptedPlan }) {
   const open = useContext(Reader)?.open;
+  if (!open || plan.status === "done") return null;
   const Icon = plan.status === "paused" ? CalendarClock : CalendarCheck;
   const label = `Read accepted plan. ${status[plan.status]}`;
-  return open && <button className="plan-float" title={label} aria-label={label} onClick={() => open(plan)}>
-    <Icon className="goal-mark" data-status={plan.status === "done" ? "complete" : plan.status} size={21} />
+  return <button className="plan-float" title={label} aria-label={label} onClick={() => open(plan)}>
+    <Icon className="goal-mark" data-status={plan.status} size={21} />
   </button>;
 }
 
