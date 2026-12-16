@@ -24,9 +24,14 @@ const PENDING = new Set(["created", "pending_approval", "requires_action", "appr
 const ACTIVE = new Set([...PENDING, "filled", "pending_otp"]);
 const INSPECTION_CODES = new Set(["saved_card_only", "duplicate_fields", "invalid_fields", "multiple_submit_buttons", "ambiguous_scope",
   "no_card_fields", "no_token_target", "no_submit_button", "checkout_changed", "order_mismatch", "amount_mismatch",
-  "total_unreadable", "total_mismatch", "cross_site_action", "origin_changed", "frame_origin", "checkout_unverified", "verification_required", "3ds_required"]);
+  "total_unreadable", "total_mismatch", "cross_site_action", "origin_changed", "frame_origin", "frame_unavailable", "checkout_unverified", "verification_required", "3ds_required"]);
 
 import { checkoutHelp } from './browser/checkout-help.mjs';
+function manualStep(handoff) {
+  return JSON.stringify({ status: 'manual_step', handle: handoff.id, submitted: false, ordered: false,
+    message: checkoutHelp(handoff.reason), handoff });
+}
+
 function refuseInspection(state, reason) {
   const code = INSPECTION_CODES.has(reason) ? reason : "checkout_unverified";
   state.wallet.recordAudit({ action: `refused_${code}`, status: "refused", credentialType: state.credentialType, test: state.test });
@@ -289,6 +294,7 @@ export class AgentPayments {
     if (!bridge?.paymentInspect) throw new Error("Update the browser to verify itemized checkout before payment.");
     const result = await bridge.paymentInspect(state.browserDeviceId, {
       tabId: state.tabId, origin: state.tabOrigin, phase, credentialType: state.credentialType,
+      ...(state.localCard && phase !== 'receipt' && { wallet: true, walletTarget: state.walletTarget }),
       ...(phase === "receipt" && { checkoutId: state.order.checkoutId }),
       ...(phase === "review" && state.claim && { claimedOrder: state.claim }),
     }, { signal: phase === "receipt" ? AbortSignal.timeout(8000) : state.controller.signal }).catch(err => {
@@ -303,8 +309,21 @@ export class AgentPayments {
     if (state.localCard) {
       const required = result?.requiredCardFields;
       if (!Array.isArray(required)) throw new Error("Cannot verify the required card fields. Review checkout again.");
-      if (phase === "review") state.requiredCardFields = [...required];
-      else if (JSON.stringify(required) !== JSON.stringify(state.requiredCardFields)) refuseInspection(state, "checkout_changed");
+      const target = result.walletTarget;
+      if (phase === 'review') {
+        if (target) {
+          const { id, processor } = target;
+          if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || typeof processor !== 'string' ||
+              !processor.startsWith('https://') || processor !== checkoutOrigin(processor) || processor === state.tabOrigin) {
+            refuseInspection(state, 'frame_origin');
+          }
+          state.walletTarget = { id, processor };
+        }
+        state.requiredCardFields = [...required];
+      } else if (JSON.stringify(required) !== JSON.stringify(state.requiredCardFields) ||
+          target?.id !== state.walletTarget?.id || target?.processor !== state.walletTarget?.processor) {
+        refuseInspection(state, 'checkout_changed');
+      }
     }
     return checkoutOrder(result, state.tabOrigin, state.credentialType);
   }
@@ -494,7 +513,9 @@ export class AgentPayments {
       return answer;
     }
     const selected = state.sheet.cards.find(c => c.key === context.card);
-    if (context.decision !== "approve" || count !== 3 || !selected) throw new Error("Choose a card in Wallet.");
+    const processor = state.walletTarget?.processor;
+    if (processor && context.processor !== processor) throw new Error('Review the payment site in an updated Wallet before paying.');
+    if (context.decision !== "approve" || count !== (processor ? 4 : 3) || !selected) throw new Error("Choose a card in Wallet.");
     const unavailable = state.sheet.unavailable.get(selected.key);
     if (unavailable) throw new Error(unavailable);
     state.finishReview(selected);
@@ -620,7 +641,7 @@ export class AgentPayments {
       if (sent) return JSON.stringify({status:'uncertain',ordered:false,retry:false,message:'Check Wallet. Do not submit again.'});
       if (!state && source?.tabId && !controller.signal.aborted) {
         const handoff=await offerCheckoutHandoff(this.ws,{...ctx,browserDeviceId:'native',tabId:source.tabId},'checkout_unverified');
-        if (handoff) return JSON.stringify({status:'manual_step',ordered:false,submitted:false,handoff});
+        if (handoff) return manualStep(handoff);
       }
       throw new Error('Shop checkout is unavailable or changed. Review the original checkout. Nothing was submitted.');
     } finally {
@@ -766,7 +787,7 @@ export class AgentPayments {
     } catch (err) {
       const handoff = !state.dispatched && !err?.secretTabProtected && await offerCheckoutHandoff(this.ws, state, err?.code);
       this.#stop(state, "invalid");
-      if (handoff) return JSON.stringify({ status: "manual_step", submitted: false, ordered: false, handoff });
+      if (handoff) return manualStep(handoff);
       throw err;
     } finally {
       this.#creating.delete(controller);
@@ -921,6 +942,7 @@ export class AgentPayments {
     const payload = {
       tabId, origin: tabOrigin, expectedAmount: order.amount, currency: order.currency, ...(!state.manual && { expectedOrder: structuredClone(order) }),
       idempotencyKey: state.journal.idempotencyKey, submit: submit === true,
+      ...(state.localCard && { wallet: true, walletTarget: state.walletTarget }),
       ...(!isCard && { merchantAccountId: order.merchantAccountId }),
     };
     let raw;
@@ -988,7 +1010,7 @@ export class AgentPayments {
       const handoff = !state.plannedCheck && !state.dispatched && !err?.secretTabProtected && await offerCheckoutHandoff(this.ws, state, err?.code);
       if (handoff) {
         this.#stop(state, "invalid");
-        return this.#result(state, { status: "manual_step", handoff });
+        return manualStep(handoff);
       }
       if (state.localCard) {
         this.#stop(state, "invalid");
@@ -1108,6 +1130,16 @@ export class AgentPayments {
       handler: async (args) => {
         checkTurn(this.ws, ctx);
         if (name === "payment_status" || name === "payment_cancel") {
+          if (typeof args.handle === 'string' && args.handle.startsWith('handoff_')) {
+            const working = this.ws.workingTab;
+            const offer = working?.checkout;
+            if (!offer || args.handle !== offer.id || offer.botId !== bot.id || offer.chatId !== chat.id || offer.forkId !== chat.activeFork) {
+              throw new Error('That checkout handoff is no longer active in this chat.');
+            }
+            const canceled = name === 'payment_cancel' && await working.releaseCheckout(offer.id);
+            return JSON.stringify({ handle: offer.id, status: canceled ? 'canceled' : 'manual_step', ordered: false, submitted: false,
+              message: canceled ? 'Take a fresh snapshot of the checkout tab.' : 'Choose Hand back in Screen after private entry.' });
+          }
           for (const id of this.plans.jobs.keys()) {
             const p = this.plans.get(id);
             if (p?.handle !== args.handle || p.botId !== bot.id || p.chatId !== chat.id || p.forkId !== chat.activeFork) continue;
@@ -1150,7 +1182,7 @@ export class AgentPayments {
       tool("payment_profile", "Check saved Wallet contact and address choices before asking for checkout details. For an owner-requested checkout, fill only missing contact or shipping fields in the selected native browser tab. Use the exact HTTPS origin and revision from check. Never submits an order.",
         { action: { type: "string", enum: ["check", "fill"] }, tabId: tabIdSchema, origin: text, revision: { type: "integer", minimum: 0 },
           fields: { type: "string", enum: ["contact", "shipping", "both"] }, addressId: text }, ["action"], args => this.#profile(ctx, args)),
-      tool("payment_status", "Check Link approval or reconcile a merchant receipt. Wait for approval to resume a reviewed checkout. Changed orders need a new review.",
+      tool("payment_status", "Check Link approval, reconcile a merchant receipt or check a manual_step using handoff.id as the handle. Changed orders need a new review.",
         { handle: text, ...waitFields }, ["handle"], (args, state) => {
           if (args.updateAmount !== undefined) {
             this.#stop(state, "invalid");
@@ -1159,7 +1191,7 @@ export class AgentPayments {
           if (["submitted", "uncertain"].includes(state.status)) return this.#reconcile(state, undefined, ctx);
           return this.#poll(state, { ...args, waitForApproval: args.waitForApproval === true });
         }),
-      tool("payment_cancel", "Stop an open checkout and cancel its Link spend request.", { handle: text }, ["handle"], (_, state) => this.#cancel(state)),
+      tool("payment_cancel", "Stop an open checkout and cancel its Link spend request. To withdraw an abandoned manual_step, pass handoff.id as the handle. This cannot end private control.", { handle: text }, ["handle"], (_, state) => this.#cancel(state)),
       tool("payment_fill", "Resume a manually deferred, owner-reviewed checkout on the exact tab. Only a reviewed purchase may submit. Never retry after dispatch.",
         { handle: text, tabId: tabIdSchema, browser: text, submit: { type: "boolean" } }, ["handle", "tabId"], (args, state) => this.#fill(state, args)),
     ];

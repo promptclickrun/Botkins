@@ -694,6 +694,7 @@ export class NativeBrowserEngine {
     await this.ensureStarted(signal);
     const tabs = [];
     for (const tab of this.tabsById.values()) {
+      if (this.checkoutParked?.(tab.id)) continue;
       const version = tab.navigationVersion;
       tabs.push(await this._refreshTabMeta(tab, signal));
       tab.paymentListedVersion = version;
@@ -1537,7 +1538,7 @@ export class NativeBrowserEngine {
           name === "Page.frameNavigated" && !params.frame?.parentId || name === "Page.navigatedWithinDocument")) halt.abort();
     }, { sessionId: tab.sessionId });
     const guard = async (navigated) => {
-      this.checkWorkingStep?.();
+      this.checkWorkingStep?.(tab.id);
       if (navigated) version = tab.navigationVersion;
       if (tab.pendingDialog) throw new Error("Browser dialog opened. Inspect the tab.");
       if (version !== tab.navigationVersion || halt.signal.aborted) throw new Error("Page navigated. Take a new snapshot.");
@@ -1554,7 +1555,7 @@ export class NativeBrowserEngine {
         tabId: tab.id, signal, guard,
         snapshot: () => this._snapshot({ tabId: tab.id, maxChars: args.maxChars }, inner),
         perform: async (action, rest, once) => {
-          this.checkWorkingStep?.();
+          this.checkWorkingStep?.(tab.id);
           const input = { ...rest, tabId: tab.id };
           const opts = { settle: false, signal: inner };
           navigating = action === "navigate";
@@ -1580,7 +1581,7 @@ export class NativeBrowserEngine {
         result.navigated = true;
         result.error = "Page navigated. Inspect the new page before continuing. Do not repeat the action.";
         if (args.snapshot === true) {
-          this.checkWorkingStep?.();
+          this.checkWorkingStep?.(tab.id);
           await settlePage(this.cdp, tab.sessionId, { signal, quietMs: 150 });
           result.snapshot = await this._snapshot({ tabId: tab.id, maxChars: args.maxChars }, signal);
         }

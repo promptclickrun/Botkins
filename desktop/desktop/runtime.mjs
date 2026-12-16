@@ -1630,6 +1630,9 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       const delivery = options?.delivery === "steer" || options?.delivery === "queue" || options?.delivery === "interrupt" ? options.delivery : "default";
       const turn = workspace.submit(id, text, {
         delivery,
+        // asPerson marks direct client input. Never copy ownerInstruction
+        // from message options or accept it from an outside agent.
+        ...(workingTab.checkout && options?.allowScript === true && !from && !options?.author?.memberId && { ownerInstruction: true }),
         attachments: options?.attachments,
         quote: options?.quote,
         mentions: options?.mentions,

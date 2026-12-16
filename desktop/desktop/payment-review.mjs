@@ -75,7 +75,7 @@ export function missingWalletField(required, card) {
   if (required.includes("postalCode") && !card.postalCode?.trim()) return "Add the billing postal code in Wallet or choose another card.";
 }
 
-export function walletReview({ bot, order, currency, amount, requiredCardFields, plan }, review, cards) {
+export function walletReview({ bot, order, currency, amount, requiredCardFields, plan, walletTarget }, review, cards) {
   const money = value => formatMinorUnits(value, currency);
   const choices = cards.map(({ key, entry, cvv }) => {
     const { brand, last4, cardholderName, billingZip } = entry.card;
@@ -102,6 +102,8 @@ export function walletReview({ bot, order, currency, amount, requiredCardFields,
   }
   return {
     review, agent: bot.name, merchant: order.merchantName, origin: order.origin,
+    ...(walletTarget && { processor: walletTarget.processor,
+      disclosures: [`Your card details go to \`${walletTarget.processor}\`. Approve only if you trust this payment site.`] }),
     delivery: plan ? `${order.delivery}\n${plan.notice}` : order.delivery, ...(plan && { scheduled: true }),
     total: `${money(amount)} ${currency.toUpperCase()}`,
     items: order.lineItems.map(item => ({

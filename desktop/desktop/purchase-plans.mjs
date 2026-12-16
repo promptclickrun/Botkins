@@ -68,6 +68,7 @@ export class PurchasePlans {
     const plan = { ...window, id: randomUUID(), version: 1, handle, spendRequestId, surfaceId, runId: s.run.id,
       merchantName: order.merchantName, merchantUrl: order.origin,
       tabId, order, chatId, botId, forkId: s.chat.activeFork, requiredCardFields, checkoutKey: s.journal.checkoutKey,
+      ...(s.walletTarget && { walletTarget: s.walletTarget }),
       termsKey: s.journal.termsKey, cardId: entry.id, updatedAt: entry.updatedAt, cvv: !!cvv };
     this.save(plan);
     return plan.id;
