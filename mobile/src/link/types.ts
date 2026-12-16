@@ -2625,6 +2625,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * "text-watch-v1" (restrict text to the conversations that display replies).
  * "text-versions-v1" (omit unchanged version entries alongside text appends).
  * "widget-wakes-v1" (skip custom widget content pushes when none is installed).
+ * "widget-icons-v1" (optional named Phosphor icon on chat.saveWidget; omit to preserve it).
  * "run-summary-deltas-v1" (incremental visible run summaries with runSummaries: "delta").
  * "chat-summary-deltas-v1" (only the changed chat rows with chatSummaries: "delta", rows without `context`,
  * and a watched chat's context window alone in "context:<chatId>").

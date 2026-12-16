@@ -1,16 +1,28 @@
 import { randomUUID } from "node:crypto";
 import { isOwnerOnlyChat, stripHidden } from "./continuity-guard.mjs";
-import { widgetOptions } from "./link/methods.mjs";
+import { widgetIcon, widgetOptions } from "./link/methods.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { proxyName } from "./mcp-apps.mjs";
 import { MAX_ROUTINES_PER_BOT } from "./routines.mjs";
 import { isToolVerifiedReadOnly } from "./tool-policy.mjs";
 import { successfulReadData } from "./proactive-verifier.mjs";
 import { fallbackStyle, normalizeArt } from "./widget-art.mjs";
+import { applyWidgetIcon, checkPlacedIcon } from "./widget-icon-catalog.mjs";
 
 const kinds = ["agenda", "score", "list", "metric", "groceries"];
 const string = { type: "string" };
 const num = { type: "number" };
+const icon = {
+  type: "object", required: ["name"], additionalProperties: false,
+  description: "Optional offline Phosphor illustration. Give a name like book-open, basket or airplane-tilt. Defaults to duotone, in the first art ring if present or on the right. Keep essential information in text.",
+  properties: {
+    name: { type: "string", description: "Phosphor name in lowercase with hyphens." },
+    weight: { type: "string", enum: ["thin", "light", "regular", "bold", "fill", "duotone"] },
+    position: { type: "string", enum: ["left", "right", "ring"] },
+    size: { type: "integer", minimum: 12, maximum: 96, description: "Preferred width in design units. Clamped to fit." },
+    color: { type: "string", description: "#rrggbb, or omit for the widget accent." },
+  },
+};
 const paint = { anyOf: [string, { type: "object", properties: { colors: { type: "array", items: string, minItems: 2, maxItems: 4 }, angle: num } }] };
 // The phone draws this scene natively behind the widget's text (widget-art.mjs checks it).
 const art = {
@@ -202,7 +214,7 @@ export class HomeWidgets {
     return [tool("render_widget", "Preview a native phone Home Screen widget in this private chat. The person can edit and save it. Use agenda with at/until and optional HTTPS url, local score with two sides, list, groceries with aisle, or metric with a number then optional chart points. Add art for a custom illustrated design. For automatic updates, read a connected source first and supply source (app label), readTool (the exact read-only Botkins tool name) and refresh (the read and mapping instructions, no secrets). Never claim a draft is installed.", {
       title: string, kind: { type: "string", enum: kinds }, items: { type: "array", maxItems: 40, items: item },
       source: string, readTool: string, refresh: string,
-      size: { type: "string", enum: ["small", "medium", "large"] }, style: { type: "string", enum: ["coast", "ink", "meadow", "lilac"] }, art,
+      size: { type: "string", enum: ["small", "medium", "large"] }, style: { type: "string", enum: ["coast", "ink", "meadow", "lilac"] }, art, icon,
     }, ["title", "kind", "items"], (args) => {
       if (!privateChat(this.ws, chat) || !kinds.includes(args.kind)) throw new Error("Choose a supported widget in a private chat.");
       if ((run.cards?.length ?? 0) >= 8) throw new Error("Maximum eight cards per turn");
@@ -215,6 +227,7 @@ export class HomeWidgets {
         showNotes: true, showJoin: kind === "agenda" && items.some(row => row.url), everyMinutes: 0, revision: 0 });
       const card = { id: randomUUID(), replies: [] };
       const widget = { id: card.id, chatId: chat.id, ...options, kind, items, updatedAt: Date.now(), ...(custom && { art: custom }) };
+      if (args.icon !== undefined) applyWidgetIcon(widget, widgetIcon(args.icon));
       if (args.source != null) widget.source = text(this.ws, args.source, 80, "source");
       if (args.refresh != null || args.readTool != null) {
         if (!widget.source || kind === "score") throw new Error("A connected widget needs a source. Scores are local to the phone.");
@@ -246,6 +259,8 @@ export class HomeWidgets {
     if (!options.remove && !before.revision && this.saved.size >= 24) throw new Error("Remove a widget first. You can save 24 per computer.");
     const widget = options.remove ? { ...before, everyMinutes: 0, revision: 0 } : { ...before, ...options,
       title: text(ws, options.title, 60, "title"), revision: Math.max(Date.now(), before.revision + 1) };
+    if (Object.hasOwn(options, "icon")) applyWidgetIcon(widget, options.icon);
+    else if (widget.icon && widget.size !== before.size) checkPlacedIcon(widget);
     const routines = ws.panels.routines;
     const list = routines.list(chat.botId);
     const found = list.find(({ entry }) => entry.widgetId === id);

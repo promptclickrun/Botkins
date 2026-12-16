@@ -304,7 +304,8 @@ test("Home Screen widgets travel from a preview to the paired phone only after o
   ws.active.delete(chat.id);
   const card = run.cards[0];
   const method = "chat.saveWidget";
-  const change = { title: "Work", style: "ink", size: "large", showNotes: false, showJoin: false, revision: 0, everyMinutes: 0 };
+  const change = { title: "Work", style: "ink", size: "large", showNotes: false, showJoin: false, revision: 0, everyMinutes: 0,
+    icon: { name: "calendar", weight: "bold", position: "left" } };
   const args = [chat.id, card.id, change];
   assert.equal(ws.snapshot().homeWidgets.length, 0);
   for (const context of [{}, { principal: { kind: "member", memberId: "m" } }, { principal: { kind: "owner" }, gadget: true }, { principal: { kind: "owner" }, browser: true }]) {
@@ -319,6 +320,8 @@ test("Home Screen widgets travel from a preview to the paired phone only after o
   t.after(() => phone.stop());
   assert.deepEqual(await phone.call(method, ...args), { id: card.id, title: "Work" });
   const [widget] = linkBackend.snapshot().homeWidgets;
+  assert.deepEqual(widget.icon, change.icon);
+  assert.ok(widget.iconPaths[0].d.startsWith("M "));
   assert.deepEqual(widget.items, [{ label: meeting.label, at: meeting.at, until: meeting.until }]);
   assert.ok(widget.revision > 0);
   await assert.rejects(phone.call(method, ...args), /changed/);

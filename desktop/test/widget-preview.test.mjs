@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { widgetOptions, widgetSample, widgetSettings } from "../src/shared/widgetPreview.ts";
+import { widgetArtwork, widgetOptions, widgetSample, widgetSettings } from "../src/shared/widgetPreview.ts";
+import { artLayout } from "../src/shared/widgetArt.ts";
 
 const now = 1_800_000_000_000;
 const widget = {
@@ -48,4 +49,28 @@ test("grocery rows are grouped by aisle and capped without changing the chat's i
   const { rows } = widgetSample(groceries, widgetOptions(groceries), now);
   assert.deepEqual(rows.map(({ label, aisle }) => [label, aisle]), [["1", "Bakery"], ["2", undefined], ["0", "Produce"]]);
   assert.equal(items[0].label, "0");
+});
+
+test("icon previews use the saved paths without sending them back or changing the original ring", () => {
+  const art = { box: [340, 160], anchor: "right", fit: "cover", reserve: { side: "right", fraction: 0.4 },
+    layers: [{ type: "ring", cx: 272, cy: 80, r: 56, stroke: "#6842a5", width: 8, max: 24, bind: "first" }] };
+  const goal = { ...widget, kind: "metric", title: "Reading", items: [{ label: "Books", value: 18 }], art,
+    icon: { name: "book-open", position: "ring", weight: "duotone", color: "#573788", size: 48 },
+    iconPaths: [{ d: "M 0 0 L 256 256 Z", opacity: 0.2 }, { d: "M 128 128 L 256 128 Z" }] };
+  const options = widgetOptions(goal);
+  assert.ok(!("icon" in options) && !("iconPaths" in options));
+  const preview = widgetSample(goal, options, now).art;
+  assert.match(preview.svg, /d="M 248 56 L 296 104 Z" fill="#573788".*opacity="0.2"/);
+  assert.match(preview.svg, /d="M 272 80 L 296 80 Z"/);
+  assert.match(preview.svg, /A 56 56 0 1 1/);
+  assert.equal(preview.reserve.right, 144);
+  for (const size of ["small", "large"]) {
+    const square = widgetSample(goal, { ...options, size });
+    const scene = widgetArtwork(goal, { ...options, size });
+    const { x, scale } = artLayout(scene, square.size.width, square.size.height);
+    const ring = scene.layers[0];
+    assert.ok(x + (ring.cx - ring.r - ring.width / 2) * scale >= square.size.width - square.art.reserve.right);
+  }
+  assert.equal(art.layers.length, 1);
+  assert.doesNotMatch(widgetSample({ ...goal, icon: null }, options).art.svg, /#573788/);
 });

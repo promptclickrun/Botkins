@@ -5,6 +5,7 @@
     "strict": true,
     "allowImportingTsExtensions": true,
     "paths": {
+      "fflate": ["./node_modules/fflate"],
       "@/*": [
         "./src/*"
       ],

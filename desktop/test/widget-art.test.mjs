@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { ART_LIMITS, contrast, fallbackStyle, normalizeArt, normalizePath } from "../desktop/widget-art.mjs";
 import { artLayout, artSvg, ringArc, ringShare } from "../src/shared/widgetArt.ts";
-import { widgetOptions, widgetSample } from "../src/shared/widgetPreview.ts";
+import { widgetArtwork, widgetOptions, widgetSample } from "../src/shared/widgetPreview.ts";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 
@@ -120,4 +120,73 @@ test("render_widget saves checked art and sends it to the phone", async t => {
   ws.panels.widgets.save(chat.id, card.id, { ...widgetOptions(card.widget) }, "owner");
   const [saved] = ws.snapshot().homeWidgets;
   assert.deepEqual(saved.art, card.widget.art, "the phone gets the art");
+});
+
+test("a named icon resolves to local paths and never accepts arbitrary drawing data through settings", async t => {
+  const ws = new Workspace(join(tempDir(t), "data"), fakeClient().client, () => {});
+  const bot = ws.bot("pip");
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "icon", botId: bot.id, chatId: chat.id, time: Date.now(), steps: [] };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  ws.state.runs.unshift(run);
+  t.after(() => ws.active.delete(chat.id));
+  const render = ws.panels.tools(bot, chat, run, task).find(tool => tool.name === "render_widget");
+  const input = { title: "Reading", size: "medium", kind: "metric", items: [{ label: "Books", value: 18 }] };
+  for (const icon of [{ name: "reading" }, { name: "../book" }, { name: "book", weight: "huge" },
+    { name: "book", size: 97 }, { name: "book", color: "#zzz" }, { name: "book", position: "ring" }, { name: "book", d: "M 0 0 Z" }]) {
+    assert.throws(() => render.handler({ ...input, icon }), /icon|Phosphor/i);
+  }
+  const full = Array.from({ length: 48 }, () => ({ type: "circle", cx: 20, cy: 20, r: 1, fill: "#ffffff" }));
+  assert.throws(() => render.handler({ ...input, icon: { name: "book" }, art: { layers: full } }), /layers|art/i);
+  await render.handler({ ...input, icon: { name: "book-open" }, art: { reserve: scene.reserve, layers: [scene.layers[0]] } });
+  assert.equal(run.cards.length, 1);
+  const [card] = run.cards;
+  assert.deepEqual(card.widget.icon, { name: "book-open", weight: "duotone", position: "ring" });
+  assert.equal(card.widget.iconPaths[0].opacity, 0.2);
+  const save = change => ws.panels.widgets.save(chat.id, card.id, { ...widgetOptions(card.widget), ...change }, "owner");
+  assert.throws(() => save({ iconPaths: [] }), /settings/);
+  assert.throws(() => save({ icon: { name: "bad-name" } }), /Phosphor/);
+  save({ icon: { name: "books", weight: "bold", color: "#ac2261", size: 36, position: "ring" } });
+  save({ title: "Older client" });
+  const [saved] = ws.snapshot().homeWidgets;
+  assert.equal(saved.icon.name, "books");
+  assert.equal(saved.iconPaths.length, 1);
+  assert.match(widgetSample(saved, widgetOptions(saved)).art.svg, /#ac2261/);
+  save({ icon: null });
+  const [cleared] = ws.snapshot().homeWidgets;
+  assert.ok(!cleared.icon && !cleared.iconPaths);
+  assert.deepEqual(cleared.art, saved.art);
+});
+
+test("render_widget and size-only saves budget the placed icon and text reserve before publishing", async t => {
+  const ws = new Workspace(join(tempDir(t), "data"), fakeClient().client, () => {});
+  const bot = ws.bot("pip");
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "icon-size", botId: bot.id, chatId: chat.id, time: Date.now(), steps: [] };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  ws.state.runs.unshift(run);
+  t.after(() => ws.active.delete(chat.id));
+  const render = ws.panels.tools(bot, chat, run, task).find(tool => tool.name === "render_widget");
+  const input = { title: "Reading", kind: "metric", items: [{ label: "Books", value: 2 }], size: "medium", style: "lilac" };
+  const icon = { name: "gear", weight: "duotone", position: "right" };
+  const art = count => {
+    const path = { type: "path", fill: "#234567", d: "M 0 0" + " C 100.22 122.32 133.32 134.32 112.32 123.32".repeat(count) };
+    return { layers: [path, path] };
+  };
+  // The original paths fit, but the positioned drawing with its reserve is too large.
+  assert.throws(() => render.handler({ ...input, art: art(88), icon }), /12 KB/);
+  assert.equal(run.cards?.length ?? 0, 0);
+  await render.handler({ ...input, art: art(87) });
+  const [card] = run.cards;
+  const save = changes => ws.panels.widgets.save(chat.id, card.id, { ...widgetOptions(card.widget), ...changes }, "owner");
+  save({ icon });
+  const [saved] = ws.snapshot().homeWidgets;
+  assert.ok(Buffer.byteLength(JSON.stringify(widgetArtwork(saved))) <= ART_LIMITS.bytes);
+  assert.ok(Buffer.byteLength(JSON.stringify(widgetArtwork(saved, { ...saved, size: "large" }))) > ART_LIMITS.bytes);
+  assert.throws(() => save({ size: "large" }), /12 KB/);
+  assert.deepEqual(ws.snapshot().homeWidgets[0], saved, "a rejected resize leaves the widget unchanged");
+  save({ size: "large", icon: null });
+  assert.equal(ws.snapshot().homeWidgets[0].size, "large");
 });

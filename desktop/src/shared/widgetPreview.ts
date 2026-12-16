@@ -1,7 +1,9 @@
-import type { WidgetDraft, WidgetOptions } from "./homeWidgets";
-import { artPalette, artReserve, artSvg } from "./widgetArt.ts";
+import type { HomeWidget, WidgetDraft, WidgetOptions } from "./homeWidgets";
+import { artPalette, artReserve, artSvg, type WidgetArt } from "./widgetArt.ts";
+import { placedArtwork } from "./generated/widget-geometry.mjs";
 
 export const widgetCapability = "home-widgets-v1";
+export const widgetIconCapability = "widget-icons-v1";
 export const widgetNameLimit = 60;
 export const widgetSizes = [
   { value: "small", label: "Small", width: 170, height: 170, lines: 3 },
@@ -54,9 +56,18 @@ function stamp(ms: number, now: number) {
   return date.toDateString() === new Date(now).toDateString() ? time : `${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
 }
 
+// The chat preview and both native snapshots use the same drawing. Leave the original art
+// untouched so changing or clearing an icon never accumulates paths on top of the last one.
+export function widgetArtwork(widget: HomeWidget, options: WidgetOptions = widget): WidgetArt | undefined {
+  const { icon, iconPaths, art } = widget;
+  if (!icon || !iconPaths?.length) return art;
+  return placedArtwork(art, icon, iconPaths, options.size, widgetStyles[options.style].accent);
+}
+
 export function widgetSample(widget: WidgetDraft, options: WidgetOptions, now = Date.now()) {
   const size = widgetSizes.find(s => s.value === options.size)!;
-  const { kind, items, updatedAt, art } = widget;
+  const { kind, items, updatedAt } = widget;
+  const art = widgetArtwork(widget, options);
   // Custom art brings its own colors; the style stays what an older app draws instead.
   const palette = artPalette(art, widgetStyles[options.style]);
   const small = size.value === "small";

@@ -8,6 +8,7 @@ import { inboxDay } from "../../../desktop/src/shared/inboxUpdates";
 import { activityLabel, type AvatarState, botActivity, chatActivity } from "./sessionActivity";
 import type { QuietLive } from "./store";
 import type { HomeWidget } from "../../../desktop/src/shared/homeWidgets";
+import { widgetArtwork } from "../../../desktop/src/shared/widgetPreview";
 
 /** A Botkin as a widget draws it. `state` is the avatar's state (sessionActivity.ts); `label` its words, else the role. */
 export type WidgetBot = {
@@ -237,6 +238,18 @@ export function ownChats(chats: ChatSummary[], botIds: string[]): Map<string, Ch
   return own;
 }
 
+// Snapshots also run for unrelated chat changes. Only compose the paths on a new widget object.
+const drawings = new WeakMap<HomeWidget, HomeWidget>();
+export function nativeWidget(widget: HomeWidget): HomeWidget {
+  if (!widget.icon || !widget.iconPaths?.length) return widget;
+  const cached = drawings.get(widget);
+  if (cached) return cached;
+  const { icon, iconPaths, ...rest } = widget;
+  const drawn = { ...rest, art: widgetArtwork(widget) };
+  drawings.set(widget, drawn);
+  return drawn;
+}
+
 /** One computer's part of the snapshot. */
 export function computerPart({ name, bots, chats, runs, live, defaultProvider, models, usage, look, now, panels, widgets }: Input): WidgetComputer {
   const latest = latestRuns(runs);
@@ -301,7 +314,7 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
     ...(usage?.items && { usage: usage.items, ...(usage.fetchedAt && { usageAt: secs(usage.fetchedAt) }) }),
     models: names,
     ...(panels?.length && { panels }),
-    ...(widgets?.length && { widgets }),
+    ...(widgets?.length && { widgets: widgets.map(nativeWidget) }),
   };
 }
 

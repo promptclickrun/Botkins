@@ -6,3 +6,5 @@ release/
 .DS_Store
 test-results/
 .*-smoke-*/
+src/shared/generated/widget-icons.json
+src/shared/generated/widget-geometry.mjs
