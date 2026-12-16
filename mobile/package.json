@@ -12,6 +12,7 @@
     }
   },
   "scripts": {
+    "prepare": "node ../desktop/scripts/build-widget-icons.mjs",
     "start": "expo start",
     "ios": "expo run:ios",
     "android": "expo run:android",
@@ -27,6 +28,7 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
+    "@phosphor-icons/core": "2.1.1",
     "@react-native-community/datetimepicker": "9.2.1",
     "@react-native-masked-view/masked-view": "0.3.2",
     "@react-native-menu/menu": "^2.2.0",

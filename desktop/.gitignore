@@ -6,3 +6,4 @@ release/
 .DS_Store
 test-results/
 .*-smoke-*/
+src/shared/generated/widget-icons.json

@@ -10,7 +10,16 @@ export type WidgetItem = {
   aisle?: string;
 };
 
+export type WidgetIcon = {
+  name: string;
+  weight: "thin" | "light" | "regular" | "bold" | "fill" | "duotone";
+  position: "left" | "right" | "ring";
+  color?: string;
+  size?: number;
+};
+
 export type WidgetOptions = {
+  icon?: WidgetIcon | null;
   title: string;
   size: "small" | "medium" | "large";
   style: "coast" | "ink" | "meadow" | "lilac";
@@ -32,6 +41,8 @@ export type HomeWidget = WidgetOptions & {
   stale?: boolean;
   /** Custom artwork (widget-art.mjs). An app without it draws `style`. */
   art?: WidgetArt;
+  /** Host-normalized glyph. Only `icon`, never paths, is sent back on save. */
+  iconPaths?: { d: string; opacity?: number }[];
 };
 
 export type WidgetDraft = HomeWidget & { refresh?: string; readTool?: string };
