@@ -15,9 +15,12 @@
 //
 // An update unpacks the new version beside the old one, points `current` at it in one step,
 // restarts the service and watches it for a while. If the new one doesn't stay up, `current` goes
-// back to the old version and that one is started again. The old version stays on disk.
+// back to the old version and that one is started again. The old version stays on disk, so a
+// later look can still go back to it; once the new one has stayed up, every version older than
+// that one is taken away (`pruneVersions`), so updates don't fill the disk.
 import { execFile, execFileSync } from "node:child_process";
-import { closeSync, constants, createWriteStream, existsSync, fsyncSync, lstatSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, createWriteStream, existsSync, fsyncSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -202,6 +205,43 @@ function rootOwned(path) {
   if (found) throw Object.assign(new Error(notRootOwnedWords(found, path)), { code: "INSTALL_FOLDER" });
 }
 
+/**
+ * Takes away every installed version in `installRoot` but the ones named in `keep` (folder
+ * names). Only real folders named like a version are touched: `current`, a symlink, anything
+ * else in the folder and whatever `current` points at all stay. A folder that can't be removed
+ * is left and named in `failed`; this never throws, since an update that went well is not
+ * undone by old files that wouldn't go.
+ * @returns { removed: [folder names], failed: [folder names] }
+ */
+export async function pruneVersions(installRoot, keep) {
+  const removed = [];
+  const failed = [];
+  let inUse = null;
+  try {
+    inUse = basename(realpathSync(join(installRoot, "current")));
+  } catch {
+    // Without a `current` to read, nothing can be told apart from the version in use: nothing goes.
+    return { removed, failed };
+  }
+  let names;
+  try {
+    names = readdirSync(installRoot);
+  } catch {
+    return { removed, failed };
+  }
+  for (const name of names) {
+    if (!FOLDER.test(name) || keep.includes(name) || name === inUse) continue;
+    try {
+      if (!lstatSync(join(installRoot, name)).isDirectory()) continue;
+      await rm(join(installRoot, name), { recursive: true, force: true });
+      removed.push(name);
+    } catch {
+      failed.push(name);
+    }
+  }
+  return { removed, failed };
+}
+
 /** Downloads a release's tarball and its signed checksums into `dir`. */
 export async function download({ version, name, dir, fetcher = fetch, base = RELEASES }) {
   for (const file of [name, "SHA256SUMS", "SHA256SUMS.asc"]) {
@@ -327,6 +367,9 @@ export async function switchTo({ archive, installRoot, version, platform = proce
         await new Promise((done) => setTimeout(done, pollMs));
       }
     }
+    // The new version is up and has stayed up: only it and the one before it are kept. This
+    // comes after the restart and the watch, so it never holds the service back from starting.
+    await pruneVersions(installRoot, [top, basename(prior)]);
     return { version, folder: target, previous: priorVersion, ...(problem && { note: problem + " On the computer, `botkins doctor` says what to do." }) };
   } catch (error) {
     if (switched) {
