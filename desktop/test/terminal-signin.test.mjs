@@ -415,7 +415,7 @@ async function plugin(t, names) {
   const folder = join(env.dir, "signs");
   env.write(join(folder, "plugin.json"), { name: "signs", version: "1.0.0" });
   env.write(join(folder, ".mcp.json"), { mcpServers: Object.fromEntries(names.map((name) => [name, { type: "http", url: env.remote.url, oauth: true }])) });
-  assert.equal((await env.botkins(["plugins", "add-folder", folder])).exit, 0);
+  assert.equal((await env.botkins(["plugins", "add-folder", folder, "--all-bots"])).exit, 0);
   assert.equal((await env.botkins(["plugins", "enable", "signs"])).exit, 0);
   return env;
 }
@@ -481,7 +481,7 @@ test("a plugin that has no tool that signs in says so", { skip }, async (t) => {
   const folder = join(dir, "plain");
   write(join(folder, "plugin.json"), { name: "plain", version: "1.0.0" });
   write(join(folder, ".mcp.json"), { mcpServers: { open: { type: "http", url: "https://open.example.test/mcp" } } });
-  assert.equal((await botkins(["plugins", "add-folder", folder])).exit, 0);
+  assert.equal((await botkins(["plugins", "add-folder", folder, "--all-bots"])).exit, 0);
   assert.match((await botkins(["plugins", "sign-in", "plain", "--start"])).err, /plain has no tool that signs in\./);
 });
 
