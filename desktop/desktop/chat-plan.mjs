@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { marked } from "marked";
 import { writeAtomic } from "./atomic-write.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { supportsGoal } from "./chat-goals.mjs";
@@ -31,6 +31,8 @@ function documentText(ws, chat, ref) {
 function outline(markdown) {
   if (typeof markdown !== "string" || !markdown.trim() || Buffer.byteLength(markdown) > PLAN_DOCUMENT_BYTES)
     throw new Error("The plan must contain text and fit in 128 KB.");
+  // Phone-only installs also load the card dispatcher, but only the host parses documents.
+  const { marked } = createRequire(import.meta.url)("marked");
   let title;
   const sections = [];
   marked.walkTokens(marked.lexer(markdown), token => {
