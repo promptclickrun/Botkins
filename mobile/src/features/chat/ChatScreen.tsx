@@ -43,7 +43,7 @@ import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/feature
 import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { chatDockRoom, dockGap } from "@/ui/shape";
-import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, slopFor, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, hasGlass, IconButton, LinkBanner, Loading, radius, slopFor, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
@@ -65,7 +65,7 @@ import { ScrollTimeline } from "./ScrollTimeline";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
 import { GroupFace } from "./bits";
 import { ImageGenRow } from "./ImageGenRow"; // Image generation mount
-import { arrived, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
+import { arrived, type DraftMention, goalIntent, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
 import { formatTypingLabel, myPlace, myself, OWNER } from "./people";
 import { messagePinKey } from "./messagePins";
@@ -232,6 +232,8 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const diff = useChangeCounts(project?.id, chat.folder ?? project?.folder);
   const files = useFilesMenu(chat.id); // Files mount
   const [open, setOpen] = useState(false);
+  const grouped = !!onGoal && !!chat.chatGoal;
+  const ringOut = grouped ? -space.xs : RING_OUT;
   const actions = [
     // The project's uncommitted changes lead, as their counts: a green +added and a red −removed (a menu row takes one color per image, so each count is its own).
     ...(project?.folder ? [changesAction(diff, colors)] : []),
@@ -288,11 +290,10 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     />}
     <Tap onPress={() => setOpen(true)} hitSlop={slopFor(round ?? 44)} accessibilityRole="button" accessibilityLabel={"Chat options" + (used !== undefined ? ", context " + used + "% used" : "")}>
       {round ? (
-        <View style={{ width: round, height: round }}>
-          <Glass interactive style={{ width: round, height: round, borderRadius: round / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-            <Ellipsis size={Math.round(round * 0.5)} color={colors.ink} strokeWidth={2.2} />
-          </Glass>
-          {used !== undefined && <ContextRing size={round + 2 * RING_OUT} percent={used} style={{ position: "absolute", left: -RING_OUT, top: -RING_OUT }} />}
+        <View style={{ width: round, height: round, alignItems: "center", justifyContent: "center" }}>
+          {!grouped && <Glass interactive style={[StyleSheet.absoluteFill, { borderRadius: round / 2, overflow: "hidden" }]} />}
+          <Ellipsis size={Math.round(round * 0.5)} color={colors.ink} strokeWidth={2.2} />
+          {used !== undefined && <ContextRing size={round + 2 * ringOut} percent={used} style={{ position: "absolute", left: -ringOut, top: -ringOut }} />}
         </View>
       ) : (
         <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
@@ -1055,21 +1056,21 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const typed = value.trim();
     // Expand picked pull requests into links without moving them in the prompt.
     const composed = withRail(typed, fromComposer ? options?.refs : undefined);
-    if (fromComposer && /^\/goal(?:\s|$)/i.test(composed) && openGoal) {
+    const intent = fromComposer && goalIntent(composed);
+    if (intent && openGoal) {
       if (options?.attachments?.length || options?.mentions?.length || pinned || quote) {
         showToast("Send attachments and quoted messages separately from /goal.", "error");
         return Promise.resolve(false);
       }
-      if (/^\/goal(?:\s+(?:clear|stop))?$/i.test(composed)) {
+      if (intent === "manage") {
         clearSentDraft(true);
         openGoal();
         return Promise.resolve(true);
       }
-      if (/^\/goal\s+(?:pause|resume)$/i.test(composed)) {
+      if (intent === "pause" || intent === "resume") {
         const goal = chat?.chatGoal;
         if (!goal) { showToast("This chat has no goal.", "error"); return Promise.resolve(false); }
-        const action = /pause$/i.test(composed) ? "pause" : "resume";
-        return attempt(api.changeChatGoal(chatId, { action, expected: goal.revision }).then(() => true)).then(ok => {
+        return attempt(api.changeChatGoal(chatId, { action: intent, expected: goal.revision }).then(() => true)).then(ok => {
           if (ok && draftStore.getState() === value) clearSentDraft(true);
           return !!ok;
         });
@@ -1386,12 +1387,14 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
   const menu = <ChatMenu onGoal={openGoal} simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar || compactSheet ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+  // UIKit already provides one shared glass background for a native header item.
+  const groupMenu = (controls: ReactNode) => goalButton && (bar || paneId || sheet || !hasGlass()) ? (
+    <Glass style={{ flexDirection: "row", alignItems: "center", borderRadius: radius.pill }}>{controls}</Glass>
+  ) : controls;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}
-      {goalButton}
-      {viewsButton}
-      {menu}
+      {groupMenu(<>{goalButton}{viewsButton}{menu}</>)}
     </View>
   );
   const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} docked={docked} />;
@@ -1414,7 +1417,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {bar ? (
         // The first tab draws the whole bar: its row of bots is the chat's title there.
         bar({
-          menu: goalButton ? <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}><Glass interactive style={{ borderRadius: radius.pill }}>{goalButton}</Glass>{menu}</View> : menu,
+          menu: groupMenu(<>{goalButton}{menu}</>),
           hasGoal: !!goalButton,
           tucked, onOpen: viewport.latest.openCarousel,
         })

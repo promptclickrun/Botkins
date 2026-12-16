@@ -23,6 +23,22 @@ function chatOptions() {
   }).ChatOptions;
 }
 
+test("chat goal actions open from the first menu and stay out of More", async t => {
+  const ChatOptions = chatOptions();
+  const picks: string[] = [];
+  const render = (title: string) => el(ChatOptions, { actions: [{ id: "goal", title }, { id: "rename", title: "Rename" }],
+    started: true, onClose() {}, onPick: (id: string) => picks.push(id) });
+  const { root, unmount } = await mount(render("Start goal"));
+  t.after(unmount);
+  const press = (title: string) => act(async () => root.root.findByProps({ title }).props.onPress());
+  await press("Start goal");
+  await act(async () => root.update(render("Manage goal")));
+  await press("Manage goal");
+  assert.deepEqual(picks, ["goal", "goal"]);
+  await press("More");
+  assert.deepEqual(root.root.findAllByType("Row").map(row => row.props.title), ["Back", "Rename"]);
+});
+
 test("More replaces chat options, backs up one level and dismisses the entire sheet on an outside tap", async (t) => {
   const ChatOptions = chatOptions();
   const picked: string[] = [];

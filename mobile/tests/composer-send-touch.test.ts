@@ -253,6 +253,44 @@ test("picking an external agent inserts a leading Inbox address, never a record 
   assert.equal(current, "@Gus ");
 });
 
+test("typed /goal opens the sheet, including before destructive actions, without consuming objectives", () => {
+  for (const text of ["/goal", " /GOAL  Stop ", "/goal clear"]) assert.equal(compose.goalIntent(text), "manage");
+  assert.equal(compose.goalIntent("/goal pause"), "pause");
+  assert.equal(compose.goalIntent("/goal resume"), "resume");
+  assert.equal(compose.goalIntent("/goal stop the layout jump\nLeave the buttons visible."), "start");
+  assert.equal(compose.goalIntent("/goals"), null);
+});
+
+test("picking /goal opens the sheet once and preserves an inline objective for Send", async t => {
+  const goal = { name: "/goal", command: "goal", kind: "Command", source: "Botkins" };
+  const { slashOptions } = phoneModule("../src/features/chat/Suggestions", {
+    "lucide-react-native": iconProxy, "react-native": { StyleSheet: {} }, "react-native-gesture-handler": {},
+    "./compose": compose, "@/state/link": { api: {} }, "@/ui": {},
+  });
+  const { ComposerMod } = loadComposer({ suggestions: { useCatalog: () => ({ items: [goal] }), slashOptions } });
+  const { createStore } = await import("zustand");
+  const draft = createStore<string>(() => "");
+  const onGoal = t.mock.fn();
+  const onSend = t.mock.fn(async (_text: string) => true);
+  const screen = await mount(el(ComposerMod.ComposerWithDraft, {
+    draft, chatId: "goal", botId: "test", bots: new Map(), inputRef: createRef(),
+    model: { name: "Model" }, keyboardProgress: { value: 1 }, onGoal, onSend,
+  }));
+  t.after(screen.unmount);
+  const input = () => screen.root.root.findByProps({ testID: "composer-input" });
+  await act(async () => input().props.onFocus());
+  await act(async () => input().props.onChangeText("/go"));
+  const menu = screen.root.root.findByType("SuggestionList" as never).props;
+  await act(async () => menu.onPick(menu.options.find((item: { slashCommand?: string }) => item.slashCommand === "goal")));
+  assert.equal(draft.getState(), "");
+  assert.equal(onGoal.mock.callCount(), 1);
+  assert.equal(onSend.mock.callCount(), 0);
+  await act(async () => input().props.onChangeText("/goal Keep my place in chat"));
+  await act(async () => screen.root.root.findByProps({ testID: "composer-send" }).props.onPress());
+  assert.equal(onGoal.mock.callCount(), 1);
+  assert.equal(onSend.mock.calls[0].arguments[0], "/goal Keep my place in chat");
+});
+
 test("typed and picked skills share one native run, offer options and delete in one edit", async t => {
   const alarm = { name: "alarm", command: "alarm", kind: "Skill", options: [{ name: "at", hint: "<time>", description: "Schedule" }] };
   const { ComposerMod } = loadComposer({ suggestions: {
