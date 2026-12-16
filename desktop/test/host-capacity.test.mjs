@@ -300,3 +300,29 @@ test('this computer answers each reading with a number', { skip: !['darwin', 'li
   assert.equal(typeof hot(), 'boolean');
   assert.ok(hostCores() >= 1);
 });
+
+test('a waiting reply says why, and checkpoints slow down while the main thread is busy', t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'host-capacity-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ws = new Starter(dir, fakeClient(async () => ({ data: { content: 'ok' } })).client, () => {});
+  t.after(() => ws.close());
+  const task = {};
+  ws.agentWork.waiting.set(task, { lane: 'turn' });
+  try {
+    assert.equal(ws.turnIntent(task), 'Waiting for host capacity');
+    ws.agentWork.signal = { name: 'memory', level: 2 };
+    assert.equal(ws.turnIntent(task), 'Waiting for host capacity: memory is low');
+    ws.agentWork.signal = { name: 'main thread', level: 1 };
+    assert.equal(ws.turnIntent(task), 'Waiting for host capacity: Botkins is busy');
+  } finally {
+    ws.agentWork.waiting.delete(task);
+  }
+  const delays = [];
+  t.mock.method(globalThis, 'setTimeout', (fn, ms) => { delays.push(ms); return { unref() {} }; });
+  ws.saveSoon();
+  ws.saveTimer = null;
+  ws.agentWork.signal = null;
+  ws.saveSoon();
+  ws.saveTimer = null;
+  assert.deepEqual(delays.slice(-2), [2000, 750]);
+});

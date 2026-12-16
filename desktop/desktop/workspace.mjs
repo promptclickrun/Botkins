@@ -409,6 +409,14 @@ function recordToolProgress(task, { type, data }) {
 
 /** How long the turn's hot path waits to write the state (Workspace.saveSoon). */
 const SAVE_SOON_MS = 750;
+/** The same while the main thread, which answers the phone link, is busy (desktop/agent-work.mjs). Streaming is not delayed. */
+const SAVE_SOON_BUSY_MS = 2000;
+/** Why a turn waits for room (desktop/agent-work.mjs), when the reason is not only that the limit is full. */
+const waitingWords = {
+  memory: "Waiting for host capacity: memory is low",
+  "main thread": "Waiting for host capacity: Botkins is busy",
+  cpu: "Waiting for host capacity: the processor is busy",
+};
 /** How many bots get their last chat opened ahead at launch (Workspace.warmRecent). */
 const LAUNCH_WARM_BOTS = 4;
 /** The harnesses Botkins hands a plugin's MCP servers and hooks to. The others get its skills only. */
@@ -1184,7 +1192,7 @@ export class Workspace {
       this.saveTimer = null;
       unsaved.delete(this);
       if (this.artifacts.revision !== artifactRevision) this.notify();
-    }, SAVE_SOON_MS);
+    }, this.agentWork.signal?.name === "main thread" ? SAVE_SOON_BUSY_MS : SAVE_SOON_MS);
     this.saveTimer.unref?.();
     unsaved.add(this);
     if (!exitHooked) {
@@ -1375,7 +1383,7 @@ export class Workspace {
    */
   turnIntent(task) {
     if (!task) return "";
-    if (this.agentWork.waiting.has(task)) return "Waiting for host capacity";
+    if (this.agentWork.waiting.has(task)) return waitingWords[this.agentWork.signal?.name] ?? "Waiting for host capacity";
     if (task.retryReason === "payload" || (task.run?.recovery?.payloadStage && !task.stream)) return "Compacting conversation";
     if (task.retryReason === "filter" || task.retryReason === "failover") return "Trying another model";
     if (task.retry || (task.run?.recovery?.retried && !task.stream)) return "Retrying connection";
