@@ -47,6 +47,8 @@ Prefer `ApprovalCard` or `QuestionCard` for a decision. Use `ActionRow` for expl
 
 `shared/proactiveCard.ts` projects a proactive chat message or Feed item into a local A2UI surface. The heading, optional deadline, body, links and “Why this appeared” scroll together. Both agent replies, **Not Now** and the **Discuss** bubble stay outside that scroller. Only the recipient can choose a stored action. A discussion opens a draft and leaves the recommendation unanswered.
 
+The native controls and A2UI replies share one pending action and one error message. Ignore a second tap before showing a sending state. Starting a different action clears the previous error. In Unified mode, wait for the source computer’s permissions before offering a reply or discussion.
+
 ## In-Place Mutation Loop
 
 When a user clicks an action button on a surface or background progress advances, bots update the existing card by reusing its `surfaceId` with `updateDataModel` or `updateComponents` instead of calling `createSurface` to emit a duplicate card.

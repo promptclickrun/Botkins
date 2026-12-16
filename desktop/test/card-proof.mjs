@@ -259,8 +259,20 @@ for (const offer of ["Read notice", undefined]) {
   const card = p.locator(".board-detail .proactive-card");
   await card.waitFor();
   assert.equal(await btn("Discuss").count(), 1);
+  if (offer) {
+    await p.evaluate(() => {
+      const original = window.botkins.proactiveAct;
+      window.botkins.proactiveAct = async () => {
+        window.botkins.proactiveAct = original;
+        throw Error("Failed to open the work chat");
+      };
+    });
+    await btn(offer).click();
+    await card.getByText("Failed to open the work chat").waitFor();
+  }
   await btn("Discuss").click();
   assert.deepEqual(await p.evaluate(() => [window.events, window.accepted]), [[["demo", false, "feed-note"]], []]);
+  assert.equal(await card.getByRole("alert").count(), 0, "Discuss clears an earlier failed reply");
   await btn("Why this appeared").click();
   await card.getByText("Your hold expires soon.").waitFor();
   assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
