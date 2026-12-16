@@ -23,6 +23,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
+import { COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall, requiresComputerUseModelCapability } from "./link/settings-sync.mjs";
 import { MAX_CALL, safeName } from "./link/uploads.mjs";
 import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
 import { DIALOG_CALLS, LOCAL_ONLY, OWNER_ONLY, ownerAnswer, ownerArgs, ownerRoute, updateHost } from "./owner-calls.mjs";
@@ -1333,6 +1334,8 @@ export class RemoteHosts {
     const parts = slot ? slot.parts : this.current === hostId ? this.parts : null;
     const state = slot ? slot.state : this.current === hostId ? this.state : "offline";
     if (!client || !parts) throw new Error(host.name + " is not connected right now.");
+    if (["saveSkill", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall", "saveMcpServer", "importMcpServers", "mcpCatalog.add"].includes(name) &&
+        args.some(arg => arg?.bots !== undefined) && !parts.meta?.capabilities?.includes("install-bots-v1")) throw new Error(updateHost(host.name));
     const stillActive = () => (slot ? this.pool.get(hostId)?.client === client : this.client === client && this.current === hostId);
     // The people in a chat: the other computer's link keeps them, and each chat it sends says who was invited.
     if (name === "chatPeople") {
@@ -1400,6 +1403,11 @@ export class RemoteHosts {
     name = LINK_NAMES[name] ?? name;
     if (!name.startsWith("link.") && !REMOTE_METHODS.has(name)) throw new Error(blockedSentence(name, host));
     if (state === "revoked") throw new Error(host.name + " no longer knows this computer. Pair again to use it.");
+    if (isComputerUseSettingsCall(name, args)) {
+      if (host.member || parts.meta?.you?.kind === "member") throw new Error(OWNER_ONLY);
+      if (state !== "online") throw new Error(host.name + " is not connected right now.");
+      if (requiresComputerUseModelCapability(name, args) && !parts.meta?.capabilities?.includes(COMPUTER_USE_MODEL_CAP)) throw new Error(updateHost(host.name));
+    }
     if (name === "models" && args.length > 0) {
       const raw = args[0];
       if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -1408,7 +1416,7 @@ export class RemoteHosts {
         const caps = parts.meta?.capabilities;
         if (hasOpts && Array.isArray(caps) && !caps.includes("models-refresh-v1")) {
           if (rest.refresh === true) throw new Error(updateHost(host.name));
-          args = [];
+          args = rest.computerUse === true ? [{ computerUse: true }] : [];
         } else {
           args = hasOpts ? [rest] : [];
         }

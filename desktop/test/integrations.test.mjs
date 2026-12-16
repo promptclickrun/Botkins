@@ -214,6 +214,72 @@ test("skills are made in Botkins, copied or linked from folders, and switched of
   assert.throws(() => ws.integrations.removeFolder("nope"), /no longer linked/);
 });
 
+test("JSON recovery keeps the assignment underneath a new bot's template when the shared copy is renamed", t => {
+  const dir = tempDir(t);
+  const open = () => new Workspace(dir, fakeClient().client, () => {}, { storage: "json" });
+  const ws = open();
+  const skill = { name: "project-notes", description: "Shared", instructions: "Record notes." };
+  ws.integrations.saveSkill({ ...skill, bots: ["pip"] });
+  const later = ws.addBot({ name: "Later", role: "Editor", instructions: "Read notes.", bundle: { skills: [{ ...skill, description: "Template" }] } });
+  const restored = open();
+  const renamed = restored.integrations.saveSkill({ ...skill, original: skill.name, name: "daily-notes", description: "Renamed" });
+  const notes = id => enabledSkills({ skills: restored.integrations.skillsFor(restored.bot(id)) })
+    .filter(s => s.name === skill.name || s.name === renamed).map(s => [s.name, s.description]);
+  assert.deepEqual(notes("scout"), []);
+  assert.deepEqual(notes(later), [[skill.name, "Template"]]);
+  assert.deepEqual(notes("pip"), [[renamed, "Renamed"]]);
+});
+
+test("a shadowed skill takes its linked folder's scope when the shared copy goes away", t => {
+  const { ws, dir, open } = setup(t);
+  const name = "notes-for-team";
+  ws.integrations.saveSkill({ name, description: "Shared", instructions: "Use this first.", bots: "all" });
+  const folder = join(dir, "team");
+  skillFolder(folder, name, "Linked");
+  skillFolder(folder, "unique-notes");
+  ws.integrations.addFromFolder(folder, { bots: ["pip"] });
+  const offered = (workspace, id) => enabledSkills({ skills: workspace.integrations.skillsFor(workspace.bot(id)) });
+  assert.equal(offered(ws, "scout").find(s => s.name === name)?.description, "Shared");
+  assert.ok(!offered(ws, "scout").some(s => s.name === "unique-notes"));
+  ws.integrations.setBotIntegrations("scout", { skillsOff: [] });
+  ws.integrations.removeSkill(name);
+  assert.equal(offered(ws, "pip").find(s => s.name === name)?.description, "Linked");
+  assert.ok(!offered(ws, "scout").some(s => s.name === name));
+  const restored = open();
+  const later = restored.addBot({ name: "Later", role: "Helper", instructions: "Take notes." });
+  assert.ok(!offered(restored, later).some(s => s.name === name || s.name === "unique-notes"));
+  assert.ok(!offered(restored, "scout").some(s => s.name === name));
+  assert.ok(offered(restored, "scout").some(s => s.name === "unique-notes"), "the override for the unchanged source survives");
+});
+
+test("unlinking the first of two folders switches the selection to the newly visible copy", t => {
+  const { ws, dir } = setup(t);
+  const first = join(dir, "first"), second = join(dir, "second");
+  skillFolder(first, "agenda", "First");
+  skillFolder(second, "agenda", "Second");
+  ws.integrations.addFromFolder(first, { bots: ["scout"] });
+  ws.integrations.addFromFolder(second, { bots: ["pip"] });
+  const agenda = id => enabledSkills({ skills: ws.integrations.skillsFor(ws.bot(id)) }).find(s => s.name === "agenda")?.description;
+  assert.deepEqual([agenda("scout"), agenda("pip")], ["First", undefined]);
+  ws.integrations.removeFolder(ws.integrations.folders().folders[0].id);
+  assert.deepEqual([agenda("scout"), agenda("pip")], [undefined, "Second"]);
+});
+
+test("a scoped folder covers new files without undoing a bot's later switch", (t) => {
+  const { ws, dir, open } = setup(t);
+  const path = join(dir, "team");
+  skillFolder(path, "minutes");
+  ws.integrations.addFromFolder(path, { bots: ["pip"] });
+  assert.ok(ws.integrations.skillsFor(ws.bot("scout")).disabled.includes("minutes"));
+  ws.integrations.setBotIntegrations("scout", { skillsOff: [] });
+  skillFolder(path, "handbook");
+  const restored = open();
+  const forBot = id => enabledSkills({ skills: restored.integrations.skillsFor(restored.bot(id)) }).map(s => s.name);
+  assert.ok(forBot("pip").includes("handbook"));
+  assert.ok(!forBot("scout").includes("handbook"));
+  assert.ok(forBot("scout").includes("minutes"));
+});
+
 test("a linked folder of skills that becomes a plugin is no longer handed to the runtime, and stays linked", (t) => {
   const { ws, dir } = setup(t);
   const team = join(dir, "team-skills");
@@ -410,6 +476,31 @@ test("each bot keeps a MEMORY.md that it reads in every conversation and changes
   assert.ok(!existsSync(join(dir, "data", "memory", "pip")));
 });
 
+test("profile_write creates and replaces a file with profile_read switched off, even with a partial prompt copy", async (t) => {
+  const file = "TOOLS.md";
+  const initial = "- Speaker: Kitchen\n" + "- Device notes.\n".repeat(160) + "- End of device notes.\n";
+  const { ws } = setup(t, async (_id, { prompt }, session) => {
+    assert.ok(!session.toolNames().includes("profile_read"));
+    const { parameters } = session.config().tools.definitions.find((tool) => tool.name === "profile_write");
+    assert.deepEqual(parameters.required, ["file", "text"]);
+    assert.equal(parameters.properties.previous.type, "string");
+    if (prompt === "Replace the notes") {
+      const context = session.config().systemMessage.content;
+      assert.match(context, /Speaker: Kitchen/);
+      assert.doesNotMatch(context, /End of device notes/);
+    }
+    const text = prompt === "Create the notes" ? initial : "- Speaker: Pantry\n";
+    assert.deepEqual(JSON.parse(await session.tool("profile_write", { file, text })), { saved: file });
+    assert.equal(readFileSync(join(ws.dir, "files", "pip", file), "utf8"), text);
+    return { data: { content: "Ready" } };
+  });
+  ws.setBotToolPolicy("pip", "profile_read", "off", { scope: "tool" });
+  for (const prompt of ["Create the notes", "Replace the notes"]) {
+    await ws.send(ws.createChat("pip"), prompt);
+    assert.equal(ws.state.runs[0].status, "Completed", ws.state.runs[0].detail);
+  }
+});
+
 test("a bot updates its own profile and resumes with the user's instructions ahead of Botkins defaults", async (t) => {
   const docs = { "AGENTS.md": "Prefer charts.", "USER.md": "The user grows basil.", "IDENTITY.md": "A garden planner." };
   const { ws, dir, log, open } = setup(t, async (_id, { prompt }, session) => {
@@ -418,12 +509,20 @@ test("a bot updates its own profile and resumes with the user's instructions ahe
         const before = JSON.parse(await session.tool("profile_read", { file }));
         await session.tool("profile_write", { file, previous: before.text, text });
       }
-      await assert.rejects(async () => session.tool("profile_write", { file: "AGENTS.md", previous: "", text: "Stale" }), /changed/);
+      const file = "AGENTS.md";
+      const { text: previous } = JSON.parse(await session.tool("profile_read", { file }));
+      assert.equal(previous, docs[file]);
+      const path = join(ws.dir, "files", "pip", file);
+      writeFileSync(path, "An intervening edit.");
+      await session.tool("profile_write", { file, previous, text: "Prefer tables." });
+      assert.equal(readFileSync(path, "utf8"), "Prefer tables.");
+      await session.tool("profile_write", { file, previous: "", text: docs[file] });
       await assert.rejects(async () => session.tool("profile_read", { file: "../scout/USER.md" }), /profile file/);
     }
     return { data: { content: "Ready" } };
   });
   ws.updateBot("pip", { instructions: "Give plain text answers." });
+  writeProfile(ws, "pip", { file: "AGENTS.md", text: "Prefer lists." });
   const chat = ws.createChat("pip");
   const project = join(dir, "garden");
   mkdirSync(project);
@@ -455,7 +554,7 @@ test("profile files stay in the bot folder and never follow a link into a projec
   mkdirSync(profile, { recursive: true });
   symlinkSync(join(project, "AGENTS.md"), join(profile, "AGENTS.md"));
   assert.throws(() => readProfile(ws, "pip", "AGENTS.md"), /regular profile file/);
-  assert.throws(() => writeProfile(ws, "pip", { file: "AGENTS.md", previous: "", text: "Bot notes" }));
+  assert.throws(() => writeProfile(ws, "pip", { file: "AGENTS.md", text: "Bot notes" }), /regular profile file/);
   symlinkSync(project, join(ws.dir, "files", "scout"), "dir");
   assert.throws(() => readProfile(ws, "scout", "AGENTS.md"), /own workspace/);
   assert.equal(readFileSync(join(project, "AGENTS.md"), "utf8"), "Project rules");

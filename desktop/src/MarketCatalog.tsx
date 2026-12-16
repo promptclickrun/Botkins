@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { MarketPackReview, MarketPluginReview, MarketSkillReview, MarketTemplateReview, State } from "./types";
+import { useAsk } from "./Pages";
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { cadenceSummary } from "./Routines";
-import { teamCan } from "./teamAccess";
+import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection } from "./InstallBotsPicker";
 import { useMarketV2Catalog } from "./marketCache";
 import "./plugins.css";
 
@@ -14,8 +15,14 @@ const api = window.botkins;
 export const MARKETPLACE_V2 = "marketplace-v2-v1";
 
 export function supportsMarketV2(remote: State["remote"]) {
-  const using = remote?.using;
-  return (!using || using.capabilities.includes(MARKETPLACE_V2)) && typeof api["market.catalog"] === "function";
+  const using = remote?.unified
+    ? remote.settingsHost && remote.settingsHost !== "local"
+      ? (remote.using ??
+        (remote.settingsView?.host.id === remote.settingsHost ? remote.settingsView.host : undefined) ??
+        remote.unifiedHosts?.find((host) => host.id === remote.settingsHost && !host.local))
+      : null
+    : remote?.using;
+  return (!using || !!using.capabilities?.includes(MARKETPLACE_V2)) && typeof api["market.catalog"] === "function";
 }
 
 type Review =
@@ -32,10 +39,19 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState("");
   const [revision, setRevision] = useState(0);
-  const [bots, setBots] = useState<string[]>([]);
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
   const [routinesOn, setRoutinesOn] = useState<string[]>([]);
-  const canInstall = !state.remote?.using || teamCan(state, "skills", "manage");
-  const { data: catalog } = useMarketV2Catalog(state.remote, true, refreshed + revision);
+  const dialogs = useAsk();
+  const target = resolveInstallTarget(state);
+  const canInstall = !target.isMember;
+  const selectedBots = validInstallBots(bots, target);
+  const { data: catalog } = useMarketV2Catalog(target.targetState.remote, true, refreshed + revision);
+  useEffect(() => {
+    setOpen(undefined);
+    setBots(null);
+    setDone("");
+    setError("");
+  }, [target.hostId]);
   if (!catalog || (!catalog.skills.length && !catalog.packs.length && !catalog.templates.length)) return null;
 
   async function act(work: () => Promise<void>) {
@@ -52,14 +68,14 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
   const openSkill = (id: string, hasPreview: boolean) =>
     void act(async () => {
       const review = await api["market.skillPreview"](id);
-      setBots([]);
+      setBots(null);
       setDone("");
       setOpen({ kind: "skill", review });
       if (hasPreview) api["market.skillImage"](id).then((image) => setOpen((was) => (was?.kind === "skill" && was.review.listing.id === id ? { ...was, image } : was)), () => {});
     });
   const openPack = (id: string) =>
     void act(async () => {
-      setBots([]);
+      setBots(null);
       setDone("");
       setOpen({ kind: "pack", review: await api["market.packPreview"](id) });
     });
@@ -70,16 +86,33 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
       setRoutinesOn(review.routines.map((r) => r.name));
       setOpen({ kind: "template", review });
     });
-  const scope = bots.length ? bots : "all";
   async function install() {
     if (!open) return;
     if (open.kind === "skill") {
-      const result = await api["market.skillInstall"](open.review.token, { bots: scope });
-      if (result.conflicts.length) throw new Error("A skill named " + result.conflicts.join(", ") + " is installed already. Choose bots to give this one to them only.");
+      const chosen = validInstallBots(bots, target);
+      if (!chosen) {
+        setError("Choose which bots can use this skill.");
+        return;
+      }
+      let result = await api["market.skillInstall"](open.review.token, { bots: chosen });
+      if (result.conflicts.length) {
+        if (!(await dialogs.ask({ title: "Replace existing skills?", body: result.conflicts.join(", "), confirm: "Replace", danger: true }))) return;
+        result = await api["market.skillInstall"](open.review.token, { bots: chosen, replace: result.conflicts });
+      }
+      if (result.conflicts.length) throw new Error("The skills changed. Open the preview again.");
       setDone("Installed " + result.added.join(", ") + ".");
     } else if (open.kind === "pack") {
-      const result = await api["market.packInstall"](open.review.token, { bots: scope, commit: open.review.commit });
-      if (result.conflicts.length) throw new Error("A skill named " + result.conflicts.join(", ") + " is installed already. Choose bots to give the pack to them only.");
+      const chosen = validInstallBots(bots, target);
+      if (!chosen) {
+        setError("Choose which bots can use this pack.");
+        return;
+      }
+      let result = await api["market.packInstall"](open.review.token, { bots: chosen, commit: open.review.commit });
+      if (result.conflicts.length) {
+        if (!(await dialogs.ask({ title: "Replace existing skills?", body: result.conflicts.join(", "), confirm: "Replace", danger: true }))) return;
+        result = await api["market.packInstall"](open.review.token, { bots: chosen, replace: result.conflicts, commit: open.review.commit });
+      }
+      if (result.conflicts.length) throw new Error("The skills changed. Open the preview again.");
       setDone("Installed " + [...result.added, ...result.plugins].join(", ") + ".");
     } else {
       await api["market.templateInstall"](open.review.token, { commit: open.review.commit, routines: routinesOn });
@@ -87,16 +120,17 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
     }
     setRevision((n) => n + 1);
   }
-  const botPicker = (
-    <Group title="For" footer="No bot chosen: every bot gets it, as a shared skill.">
-      {state.bots.map((bot) => (
-        <label className="set-row" key={bot.id}>
-          <span className="set-label">{bot.name}</span>
-          <input type="checkbox" checked={bots.includes(bot.id)} onChange={(e) => setBots(e.target.checked ? [...bots, bot.id] : bots.filter((id) => id !== bot.id))} />
-        </label>
-      ))}
-    </Group>
-  );
+  const botPicker = canInstall ? (
+    <InstallBotsPicker
+      target={target}
+      value={bots}
+      onChange={setBots}
+      disabled={busy}
+      what={open?.kind === "pack" ? "install packs from here" : "install skills from here"}
+      grouped
+    />
+  ) : null;
+  const needsBots = open?.kind === "skill" || open?.kind === "pack";
   return (
     <>
       <Group title="Botkins">
@@ -145,7 +179,11 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
         <Sheet
           wide
           title={open.kind === "skill" ? open.review.name : open.review.name}
-          close={() => setOpen(undefined)}
+          close={() => {
+            setOpen(undefined);
+            setBots(null);
+            setError("");
+          }}
           submit={() => {}}
           footer={
             <>
@@ -153,7 +191,7 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
               {done ? (
                 <p className="set-status">{done}</p>
               ) : (
-                <button type="button" className="set-button primary" disabled={busy || !canInstall} onClick={() => void act(install)}>
+                <button type="button" className="set-button primary" disabled={busy || !canInstall || (needsBots && !selectedBots)} onClick={() => void act(install)}>
                   {open.kind === "template" ? "Create bot" : open.kind === "skill" && open.review.update ? "Update" : "Install"}
                 </button>
               )}
@@ -215,6 +253,7 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
           )}
         </Sheet>
       )}
+      {dialogs.node}
     </>
   );
 }

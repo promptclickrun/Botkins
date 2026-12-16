@@ -267,6 +267,8 @@ const FIRST_MS = 1_000;
 const SLOWEST_MS = 60_000;
 const V3_PING_MS = 5_000;
 const V3_DEAD_MS = 4_000;
+// A dead-socket timer that fires this late was held up by the host itself, not by the socket.
+const LATE_MS = 500;
 
 export const roomOf = (publicKey) => createHash("sha256").update("botkins-relay-room-v1:" + publicKey).digest("base64url");
 export const hostChallenge = (room, seconds) => "botkins-relay-host-v2:" + room + ":" + seconds;
@@ -427,6 +429,19 @@ export class RelayLink {
   clear(id) {
     if (id !== undefined && id !== null) this.timers.clearTimeout(id);
   }
+  /**
+   * Calls `fn` when a pong is overdue. A timer that fires late means the host's own work held it up,
+   * and timers run before the socket's waiting frames are read: the pong may be there unread. So a
+   * late timer looks once more after the frames are read (a 0 ms timer runs after the next read).
+   * `keep` stores the current timer id so that clear() still stops it.
+   */
+  deadline(ms, fn, keep) {
+    const due = this.timers.now() + ms;
+    keep(this.later(ms, () => {
+      if (this.timers.now() - due <= LATE_MS) return fn();
+      keep(this.later(0, fn));
+    }));
+  }
 
   /** Opens the socket, and keeps it open until stop(). */
   start() {
@@ -507,10 +522,10 @@ export class RelayLink {
         return this.drop(socket);
       }
       this.clear(this.deadTimer);
-      this.deadTimer = this.later(DEAD_MS, () => {
+      this.deadline(DEAD_MS, () => {
         this.say("relay: no answer, reconnecting");
         this.drop(socket);
-      });
+      }, (id) => { this.deadTimer = id; });
       this.nextPing(socket);
     });
   }
@@ -804,6 +819,14 @@ export class RelayHost {
 
   clear(id) {
     if (id !== undefined && id !== null) this.timers.clearTimeout(id);
+  }
+  /** See RelayLink.deadline: a late timer looks once more after the socket's waiting frames are read. */
+  deadline(ms, fn, keep) {
+    const due = this.timers.now() + ms;
+    keep(this.later(ms, () => {
+      if (this.timers.now() - due <= LATE_MS) return fn();
+      keep(this.later(0, fn));
+    }));
   }
 
   start() {
@@ -1232,6 +1255,7 @@ export class RelayHost {
     this.clear(meta.ping);
     const pingMs = meta.mode === "v3" ? V3_PING_MS : PING_MS;
     const deadMs = meta.mode === "v3" ? V3_DEAD_MS : DEAD_MS;
+    if (socket.heartbeat) return socket.heartbeat(pingMs, deadMs, ms => this.recordRtt(ms));
     meta.ping = this.later(pingMs, () => {
       if (this.sockets.get(socket) !== meta) return;
       try {
@@ -1242,7 +1266,7 @@ export class RelayHost {
         return this.drop(socket);
       }
       this.clear(meta.dead);
-      meta.dead = this.later(deadMs, () => this.drop(socket));
+      this.deadline(deadMs, () => this.drop(socket), (id) => { meta.dead = id; });
       this.nextPing(socket, meta);
     });
   }

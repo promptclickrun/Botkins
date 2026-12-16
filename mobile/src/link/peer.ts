@@ -48,7 +48,7 @@ const MAX_ICE_POLL_MS = 4_800;
 
 const DEFAULT_GATHER_MS = 600;
 const DEFAULT_HANDSHAKE_MS = 15_000;
-const DEFAULT_PING_MS = 15_000;
+const DEFAULT_PING_MS = 25_000;
 const DEFAULT_PONG_MS = 5_000;
 const DEFAULT_DISCONNECT_GRACE_MS = 4_000;
 
@@ -417,7 +417,8 @@ export class PeerClient {
   private nextPingId = 0;
   private sendChain: Promise<void> = Promise.resolve();
   private queuedBytes = 0;
-  private pingTimer: ReturnType<typeof setInterval> | undefined;
+  private pingTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastHeard = Date.now();
   private pongTimer: ReturnType<typeof setTimeout> | undefined;
   private disconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private pingMs: number;
@@ -481,10 +482,7 @@ export class PeerClient {
     this.pc.addEventListener("connectionstatechange", onState);
     this.pc.addEventListener("iceconnectionstatechange", onState);
 
-    if (this.pingMs > 0) {
-      this.pingTimer = setInterval(() => this.sendPing(), this.pingMs);
-      unrefTimer(this.pingTimer);
-    }
+    if (this.pingMs > 0) this.schedulePing(this.pingMs);
   }
 
   get open(): boolean {
@@ -829,6 +827,18 @@ export class PeerClient {
     });
   }
 
+  // Check the deadline only when the timer fires. Reply fragments prove liveness
+  // without allocating a new timer or sending a ping for each fragment.
+  private schedulePing(delay: number) {
+    this.pingTimer = setTimeout(() => {
+      if (!this.open) return;
+      const remaining = this.pingMs - (Date.now() - this.lastHeard);
+      if (remaining <= 0) this.sendPing();
+      this.schedulePing(remaining > 0 ? Math.min(this.pingMs, remaining) : this.pingMs);
+    }, delay);
+    unrefTimer(this.pingTimer);
+  }
+
   private sendPing() {
     if (!this.open || this.pongTimer) return;
     const id = (this.nextPingId = (this.nextPingId + 1) >>> 0 || 1);
@@ -849,6 +859,7 @@ export class PeerClient {
 
   private handlePacket(raw: unknown) {
     if (this.closed) return;
+    this.lastHeard = Date.now();
     this.clearPong();
     let frame: Uint8Array | null;
     try {
@@ -921,7 +932,7 @@ export class PeerClient {
     this.closed = true;
     this.isOpen = false;
     if (this.pingTimer) {
-      clearInterval(this.pingTimer);
+      clearTimeout(this.pingTimer);
       this.pingTimer = undefined;
     }
     this.clearPong();

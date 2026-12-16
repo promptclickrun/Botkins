@@ -3,7 +3,7 @@ import { SHELL_GUIDELINES, SHELL_SNIPPET } from "./shell.mjs";
 
 /**
  * The engine's file and shell tools, as the model sees them in the prompt. The rules are the
- * Standard engine's (Pi's own tool guidelines and Botkins' shell rules), with the engine's tool
+ * Botkins legacy harness's (Pi's own tool guidelines and Botkins' shell rules), with the engine's tool
  * names: shell for bash, glob for find. Only the tool names differ between the two engines.
  */
 const FILE_TOOLS = [
@@ -15,8 +15,8 @@ const FILE_TOOLS = [
   ["glob", "Find files by glob pattern (respects .gitignore)", []],
 ];
 
-// Standard has its own tool names. Its prompt uses the same Botkins rules as Next.
-const STANDARD_FILE_TOOLS = FILE_TOOLS.flatMap((tool) => {
+// Botkins legacy uses Pi's tool names with the same Botkins rules.
+const LEGACY_FILE_TOOLS = FILE_TOOLS.flatMap((tool) => {
   if (tool[0] === "shell") return [["bash", SHELL_SNIPPET, SHELL_GUIDELINES]];
   if (tool[0] === "glob") return [["find", "Find files by glob pattern", []], ["ls", "List directory contents", []]];
   return [tool];
@@ -48,7 +48,7 @@ function toolsBlock(files, bridgeTools, prefix, tools = FILE_TOOLS) {
   return "<tools>\n" + (lines.length ? lines.join("\n") : "(none)") + "\n\nAdditional tools may be available.\n</tools>";
 }
 
-/** Pi's rules section: its tool guidelines in tool order, then its two closing rules. */
+/** Tool guidelines in inventory order, followed by the two shared closing rules. */
 function rulesBlock(files, tools = FILE_TOOLS) {
   const rules = [...new Set([...(files ? tools.flatMap(([, , guidelines]) => guidelines) : []), "Be concise in your responses", "Show file paths clearly when working with files"])];
   return "<rules>\n" + rules.map((rule) => "- " + rule).join("\n") + "\n</rules>";
@@ -56,8 +56,8 @@ function rulesBlock(files, tools = FILE_TOOLS) {
 
 /**
  * The project's own guidance (AGENTS.md or CLAUDE.md in the folder and its parents), found the
- * way the Standard engine finds it (Pi's loadProjectContextFiles) and shown the same way. Only a
- * coding session has it, as on Standard. `agentDir` is an empty folder: no global file.
+ * way the Botkins legacy harness finds it (Pi's loadProjectContextFiles) and shown the same way. Only a
+ * coding session has it, as on Botkins legacy. `agentDir` is an empty folder: no global file.
  */
 export async function projectContext(spec, agentDir) {
   if (!spec.coding || spec.sourcesOnly || !spec.folder) return "";
@@ -68,9 +68,10 @@ export async function projectContext(spec, agentDir) {
 }
 
 /** Both engines build the prompt from Botkins' tool inventory and the person's project files. */
-export function sessionPrompt(spec, { model, instructions, bridgeTools = [], toolPrefix = "", project = "", standard = false, codeMode = false }) {
+export function sessionPrompt(spec, { model = spec.model, instructions, bridgeTools = [], toolPrefix = "", project = "", legacy = false, codeMode = false }) {
   const files = !spec.sourcesOnly;
-  const tools = standard ? STANDARD_FILE_TOOLS : fileTools(model?.model);
+  const available = legacy ? LEGACY_FILE_TOOLS : fileTools(model?.model);
+  const tools = spec.profileTools ? available.filter(([name]) => spec.profileTools.has(name)) : available;
   return botkinsHarnessPrompt({
     tools: toolsBlock(files, bridgeTools, toolPrefix, tools),
     rules: rulesBlock(files, tools) + (codeMode ? "\n\nCode Mode is available. Use `execute` to combine Botkins lookups, filter large results locally and return only what you need. Use search() inside the program for exact paths. Call file and shell tools directly." : ""),
@@ -78,6 +79,8 @@ export function sessionPrompt(spec, { model, instructions, bridgeTools = [], too
     cwd: "<cwd>\n" + String(spec.folder ?? "").replace(/\\/g, "/") + "\n</cwd>",
   }, instructions, {
     model,
+    // Supplied by the executing session, never the saved preference (packages can force a fallback).
+    legacy,
     coding: spec.coding,
     sourcesOnly: spec.sourcesOnly,
     unattended: Boolean(spec.unattended),

@@ -34,6 +34,7 @@ import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../..
 import type { RoutineRunDetail, RoutineRunList } from "../../../desktop/src/shared/routineRuns";
 import type { ImageGen, ImageSettings, ImageSettingsPatch, ImageTestResult } from "../../../desktop/src/shared/imageGen";
 
+export type InstallBots = "all" | string[];
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
 export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
@@ -89,6 +90,8 @@ export type McpCatalogAdded = { serverId: string; next: "sign-in" | "done" };
 export type ModelChoice = { model: string; provider?: string; source?: string; reasoningEffort?: string };
 export type FastMode = "off" | "fast" | "ultrafast";
 export type ModelInfo = {
+  computerDuplex?: boolean;
+  computerProbe?: boolean;
   fastModes?: Partial<Record<Exclude<FastMode, "off">, string>>;
   id: string;
   /** For a family alias ("opus"), the concrete model it stands for today ("claude-opus-5-5"). */
@@ -141,13 +144,14 @@ export type HarnessStatus = {
 /** Which of OpenAI's APIs a model is spoken to in ("keyed-providers-v1"). */
 export type KeyApi = "responses" | "completions";
 /** Per-model API mode, including "decisions" for System One / Decisions models. */
-export type KeyModelApi = KeyApi | "decisions";
+export type KeyModelApi = KeyApi | "decisions" | "realtime";
 /** A model a person names for Azure Foundry (a deployment) or an OpenAI endpoint. */
 export type KeyedModel = { id: string; name?: string; api?: KeyModelApi; contextWindow?: number; maxOutput?: number; efforts?: string[] };
 /** The settings of OpenRouter (none), Azure Foundry and an OpenAI endpoint. Never a key. */
 export type KeyedConfig = { name?: string; endpoint?: string; baseUrl?: string; api?: KeyApi; apiVersion?: string; models?: KeyedModel[] };
 /** What the app shows for a provider that answers on a key (`ProviderStatus.keyed`; its `signIn` is "key"). */
 export type KeyedProvider = {
+  realtime?: boolean;
   /** The settings this provider takes. OpenRouter: none; Azure Foundry: name, endpoint, apiVersion, models; an OpenAI endpoint: name, baseUrl, api, models. */
   fields: Array<"name" | "endpoint" | "baseUrl" | "api" | "apiVersion" | "models">;
   /** A key is kept on the computer (it is never sent back). */
@@ -271,6 +275,7 @@ export type Bot = {
   /** This bot's own backup model ("model-failover-v1"), before Settings' Backup model. */
   backupModel?: ModelChoice;
   skillsOff?: string[];
+  catalogSkills?: { name: string; description: string }[];
   mcpOff?: string[];
   teamwork?: boolean;
   /** Self-improvement and background upkeep: only overrides are kept; on is the default (the computer's desktop/hill-climber.mjs, desktop/upkeep.mjs). */
@@ -2145,6 +2150,7 @@ export type McpServer = {
   auth?: McpAuth;
 };
 export type McpServerInput = {
+  bots?: InstallBots;
   id?: string;
   name: string;
   type: "stdio" | "http" | "sse";
@@ -2265,6 +2271,8 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** Owner-only Default computer-use model ("computer-use-model-v1"); otherwise follows the current chat's model. */
+  computerUseModel?: ModelChoice;
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
@@ -2279,6 +2287,8 @@ export type Preferences = {
   appearance: Appearance;
   /** Off by default: lets bots in owner chats inspect and click native apps on this computer via CUA driver. */
   computerUse?: boolean;
+  /** Owner-only live computer use ("computer-use-model-v1"). Off by default; requires Computer use and a Decision model. */
+  realtimeComputerUse?: boolean;
   /** Off by default: lets bots in interactive owner chats browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
   /** Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless". */
@@ -2384,8 +2394,8 @@ export type Preferences = {
   toolLoading?: "auto" | "always" | "deferred";
   /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
   modelMeter?: "auto" | "on" | "off";
-  /** The engine that runs the Botkins harness: next (the default) or standard. Missing on an older computer. */
-  harnessEngine?: import("../../../desktop/src/shared/harnessEngine").HarnessEngine;
+  /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard (read through harnessEngineOf). Missing on an older computer. */
+  harnessEngine?: import("../../../desktop/src/shared/harnessEngine").HarnessEngineValue;
   harnessPicked?: boolean;
   harnessEnginePicked?: boolean;
   harnessDefaultsVersion?: number;
@@ -2555,6 +2565,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
+ * "computer-use-model-v1" (owner-only computer-use model and live toggle on the selected computer),
  * "wallet-profile-v1" (the owner's contact details and addresses, independent of Stripe Link),
  * "shop-wallet-v1" (owner-only native shop checkout: per-shop spending permissions and orders, in minor units),
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
@@ -2608,6 +2619,8 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * "sync-stream-v1" (sealed follow updates on one streamed direct HTTP response with x-botkins-stream: frames-v1),
  * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
  * "text-watch-v1" (restrict text to the conversations that display replies).
+ * "text-versions-v1" (omit unchanged version entries alongside text appends).
+ * "widget-wakes-v1" (skip custom widget content pushes when none is installed).
  * "run-summary-deltas-v1" (incremental visible run summaries with runSummaries: "delta").
  * "chat-summary-deltas-v1" (only the changed chat rows with chatSummaries: "delta", rows without `context`,
  * and a watched chat's context window alone in "context:<chatId>").
@@ -3472,7 +3485,7 @@ export type AppUpdate = {
  * "activity-all-v1". `cards: "bots"`: one per Botkin, for a computer that names only
  * "activity-bots-v1" (docs/live-cards.md).
  */
-export type PushTarget = { token: string; env: "production" | "sandbox"; start?: string; cards?: "bots" | "all" };
+export type PushTarget = { token: string; env: "production" | "sandbox"; start?: string; cards?: "bots" | "all"; customWidget?: boolean };
 /** A paired phone as the computer knows it. Tokens stay on the computer and are not in here. */
 /**
  * A device paired with the computer (`devices-v1`, "link.devices.list"): a phone, or another
@@ -3822,7 +3835,7 @@ export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_N
 
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
-  setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
+  setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
   telemetryStatus(): TelemetryStatus;
@@ -3991,9 +4004,9 @@ export type Calls = {
   /** A value (or a form field's value) may be a CredentialRef: the computer fills the secret in. */
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
-  models(options?: { refresh?: boolean; provider?: string }): ModelInfo[];
+  models(options?: { refresh?: boolean; provider?: string; computerUse?: boolean }): ModelInfo[];
   /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
+  setModel(scope: "global" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
   /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
   modelHolds(): ModelHold[];
   /** Ends one hold early, by its key (the owner's); answers the holds left. */
@@ -4153,7 +4166,7 @@ export type Calls = {
   goalLeadRespond(botId: string, leadId: string, decision: "convert" | "dismiss", options?: { category?: string; title?: string; body?: string; parentGoalId?: string }): { lead: GoalLeadEntry; goal?: BoardItem };
   skills(): { skills: SkillInfo[] };
   readSkill(name: string): SkillDetail;
-  saveSkill(skill: { name: string; description: string; instructions: string; original?: string }): string;
+  saveSkill(skill: SkillDetail & ({ original: string } | { bots: InstallBots })): string;
   removeSkill(name: string): void;
   /** Creates a script command, or rewrites one when `original` is its current name ("script-commands-v1"). Returns its name. */
   "skills.saveScript"(command: ScriptCommand & { original?: string }): string;
@@ -4220,7 +4233,7 @@ export type Calls = {
   /** A Today panel's own routine: when it refreshes itself, and with what instructions. */
   routine(panelId: string, data: { action: "set" | "pause" | "resume" | "remove"; cron?: string; prompt?: string; timezone?: string }): void;
   /** Adds tool servers from pasted JSON (the `mcpServers` shape other apps use). */
-  importMcpServers(json: string): { added: string[]; skipped: string[] };
+  importMcpServers(json: string, options: { bots: InstallBots }): { added: string[]; skipped: string[] };
   /** The second step of connecting a model service that gives a code to type in. */
   finishProviderService(id: string, serviceId: string, attempt: string, code: string): { done: boolean };
   cancelProviderService(id: string, serviceId: string): void;
@@ -4228,7 +4241,7 @@ export type Calls = {
   removeSkillFolder(id: string): void;
   /** Adds a skill, a plugin or a folder of skills from a folder chosen in the folder browser. Needs "folders-v1". */
   /** A plugin folder is never linked: it is installed as a plugin (`id`, `enabled`; "plugin-starts-v1"). It arrives on; a computer up to 0.17.2 added it off. */
-  addSkillFolderAt(path: string): { kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean };
+  addSkillFolderAt(path: string, options: { bots: InstallBots }): { kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean };
   renameProject(id: string, name: string): void;
   /** What changed in a project's folder, one file's changes as text, and committing all of it. */
   projectChanges(id: string, folder?: string, detail?: "counts"): ProjectChanges;
@@ -4294,10 +4307,10 @@ export type Calls = {
   "plugins.refresh"(): PluginMarketplace[];
   // ---- Agent templates ("agent-templates-v1", docs/agent-templates.md)
   /** In the catalogs' own order. `query` (at most 200 characters) matches name, role, summary, category and keywords. `categories` counts what the other filters leave. */
-  "skills.upload"(file: SkillUpload): SkillImportResult;
+  "skills.upload"(file: SkillUpload & { bots: InstallBots }): SkillImportResult;
   "skillsCatalog.search"(query: string): CatalogSkill[];
   "skillsCatalog.preview"(id: string): CatalogPreview;
-  "skillsCatalog.install"(token: string, replace?: string[]): SkillImportResult;
+  "skillsCatalog.install"(token: string, replace: string[], options: { bots: InstallBots }): SkillImportResult;
   /** The featured shelf ("skills-featured-v1"): upstream skills pinned to a commit. Preview and install them by id. */
   "skillsCatalog.featured"(): FeaturedSkill[];
   /** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1"). */
@@ -4312,7 +4325,7 @@ export type Calls = {
   /** The direct apps catalog ("mcp-catalog-v1"). */
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */
-  "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string }): McpCatalogAdded;
+  "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBots }): McpCatalogAdded;
   "piPackages.browse"(query?: { query?: string; page?: number }): { packages: PiPackageListing[]; nextPage?: number };
   "piPackages.preview"(name: string): PiPackageVersion;
   "piPackages.list"(): InstalledPiPackage[];

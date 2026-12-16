@@ -4,7 +4,7 @@
 // kept, cut to its last SCRIPT_OUTPUT characters.
 // A script command (desktop/script-commands.mjs) runs the same way, with `timeoutMs: null` (the
 // person who typed it can press Stop) and its arguments on standard input (`input`).
-import { spawn } from "node:child_process";
+import { spawnAgent as spawn } from "./agent-work.mjs";
 
 export const SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
 export const SCRIPT_OUTPUT = 12000;

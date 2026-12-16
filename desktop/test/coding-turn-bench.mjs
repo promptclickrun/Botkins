@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { BotkinsHarnessSession } from "../desktop/providers/botkins/session.mjs";
+import { LegacySessionProxy } from "../desktop/providers/botkins/legacy/session.mjs";
 import { createDeferralBridge } from "../desktop/tool-defer.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
 import { Workspace } from "./starter.mjs";
@@ -46,7 +46,7 @@ try {
   const batchMs = Math.round(performance.now() - start);
   assert.deepEqual(results.map(r => r.result), calls.map(() => "ok"));
 
-  const session = new BotkinsHarnessSession({ gateFor: () => ({}) }, { scrubSecrets: ["eyJ" + "a".repeat(2000)] });
+  const session = new LegacySessionProxy({ gateFor: () => ({}) }, { scrubSecrets: ["eyJ" + "a".repeat(2000)] });
   let firstVisibleChunk = null;
   for (let i = 1; i <= 500; i++) {
     if (session.streamText("text ")) firstVisibleChunk ??= i;

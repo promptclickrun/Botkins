@@ -1,4 +1,4 @@
-// Layer L2 of the Botkins harness: Botkins tools as Pi tool definitions, their fixed order, and deferral.
+// Botkins legacy: Botkins tools as Pi tool definitions, their fixed order, and deferral.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { defineTool } from "../desktop/providers/provider.mjs";

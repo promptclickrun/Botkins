@@ -189,6 +189,7 @@ test("Settings applying to another computer forgets the Settings list at once", 
 test("every picker for a bot, chat, routine or project passes that item's computer", () => {
   const picker = source("../src/ModelPicker.tsx");
   assert.match(picker, /useModelCatalog\(hostId\)/);
+  assert.match(picker, /useModelCatalog\(hostId, scope === "computerUse"\)/);
   assert.match(picker, /useProviders\(hostId\)/);
   assert.match(picker, /useProviderUsage\(hostId\)/);
   assert.match(picker, /<LoadingGrid[^>]*label="Loading models"/);

@@ -23,6 +23,7 @@ import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
 import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters } from "./computer-sequence.mjs";
+import { COMPUTER_CONTROL, usesComputerModel } from "./computer-tasks.mjs";
 import { turnGrants } from "./team-turn.mjs";
 import { canUseProject } from "./access.mjs";
 import { ActiveWork } from "./active-work.mjs";
@@ -116,7 +117,7 @@ export class Teamwork {
     if (!catalog && !team.length && !remote && !outside.length) return [];
     const localNames = team.map((b) => b.name).join(", ");
     const define = (name, def) => defineTool(name, { family: "teamwork", ...def });
-    return [
+    const tools = [
       ...(remote ? [define("list_host_teammates", {
         description: "List the owner's other Botkins hosts. Pass a returned host ID to list its available bots.",
         parameters: { type: "object", properties: { host: { type: "string", description: "A Botkins host ID." } }, additionalProperties: false },
@@ -369,11 +370,11 @@ export class Teamwork {
       define("node_computer_sequence", {
         description: `On a node host with computer.step, use tokens from node_computer_observe. ${sequenceDescription}`,
         parameters: sequenceParameters(true),
-        handler: ({ host, ...args }, invocation) => this.ws.computerUse.withControl(task.signal, async signal => {
+        handler: ({ host, ...args }, invocation) => this.ws.computerUse.withControl(invocation?.[COMPUTER_CONTROL]?.signal ?? task.signal, async signal => {
           requireRemoteTurn(this.ws, bot, chat, run, task);
           if (typeof host !== "string" || !host.trim()) throw new Error("Choose a node host ID from list_node_hosts.");
           // Resolve once. The same identity pin must hold for every single-step job.
-          const discovered = await peerCapabilities(this.ws.teamworkPeers, host.trim());
+          const discovered = invocation?.[COMPUTER_CONTROL]?.peer ?? await peerCapabilities(this.ws.teamworkPeers, host.trim());
           const outcome = await runSequence(args, async step => {
             requireSequenceAccess(this.ws, bot, chat, run, task, true);
             return this.runNodeOperation(chat, bot, run, task, "computer.step", { host, ...step }, invocation, "node_computer_sequence", discovered, signal);
@@ -466,6 +467,7 @@ export class Teamwork {
         handler: (args, invocation) => this.ask(chat, bot, run, task, args ?? {}, invocation),
       }),
     ].map((t) => (t.family ? t : { ...t, family: "teamwork" }));
+    return this.ws.computerUse?.sessions?.tools({bot,chat,run,task},tools,{catalog,remote:true}) ?? tools;
   }
   sendExternal(chat, run, target, entry, text) {
     const idempotencyKey = createHash("sha256").update(JSON.stringify([run.id, target.id, text])).digest("hex");
@@ -662,7 +664,15 @@ export class Teamwork {
       const prepared = plan && plan.pattern !== "single" ? await this.ws.router.preWork(chat, bot, run, task, plan, { body: content, attachments: task.attachments, parentAgentId: entry.id }).catch(() => "") : "";
       const reply = remote
         ? await remoteReply(this.ws, bot, chat, run, task, entry, content, pin)
-        : await this.ws.locked(holder.sessionId, () => this.helperTurn(chat, bot, helper, run, task, entry, prompt + prepared, holder, agent, { selection }));
+        : await this.ws.locked(holder.sessionId, async () => {
+            await this.ws.agentWork.acquire(task, "helper");
+            try {
+              if (task.stopped || task.ended || this.ws.closing) throw new Error("This turn has ended.");
+              return await this.helperTurn(chat, bot, helper, run, task, entry, prompt + prepared, holder, agent, { selection });
+            } finally {
+              this.ws.agentWork.release(task);
+            }
+          });
       entry.reply = this.ws.scrubOutput(reply).slice(0, REPLY_MAX);
       entry.status = "answered";
       return JSON.stringify({ teammate: helper.name, reply: entry.reply });
@@ -747,6 +757,17 @@ export class Teamwork {
     }
   }
   async runNodeOperation(chat, bot, run, task, operation, args = {}, invocation, toolName, pinned, signal) {
+    const control = invocation?.[COMPUTER_CONTROL];
+    if (operation.startsWith("computer.") || operation === "screen.input" || operation === "screen.capture") {
+      if (this.ws.state?.settings?.realtimeComputerUse || (!control && usesComputerModel(this.ws.state?.settings)))
+        throw new Error("Use node_computer_task for the configured computer model.");
+      control?.check();
+      if (control) {
+        signal ??= control.signal;
+        pinned ??= control.peer;
+        if (!pinned?.pin || pinned.host.serverId !== args.host) throw new Error("The selected computer changed.");
+      }
+    }
     if (operation.startsWith("computer.") && !signal)
       return this.ws.computerUse.withControl(task.signal, gate =>
         this.runNodeOperation(chat, bot, run, task, operation, args, invocation, toolName, pinned, gate));
@@ -797,7 +818,7 @@ export class Teamwork {
         entry,
         { operation, resourceId, params: rest },
         discovered.pin,
-        { signal },
+        { signal, retryOffline: !control },
       );
       entry.reply = operation.startsWith("computer.") ? "Native operation completed." : JSON.stringify(result).slice(0, REPLY_MAX);
       entry.status = "answered";

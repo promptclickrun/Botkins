@@ -117,6 +117,7 @@
 .app-hero p { margin: 0 0 8px; color: var(--muted); font-size: calc(13px * var(--text-scale)); }
 .app-hero small { color: var(--muted); font-size: calc(12px * var(--text-scale)); }
 .app-hero-button { min-width: 220px; min-height: 36px; margin-bottom: 4px; }
+.app-hero-bots { width: 100%; max-width: 440px; text-align: left; margin: 4px 0 8px; }
 .app-hero-wait { display: flex; align-items: center; gap: 12px; min-height: 36px; margin-bottom: 4px; color: var(--ink-2); font-size: calc(13px * var(--text-scale)); }
 .app-hero-wait > span { display: inline-flex; align-items: center; gap: 6px; }
 

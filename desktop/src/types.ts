@@ -65,8 +65,10 @@ import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/c
 import type { SpaceContent, SpaceNotify, SpaceShareInput, SpaceStart, SpaceSummary } from "./spaces";
 import type { HotMessage } from "./hotState";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
+/** Explicit bot scope for installing a new skill or tool ("install-bots-v1"): "all" (including future bots) or chosen bot IDs. */
+export type InstallBotsScope = "all" | string[];
 /** `hostId`: the computer in use when it was picked; the upload goes there or nowhere (desktop/remote-dialogs.mjs). */
-export type SkillUpload = { filename: string; data: string; replace?: string[]; hostId?: string };
+export type SkillUpload = { filename: string; data: string; replace?: string[]; bots?: InstallBotsScope; hostId?: string };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
 export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
 /** Where a featured skill comes from: its repository at a pinned commit, its license and who wrote it. */
@@ -248,6 +250,7 @@ export type Bot = {
   backupModel?: ModelChoice;
   /** Skills (by name) and MCP servers (by id) from Settings that this bot leaves out. */
   skillsOff?: string[];
+  catalogSkills?: { name: string; description: string }[];
   mcpOff?: string[];
   /** false keeps this bot out of Teamwork: it neither asks teammates nor is asked. */
   teamwork?: boolean;
@@ -1882,7 +1885,7 @@ export type State = {
   proactive?: ProactivePart;
   /** Project workspaces. One with a folder is also a coding project. */
   projects?: Project[];
-  /** MCP servers every bot can use (Settings › MCP servers). Secret values never reach the page. */
+  /** MCP servers on this computer (Settings › MCP servers). Secret values never reach the page. */
   mcpServers?: McpServer[];
   /** Goes up whenever the wiki changes; read the wiki itself with wikiTree() and wikiPage(). */
   wiki?: { revision: number };
@@ -2224,9 +2227,10 @@ declare global {
        * The models of every switched-on, connected provider. `hostId` asks one computer of the unified
        * view (a bot's or chat's own); without it, the computer Settings applies to.
        */
-      models(options?: { refresh?: boolean; provider?: string; hostId?: string }): Promise<ModelInfo[]>;
+      models(options?: { refresh?: boolean; provider?: string; hostId?: string; computerUse?: boolean }): Promise<ModelInfo[]>;
+      /** "computerUse" is the Default computer-use model ("computer-use-model-v1", the owner's); null follows the current chat's model. */
       setModel(
-        scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
+        scope: "global" | "routines" | "subagents" | "computerUse" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
         id: string | null | { hostId: string },
         value: ModelChoice | null,
         fastMode?: FastMode | null,
@@ -2238,7 +2242,7 @@ declare global {
       /** Ends one hold early; answers the holds left. */
       clearModelHold(key: string): Promise<ModelHold[]>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "quickChat" | "holdDictate">> & {
+        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "quickChat" | "holdDictate">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
           chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
@@ -2584,7 +2588,7 @@ declare global {
       ): Promise<{ saved: boolean; path?: string }>;
       /** Saves a chat's transcript on this computer, with the save dialog ("chat-export-v1"). */
       saveChatExport(file: { name: string; text: string }): Promise<{ saved: boolean; path?: string }>;
-      // Skills and MCP servers for every bot (Settings)
+      // Skills and MCP servers (Settings)
       /** Adds a server, or changes one when `id` is set. Returns its id. */
       saveMcpServer(data: McpServerInput): Promise<string>;
       setMcpServerEnabled(id: string, enabled: boolean): Promise<void>;
@@ -2720,15 +2724,15 @@ declare global {
       /** Local agent payment audit log entries (never contains PAN, CVC, or tokens). */
       linkWalletAudit(options?: { limit?: number }): Promise<LinkPaymentAuditEntry[]>;
       /** Adds the servers in pasted MCP JSON ({ "mcpServers": { … } }). */
-      importMcpServers(json: string): Promise<{ added: string[]; skipped: string[] }>;
+      importMcpServers(json: string, options?: { bots?: InstallBotsScope }): Promise<{ added: string[]; skipped: string[] }>;
       /** Asks for a JSON file and adds its servers. null when the person cancels. */
-      importMcpServerFile(): Promise<{ added: string[]; skipped: string[] } | null>;
+      importMcpServerFile(options?: { bots?: InstallBotsScope }): Promise<{ added: string[]; skipped: string[] } | null>;
       /** Every skill Botkins can see, plus the linked skill folders and plugin folders. */
       skills(): Promise<{ skills: SkillInfo[] } & SkillFolders>;
       /** One of Botkins' own skills, for editing. */
       readSkill(name: string): Promise<{ name: string; description: string; instructions: string }>;
       /** Creates a skill, or rewrites one of Botkins' own when `original` is its current name. Returns its name. */
-      saveSkill(data: { name: string; description: string; instructions: string; original?: string }): Promise<string>;
+      saveSkill(data: { name: string; description: string; instructions: string; original?: string; bots?: InstallBotsScope }): Promise<string>;
       removeSkill(name: string): Promise<void>;
       /** Creates a script command, or rewrites one when `original` is its current name ("script-commands-v1"). Returns its name. */
       "skills.saveScript"(data: ScriptCommand & { original?: string }): Promise<string>;
@@ -2736,9 +2740,9 @@ declare global {
       setSkillEnabled(name: string, enabled: boolean): Promise<void>;
       /** Asks for a folder: a skill is copied in; a folder of skills or a plugin is linked. null when cancelled. */
       /** A plugin folder is installed as a plugin, switched off (`id`, `enabled: false`); it is never linked as a folder of skills. */
-      addSkillFolder(): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
+      addSkillFolder(options?: { bots?: InstallBotsScope }): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
       /** The same, for a folder chosen with the folder browser on the computer in use (another computer has no dialog here). */
-      addSkillFolderAt(path: string): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
+      addSkillFolderAt(path: string, options?: { bots?: InstallBotsScope }): Promise<{ kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean } | null>;
       removeSkillFolder(id: string): Promise<void>;
       revealSkill(name: string): Promise<void>;
       /** Which skills (names) and MCP servers (ids) one bot leaves out. */
@@ -2789,14 +2793,14 @@ declare global {
       "skills.upload"(file: SkillUpload): Promise<SkillImportResult>;
       "skillsCatalog.search"(query: string): Promise<CatalogSkill[]>;
       "skillsCatalog.preview"(id: string): Promise<CatalogPreview>;
-      "skillsCatalog.install"(token: string, replace?: string[]): Promise<SkillImportResult>;
+      "skillsCatalog.install"(token: string, replace?: string[], options?: { bots?: InstallBotsScope }): Promise<SkillImportResult>;
       "skillsCatalog.featured"(): Promise<FeaturedSkill[]>;
       "market.catalog"(): Promise<MarketCatalog>;
       "market.skillImage"(id: string): Promise<string>;
       "market.skillPreview"(id: string): Promise<MarketSkillReview>;
-      "market.skillInstall"(token: string, options?: { bots?: "all" | string[]; replace?: string[] }): Promise<SkillImportResult>;
+      "market.skillInstall"(token: string, options?: { bots?: InstallBotsScope; replace?: string[] }): Promise<SkillImportResult>;
       "market.packPreview"(id: string): Promise<MarketPackReview>;
-      "market.packInstall"(token: string, options?: { bots?: "all" | string[]; replace?: string[]; commit?: string }): Promise<SkillImportResult & { plugins: string[] }>;
+      "market.packInstall"(token: string, options?: { bots?: InstallBotsScope; replace?: string[]; commit?: string }): Promise<SkillImportResult & { plugins: string[] }>;
       "market.templatePreview"(id: string): Promise<MarketTemplateReview>;
       "market.templateInstall"(token: string, options?: { routines?: string[]; commit?: string; name?: string }): Promise<{ botId: string; skills: string[]; plugins: string[] }>;
       "market.recipeList"?(options?: { refresh?: boolean; clientCatalogVersion?: number }): Promise<MarketRecipeListResult>;
@@ -2807,7 +2811,7 @@ declare global {
       "market.recipeDraftInstall"(reviewToken: string, options: MarketRecipeDraftInstallOptions): Promise<MarketRecipeDraftInstallResult>;
       "market.recipeDraftExport"(id: string): Promise<A2uiRecipeEnvelope>;
       "mcpCatalog.list"(): Promise<McpCatalog>;
-      "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string }): Promise<McpCatalogAdded>;
+      "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBotsScope }): Promise<McpCatalogAdded>;
       "piPackages.browse"(query?: { query?: string; page?: number }): Promise<{ packages: PiPackageListing[]; nextPage?: number }>;
       "piPackages.preview"(name: string): Promise<PiPackageVersion>;
       "piPackages.list"(): Promise<InstalledPiPackage[]>;
@@ -3639,6 +3643,8 @@ export type McpServerInput = {
   name: string;
   type: "stdio" | "http" | "sse";
   enabled?: boolean;
+  /** Explicit bot scope when creating a new server ("install-bots-v1"). Omit when editing an existing server. */
+  bots?: InstallBotsScope;
   backgroundSync?: BackgroundSyncSetting;
   /** Source hints, or null to reset to auto. */
   recordTypes?: SourceRecordType[] | null;
@@ -3973,6 +3979,8 @@ export type ModelChoice = {
 };
 export type FastMode = "off" | "fast" | "ultrafast";
 export type ModelInfo = {
+  computerDuplex?: boolean;
+  computerProbe?: boolean;
   fastModes?: Partial<Record<Exclude<FastMode, "off">, string>>;
   id: string;
   /** For a family alias ("opus"), the concrete model it stands for today ("claude-opus-5-5"). */
@@ -4051,13 +4059,14 @@ export type HarnessStatus = {
 /** Which of OpenAI's APIs a model is spoken to in ("keyed-providers-v1"). */
 export type KeyApi = "responses" | "completions";
 /** Per-model API mode, including "decisions" for System One / Decisions models. */
-export type KeyModelApi = KeyApi | "decisions";
+export type KeyModelApi = KeyApi | "decisions" | "realtime";
 /** A model a person names for Azure Foundry (a deployment) or an OpenAI endpoint. */
 export type KeyedModel = { id: string; name?: string; api?: KeyModelApi; contextWindow?: number; maxOutput?: number; efforts?: string[] };
 /** The settings of OpenRouter (none), Azure Foundry and an OpenAI endpoint. Never a key. */
 export type KeyedConfig = { name?: string; endpoint?: string; baseUrl?: string; api?: KeyApi; apiVersion?: string; models?: KeyedModel[] };
 /** What the app shows for a provider that answers on a key (`ProviderStatus.keyed`; its `signIn` is "key"). */
 export type KeyedProvider = {
+  realtime?: boolean;
   /** The settings this provider takes. OpenRouter: none; Azure Foundry: name, endpoint, apiVersion, models; an OpenAI endpoint: name, baseUrl, api, models. */
   fields: Array<"name" | "endpoint" | "baseUrl" | "api" | "apiVersion" | "models">;
   /** A key is kept on the computer (it is never sent back). */
@@ -4340,6 +4349,8 @@ export type Preferences = {
   routineModel?: ModelChoice;
   /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
   subagentModel?: ModelChoice;
+  /** The Default computer-use model ("computer-use-model-v1", the owner's): standard and real-time computer use run on it, else on the current chat's model. */
+  computerUseModel?: ModelChoice;
   /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
   decisionModel?: DecisionModel;
   decisionSensitivity?: DecisionSensitivity;
@@ -4376,8 +4387,8 @@ export type Preferences = {
   linkPreviews?: boolean;
   /** The Botkins harness's model meter (providers/botkins/capabilities/meter.capability.mjs). Absent from an older computer. */
   modelMeter?: "auto" | "on" | "off";
-  /** The engine that runs the Botkins harness: next (the default) or standard. Absent from an older computer. */
-  harnessEngine?: import("./shared/harnessEngine").HarnessEngine;
+  /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard (read through harnessEngineOf). Absent from an older computer. */
+  harnessEngine?: import("./shared/harnessEngine").HarnessEngineValue;
   harnessPicked?: boolean;
   harnessEnginePicked?: boolean;
   harnessDefaultsVersion?: number;
@@ -4400,6 +4411,8 @@ export type Preferences = {
   access?: { allBots: boolean };
   /** Off by default: allows owner-chat bots (and approved node jobs) to inspect and act on native apps via bundled CUA Driver. */
   computerUse?: boolean;
+  /** Off by default ("computer-use-model-v1", the owner's): stream the screen to the computer-use model; standard control is parked while on. Needs Computer use and a Decision model. */
+  realtimeComputerUse?: boolean;
   /** Off by default: allows interactive owner-chat bots to browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
   /** Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless". */

@@ -40,14 +40,14 @@
 // run is still one request's, and what the model is asked is the same to the byte (measured
 // against a model endpoint on this computer; only Claude Code's own session id differs, as it
 // does between any two runs).
-import { spawn } from "node:child_process";
+import { spawnAgent as spawn } from "../agent-work.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, disk, isWriteFailure } from "../disk-health.mjs";
 import { ClaudeRelay } from "./claude-relay.mjs";
 import { extractToolReferences, isAnthropicToolSearch, isSearchToolName, isServerTool } from "./claude-defer.mjs";
-import { createInterface } from "node:readline";
+import { providerLines } from "../providers/lines.mjs";
 
 /** The name Claude Code knows the runtime's tools under: "mcp__botkins__<tool>". */
 export const TOOL_SERVER = "botkins";
@@ -443,7 +443,7 @@ export function runEnvironment(env, tmp) {
  * runtime hanging up (the person's Stop) ends the run, and so does the process exiting.
  */
 function reader(child) {
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const lines = providerLines(child.stdout);
   let timer;
   return {
     /** With a `limit`, silence past it throws a 504. */
@@ -463,7 +463,12 @@ function reader(child) {
         clearTimeout(timer);
       }
     },
-    stop: () => clearTimeout(timer),
+    stop() {
+      clearTimeout(timer);
+      // message_stop can precede the CLI's trailing logs. A paused iterator would
+      // leave the pipe open and prevent ChildProcess from ever emitting close.
+      child.stdout.destroy();
+    },
   };
 }
 
@@ -936,7 +941,7 @@ function failure(code, detail) {
  *                         the request.
  * @param options.relay    A ClaudeRelay (optional; pass false to bypass relay, or omit to use an ephemeral relay on cold runs).
  * @param options.cacheTtl The time to live ("1h") the relay gives each cache mark of the request
- *                         Claude Code sends: a Next session's longer cache (gateway.mjs). Null keeps Claude Code's own.
+ *                         Claude Code sends: a Botkins session's longer cache (gateway.mjs). Null keeps Claude Code's own.
  * Throws PlanError. A failure after the reply began is thrown too; the caller decides how to tell the runtime.
  */
 export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFiles(cwd), bridge, emit, signal, launch = spawn, ended, report, reportMs = 4000, pool, relay, onDispatch, cacheTtl = null, handoverMs = HANDOVER_MS }) {

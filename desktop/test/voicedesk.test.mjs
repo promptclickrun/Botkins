@@ -813,6 +813,36 @@ test("Codex item transcripts stream once when the flat events are also delivered
   assert.deepEqual(ws.chat("chat-1").messages.map(m => [m.role, m.text]), [["assistant", "Hello!"]]);
 });
 
+test("computer sessions negotiate through subscription sign-in only, isolated from voice and native tools", async () => {
+  for (const type of ["apiKey", "chatgpt"]) {
+    const peer = fakeCodex();
+    const request = peer.request;
+    peer.request = (method, params) => method === "account/read" ? { account: { type } } : request(method, params);
+    const voice = new CodexVoice({ provider: {}, spawn: async () => peer, onTool: () => assert.fail("unexpected app-server tool") });
+    const controller = new AbortController();
+    const opening = voice.computer({ sdp: "v=0 offer", signal: controller.signal, instructions: "Only request a command." });
+    if (type !== "chatgpt") {
+      await assert.rejects(opening, /signed-in ChatGPT/);
+      assert.equal(peer.seen.some(([name]) => name === "thread/start"), false);
+    } else {
+      const session = await opening;
+      assert.equal(session.sdp, "v=0 codex answer");
+      const thread = peer.seen.find(([name]) => name === "thread/start")[1];
+      assert.deepEqual(thread.dynamicTools, []);
+      assert.equal(thread.sandbox, "read-only");
+      assert.equal(thread.persistSession, false);
+      const live = peer.seen.find(([name]) => name === "thread/realtime/start")[1];
+      assert.equal(live.transport.type, "webrtc");
+      assert.equal(live.includeStartupContext, false);
+      assert.equal(live.realtimeStartInstructions, "Only request a command.");
+      assert.equal(live.outputModality, "text");
+      controller.abort();
+    }
+    await peer.exited;
+    assert.equal(voice.sessions.size, 0);
+  }
+});
+
 test("Codex live preview: ephemeral read-only zero-tool WebRTC session, speaks sample and cleans up", async () => {
   const peer = fakeCodex();
   const codex = new CodexVoice({ provider: { status: async () => ({ installed: true, connected: true }) }, spawn: async () => peer, onTool: async () => assert.fail("preview has no tools") });
@@ -988,4 +1018,3 @@ test("CodexVoice.live aborts cleanly when a newer session for the same chat repl
   codex.end(second.id);
   await Promise.all(peers.map((p) => p.exited));
 });
-

@@ -597,7 +597,7 @@ export const workspace = {
               const at = entry.indexOf("=");
               const model = at < 0 ? entry : entry.slice(0, at);
               const api = at < 0 ? undefined : entry.slice(at + 1);
-              if (api !== undefined && !["responses", "completions", "decisions"].includes(api)) throw usage("A model's api is responses, completions or decisions: --model " + shownText(model) + "=decisions.");
+              if (api !== undefined && !["responses", "completions", "decisions", "realtime"].includes(api)) throw usage("A model's api is responses, completions, realtime or decisions: --model " + shownText(model) + "=realtime.");
               return { id: model, ...(names.has(model) && { name: names.get(model) }), ...(effortsMap.has(model) && { efforts: effortsMap.get(model) }), ...(api && { api }) };
             });
             for (const name of names.keys()) if (!patch.models.some((model) => model.id === name)) throw usage("--model-name names " + shownText(name) + ", which no --model gives.");
@@ -653,7 +653,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--refresh] [--provider <id>] [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--upkeep <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
+    usage: "botkins models [--refresh] [--provider <id>] [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--computer-use <provider/model|none>] [--compaction <provider/model|none>] [--upkeep <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
     options: {
       refresh: { type: "boolean", about: "Ask configured providers for fresh model lists now instead of using cached lists" },
       provider: { type: "string", value: "id", about: "Filter listing (or target --refresh) to one provider id, such as codex, claude, copilot or openrouter" },
@@ -664,10 +664,11 @@ export const workspace = {
       default: { type: "string", value: "provider/model", about: "Make this the model a bot uses unless it has its own" },
       routines: { type: "string", value: "provider/model", about: "Make this the Default routines model: routines use it unless they have their own. \"none\" clears it" },
       subagents: { type: "string", value: "provider/model", about: "Make this the Default subagents model: a subagent uses it unless the bot that starts it names a model. \"none\" clears it" },
+      "computer-use": { type: "string", value: "provider/model|none|list", about: "List or set the Default computer-use model for standard and live computer use. \"none\" follows the current chat's model" },
       compaction: { type: "string", value: "provider/model", about: "Make this the Default compaction model: compact-on-resume uses it to summarize idle chats. \"none\" clears it" },
       upkeep: { type: "string", value: "provider/model", about: "Make this the Default upkeep model: background learning and memory upkeep passes use it. \"none\" clears it" },
       backup: { type: "string", value: "provider/model", about: "Make this the Backup model: a turn goes on with it when its own model reaches a usage limit or its provider signs out. With --bot, that bot's own backup. \"none\" clears it" },
-      effort: { type: "string", value: "level", about: "With --routines, --subagents, --compaction, --upkeep or --backup: the thinking level, such as low or high" },
+      effort: { type: "string", value: "level", about: "With --routines, --subagents, --computer-use, --compaction, --upkeep or --backup: the thinking level, such as low or high" },
       decision: { type: "string", value: "provider/model", about: "Make this the Decision model: a project with a coordinator routes messages that name no bot with it (off unless set). \"none\" clears it. See `botkins models decisions`" },
       sensitivity: { type: "string", value: "level", about: "With --decision: how sure it must be to skip the coordinator, conservative (85%) or balanced (75%)" },
       on: { type: "boolean", about: "With router: turn Botkins Router on (it needs a pool model; pair it with a Decision model)" },
@@ -694,6 +695,7 @@ export const workspace = {
           o.default !== undefined ||
           o.routines !== undefined ||
           o.subagents !== undefined ||
+          o["computer-use"] !== undefined ||
           o.compaction !== undefined ||
           o.upkeep !== undefined ||
           o.backup !== undefined ||
@@ -713,6 +715,21 @@ export const workspace = {
           throw usage("--refresh and --provider list models on their own; don't combine them with other options.");
         }
         if (o.provider !== undefined && !String(o.provider).trim()) throw usage("Give a provider id after --provider.");
+      }
+      if (o["computer-use"] !== undefined) {
+        if (context.args.length || Object.keys(workspace.models.options).some((flag) => flag !== "computer-use" && flag !== "effort" && o[flag] !== undefined)) {
+          throw usage("Set the Default computer-use model on its own, with an optional --effort.");
+        }
+        if (o["computer-use"] === "list") {
+          if (o.effort !== undefined) throw usage("--effort goes with a model, not with list.");
+          return void context.print(await context.client.call("models", { computerUse: true }), (models) =>
+            models.length ? table(["MODEL", "SCREEN"], models.map(m => [m.ref, !m.available ? "Unavailable" : m.computerProbe ? "Checks on connection" : m.computerDuplex ? "Two-way live stream" : m.vision === false ? "Standard only" : m.vision ? "Latest frame per request" : "Image support unconfirmed"])) : "No computer-use models available.");
+        }
+        const cleared = o["computer-use"] === "none";
+        if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
+        return void context.print(await context.client.call("models.computerUse", cleared ? null : o["computer-use"], o.effort), (model) =>
+          model ? "The Default computer-use model is " + (model.provider ? model.provider + "/" : "") + model.model + (model.reasoningEffort ? " · " + model.reasoningEffort : "") + "." : "Computer use follows the current chat's model.",
+        );
       }
       if (context.args[0] !== "router" && (o.on || o.off || o.add || o.remove || o.role || o.tier || o["prefer-plan"] !== undefined)) throw usage("--on, --off, --add, --remove, --role, --tier and --prefer-plan go with `botkins models router`.");
       if (context.args[0] === "router") {

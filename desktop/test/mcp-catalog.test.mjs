@@ -82,7 +82,8 @@ test("the calls are on the link, gated by their capability, and covered by the t
 test("an app with no sign-in is added with one call and is on", (t) => {
   const { ws, catalog } = setup(t);
   assert.equal(catalog.list().entries.find((e) => e.id === "deepwiki").added, false);
-  const { serverId, next } = catalog.add("deepwiki");
+  assert.throws(() => catalog.add("deepwiki"), /Choose at least one bot/);
+  const { serverId, next } = catalog.add("deepwiki", { bots: "all" });
   assert.equal(next, "done");
   const server = ws.integrations.server(serverId);
   assert.deepEqual([server.name, server.type, server.url, server.enabled, server.oauth], ["deepwiki", "http", "https://mcp.deepwiki.com/mcp", true, undefined]);
@@ -95,7 +96,7 @@ test("an app with no sign-in is added with one call and is on", (t) => {
 
 test("an OAuth app turns on the browser sign-in and says that a sign-in comes next", (t) => {
   const { ws, catalog } = setup(t);
-  const { serverId, next } = catalog.add("linear");
+  const { serverId, next } = catalog.add("linear", { bots: "all" });
   assert.equal(next, "sign-in");
   assert.deepEqual(ws.integrations.server(serverId).oauth, {});
   const shown = catalog.list().entries.find((e) => e.id === "linear");
@@ -113,7 +114,7 @@ test("a key is typed once, kept in the vault, and never shown; Configure replace
   assert.throws(() => catalog.add("render"), /Enter the API key for Render/);
   assert.throws(() => catalog.add("render", { keys: { key: "two\nlines" } }), (error) => !error.message.includes("two"));
   assert.throws(() => catalog.add("render", { keys: { other: SECRET } }), /doesn't take that field/);
-  const { serverId, next } = catalog.add("render", { keys: { key: SECRET } });
+  const { serverId, next } = catalog.add("render", { keys: { key: SECRET }, bots: "all" });
   assert.equal(next, "done");
   const stored = ws.integrations.server(serverId);
   assert.doesNotMatch(JSON.stringify(stored), new RegExp(SECRET), "the workspace keeps a vault reference");
@@ -141,7 +142,7 @@ test("a program is added only with the person's yes to its exact command line", 
   const listed = catalog.list().entries.find((e) => e.id === "brave-search");
   assert.equal(listed.command, line, "the list shows the exact line");
   assert.deepEqual(listed.env, ["BRAVE_API_KEY"]);
-  const { serverId } = catalog.add("brave-search", { keys: { key: SECRET }, confirm: line });
+  const { serverId } = catalog.add("brave-search", { keys: { key: SECRET }, confirm: line, bots: "all" });
   const server = ws.integrations.server(serverId);
   assert.deepEqual([server.type, server.command, server.args], ["stdio", "npx", ["-y", "@brave/brave-search-mcp-server@2.1.4"]]);
   assert.equal(ws.integrations.serversFor({})["brave-search"].env.BRAVE_API_KEY, SECRET);
@@ -210,16 +211,16 @@ test("`botkins tools connect` shows the line a program runs, needs a yes, and ne
   const secrets = join(tempDir(t), "keys.json");
   writeFileSync(secrets, JSON.stringify({ key: SECRET }));
   out = err = "";
-  assert.equal(await main(["tools", "connect", "brave-search", "--yes", "--secrets", secrets], io), 0);
+  assert.equal(await main(["tools", "connect", "brave-search", "--all-bots", "--yes", "--secrets", secrets], io), 0);
   assert.match(out, /Brave Search is added and on/);
   assert.doesNotMatch(out + err, new RegExp(SECRET));
   assert.equal(ws.integrations.serversFor({})["brave-search"].env.BRAVE_API_KEY, SECRET);
   // An OAuth app says what to run next; a key app with no terminal and no file says where the key comes from.
   out = err = "";
-  assert.equal(await main(["tools", "connect", "linear"], io), 0);
+  assert.equal(await main(["tools", "connect", "linear", "--all-bots"], io), 0);
   assert.match(out, /Sign it in next: botkins tools sign-in /);
   out = err = "";
-  assert.equal(await main(["tools", "connect", "render"], io), 2);
+  assert.equal(await main(["tools", "connect", "render", "--all-bots"], io), 2);
   assert.match(err, /--secrets/);
   out = err = "";
   assert.equal(await main(["tools", "catalog", "--category", "code"], io), 0);
@@ -275,7 +276,7 @@ test("Work IQ is an OAuth app behind Entra: adding it says a sign-in comes next,
   });
   ws.integrations.reachable = () => true;
   const catalog = mcpCatalog(() => ws.integrations);
-  const { serverId, next } = catalog.add("workiq");
+  const { serverId, next } = catalog.add("workiq", { bots: "all" });
   assert.equal(next, "sign-in");
   assert.deepEqual(ws.integrations.server(serverId).oauth, {}, "no client ID is needed");
   // The same call the window and the phone make next (api.signInMcpServer).

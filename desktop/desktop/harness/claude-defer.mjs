@@ -197,7 +197,7 @@ export function collectLoadedDeferredTools(messages, deferredNames) {
  */
 export function adjustContextToolTokens(data, toolUsage, { currentIsPostDeferral = false } = {}) {
   if (!data || !toolUsage?.active) return data;
-  // Next and Standard report real post-deferral currentTokens; apply exact post-deferral
+  // Both Botkins harnesses report real post-deferral currentTokens; apply exact post-deferral
   // breakdown without subtracting omitted tool tokens from currentTokens again.
   if (currentIsPostDeferral && toolUsage.breakdown) {
     const resolved = resolveContextBreakdown({

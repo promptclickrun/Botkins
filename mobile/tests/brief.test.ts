@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { create } from "zustand";
 import { act, createElement as el } from "react";
 import * as brief from "../src/features/home/briefActivity";
+import { InboxTabPress } from "../src/features/home/inboxTab";
 import { needsYou } from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
 import { rescopeMobileResult, routeMobileCall, scopeId, scopePartsForHost } from "../src/state/unified";
@@ -116,7 +117,7 @@ function screens(pool = [], inboxPinView = "half") {
   const kit = new Proxy({
     useTheme: () => ({ colors: {}, control: { row: 54, icon: 40 } }),
     useTabReady: () => true, useFrozenWhenHidden: (value) => value, space: {}, radius: {},
-    Page: ({ children, actions, title, onViewportChange }) => el("Page", { title, onViewportChange }, actions, children),
+    Page: ({ children, actions, title, onViewportChange, viewKey }) => el("Page", { title, onViewportChange, viewKey }, actions, children),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
     "./InboxAlarms": { InboxAlarms: () => null },
@@ -173,9 +174,10 @@ test("Needs you opens a pending card at its message and reconnects only from the
   assert.equal(actions()[0].props.value, "2");
   await act(async () => actions()[0].props.onPress());
   const button = title => screen.root.root.findByProps({ title }).props.onPress();
-  button("Respond");
+  assert.equal(screen.root.root.findAllByProps({ title: "Respond" }).length, 0);
+  button("Open request");
   await act(async () => button("Skip for now"));
-  button("Respond");
+  button("Open request");
   assert.deepEqual(opened, [{ id: "c", params: { at: "0" } }, { id: "c", params: { at: "7" } }]);
   await act(async () => useApp.setState({ parts: { chats: [chat] } }));
   assert.equal(actions().length, 0);
@@ -230,7 +232,8 @@ for (const view of ["half", "full"]) test(`Inbox ${view} opens the selected thre
   tree.findAllByType("Tap").find(tap => tap.props.accessibilityLabel?.includes(chat.title)).props.onPress();
   await act(async () => useApp.setState({ parts: { ...data, chats: [{ ...chat, inboxActions: [{ key: "one", kind: "form", at: 0, time }] }] } }));
   await act(async () => tree.findByProps({ title: "Chat cards" }).props.onPress());
-  tree.findByProps({ title: "Respond" }).props.onPress();
+  assert.equal(tree.findAllByProps({ title: "Respond" }).length, 0);
+  tree.findByProps({ title: "Open request" }).props.onPress();
   const params = view === "full" ? { sheet: "1", expanded: "1" } : { sheet: "1" };
   assert.deepEqual(opened, [...Array(3).fill({ id: chat.id, params }), { id: chat.id, params: { ...params, at: "0" } }]);
 });
@@ -485,6 +488,19 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));
   assert.equal(inbox.root.root.findAllByType("Menu").length, 0);
   assert.equal(tree.findByType("Sheet").props.onAction, undefined);
+});
+
+test("only a new Inbox press resets the same mounted page", async t => {
+  const Brief = screens().loadBrief();
+  const render = (value: number) => el(InboxTabPress, { value }, el(Brief));
+  const screen = await mount(render(0));
+  t.after(screen.unmount);
+  const page = screen.root.root.findByType("Page");
+  const key = page.props.viewKey;
+  await act(async () => screen.root.update(render(0)));
+  assert.equal(page.props.viewKey, key);
+  await act(async () => screen.root.update(render(1)));
+  assert.notEqual(page.props.viewKey, key);
 });
 
 test("Brief slots preserve Search and New actions, scoped swipe clear and Undo in the final row", async t => {

@@ -86,6 +86,7 @@ import {
   getDataAtPointer,
   hasUnsupportedA2uiComponent,
   interpolateA2uiTemplate,
+  isA2uiAcknowledgement,
   isCardDeckStepResolved,
   isDestructiveA2uiAction,
   isSafeA2uiMediaUrl,
@@ -93,6 +94,7 @@ import {
   lookupCatalogFunction,
   normalizeA2uiTable,
   parseSpaceDeepLink,
+  pendingA2uiDecisions,
   resolveAccessibleSpace,
   resolveActionConfirmConfig,
   stackA2uiTable,
@@ -680,25 +682,11 @@ export function A2uiSurface(props: Props) {
 export const LiveCardIds = createContext<ReadonlySet<string> | null>(null);
 
 export function pendingDecision(surface: A2uiSurfaceData) {
-  if (surface.deleted || (surface.state && surface.state !== "open")) return false;
-  if (surface.surfaceId.startsWith("payment_approval_")) return pendingPurchase(surface);
-  const ctx = { scopePath: "" };
-  const root = surface.components.find(c => c.id === "root");
-  if (!root || root.component === "Modal" || (root.component === "OptionList" && root.presentation === "sheet")) return false;
-  return surface.components.some(c => {
-    if (c.component === "Button") return !!c.action && typeof c.action === "object" && "event" in c.action &&
-      !isNoopA2uiAction(c.action) && !a2uiActionReceipt(surface, c.id, c.action, ctx);
-    if (c.component === "QuestionCard") return resolveQuestionCardState(surface, c, surface.dataModel, ctx).status === "pending";
-    if (c.component === "ApprovalCard") return !!(c.approveAction || c.rejectAction) && resolveDecisionStatus(surface, c, surface.dataModel, ctx) === "pending";
-    if (c.component === "ActionRow") return Array.isArray(c.actions) && c.actions.length > 0 && resolveDecisionStatus(surface, c, surface.dataModel, ctx) === "pending";
-    return false;
-  });
+  return pendingA2uiDecisions(surface).length > 0;
 }
 
 export function pendingPurchase(surface: A2uiSurfaceData) {
-  return surface.surfaceId.startsWith("payment_approval_") && !surface.deleted && (!surface.state || surface.state === "open") &&
-    surface.components.some(c => c.component === "Button" && (c.id === "payment_review" || c.id === "payment_wallet") && c.action &&
-      !a2uiActionReceipt(surface, c.id, c.action, { scopePath: "" }));
+  return surface.surfaceId.startsWith("payment_approval_") && pendingDecision(surface);
 }
 
 function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props & { walletCard: boolean }) {
@@ -743,9 +731,6 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
   const walletPanel = wallet && walletCard && <WalletPanel {...wallet} />;
   const walletBusy = useRef(false);
   const [walletDone, setWalletDone] = useState(false);
-  useEffect(() => {
-    if (walletDone && !wallet) autoClose?.();
-  }, [walletDone, wallet, autoClose]);
   const confirmButtons = surface.surfaceId.startsWith("payment_approval_") ? { width: "100%" as const, gap: space.sm } : { flexDirection: "row" as const, gap: 6 };
   const [optimisticButtons, setOptimisticButtons] = useState<Record<string, "sending" | "sent">>({});
   const [optimisticApprovals, setOptimisticApprovals] = useState<Record<string, "approved" | "rejected">>({});
@@ -1330,11 +1315,26 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
     }
   };
 
+  const chatCard = inChat && !preview && surface.state !== "dismissed" && surface.state !== "dispatched";
+  const needsResponse = chatCard && !walletDone && pendingA2uiDecisions(surface, dataModel).some(({ id, scopePath }) => {
+    const key = scopedId(id, scopePath);
+    const row = localActionRowStatus[key];
+    return !optimisticApprovals[key] && (!row || row === "pending");
+  });
+  // The live sheet lives outside the chat tree. Release its queue slot even when
+  // an in-place answer finishes before the next host snapshot arrives.
+  const released = useRef(false);
+  useEffect(() => {
+    if (!autoClose || needsResponse) released.current = false;
+    else if (!wallet && !busyId && !released.current) {
+      released.current = true;
+      autoClose();
+    }
+  }, [autoClose, needsResponse, wallet, busyId]);
   // Replace the review with the protected Wallet flow. Keeping both modals alive
   // hides Wallet on iOS and can leave the checkout promise waiting forever.
   if (walletPanel) return walletPanel;
-  const chatCard = inChat && !preview && surface.state !== "dismissed" && surface.state !== "dispatched";
-  if (liveReview && (!chatCard || walletDone || !liveReview.open)) return null;
+  if (liveReview && (!liveReview.open || !needsResponse)) return null;
   const review = (title: string, body: ReactNode, actions?: ReactNode, previewContent?: ReactNode, choices?: string[], bodyHasTitle = true) => autoClose ? (
     <DecisionModal title={bodyHasTitle ? "" : title} actions={actions} close={autoClose}>
       {body}
@@ -1483,7 +1483,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
         )}
       </View>
     );
-    return chatCard && summary.actions.length && !walletDone ? review(summary.lines[0] || "Review request", plain, undefined,
+    return needsResponse && summary.actions.length ? review(summary.lines[0] || "Review request", plain, undefined,
       summary.lines.slice(1).map((line, index) => <T key={index} variant="subhead">{line}</T>), summary.actions.map(action => action.label)) : plain;
   };
   // Historical cards still need the dismissal disclosure or the dispatched chat link.
@@ -2127,7 +2127,8 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
         const rawStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
-        const optimisticStatus = optimisticApprovals[comp.id];
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const optimisticStatus = optimisticApprovals[compKey];
         const status = rawStatus === "pending" && optimisticStatus ? optimisticStatus : rawStatus;
         const risk = typeof comp.risk === "string" ? comp.risk : "";
         const approveLabel = comp.approveLabel !== undefined ? resolveDynamicString(comp.approveLabel, dataModel, ctx) : "Approve";
@@ -2140,13 +2141,16 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
               : { bg: colors.sunken, border: status === "pending" ? colors.accent : colors.line, figure: colors.ink, label: colors.muted };
         const runApproval = (decision: "approved" | "rejected", actionObj: unknown) => {
           const decisionId = `${comp.id}:${decision === "approved" ? "approve" : "reject"}`;
-          setOptimisticApprovals((prev) => ({ ...prev, [comp.id]: decision }));
+          // Keep the live modal mounted until the host accepts the choice. A
+          // failure must return to this request, not to an obscured chat.
+          if (!liveReview) setOptimisticApprovals((prev) => ({ ...prev, [compKey]: decision }));
           void triggerAction({ ...comp, id: decisionId }, actionObj, ctx).then((ok) => {
+            if (ok && liveReview) setOptimisticApprovals((prev) => ({ ...prev, [compKey]: decision }));
             if (!ok) {
               setOptimisticApprovals((prev) => {
-                if (prev[comp.id] !== decision) return prev;
+                if (prev[compKey] !== decision) return prev;
                 const copy = { ...prev };
-                delete copy[comp.id];
+                delete copy[compKey];
                 return copy;
               });
             }
@@ -2215,7 +2219,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
           {!!summary && <T variant="subhead">{summary}</T>}
         </>;
         if (ctx.decisionPreview) return approvalPreview;
-        return chatCard && comp.id === effectiveRootId && actions ? review(title, body, actions, approvalPreview,
+        return needsResponse && comp.id === effectiveRootId && actions ? review(title, body, actions, approvalPreview,
           [comp.approveAction ? approveLabel : "", comp.rejectAction ? rejectLabel : ""].filter(Boolean)) : <>{body}{actions}</>;
       }
       case "ScheduleStrip": {
@@ -2546,9 +2550,34 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
             delete copy[compKey];
             return copy;
           });
+          if ((act.action as { functionCall?: unknown } | undefined)?.functionCall && !act.nextStatus && !act.resolveStatus) {
+            void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx);
+            return;
+          }
+          const deckOutcome = nextStatus === "dismissed" ? "dismissed" : "confirmed";
+          if (inChat && !preview && (!act.action || isNoopA2uiAction(act.action))) {
+            // Keep/Skip must clear the host's row without sending a chat event.
+            // Do not remove the final live control before the save succeeds.
+            const { path } = a2uiAnswerField(comp, "status", dataModel, ctx);
+            setBusyId(compKey);
+            setError("");
+            void (onPatchData ?? chatA2uiPatchData)(chatId, { surfaceId: surface.surfaceId, path, value: nextStatus }).then(() => {
+              updatePointer(path, nextStatus);
+              ctx.onDeckStepComplete?.(deckOutcome);
+            }).catch(err => setError(err instanceof Error ? err.message : String(err))).finally(() => setBusyId(null));
+            return;
+          }
+          if (liveReview && act.action) {
+            void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then(ok => {
+              if (!ok) return;
+              if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
+              else setLocalActionRowStatus(prev => ({ ...prev, [compKey]: nextStatus }));
+              ctx.onDeckStepComplete?.(deckOutcome);
+            });
+            return;
+          }
           if (statusPointer) void persistPointerPatch(statusPointer, nextStatus);
           else setLocalActionRowStatus((prev) => ({ ...prev, [compKey]: nextStatus }));
-          const deckOutcome = nextStatus === "dismissed" ? "dismissed" : "confirmed";
           if (act.action && !isNoopA2uiAction(act.action)) {
             void triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx).then((ok) => {
               if (!ok) {
@@ -5598,6 +5627,11 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
 
         const { stepPath, answersPath, statusPath, answers, status: resolvedStatus, hasAnswers } =
           resolveQuestionCardState(surface, comp, dataModel, ctx);
+        if (chatCard && !ctx.onDeckStepComplete && resolvedStatus === "pending" && isA2uiAcknowledgement(surface, comp, dataModel, ctx)) {
+          return <InlineCard>{questions.map(q => <View key={q.id} style={{ gap: space.xs }}>
+            <T variant="headline">{q.prompt}</T>{!!q.description && <T variant="subhead">{q.description}</T>}
+          </View>)}</InlineCard>;
+        }
 
         const isAnswered = (ans: { optionId?: string; customText?: string } | undefined) =>
           Boolean(
@@ -5934,7 +5968,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
           <T variant="footnote" color="muted">{question.options.map(option => option.label).join("  ·  ")}</T>
         </View>);
         if (ctx.decisionPreview) return <View style={{ gap: space.md }}>{prompts}</View>;
-        return chatCard && comp.id === effectiveRootId ? review(questions[0].prompt, body, actions, prompts) : <>{body}{actions}</>;
+        return needsResponse && comp.id === effectiveRootId ? review(questions[0].prompt, body, actions, prompts) : <>{body}{actions}</>;
       }
       default:
         return null;
@@ -6671,7 +6705,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
       </View>;
       const controls = actions.filter(id => ids.includes(id));
       const buttons = renderChildren(controls, ctx, startDepth);
-      return chatCard && controls.length && !walletDone ? review(labelOfChild("title", ctx) || "Checkout", body, buttons,
+      return needsResponse && controls.length ? review(labelOfChild("title", ctx) || "Checkout", body, buttons,
         renderChildren(ids.filter(id => ["site", "status", "amount_metric"].includes(id) || details.includes(id)), ctx, startDepth)) : <>{body}{buttons}</>;
     }
     return renderNode(effectiveRootId, { scopePath: "", isRoot: true }, startDepth);
@@ -6720,27 +6754,7 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
       return <>{content}{!!error && <T color="danger">{error}</T>}</>;
     }
     const ctx = { scopePath: "" };
-    const isActionable = (c: A2uiComponent) => {
-      const key = scopedId(c.id, "");
-      switch (c.component) {
-        case "QuestionCard":
-          return resolveQuestionCardState(surface, c, dataModel, ctx).status === "pending";
-        case "ApprovalCard":
-          return !!(c.approveAction || c.rejectAction) && !optimisticApprovals[c.id] && resolveDecisionStatus(surface, c, dataModel, ctx) === "pending";
-        case "ActionRow":
-          return Array.isArray(c.actions) && c.actions.length > 0 && resolveDecisionStatus(surface, c, dataModel, ctx) === "pending" && !localActionRowStatus[key];
-        case "CardDeck": {
-          const completed = typeof c.completedPath === "string" ? getDataAtPointer(dataModel, c.completedPath, undefined) : null;
-          return deckReviewMode[key] || (Array.isArray(c.steps) && c.steps.some((step, i) => step && !isCardDeckStepResolved(resolveDeckStepStatus(step, i, key, completed, dataModel, ctx))));
-        }
-        case "Checklist":
-          return !!c.action || (Array.isArray(c.items) && c.items.some(item => item?.action));
-        default:
-          return !!c.action || ["TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "ControlGrid", "OptionList", "CompareCards", "SlotGrid", "TriageList"].includes(c.component);
-      }
-    };
-    const interactive = rootKind === "CardDeck" ? isActionable(effectiveRootComp) : surface.components.some(isActionable);
-    if (interactive || liveReview) {
+    if (needsResponse) {
       const summary = summarizeA2uiSurface({ ...surface, dataModel });
       const title = summary.lines[0] || "Review request";
       const choices = summary.actions.map(action => action.label);
@@ -6782,14 +6796,13 @@ function LiveA2uiSurface({ decision, liveReview, panel, chatId, surface, inChat,
           </>}
           {!!buttons.length && <View>{renderChildren(buttons.filter(id => id !== pinned), actionCtx, depth)}</View>}
         </>;
-        if (links.length && links.length === buttons.length && bodyIds.every(id => display.includes(id) && !isActionable(byId.get(id)!))) return <InlineCard>{content}</InlineCard>;
         return review(hasHeading ? labelOfChild(children[0], ctx) : "Review request", body,
           pinned ? renderNode(pinned, actionCtx, depth + 1) : undefined, inline,
           summary.actions.filter(action => byId.get(action.componentId)?.component === "Button" && !links.includes(action)).map(action => action.label), false);
       }
       return review(title, content, undefined, summary.lines.slice(1).map((line, index) => <T key={index} variant="subhead">{line}</T>), choices);
     }
-    return <InlineCard>{content}</InlineCard>;
+    return <InlineCard>{content}{!!error && <T color="danger">{error}</T>}</InlineCard>;
   }
   return (
     <View

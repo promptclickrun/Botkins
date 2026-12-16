@@ -29,7 +29,7 @@ const SECTIONS = {
 
 test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding rules, and persistence tail", () => {
   const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "claude-sonnet-4.5" } });
-  assert.ok(out.startsWith("You are an AI agent running inside " + HARNESS_IDENTITY + "."));
+  assert.ok(out.startsWith(HARNESS_IDENTITY));
   assert.doesNotMatch(out, /inside pi\b/i);
   assert.doesNotMatch(out, /\bpi sdk\b/i);
   assert.doesNotMatch(out, /\bGitHub Copilot\b/i);
@@ -46,7 +46,8 @@ test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding
   assert.match(out, /<autonomy_and_persistence>/);
   assert.match(out, /<task_completion>/);
   assert.match(out, /If an initial approach fails, try alternative tools or methods before concluding the task is impossible/);
-  assert.match(out, /Powered by <model name="claude-sonnet-4\.5" id="claude-sonnet-4\.5" \/>/);
+  assert.match(out, /^Model: claude-sonnet-4\.5\.$/m);
+  assert.doesNotMatch(out, /Transport:/, "the model name alone does not identify a transport");
 
   // Preserves Botkins' dynamic blocks and places bot instructions before closing task_completion block
   assert.match(out, /<tools>\n- read: Read file contents/);
@@ -259,7 +260,7 @@ test("approve-all (autonomous) works as if the user is away, without unattended 
   // Without approve-all the interactive prompt is unchanged.
   const ask = botkinsHarnessPrompt(SECTIONS, "", { model: { model: "claude-opus-5.5" } });
   assert.match(ask, /Ask for guidance if uncertain/);
-  assert.match(sessionPrompt({ autonomous: true }, { standard: true }), /may not be at the computer/);
+  assert.match(sessionPrompt({ autonomous: true }, { legacy: true }), /may not be at the computer/);
 });
 
 test("default-profile models (DeepSeek, Kimi, Qwen, unknown) get the tight brevity line", () => {

@@ -18,6 +18,8 @@ import {
   HARNESS_ENGINE_OPTIONS,
   HARNESS_MIGRATION_NOTICE_TEXT,
   harnessChoices,
+  harnessEngineForHost,
+  harnessEngineOf,
   hasHarnessMigrationNotice,
   isKnownHarness,
   OMP_MIGRATED_NOTICE,
@@ -51,6 +53,7 @@ const MODEL_METER_HELP: Record<"auto" | "on" | "off", string> = {
 };
 
 // The Botkins harness's engines, as Settings › Harness has them on the computer (shared/harnessEngine.ts).
+// An older computer reports and accepts "next" and "standard": the screen shows the new names and answers in its own.
 
 /** Settings › Harness: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
@@ -91,6 +94,7 @@ export default function HarnessSettings() {
     );
   const shownPrograms = visibleHarnessPrograms(programs);
   const currentHarness = isKnownHarness(settings.harness) ? settings.harness : FEATURED_HARNESS;
+  const engine = harnessEngineOf(settings.harnessEngine);
   const programOf = (id: string) => shownPrograms.find((program) => program.id === id);
   const selectedProgram = programOf(currentHarness);
   const choices = harnessChoices(currentHarness, shownPrograms);
@@ -155,17 +159,17 @@ export default function HarnessSettings() {
           A chat keeps its conversation when you switch. Its next reply starts on the other harness.
         </T>
       </View>
-      {currentHarness === "botkins" && settings.harnessEngine !== undefined && (
+      {currentHarness === "botkins" && engine !== undefined && (
         <View>
           <Group>
-            <ChoiceMenu title="Harness engine" value={settings.harnessEngine} options={HARNESS_ENGINE_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ harnessEngine: value as "standard" | "next" }))} />
+            <ChoiceMenu title="Harness engine" value={engine} options={HARNESS_ENGINE_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ harnessEngine: harnessEngineForHost(value, settings.harnessEngine) }))} />
           </Group>
           <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            {HARNESS_ENGINE_HELP[settings.harnessEngine]}
+            {HARNESS_ENGINE_HELP[engine]}
           </T>
         </View>
       )}
-      {currentHarness === "botkins" && settings.harnessEngine === "next" && settings.codeMode !== undefined && (
+      {currentHarness === "botkins" && engine === "botkins" && settings.codeMode !== undefined && (
         <View>
           <Group>
             <Row
@@ -179,7 +183,7 @@ export default function HarnessSettings() {
           </T>
         </View>
       )}
-      {currentHarness === "botkins" && settings.harnessEngine === "next" && settings.cacheWarming !== undefined && (
+      {currentHarness === "botkins" && engine === "botkins" && settings.cacheWarming !== undefined && (
         <View>
           <Group>
             <Row

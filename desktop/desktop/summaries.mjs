@@ -138,7 +138,10 @@ export class Summaries {
       // When naming a chat again, the model is told the title it has.
       const named = manual || (!first && (chat.messages ?? []).some((m) => m.role === "assistant")) ? "The chat is called “" + previousTitle + "”. Name it again from what it is about now.\n\n" : "";
       const prompt = named + "<conversation>\n" + transcript + "\n</conversation>\n\nReply with the title.";
-      const reply = await this.ask(bot, prompt, manual ? MANUAL_TIMEOUT : TIMEOUT);
+      const reply = await ws.agentWork.auxiliary(() => {
+        if (ws.closing || !this.eligible(ws.state.chats.find(c => c.id === chatId), manual)) return "";
+        return this.ask(bot, prompt, manual ? MANUAL_TIMEOUT : TIMEOUT);
+      });
       const title = titleFrom(reply);
       // The chat may be gone, renamed by the person, or moved to a routine while the model answered.
       const now = ws.state.chats.find((c) => c.id === chatId);

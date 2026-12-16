@@ -10,10 +10,14 @@ export type Access = {
 export const modelScopes = [
   { scope: "routines", title: "Routines", field: "routineModel", capability: "routine-models-v1", inherit: "Bot model, then team default" },
   { scope: "subagents", title: "Subagents", field: "subagentModel", capability: "subagent-models-v1", inherit: "Parent chat" },
+  { scope: "computerUse", title: "Computer use", field: "computerUseModel", capability: "computer-use-model-v1", inherit: "Current chat's model" },
   { scope: "compaction", title: "Compaction", field: "compactionModel", capability: "compaction-models-v1", inherit: "Chat model" },
   { scope: "upkeep", title: "Upkeep", field: "upkeepModel", capability: "upkeep-v1", inherit: "Bot's cheap model" },
   { scope: "backup", title: "Backup", field: "backupModel", capability: "model-failover-v1", inherit: "No backup" },
 ] as const;
+
+/** Model defaults only the computer's owner may see and change. */
+export const ownerScopes: readonly string[] = ["upkeep", "computerUse"];
 
 export function modelPicker(scope: "global" | typeof modelScopes[number]["scope"]) {
   return { pathname: "/chat/model", params: { scope } } as const;
@@ -58,7 +62,8 @@ export function directory(a: Access): Section[] {
   models("global", "Team default", modelPicker("global"), "default model reasoning effort", a.agents && a.manage);
   models("defaults", "Model defaults", "/settings/defaults", "overrides inheritance", a.agents);
   for (const { scope, title, capability } of modelScopes) {
-    models(scope, title + " model", modelPicker(scope), scope === "backup" ? "fallback failover" : "default", a.agents && a.manage && has(capability) && (scope !== "upkeep" || owner));
+    const words = scope === "backup" ? "fallback failover" : scope === "computerUse" ? "default screen apps vision real-time live stream" : "default";
+    models(scope, title + " model", modelPicker(scope), words, a.agents && a.manage && has(capability) && (!ownerScopes.includes(scope) || owner));
   }
   models("holds", "On hold", "/models/holds", "limits", owner && has("model-failover-v1"));
   models("limits", "Plans & limits", "/settings/limits", "subscription quota banked credits resets", owner);
@@ -105,7 +110,7 @@ export function directory(a: Access): Section[] {
   advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
   advanced("about", "About", "/settings/about", "version update energy battery diagnostics");
   const runtime = group("Runtime");
-  runtime("harness", "Harness", "/settings/harness", "botkins Latest Legacy engine next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
+  runtime("harness", "Harness", "/settings/harness", "botkins legacy engine pi-based opencode latest next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
   runtime("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
   runtime("images", "Image generation", "/settings/images", "pictures", owner);
   group("Settings")("history", "Recent changes", "/settings/history", "undo");

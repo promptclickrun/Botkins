@@ -95,7 +95,7 @@ async function readBody(request: Request): Promise<unknown> {
     }
   }
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
   } catch {
     throw reject(400, "telemetry_batch_invalid");
   }

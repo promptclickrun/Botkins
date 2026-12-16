@@ -1,4 +1,4 @@
-// Layer L2 of the Botkins harness: a session's tools as Pi tool definitions.
+// Botkins legacy: a session's tools as Pi tool definitions.
 //
 // Botkins tools (provider.mjs defineTool) run in this process: Pi calls `execute`, which calls the
 // tool's handler, with no MCP server and no ToolBridge in between. The list a session gets is
@@ -7,7 +7,7 @@
 // listed and answers that it isn't available (session-prompts.mjs stableTools).
 import { typedSchema } from "../provider.mjs";
 import { skillSupport } from "../skills.mjs";
-import { updatePlanTool } from "../pi/plan.mjs";
+import { updatePlanTool } from "../shared/plan.mjs";
 import { stableTools } from "../../session-prompts.mjs";
 import { deferralFor } from "./deferral.mjs";
 
@@ -68,7 +68,7 @@ const known = new WeakMap();
 /**
  * The Pi tool definitions for a session, in a fixed order, and how deferred tools are reached.
  *   spec     the session spec (provider.mjs): tools, sourcesOnly, temporary, skills, model
- *   session  the BotkinsHarnessSession: its earlier lists are kept with it
+ *   session  the LegacySession: its earlier lists are kept with it
  *   plan     what update_plan saves to (setPlan, or plan and emit); omitted in throwaway and
  *            sources-only sessions
  *   skills   skillSupport(spec) when the session already has it

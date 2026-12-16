@@ -63,14 +63,58 @@ test("a changed saved widget wakes a sleeping owner once, without sending widget
     push.frontOf = () => null;
     push.wake = (id: string) => wakes.push(id);
     push.look();
-    let widgets = [{ id: "agenda", revision: 1, updatedAt: 123, title: "Private meeting" }];
+    let widgets: Record<string, unknown>[] = [{ id: "agenda", revision: 1, updatedAt: 123, title: "Private meeting" }];
     push.snapshot = () => ({ ...snapshot(), homeWidgets: widgets });
     push.look();
     push.look();
     assert.deepEqual(wakes, [paired.deviceId]);
+    widgets = [{ ...widgets[0]!, updatedAt: 456 }];
+    push.look();
+    assert.equal(wakes.length, 1, "a fresh timestamp alone does not wake the phone");
+    widgets = [{ ...widgets[0], items: [{ title: "Changed" }], updatedAt: 789 }];
+    push.look();
+    assert.equal(wakes.length, 2, "a scheduled refresh can change items without a revision bump");
     widgets = [];
     push.look();
-    assert.deepEqual(wakes, [paired.deviceId, paired.deviceId]);
+    assert.equal(wakes.length, 3);
+  } finally {
+    await done();
+  }
+});
+
+test("widget changes respect installation, keep picker changes and renew before going stale", async () => {
+  const { link, call, paired, done } = await setup();
+  try {
+    const register = (customWidget: boolean) => call("link.push.register", { token: TOKEN, env: "production", customWidget });
+    await register(false);
+    const push = link.push;
+    const snapshot = push.snapshot;
+    const sent: Sent[] = [];
+    push.frontOf = () => null;
+    push.send = async (items: Sent[]) => { sent.push(...items); };
+    const widget = { id: "x", title: "Private", revision: 1, everyMinutes: 30, updatedAt: Date.now(), items: ["a"], stale: false };
+    push.snapshot = () => ({ ...snapshot(), homeWidgets: [{ ...widget }] });
+    push.look();
+    sent.length = 0;
+    widget.items = ["b"];
+    widget.updatedAt += 1_800_000;
+    push.look();
+    assert.equal(sent.length, 0, "skip content-only wakes without an installed widget");
+    widget.revision++;
+    push.look();
+    assert.deepEqual(sent.map(s => s.payload), [{ aps: { "content-available": 1 }, w: 2 }], "refresh the picker without exposing its data");
+    await register(true);
+    widget.updatedAt += 1_800_000;
+    push.look();
+    assert.equal(sent.length, 1);
+    widget.updatedAt += 1_800_000;
+    push.look();
+    assert.equal(sent.length, 2, "renew freshness at the second interval");
+    widget.stale = true;
+    push.look();
+    assert.equal(sent.length, 3, "never suppress a stale transition");
+    push.wake(paired.deviceId);
+    assert.equal(sent.at(-1)?.payload.w, 1, "ordinary device wakes keep their meaning");
   } finally {
     await done();
   }

@@ -2,8 +2,9 @@
 // A project with a folder is a coding project too: its git changes are Bighelp's Project Changes.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { devNull } from "node:os";
+import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstat, readlink } from "node:fs/promises";
+import { devNull, homedir } from "node:os";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { textField } from "./panels.mjs";
@@ -47,12 +48,83 @@ export const ENV = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSP
 async function raw(cwd, args) {
   return run("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024, timeout: 20000, env: ENV, windowsHide: true });
 }
+// Every git process is forked from the host's own process, and a fork costs the main thread time
+// in proportion to the host's memory: hundreds of them a minute stall everything else the host does.
+// A folder's answer is kept for as long as none of the config files git reads for it has changed
+// (a bot writing a new driver into .git/config changes it). A config that includes other files is
+// read every time, since an included file could change on its own.
+const overridesCache = new Map();
+export function clearFilterOverrides() {
+  overridesCache.clear();
+}
+function fileStamp(path) {
+  try {
+    const s = statSync(path);
+    return `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
+  } catch {
+    return "-";
+  }
+}
+/** The config files git reads for `cwd`, stamped; null when they can't all be known without git. */
+export function configStamp(cwd) {
+  if (process.env.GIT_DIR || process.env.GIT_CONFIG || process.env.GIT_CONFIG_GLOBAL || process.env.GIT_CONFIG_SYSTEM || process.env.GIT_CONFIG_COUNT) return null;
+  let dir = resolve(cwd);
+  let gitDir = null;
+  for (;;) {
+    const dotGit = resolve(dir, ".git");
+    let info = null;
+    try { info = statSync(dotGit); } catch {}
+    if (info?.isDirectory()) { gitDir = dotGit; break; }
+    if (info?.isFile()) {
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, "utf8"));
+      if (!m) return null;
+      gitDir = resolve(dir, m[1]);
+      break;
+    }
+    const up = dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+  const files = [resolve(gitDir, "config"), resolve(gitDir, "config.worktree")];
+  try {
+    const common = readFileSync(resolve(gitDir, "commondir"), "utf8").trim();
+    if (common) files.push(resolve(gitDir, common, "config"), resolve(gitDir, common, "config.worktree"));
+  } catch {}
+  const xdg = process.env.XDG_CONFIG_HOME || resolve(homedir(), ".config");
+  files.push(resolve(homedir(), ".gitconfig"), resolve(xdg, "git", "config"), "/etc/gitconfig", "/opt/homebrew/etc/gitconfig", "/usr/local/etc/gitconfig");
+  const stamps = [gitDir];
+  for (const file of files) {
+    const stamp = fileStamp(file);
+    if (stamp !== "-") {
+      try {
+        if (/^\s*\[\s*include(?:If\b|\s*\])/im.test(readFileSync(file, "utf8"))) return null;
+      } catch {
+        return null;
+      }
+    }
+    stamps.push(stamp);
+  }
+  return stamps.join("|");
+}
 /**
  * Overrides every filter driver and merge driver the repository's config names, so reading status, checking
  * for conflicts and merging run none of them. A merge driver left blank makes git treat its files as a
  * conflict, which is the safe answer (`git merge-tree` and `git merge` would otherwise run the repository's program).
  */
 export async function filterOverrides(cwd) {
+  const stamp = configStamp(cwd);
+  if (stamp === null) return readFilterOverrides(cwd);
+  const cached = overridesCache.get(cwd);
+  if (cached && cached.stamp === stamp) return cached.answer;
+  const answer = readFilterOverrides(cwd);
+  overridesCache.delete(cwd);
+  overridesCache.set(cwd, { answer, stamp });
+  if (overridesCache.size > 64) overridesCache.delete(overridesCache.keys().next().value);
+  // A failed read is not kept.
+  answer.catch(() => overridesCache.delete(cwd));
+  return answer;
+}
+async function readFilterOverrides(cwd) {
   let out = "";
   try {
     out = (await raw(cwd, ["config", "--null", "--get-regexp", "^(filter|merge)\\."])).stdout;
@@ -82,6 +154,32 @@ async function git(cwd, args, { allowFail = false, differences = false } = {}) {
     if (allowFail) return null;
     throw new Error((error.stderr || error.message || "git failed").toString().trim().split("\n").at(-1));
   }
+}
+
+/**
+ * Lines `git diff --no-index --numstat /dev/null <file>` would count as added, read in this process
+ * instead of a git process for each new file: a binary file counts none, a symbolic link one (its target).
+ */
+export async function newFileLines(path) {
+  const info = await lstat(path).catch(() => null);
+  if (!info) return null;
+  if (info.isSymbolicLink()) return (await readlink(path).catch(() => "")) ? 1 : 0;
+  if (!info.isFile()) return null;
+  let lines = 0;
+  let last = 10;
+  let first = true;
+  try {
+    for await (const chunk of createReadStream(path, { highWaterMark: 256 * 1024 })) {
+      // git's own test: a NUL in the first 8,000 bytes makes the file binary.
+      if (first && chunk.subarray(0, 8000).includes(0)) return 0;
+      first = false;
+      for (let i = chunk.indexOf(10); i !== -1; i = chunk.indexOf(10, i + 1)) lines++;
+      if (chunk.length) last = chunk[chunk.length - 1];
+    }
+  } catch {
+    return null;
+  }
+  return last === 10 ? lines : lines + 1;
 }
 
 /** Parses `git status --porcelain=v1 -b -z` output. */
@@ -596,8 +694,20 @@ export class Projects {
       ),
     ];
   }
-  async changes(id, folder) {
+  /**
+   * Phones ask for a project's counts each time a turn in it ends, so many calls arrive together.
+   * Calls for the same folder made while one is running share its answer.
+   */
+  changes(id, folder) {
     const path = this.folderOf(id, folder);
+    this.changesInFlight ??= new Map();
+    const running = this.changesInFlight.get(path);
+    if (running) return running;
+    const answer = this.readChanges(path).finally(() => this.changesInFlight.delete(path));
+    this.changesInFlight.set(path, answer);
+    return answer;
+  }
+  async readChanges(path) {
     const root = (await git(path, ["rev-parse", "--show-toplevel"], { allowFail: true }))?.trim();
     if (!root) return { repo: false, files: [] };
     const status = parseStatus(await git(root, ["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all"]));
@@ -619,11 +729,11 @@ export class Projects {
         counts.set(file, c);
       }
     }
-    // New files aren't in `git diff`; count their lines against an empty file (the first 200).
+    // New files aren't in `git diff`; count their lines (the first 200). They are read here, not by
+    // a git process for each: a checkout full of new files once cost the host hundreds of forks a call.
     for (const f of status.files.filter((f) => f.kind === "untracked" && !counts.has(f.path)).slice(0, 200)) {
-      const out = await git(root, ["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--numstat", "--", devNull, f.path], { allowFail: true, differences: true });
-      const m = /^(\d+|-)\t(\d+|-)\t/.exec(out ?? "");
-      if (m) counts.set(f.path, { added: m[1] === "-" ? 0 : Number(m[1]), removed: 0 });
+      const added = await newFileLines(resolve(root, f.path));
+      if (added !== null) counts.set(f.path, { added, removed: 0 });
     }
     const files = status.files.map((f) => ({ ...f, ...(counts.get(f.path) ?? { added: 0, removed: 0 }) }));
     return {

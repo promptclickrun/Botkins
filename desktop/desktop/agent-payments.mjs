@@ -224,6 +224,16 @@ export class AgentPayments {
     return typeof this.linkWallet === "function" ? this.linkWallet() : this.linkWallet ?? null;
   }
 
+  // A screen-taking tool needs only the fact of a protected review, never
+  // a payment handle, an order or the contents of the payment sheet.
+  get protectingScreen() {
+    if (this.#creating.size) return true;
+    for (const state of this.#handles.values()) {
+      if (PENDING.has(state.status) && state.approvalDeadline > this.now()) return true;
+    }
+    return false;
+  }
+
   #browserBridge() {
     return typeof this.browserTools === "function" ? this.browserTools() : this.browserTools ?? null;
   }

@@ -10,7 +10,7 @@ import { sanitizeScopePolicyMap } from "./tool-policy.mjs";
 const workspaceFields = new Set([
   "apps", "board", "bots", "channels", "chats", "claudeArtifacts", "feedBriefs", "frames", "mcpServers", "mediaPass", "panels",
   "hostDispatch", "nodeHost", "outgoingDispatches", "detachedQuestions", "pendingMessages", "proactive", "projects", "runs", "sections", "settings", "skills", "spaces", "tasks", "templates",
-  "toolPolicies", "toolUsage", "inboxTodos", "interactionGroups",
+  "toolPolicies", "toolUsage", "inboxTodos", "interactionGroups", "newBotOff",
   "workflows", "workflowRuns", "workflowWebhookSeen", "workflowGithubActions", "workflowGithubCursors", "workflowGithubDeliveries", "workflowGithubRuns", "workflowGithubSeen",
   "githubAgent",
   "decisionCalls", // "decision-savings-v1" (desktop/decision-savings.mjs)
@@ -24,6 +24,7 @@ const projectFields = new Set([
   "coordinatorBotId", // migrateCoordinator reads an early coordinator from this field.
   "path", // migrateProject reads the folder from this field in early files.
 ]);
+const computerUseModelFields = new Set(["model", "provider", "source", "reasoningEffort"]);
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 const checkpointDir = file => join(dirname(file), "turn-checkpoints");
@@ -198,6 +199,11 @@ export function readWorkspace(file, options = {}) {
   if (sections.length) {
     recovery.sections = Object.fromEntries(sections);
     restoreProjectGrants(state, sections);
+  }
+  const settings = state.settings;
+  if (settings && Object.hasOwn(settings, "realtimeComputerUse")) settings.realtimeComputerUse = settings.realtimeComputerUse === true;
+  if (settings?.computerUseModel && typeof settings.computerUseModel === "object" && !Array.isArray(settings.computerUseModel)) {
+    takeExtras(settings.computerUseModel, computerUseModelFields);
   }
   for (const project of state.projects ?? []) {
     const extra = takeExtras(project, projectFields);

@@ -15,6 +15,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { POSES } from "./botkin-svg.mjs";
 import { agree } from "./crypto.mjs";
+import { COMPUTER_USE_MODEL_CAP } from "./settings-sync.mjs";
 import { isSilent } from "./silent-reply.mjs";
 import { Failure } from "./tools.mjs";
 import { wavFromPcm } from "./voice.mjs";
@@ -488,7 +489,7 @@ export class Gadgets {
       const json = JSON.stringify(value);
       if (view.get(name)?.json !== json) view.set(name, { json, v: ++host.version });
     };
-    put("meta", { app: meta.app, version: meta.version, name: meta.name, serverId: meta.serverId, protocol: meta.protocol, capabilities: meta.capabilities ?? [], you: { kind: "gadget", deviceId: device.id } });
+    put("meta", { app: meta.app, version: meta.version, name: meta.name, serverId: meta.serverId, protocol: meta.protocol, capabilities: (meta.capabilities ?? []).filter((name) => name !== COMPUTER_USE_MODEL_CAP), you: { kind: "gadget", deviceId: device.id } });
     put(
       "gadget",
       gadgetPart({

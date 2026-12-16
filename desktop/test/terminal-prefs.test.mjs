@@ -210,6 +210,19 @@ test("preferences: a looser approval level is shown first and needs a yes", { sk
   assert.deepEqual(await tried(), ["preferences.set approval (it failed)"]);
 });
 
+test("the CLI asks before enabling either computer-use switch", { skip }, async (t) => {
+  const { botkins, client } = await service(t);
+  for (const key of ["computerUse", "realtimeComputerUse"]) {
+    const ask = await botkins(["preferences", "set", key, "on"]);
+    assert.equal(ask.exit, 2, ask.err);
+    assert.match(ask.err, /This needs a yes\. Run it again with --yes\./);
+    assert.equal((await client.call("preferences.get", key))[key], false);
+  }
+  assert.equal((await botkins(["preferences", "set", "computerUse", "on", "--yes"])).exit, 0);
+  assert.equal((await client.call("preferences.get", "computerUse")).computerUse, true);
+  assert.equal((await botkins(["preferences", "set", "computerUse", "off"])).exit, 0);
+});
+
 test("preferences: access for all bots and teamwork give bots more room when they are switched on, so they are shown first and need a yes", { skip }, async (t) => {
   const { botkins, client, changes, tried } = await service(t);
   const value = async (key) => (await client.call("preferences.get", key))[key];
@@ -294,6 +307,8 @@ test("usage: the report as text and JSON, and the export to standard output or a
   const { botkins, workspace, dir, changes } = await service(t);
   const empty = await botkins(["usage", "show"]);
   assert.equal(empty.exit, 0, empty.err);
+  assert.match((await botkins(["help", "usage", "show"])).out, /legacy \(Botkins legacy\)/);
+  assert.equal((await botkins(["usage", "show", "--harness", "legacy"])).exit, 0);
   assert.match(empty.out, /^The last 30 days: 0 turns\./);
   // Two turns of one bot and one of a bot that is gone, in the state the report reads.
   const bot = workspace.state.bots[0] ?? { id: "b1", name: "Ada" };
@@ -701,9 +716,10 @@ test("preferences: toolLoading defaults to auto and switches between auto, alway
   assert.notEqual(removed.exit, 0);
 });
 
-test("preferences: harnessEngine defaults to next, records explicit pick on set, and help describes next as default", { skip }, async (t) => {
+test("preferences: harnessEngine defaults to botkins, records explicit pick on set, and help names Botkins and Botkins legacy", { skip }, async (t) => {
   const { botkins, workspace } = await service(t);
-  assert.deepEqual((await botkins(["preferences", "show", "harnessEngine", "--json"])).json(), { harnessEngine: "next" });
+  assert.deepEqual((await botkins(["preferences", "show", "harnessEngine", "--json"])).json(), { harnessEngine: "botkins" });
+  assert.equal((await botkins(["preferences", "show", "harnessEngine"])).out.trim(), "botkins");
   assert.deepEqual((await botkins(["preferences", "show", "codeMode", "--json"])).json(), { codeMode: false });
   assert.equal((await botkins(["preferences", "set", "codeMode", "on"])).exit, 0);
   assert.equal(workspace.state.settings.codeMode, true);
@@ -717,14 +733,66 @@ test("preferences: harnessEngine defaults to next, records explicit pick on set,
   assert.equal(workspace.state.settings.harnessEnginePicked, false);
   const help = await botkins(["help", "preferences", "set"]);
   assert.equal(help.exit, 0, help.err);
-  assert.match(help.out, /harnessEngine\s+.*Latest \(next, the default\) or Legacy \(standard\)/);
-  assert.doesNotMatch(help.out.split("\n").filter((l) => l.includes("harnessEngine")).join("\n"), /opencode/i);
-  assert.equal((await botkins(["preferences", "set", "harnessEngine", "standard"])).exit, 0);
-  assert.equal(workspace.state.settings.harnessEngine, "standard");
+  assert.match(help.out, /harnessEngine\s+.*botkins \(Botkins, the default\) or legacy \(Botkins legacy, the older Pi-based engine\)/);
+  assert.match(help.out, /takes: botkins \| legacy/);
+  const engineLines = help.out.split("\n").filter((l) => l.includes("harnessEngine")).join("\n");
+  assert.doesNotMatch(engineLines, /opencode/i);
+  assert.doesNotMatch(engineLines, /Latest|Legacy \(|Next\s+harness|Standard\s+engine/);
+  assert.doesNotMatch(help.out, /Botkins\s+Latest|Latest chats/);
+  // The canonical ids.
+  const toLegacy = await botkins(["preferences", "set", "harnessEngine", "legacy", "--json"]);
+  assert.equal(toLegacy.exit, 0, toLegacy.err);
+  assert.deepEqual(toLegacy.json(), { key: "harnessEngine", value: "legacy" });
+  assert.equal(workspace.state.settings.harnessEngine, "legacy");
   assert.equal(workspace.state.settings.harnessEnginePicked, true);
-  assert.equal((await botkins(["preferences", "set", "harnessEngine", "next"])).exit, 0);
-  assert.equal(workspace.state.settings.harnessEngine, "next");
+  assert.equal((await botkins(["preferences", "set", "harnessEngine", "Botkins"])).exit, 0);
+  assert.equal(workspace.state.settings.harnessEngine, "botkins");
   assert.equal(workspace.state.settings.harnessEnginePicked, true);
-  const bad = await botkins(["preferences", "set", "harnessEngine", "legacy"]);
+  // The old ids from an older script or client still work, and are saved as the canonical ones.
+  const fromStandard = await botkins(["preferences", "set", "harnessEngine", "standard", "--json"]);
+  assert.equal(fromStandard.exit, 0, fromStandard.err);
+  assert.deepEqual(fromStandard.json(), { key: "harnessEngine", value: "legacy" });
+  assert.equal(workspace.state.settings.harnessEngine, "legacy");
+  const fromNext = await botkins(["preferences", "set", "harnessEngine", "next"]);
+  assert.equal(fromNext.exit, 0, fromNext.err);
+  assert.equal(fromNext.out.trim(), "Set harnessEngine to botkins.");
+  assert.equal(workspace.state.settings.harnessEngine, "botkins");
+  // Unknown engines are refused, and name the canonical choices.
+  const bad = await botkins(["preferences", "set", "harnessEngine", "opencode"]);
   assert.notEqual(bad.exit, 0);
+  assert.match(bad.err, /harnessEngine takes one of botkins, legacy/);
+  assert.equal(workspace.state.settings.harnessEngine, "botkins");
+  // A saved old id (a workspace from before the rename) shows as its canonical engine.
+  workspace.state.settings.harnessEngine = "standard";
+  assert.deepEqual((await botkins(["preferences", "show", "harnessEngine", "--json"])).json(), { harnessEngine: "legacy" });
+  workspace.state.settings.harnessEngine = "next";
+  assert.deepEqual((await botkins(["preferences", "show", "harnessEngine", "--json"])).json(), { harnessEngine: "botkins" });
+  workspace.state.settings.harnessEngine = "bogus";
+  assert.deepEqual((await botkins(["preferences", "show", "harnessEngine", "--json"])).json(), { harnessEngine: "botkins" });
+});
+
+test("preferences harnesses: the engines of the Botkins harness are Botkins and Botkins legacy, as text and --json", { skip }, async (t) => {
+  const { botkins, client, running, workspace } = await service(t);
+  running.runtime.handlers.harnesses = async () => [];
+  const json = (await botkins(["preferences", "harnesses", "--json"])).json();
+  assert.deepEqual(json.engines, {
+    chosen: "botkins",
+    choices: [
+      { id: "botkins", name: "Botkins", about: "The Botkins harness (default)" },
+      { id: "legacy", name: "Botkins legacy", about: "The Botkins legacy harness, the older Pi-based engine" },
+    ],
+  });
+  const text = (await botkins(["preferences", "harnesses"])).out;
+  assert.match(text, /^ENGINE +NAME +CHOSEN +WHAT IT IS\nbotkins +Botkins +yes +The Botkins harness/m);
+  assert.match(text, /^legacy +Botkins legacy +- +The Botkins legacy harness/m);
+  assert.doesNotMatch(text, /Latest|Next\s+harness|Standard\s+engine/);
+  assert.equal((await botkins(["preferences", "set", "harnessEngine", "standard"])).exit, 0);
+  assert.equal((await client.call("preferences.harnesses")).engines.chosen, "legacy");
+  assert.match((await botkins(["preferences", "harnesses"])).out, /^legacy +Botkins legacy +yes /m);
+  // Settings.harness stays botkins, and the external Pi harness stays pi: the engine rename touches neither.
+  assert.equal(workspace.state.settings.harness ?? "botkins", "botkins");
+  assert.deepEqual((await client.call("preferences.harnesses")).choices.map((entry) => entry.id), ["botkins", "pi", "provider", "copilot"]);
+  // The service's own call takes an old id and answers with the canonical one.
+  assert.deepEqual(await client.call("preferences.set", "harnessEngine", "next"), { key: "harnessEngine", value: "botkins" });
+  assert.deepEqual(await client.call("preferences.set", "harnessEngine", "standard"), { key: "harnessEngine", value: "legacy" });
 });

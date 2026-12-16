@@ -32,12 +32,14 @@ import { adaptiveReplyPaceMs, baseParts, CHAT_PAGE, CHUNK_DIRECT_MS, CHUNK_HOLD_
 import { chatPageFor, chatRowsFor, rememberChatPageBase, runRowsFor } from "./run-step-delta.mjs";
 import { jsonFragments, sameFragments } from "./json-cache.mjs";
 import { reasoningPreview } from "./reasoning-preview.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, COMPUTER_USE_MODEL_CAP, requiresComputerUseModelCapability } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
 import { PEER_CAPABILITY, PeerHost } from "./peer.mjs";
+import { WorkerPeerHost } from "./peer-worker.mjs";
+import { RelaySocket } from "./relay-socket.mjs";
 import { Screen } from "./screen.mjs";
 import { ChatSections } from "./chat-sections.mjs";
 import { MessagePins } from "./message-pins.mjs";
@@ -79,6 +81,19 @@ const MAX_PER_ADDRESS = 24; // connections one address may hold open
 const WINDOW = 4096;
 const MAX_WAIT = 30_000;
 const PUMP_MS = 60;
+// Each part's parsed value, kept with the part itself (see parsedPart).
+const parsedParts = new WeakMap();
+// A build of the parts is followed by a pause this many times as long as it took (see refresh):
+// it then never takes more than a fifth of the host's time.
+const REBUILD_GAP_FACTOR = 4;
+const MAX_REBUILD_GAP_MS = 1_000;
+// A build quicker than this is never followed by a pause: a small app keeps building on every change.
+const PACED_BUILD_MS = 25;
+// A build's cost is the main thread's own CPU time where Node can tell it: on a machine busy with
+// other work a build's wall time grows while its cost doesn't, and a cheap build must stay unpaced.
+const buildClock = typeof process.threadCpuUsage === "function"
+  ? () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000; }
+  : () => performance.now();
 const RELAY_POLL_MS = 250;
 const FOLLOW_PUMP_MS = 100;
 const FOLLOW_QUIET_MS = 25_000;
@@ -138,7 +153,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", ALARM_CAPABILITY, BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "team-controls-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", ALARM_CAPABILITY, BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "team-controls-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "text-versions-v1", "widget-wakes-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
@@ -373,7 +388,8 @@ export class LinkHost extends EventEmitter {
     this.relayOptions = relay === false ? null : relay && typeof relay === "object" ? relay : {};
     this.relayLink = null;
     const peerOptions = peer === false ? { enabled: false, fromEnv: false } : peer && typeof peer === "object" ? peer : {};
-    this.peer = new PeerHost({
+    const Peer = peerOptions.RTCPeerConnection || peerOptions.timers ? PeerHost : WorkerPeerHost;
+    this.peer = new Peer({
       ...peerOptions,
       relay: () => this.relaySettings(),
       serve: (request) => this.serve({ ...request, via: "peer" }),
@@ -387,6 +403,7 @@ export class LinkHost extends EventEmitter {
     this.screen = new Screen({
       workingTab: this.backend.workingTab,
       adapter: () => this.backend.screen,
+      beforeInput: this.backend.beforeScreenInput,
       mode: () => this.store.data.screen,
       paired: (deviceId) => !!this.store.device(deviceId),
       pressure: (via) => this.screenPressure(via),
@@ -410,7 +427,7 @@ export class LinkHost extends EventEmitter {
       },
       relayUrl: () => this.relayUrl(),
       relayEnabled: () => !!this.relaySettings(),
-      snapshot: () => this.lastState(),
+      snapshot: () => this.pushState(),
       attention: () => this.attention(),
       // A chat's alerts go to its people only: who started it, and who was invited.
       people: (chat, person) => memberInChat(this.store.data.team, chat, person),
@@ -998,6 +1015,8 @@ export class LinkHost extends EventEmitter {
     this.unsubscribe?.();
     this.cancelPairing();
     clearTimeout(this.pumping);
+    clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
     this.push.dispose();
     this.spaceAlerts.stop();
     this.spaces.dispose();
@@ -1092,7 +1111,7 @@ export class LinkHost extends EventEmitter {
       getGithubAuthProof: this._githubAuthProofProvider ?? null,
       githubAllowUserTokenProof: this._githubAllowUserTokenProof === true,
       log: (line) => this.log(line),
-      WebSocket: this.relayOptions.WebSocket,
+      WebSocket: this.relayOptions.WebSocket ?? RelaySocket,
       timers: this.relayOptions.timers,
     });
     next.url = wanted.url;
@@ -2957,6 +2976,9 @@ export class LinkHost extends EventEmitter {
       if (principal.kind === "member" && operation(method, args)) this.audit(principal.memberId, "Denied · " + method);
       throw new Failure(refusal);
     }
+    if (requiresComputerUseModelCapability(method, args) && !this.backend.capabilities?.includes(COMPUTER_USE_MODEL_CAP)) {
+      throw new Failure("Update Botkins on this computer to change computer-use settings.");
+    }
     if (method === "link.profile.bind") {
       if (this.store.device(session.deviceId)?.kind === "gadget") throw new Failure("A gadget cannot bind a profile.");
       if (args.length !== 1 || typeof args[0] !== "string") throw new Failure("That profile ticket is invalid.");
@@ -3262,6 +3284,19 @@ export class LinkHost extends EventEmitter {
   lastState() {
     return !this.dirty && this.shared ? this.shared : this.backend.snapshot();
   }
+  /**
+   * The state phone alerts look at. It is the link's own build, never one more: while builds are paced
+   * (see refresh) the last one serves, and the alerts look again once the next is due.
+   */
+  pushState() {
+    if (!this.shared) return this.lastState();
+    this.refresh([]);
+    if (this.dirty) {
+      const timer = setTimeout(() => this.push.soon(), Math.max(0, this.rebuildDue - Date.now()));
+      timer.unref?.();
+    }
+    return this.shared;
+  }
   /** The desktop changed: wake the phones that are waiting, at most once per PUMP_MS. */
   changed() {
     this.dirty = true;
@@ -3288,15 +3323,44 @@ export class LinkHost extends EventEmitter {
     }, delay);
     this.pumping.unref?.();
   }
-  /** Rebuilds the parts when something changed, or when a chat is watched for the first time. */
+  /**
+   * Rebuilds the parts when something changed, or when a chat is watched for the first time.
+   *
+   * A build is the whole app's state, and its cost grows with the app. A busy computer changes
+   * many times a second, and building on every change once left the host no time for anything
+   * else: its relay socket missed pings and every phone lost it. So builds are paced by their own
+   * cost: after one, the next waits REBUILD_GAP_FACTOR times as long as it took (at most
+   * MAX_REBUILD_GAP_MS), and the changes in between are taken together. A cheap build is not held
+   * back, and a chat watched for the first time is never kept waiting.
+   */
   refresh(watching, reasoningWatch = []) {
-    if (!this.dirty && watching.every((id) => this.parts.has("run:" + id)) && reasoningWatch.every((id) => this.reasoningParts.has(id))) return;
+    const missing = !watching.every((id) => this.parts.has("run:" + id)) || !reasoningWatch.every((id) => this.reasoningParts.has(id));
+    if (!this.dirty && !missing) return;
+    if (!missing && this.shared) {
+      const wait = (this.rebuildDue ?? 0) - Date.now();
+      if (wait > 0) {
+        this.catchUp(wait);
+        return;
+      }
+    }
     this.refreshing = true;
+    const started = buildClock();
     try {
       this.rebuild(watching, reasoningWatch);
     } finally {
       this.refreshing = false;
+      const cost = buildClock() - started;
+      this.rebuildDue = cost < PACED_BUILD_MS ? 0 : Date.now() + Math.min(MAX_REBUILD_GAP_MS, Math.round(cost * REBUILD_GAP_FACTOR));
     }
+  }
+  /** Changes held back by the pacing reach the phones that wait, as soon as the next build is due. */
+  catchUp(wait) {
+    if (this.catchUpTimer) return;
+    this.catchUpTimer = setTimeout(() => {
+      this.catchUpTimer = null;
+      if (this.dirty && this.waiters.size) this.schedulePump(0);
+    }, wait);
+    this.catchUpTimer.unref?.();
   }
   rebuild(watching, reasoningWatch) {
     // One build of the app's state for everything this refresh and the views made from it ask.
@@ -3476,11 +3540,18 @@ export class LinkHost extends EventEmitter {
     // The computer's own indicators name every chat, so they stay out: a view's own are made below
     // from its own `live`, after it was cut to its chats.
     // The owner's pages stay whole unless an approval can expose another person's alert history.
-    const live = JSON.parse(this.parts.get("live")?.json ?? "null");
+    const live = this.parsedPart(this.parts.get("live"));
     const waiting = principal.kind === "owner" && !admin ? ownerApprovalChats(live) : null;
+    // Only the full `live` changed since this view was made (a reply streaming in): every other
+    // part of the view is cut the same way, unless the chats waiting for the owner changed too
+    // (both cuts list those chats; see ownerParts and filterParts). Only `live` is made again then.
+    const waitingKey = [...ownerApprovalChats(live)].sort().join(",");
+    const liveOnly = previous.stamp === stamp && previous.waitingKey === waitingKey;
     const whole = (name) => principal.kind === "owner" && (name.startsWith("run:") || (name.startsWith("chat:") && !waiting?.has(name.slice(5))));
-    const raw = Object.fromEntries([...this.parts].filter(([name]) => name !== "quietLive").map(([name, part]) => [name, name === "live" ? live : whole(name) ? true : JSON.parse(part.json)]));
-    const records = this.lastState().spaces;
+    const raw = Object.fromEntries([...this.parts].filter(([name]) => name !== "quietLive").map(([name, part]) => [name, name === "live" ? live : whole(name) ? true : this.parsedPart(part)]));
+    // The spaces of the parts' own build: a fresh build of the whole app here, for each view a
+    // phone is sent, once cost more than everything else the link does.
+    const records = (this.shared ?? this.lastState()).spaces;
     const team = this.store.data.team;
     const values =
       admin
@@ -3505,6 +3576,7 @@ export class LinkHost extends EventEmitter {
     // Before `live`, so a full `live` is always newer than its indicators (see refresh).
     put("quietLive", JSON.stringify(quietLive(values.live) ?? null));
     for (const name of this.names(watching)) {
+      if (liveOnly && name !== "live" && previous.has(name)) continue;
       if (!(name in values)) {
         previous.delete(name);
         continue;
@@ -3512,14 +3584,31 @@ export class LinkHost extends EventEmitter {
       let json;
       if (whole(name) && values[name] === true) json = hasReasoning && name.startsWith("run:") ? this.compactJson(this.parts.get(name), session.light) : this.parts.get(name).json;
       else if (hasReasoning && name.startsWith("run:")) json = JSON.stringify(compactWorkingRun(values[name], session.light));
-      else json = JSON.stringify(values[name] ?? null);
+      else {
+        // A part the cut passed through as it was is sent as the JSON it was parsed from.
+        const source = this.parts.get(name);
+        json = source && values[name] !== undefined && values[name] === parsedParts.get(source) ? source.json : JSON.stringify(values[name] ?? null);
+      }
       put(name, json);
     }
     for (const name of previous.keys()) if (!this.parts.has(name)) previous.delete(name);
     previous.stamp = stamp;
+    previous.waitingKey = waitingKey;
     previous.liveRev = this.liveRev;
     this.partViews.set(key, previous);
     return previous;
+  }
+  /**
+   * A part's value, parsed once for each version of the part. Each view a phone is sent is cut from
+   * these values, and a reply streaming in makes a view again many times a second: parsing every
+   * part for each, as it was, once took a third of the host's time. A part is never changed in
+   * place (refresh stores a new one), and the cutting functions return new objects, never change
+   * these. A part read here must never be changed by its reader.
+   */
+  parsedPart(part) {
+    if (!part) return null;
+    if (!parsedParts.has(part)) parsedParts.set(part, JSON.parse(part.json));
+    return parsedParts.get(part);
   }
   /** A run part as a client that follows reasoning is sent it: made once for each version of the part, for every phone. */
   compactJson(part, light) {
@@ -3689,7 +3778,7 @@ export class LinkHost extends EventEmitter {
         }
         if (delta !== undefined) {
           parts.push(JSON.stringify("text:" + chat) + ":" + JSON.stringify(delta));
-          if (advance) deliveredText.push([chat, delta]);
+          if (advance || runBases?.reuseTextVersions) deliveredText.push([chat, delta]);
         }
       }
       if (!followsReasoning) continue;
@@ -3742,10 +3831,18 @@ export class LinkHost extends EventEmitter {
     else if (deliveredChats === null) chatBases.delete("chats");
     for (const [name, sent] of deliveredChatPages) rememberChatPageBase(chatPageBases, name, sent);
     for (const [chat, sent] of deliveredReasoning) session.reasoningSent.set(chat, sent);
+    // Reuse the acknowledged map on this follow, including when another chat
+    // made progress. Dropping a key always needs a complete replacement.
+    let changes;
+    if (runBases?.reuseTextVersions && deliveredText.length && Object.keys(known).every(key => Object.hasOwn(versions, key))) {
+      changes = Object.create(null);
+      for (const name in versions) if (known[name] !== versions[name]) changes[name] = versions[name];
+    }
     advance?.(versions, deliveredText);
     session.lastNews = Date.now();
     session.watchUntil = session.lastNews + MAX_WAIT;
-    return new Json('{"epoch":' + JSON.stringify(this.epoch) + ',"v":' + JSON.stringify(versions) + ',"parts":{' + parts.join(",") + "}}", Number.isFinite(pending) ? pending : undefined);
+    const versionFields = changes ? '"v":null,"versionChanges":' + JSON.stringify(changes) : '"v":' + JSON.stringify(versions);
+    return new Json('{"epoch":' + JSON.stringify(this.epoch) + ',' + versionFields + ',"parts":{' + parts.join(",") + "}}", Number.isFinite(pending) ? pending : undefined);
   }
   follow(session, push, read, pumpMs = FOLLOW_PUMP_MS, via = "http") {
     const quiet = { epoch: this.epoch, v: null, parts: {} };
@@ -3853,6 +3950,8 @@ export class LinkHost extends EventEmitter {
     this.refresh(watching, session.reasoningWatch);
     const sameEpoch = typeof epoch === "string" && epoch === this.epoch;
     let known = sameEpoch ? cleanHave(have, this.version) : Object.create(null);
+    runBases.reuseTextVersions = sameEpoch && acceptsAppends && request.reuseTextVersions === true &&
+      isPlainObject(have) && Object.keys(known).length === Object.keys(have).length;
     const cursors = acceptsAppends ? Object.assign(Object.create(null), sameEpoch ? appends : {}) : null;
     // Both routes support follows and long polls. Recompute pacing on each flush so it adapts to pressure mid-follow.
     const replyMs = () => this.replyPaceMs(via, session, push);

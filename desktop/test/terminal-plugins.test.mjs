@@ -312,7 +312,7 @@ test("a plugin that runs nothing installs with no question, a folder plugin is a
   assert.deepEqual([(await client.call("plugins.get", id)).status, (await import("node:fs")).existsSync(join(row.folder, "planted.txt"))], ["ready", false]);
   assert.match((await botkins(["plugins", "update", "mine"])).out, /mine is up to date\./);
   // The same folder is not one for `skills add-folder`.
-  const viaSkills = await botkins(["skills", "add-folder", mine]);
+  const viaSkills = await botkins(["skills", "add-folder", mine, "--all-bots"]);
   assert.equal(viaSkills.exit, 1);
   assert.match(viaSkills.err, /This folder is a plugin, which can run commands on this computer\. It is not added as a folder of skills\.|Only folders in your home folder/);
   // A folder with a link inside, and a path that is not a full path, are refused.

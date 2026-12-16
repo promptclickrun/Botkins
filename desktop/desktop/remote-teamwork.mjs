@@ -255,7 +255,7 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
  * Runs a bounded operation on another same-owner node host.
  * Retries reuse the same request ID so a reconnect never executes the job twice.
  */
-export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, { pollMs = 1000, signal = task.signal } = {}) {
+export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, { pollMs = 1000, signal = task.signal, retryOffline = true } = {}) {
   signal?.throwIfAborted();
   requireRemoteTurn(ws, bot, chat, run, task);
   const { hostId } = entry.remote;
@@ -361,7 +361,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
         controller.signal.throwIfAborted();
         if (operation === "job.answer") answer = null;
       } catch (error) {
-        if (error.code !== "TEAMWORK_OFFLINE") throw error;
+        if (error.code !== "TEAMWORK_OFFLINE" || !retryOffline) throw error;
         delay = Math.min(15000, Math.max(1500, delay * 2));
         continue;
       }

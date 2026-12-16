@@ -340,7 +340,7 @@ test("a credential reference is filled in at fixed places of three calls, and re
 
   // Nothing a phone can read brings the value back: the tool list, the answers, any part.
   backend.real.add("saveMcpServer");
-  const server = await call("saveMcpServer", { name: "kept", type: "http", url: "https://example.com", env: { TOKEN: ref }, headers: { Authorization: withPrefix } });
+  const server = await call("saveMcpServer", { name: "kept", bots: "all", type: "http", url: "https://example.com", env: { TOKEN: ref }, headers: { Authorization: withPrefix } });
   await until(() => parts.mcp.some((m: any) => m.id === server), "the server in the list");
   await assert.rejects(call("saveMcpServer", { name: ref, type: "http", url: "https://example.com" }), there);
   assert.deepEqual(parts.mcp.find((m: any) => m.id === server).env, ["TOKEN"], "names only");

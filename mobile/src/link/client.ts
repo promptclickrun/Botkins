@@ -477,7 +477,7 @@ export const pushKeyOf = (pairing: Pairing) => hkdf(deviceKeyOf(pairing), utf8(p
 
 type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string; uploadOffsets: boolean };
 const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.host) ? "relay" : "direct") : null);
-type SyncNews = { epoch: string; v: Record<string, number> | null; parts: Record<string, unknown> };
+type SyncNews = { epoch: string; v: Record<string, number> | null; versionChanges?: Record<string, number>; parts: Record<string, unknown> };
 // The same session can carry peer calls and a relay follow at the same time.
 type SyncAttempt = { session: Session; peer: PeerClient | null; onNews?: (news: SyncNews) => void };
 class Retry extends Error {}
@@ -498,8 +498,7 @@ function isBaseOnlyMethod(method: string): boolean {
   return false;
 }
 const DEFAULT_PEER_RETRY_MS = 15_000;
-// Back off repeated failures on an unchanged network. A network change or manual retry resets this.
-const DEFAULT_PEER_MAX_RETRY_MS = 300_000;
+const DEFAULT_PEER_MAX_RETRY_MS = 30 * 60_000;
 
 // A dropped reply doesn't tell us whether the computer already acted. Only these reads can be
 // sent again after a transport failure. A new method needs an explicit entry to be replayed.
@@ -754,12 +753,13 @@ export class LinkClient {
   private peerNegotiating: { session: Session; controller: AbortController } | null = null;
   private peerRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private peerRetryAfter = 0;
-  private peerBackoffMs = DEFAULT_PEER_RETRY_MS;
+  private peerFailures = 0;
   private peerRetryMs = DEFAULT_PEER_RETRY_MS;
   private peerMaxRetryMs = DEFAULT_PEER_MAX_RETRY_MS;
   /** Whether the computer sends text in chunks ("text-chunks-v1"), once it has said. */
   private supportsChunks: boolean | undefined;
   private supportsTextWatch = false;
+  private supportsTextVersions = false;
   private have: Record<string, number> = {};
   /** Seeded cold-resume baseline awaiting the first live sync batch on the matching epoch. */
   private pendingResume: { epoch: string; keys: string[]; chatSummaryDeltas: boolean } | null = null;
@@ -875,8 +875,21 @@ export class LinkClient {
     }
   }
 
+  // The relay is already carrying updates. After two quick retries, let a network
+  // change, explicit retry or long cooldown trigger another optional upgrade.
+  private backOffPeer(disabled = false) {
+    const delay = disabled || this.peerFailures >= 2
+      ? this.peerMaxRetryMs
+      : Math.min(this.peerRetryMs * 2 ** this.peerFailures, this.peerMaxRetryMs);
+    this.peerFailures++;
+    this.peerRetryAfter = Date.now() + delay;
+    this.setPeerState("failed");
+    this.syncTransport();
+    if (!disabled) this.schedulePeerRetry();
+  }
+
   private schedulePeerRetry() {
-    this.clearPeerRetry();
+    if (this.peerRetryTimer) return;
     if (!this.running || this.resting || !this.session || this.route !== "relay" || !this.supportsPeer || !this.peerConfig) return;
     if (this.activePeer || this.peerNegotiating) return;
     const delay = Math.max(0, this.peerRetryAfter - Date.now());
@@ -916,11 +929,7 @@ export class LinkClient {
     const current = this.activePeer;
     this.activePeer = null;
     current.unsub();
-    this.peerRetryAfter = Date.now() + this.peerBackoffMs;
-    this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
-    this.setPeerState("failed");
-    this.syncTransport();
-    this.schedulePeerRetry();
+    this.backOffPeer();
   }
 
   private maybeUpgradePeer(session: Session | null = this.session) {
@@ -935,7 +944,7 @@ export class LinkClient {
     if (!this.peerRetryAfter) {
       this.peerRetryMs = cfg.retryMs ?? DEFAULT_PEER_RETRY_MS;
       this.peerMaxRetryMs = Math.max(this.peerRetryMs, cfg.maxRetryMs ?? DEFAULT_PEER_MAX_RETRY_MS);
-      this.peerBackoffMs = this.peerRetryMs;
+      this.peerFailures = 0;
     }
     if (Date.now() < this.peerRetryAfter) {
       this.schedulePeerRetry();
@@ -979,7 +988,7 @@ export class LinkClient {
         peer.close("superseded", true);
         return;
       }
-      this.peerBackoffMs = this.peerRetryMs;
+      this.peerFailures = 0;
       this.peerRetryAfter = 0;
       const unsub = peer.onClose(() => this.handlePeerDrop(peer));
       this.activePeer = { session, peer, unsub };
@@ -994,10 +1003,7 @@ export class LinkClient {
       if (verifying) count("linkPeerProofFailures");
       else if (error instanceof Error && error.name === "AbortError") count("linkPeerTimeouts");
       else count("linkPeerSetupFailures");
-      this.peerRetryAfter = Date.now() + this.peerBackoffMs;
-      this.peerBackoffMs = Math.min(this.peerBackoffMs * 2, this.peerMaxRetryMs);
-      this.setPeerState("failed");
-      if (!(error instanceof PeerDisabledError)) this.schedulePeerRetry();
+      this.backOffPeer(error instanceof PeerDisabledError);
     }
   }
 
@@ -1051,7 +1057,8 @@ export class LinkClient {
     if (reason === "network" || reason === "retry") {
       this.distrusted.clear();
       this.relayOpenMs = undefined;
-      this.peerBackoffMs = this.peerRetryMs;
+      this.clearPeerRetry();
+      this.peerFailures = 0;
       this.peerRetryAfter = 0;
     }
     if (reason === "network" && (this.activePeer || this.peerNegotiating)) {
@@ -1370,6 +1377,7 @@ export class LinkClient {
       this.supportsStream = false;
       this.supportsPeer = false;
       this.supportsChunks = undefined;
+      this.supportsTextVersions = false;
     }
     this.useSession(candidate.session);
     if (this.session === candidate.session && Array.isArray(candidate.hosts)) {
@@ -1833,7 +1841,8 @@ export class LinkClient {
         const detailed = this.reasoningWatching;
         const requestText = !!this.options.streamAppends && this.supportsAppends !== false &&
           watching.slice(0, 4).every((id) => id.length > 0 && id.length <= 128);
-        const appends = requestText ? { appends: this.cursors() } : {};
+        const reuseTextVersions = requestText && this.supportsTextVersions;
+        const appends = requestText ? { appends: this.cursors(), ...(reuseTextVersions && { reuseTextVersions }) } : {};
         const requestReasoning = requestText && this.supportsReasoning !== false;
         const reasoningWatch = requestReasoning ? [...new Set([...detailed, ...(!this.options.separateThinking && text !== "whole" ? watching.slice(0, 4) : [])])].slice(0, 4) : [];
         this.releaseReasoning(reasoningWatch);
@@ -1893,6 +1902,9 @@ export class LinkClient {
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
           this.setState("online");
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
+          if (news.versionChanges && reuseTextVersions && news.epoch === this.epoch) {
+            news.v = Object.keys(news.versionChanges).length ? { ...ackedHave, ...news.versionChanges } : ackedHave;
+          }
           if (news.epoch !== this.epoch) {
             this.epoch = news.epoch;
             this.dropBaselines();
@@ -1906,6 +1918,7 @@ export class LinkClient {
               this.supportsStream = meta.capabilities?.includes("sync-stream-v1") === true;
               this.supportsPeer = meta.capabilities?.includes(PEER_CAPABILITY) === true;
               this.supportsTextWatch = meta.capabilities?.includes("text-watch-v1") === true;
+              this.supportsTextVersions = meta.capabilities?.includes("text-versions-v1") === true;
               this.supportsChunks = meta.capabilities?.includes("text-chunks-v1") === true;
               this.supportsStepDeltas = meta.capabilities?.includes("run-step-deltas-v1") === true;
               this.supportsSummaryDeltas = meta.capabilities?.includes("run-summary-deltas-v1") === true;

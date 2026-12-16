@@ -51,6 +51,8 @@ const KEYS = [
   ["upkeep", "on | off", "Run background learning and memory upkeep passes when chats go quiet and overnight (each bot's own switch is `botkins bots learning`)"],
   ["continuityShare", "off | people | all", "Whether bots stay separate (off), share people and group pages (people), or share non-sensitive bank memories too (all); sensitive memories are never shared"],
   ["continuityParts", "on | off", "Include live personal continuity parts (tools, preferences, people, domains, synthesis) alongside MEMORY.md in owner chats"],
+  ["computerUse", "on | off", "Allow bots in owner chats to use native desktop apps on this computer"],
+  ["realtimeComputerUse", "on | off", "Stream the selected display for real-time control (requires computer use and a Decision model)"],
   ["nativeBrowser", "on | off", "Allow interactive owner chats to use the built-in isolated Chromium browser"],
   ["nativeBrowserDisplay", "auto | visible | headless", "How the built-in Chromium browser displays (auto shows on Linux X11 Screen, headless elsewhere)"],
   ["nativeBrowserArgs", "text", "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)"],
@@ -58,8 +60,8 @@ const KEYS = [
   ["deviceSimulators", "on | off", "Run and interact with local or Node Host iOS/Android simulators in the chat side pane"],
   ["deviceSimulatorAgentControl", "on | off", "Allow interactive owner-chat bots to inspect and interact with device simulators"],
   ["selfImprovementMaxChanges", "1 to 10 | default", "Changes one self-improvement review may make, for bots without their own number (default 3)"],
-  ["codeMode", "on | off", "Let Botkins Latest use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"],
-  ["cacheWarming", "on | off", "Keep Latest chats warm with a model request every 5 minutes for up to an hour (uses tokens)"],
+  ["codeMode", "on | off", "Let the Botkins harness (not Botkins legacy) use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"],
+  ["cacheWarming", "on | off", "Keep Botkins harness chats (not Botkins legacy) warm with a model request every 5 minutes for up to an hour (uses tokens)"],
   ["longPromptCache", "on | off", "Keep a chat's prompt cache for about an hour where the provider supports it"],
   ["toolCallTimeoutMinutes", "off | 1 to 240", "Stop a tool that runs longer than this many minutes without progress"],
   ["compactOnResumeMinutes", "off | 5 to 1440", "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model)"],
@@ -115,7 +117,7 @@ const KEYS = [
   ["workspacePrune.keepDays", "1 to 3650", "Days of run history to keep before auto-pruning"],
   ["workspacePrune.mode", "trim | delete", "How auto-pruning compacts old runs: trim or delete"],
   ["modelMeter", "auto | on | off", "The Botkins harness's model meter after each tool round: auto (on for frontier models, the default), on or off"],
-  ["harnessEngine", "next | standard", "The engine that runs the Botkins harness: Latest (next, the default) or Legacy (standard). A chat's next turn uses the new one"],
+  ["harnessEngine", "botkins | legacy", "The engine that runs the Botkins harness: botkins (Botkins, the default) or legacy (Botkins legacy, the older Pi-based engine). The old names next and standard still work. A chat's next turn uses the new one"],
   ["toolLoading", "auto | always | deferred", "How tools load on a turn: auto (default: on demand on the Botkins harness, up front elsewhere), always or deferred on every harness"],
   ["timezones.home", "IANA zone | none", "Owner home IANA time zone (used as fallback for routines, quiet hours, and upkeep; none falls back to the computer's zone)"],
   ["timezones.work", "IANA zone | none", "Owner work IANA time zone (optional; none clears it)"],
@@ -133,6 +135,8 @@ const APPROVAL_GIVES = {
 const ON = ["on", "true", "yes", "1"];
 /** What a switch gives bots, for each preference that gives them more room. `(now, word)` is null when the new value gives nothing more. */
 const WIDENS = {
+  computerUse: (now, word) => (ON.includes(word) && now !== true ? { gives: "Bots in owner chats can inspect and control native apps on this computer.", question: "Turn on computer use?" } : null),
+  realtimeComputerUse: (now, word) => (ON.includes(word) && now !== true ? { gives: "The computer-use model can receive changes to the selected display and control the foreground during an approved task.", question: "Turn on real-time computer use?" } : null),
   approval: (now, word) => (APPROVAL.indexOf(word) > APPROVAL.indexOf(now) ? { gives: APPROVAL_GIVES[word], question: "Change the approval level from " + now + " to " + word + "?" } : null),
   "access.allBots": (now, word) => (ON.includes(word) && now !== true ? { gives: "Every bot can then use every project. The grant that each bot has in its own Access settings no longer limits it.", question: "Let every bot use every project?" } : null),
   teamwork: (now, word) => (ON.includes(word) && now !== true ? { gives: "A bot can then bring other bots into a chat to work for it. A teammate works with its own tools, memory and model. What it needs approved is asked in the chat.", question: "Let bots ask each other for help from a chat?" } : null),
@@ -229,13 +233,17 @@ const preferences = {
     harnesses: {
       summary: "Show what can run a bot's turn, and which one is chosen",
       usage: "botkins preferences harnesses",
-      details: "The choice is the preference `harness`: `botkins preferences set harness <choice>`. The programs are the harnesses that are a program of their own (Pi): each says whether it is installed on this computer.",
+      details: "The choice is the preference `harness`: `botkins preferences set harness <choice>`. The engines are those of the Botkins harness, Botkins (the default) or Botkins legacy: `botkins preferences set harnessEngine <botkins|legacy>`. The programs are the harnesses that are a program of their own (Pi): each says whether it is installed on this computer.",
       async run(context) {
         if (context.args.length) throw usage("This command takes no words.");
         context.print(await context.client.call("preferences.harnesses"), (found) =>
           [
             table(["CHOICE", "CHOSEN", "WHAT IT IS"], found.choices.map((entry) => [entry.id, entry.id === found.chosen ? "yes" : "", safe(entry.about)])),
             "",
+            // An older service sends no engines.
+            ...(found.engines?.choices?.length
+              ? [table(["ENGINE", "NAME", "CHOSEN", "WHAT IT IS"], found.engines.choices.map((entry) => [safe(entry.id), safe(entry.name ?? entry.id), entry.id === found.engines.chosen ? "yes" : "", safe(entry.about ?? "")])), ""]
+              : []),
             found.programs.length
               ? table(["PROGRAM", "INSTALLED", "VERSION", "NOTE"], found.programs.map((entry) => [safe(entry.id), entry.installed ? "yes" : "no", entry.version ? safe(entry.version) : "", safe(entry.error ?? (entry.installed ? "" : entry.message ?? ""))]))
               : "No program runs a turn on its own on this computer.",
@@ -254,7 +262,7 @@ const daysOf = (context, allowed = [1, 7, 30, 90]) => {
   if (!allowed.includes(days)) throw usage("--days is " + allowed.slice(0, -1).join(", ") + " or " + allowed.at(-1) + ".");
   return days;
 };
-const HARNESS = { harness: { type: "string", value: "id", about: "Count only the turns of one harness, by its id (botkins, copilot, pi, claude, codex, opencode, unknown)" } };
+const HARNESS = { harness: { type: "string", value: "id", about: "Count turns by harness ID: botkins, legacy (Botkins legacy), copilot, pi, claude, codex, opencode, an ACP agent ID or unknown" } };
 /** The arguments of a usage call: the days, then the harness when one is named. */
 const usageArgs = (context, allowed) => {
   const days = daysOf(context, allowed);

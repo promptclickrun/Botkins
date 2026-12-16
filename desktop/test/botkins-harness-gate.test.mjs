@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { Interactions } from "../desktop/interactions.mjs";
 import { Gate } from "../desktop/providers/botkins/gate.mjs";
 import { mcpServers, closeMcp } from "../desktop/providers/botkins/mcp.mjs";
-import { DirectMcpOAuth } from "../desktop/providers/pi/direct-mcp-oauth.mjs";
-import { pluginAlias } from "../desktop/providers/pi/index.mjs";
+import { DirectMcpOAuth } from "../desktop/providers/shared/direct-mcp-oauth.mjs";
+import { pluginAlias } from "../desktop/providers/shared/runtime.mjs";
 
 function fixture(extra = {}, hooks = {}) {
   const cards = [], requests = [];

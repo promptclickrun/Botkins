@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Monitor } from "lucide-react";
 import ComputerScreen, { ComputerScreenGate } from "./ComputerScreen";
 import { ComputerUseSection, NativeBrowserSection } from "./AccessSettings";
+import { ComputerUseModes, openSettingsPage } from "./ComputerUseModes";
 import { DeviceSimulatorsSection } from "./SimulatorSettings";
 import { ScreenPanel } from "./ScreenSettings";
 import type { State } from "./types";
@@ -49,7 +50,9 @@ export default function ComputerPanel({
         </span>
       </div>
       <h3 className="group-label">What bots may do</h3>
-      <ComputerUseSection enabled={state.settings.computerUse === true} />
+      <ComputerUseSection enabled={state.settings.computerUse === true} modes={
+        <ComputerUseModes settings={state.settings} host={null} openDefaults={openSettingsPage("Default models")} openDecision={openSettingsPage("Decision")} />
+      } />
       <NativeBrowserSection
         enabled={state.settings.nativeBrowser === true}
         displayMode={state.settings.nativeBrowserDisplay ?? "auto"}

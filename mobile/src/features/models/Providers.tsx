@@ -24,6 +24,7 @@ import { showToast, useApp } from "@/state/store";
 import { ChoiceMenu } from "@/features/settings/Chat";
 import { EmptyState, Group, IconTile, Label, Loading, Page, ProviderIcon, Row, space, T, useTheme } from "@/ui";
 import { defaultProviderOf, describeChoice } from "./shared";
+import { COMPUTER_USE_MODEL_CAP, MODEL_INHERIT, MODEL_TITLE } from "../../../../desktop/src/shared/computerUseMode";
 import { providerBadge } from "./status";
 import { availableModels, cliStatus, modelCountLabel } from "./providerSummary";
 
@@ -226,6 +227,9 @@ export function ModelDefaults() {
   // The Default subagents model, on a computer that has one ("subagent-models-v1"). Without it subagents use their parent chat's model.
   const subagentModels = useHostCapability("subagent-models-v1");
   const subagents = describeChoice(settings?.subagentModel, models, defaultProviderOf(providers));
+  // The Default computer-use model ("computer-use-model-v1"), the owner's. Without it computer use runs on the current chat's model.
+  const computerUseModels = useHostCapability(COMPUTER_USE_MODEL_CAP) && !member;
+  const computerUse = describeChoice(settings?.computerUseModel, models, defaultProviderOf(providers));
   // The Default compaction model & compact-on-resume window ("compaction-models-v1").
   const compactionModels = useHostCapability("compaction-models-v1");
   const compaction = describeChoice(settings?.compactionModel, models, defaultProviderOf(providers));
@@ -280,6 +284,17 @@ export function ModelDefaults() {
             subtitleLines={0}
             chevron={canManage}
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "subagents" } }) : undefined}
+          />
+        )}
+        {computerUseModels && (
+          <Row
+            leading={<ProviderIcon provider={computerUse.provider} name={computerUse.providerLabel} size={36} tile />}
+            title={MODEL_TITLE}
+            subtitle={models ? (settings?.computerUseModel ? computerUse.label : MODEL_INHERIT) : undefined}
+            titleLines={0}
+            subtitleLines={0}
+            chevron={canManage}
+            onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "computerUse" } }) : undefined}
           />
         )}
         {compactionModels && (
@@ -364,11 +379,12 @@ export function ModelDefaults() {
         )}
         {failover && <Row title="On hold" chevron onPress={() => router.push("/models/holds")} />}
       </Group>
-      {(routineModels || subagentModels || compactionModels || upkeepModels || failover) && (
+      {(routineModels || subagentModels || computerUseModels || compactionModels || upkeepModels || failover) && (
         <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
           {[
             routineModels && "Routines use their own default unless they choose a model. With none set, they use the bot's model, then the default model.",
             subagentModels && "Subagents use their default unless the bot that starts one names a model. With none set, they use their parent chat's model.",
+            computerUseModels && "Standard and real-time computer use run on the computer-use model. With none set, they use the current chat's model.",
             compactionModels && "Compact on resume summarizes large idle chats on the compaction model before your next turn. With none set, it uses the chat's model.",
             upkeepModels && !member && "Upkeep and proactive alerts use the bot's low-cost model if you leave this unset.",
             failover && "When a model reaches its usage limit or its provider signs out, the turn goes on with the Backup model, if it can do what the turn needs.",

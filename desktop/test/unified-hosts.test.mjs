@@ -192,6 +192,11 @@ test("routeUnifiedCall routes scoped IDs, explicit addBot hostId, and settings h
   ]);
 
   // Settings-scoped RPC uses settingsHost when no scoped ID is present.
+  for (const method of ["saveSkill", "skills.upload", "skillsCatalog.install", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"]) {
+    const args = [{ bots: ["raw-id"], instructions: "srv-other::name" }];
+    assert.deepEqual(routeUnifiedCall(method, args, { settingsHost: "srv-a" }), { kind: "remote", hostId: "srv-a", name: method, args });
+    assert.deepEqual(routeUnifiedCall(method, args, { settingsHost: "local" }), { kind: "local", args });
+  }
   const settingsRoute = routeUnifiedCall("providers", [], { settingsHost: "srv-a" });
   assert.equal(settingsRoute.kind, "remote");
   assert.equal(settingsRoute.hostId, "srv-a");

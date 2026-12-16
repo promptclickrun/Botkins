@@ -379,6 +379,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "quiet" && <QuietHours value={preferences.notifications.quietHours} change={(quietHours) => void changePreferences({ notifications: { quietHours } }).catch(fail)} />}
           {section === "skills" && (
             <SkillsSettings key={state.remote?.using?.id ?? "local"}
+              state={state}
               initialSkill={skillToOpen}
               stamp={JSON.stringify(state.skills ?? null)}
               plugins={state.plugins}

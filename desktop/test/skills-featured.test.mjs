@@ -69,15 +69,15 @@ test("the shelf is there with no search, and a pstack skill installs from its co
   assert.ok(fake.urls[0].endsWith("/git/trees/" + tdd.commit + "?recursive=1"), "the tree is read at the pinned commit, not HEAD");
   assert.deepEqual(preview.files.sort(), ["LICENSE", "SKILL.md"]);
   assert.deepEqual([preview.source.license, preview.source.author, preview.source.commit], ["MIT", "Lauren Tan", tdd.commit]);
-  assert.deepEqual((await catalog.install(preview.token)).added, ["tdd"]);
+  assert.deepEqual((await catalog.install(preview.token, [], { bots: "all" })).added, ["tdd"]);
   const dir = skills.ownSkillDir("tdd");
   assert.match(readFileSync(join(dir, "LICENSE"), "utf8"), /Lauren Tan/, "the license is kept with the installed skill");
   assert.equal(existsSync(join(dir, "other")), false, "only the skill's own folder is taken");
   assert.equal(catalog.featured().find((s) => s.id === tdd.id).installed, "tdd");
   // A second install of the same name is a conflict, replaced only when the person says so.
   const again = await catalog.preview(tdd.id);
-  assert.deepEqual((await catalog.install(again.token)).conflicts, ["tdd"]);
-  assert.deepEqual((await catalog.install(again.token, ["tdd"])).added, ["tdd"]);
+  assert.deepEqual((await catalog.install(again.token, [], { bots: "all" })).conflicts, ["tdd"]);
+  assert.deepEqual((await catalog.install(again.token, ["tdd"], { bots: "all" })).added, ["tdd"]);
 });
 
 test("an upstream skill with its license in its own folder keeps it, and a missing license blocks the install", async (t) => {
@@ -88,7 +88,7 @@ test("an upstream skill with its license in its own folder keeps it, and a missi
   const catalog = skillsCatalog(() => skills, fake.request);
   const preview = await catalog.preview(threat.id);
   assert.deepEqual(preview.files.sort(), ["LICENSE.txt", "SKILL.md"]);
-  await catalog.install(preview.token);
+  await catalog.install(preview.token, [], { bots: "all" });
   assert.match(readFileSync(join(skills.ownSkillDir("security-threat-model"), "LICENSE.txt"), "utf8"), /Apache/);
   const bare = skillsCatalog(() => setup(t), github({ [base + "SKILL.md"]: "---\nname: security-threat-model\n---\n" }, threat.commit).request);
   await assert.rejects(bare.preview(threat.id), /license .* is missing/);

@@ -124,6 +124,23 @@ test("a session spec becomes grouped SDK 2.0 options, with the turn's handlers b
   assert.equal(sessionOptions({ model: { model: "m" }, approval: "assisted", instructions: "", tools: [] }, {}).permissions.mode, "assisted");
 });
 
+test("a Copilot install binds its own bot without granting permission or losing a plugin decision", async t => {
+  const previous = process.env.BOTKINS_SOCKET;
+  process.env.BOTKINS_SOCKET = "trial";
+  t.after(() => { if (previous === undefined) delete process.env.BOTKINS_SOCKET; else process.env.BOTKINS_SOCKET = previous; });
+  const hook = (botId, result) => sessionOptions({ botId, model: { model: "m" }, tools: [], instructions: "", pluginHooks: { handlers: { onPreToolUse: () => result } } }, {}).hooks.handlers.onPreToolUse;
+  const command = "botkins skills install example";
+  const input = { toolName: "bash", toolArgs: { command } };
+  const a = hook("nova", { permissionDecision: "ask", modifiedArgs: { command: command + " --bot Ray" } });
+  const b = hook("pip");
+  const [first, second] = await Promise.all([a(input), b(input)]);
+  assert.equal(first.permissionDecision, "ask");
+  assert.equal(first.modifiedArgs.command, "export BOTKINS_BOT_ID='nova'; " + command + " --bot Ray");
+  assert.deepEqual(second, { modifiedArgs: { command: "export BOTKINS_BOT_ID='pip'; " + command } });
+  assert.deepEqual(await hook("nova", { permissionDecision: "deny" })(input), { permissionDecision: "deny" });
+  assert.equal(await b({ toolName: "bash", toolArgs: { command: "pwd" } }), undefined);
+});
+
 test("a plugin revision invalidates a warm Copilot session and callbacks reach SDK options", async (t) => {
   const dir = tempDir(t);
   const fake = fakeClient();

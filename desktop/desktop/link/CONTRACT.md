@@ -16,6 +16,12 @@ Only the owner's phone or desktop can call `shopWalletStatus()` and `shopWalletA
 
 Both calls return `ShopWalletStatus` from `desktop/src/shared/shopWallet.ts`. `input` is one `ShopWalletAction`: `action` is `connect`, `disconnect`, `refresh`, `grant`, `revoke`, or `verify`, with `id`, `shop`, `currency`, `limit`, `perOrder`, `period`, and `intent` as that action needs. Amounts are positive integers in minor units. Open `approvalUrl` only on the owner's tapping device, and never copy it to chat, surfaces, or the model. Tokens never leave the host. Keep both calls out of agent tools and the terminal control socket.
 
+## Computer-use settings (`computer-use-model-v1`)
+
+Only the owner's phone or computer receives this capability and settings. Ask `models({ computerUse: true })` for its catalog, including computer-use-only models. Use `setModel("computerUse", null, choice)` for the shared default model for standard and live computer use. This choice has the subagent model's shape and does not accept Botkins Router. `null` inherits the current chat's model. An unavailable saved choice is not replaced.
+
+`setPreferences({ realtimeComputerUse: boolean })` defaults to off. Turning it on requires Computer use and a Decision model from a provider that is enabled and set up, with an HTTPS or loopback endpoint. Turning Computer use off or clearing the Decision model turns live mode off without clearing the computer-use model. Read and write these settings on the selected computer; do not fall back to another computer or fan out the write. The existing Computer use switch does not need the new capability.
+
 ## Words
 
 - **Host**: the computer whose Botkins app holds the bots, chats and settings. It runs `LinkHost`.
@@ -184,6 +190,8 @@ Most of a long turn's bytes are the inputs and outputs of its steps, and a chat 
 A client names the form on every sync and keeps to it: the versions it holds are for that form. A client that does not ask gets whole steps, and a host without the capability ignores the field and sends whole steps, with no `more`.
 
 ### Streaming text
+
+If the host advertises `text-versions-v1`, the client may send `reuseTextVersions: true` with its `link.sync` appends. An answer carrying text may then contain `v: null` and a `versionChanges` object with just the new and changed versions. Merge it into the acknowledged `have` from this request or the last successfully applied answer on this follow. An empty object means no versions changed. A heartbeat omits the object. Epoch changes, removed keys and clients that omit the option keep the complete version map. Text offsets and delivery timing are unchanged.
 
 A host with `stream-appends-v1` accepts an optional `appends` object in the existing `link.sync` argument. Its keys are watched chat IDs (at most four, 1–128 UTF-16 units each). Each value is `{ id: string, stream: number, thinking: number }`. The text ID is 1–128 units and the numbers are non-negative safe integers counting UTF-16 code units held. Send `{}` for a first read. The phone can include this optional field on its first sync and omits it after a host advertises no support. An invalid or unsupported field selects the original full-string `live` format.
 

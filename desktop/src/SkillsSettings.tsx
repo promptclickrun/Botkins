@@ -1,12 +1,14 @@
 import { useEffect, useState, type HTMLAttributes, type SyntheticEvent } from "react";
-import { FolderOpen, FolderPlus, Pencil, Plus, Search, ShieldAlert, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, FolderOpen, FolderPlus, Loader2, Pencil, Plus, Search, ShieldAlert, Sparkles, Trash2, X } from "lucide-react";
 import { Switch } from "glisse";
-import type { CommandOption, InstalledPlugin, SkillFolders, SkillInfo } from "./types";
+import type { CommandOption, InstalledPlugin, SkillFolders, SkillImportResult, SkillInfo, SkillUpload, State } from "./types";
 import { badOptionLines, optionsFromLines, optionsToLines } from "../desktop/link/skill-format.mjs";
 import { decisionText, readTold, skillsOff, toldKey, writeTold } from "./pluginStarts";
 import { useAsk, useMenu } from "./Pages";
 import { Group, Sheet, errorText } from "./SettingsRows";
-import { FolderBrowserSheet } from "./PluginsSettings";
+import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
+import { teamCan } from "./teamAccess";
+import { UpdateHost } from "./UpdateHost";
 import "./integrations.css";
 import "./plugins.css";
 
@@ -45,11 +47,12 @@ export function skillOrigin(skill: SkillInfo, list?: SkillList) {
   return folder ? folderName(folder.path) : "Linked folder";
 }
 
-/** Settings › Skills: every skill for every bot, with New skill, Add from folder…, linked folders and plugins. */
+/** Settings › Skills: skills on this computer, with New skill, Add from folder…, linked folders and plugins. */
 /** Where the window keeps which "skills are off" notices the person closed. */
 const TOLD = "botkins.plugins.skillsOffTold";
 
 export default function SkillsSettings({
+  state,
   stamp,
   plugins = [],
   hostId = "",
@@ -57,6 +60,7 @@ export default function SkillsSettings({
   initialSkill,
   scriptsAllowed = true,
 }: {
+  state: State;
   stamp: string;
   /** Whether this computer takes script commands from this person ("script-commands-v1"; the owner's alone). */
   scriptsAllowed?: boolean;
@@ -68,38 +72,46 @@ export default function SkillsSettings({
   /** Opens an installed plugin's page in Settings › Marketplace. */
   openPlugin?: (id: string) => void;
 }) {
+  const target = resolveInstallTarget(state);
+  const effectiveHostId = hostId || (target.hostId === "local" ? "" : target.hostId);
+  const canCreate = teamCan(target.targetState, "skills", "create");
+  const canReplace = teamCan(target.targetState, "skills", "manage");
+  const canAddFolder = !target.isMember;
+  const installBlocked = target.needsUpdate || target.offline;
   const { list, error: loadError, reload } = useSkills(stamp);
   const [query, setQuery] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<{ name?: string; script?: boolean } | null>(initialSkill ? {name: initialSkill} : null);
+  const [uploading, setUploading] = useState<SkillUpload | null>(null);
+  const [addingFolder, setAddingFolder] = useState(false);
   const [told, setTold] = useState(() => readTold(TOLD));
   /** A plugin folder that "Add from folder…" installed as a plugin just now. */
   const [installed, setInstalled] = useState<{ id: string; name: string; enabled: boolean }>();
   // The folder browser, for a folder on another computer in use.
-  const [browsing, setBrowsing] = useState(false);
   // Skills that are off because Botkins switched their plugin off: said here, where they are missed, one time.
-  const missed = skillsOff(plugins, told, hostId);
+  const missed = skillsOff(plugins, told, effectiveHostId);
   function close(plugin: InstalledPlugin) {
-    const next = [...told, toldKey(plugin, hostId)];
+    const next = [...told, toldKey(plugin, effectiveHostId)];
     setTold(next);
     writeTold(TOLD, next);
   }
   const [platform, setPlatform] = useState("darwin");
   const dialogs = useAsk();
   const menu = useMenu();
-  async function upload() {
-    // On another computer the file is read here and sent there; `file.hostId` holds that computer, so the
-    // upload and its replace step go to it or nowhere (desktop/main.mjs).
-    const file = await api.pickSkillUpload();
-    if (!file) return;
-    let result = await api["skills.upload"](file);
-    if (result.conflicts.length) {
-      if (!await dialogs.ask({ title: "Replace existing skills?", body: result.conflicts.join(", "), confirm: "Replace", danger: true })) return;
-      result = await api["skills.upload"]({...file, replace: result.conflicts});
+  async function startUpload() {
+    if (!canCreate || installBlocked) return;
+    setError("");
+    setNote("");
+    try {
+      // On another computer the file is read here and sent there; `file.hostId` holds that computer, so the
+      // upload and its replace step go to it or nowhere (desktop/main.mjs).
+      const file = await api.pickSkillUpload();
+      if (!file) return;
+      setUploading(file);
+    } catch (e) {
+      setError(errorText(e));
     }
-    if (result.conflicts.length) throw new Error("The skills changed. Upload again to review the names.");
-    setNote("Added " + plural(result.added.length, "skill") + ".");
   }
   useEffect(() => {
     api
@@ -119,35 +131,28 @@ export default function SkillsSettings({
     }
     await reload();
   }
-  async function addFolder() {
+  function addFolder() {
+    if (!canAddFolder || installBlocked) return;
     setError("");
     setNote("");
-    // Another computer in use: its folders are chosen with the folder browser, which lists that computer's own.
-    if (hostId) return setBrowsing(true);
-    await added(() => api.addSkillFolder());
+    setAddingFolder(true);
   }
-  async function added(choose: () => ReturnType<typeof api.addSkillFolder>) {
+  async function finishAdded(r: NonNullable<Awaited<ReturnType<typeof api.addSkillFolder>>>) {
     setError("");
     setNote("");
-    try {
-      const r = await choose();
-      if (!r) return;
-      // A plugin folder is never linked for its skills: the computer installs it as a plugin.
-      if (r.kind === "plugin" && r.id) {
-        setInstalled({ id: r.id, name: r.name, enabled: r.enabled === true });
-        await reload();
-        return;
-      }
-      setNote(
-        r.kind === "skill"
-          ? "Added the skill " + r.name + "."
-          : r.kind === "plugin"
-            ? "Added the plugin " + r.name + "."
-            : "Linked " + r.name + " (" + plural(r.count ?? 0, "skill") + ").",
-      );
-    } catch (e) {
-      setError(errorText(e));
+    // A plugin folder is never linked for its skills: the computer installs it as a plugin.
+    if (r.kind === "plugin" && r.id) {
+      setInstalled({ id: r.id, name: r.name, enabled: r.enabled === true });
+      await reload();
+      return;
     }
+    setNote(
+      r.kind === "skill"
+        ? "Added the skill " + r.name + "."
+        : r.kind === "plugin"
+          ? "Added the plugin " + r.name + "."
+          : "Linked " + r.name + " (" + plural(r.count ?? 0, "skill") + ").",
+    );
     await reload();
   }
   async function remove(skill: SkillInfo) {
@@ -163,25 +168,35 @@ export default function SkillsSettings({
   const q = query.trim().toLowerCase();
   const shown = q ? skills.filter((s) => (s.name + " " + s.description + " " + skillOrigin(s, list)).toLowerCase().includes(q)) : skills;
   const off = skills.filter((s) => !s.enabled).length;
-  const actions = (
+  const addMenuItems = [
+    ...(canCreate ? [{ label: "Create skill", disabled: installBlocked, run: () => setEditing({}) }] : []),
+    ...(scriptsAllowed ? [{ label: "Create script command", run: () => setEditing({ script: true }) }] : []),
+    ...(canCreate ? [{ label: "Upload skill", disabled: installBlocked, run: () => void startUpload() }] : []),
+  ];
+  const actions = (canAddFolder || addMenuItems.length > 0) ? (
     <span className="int-actions">
-      <button type="button" className="set-button" onClick={() => void addFolder()}>
-        <FolderPlus size={14} />
-        Add from folder…
-      </button>
-      <button type="button" className="set-button primary" aria-haspopup="menu" onClick={e => menu.show(e, "Add skill", [
-        { label: "Create skill", run: () => setEditing({}) },
-        ...(scriptsAllowed ? [{ label: "Create script command", run: () => setEditing({ script: true }) }] : []),
-        { label: "Upload skill", run: () => void run(upload) },
-      ])}>
-        <Plus size={14} />
-        Add skill
-      </button>
+      {canAddFolder && (
+        <button type="button" className="set-button" disabled={installBlocked} onClick={addFolder}>
+          <FolderPlus size={14} />
+          Add from folder…
+        </button>
+      )}
+      {addMenuItems.length > 0 && (
+        <button type="button" className="set-button primary" aria-haspopup="menu" onClick={(e) => menu.show(e, "Add skill", addMenuItems)}>
+          <Plus size={14} />
+          Add skill
+        </button>
+      )}
     </span>
-  );
+  ) : null;
   return (
     // Escape in a sheet or question closes only that, not Settings.
     <div className="int-section" {...stopCancel}>
+      {target.needsUpdate && target.remoteHost && (canCreate || canAddFolder) && (
+        <Group>
+          <UpdateHost name={target.remoteHost.name} hostId={target.remoteHost.id} what="add skills from here" />
+        </Group>
+      )}
       {list && skills.length > 0 && (
         <div className="set-toolbar int-toolbar">
           {skills.length > 8 ? (
@@ -258,12 +273,12 @@ export default function SkillsSettings({
               <Sparkles size={20} />
             </span>
             <strong>No skills yet</strong>
-            <p>A skill teaches every bot how to do one kind of task.</p>
+            <p>A skill teaches bots how to do one kind of task.</p>
             {actions}
           </div>
         </Group>
       ) : (
-        <Group footer="Every bot can use the skills that are on.">
+        <Group footer="Each skill works for the bots assigned to it. Change access on any bot's page.">
           {shown.map((s) => (
             <div className="set-row int-item" key={s.name}>
               <div className="set-label">
@@ -373,6 +388,8 @@ export default function SkillsSettings({
       {editing && !editing.script && (
         <SkillSheet
           name={editing.name}
+          target={target}
+          canCreate={canCreate}
           close={() => setEditing(null)}
           saved={(name, created) => {
             setEditing(null);
@@ -382,7 +399,31 @@ export default function SkillsSettings({
           }}
         />
       )}
-      {browsing && <FolderBrowserSheet close={() => setBrowsing(false)} choose={(path) => { setBrowsing(false); void added(() => api.addSkillFolderAt(path)); }} />}
+      {uploading && (
+        <UploadSkillSheet
+          file={uploading}
+          target={target}
+          canReplace={canReplace}
+          dialogs={dialogs}
+          close={() => setUploading(null)}
+          uploaded={(result) => {
+            setUploading(null);
+            setError("");
+            setNote("Added " + plural(result.added.length, "skill") + ".");
+            void reload();
+          }}
+        />
+      )}
+      {addingFolder && (
+        <AddSkillFolderSheet
+          target={target}
+          close={() => setAddingFolder(false)}
+          added={(result) => {
+            setAddingFolder(false);
+            void finishAdded(result);
+          }}
+        />
+      )}
       {menu.node}
       {dialogs.node}
     </div>
@@ -390,8 +431,21 @@ export default function SkillsSettings({
 }
 
 /** New skill / Edit skill: name, a one-line description of when to use it, and the instructions. */
-function SkillSheet({ name, close, saved }: { name?: string; close: () => void; saved: (name: string, created: boolean) => void }) {
+function SkillSheet({
+  name,
+  target,
+  canCreate,
+  close,
+  saved,
+}: {
+  name?: string;
+  target: InstallTarget;
+  canCreate: boolean;
+  close: () => void;
+  saved: (name: string, created: boolean) => void;
+}) {
   const [draft, setDraft] = useState({ name: name ?? "", description: "", instructions: "" });
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
   const [loading, setLoading] = useState(!!name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -408,15 +462,23 @@ function SkillSheet({ name, close, saved }: { name?: string; close: () => void; 
     disabled: loading,
     onChange: (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value })),
   });
+  const selectedBots = !name ? validInstallBots(bots, target) : null;
   async function submit() {
     if (!draft.name.trim() || !draft.description.trim() || !draft.instructions.trim()) {
       setError("Fill in the name, when to use it and the instructions.");
       return;
     }
+    if (!name && !selectedBots) {
+      setError("Choose which bots can use this skill.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const id = await api.saveSkill({ ...draft, ...(name && { original: name }) });
+      const id = await api.saveSkill({
+        ...draft,
+        ...(name ? { original: name } : selectedBots && { bots: selectedBots }),
+      });
       saved(id, !name);
     } catch (e) {
       setError(errorText(e));
@@ -439,7 +501,7 @@ function SkillSheet({ name, close, saved }: { name?: string; close: () => void; 
           <button type="button" className="set-button" onClick={close}>
             Cancel
           </button>
-          <button className="set-button primary" disabled={busy || loading}>
+          <button className="set-button primary" disabled={busy || loading || (!name && (!canCreate || !selectedBots))}>
             {busy ? "Saving…" : name ? "Save skill" : "Create skill"}
           </button>
         </>
@@ -467,6 +529,213 @@ function SkillSheet({ name, close, saved }: { name?: string; close: () => void; 
         />
         <small className="int-hint">Markdown. Saved as SKILL.md in the skill's folder.</small>
       </label>
+      {!name && (
+        <InstallBotsPicker
+          target={target}
+          value={bots}
+          onChange={setBots}
+          disabled={busy || loading}
+          what="add skills from here"
+        />
+      )}
+    </Sheet>
+  );
+}
+
+/** Upload skill: asks which bots receive the uploaded Markdown or zip skills, keeping selection on replace/retry. */
+function UploadSkillSheet({
+  file,
+  target,
+  canReplace,
+  dialogs,
+  close,
+  uploaded,
+}: {
+  file: SkillUpload;
+  target: InstallTarget;
+  canReplace: boolean;
+  dialogs: ReturnType<typeof useAsk>;
+  close: () => void;
+  uploaded: (result: SkillImportResult) => void;
+}) {
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const selectedBots = validInstallBots(bots, target);
+  async function submit() {
+    const chosen = validInstallBots(bots, target);
+    if (!chosen) {
+      setError("Choose which bots can use these skills.");
+      return;
+    }
+    if (file.hostId && file.hostId !== target.hostId) {
+      setError("You switched computers, so nothing was sent. Try again.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      let result = await api["skills.upload"]({ ...file, bots: chosen });
+      if (result.conflicts.length) {
+        if (!canReplace) {
+          setError("Your team role cannot replace existing skills: " + result.conflicts.join(", ") + ".");
+          setBusy(false);
+          return;
+        }
+        if (
+          !(await dialogs.ask({
+            title: "Replace existing skills?",
+            body: result.conflicts.join(", "),
+            confirm: "Replace",
+            danger: true,
+          }))
+        ) {
+          setBusy(false);
+          return;
+        }
+        result = await api["skills.upload"]({ ...file, replace: result.conflicts, bots: chosen });
+      }
+      if (result.conflicts.length) throw new Error("The skills changed. Upload again to review the names.");
+      uploaded(result);
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet
+      title="Upload skill"
+      close={close}
+      submit={() => void submit()}
+      footer={
+        <>
+          {error && (
+            <span className="int-sheet-error" role="alert">
+              {error}
+            </span>
+          )}
+          <button type="button" className="set-button" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button className="set-button primary" disabled={busy || !selectedBots}>
+            {busy ? "Uploading…" : "Upload skill"}
+          </button>
+        </>
+      }
+    >
+      <div className="int-field">
+        <span className="int-field-label">File</span>
+        <span className="int-mono">{file.filename}</span>
+      </div>
+      <InstallBotsPicker target={target} value={bots} onChange={setBots} disabled={busy} what="upload skills from here" />
+    </Sheet>
+  );
+}
+
+function AddSkillFolderSheet({
+  target,
+  close,
+  added,
+}: {
+  target: InstallTarget;
+  close: () => void;
+  added: (result: NonNullable<Awaited<ReturnType<typeof api.addSkillFolder>>>) => void;
+}) {
+  const remote = target.hostId !== "local";
+  const [path, setPath] = useState<string>();
+  const [data, setData] = useState<Awaited<ReturnType<NonNullable<typeof api.listFolders>>>>();
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const selectedBots = validInstallBots(bots, target);
+  useEffect(() => {
+    if (!remote) return;
+    if (!api.listFolders) {
+      setError("Choose a skill folder on the computer running Botkins.");
+      return;
+    }
+    let live = true;
+    setData(undefined);
+    setError("");
+    api.listFolders(path)
+      .then((value) => {
+        if (live) setData(value);
+      })
+      .catch((e) => {
+        if (live) setError(errorText(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [path, remote]);
+  async function submit() {
+    if (busy || !selectedBots || (remote && !data)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = remote && data ? await api.addSkillFolderAt(data.path, { bots: selectedBots }) : await api.addSkillFolder({ bots: selectedBots });
+      if (result) added(result);
+      else setBusy(false);
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet
+      title="Add skills from folder"
+      wide
+      close={close}
+      submit={() => void submit()}
+      footer={
+        <>
+          {error && (
+            <span className="int-sheet-error" role="alert">
+              {error}
+            </span>
+          )}
+          <button type="button" className="set-button" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button className="set-button primary" disabled={busy || (remote && !data) || !selectedBots}>
+            {busy ? "Adding…" : remote ? "Add this folder" : "Choose folder…"}
+          </button>
+        </>
+      }
+    >
+      <p className="plugin-form-intro">Choose a skill folder to copy in, or a folder of skills to link.</p>
+      {data && (
+        <div className="plugin-folder-path">
+          <button type="button" className="set-link" disabled={!data.parent || busy} onClick={() => setPath(data.parent ?? undefined)}>
+            <ArrowLeft size={13} /> Up
+          </button>
+          <code>{data.path}</code>
+        </div>
+      )}
+      {data?.roots && data.roots.length > 1 && (
+        <div className="plugin-folder-roots">
+          {data.roots.map((root) => (
+            <button type="button" className="set-button" key={root.path} disabled={busy} onClick={() => setPath(root.path)}>
+              {root.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {remote && <div className="plugin-folder-list">
+        {data?.folders.map((folder) => (
+          <button type="button" key={folder.path} disabled={busy} onClick={() => setPath(folder.path)}>
+            <span>{folder.name}</span>
+            <ChevronRight size={15} />
+          </button>
+        ))}
+        {data && !data.folders.length && <small>No folders here.</small>}
+        {!data && !error && (
+          <span className="set-status">
+            <Loader2 size={14} className="spin" /> Reading folders…
+          </span>
+        )}
+      </div>}
+      <InstallBotsPicker target={target} value={bots} onChange={setBots} disabled={busy} what="add skill folders from here" />
     </Sheet>
   );
 }

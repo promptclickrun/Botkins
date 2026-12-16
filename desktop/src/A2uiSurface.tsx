@@ -86,12 +86,14 @@ import {
   getDataAtPointer,
   hasUnsupportedA2uiComponent,
   interpolateA2uiTemplate,
+  isA2uiAcknowledgement,
   isCardDeckStepResolved,
   isSafeA2uiMediaUrl,
   isSafeA2uiUrl,
   lookupCatalogFunction,
   normalizeA2uiTable,
   parseSpaceDeepLink,
+  pendingA2uiDecisions,
   resolveAccessibleSpace,
   resolveActionConfirmConfig,
   stackA2uiTable,
@@ -447,6 +449,10 @@ function InlineMediaPlayer({
       />
     </div>
   );
+}
+
+export function pendingDecision(surface: A2uiSurfaceData) {
+  return pendingA2uiDecisions(surface).length > 0;
 }
 
 export default function A2uiSurface({
@@ -1004,6 +1010,11 @@ export default function A2uiSurface({
     }
   };
 
+  const needsResponse = inChat && !preview && !readOnly && pendingA2uiDecisions(surface, dataModel).some(({ id, scopePath }) => {
+    const key = scopedId(id, scopePath);
+    const row = localRowStatus[key];
+    return optimisticApprovals[key]?.syncing !== false && (!row || row.status === "pending");
+  });
   let historyFallback: ReactNode = null;
   if (hasUnsupportedA2uiComponent(surface)) {
     const summary = summarizeA2uiSurface({ ...surface, dataModel });
@@ -1104,7 +1115,7 @@ export default function A2uiSurface({
       </section>
     );
     if (surface.state === "dismissed" || surface.state === "dispatched") historyFallback = fallback;
-    else return withWallet(inChat && !readOnly && !preview && summary.actions.length
+    else return withWallet(needsResponse && summary.actions.length
       ? <FrostCard liveId={`surface:${surface.surfaceId}`} title={summary.lines[0] || "Review request"} onMinimize={() => setArmedConfirm({})}>{fallback}</FrostCard>
       : fallback);
   }
@@ -1552,7 +1563,8 @@ export default function A2uiSurface({
         const title = resolveDynamicString(comp.title, dataModel, ctx);
         const summary = comp.summary !== undefined ? resolveDynamicString(comp.summary, dataModel, ctx) : "";
         const serverStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
-        const optimisticApproval = optimisticApprovals[comp.id];
+        const compKey = scopedId(comp.id, ctx.scopePath);
+        const optimisticApproval = optimisticApprovals[compKey];
         const status = serverStatus === "pending" && optimisticApproval ? optimisticApproval.decision : serverStatus;
         const isOptimisticPending = serverStatus === "pending" && Boolean(optimisticApproval);
         const risk = typeof comp.risk === "string" ? comp.risk : "";
@@ -1570,19 +1582,19 @@ export default function A2uiSurface({
         </>;
         const handleDecision = async (decision: "approved" | "rejected", actionObj: any) => {
           if (readOnly || busyId !== null) return;
-          setOptimisticApprovals((prev) => ({ ...prev, [comp.id]: { decision, syncing: true } }));
+          setOptimisticApprovals((prev) => ({ ...prev, [compKey]: { decision, syncing: true } }));
           const ok = await triggerAction(
             { ...comp, id: `${comp.id}:${decision === "approved" ? "approve" : "reject"}` },
             actionObj,
             ctx,
           );
           if (ok) {
-            setOptimisticApprovals((prev) => (prev[comp.id] ? { ...prev, [comp.id]: { decision, syncing: false } } : prev));
+            setOptimisticApprovals((prev) => (prev[compKey] ? { ...prev, [compKey]: { decision, syncing: false } } : prev));
           } else {
             setOptimisticApprovals((prev) => {
-              if (!(comp.id in prev)) return prev;
+              if (!(compKey in prev)) return prev;
               const next = { ...prev };
-              delete next[comp.id];
+              delete next[compKey];
               return next;
             });
           }
@@ -1834,6 +1846,16 @@ export default function A2uiSurface({
             delete n[compKey];
             return n;
           });
+          // Following a reference is not a choice. Leave the other options available.
+          if (act.action?.functionCall && !act.nextStatus && !act.resolveStatus) {
+            await triggerAction({ ...comp, id: `${comp.id}:${actId}` }, act.action, ctx);
+            return;
+          }
+          if (inChat && !preview && !readOnly && (!act.action || isNoopA2uiAction(act.action))) {
+            const { path } = a2uiAnswerField(comp, "status", dataModel, ctx);
+            if (await persistPointerPatches([{ path, value: nextStatus }])) ctx.onDeckStepComplete?.(nextStatus === "dismissed" ? "skipped" : "done");
+            return;
+          }
           if (statusPointer) persistPointerPatch(statusPointer, nextStatus);
           else setLocalRowStatus((prev) => ({ ...prev, [compKey]: { status: nextStatus, label: resolvedLbl } }));
           if (act.action && !isNoopA2uiAction(act.action)) {
@@ -3936,6 +3958,9 @@ export default function A2uiSurface({
 
         const { stepPath, answersPath, statusPath, activeIndex, answers, status, hasAnswers } =
           resolveQuestionCardState(surface, comp, dataModel, ctx);
+        if (inChat && !preview && !ctx.onDeckStepComplete && status === "pending" && isA2uiAcknowledgement(surface, comp, dataModel, ctx)) {
+          return <div>{questions.map(q => <div key={q.id} className="a2ui-text">{q.prompt}{q.description && <p>{q.description}</p>}</div>)}</div>;
+        }
 
         const allowSkip = comp.allowSkip !== undefined ? resolveDynamicBoolean(comp.allowSkip, dataModel, ctx) : true;
         const allowDismiss = comp.allowDismiss !== undefined ? resolveDynamicBoolean(comp.allowDismiss, dataModel, ctx) : false;
@@ -4601,24 +4626,7 @@ export default function A2uiSurface({
       )}
     </section>
   );
-  if (!inChat || preview || readOnly || surface.state === "dispatched") return withWallet(content);
-  const ctx = { scopePath: "" };
-  const interactive = surface.components.some(comp => {
-    switch (comp.component) {
-      case "QuestionCard": return resolveQuestionCardState(surface, comp, dataModel, ctx).status === "pending";
-      case "ApprovalCard": return resolveDecisionStatus(surface, comp, dataModel, ctx) === "pending" &&
-        optimisticApprovals[comp.id]?.syncing !== false && Boolean(comp.approveAction || comp.rejectAction);
-      case "Button": return !!comp.action && typeof comp.action === "object" && "event" in comp.action && !a2uiActionReceipt(surface, comp.id, comp.action, ctx);
-      case "Checklist": return !!comp.action || (Array.isArray(comp.items) && comp.items.some(item => item?.action));
-      case "ScheduleStrip": return !!comp.action;
-      case "TextField": case "CheckBox": case "ChoicePicker": case "DateTimeInput": case "Slider":
-      case "Modal": case "ControlGrid": case "CardDeck": case "OptionList":
-      case "CompareCards": case "SlotGrid": case "TriageList": return true;
-      case "ActionRow": return resolveDecisionStatus(surface, comp, dataModel, ctx) === "pending" && !localRowStatus[scopedId(comp.id, "")];
-      default: return Boolean(comp.action);
-    }
-  });
-  if (!interactive) return withWallet(content);
+  if (!needsResponse) return withWallet(content);
   const title = rootA11yLabel || summarizeA2uiSurface({ ...surface, dataModel }).lines[0] || (checkout ? "Checkout" : "Interactive card");
   return withWallet(<FrostCard title={title} liveId={`surface:${surface.surfaceId}`} key={surface.surfaceId} onMinimize={() => {
     setOpenModalId(null);

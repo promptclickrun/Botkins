@@ -130,7 +130,7 @@ function twoHosts(t) {
     }
     start() {
       setImmediate(() => {
-        this.options.onParts?.({ meta: { name: this.pairing.name, version: "9.9.9", capabilities: [] }, bots: [] });
+        this.options.onParts?.({ meta: { name: this.pairing.name, version: "9.9.9", capabilities: this.pairing.serverId === "host-a" ? ["install-bots-v1"] : [] }, bots: [] });
         this.options.onState?.("online");
       });
     }
@@ -181,7 +181,8 @@ test("a file picked for one computer is never sent to another: a switch while th
   remote.use("host-a");
   await until("host A online", () => remote.state === "online");
   const steady = remoteDialogs({ bind: () => remote.bind(), dialogs: { open: async () => [config], save: async () => null }, documents: () => tempDir(t) });
-  await steady.importMcpServerFile([]);
+  await steady.importMcpServerFile([{ bots: ["nova", "pip"] }]);
+  assert.deepEqual(sent[0].args[1], { bots: ["nova", "pip"] });
   assert.deepEqual(sent.map((s) => [s.host, s.method]), [["host-a", "importMcpServers"]]);
   // A skill file holds the computer it was picked for, so its upload and its replace step go there or nowhere.
   const skill = await remoteDialogs({ bind: () => remote.bind(), dialogs: { open: async () => [file(t, "SKILL.md", "---\nname: x\ndescription: y\n---\nz")], save: async () => null }, documents: () => tempDir(t) }).pickSkillUpload([]);
@@ -217,12 +218,14 @@ test("a skill file picked for one computer: upload and its replace step go there
   // The window's own steps: pick, upload (a name is taken), confirm, upload again with replace.
   const picked = (await window.call("pickSkillUpload", [])).value;
   assert.equal(picked.hostId, "host-a");
-  const first = (await window.call("skills.upload", [picked])).value;
+  const first = (await window.call("skills.upload", [{ ...picked, bots: ["nova"] }])).value;
+  assert.deepEqual(sent[0].args[0].bots, ["nova"]);
   assert.deepEqual(first.conflicts, ["existing"]);
   // While the replace question is open the person moves to Cloud: the replace goes nowhere.
   remote.use("host-b");
   await until("host B online", () => remote.state === "online");
   await assert.rejects(window.call("skills.upload", [{ ...picked, replace: first.conflicts }]), { message: PICKED_ELSEWHERE });
+  await assert.rejects(remote.call("saveMcpServer", [{ name: "new", bots: ["nova"] }]), /Update/);
   assert.deepEqual(sent.map((s) => [s.host, s.method, s.args[0].replace ?? null]), [["host-a", "skills.upload", null]], "Cloud was sent nothing, and Studio no replace");
   assert.ok(!("hostId" in sent[0].args[0]), "the computer is sent the file alone");
   // A file picked on this computer never goes to a computer in use later.

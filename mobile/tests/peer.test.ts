@@ -23,6 +23,8 @@ import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import { parsePairingUrl } from "../src/link/pairing";
 import {
   ChunkAssembler,
+  PeerClient,
+  FRAME_PONG,
   type DataChannelLike,
   type LinkTransport,
   type PeerAdapter,
@@ -41,6 +43,47 @@ import { FakeRelay } from "./fake-relay";
 const phone = { name: "Peer phone", platform: "ios" };
 const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 const folders: string[] = [];
+test("an idle peer probes only after inactivity and stops on close", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"] });
+  let receive!: (event: unknown) => void;
+  let pings = 0;
+  const channel: DataChannelLike = {
+    readyState: "open",
+    addEventListener(type, listener) { if (type === "message") receive = listener; },
+    send() { pings++; },
+    close() {},
+  };
+  const peer = await PeerClient.connect({
+    relayHost: null,
+    adapter: { createPeerConnection: () => ({
+      iceGatheringState: "complete", addEventListener() {}, close() {},
+      createDataChannel: () => channel,
+      async createOffer() { return { type: "offer", sdp: "offer" }; },
+      async setLocalDescription() {}, async setRemoteDescription() {}, async addIceCandidate() {},
+    }) },
+    signaling: {
+      async config() { return { enabled: true, iceServers: [] }; },
+      async offer() { return { peerId: "test", answer: { type: "answer", sdp: "reply" }, done: true }; },
+      async candidate() { return { done: true }; }, async close() {},
+    },
+  });
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  const heard = () => receive({ data: encodeChunkFrames(1, new Uint8Array([FRAME_PONG, 0, 0, 0, 1]))[0] });
+  await tick(16_000);
+  assert.equal(pings, 0);
+  heard();
+  await tick(10_000);
+  assert.equal(pings, 0, "a recent incoming message proves the connection is live");
+  await tick(15_000);
+  assert.equal(pings, 1);
+  heard();
+  peer.close("rest", false);
+  await tick(60_000);
+  assert.equal(pings, 1);
+});
 after(() => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true });
 });
@@ -279,7 +322,7 @@ test("chunk framing splits >64 KiB payloads into <=16 KiB SCTP packets and inter
   assert.throws(() => clientAsm.push(new Uint8Array([0xff, 0, 0, 0, 1, 0, 0, 0, 1, 0, 42])));
 });
 
-test("repeated blocked upgrades slow down on a stable relay but a network change retries immediately", async (t) => {
+test("blocked upgrades get two quick retries, then wait 30 minutes or a network change", async (t) => {
   const { link, fetcher } = await setupHost();
   const paired = await pair(fetcher, parsePairingUrl(link.startPairing().url)!, phone);
   const client = new LinkClient(paired, { fetch: fetcher, peer: { adapter: weriftAdapter() }, onParts() {}, onState() {} });
@@ -302,7 +345,9 @@ test("repeated blocked upgrades slow down on a stable relay but a network change
     for (let i = 0; i < 600; i++) await advance(1000);
     assert.equal(client.state, "online");
     assert.equal(client.transport, "relay");
-    assert.equal(attempts.length, 6, `attempts in 10 minutes: ${attempts.join(", ")}`);
+    assert.deepEqual(attempts, [0, 15_000, 45_000], "only two retries in the first ten minutes");
+    for (let second = 600; second < 1845; second++) await advance(1000);
+    assert.deepEqual(attempts, [0, 15_000, 45_000, 1_845_000], "another attempt after the cooldown");
     const before = attempts.length;
     client.wake("network");
     for (let i = 0; i < 100 && attempts.length === before; i++) await advance(0);

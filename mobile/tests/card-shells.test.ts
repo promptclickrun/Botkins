@@ -9,6 +9,7 @@ import { act, createContext, createElement as el, type ReactElement, type ReactN
 import { create } from "zustand";
 import { askPersonTool } from "../../desktop/desktop/ask.mjs";
 import { Interactions } from "../../desktop/desktop/interactions.mjs";
+import { withInboxActions } from "../../desktop/desktop/inbox-actions.mjs";
 import type { AgentRequest, Bot, BotTask, ChatSummary } from "../src/link/types";
 import * as storeModule from "../src/state/store";
 import { useApp } from "../src/state/store";
@@ -1030,6 +1031,46 @@ test("RequestSheet executes review-gated Permission, editable Form, and SecureIn
   assert.ok(allText(tree).includes("Sent securely"));
 });
 
+test("phone Inbox has no queue, Respond or stray wake for a notice beside a settled approval", async t => {
+  const previous = useApp.getState();
+  const fixture = makeHostFixture();
+  t.after(async () => { await act(async () => useApp.setState(previous)); });
+  const shell = createShellHarness({});
+  const bots = new Map(fixture.bots.map(bot => [bot.id, bot]));
+  const notice = { surfaceId: "notice", createdAt: Date.now(), dataModel: {}, components: [
+    { id: "root", component: "ActionRow", title: "Report ready", actions: [
+      { id: "open", label: "Open report", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org" } } } },
+      { id: "ack", label: "Got it", action: { event: { name: "ack" } } },
+    ] },
+  ] };
+  const approval = { ...notice, surfaceId: "review", components: [
+    { id: "root", component: "ApprovalCard", title: "Publish?", approveAction: { event: { name: "publish" } } },
+  ] };
+  const deliver = (...a2uiSurfaces: object[]) => fixture.syncStore({
+    chats: withInboxActions([fixture.chatAlpha], [{ id: "working", status: "Working", chatId: fixture.chatAlpha.id, a2uiSurfaces }]),
+  });
+  function Queue() {
+    const access = shell.useWorkAccess();
+    const needs = shell.useNeeds(useApp(s => s.parts.tasks), bots, access, () => assert.fail("unexpected chat jump"));
+    return el(shell.InboxNeedsYou, { needs });
+  }
+  deliver(notice);
+  const screen = await mountTracked(t, el(Queue));
+  const tree = screen.root.root;
+  const respond = () => tree.findAllByType("Button" as never).filter(b => b.props.title === "Respond");
+  assert.equal(respond().length, 0);
+  await act(async () => deliver(notice, approval));
+  assert.ok(allText(tree).includes("Needs you · 1"));
+  assert.equal(respond().length, 1);
+  await act(async () => respond()[0].props.onPress());
+  assert.equal(respond().length, 0);
+  assert.equal(tree.findAllByType("Button" as never).filter(b => b.props.title === "Open request").length, 1);
+  await act(async () => deliver(notice, { ...approval, acted: { "review:root:approve:publish:0": {} } }));
+  assert.equal(respond().length, 0);
+  assert.equal(tree.findAllByType("Row" as never).length, 0);
+  assert.deepEqual(shell.calls.respond, []);
+});
+
 test("InboxUpdates.NeedsYou embeds production RequestPanel, preserves drafts across arrivals, skips/closes/expires cleanly, and routes non-embedded items accurately", async (t) => {
   const now = new Date(2026, 2, 15, 12, 0, 0).getTime();
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
@@ -1229,7 +1270,7 @@ test("InboxUpdates.NeedsYou embeds production RequestPanel, preserves drafts acr
 
   // Verify Chat cards routes to exact chat + message index, and Tasks routes with Review label.
   await act(async () => row("Chat cards")!.props.onPress());
-  button(/^Respond$/).props.onPress();
+  button(/^Open request$/).props.onPress();
   assert.deepEqual(openedThreads, [{ id: "chat-card", params: { at: "5" } }]);
   await act(async () => tree.findByProps({ accessibilityLabel: "Done" }).props.onPress());
 

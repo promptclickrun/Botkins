@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { applyAppearance } from "../src/appearance";
 import { WorkNeeds } from "../src/WorkBar";
@@ -178,5 +179,7 @@ function Scene({ initial }) {
 
 window.mountAlt = (spec) => {
   window.altEvents = [];
-  root.render(<Scene key={crypto.randomUUID()} initial={spec} />);
+  // Adjacent drawer fixtures share a trigger selector. Commit the new scene before
+  // Playwright can measure the launcher that is about to unmount.
+  flushSync(() => root.render(<Scene key={crypto.randomUUID()} initial={spec} />));
 };

@@ -6,7 +6,8 @@ import { Group, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRow
 import { settingsHostId, settingsState } from "./settingsHost";
 import { recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
 import SourceTrustField from "./SourceTrustField";
-import type { ComposioAccount, ComposioCatalog, ComposioToolkit, McpServer, State } from "./types";
+import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
+import type { ComposioAccount, ComposioCatalog, ComposioToolkit, InstallBotsScope, McpServer, State } from "./types";
 import MacTools from "./MacTools";
 import { CatalogBrowser, CatalogEntryPage, reloadMcpCatalog, useMcpCatalog } from "./McpCatalog";
 import "./plugins.css";
@@ -276,12 +277,16 @@ async function removeAccount(slug: string, accountId: string) {
 }
 
 /** Sign in with Composio: the computer's Composio tool, added when it isn't there, signed in through the browser. */
-async function signIn(servers: McpServer[] | undefined): Promise<boolean> {
+async function signIn(servers: McpServer[] | undefined, bots?: InstallBotsScope): Promise<boolean> {
   if (store.busy) return false;
+  const server = findServer(servers);
+  if (!server && !bots) {
+    set({ error: "Choose which bots can use Composio." });
+    return false;
+  }
   set({ busy: true, error: "" });
   try {
-    const server = findServer(servers);
-    const id = server?.id ?? (await api.saveMcpServer({ name: "composio", type: "http", url: MCP_URL, oauth: {} }));
+    const id = server?.id ?? await api.saveMcpServer({ name: "composio", type: "http", url: MCP_URL, oauth: {}, bots });
     await api.signInMcpServer(id);
     return true;
   } catch (error) {
@@ -412,9 +417,10 @@ type Place =
  * the person's own Composio apps as the phone shows them.
  */
 export default function MarketApps({ state }: { state: State }) {
-  const using = state.remote?.using;
-  const composio = (!using || using.capabilities.includes(COMPOSIO_APPS)) && typeof api["composio.catalog"] === "function";
-  const member = !!using?.member;
+  const target = resolveInstallTarget(state);
+  const using = target.remoteHost;
+  const composio = (!using || !!using.capabilities?.includes(COMPOSIO_APPS)) && typeof api["composio.catalog"] === "function";
+  const member = target.isMember;
   const direct = useMcpCatalog(state);
   const [place, setPlace] = useState<Place>({ kind: "home" });
 
@@ -448,7 +454,7 @@ export default function MarketApps({ state }: { state: State }) {
   );
   return (
     <div className="market-apps">
-      <MacTools state={state} />
+      <MacTools state={target.targetState} />
       {direct.supported ? <CatalogBrowser catalog={direct.catalog} error={direct.error} retry={direct.reload} open={(id) => setPlace({ kind: "entry", id })} after={more} /> : more}
     </div>
   );
@@ -458,20 +464,27 @@ type ComposioPlace = Exclude<Place, { kind: "home" } | { kind: "entry" }>;
 
 /** More apps through Composio: the person's Composio apps, behind its sign-in. */
 function ComposioApps({ state, place, setPlace }: { state: State; place: ComposioPlace; setPlace: (next: Place | ((now: Place) => Place)) => void }) {
-  const using = state.remote?.using;
-  const access = accessOf(state.mcpServers);
-  const server = findServer(state.mcpServers);
+  const target = resolveInstallTarget(state);
+  const servers = target.targetState.mcpServers;
+  const access = accessOf(servers);
+  const server = findServer(servers);
   const signedIn = access === "ready" || access === "off";
   const s = useStore();
   const [query, setQuery] = useState("");
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
   const dialogs = useAsk();
+  const selectedBots = validInstallBots(bots, target);
+
+  useEffect(() => {
+    setBots(null);
+  }, [target.hostId]);
 
   useEffect(() => {
     void loadCatalog();
-  }, [using?.id]);
+  }, [target.hostId]);
 
   // The accounts belong to one sign-in on one computer: another one starts them over.
-  const key = signedIn && server ? (using?.id ?? "here") + " " + server.id : "";
+  const key = signedIn && server ? target.hostId + " " + server.id : "";
   useEffect(() => {
     if (key === owner) return;
     owner = key;
@@ -493,9 +506,27 @@ function ComposioApps({ state, place, setPlace }: { state: State; place: Composi
 
   const open = (slug: string) => setPlace((now) => ({ kind: "app", slug, from: now.kind === "app" ? now.from : now.kind === "home" || now.kind === "entry" ? { kind: "composio" } : now }));
   const back = () => setPlace((now) => (now.kind === "app" ? now.from : now.kind === "category" ? { kind: "composio" } : { kind: "home" }));
-  const doSignIn = () => void signIn(state.mcpServers);
+  const runSignIn = () => signIn(servers, server ? undefined : (selectedBots ?? undefined));
+  const doSignIn = () => void runSignIn();
 
-  if (place.kind === "app") return <AppPage key={settingsHostId(state) + ":" + place.slug} slug={place.slug} state={state} s={s} access={access} back={back} signIn={() => signIn(state.mcpServers)} ask={dialogs} />;
+  if (place.kind === "app")
+    return (
+      <AppPage
+        key={settingsHostId(state) + ":" + place.slug}
+        slug={place.slug}
+        state={state}
+        target={target}
+        server={server}
+        bots={bots}
+        setBots={setBots}
+        selectedBots={selectedBots}
+        s={s}
+        access={access}
+        back={back}
+        signIn={runSignIn}
+        ask={dialogs}
+      />
+    );
   if (place.kind === "category") return <CategoryPage id={place.id} s={s} back={back} open={open} />;
 
   const failed = !s.catalog && s.catalogStatus === "error";
@@ -519,7 +550,19 @@ function ComposioApps({ state, place, setPlace }: { state: State; place: Composi
         )
       ) : (
         <>
-          {(access === "signedOut" || access === "signingIn") && <Hero apps={s.catalog?.toolkits.filter((kit) => !kit.noAuth).slice(0, 5) ?? []} waiting={access === "signingIn" || s.busy} signIn={doSignIn} cancel={() => server && void api.cancelMcpSignIn(server.id).catch(() => {})} />}
+          {(access === "signedOut" || access === "signingIn") && (
+            <Hero
+              apps={s.catalog?.toolkits.filter((kit) => !kit.noAuth).slice(0, 5) ?? []}
+              target={target}
+              hasServer={!!server}
+              bots={bots}
+              setBots={setBots}
+              selectedBots={selectedBots}
+              waiting={access === "signingIn" || s.busy}
+              signIn={doSignIn}
+              cancel={() => server && void api.cancelMcpSignIn(server.id).catch(() => {})}
+            />
+          )}
           {s.error && <p className="set-status error-text" role="alert">{s.error}</p>}
           {signedIn && server && <BotsCard on={access === "ready"} turnOn={() => void api.setMcpServerEnabled(server.id, true).catch((error) => set({ error: errorText(error) }))} />}
           {signedIn && <YourApps s={s} open={open} />}
@@ -584,7 +627,27 @@ function ComposioApps({ state, place, setPlace }: { state: State; place: Composi
 }
 
 /** Signed out: a few of the most used apps, fanned out, and the way in. */
-function Hero({ apps, waiting, signIn, cancel }: { apps: ComposioToolkit[]; waiting: boolean; signIn: () => void; cancel: () => void }) {
+function Hero({
+  apps,
+  target,
+  hasServer,
+  bots,
+  setBots,
+  selectedBots,
+  waiting,
+  signIn,
+  cancel,
+}: {
+  apps: ComposioToolkit[];
+  target: InstallTarget;
+  hasServer: boolean;
+  bots: InstallBotsSelection;
+  setBots: (next: InstallBotsSelection) => void;
+  selectedBots: InstallBotsScope | null;
+  waiting: boolean;
+  signIn: () => void;
+  cancel: () => void;
+}) {
   return (
     <section className="set-group">
       <div className="set-card app-hero">
@@ -598,6 +661,11 @@ function Hero({ apps, waiting, signIn, cancel }: { apps: ComposioToolkit[]; wait
         </div>
         <strong className="app-hero-title">Connect your apps</strong>
         <p>Sign in with your own Composio account.</p>
+        {!hasServer && !waiting && (
+          <div className="app-hero-bots">
+            <InstallBotsPicker target={target} value={bots} onChange={setBots} disabled={waiting} what="connect Composio from here" />
+          </div>
+        )}
         {waiting ? (
           <div className="app-hero-wait" role="status">
             <span>
@@ -608,9 +676,11 @@ function Hero({ apps, waiting, signIn, cancel }: { apps: ComposioToolkit[]; wait
             </button>
           </div>
         ) : (
-          <button type="button" className="set-button primary app-hero-button" onClick={signIn}>
-            Sign in with Composio
-          </button>
+          (hasServer || !target.needsUpdate) && (
+            <button type="button" className="set-button primary app-hero-button" disabled={!hasServer && !selectedBots} onClick={signIn}>
+              Sign in with Composio
+            </button>
+          )
         )}
         <small>{"You sign in on Composio's own page."}</small>
       </div>
@@ -625,8 +695,8 @@ function BotsCard({ on, turnOn }: { on: boolean; turnOn: () => void }) {
       <div className="app-bots ready" role="status">
         <CheckCircle2 size={20} aria-hidden="true" />
         <span>
-          <strong>Your bots can use these apps</strong>
-          <small>Works in new chats</small>
+          <strong>Apps are on</strong>
+          <small>Assigned bots can use them in new chats</small>
         </span>
       </div>
     );
@@ -739,7 +809,33 @@ function AccountRow({ slug, app, account, removing, ask }: { slug: string; app: 
 }
 
 /** One app: what it is, its accounts, and Connect. */
-function AppPage({ slug, state, s, access, back, signIn, ask }: { slug: string; state: State; s: Store; access: Access; back: () => void; signIn: () => Promise<boolean>; ask: ReturnType<typeof useAsk> }) {
+function AppPage({
+  slug,
+  state,
+  target: installTarget,
+  server,
+  bots,
+  setBots,
+  selectedBots,
+  s,
+  access,
+  back,
+  signIn,
+  ask,
+}: {
+  slug: string;
+  state: State;
+  target: InstallTarget;
+  server?: McpServer;
+  bots: InstallBotsSelection;
+  setBots: (next: InstallBotsSelection) => void;
+  selectedBots: InstallBotsScope | null;
+  s: Store;
+  access: Access;
+  back: () => void;
+  signIn: () => Promise<boolean>;
+  ask: ReturnType<typeof useAsk>;
+}) {
   const app = s.catalog?.toolkits.find((kit) => kit.slug === slug);
   const signedIn = access === "ready" || access === "off";
   const target = settingsState(state);
@@ -809,11 +905,30 @@ function AppPage({ slug, state, s, access, back, signIn, ask }: { slug: string; 
     body = <p className="set-status">Loading…</p>;
   } else if (!signedIn) {
     body = (
-      <div className="plugin-detail-actions">
-        <button type="button" className="set-button primary" disabled={s.busy || access === "signingIn"} onClick={() => void signInThenConnect()}>
-          {s.busy || access === "signingIn" ? "Finish signing in in your browser…" : "Sign in to connect"}
-        </button>
-      </div>
+      <>
+        {!server && (
+          <InstallBotsPicker
+            target={installTarget}
+            value={bots}
+            onChange={setBots}
+            disabled={s.busy || access === "signingIn"}
+            what="connect Composio from here"
+            grouped
+          />
+        )}
+        {(server || !installTarget.needsUpdate) && (
+          <div className="plugin-detail-actions">
+            <button
+              type="button"
+              className="set-button primary"
+              disabled={s.busy || access === "signingIn" || (!server && !selectedBots)}
+              onClick={() => void signInThenConnect()}
+            >
+              {s.busy || access === "signingIn" ? "Finish signing in in your browser…" : "Sign in to connect"}
+            </button>
+          </div>
+        )}
+      </>
     );
   } else {
     body = (

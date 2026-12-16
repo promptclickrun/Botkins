@@ -119,8 +119,9 @@ export class Screen {
    * @param options.paired   (deviceId) → whether that phone is still paired.
    * @param options.log      Where a failure in a timer is written. Timers never throw.
    */
-  constructor({ adapter = () => undefined, mode, inject, emit = () => {}, paired = () => true, pressure = () => ({ level: 0, congested: false }), log = () => {}, dirs, platform = process.platform, idleMs = VIEWER_MS, workingTab }) {
+  constructor({ adapter = () => undefined, mode, inject, beforeInput, emit = () => {}, paired = () => true, pressure = () => ({ level: 0, congested: false }), log = () => {}, dirs, platform = process.platform, idleMs = VIEWER_MS, workingTab }) {
     this.tab = new ScreenTab(this, workingTab);
+    this.beforeInput = beforeInput;
     Object.assign(this, { adapter, mode, emit, paired, pressure, log, dirs, platform, idleMs });
     this.held = null; // { deviceId, display, x, y } while a phone holds the mouse button down
     this.inputs = new Set(); // includes the batch currently being injected
@@ -609,6 +610,11 @@ export class Screen {
     if (problem) throw new Failure(problem);
     if (!(await this.accessibility(this.source()))) throw new Failure(NEED_ACCESSIBILITY);
     if (!clean.events.length) return;
+    if (this.beforeInput) {
+      check();
+      await this.beforeInput();
+      check();
+    }
     const inject = this.override ?? injectorFor(this.platform, this.dirs).inject;
     const displays = await this.displays();
     check();

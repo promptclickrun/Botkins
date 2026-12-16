@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { checkPath, importFiles, MAX_ENTRIES, MAX_SKILLS, MAX_UNPACKED } from "./link/skill-import.mjs";
 import { parseSkill, slug } from "./link/skill-format.mjs";
+import { installBots } from "./link/install-bots.mjs";
 import { FEATURED_SKILLS, featuredSkill } from "./skills-featured.mjs";
 
 const WORD = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
@@ -189,12 +190,13 @@ export function skillsCatalog(getIntegrations, request = fetch) {
    * Fetches and verifies a previewed skill's pinned files and checks conflicts/preconditions
    * without mutating disk or workspace state. Call `commit()` to install it.
    */
-  async function prepare(token, replace = [], { bots = "all" } = {}) {
+  async function prepare(token, replace = [], options = {}) {
     const preview = cached(previews, token);
     if (!preview) throw new Error("Open the preview again before installing.");
+    const integrations = getIntegrations();
+    const bots = installBots(integrations.ws.state, options?.bots);
     const signal = AbortSignal.timeout(40000);
     const files = await pinnedFiles(preview, signal);
-    const integrations = getIntegrations();
     const executable = new Set(preview.entries.filter((f) => f.executable).map((f) => f.path));
     if (preview.listing) {
       const meta = { catalog: preview.listing.catalog, name: preview.listing.name, version: preview.listing.version, commit: preview.listing.commit, files: Object.fromEntries(preview.entries.map((e) => [e.path, e.sha])) };
@@ -204,7 +206,8 @@ export function skillsCatalog(getIntegrations, request = fetch) {
           name: meta.name,
           conflicts: [],
           commit() {
-            for (const id of bots) integrations.installBotCatalogSkill(integrations.ws.bot(id), files, executable, meta);
+            const targets = bots.map(id => integrations.ws.bot(id));
+            for (const bot of targets) integrations.installBotCatalogSkill(bot, files, executable, meta);
             return { added: [meta.name], conflicts: [], bots };
           },
         };
@@ -226,7 +229,7 @@ export function skillsCatalog(getIntegrations, request = fetch) {
         commit() {
           const currentOwn = integrations.skillState.listings?.[meta.name];
           const currentAgain = currentOwn?.catalog === meta.catalog ? [meta.name] : [];
-          const result = importFiles(integrations, files, preview.skillId, [...new Set([...replace, ...currentAgain])], executable);
+          const result = importFiles(integrations, files, preview.skillId, [...new Set([...replace, ...currentAgain])], executable, bots);
           if (result.added.length) {
             (integrations.skillState.listings ??= {})[result.added[0]] = meta;
             integrations.changed();
@@ -239,7 +242,7 @@ export function skillsCatalog(getIntegrations, request = fetch) {
       name: preview.skillId,
       conflicts: [],
       commit() {
-        const result = importFiles(integrations, files, preview.skillId, replace, executable);
+        const result = importFiles(integrations, files, preview.skillId, replace, executable, bots);
         if (result.added.length) {
           (integrations.skillState.catalog ??= {})[preview.id] = result.added[0];
           integrations.changed();

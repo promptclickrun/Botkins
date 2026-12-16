@@ -1,3 +1,5 @@
+import { MAX_LINE_BYTES, providerLines } from '../lines.mjs';
+
 const object = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const text = x => typeof x === 'string' && x.length > 0;
 const session = p => object(p) && text(p.id) && text(p.lease);
@@ -13,7 +15,7 @@ const count = n => Number.isInteger(n) && n >= 0;
 const schemaSize = x => x === undefined || (object(x) && Object.keys(x).length === 3 && count(x.tools) && count(x.chars) && count(x.tokens));
 const timing = d => object(d.phases) && Object.entries(d.phases).every(([k,v]) => ['host','session','request','response'].includes(k) && Number.isFinite(v)) && schemaSize(d.toolSchema);
 const diskFolder = x => text(x) && x.length <= 1024 && /^(?:\/|[A-Za-z]:\\)/.test(x) && !/[\u0000-\u001f\u007f]/.test(x);
-export const MAX_BYTES = 32 * 1024 * 1024;
+export const MAX_BYTES = MAX_LINE_BYTES;
 export const DIALOG_METHODS = new Set(['select','input','editor','confirm','form']);
 // A dialog answer has exactly one of Pi's shapes, so the host can't read anything else from it.
 export const dialogAnswer = x => object(x) && Object.keys(x).length === 1 && (x.cancelled === true || typeof x.value === 'string' || typeof x.confirmed === 'boolean' || object(x.data));
@@ -49,7 +51,7 @@ export const PROTOCOL = Object.freeze(Object.fromEntries([
 // Frame UTF-8 bytes before decoding so split Unicode and overlong lines are handled safely.
 export function connect(input, output, side, handle, onDeath = () => {}) {
   const pending = new Map(), running = new Map();
-  let serial = 0, dead = false, parts = [], size = 0;
+  let serial = 0, dead = false;
   const lost = () => Object.assign(Error('The Botkins harness host disconnected.'), {code:'BOTKINS_SESSION_LOST'});
   function close() {
     if (dead) return;
@@ -62,6 +64,7 @@ export function connect(input, output, side, handle, onDeath = () => {}) {
     if (dead) throw lost();
     const b = Buffer.from(JSON.stringify(frame) + '\n');
     if (b.length > MAX_BYTES) throw Error('Harness message is too large.');
+    if (output.writableLength + b.length > 2 * MAX_BYTES) { close(); throw lost(); }
     output.write(b);
   }
   function validate(method,p,to) {
@@ -86,17 +89,15 @@ export function connect(input, output, side, handle, onDeath = () => {}) {
     catch (e) { if (!dead) send({kind:'reply',id:f.id,ok:false,error:String(e.message),code:e.code}); }
     finally { running.delete(f.id); }
   }
-  input.on('data', chunk => {
-    let start = 0;
-    while (start < chunk.length) {
-      const end = chunk.indexOf(10,start), part = chunk.subarray(start,end < 0 ? chunk.length : end);
-      size += part.length; if (size > MAX_BYTES) return close(); parts.push(part);
-      if (end < 0) break;
-      try { void receive(JSON.parse(Buffer.concat(parts,size))).catch(close); } catch { return close(); }
-      parts = []; size = 0; start = end + 1;
+  async function read() {
+    for await (const line of providerLines(input)) {
+      if (dead) break;
+      // Dispatch independently: a request may be waiting for a later reply on this pipe.
+      void receive(JSON.parse(line)).catch(close);
     }
-  });
-  input.on('end',close).on('close',close).on('error',close); output.on('error',close);
+  }
+  void read().then(close, close);
+  output.on('error',close);
   const to = side === 'host' ? 'main' : 'host';
   return {close, event(params) { validate('event',params,to); send({kind:'event',method:'event',params,id:++serial}); },
     async request(method,params,signal) {

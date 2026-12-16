@@ -636,6 +636,7 @@ function fileArgs(method, args) {
     case "addProjectFolder":
     case "addSkillFolderAt":
       if (!folderPath(first)) refuse("Choose a folder.");
+      if (method === "addSkillFolderAt" && args[1]?.bots !== undefined) return [first, { bots: pluginBots(args[1].bots) }];
       return [first];
     default:
       return null;
@@ -860,6 +861,7 @@ function catalogArgs(method, args) {
   if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id)) refuse("Choose an app from the catalog.");
   const given = plain(options) ? options : {};
   const out = {};
+  if (given.bots !== undefined) out.bots = pluginBots(given.bots);
   if (given.keys !== undefined) {
     if (!plain(given.keys) || Object.keys(given.keys).length > 8) refuse("Invalid keys.");
     for (const [name, value] of Object.entries(given.keys)) {
@@ -1383,11 +1385,15 @@ export function remoteArgs(method, args, context = {}) {
   }
   if (method === "models") {
     if (args.length === 0 || (args.length === 1 && (args[0] === undefined || args[0] === null))) return [];
-    if (args.length !== 1 || !plain(args[0]) || !within(args[0], ["refresh", "provider"])) {
+    if (args.length !== 1 || !plain(args[0]) || !within(args[0], ["refresh", "provider", "computerUse"])) {
       throw new Error("Invalid model list options.");
     }
     const opts = args[0];
     const out = {};
+    if (opts.computerUse !== undefined) {
+      if (typeof opts.computerUse !== "boolean") throw new Error("Choose whether to list computer-use models.");
+      if (opts.computerUse) out.computerUse = true;
+    }
     if (opts.refresh !== undefined) {
       if (typeof opts.refresh !== "boolean") throw new Error("Choose whether to refresh models.");
       if (opts.refresh) out.refresh = true;

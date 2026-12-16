@@ -1,7 +1,7 @@
 // Both clients edit the stored override, never a copy of the effective model.
 export const scopeNames = {
   chat: "This chat", bot: "Bot default", global: "Global default", message: "Next message", routine: "This routine",
-  routines: "Routines default", subagents: "Subagents default", compaction: "Compaction", upkeep: "Upkeep",
+  routines: "Routines default", subagents: "Subagents default", computerUse: "Computer use default", compaction: "Compaction", upkeep: "Upkeep",
   backup: "Backup model", botBackup: "Bot backup",
 } as const;
 export type PickerScope = keyof typeof scopeNames;
@@ -12,7 +12,7 @@ export type PickerAccess = {
 type Choice = { model: string; provider?: string; source?: string; reasoningEffort?: string };
 type Speed = "off" | "fast" | "ultrafast";
 type Selection = { model?: Choice; fastMode?: Speed; backupModel?: Choice };
-export type PickerDefaults = Selection & { routineModel?: Choice; subagentModel?: Choice; compactionModel?: Choice; upkeepModel?: Choice };
+export type PickerDefaults = Selection & { routineModel?: Choice; subagentModel?: Choice; computerUseModel?: Choice; compactionModel?: Choice; upkeepModel?: Choice };
 export type PickerContext = {
   settings?: PickerDefaults;
   bot?: Selection & { id: string };
@@ -25,7 +25,10 @@ export type PickerContext = {
 const requires: Partial<Record<PickerScope, string>> = {
   routines: "routine-models-v1", routine: "routine-models-v1", subagents: "subagent-models-v1", compaction: "compaction-models-v1",
   upkeep: "upkeep-v1", backup: "model-failover-v1", botBackup: "model-failover-v1", message: "project-chat-v1",
+  computerUse: "computer-use-model-v1",
 };
+/** Scopes only the computer's owner may change: team members never see them, even with manage rights. */
+const ownerOnly: readonly PickerScope[] = ["upkeep", "computerUse"];
 export const supports = (access: PickerAccess, name: string) => !access.capabilities || access.capabilities.includes(name);
 
 export function pickerScopes(entry: PickerScope, access: PickerAccess, { chat, bot, held }: PickerContext): PickerScope[] {
@@ -33,7 +36,7 @@ export function pickerScopes(entry: PickerScope, access: PickerAccess, { chat, b
   if (capability && !supports(access, capability)) return [];
   if (entry === "routine") return held && access.routine ? [entry] : [];
   if (entry === "message") return held && bot && access.chat ? [entry] : [];
-  if (!access.manage || (entry === "upkeep" && access.member)) return [];
+  if (!access.manage || (ownerOnly.includes(entry) && access.member)) return [];
   if ((entry === "bot" || entry === "botBackup") && !bot) return [];
   if (entry !== "chat") return [entry];
   if (!chat || chat.projectChat || (access.member && (!access.memberId || chat.createdBy !== access.memberId))) return [];
@@ -52,12 +55,12 @@ export function pickerTarget(scope: PickerScope, { settings, bot, chat, routineC
   const useBot = scope === "chat" || scope === "routine" || scope === "message";
   const values = {
     global: settings?.model, bot: bot?.model, chat: chat?.model, message: held?.value, routine: held?.value,
-    routines: settings?.routineModel, subagents: settings?.subagentModel, compaction: settings?.compactionModel,
+    routines: settings?.routineModel, subagents: settings?.subagentModel, computerUse: settings?.computerUseModel, compaction: settings?.compactionModel,
     upkeep: settings?.upkeepModel, backup: settings?.backupModel, botBackup: bot?.backupModel,
   };
   const source = useBot ? (parent ? "Project coordinator" : routine ? "Routines default" : bot?.model ? "Bot default" : "Global default") : {
     global: "Global default", bot: "Global default", routines: "Each bot's default", subagents: "Parent chat's model",
-    compaction: "Chat model", upkeep: "Bot's cheap model", backup: "No backup model", botBackup: "Global backup",
+    computerUse: "Current chat's model", compaction: "Chat model", upkeep: "Bot's cheap model", backup: "No backup model", botBackup: "Global backup",
   }[scope];
   const inherited = useBot ? parent ?? (routine || bot?.model || settings?.model)
     : scope === "bot" ? settings?.model : scope === "botBackup" ? settings?.backupModel : undefined;

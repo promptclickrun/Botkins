@@ -2318,15 +2318,51 @@ test("Sentinel 6: workspaceOps enforce bot ownership, owner space, target kind, 
   assert.equal(ws.state.board.find((i) => i.id === "goal_pip").progress, 20);
 });
 
+test("profile promotion without an explicit undo cannot use a historical ledger entry to drop a kept line", async (t) => {
+  const { ws } = setupWorkspace(t);
+  const path = "files/pip/AGENTS.md";
+  const kept = "- Verify links.";
+  mkdirSync(join(ws.dir, "files", "pip"), { recursive: true });
+  writeFileSync(join(ws.dir, path), kept);
+  const { id } = ws.hillClimber.log("pip", { target: "AGENTS.md", change: kept, why: "test" });
+  ws.hillClimber.decide("pip", id, "kept");
+  const { runDir } = stageChangeSet(ws, {
+    passId: "hill-climber", botId: "pip", targets: [{ path, content: "- Check dates." }],
+  });
+  const result = await promoteStaged(ws, runDir);
+  assert.equal(result.reason, "profile-unattended:cannot-remove-lines:AGENTS.md");
+  assert.equal(readFileSync(join(ws.dir, path), "utf8"), kept);
+  assert.deepEqual(result.ledgerRow.changes, []);
+});
+
+test("profile promotion independently refuses ambiguous or reordered removals even with an authorized line", async (t) => {
+  const { ws } = setupWorkspace(t);
+  const path = "files/pip/AGENTS.md";
+  const line = "- Verify dates.";
+  mkdirSync(join(ws.dir, "files", "pip"), { recursive: true });
+  for (const [original, content] of [
+    [`## Drafts\n${line}\n## Final\n${line}\n`, `## Drafts\n## Final\n${line}\n`],
+    [`## Drafts\n${line}\n\n${line}\n`, `## Drafts\n${line}\n\n`],
+    [`## Drafts\n${line}\n## Final\n`, "## Final\n## Drafts\n"],
+  ]) {
+    writeFileSync(join(ws.dir, path), original);
+    const { runDir } = stageChangeSet(ws, { passId: "hill-climber", botId: "pip", targets: [{ path, content }] });
+    const result = await promoteStaged(ws, runDir, { addedLinesByBot: () => [line] });
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /profile-unattended/);
+    assert.equal(readFileSync(join(ws.dir, path), "utf8"), original);
+    assert.deepEqual(result.ledgerRow.changes, []);
+  }
+});
+
 test("Sentinel 7: mixed stale/fresh Hill Climber retro rejects atomically with zero partial writes or side effects", async (t) => {
   const dir = join(tempDir(t), "data");
   let ws;
   let agentsFile;
   const fake = fakeClient(async (id, _options, live) => {
     if (!id.startsWith("hill-")) return { data: { content: "ok" } };
-    // Read both files so read-time baseHashes are captured for both MEMORY.md and AGENTS.md.
+    // The profile has no prior read, but edits after staging must still stop the whole batch.
     await live.tool("memory_read", {});
-    await live.tool("profile_read", { file: "AGENTS.md" });
     // Stage valid edits to BOTH files + a learned skill + ledger + reviewed cursor.
     await live.tool("memory_save", { text: "Fresh target line that must NOT promote on mixed stale retro." });
     await live.tool("profile_write", {
@@ -2376,6 +2412,7 @@ test("Sentinel 7: mixed stale/fresh Hill Climber retro rejects atomically with z
     "concurrent AGENTS.md edit must remain intact",
   );
   // Zero retro side effects committed.
+  assert.match(ws.hillClimber.state("pip").lastRetro.error, /stale-target/);
   assert.equal(job.changes.length, 0);
   assert.equal(ws.hillClimber.ledger("pip").length, 0);
   assert.equal(ws.hillClimber.state("pip").reviewed, beforeState.reviewed);

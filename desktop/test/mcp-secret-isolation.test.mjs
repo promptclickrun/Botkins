@@ -7,7 +7,7 @@
 //    without ever placing the secret list into Pi's run file.
 // 3. BOTKINS_KEY_FILE and BOTKINS_KEY_SOURCE are stripped by cliEnv and never reach spawned Pi.
 // 4. Configurable MCP exposure (direct|deferred|codemode) defaults to direct, passes through
-//    piServer and PiSse, and can be configured per server and per bot via Integrations and CLI.
+//    piServer and McpSse, and can be configured per server and per bot via Integrations and CLI.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -381,7 +381,7 @@ test("cliEnv strips BOTKINS_KEY_FILE and BOTKINS_KEY_SOURCE, and spawned Pi proc
   await session.close();
 });
 
-test("MCP exposure defaults to direct, passes through Pi & PiSse, and is configurable per server and per bot via CLI", { skip: skipPosix }, async (t) => {
+test("MCP exposure defaults to direct, passes through Pi & McpSse, and is configurable per server and per bot via CLI", { skip: skipPosix }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "bk-exposure-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -436,9 +436,9 @@ test("MCP exposure defaults to direct, passes through Pi & PiSse, and is configu
     return { exit, out, err, json: () => JSON.parse(out) };
   };
 
-  assert.equal((await botkins(["tools", "add", "Home_Assistant", "--url", "https://ha.example/mcp"])).exit, 0);
-  assert.equal((await botkins(["tools", "add", "HiveAttic", "--url", "https://hive.example/mcp"])).exit, 0);
-  assert.equal((await botkins(["tools", "add", "exa", "--url", "https://exa.example/mcp", "--exposure", "codemode"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "Home_Assistant", "--all-bots", "--url", "https://ha.example/mcp"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "HiveAttic", "--all-bots", "--url", "https://hive.example/mcp"])).exit, 0);
+  assert.equal((await botkins(["tools", "add", "exa", "--all-bots", "--url", "https://exa.example/mcp", "--exposure", "codemode"])).exit, 0);
 
   // Server-level edit via --exposure
   const editRes = await botkins(["tools", "edit", "HiveAttic", "--exposure", "deferred"]);

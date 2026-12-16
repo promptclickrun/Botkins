@@ -8,6 +8,15 @@ import { Artifacts } from '../desktop/artifacts.mjs';
 import { client } from '../desktop/providers/opencode/index.mjs';
 import { Workspace } from '../desktop/workspace.mjs';
 import { SqliteWorkspaceStore } from '../desktop/workspace-sqlite.mjs';
+import { Workspace as Starter } from './starter.mjs';
+import { fakeClient, tick } from './fake-copilot.mjs';
+import { AgentWork } from '../desktop/agent-work.mjs';
+import { providerLines } from '../desktop/providers/lines.mjs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { Worker } from 'node:worker_threads';
+import { ChunkAssembler, encodeChunkFrames, FRAME_PING, FRAME_PONG, PEER_CHANNEL_LABEL } from '../desktop/link/peer.mjs';
 
 function scratch(t) {
   const dir = mkdtempSync(join(tmpdir(), 'host-pressure-'));
@@ -40,8 +49,151 @@ test('oversized engine API bodies stop streaming instead of materializing giant 
   assert.ok(cancelled && chunks < 40);
 });
 
+test('a single dense engine read lets host I/O run before the stream drains, preserving order', async () => {
+  const { readEvents } = await import('../desktop/providers/opencode/stream.mjs');
+  const events = Array.from({length: 24000}, (_, i) => String(i));
+  const delivered = [];
+  const progress = tick().then(() => delivered.length);
+  await readEvents([Buffer.from(events.map(s => `data: ${s}\n\n`).join(''))], text => delivered.push(text), assert.fail);
+  const first = await progress;
+  assert.ok(first > 0 && first < events.length, `first I/O turn after ${first} events`);
+  assert.deepEqual(delivered, events);
+});
+
+test('provider framing caps unterminated messages and drains the final reply in order across yields', async () => {
+  const chunk = Buffer.from('abc');
+  await assert.rejects(Array.fromAsync(providerLines([chunk, chunk], 5)), /oversized/);
+  const expected = Array.from({ length: 150 }, (_, i) => `reply-${i}`);
+  const wire = Buffer.from(expected.join('\r\n'));
+  const seen = [];
+  const progress = tick().then(() => seen.length);
+  for await (const line of providerLines([wire])) seen.push(line);
+  assert.ok(await progress < expected.length);
+  assert.deepEqual(seen, expected);
+});
+
+test('memory pressure reserves interactive capacity and clears only after sustained recovery', async t => {
+  let free = 1024;
+  const work = new AgentWork({ cores: 8, bytes: 8 * 1024 ** 3, free: () => free });
+  t.after(() => work.close());
+  await work.acquire({}, 'turn', true);
+  const next = work.acquire({}, 'turn', true);
+  await work.acquire({}, 'turn');
+  assert.equal(work.status().waiting, 1);
+  free = 1024 ** 3;
+  work.sample();
+  assert.equal(work.status().waiting, 1);
+  work.sample(); work.sample(); work.sample();
+  await next;
+  assert.equal(work.status().waiting, 0);
+  assert.equal(work.status().running, 3);
+});
+
+test('a busy chat cannot monopolize the next helper, and shutdown rejects waiters', async () => {
+  const work = new AgentWork({ cores: 1, bytes: 2 ** 30, free: () => 2 ** 30 });
+  const first = { run: 'a' };
+  await work.acquire(first, 'helper');
+  await work.acquire({ run: 'a' }, 'helper');
+  const backlog = work.acquire({ run: 'a' }, 'helper');
+  const other = work.acquire({ run: 'b' }, 'helper');
+  work.release(first);
+  await other;
+  const cancelled = assert.rejects(backlog, /stopped/);
+  work.close();
+  await cancelled;
+  await assert.rejects(work.acquire({}, 'turn'), /stopped/);
+});
+
+test('relay heartbeats, peer pongs and telemetry progress while the workspace loop is blocked', { timeout: 25000 }, async t => {
+  const { WebSocketServer } = createRequire(new URL('../../mobile/relay/package.json', import.meta.url))('ws');
+  const { RTCPeerConnection } = await import('werift');
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push(JSON.parse(Buffer.concat(chunks)));
+    res.writeHead(202).end();
+  });
+  const sockets = new WebSocketServer({ server });
+  let pings = 0;
+  sockets.on('connection', socket => socket.on('message', data => {
+    if (String(data) === 'ping') { pings++; socket.send('pong'); }
+  }));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const pc = new RTCPeerConnection({ iceServers: [], iceUseDefaultStunServer: false });
+  const channel = pc.createDataChannel(PEER_CHANNEL_LABEL);
+  const lock = new Int32Array(new SharedArrayBuffer(4));
+  const host = new Worker(new URL('./fixtures/stalled-workspace.mjs', import.meta.url), {
+    workerData: { port: server.address().port, dir: scratch(t), lock },
+  });
+  t.after(async () => {
+    Atomics.store(lock, 0, 2);
+    Atomics.notify(lock, 0);
+    await host.terminate();
+    await pc.close();
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
+    server.close();
+  });
+  const answer = once(host, 'message', { signal: AbortSignal.timeout(14000) });
+  await pc.setLocalDescription(await pc.createOffer());
+  host.postMessage({ type: 'offer', sdp: pc.localDescription.sdp });
+  const [description] = await answer;
+  await pc.setRemoteDescription(description);
+  const deadline = Date.now() + 10000;
+  while (channel.readyState !== 'open' && Date.now() < deadline) await tick(20);
+  assert.equal(channel.readyState, 'open');
+  const held = once(host, 'message', { signal: AbortSignal.timeout(3000) });
+  host.postMessage('block');
+  await held;
+  const before = pings;
+  const frames = new ChunkAssembler();
+  let pong;
+  channel.onMessage.subscribe(packet => { pong = frames.push(packet); });
+  for (const packet of encodeChunkFrames(1, Buffer.from([FRAME_PING, 0, 0, 0, 42]))) channel.send(packet);
+  while (Atomics.load(lock, 0) === 1 && (!pong || pings - before < 2 || !requests.length)) await tick(10);
+  assert.equal(Atomics.load(lock, 0), 1, 'all replies arrived before the workspace resumed');
+  assert.deepEqual(pong, Buffer.from([FRAME_PONG, 0, 0, 0, 42]));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].events[0].name, 'telemetry.toggled');
+  assert.ok(requests[0].events.every(event => event.name !== 'app.opened'), 'off discarded the old queue');
+});
+
+test('a burst of chats queues before session open; Stop drops only its waiter and a helper can answer a saturated parent', async t => {
+  const held = Promise.withResolvers(), ready = Promise.withResolvers();
+  const seen = new Set();
+  const fake = fakeClient(async (id, input, session) => {
+    if (id.includes('-sub-')) return { data: { content: 'child reply' } };
+    seen.add(id);
+    if (seen.size === 1) {
+      const result = JSON.parse(await session.tool('subagent_run', { task: 'assist' }));
+      ready.resolve(result.reply);
+    }
+    await held.promise;
+    return { data: { content: 'ok' } };
+  });
+  const ws = new Starter(scratch(t), fake.client, () => {});
+  const ids = Array.from({length: 16}, () => ws.createChat('pip'));
+  const turns = ids.map(id => ws.send(id, 'work'));
+  try {
+    assert.equal(await ready.promise, 'child reply');
+    assert.ok(seen.size < ids.length);
+    const waiting = ids.at(-1);
+    assert.ok(!fake.log.sessions.has(waiting));
+    await ws.stop(waiting);
+    await turns.at(-1);
+    assert.equal(ws.state.runs.find(r => r.chatId === waiting).status, 'Stopped');
+  } finally {
+    held.resolve();
+    await Promise.all(turns);
+    ws.close();
+  }
+  assert.deepEqual(seen, new Set(ids.slice(0, -1)));
+});
+
 test('binary deletes and massive text changes are refused before attempting a text diff', async t => {
-  const { patchProblem } = await import('../desktop/providers/botkins/next/patch-files.mjs');
+  const { patchProblem } = await import('../desktop/providers/botkins/default/patch-files.mjs');
   const dir = scratch(t);
   writeFileSync(join(dir, 'regular'), 'text');
   writeFileSync(join(dir, 'blob'), Buffer.from([1,0,2]));

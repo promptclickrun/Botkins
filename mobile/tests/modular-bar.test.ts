@@ -3,11 +3,12 @@
 // tile's menu, and the first tab's bot. Native views and the gesture library are stand-ins.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, useRef } from "react";
+import { act, createElement as el, useContext, useRef } from "react";
 import { create } from "zustand";
 import { type GridMetrics, layoutOf, moved } from "../src/features/all/grid";
 import { allItems, CAPS, placesFor } from "../src/features/all/places";
 import { homeBots, homeChat, pickHomeBot } from "../src/features/home/homeBot";
+import { InboxTabPress } from "../src/features/home/inboxTab";
 import { STRIP, TUCK } from "../src/features/home/strip";
 import * as activity from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
@@ -63,7 +64,7 @@ test("the tile drag can call every drop-position helper on the UI thread", () =>
 test("the bar shows the bot, the person's tabs and All; what waits off the bar is counted on All", async (t) => {
   const left: string[] = [];
   let segments = ["(tabs)", "all"];
-  const tabs = Object.assign((props: object) => el("Tabs", props), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
+  const tabs = Object.assign((props: object) => el("Tabs", { ...props, presses: useContext(InboxTabPress) }), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/home/useWorkAccess": workAccess,
     "@/features/all/usePlaces": places,
@@ -123,6 +124,14 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   assert.deepEqual(visible.map(tab => tab.name), ["all", "chats", "studio", "index"]);
   assert.equal(visible[3].badge, "1");
   assert.equal(visible[1].badge, "2");
+  const trigger = (name: string) => screen.root.root.findAllByType("Trigger").find(node => node.props.name === name)!;
+  const presses = () => screen.root.root.findByType("Tabs").props.presses;
+  assert.equal(presses(), 0);
+  await act(async () => trigger("index").props.listeners.tabPress());
+  assert.equal(presses(), 1, "opening Inbox from another tab");
+  await act(async () => trigger("index").props.listeners.tabPress());
+  assert.equal(presses(), 2, "reselecting Inbox");
+  assert.equal(trigger("chats").props.listeners, undefined);
 });
 
 test("iPad presents the same ordered tabs and badges at the bottom of the window", async (t) => {
@@ -148,6 +157,9 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
   const visible = screen.root.root.findAllByType("Screen").filter((route) => !route.props.options.hidden);
   assert.deepEqual(visible.map((route) => route.props.options.title), ["Pip", "Work", "Threads", "All"]);
   assert.equal(String(visible[2].props.options.tabBarBadge), "1");
+  assert.equal(visible[0].props.listeners, undefined);
+  await act(async () => usePrefs.setState({ mainChat: "brief" }));
+  assert.equal(typeof screen.root.root.findAllByType("Screen").find(node => node.props.name === "index")!.props.listeners.tabPress, "function");
 });
 
 test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet bar goes by isTablet", async (t) => {

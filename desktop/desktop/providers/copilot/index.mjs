@@ -123,6 +123,30 @@ const sdkAttachments = (list) =>
 const planned = (model, inference) => !!model.source && !!inference?.providers?.some((connection) => connection.name === model.source);
 const runtimeModel = (model, inference) => (planned(model, inference) ? model.source + "/" + model.model : model.model);
 
+// The SDK shares a CLI process. Keep the bot's identity on the invocation and preserve
+// the plugin's argument changes and permission decision.
+function sessionHooks({ pluginHooks, botId, sourcesOnly }) {
+  if (sourcesOnly || !botId || !/^[\w.-]+$/.test(botId) || !process.env.BOTKINS_SOCKET) return pluginHooks;
+  const handlers = pluginHooks?.handlers;
+  async function onPreToolUse(input, invocation) {
+    const result = await handlers?.onPreToolUse?.(input, invocation);
+    if (result?.permissionDecision === "deny" || !/^(bash|shell|powershell)$/i.test(input.toolName)) return result;
+    const value = result?.modifiedArgs ?? input.toolArgs;
+    let args = value;
+    if (typeof value === "string") {
+      try { args = JSON.parse(value); } catch (error) {
+        if (error instanceof SyntaxError) return result;
+        throw error;
+      }
+    }
+    if (typeof args?.command !== "string" || !/\bbotkins\b/i.test(args.command)) return result;
+    const prefix = /^powershell$/i.test(input.toolName) ? "$env:BOTKINS_BOT_ID='" + botId + "'; " : "export BOTKINS_BOT_ID='" + botId + "'; ";
+    const changed = { ...args, command: prefix + args.command };
+    return { ...result, modifiedArgs: typeof value === "string" ? JSON.stringify(changed) : changed };
+  }
+  return { ...pluginHooks, handlers: { ...handlers, onPreToolUse } };
+}
+
 export function sessionOptions(spec, turn) {
   const live = (name, idle) => (request) => (turn.handlers?.[name] ? turn.handlers[name](request) : idle);
   return {
@@ -201,7 +225,7 @@ export function sessionOptions(spec, turn) {
     },
     // Plugin file hooks are projected and run by Botkins so their settings stay scoped and the
     // native plugin directory cannot register the same hook a second time.
-    ...(spec.pluginHooks && { hooks: spec.pluginHooks }),
+    hooks: sessionHooks(spec),
     // Start background compaction at the user's configured percentage (default 50%) and block to
     // finish 10 percentage points higher (capped at 95%) so long Copilot sessions compact cleanly.
     state: {
@@ -228,6 +252,7 @@ const signatureOf = (spec) =>
     .update(
       JSON.stringify([
         spec.folder,
+        spec.botId,
         !!spec.coding,
         spec.instructions,
         spec.context ?? "",

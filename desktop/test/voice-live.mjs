@@ -174,7 +174,7 @@ try {
     try {
       const { page, said, snap, chatId, dir } = run;
       const data = createSources(dir);
-      const imported = await page.evaluate((json) => window.botkins.importMcpServers(json), readFileSync(data.mcp, "utf8"));
+      const imported = await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(data.mcp, "utf8"));
       assert.deepEqual(imported.added, ["botkins-sample"]);
       const voiceButton = page.getByRole("button", { name: "Live voice", exact: true });
       await voiceButton.waitFor({ timeout: 20000 });
@@ -215,7 +215,7 @@ try {
       const { page, said, snap, chatId, app, dir } = run;
       if (approval) {
         const data = createSources(dir);
-        assert.deepEqual((await page.evaluate((json) => window.botkins.importMcpServers(json), readFileSync(data.mcp, "utf8"))).added, ["botkins-sample"]);
+        assert.deepEqual((await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(data.mcp, "utf8"))).added, ["botkins-sample"]);
       }
       // A stand-in phone pairs and opens a session, as test/phone-smoke.mjs does.
       await page.evaluate(() => window.botkins.setPhoneLink(true));

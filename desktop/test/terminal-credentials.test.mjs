@@ -266,7 +266,7 @@ test("no call of the area takes a reference to a saved credential, or a value th
 test("the vault is listed without values, an entry is removed after a question, and a reset needs the flag that names what is lost", { skip }, async () => {
   const { botkins, changes, client, running, paths, none } = world;
   // A tool's key goes into the vault.
-  const added = await botkins(["tools", "add", "files", "--command", "node", "--env", "API_KEY", "--yes", "--secrets", "-"], { input: JSON.stringify({ env: { API_KEY: KEY } }) });
+  const added = await botkins(["tools", "add", "files", "--all-bots", "--command", "node", "--env", "API_KEY", "--yes", "--secrets", "-"], { input: JSON.stringify({ env: { API_KEY: KEY } }) });
   assert.equal(added.exit, 0, added.err);
   const text = await botkins(["vault", "list"]);
   assert.match(text.out, /^Protection: the key is in a file in the data folder\.\n\n/);
@@ -309,7 +309,7 @@ test("the vault is listed without values, an entry is removed after a question, 
   await assert.rejects(client.call("credentials.vaultReset", { agreed: true, eraseAllSavedSecrets: true }), /The vault doesn't need resetting\./);
 
   // A vault that this computer cannot open (the state that a key it lacks leaves).
-  await botkins(["tools", "add", "second", "--command", "node", "--env", "TOKEN", "--yes", "--secrets", "-"], { input: JSON.stringify({ env: { TOKEN: KEY } }) });
+  await botkins(["tools", "add", "second", "--all-bots", "--command", "node", "--env", "TOKEN", "--yes", "--secrets", "-"], { input: JSON.stringify({ env: { TOKEN: KEY } }) });
   const vault = running.runtime.workspace.vault;
   Object.assign(vault, { locked: true, reason: "key" });
   const locked = await botkins(["vault", "list"]);

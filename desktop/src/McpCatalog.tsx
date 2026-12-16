@@ -4,6 +4,7 @@ import { Switch } from "glisse";
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { BrandIcon, brandColor } from "./BrandIcon";
 import { appBadge, appChips, appsBlocks, connectsLines } from "./marketLogic";
+import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection } from "./InstallBotsPicker";
 import { teamCan } from "./teamAccess";
 import type { McpCatalog, McpCatalogEntry, State } from "./types";
 import "./plugins.css";
@@ -21,8 +22,8 @@ const api = window.botkins;
 export const MCP_CATALOG = "mcp-catalog-v1";
 
 export function supportsMcpCatalog(state: State) {
-  const using = state.remote?.using;
-  return (!using || using.capabilities.includes(MCP_CATALOG)) && typeof api["mcpCatalog.list"] === "function";
+  const using = resolveInstallTarget(state).remoteHost;
+  return (!using || !!using.capabilities?.includes(MCP_CATALOG)) && typeof api["mcpCatalog.list"] === "function";
 }
 
 // ── The list, kept while the view is closed, read again when the tools change ─────────────────
@@ -53,19 +54,20 @@ function fetchMcpCatalog(where: string) {
 /** Quietly warms the apps catalog into memory before the user opens Marketplace. */
 export function warmMcpCatalog(state: State) {
   if (!supportsMcpCatalog(state)) return;
-  const where = state.remote?.using?.id ?? "here";
+  const where = resolveInstallTarget(state).hostId;
   if (cache.has(where)) return;
   void fetchMcpCatalog(where).catch(() => {});
 }
 
 export function useMcpCatalog(state: State) {
+  const target = resolveInstallTarget(state);
   const supported = supportsMcpCatalog(state);
-  const where = state.remote?.using?.id ?? "here";
+  const where = target.hostId;
   const [catalog, setCatalog] = useState<McpCatalog | undefined>(() => cache.get(where));
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   // The window is told when a tool server changes; that is when an entry's state can change.
-  const stamp = JSON.stringify(state.mcpServers ?? []);
+  const stamp = JSON.stringify(target.targetState.mcpServers ?? []);
   useEffect(() => {
     const reload = () => setRevision((n) => n + 1);
     reloads.add(reload);
@@ -344,7 +346,9 @@ function WhatRuns({ entry }: { entry: McpCatalogEntry }) {
  */
 export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back to apps", inSettings, reload }: { state: State; catalog?: McpCatalog; id: string; back: () => void; backLabel?: string; /** Shown inside Settings › MCP servers: no link back to it. */ inSettings?: boolean; reload: () => void }) {
   const entry = catalog?.entries.find((item) => item.id === id);
-  const allowed = teamCan(state, "mcp", "create");
+  const target = resolveInstallTarget(state);
+  const allowed = !target.isMember && teamCan(target.targetState, "mcp", "create");
+  const [bots, setBots] = useState<InstallBotsSelection>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -352,6 +356,7 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
   const [confirming, setConfirming] = useState(false);
   const [changingKey, setChangingKey] = useState(false);
   const fields = useRef<Record<string, HTMLInputElement | null>>({});
+  const selectedBots = validInstallBots(bots, target);
   // Leaving the page empties every key field; nothing typed outlives it.
   useEffect(
     () => () => {
@@ -359,6 +364,13 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
     },
     [],
   );
+  useEffect(() => {
+    setBots(null);
+    setConfirming(false);
+    setChangingKey(false);
+    setError("");
+    setNote("");
+  }, [id, target.hostId]);
 
   const backLink = (
     <button type="button" className="set-link plugin-back" onClick={back}>
@@ -421,13 +433,23 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
     if (busy || !allowed) return;
     setError("");
     setNote("");
+    const chosen = !entry!.added ? validInstallBots(bots, target) : null;
+    if (!entry!.added && !chosen) {
+      if (!target.needsUpdate && !target.offline) setError("Choose which bots can use " + entry!.name + ".");
+      return;
+    }
     const keys = keysNeeded ? takeKeys() : {};
     if (!keys) return;
     setBusy(true);
     try {
-      const options = { ...(Object.keys(keys).length && { keys }), ...(confirm && { confirm }) };
+      const options = {
+        ...(Object.keys(keys).length && { keys }),
+        ...(confirm && { confirm }),
+        ...(chosen && { bots: chosen }),
+      };
       const added = await api["mcpCatalog.add"](entry!.id, options);
       clearFields();
+      if (!entry!.added) setBots(null);
       setConfirming(false);
       setChangingKey(false);
       setNote(keyed && Object.keys(keys).length ? "Key saved" : entry!.name + " added");
@@ -442,6 +464,10 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
   }
 
   const start = () => {
+    if (!entry.added && !selectedBots) {
+      if (!target.needsUpdate && !target.offline) setError("Choose which bots can use " + entry.name + ".");
+      return;
+    }
     if (stdio) {
       // A program on this computer: the yes comes first, with the line it starts.
       if (keysTyped()) setConfirming(true);
@@ -522,7 +548,7 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
           <div className="set-row">
             <div className="set-label">
               <span className="set-name">{entry.serverName ?? entry.name}</span>
-              <small>{entry.enabled === false ? "Off" : "On · every bot can use it"}</small>
+              <small>{entry.enabled === false ? "Off" : "On · assigned bots can use it"}</small>
             </div>
             <div className="set-control">
               <Switch
@@ -582,6 +608,16 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
 
       {stdio && <WhatRuns entry={entry} />}
       {keysNeeded && <KeyFields entry={entry} fields={fields} submit={start} />}
+      {!entry.added && allowed && (
+        <InstallBotsPicker
+          target={target}
+          value={bots}
+          onChange={setBots}
+          disabled={busy || confirming}
+          what="add apps from here"
+          grouped
+        />
+      )}
 
       {!allowed ? (
         <p className="set-status">Only the person who runs this computer adds apps.</p>
@@ -596,19 +632,21 @@ export function CatalogEntryPage({ state, catalog, id, back, backLabel = "Back t
             <button type="button" className="set-button" disabled={busy} onClick={() => setConfirming(false)}>
               Cancel
             </button>
-            <button type="button" className="set-button primary" disabled={busy} onClick={() => void add(entry.command)}>
+            <button type="button" className="set-button primary" disabled={busy || (!entry.added && !selectedBots)} onClick={() => void add(entry.command)}>
               {busy && <Loader2 size={14} className="spin" aria-hidden="true" />}
               Start on this computer
             </button>
           </div>
         </div>
       ) : !entry.added ? (
-        <div className="plugin-detail-actions">
-          <button type="button" className="set-button primary" disabled={busy || signingIn} onClick={start}>
-            {busy && <Loader2 size={14} className="spin" aria-hidden="true" />}
-            {signingIn ? "Finish signing in in your browser…" : label}
-          </button>
-        </div>
+        !target.needsUpdate && (
+          <div className="plugin-detail-actions">
+            <button type="button" className="set-button primary" disabled={busy || signingIn || !selectedBots} onClick={start}>
+              {busy && <Loader2 size={14} className="spin" aria-hidden="true" />}
+              {signingIn ? "Finish signing in in your browser…" : label}
+            </button>
+          </div>
+        )
       ) : (
         keysNeeded && (
           <div className="plugin-detail-actions">

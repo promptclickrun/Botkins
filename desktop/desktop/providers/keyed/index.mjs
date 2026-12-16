@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ModelProvider } from "../provider.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
-import { KEYED, KEYED_EFFORTS, KEYED_IDS, OPENROUTER_BASE, isLocalAddress, modelApi, needs, normaliseConfig } from "./config.mjs";
+import { KEYED, KEYED_EFFORTS, KEYED_IDS, OPENROUTER_BASE, isLocalAddress, isRealtimeVision, modelApi, needs, normaliseConfig } from "./config.mjs";
 import { setProviderBilling } from "../../pricing/index.mjs";
 
 /**
@@ -130,6 +130,7 @@ export class KeyedProvider extends ModelProvider {
       renameSync(this.file + ".tmp", this.file);
     }
     this.saved = config;
+    this.realtimeIds = [];
     this.name = config.name || this.spec.name;
     this.listed = null;
     return this.config();
@@ -173,6 +174,7 @@ export class KeyedProvider extends ModelProvider {
       ...(missing && { message: missing }),
       keyed: {
         fields: [...this.spec.fields],
+        ...(this.id !== "openrouter" && { realtime: true }),
         hasKey,
         keyOptional: this.spec.keyOptional,
         config,
@@ -196,17 +198,29 @@ export class KeyedProvider extends ModelProvider {
   /** The key is removed by the sign-in code (desktop/terminal/signin.mjs); the settings stay. */
   async signOut() {
     this.listed = null;
+    this.realtimeIds = [];
   }
   refreshModels() {
     this.listed = null;
     this.decisions = null;
+    this.realtimeIds = [];
+  }
+  // Discover these on the same /models read. Never offer a WebSocket-only
+  // model to chats, routing, automatic failover or the global default picker.
+  computerModels() {
+    if (this.id !== "openai-api" && this.id !== "foundry") return [];
+    const configured = (this.config().models ?? []).filter(m => m.api === "realtime" || (m.api !== "decisions" && isRealtimeVision(m.id)));
+    return [...new Set([...configured.map(m => m.id), ...(this.realtimeIds ?? [])])].map(id => ({
+      id, name: configured.find(m => m.id === id)?.name || id, efforts: [], vision: true, tools: true, available: true,
+      provider: this.id, providerName: this.name, computerDuplex: true, description: "Two-way live screen and commands",
+    }));
   }
   async models() {
     if (this.id === "openrouter") return this.openRouterModels();
     const config = this.config();
     // Decision models (`api: "decisions"` or known decision-only names) never hold a chat: they belong in the Decision model picker only.
     const configured = (config.models ?? [])
-      .filter((model) => model.api !== "decisions" && !DECISION_ID.test(model.id))
+      .filter((model) => model.api !== "decisions" && model.api !== "realtime" && !DECISION_ID.test(model.id) && !isRealtimeVision(model.id))
       .map((model) => this.entry(model.id, model, config));
     if (this.id === "foundry") return configured;
     // The server's own list (ids only), with the configured models over it.
@@ -214,13 +228,13 @@ export class KeyedProvider extends ModelProvider {
     try {
       found = await this.serverModels(config);
     } catch (error) {
-      if (!configured.length) throw error;
+      if (!configured.length && !this.computerModels().length) throw error;
     }
     // A configured model's own levels win; one configured without levels takes what the server declares.
     const declared = new Map(found.map((item) => [item.id, item.efforts]));
     for (const model of configured) if (!model.efforts.length && declared.get(model.id)?.length) model.efforts = [...declared.get(model.id)];
     const known = new Set((config.models ?? []).map((model) => model.id));
-    return [...configured, ...found.filter((item) => !known.has(item.id) && !DECISION_ID.test(item.id)).map((item) => this.entry(item.id, { efforts: item.efforts }, config))];
+    return [...configured, ...found.filter((item) => !known.has(item.id) && !DECISION_ID.test(item.id)).map((item) => this.entry(item.id, item, config))];
   }
   entry(id, model, config) {
     return {
@@ -230,7 +244,7 @@ export class KeyedProvider extends ModelProvider {
       api: modelApi(config, model),
       efforts: Array.isArray(model.efforts) ? [...model.efforts] : [],
       // The endpoint's models are used for what a bot does: calling tools.
-      ...modelDetails({ tools: true, contextWindow: model.contextWindow, maxOutput: model.maxOutput }),
+      ...modelDetails({ tools: true, vision: model.vision, contextWindow: model.contextWindow, maxOutput: model.maxOutput }),
       available: true,
     };
   }
@@ -250,12 +264,28 @@ export class KeyedProvider extends ModelProvider {
       throw new Error("Couldn't read the model list from " + new URL(config.baseUrl).host + ": " + (error?.cause?.code ?? error?.message ?? error));
     }
     // A decision model (`output_modalities` naming decisions, "decision-routing-v1") never holds a chat: it is offered in the Decision model picker only.
-    const items = (Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : []).filter((item) => typeof item === "string" || (chats(item) && !decisionOnly(item)));
+    const raw = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+    if (this.id === "openai-api" && config.baseUrl === this.config().baseUrl) {
+      this.realtimeIds = raw.filter(m => {
+        if (typeof m === "string") return isRealtimeVision(m);
+        if (!m || typeof m.id !== "string" || !/^[\w.:/@+~-]{1,128}$/.test(m.id) || decisionOnly(m) || Date.parse(m.deprecation?.inference ?? "") < Date.now()) return false;
+        const inputs = m.input_modalities ?? m.architecture?.input_modalities;
+        const caps = m.capabilities ?? {};
+        if (caps.vision === false || caps.tools === false || caps.function_calling === false || caps.realtime === false || (Array.isArray(inputs) && !inputs.includes("image")) || (caps.protocol && caps.protocol !== "openai-realtime")) return false;
+        // Compatible endpoints can advertise their own deployment IDs. A name
+        // or a streaming text flag alone cannot confer image or tool support.
+        return isRealtimeVision(m.id) || (caps.realtime === true && (caps.vision === true || (Array.isArray(inputs) && inputs.includes("image"))) &&
+          (caps.function_calling === true || caps.tools === true));
+      }).map(m => typeof m === "string" ? m : m.id).slice(0, 32);
+    }
+    const items = raw.filter((item) => typeof item === "string" || (chats(item) && !decisionOnly(item) && (!this.realtimeIds?.includes(item.id) || item.capabilities?.chat_completion === true)));
     const seen = new Map();
     for (const item of items) {
       const id = typeof item === "string" ? item : item?.id;
       if (typeof id !== "string" || !id || id.length > 200 || NOT_CHAT.test(id) || seen.has(id)) continue;
-      seen.set(id, { id, efforts: declaredEfforts(item) });
+      const inputs = item?.input_modalities ?? item?.architecture?.input_modalities;
+      const vision = Array.isArray(inputs) ? inputs.includes("image") : item?.capabilities?.vision;
+      seen.set(id, { id, efforts: declaredEfforts(item), ...(typeof vision === "boolean" && { vision }) });
     }
     return [...seen.values()].slice(0, MAX_LISTED);
   }

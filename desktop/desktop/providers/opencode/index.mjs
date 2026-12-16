@@ -10,7 +10,7 @@
 // tools reach OpenCode through the tool bridge (desktop/providers/toolbridge.mjs). OpenCode keeps
 // MCP servers per folder, not per session, so each session's bridge has a name of its own and the
 // session's rules allow that one and no other session's.
-import { spawn } from "node:child_process";
+import { spawnAgent } from "../../agent-work.mjs";
 import { missingText, readEvents, responseText } from "./stream.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -198,7 +198,7 @@ export class OpenCodeSession extends ProviderSession {
   emit(type, data, id, agentId) {
     for (const handler of this.handlers) handler({ type, data, ...(id && { id }), ...(agentId && { agentId }) });
   }
-  /** Scrubs secrets from output before it reaches the UI or model (overridden by NextSession). */
+  /** Scrubs secrets from output before it reaches the UI or model (overridden by BotkinsSession). */
   scrubOutput(text) {
     return text;
   }
@@ -206,19 +206,19 @@ export class OpenCodeSession extends ProviderSession {
   outOfRoom() {
     return new Error(this.provider.brand + " ran out of room before it could answer.");
   }
-  /** Formats a turn failure error (overridden by NextSession for content-filter & error hooks). */
+  /** Formats a turn failure error (overridden by BotkinsSession for content-filter & error hooks). */
   async formatFailure(raw) {
     return new Error(this.provider.say(raw) || this.provider.brand + " couldn't finish this reply.");
   }
-  /** Runs session-start / prompt hooks before sending (overridden by NextSession). */
+  /** Runs session-start / prompt hooks before sending (overridden by BotkinsSession). */
   async preparePrompt(message) {
     return { message, block: false };
   }
-  /** Runs prompt hooks before a mid-turn steer (overridden by NextSession). */
+  /** Runs prompt hooks before a mid-turn steer (overridden by BotkinsSession). */
   async prepareSteer(message) {
     return { message, block: false };
   }
-  /** The standalone provider closes asks before steering. Next keeps the active tool running. */
+  /** The standalone provider closes asks before steering. Botkins keeps the active tool running. */
   async postSteer(api, sessionId, turn, message) {
     this.spec.handlers?.cancelForSteer?.();
     await this.cancelAsks();
@@ -226,17 +226,17 @@ export class OpenCodeSession extends ProviderSession {
     await api.post("/api/session/" + sessionId + "/prompt", { ...this.promptPayload(message), delivery: "steer" });
     return true;
   }
-  /** Runs stop hooks when a turn completes cleanly (overridden by NextSession for onAgentStop). */
+  /** Runs stop hooks when a turn completes cleanly (overridden by BotkinsSession for onAgentStop). */
   async afterTurnStop(_turn) {
     return null;
   }
-  /** Resolves MCP servers with current tokens (overridden by NextSession to record MCP secrets). */
+  /** Resolves MCP servers with current tokens (overridden by BotkinsSession to record MCP secrets). */
   async resolveServers() {
     return this.spec.sourcesOnly ? {} : await serversWithTokens(this.spec);
   }
   /**
    * True when an MCP tool is known to be read-only: readOnlyHint and no destructiveHint, as the
-   * Standard engine reads them from tools/list. The engine's asks carry only the call's input, so
+   * Botkins legacy harness reads them from tools/list. The engine's asks carry only the call's input, so
    * Botkins lists the server's tools itself for each ask (not under Approve all, which never reads
    * it). Unknown tools, and a server that can't be listed, stay gated.
    */
@@ -319,7 +319,7 @@ export class OpenCodeSession extends ProviderSession {
   /**
    * The 1-hour part of a step's cache writes when the provider's record didn't say it. The engine
    * keeps only the total (it reads Anthropic's cache_creation_input_tokens, not the
-   * cache_creation split), so a session that knows every mark it sends is 1h says so (NextSession).
+   * cache_creation split), so a session that knows every mark it sends is 1h says so (BotkinsSession).
    */
   cacheWrite1h(_cacheWrite) {
     return 0;
@@ -495,7 +495,7 @@ export class OpenCodeSession extends ProviderSession {
     // Only "not found" (404 / missing conversation) means OpenCode no longer has the session. A
     // timeout or a server error is a failure: starting a new session over it would leave the real
     // conversation behind.
-    // A record can hold only a saved plan (NextSession.setPlan): with no engine session to resume.
+    // A record can hold only a saved plan (BotkinsSession.setPlan): with no engine session to resume.
     const { value: info, recovered, lost } = await resumeOrRecover({
       spec,
       hasRef: typeof known?.ref === "string" && !!known.ref,
@@ -604,6 +604,15 @@ export class OpenCodeSession extends ProviderSession {
   }
   /** Gives the session the bot's instructions: OpenCode's instructions entry, written on every turn. */
   async instruct(api, info) {
+    if (this.spec.botId && !this.spec.sourcesOnly && process.env.BOTKINS_SOCKET) {
+      try {
+        await api.put("/api/session/" + info.id + "/environment", { variables: { BOTKINS_BOT_ID: this.spec.botId } });
+      } catch (error) {
+        // Older external OpenCode servers have no session environment. The CLI will require --bot.
+        if (error.status !== 404 && error.status !== 405) throw error;
+        console.warn("OpenCode doesn't support a session environment. Use --bot for Botkins installs.");
+      }
+    }
     await api.put("/api/experimental/session/" + info.id + "/instructions/entries/" + INSTRUCTIONS_KEY, { value: this.spec.instructions + this.skills.instructions + (this.spec.context ?? "") });
   }
 
@@ -1149,7 +1158,7 @@ export class OpenCodeSession extends ProviderSession {
   }
   /**
    * One MCP server's tools for the '/' menu: its own tools/list, through Botkins' MCP client (the
-   * engine's server list names none), as on the Standard engine. Kept for the session while the
+   * engine's server list names none), as on the Botkins legacy harness. Kept for the session while the
    * server's config stays the same; the tools its steps have named when it can't be listed.
    */
   async mcpTools(server) {
@@ -1176,7 +1185,7 @@ export class OpenCodeSession extends ProviderSession {
    */
   async inventory({ tools: listTools = true } = {}) {
     // A server the engine refused when it was added, or one Botkins couldn't set up for the session
-    // (spec.unavailable), is listed as unavailable, as on the Standard engine.
+    // (spec.unavailable), is listed as unavailable, as on the Botkins legacy harness.
     const unavailable = [...new Set([...(this.spec.unavailable ?? []), ...(this.unavailableServers ?? [])])];
     const wanted = Object.keys(this.spec.mcpServers ?? {}).filter((name) => !unavailable.includes(name));
     let servers = wanted.map((name) => ({ name, status: "not started", tools: this.seenMcpTools(name) }));
@@ -1270,7 +1279,7 @@ export class OpenCodeProvider extends ModelProvider {
   /**
    * Whether an MCP server is added switched off and connected with a call of its own (putMcp,
    * connectMcp), so several connect at once. The person's own OpenCode can be any version, so it
-   * keeps the one call every version has; the Botkins harness's pinned engine has both (NextEngine).
+   * keeps the one call every version has; the Botkins harness's pinned engine has both (BotkinsEngine).
    */
   connectsApart = false;
   /**
@@ -1411,7 +1420,7 @@ export class OpenCodeProvider extends ModelProvider {
     // The server's own folder is an empty one: OpenCode loads the folder it starts in as a project,
     // and each session names the folder it really works in.
     const { cwd, env: childEnv } = await this.serverEnv({ password });
-    const child = spawn(file, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+    const child = spawnAgent(file, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
       cwd,
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],

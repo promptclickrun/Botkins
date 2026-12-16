@@ -428,6 +428,11 @@ const providerListError = (e: unknown) => askedError("providers", e);
 let watchingHosts = false;
 const watchHostsOnFirstUse = () => watchHostLists();
 const hostModels = createHostLists<ModelInfo[]>((hostId) => callHost<ModelInfo[]>(hostId ?? "", "models"), { onFirstUse: watchHostsOnFirstUse, plainError: modelListError });
+// Kept separate from the chat list: a real-time endpoint is not a chat model.
+const computerModels = createHostLists<ModelInfo[]>((hostId, refresh) => {
+  const args = { computerUse: true, refresh };
+  return useApp.getState().unified && hostId ? callHost<ModelInfo[]>(hostId, "models", args) : api.models(args);
+}, { onFirstUse: watchHostsOnFirstUse, plainError: modelListError });
 const hostProviders = createHostLists<ProviderStatus[]>((hostId) => callHost<ProviderStatus[]>(hostId ?? "", "providers"), { onFirstUse: watchHostsOnFirstUse, plainError: providerListError });
 function watchHostLists() {
   if (watchingHosts) return;
@@ -438,9 +443,11 @@ function watchHostLists() {
     for (const signal of seen({ remote: { unified, settingsHost: settingsHostId ?? undefined, unifiedHosts: unified ? unifiedHosts : [] } })) {
       if (signal.kind === "reset") {
         hostModels.reset(signal.key);
+        computerModels.reset(signal.key);
         hostProviders.reset(signal.key);
       } else {
         hostModels.reloadIfUsed(signal.key);
+        computerModels.reloadIfUsed(signal.key);
         hostProviders.reloadIfUsed(signal.key);
       }
     }
@@ -453,6 +460,7 @@ function watchHostLists() {
 // Another computer was paired or used: nothing of the last one's lists may show.
 onComputerChange(() => {
   hostModels.resetAll();
+  computerModels.resetAll();
   hostProviders.resetAll();
   setAskedMeta("models", IDLE_ASKED);
   setAskedMeta("providers", IDLE_ASKED);
@@ -500,12 +508,21 @@ export function useListHostMeta(hostId?: string | null, fallbackName?: string): 
  * The models a picker for a bot, chat, routine or task shows: those of the computer it runs on (its
  * `hostId` in the unified view), never another computer's. Returns `{ value, error, loading, reload }`.
  */
-export function useModelsFor(hostId: string | null | undefined): HostListState<ModelInfo[]> {
+export function useModelsFor(hostId: string | null | undefined, computerUse = false): HostListState<ModelInfo[]> {
   const listHost = useItemListHost(hostId);
   const revision = useApp((state) => state.parts.revs?.providers);
-  const settingsModels = useAskedState("models", revision, loadModels, !listHost);
-  const own = useHostList(hostModels, listHost);
-  return listHost ? own : settingsModels;
+  const settingsId = useApp((state) => state.unified ? state.settingsHostId ?? state.pairing?.serverId : state.pairing?.serverId);
+  const settingsModels = useAskedState("models", revision, loadModels, !listHost && !computerUse);
+  const own = useHostList(hostModels, computerUse ? null : listHost);
+  const computerId = computerUse ? listHost ?? settingsId ?? null : null;
+  const computer = useHostList(computerModels, computerId);
+  useEffect(() => {
+    if (computerId && !useApp.getState().unified) computerModels.reloadIfUsed(computerId);
+  }, [computerId, revision]);
+  return computerUse ? computer : listHost ? own : settingsModels;
+}
+export function refreshComputerModels(id: string | null | undefined) {
+  return id ? computerModels.reload(id, true) : Promise.resolve();
 }
 /** The providers of the computer an item runs on, as for useModelsFor. */
 export function useProvidersFor(hostId: string | null | undefined): HostListState<ProviderStatus[]> {

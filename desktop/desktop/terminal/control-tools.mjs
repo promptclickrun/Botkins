@@ -10,6 +10,7 @@
 // and never comes out: every answer names the keys that have a value, not the values.
 import { MCP_EXPOSURES, parseServers } from "../integrations.mjs";
 import { botSkillRows } from "../link/bot-skills.mjs";
+import { installBots } from "../link/install-bots.mjs";
 import { cleanScriptCommand, scriptRevision, whatRuns } from "../script-commands.mjs";
 import { thingForLog } from "./coverage.mjs";
 import { ControlError } from "./socket.mjs";
@@ -148,7 +149,7 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
         };
       }),
       skills: botSkillRows(skillList().skills, entry).map((item) => ({
-        name: item.name, on: !(entry.skillsOff ?? []).includes(item.name), enabled: item.enabled, ...(!item.shared && { bundled: true }),
+        name: item.name, on: !(entry.skillsOff ?? []).includes(item.name), enabled: item.enabled, ...(item.market ? { market: true } : !item.shared && { bundled: true }),
       })),
     };
   };
@@ -166,6 +167,13 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
   };
 
   return {
+    // Resolve every name on this computer before the write. An older host that would ignore
+    // the selection doesn't have this call, so the CLI cannot accidentally install for all.
+    "install.targets": ([{ bots, caller } = {}]) => {
+      if (bots === undefined && caller !== undefined) return installBots(state(), [caller]);
+      if (caller !== undefined || !Array.isArray(bots) || !bots.length || bots.length > 200) throw new ControlError("Choose bots with --bot or use --all-bots.", "BAD_ARGUMENT");
+      return [...new Set(bots.map(ref => bot(ref).id))];
+    },
     // ── Tools (MCP servers) ──
     "tools.list": () => servers().map(toolView),
     "tools.get": ([ref]) => toolView(tool(ref)),
@@ -246,7 +254,7 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     async "tools.import"([json, options]) {
       const listed = importPreview(json);
       if (listed.some((entry) => entry.kind === "command" && !entry.exists)) needAgreed(options, "This file");
-      const result = await handlers.importMcpServers(json);
+      const result = await handlers.importMcpServers(json, { bots: options?.bots });
       return { ...result, starts: listed.filter((entry) => entry.kind === "command" && result.added.includes(entry.name)).map(({ name, runs: line, cwd, env }) => ({ name, runs: line, ...(cwd && { cwd }), env })) };
     },
     async "tools.signOut"([ref, options]) {
@@ -330,10 +338,10 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     },
     /** Adds a skill folder, or a folder of skills, by its full path on this computer. */
     // A plugin folder is refused here: it can run commands, and this call shows nothing before it links.
-    "skills.addFolder": async ([path]) => {
+    "skills.addFolder": async ([path, options]) => {
       const folder = text(path, 4000, "a folder's full path");
       try {
-        return await handlers.addSkillFolderAt(folder, { plugins: false });
+        return await handlers.addSkillFolderAt(folder, { plugins: false, bots: options?.bots });
       } catch (error) {
         // The plugins' own command takes such a folder: it shows what the plugin would run, and one that runs commands goes on only after a yes.
         if (/This folder is a plugin/.test(String(error?.message))) throw new ControlError(error.message + " Add it with `botkins plugins add-folder`, which shows what it runs first.", "BAD_ARGUMENT");

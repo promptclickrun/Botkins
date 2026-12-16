@@ -1,22 +1,23 @@
-import { spawn } from 'node:child_process';
+import { spawnAgent as spawn } from '../../agent-work.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { electronNodeExecutable } from '../../electron-node.mjs';
 import { cliEnv } from '../cli.mjs';
-import { SessionPool } from './host/pool.mjs';
-import { BotkinsHarnessSession } from './session.mjs';
+import { SessionPool } from './legacy/pool.mjs';
+import { LegacySessionProxy } from './legacy/session.mjs';
 import { loadRegistry } from './capabilities/index.mjs';
 import { connect } from './ipc.mjs';
 import { disk, sweepOld } from '../../disk-health.mjs';
 import { tracked } from '../../stall-watch.mjs';
 import { SessionStore } from '../sessions.mjs';
 import { BRIDGE_PREFIX } from '../opencode/index.mjs';
-import { nextContexts } from '../../harness/next-context.mjs';
-export { BotkinsHarnessSession };
+import { botkinsContexts } from '../../harness/botkins-context.mjs';
+import { DEFAULT_HARNESS_ENGINE, normalizeHarnessEngine } from '../../harness/engines.mjs';
+export { LegacySessionProxy };
 export const BOTKINS_ID = 'botkins';
-const entry = fileURLToPath(new URL('./host/main.mjs',import.meta.url));
+const entry = fileURLToPath(new URL('./legacy/main.mjs',import.meta.url));
 
 /**
  * The host's own temporary folder, on the data folder's disk: Pi spills long tool output there, and
@@ -37,55 +38,59 @@ function contextWindowOf(spec) {
   return Number.isFinite(window) && window > 0 ? window : undefined;
 }
 
-/** The Botkins harness's engines (Settings › Harness › Harness engine). */
-export const ENGINES = ['next','standard'];
+export { HARNESS_ENGINE_VALUES as ENGINES } from '../../harness/engines.mjs';
 
-// One host owns SDK sessions. The main process owns every handler and approval.
-// The "next" engine (./next) runs the same provider id, chosen each time a session opens.
+// The main process owns every handler and approval. Both engines use the same provider ID.
 export class BotkinsHarnessProvider extends SessionPool {
   /**
-   * @param options.engine  () => "next" | "standard": the engine the person chose (settings.harnessEngine).
-   * @param options.next    The Next engine (next/index.mjs NextEngine), when this app has it.
+   * @param options.engine  () => "botkins" | "legacy": the engine the person chose (settings.harnessEngine).
+   * @param options.mainEngine    The Botkins harness (default/index.mjs BotkinsEngine), when this app has it.
    */
   constructor(options) {
     super({...options,store:'plans.json'});
     this.options = options;
-    this.engine = options.engine ?? (() => 'next');
-    this.next = options.next ?? null;
-    // Each Next session's settings the gateway fits its requests by, and what it changed in them
-    // (harness/next-context.mjs). The app's own registry keeps each chat's in the data folder, so
+    this.engine = options.engine ?? (() => DEFAULT_HARNESS_ENGINE);
+    this.mainEngine = options.mainEngine ?? null;
+    // Each Botkins session's settings the gateway fits its requests by, and what it changed in them
+    // (harness/botkins-context.mjs). The app's own registry keeps each chat's in the data folder, so
     // a restart sends a conversation as it was last sent; a registry given by a test keeps its own.
-    this.contexts = options.contexts ?? nextContexts;
-    if (!options.contexts && options.dataDir && this.next) this.contexts.keepIn(join(options.dataDir,'next','contexts'));
+    this.contexts = options.contexts ?? botkinsContexts;
+    if (!options.contexts && this.mainEngine?.dataRoot) this.contexts.keepIn(join(this.mainEngine.dataRoot,'contexts'));
     // Which engine last ran each conversation: the other one's copy is then out of date.
     this.engines = new SessionStore(options.dataDir ? join(options.dataDir,'engines.json') : undefined);
+    // A rename isn't a switch. Normalize before either forkSession or openSession can
+    // discard a valid reference. The next SessionStore save persists all rows at once.
+    for (const row of Object.values(this.engines.records)) {
+      const engine = normalizeHarnessEngine(row?.engine);
+      if (engine) row.engine = engine;
+    }
     this.warnedPackages = false;
   }
   /**
-   * The engine for the next session: "next" only when chosen and this app has it. Marketplace Pi
-   * packages load only in the Standard engine's host, so while any is switched on every session
-   * runs on Standard: a bot never silently loses a package's tools or commands. The choice is the
+   * The engine for the next session: "botkins" only when chosen and this app has it. Marketplace Pi
+   * packages load only in the Botkins legacy harness's host, so while any is switched on every session
+   * runs on Botkins legacy: a bot never silently loses a package's tools or commands. The choice is the
    * same for every chat (not per spec), so the window's own checks (workspace.mjs) agree with it,
    * and a change goes through the engine switch below, which rebuilds the chat from its transcript.
    */
   engineFor() {
-    if (this.engine() !== 'next' || !this.next) return 'standard';
-    if (!this.packagesFor({}).length) { this.warnedPackages = false; return 'next'; }
-    if (!this.warnedPackages) console.warn('Botkins harness: Marketplace Pi packages are switched on, so sessions run on the Legacy engine instead of Latest.');
+    if (normalizeHarnessEngine(this.engine()) !== DEFAULT_HARNESS_ENGINE || !this.mainEngine) return 'legacy';
+    if (!this.packagesFor({}).length) { this.warnedPackages = false; return 'botkins'; }
+    if (!this.warnedPackages) console.warn('Botkins harness: Marketplace Pi packages are switched on, so sessions run on the Botkins legacy harness.');
     this.warnedPackages = true;
-    return 'standard';
+    return 'legacy';
   }
-  /** Whether the Next engine is wired and downloadable on this platform/arch (sync check). */
-  nextCanDownload() {
-    return !!this.next?.canDownload?.();
+  /** Whether the Botkins harness is wired and downloadable on this platform/arch (sync check). */
+  canDownloadBotkins() {
+    return !!this.mainEngine?.canDownload?.();
   }
-  /** Whether the Next engine is wired and either already verified locally or downloadable here. */
-  async nextAvailable() {
-    if (!this.next) return false;
-    if (typeof this.next.isAvailable === 'function') return !!(await this.next.isAvailable().catch(() => false));
+  /** Whether the Botkins harness is wired and either already verified locally or downloadable here. */
+  async botkinsAvailable() {
+    if (!this.mainEngine) return false;
+    if (typeof this.mainEngine.isAvailable === 'function') return !!(await this.mainEngine.isAvailable().catch(() => false));
     return false;
   }
-  createSession(spec) { return new BotkinsHarnessSession(this,spec); }
+  createSession(spec) { return new LegacySessionProxy(this,spec); }
   /**
    * Marketplace Pi packages run only in the harness host. Their identity, version and folder are
    * part of the session spec, so a warm session restarts when one is switched on, off or updated.
@@ -108,49 +113,50 @@ export class BotkinsHarnessProvider extends SessionPool {
     if (!spec.temporary && spec.sessionId && spec.handlers) {
       const last = this.engines.get(spec.sessionId)?.engine;
       if (last && last !== engine) {
-        // To Next: its engine session begins anew, so what was kept for the old one (cleared results, meter lines) names nothing in it.
-        if (engine === 'next') { await super.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.next.sessions.delete(spec.sessionId); this.contexts?.delete(this.bridgeOf(spec.sessionId)); }
-        // Back to Standard: its Pi session (plans.json here, sessions.json and the session file in
-        // the host) is missing the Next turns, so all of it goes and the turn rebuilds from the transcript.
-        else { await this.next.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await super.deleteSession(spec.sessionId); }
+        // To Botkins: its engine session begins anew, so what was kept for the old one (cleared results, meter lines) names nothing in it.
+        if (engine === 'botkins') { await super.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await this.mainEngine.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); this.mainEngine.sessions.delete(spec.sessionId); this.contexts?.delete(this.bridgeOf(spec.sessionId)); }
+        // Back to Botkins legacy: its Pi session (plans.json here, sessions.json and the session file in
+        // the host) is missing the Botkins turns, so all of it goes and the turn rebuilds from the transcript.
+        else { await this.mainEngine?.releaseSession(spec.sessionId,{busy:true}).catch(()=>{}); await super.deleteSession(spec.sessionId); }
       }
       if (last !== engine) this.engines.set(spec.sessionId,{engine});
     }
-    if (engine === 'next') {
+    if (engine === 'botkins') {
       // The selected model's window sizes the engine's compaction keep and the gateway's micro-compaction.
       const contextWindow = contextWindowOf(spec);
-      const session = await this.next.openSession(contextWindow && spec.compaction ? {...spec,compaction:{...spec.compaction,contextWindow}} : spec);
+      const session = await this.mainEngine.openSession(contextWindow && spec.compaction ? {...spec,compaction:{...spec.compaction,contextWindow}} : spec);
       if (session?.bridgeName) this.contexts?.set(session.bridgeName,{compaction:spec.compaction,contextWindow,...(spec.temporary && {temporary:true})});
       return session;
     }
     return super.openSession({...spec,packages:this.packagesFor(spec)});
   }
-  /** The name a conversation's Next session goes by at the gateway (OpenCodeSession.bridgeName). */
+  /** The name a conversation's Botkins session goes by at the gateway (OpenCodeSession.bridgeName). */
   bridgeOf(id) { return BRIDGE_PREFIX + createHash('sha256').update(String(id)).digest('hex').slice(0,16); }
   async deleteSession(id) {
     await super.deleteSession(id);
-    await this.next?.deleteSession(id).catch(()=>{});
-    // After the Next session is gone: a request or tool result of a turn still ending would
-    // otherwise write the deleted chat's kept state again (harness/next-context.mjs).
+    await this.mainEngine?.deleteSession(id).catch(()=>{});
+    // After the Botkins session is gone: a request or tool result of a turn still ending would
+    // otherwise write the deleted chat's kept state again (harness/botkins-context.mjs).
     this.contexts?.delete(this.bridgeOf(id));
     this.engines.delete(id);
   }
   async forkSession(id,options) {
-    if (this.engines.get(id)?.engine !== 'next' || !this.next) return super.forkSession(id,options);
-    const fork = await this.next.forkSession(id,options);
-    if (fork) this.engines.set(fork,{engine:'next'});
+    if (this.engines.get(id)?.engine !== 'botkins' || !this.mainEngine) return super.forkSession(id,options);
+    const fork = await this.mainEngine.forkSession(id,options);
+    if (fork) this.engines.set(fork,{engine:'botkins'});
     return fork;
   }
   // A release from outside reaches both engines. The pool's own (idle, capacity, stale) name the
   // Pi session they release (`expected`) and stay Pi's.
   async releaseSessions(options) {
-    await Promise.all([super.releaseSessions(options),this.next?.releaseSessions(options)]);
+    await Promise.all([super.releaseSessions(options),this.mainEngine?.releaseSessions(options)]);
   }
   async releaseSession(id,options={}) {
     if ('expected' in options) return super.releaseSession(id,options);
-    await Promise.all([super.releaseSession(id,options),this.next?.releaseSession(id,options)]);
+    await Promise.all([super.releaseSession(id,options),this.mainEngine?.releaseSession(id,options)]);
   }
-  async version() { return this.engineFor() === 'next' ? this.next.version() : super.version(); }
+  async version() { return this.engineFor() === 'botkins' ? this.mainEngine.version() : super.version(); }
+  get description() { return 'Botkins runs the conversation and tools. Choose Botkins or Botkins legacy in Settings.'; }
   async locate() {return entry;}
   async host() {return this.peer ?? (this.launching ??= this.launch().finally(()=>{this.launching=null;}));}
   async launch() {
@@ -158,6 +164,7 @@ export class BotkinsHarnessProvider extends SessionPool {
     const base = await cliEnv({},this.env);
     const env = Object.fromEntries(Object.entries(base).filter(([key]) => /^(path|home|userprofile|systemroot|windir|comspec|pathext|appdata|localappdata|temp|tmp|tmpdir|lang|lc_.*|shell)$/i.test(key)));
     if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+    if (base.BOTKINS_SOCKET) env.BOTKINS_SHELL_SOCKET = base.BOTKINS_SOCKET;
     // A bot's shell keeps the computer's temporary folder; the host itself writes on the data folder's disk.
     for (const key of ['TMPDIR','TMP','TEMP']) if (env[key] !== undefined) env['BOTKINS_SHELL_'+key] = env[key];
     try {
@@ -194,15 +201,15 @@ export class BotkinsHarnessProvider extends SessionPool {
     return tracked(method === 'call' ? 'tool:' + String(args.toolName).slice(0,60) : method, () => entry.fn(args,s,signal));
   }
   async warm({coding = false} = {}) {
-    if (this.engineFor() === 'standard') await this.host();
-    else if (this.engineFor() === 'next') await this.next?.prewarm?.({coding});
+    if (this.engineFor() === 'legacy') await this.host();
+    else if (this.engineFor() === 'botkins') await this.mainEngine?.prewarm?.({coding});
   }
   /**
-   * Whether a chat's session can be opened ahead of its next message at little cost: the Next
+   * Whether a chat's session can be opened ahead of its next message at little cost: the Botkins
    * engine parks an opened session (no program of its own per conversation), and opening one
    * connects the bot's MCP servers in its folder. The workspace then opens the chats used last at launch.
    */
-  warmsAhead() { return this.engineFor() === 'next'; }
+  warmsAhead() { return this.engineFor() === 'botkins'; }
   async deleteRemote(id) {await (await this.host()).request('session.delete',{id,lease:randomUUID()});}
-  async stop() {this.stopping=true; try {await Promise.all([super.stop(),this.next?.stop()]); await this.launching?.catch(()=>{}); this.peer?.close();} finally {this.stopping=false;}}
+  async stop() {this.stopping=true; try {await Promise.all([super.stop(),this.mainEngine?.stop()]); await this.launching?.catch(()=>{}); this.peer?.close();} finally {this.stopping=false;}}
 }

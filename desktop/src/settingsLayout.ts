@@ -124,7 +124,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   harness: {
     label: "Runtime",
     about: "Harness, tool loading, prompt cache, built-in browser and Claude artifacts.",
-    words: "harness botkins latest legacy engine next standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
+    words: "harness botkins legacy engine pi-based opencode latest next standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
   images: { label: "Image generation", about: "Which provider makes pictures when a bot is asked for one.", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
   router: { label: "Botkins Router", about: "Choose a model for each request from your pool.", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },

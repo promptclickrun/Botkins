@@ -719,6 +719,7 @@ export class Voice {
     if (key === null) delete next.keys[provider];
     else next.keys[provider] = key.trim();
     this.commit(next);
+    if (provider === "gemini") this.helpers().onGeminiConnectionChanged?.();
   }
   hasKey(provider) {
     return provider in this.data.keys;
@@ -748,7 +749,7 @@ export class Voice {
    */
   async send(provider, url, init, { list = false, secrets = [], limited } = {}) {
     const label = NAMES[provider];
-    const signal = AbortSignal.any([AbortSignal.timeout(list ? this.timeouts.list : this.timeouts.request), this.abort.signal]);
+    const signal = AbortSignal.any([AbortSignal.timeout(list ? this.timeouts.list : this.timeouts.request), this.abort.signal, ...(init.signal ? [init.signal] : [])]);
     let response;
     try {
       response = await this.fetchImpl(url, { ...init, signal });
@@ -1459,7 +1460,7 @@ export class Voice {
     const out = drop(schema);
     return isPlain(out.properties) && Object.keys(out.properties).length ? out : undefined;
   }
-  async liveGemini({ model, voice, instructions, tools }) {
+  async liveGemini({ model, voice, instructions, tools, signal }) {
     const key = this.keyOf("gemini");
     // Gemini tells the language by ear, and a faint or cut-off sound can pass for another language to it
     // ("¿Qué?"), which it then answers in. Its native audio models take a language from the instructions.
@@ -1467,7 +1468,7 @@ export class Voice {
     // A new session has to start within 2 minutes; the token's own life is the default 30 minutes and one use.
     const opens = new Date(this.now() + 2 * 60_000).toISOString();
     const ends = new Date(this.now() + 30 * 60_000).toISOString();
-    const minted = await this.json("gemini", GEMINI + "/v1beta/auth_tokens", { method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify({ uses: 1, expireTime: ends, newSessionExpireTime: opens }) }, { list: true, secrets: [key] });
+    const minted = await this.json("gemini", GEMINI + "/v1beta/auth_tokens", { method: "POST", signal, headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify({ uses: 1, expireTime: ends, newSessionExpireTime: opens }) }, { list: true, secrets: [key] });
     const token = minted?.name;
     if (typeof token !== "string" || !token) throw new Failure("Gemini sent back something unexpected.");
     const setup = {

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withInboxActions } from "../desktop/inbox-actions.mjs";
-import { handleChatA2uiAction } from "../desktop/a2ui-host.mjs";
-import { A2UI_BOTKINS_CATALOG_ID, applyA2uiMessages } from "../desktop/link/a2ui.mjs";
+import { handleChatA2uiAction, handleChatA2uiPatchData } from "../desktop/a2ui-host.mjs";
+import { A2UI_BOTKINS_CATALOG_ID, a2uiAnswerField, applyA2uiMessages } from "../desktop/link/a2ui.mjs";
 
 const event = name => ({ event: { name } });
 const question = { id: "root", component: "QuestionCard", questions: [{ id: "q", prompt: "Pick", options: [{ id: "x", label: "X" }] }] };
@@ -24,6 +24,112 @@ test("acknowledgments stay in chat; a meaningful choice, approval or dispatch st
   assert.equal(cards[1].state, undefined);
 });
 const list = { id: "root", component: "List", children: { componentId: vote.id, path: "/items" } };
+
+test("workflow output alone is not an action; an explicit trigger stays pending until its receipt", () => {
+  const output = { workflowId: "report", runId: "run" };
+  const notice = { ...surface("notice", { ...question, questions: [{ prompt: "Published", options: [{ label: "OK" }] }] }), workflow: output };
+  const start = { ...surface("start", { id: "root", component: "Button", labelTemplate: "Run report", action: event("run_report") }), workflow: output };
+  assert.deepEqual(project([msg(notice, start)]), []);
+  start.workflow = { ...output, onAction: "trigger" };
+  assert.deepEqual(project([msg(notice, start)]).map(item => item.kind), ["action"]);
+  start.acted = { "start:root:run_report:0": { route: "workflow" } };
+  assert.deepEqual(project([msg(notice, start)]), []);
+  assert.deepEqual(project([msg({ ...notice, workflow: start.workflow })]).map(item => item.kind), ["question"]);
+});
+
+test("a local Keep patch clears its own repeated Inbox item without starting a turn", () => {
+  const row = { id: "plan", component: "ActionRow", title: "Plan", actions: [
+    { id: "change", label: "Change", action: event("change_plan") }, { id: "keep", label: "Keep", nextStatus: "dismissed" },
+  ] };
+  const card = { ...surface("plans", { id: "root", component: "List", children: { componentId: "plan", path: "/items" } }, row), dataModel: { items: [{}, {}] } };
+  const chat = { id: "c", messages: [] };
+  const runs = [{ id: "r", chatId: "c", status: "Working", a2uiSurfaces: [card] }];
+  const ws = { chat: () => chat, state: { runs }, submit: () => assert.fail("unexpected turn"), save: () => {} };
+  const before = project([], runs);
+  assert.equal(before.length, 2);
+  const { path } = a2uiAnswerField(row, "status", card.dataModel, { scopePath: "/items/1" });
+  const result = handleChatA2uiPatchData(ws, "c", { surfaceId: "plans", path, value: "dismissed" });
+  assert.equal(result.ok, true);
+  assert.deepEqual(project([], runs), [before[0]]);
+});
+
+test("a domain button settles a form even with decline or an unconfigured dispatch beside it", () => {
+  for (const [save, other] of [["deploy", "decline"], ["save_draft", "dispatch"]]) {
+    const card = surface("choice", { id: "root", component: "Column", children: ["note", "save", "other"] },
+      { id: "note", component: "TextField" }, { id: "save", component: "Button", action: event(save) },
+      { id: "other", component: "Button", action: event(other) });
+    assert.deepEqual(project([msg(card)]).map(r => r.kind), ["form"]);
+    card.acted = { [`choice:save:${save}:0`]: {} };
+    assert.deepEqual(project([msg(card)]), []);
+  }
+});
+
+test("mixed utilities never create a decision, even while working or with an orphaned action", () => {
+  const more = { functionCall: { "@call": "openUrl", args: { url: "https://example.org" } } };
+  const title = { id: "root", component: "ActionRow", title: "Report", actions: [
+    { id: "more", label: "Open report", action: more },
+    { id: "ack", label: { "@path": "/ack" }, action: event("confirm") },
+    { id: "close", label: "Hide this update", action: event("dismiss") },
+  ] };
+  const notice = { ...surface("status", title, vote), dataModel: { ack: "Got it!" } };
+  const passive = [notice,
+    surface("edit", { id: "root", component: "Column", children: ["note", "ok"] },
+      { id: "note", component: "TextField" }, { id: "ok", component: "Button", action: event("ack"), labelTemplate: "OK" }),
+    surface("local", { ...title, actions: [{ label: "Open", action: more }, { label: "Details", action: event("noop") }] }),
+    surface("dismiss", { ...vote, id: "root", approveAction: undefined, rejectAction: event("dismiss") }),
+  ];
+  assert.deepEqual(project([msg(...passive)]), []);
+  assert.deepEqual(project([], [{ chatId: "c", status: "Working", a2uiSurfaces: passive }]), []);
+  notice.dataModel.ack = "Choose this option";
+  assert.deepEqual(project([msg(notice)]).map(r => r.kind), ["action"]);
+});
+
+test("only renderable controls count when a new catalog falls back to a summary", () => {
+  const more = { id: "more", component: "Button", labelTemplate: "Open", action: { functionCall: { "@call": "openUrl", args: { url: "https://example.org" } } } };
+  const card = { ...surface("fallback", { id: "root", component: "Column", children: ["more", "ask"] }, more,
+    { ...question, id: "ask" }), catalogId: "https://example.org/newer.json" };
+  assert.deepEqual(project([msg(card)]), []);
+  card.components[2] = { ...vote, id: "ask" };
+  assert.deepEqual(project([msg(card)]).map(row => row.kind), ["approval"]);
+});
+
+test("optional actions do not claim an answer, and a change request settles a purchase decision", () => {
+  const receipt = surface("receipt", { id: "root", component: "Column", children: ["updates", "track", "ack"] },
+    { id: "updates", component: "CheckBox" }, { id: "track", component: "Button", action: event("track_purchase") },
+    { id: "ack", component: "Button", labelTemplate: "Got it", action: event("acknowledge_purchase") });
+  const order = surface("order", { id: "root", component: "Column", children: ["note", "yes", "edit", "no", "more"] },
+    { id: "note", component: "TextField" }, { id: "yes", component: "Button", labelTemplate: "OK", action: event("approve_purchase") },
+    { id: "edit", component: "Button", action: event("make_purchase_changes") }, { id: "no", component: "Button", action: event("deny_purchase") },
+    { id: "more", component: "Button", action: event("open_order") });
+  assert.deepEqual(project([msg(receipt)]), []);
+  order.acted = { "order:more:open_order:0": {} };
+  assert.deepEqual(project([msg(order)]).map(row => row.kind), ["approval"]);
+  order.acted["order:edit:make_purchase_changes:0"] = {};
+  assert.deepEqual(project([msg(order, receipt)]), []);
+});
+
+test("a link and dismissal cannot keep a submitted form open or retire an unrelated approval", () => {
+  const form = surface("mixed", { id: "root", component: "Column", children: ["field", "send", "help", "close", "vote"] },
+    { id: "field", component: "TextField" }, { id: "send", component: "Button", action: event("submit") },
+    { id: "help", component: "Button", action: { functionCall: { "@call": "openSpace" } } },
+    { id: "close", component: "Button", action: event("dismiss") }, vote);
+  const pending = () => project([msg(form)]).map(r => r.kind).sort();
+  assert.deepEqual(pending(), ["approval", "form"]);
+  form.acted = { "mixed:send:submit:0": {} };
+  assert.deepEqual(pending(), ["approval"]);
+  form.acted["mixed:vote:approve:approve:0"] = {};
+  assert.deepEqual(pending(), []);
+});
+
+test("confirmation, custom answers and genuine choices win over an OK caption", () => {
+  const ok = { id: "ok", label: "OK" };
+  const prompt = { id: "q", prompt: "Which name?", options: [ok] };
+  const row = { id: "root", component: "ActionRow", actions: [{ ...ok, confirm: { prompt: "Proceed?" }, action: event("publish") }] };
+  const cards = [surface("confirm", row), surface("custom", { ...question, questions: [{ ...prompt, allowCustom: true }] }),
+    surface("choice", { ...question, questions: [{ ...prompt, options: [ok, { label: "Change it" }] }] }),
+    surface("approval", { ...vote, id: "root", approveLabel: "OK" })];
+  assert.deepEqual(project([msg(...cards)]).map(r => r.kind), ["action", "question", "question", "approval"]);
+});
 
 function liveCard(surfaceId, components, dataModel = {}) {
   const createSurface = { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID, components, dataModel };

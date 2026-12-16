@@ -12,6 +12,7 @@ import { existsSync, statSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { AGENT_CATEGORIES } from "./plugin-catalog.mjs";
 import { slug } from "./link/skill-format.mjs";
+import { installBots } from "./link/install-bots.mjs";
 import { REFERENCE, storedBundle } from "./link/template-bundle.mjs";
 import { MARKET_V2_METHODS } from "./link/methods.mjs";
 
@@ -325,13 +326,7 @@ export class MarketV2 {
   }
   /** Installs a reviewed catalog skill: for every bot (`bots` "all", the shared skills) or for the bots named. */
   async skillInstall(token, options = {}) {
-    return this.skills.install(token, options.replace ?? [], { bots: this.botScope(options.bots) });
-  }
-  botScope(value) {
-    if (value === undefined || value === "all") return "all";
-    if (!Array.isArray(value) || !value.length || value.length > 200 || !value.every((id) => typeof id === "string")) throw new Error("Choose the bots that get it.");
-    for (const id of value) this.ws.bot(id);
-    return [...new Set(value)];
+    return this.skills.install(token, options.replace ?? [], { bots: options.bots });
   }
   /** The plugins of a pack or template, each with its review (revision, what it runs and reaches) and whether it's installed. */
   async pluginReviews(record, names) {
@@ -470,7 +465,7 @@ export class MarketV2 {
     const review = this.recall(token);
     if (review.kind !== "pack") throw new Error("Open the pack's review again.");
     if (options.commit !== undefined && options.commit !== review.commit) throw new Error("The catalog changed after this review. Open it again.");
-    const bots = this.botScope(options.bots);
+    const bots = installBots(this.ws.state, options.bots);
     const replace = options.replace ?? [];
     await this.preflightPlugins(review.plugins);
     const prepared = [];

@@ -7,14 +7,14 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { SessionPool } from "../desktop/providers/botkins/host/pool.mjs";
-import { BotkinsHarnessSession } from "../desktop/providers/botkins/host/runtime.mjs";
+import { SessionPool } from "../desktop/providers/botkins/legacy/pool.mjs";
+import { LegacySession } from "../desktop/providers/botkins/legacy/runtime.mjs";
 import { meterLine, meterOn, withMeter } from "../desktop/providers/botkins/capabilities/meter.capability.mjs";
 import { shipped } from "../desktop/providers/botkins/capabilities/index.mjs";
 
 class Provider extends SessionPool {
   createSession(spec) {
-    return new BotkinsHarnessSession(this, spec);
+    return new LegacySession(this, spec);
   }
 }
 

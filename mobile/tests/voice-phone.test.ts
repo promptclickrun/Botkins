@@ -1269,6 +1269,16 @@ test("ask_bot sends the message, waits out the turn and returns the reply", asyn
   assert.equal(await answer, "Three things: milk, mail, Sam.");
 });
 
+test("a spoken correction returns as soon as the running computer task takes that voice turn", async () => {
+  const chat = fakeChat();
+  chat.setBusy(true);
+  const answer = askBot("Choose green", chat.access, { voiceId: "session:u3", timeoutMs: 250 });
+  await tick(1);
+  chat.push({ role: "user", text: "Choose green", steeredRunId: "active", voiceId: "session:u3", computerSteer: true });
+  assert.match(await answer, /received your correction/);
+  assert.deepEqual(chat.sent, ["Choose green"]);
+});
+
 test("ask_bot tells the voice to send the person to their phone when the bot asks something", async () => {
   const chat = fakeChat();
   const answer = askBot("Delete the old files", chat.access, { settleMs: 5 });

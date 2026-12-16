@@ -1852,8 +1852,12 @@
   border: 1px solid var(--line);
   background: var(--surface);
 }
+.task-updates-card .task-drawer-card-head {
+  flex-wrap: wrap;
+}
 .task-update-kind-group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
