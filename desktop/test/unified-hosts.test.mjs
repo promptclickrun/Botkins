@@ -151,6 +151,14 @@ test("composeUnifiedDesktopState merges local and multiple remote hosts while pr
   assert.equal(composed.streams[scopeId("srv-a", "chat-a")], "running…");
 });
 
+test("a remote file change invalidates unified desktop previews even if the local index did not move", () => {
+  const revision = (value) => composeUnifiedDesktopState({ ...makeLocalSnap(), artifacts: { revision: 2 } }, {
+    remotes: [{ host: { id: "srv-a", state: "online" }, snapshot: { ...makeRemoteSnap("a"), artifacts: { revision: value } } }],
+  }).artifacts.revision;
+  assert.equal(revision(5), revision(5));
+  assert.notEqual(revision(5), revision(6));
+});
+
 test("routeUnifiedCall routes scoped IDs, explicit addBot hostId, and settings host cleanly", () => {
   // Local unscoped call stays local.
   assert.deepEqual(routeUnifiedCall("send", ["chat-local", "hello"]), {

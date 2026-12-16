@@ -102,8 +102,12 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
       if (action === "copy") await window.botkins.copyText(target.item.path);
       // An HTML file opens as its rendered page in Artifacts, not as text in another app.
       else if (action === "preview" || (action === "open" && (scope.remote || isHtmlFile(target.item)))) {
-        const item = scope.remote ? target.item : (await window.botkins["artifacts.resolve"]({ chatId: scope.chatId, paths: [target.path] })).items[0];
-        scope.preview({ item: item ?? target.item, local: !item });
+        // Ordinary links were checked when the message appeared. The file can have changed since.
+        const item = (await window.botkins["artifacts.resolve"]({ chatId: scope.chatId, paths: [target.path] })).items[0];
+        if (item) return scope.preview({ item, local: false });
+        const info = !scope.remote && (await window.botkins.inspectChatPaths([target.path]))[0];
+        if (!info) throw new Error("This file is unavailable.");
+        scope.preview({ item: { ...target.item, ...info }, local: true });
       } else await window.botkins.openChatPath(target.item.path, action);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }

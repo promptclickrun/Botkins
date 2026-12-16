@@ -26,6 +26,12 @@ test("an artifact on another computer is copied here whole, in parts", async () 
     assert.equal(artifact.name, "report.pdf");
     assert.deepEqual(readFileSync(target), bytes);
     await assert.rejects(copyArtifact(remoteFile(bytes, 1000, true), join(dir, "changed.pdf")), /changed/);
+    const read = remoteFile(bytes, 1000);
+    await assert.rejects(copyArtifact(async (offset, length) => {
+      const reply = await read(offset, length);
+      reply.artifact.version = offset ? "after" : "before";
+      return reply;
+    }, join(dir, "rewritten.pdf")), /changed/);
     await assert.rejects(copyArtifact(async () => ({ artifact: { kind: "folder" }, data: "", offset: 0, nextOffset: null }), join(dir, "f")), /folder/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

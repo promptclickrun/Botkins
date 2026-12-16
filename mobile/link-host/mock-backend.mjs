@@ -1205,6 +1205,7 @@ function demoArtifacts(state) {
     const chat = more.noChat ? undefined : chatOf(botId);
     const data = bytes === null ? null : Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, "utf8");
     const item = { id: "art-" + createHash("sha256").update(botId + path).digest("hex").slice(0, 12), botId, ...(chat && { chatId: chat.id, chatTitle: chat.title, ...(more.messageIndex !== undefined && { messageIndex: more.messageIndex }) }), path, name: posix.basename(path), kind, mime, size: data ? data.length : null, time: t - ago * MIN, source };
+    if (data) item.version = createHash("sha256").update(data).digest("hex");
     items.push({ item, data, parent: more.parent });
     return item;
   };
@@ -2627,7 +2628,8 @@ export class MockBackend {
     const node = demoDisk(this.state).get(id);
     if (node?.kind !== "file") return undefined;
     const ext = id.slice(id.lastIndexOf(".") + 1).toLowerCase();
-    return { data: node.data, item: { id, botId: this.state.bots[0]?.id ?? "", source: "tool", time: DEMO_FILE_TIME, name: posix.basename(id), kind: "file", mime: DEMO_MIME[ext] ?? "text/plain", size: node.data.length, path: id } };
+    const version = createHash("sha256").update(node.data).digest("hex");
+    return { data: node.data, item: { id, botId: this.state.bots[0]?.id ?? "", source: "tool", time: DEMO_FILE_TIME, name: posix.basename(id), kind: "file", mime: DEMO_MIME[ext] ?? "text/plain", size: node.data.length, version, path: id } };
   }
   server(id) {
     const server = this.state.mcpServers.find((s) => s.id === id);

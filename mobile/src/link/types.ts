@@ -2512,6 +2512,8 @@ export type Artifact = {
   kind: "file" | "folder" | "image" | "video" | "audio";
   mime: string;
   size: number | null;
+  /** Current file version, independent of the message time. Absent on older hosts. */
+  version?: string;
   time: number;
   source: "tool" | "media" | "upload" | "export" | "claude";
   url?: string;

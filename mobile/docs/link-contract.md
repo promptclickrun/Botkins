@@ -554,6 +554,12 @@ A chat's transcript as one file, in Markdown, plain text or CSV. The computer th
 - The link cuts the call to a chat id, one of the three formats, a fork name and a time zone. The computer's sentences: "This chat no longer exists.", "That chat belongs to the owner or another member.", "Choose a format: md, txt or csv.", "This Main chat has no fork …", "That time zone is unknown." A file over 4 MB is refused in words (`files-v1`).
 - On the computer itself, the window's Export menu asks for the same file and saves it with the save dialog (`saveChatExport`), and `botkins chats export` prints or writes it.
 
+## Artifact versions (`artifacts-v1`)
+
+File metadata in `artifacts.list`, `artifacts.resolve`, `artifacts.read` and `projectArtifacts` includes an optional opaque `version` string. Compare versions for equality on the same computer and file. `time` describes the index entry. It can stay fixed across edits, or change when someone sends an unchanged file again. Keep using `id` for calls.
+
+Refresh visible paths when `revs.artifacts` changes. Reuse a download or thumbnail only for the matching file version. Discard a transfer if the version changes between chunks. Older hosts omit `version`, so clients fall back to the entry's ID, time and size.
+
 ## A project's artifacts (`project-artifacts-v1`)
 
 A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact ids, newest attached first, at most 200, left out while empty. The computer's app names the capability. Attaching changes nothing about the artifact and gives a bot nothing new.

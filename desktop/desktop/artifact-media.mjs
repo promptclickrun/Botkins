@@ -22,12 +22,12 @@ function normalizeMediaMime(raw) {
 
 export class ArtifactMedia {
   constructor(scheme) { this.scheme = scheme; this.entries = new Map(); }
-  add(mime, size, read) {
+  add(mime, size, read, version) {
     const cleanMime = normalizeMediaMime(mime);
     if (!/^(audio|video)\/[a-z0-9.+-]+$/i.test(cleanMime) || !Number.isSafeInteger(size) || size < 0) throw new Error("This file cannot be played.");
     while (this.entries.size >= MAX_MEDIA_ENTRIES) this.entries.delete(this.entries.keys().next().value);
     const url = this.scheme + "://media-" + randomUUID() + "/";
-    this.entries.set(url, { mime: cleanMime, size, read });
+    this.entries.set(url, { mime: cleanMime, size, read, version });
     return url;
   }
   close(url) { this.entries.delete(url); }
@@ -54,7 +54,7 @@ export class ArtifactMedia {
         const length = Math.min(512 * 1024, end - offset + 1);
         const reply = await item.read(offset, length);
         const bytes = Buffer.from(reply.data, "base64");
-        if (reply.offset !== offset || !bytes.length || bytes.length > length || reply.artifact.size !== item.size) throw new Error("The file changed. Open the preview again.");
+        if (reply.offset !== offset || !bytes.length || bytes.length > length || reply.artifact.size !== item.size || reply.artifact.version !== item.version) throw new Error("The file changed. Open the preview again.");
         offset += bytes.length;
         controller.enqueue(bytes);
       },

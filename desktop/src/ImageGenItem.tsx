@@ -8,7 +8,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ImageOff, RotateCcw, Settings2 } from "lucide-react";
 import type { ChatFiles } from "./ChatFileLink";
-import { loadPictureUrl } from "./ChatMedia";
+import { loadPictureUrl, mediaKey } from "./artifactUrls";
 import { LoadingGrid } from "./LoadingGrid";
 import { readsWhole } from "./mediaParts";
 import { imageGenLayout, imageGenView, type ImageGen } from "./shared/imageGen";
@@ -121,7 +121,7 @@ export const ImageGenItem = memo(function ImageGenItem({ job, run, files }: { jo
         {view.state === "done" && (
           <div className="image-gen-grid" style={{ gridTemplateColumns: `repeat(${layout.columns}, ${layout.tileWidth}px)`, gap: GAP }}>
             {view.images.map((image, index) => (
-              <Tile key={image.path} item={items?.[index]} host={host} alt={view.caption} width={layout.tileWidth} height={layout.tileHeight} open={() => open(index)} onShown={() => setLoaded((n) => n + 1)} />
+              <Tile key={items?.[index] ? mediaKey(items[index]!, host, false) : image.path} item={items?.[index]} host={host} alt={view.caption} width={layout.tileWidth} height={layout.tileHeight} open={() => open(index)} onShown={() => setLoaded((n) => n + 1)} />
             ))}
           </div>
         )}
