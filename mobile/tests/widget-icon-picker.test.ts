@@ -5,6 +5,14 @@ import { mount, phoneModule } from "./render-phone";
 import * as picker from "../../desktop/src/shared/widgetIconPicker";
 import * as catalog from "../../desktop/src/shared/widgetIconCatalog";
 
+test("the real lazy catalog loads from the phone's own packages", async () => {
+  const loaded = await new Promise<picker.IconCatalog>((ready, failed) => picker.loadIconCatalog(ready, message => failed(new Error(message))));
+  const paths = loaded.iconPaths("book-open", "duotone");
+  assert.ok(paths.length > 1);
+  assert.ok(paths.every(path => path.d.startsWith("M")));
+  assert.ok(paths.some(path => path.opacity === 0.2));
+});
+
 test("the phone picker stages an icon and cancels removal without committing paths or resuming chat", async () => {
   const capabilities = ["home-widgets-v1", "widget-icons-v1"];
   const host = { pairing: { serverId: "local", name: "Mac" }, synced: true, link: "online", unified: false, fromDevice: {}, parts: { meta: { capabilities } } };
