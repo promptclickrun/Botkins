@@ -1,5 +1,6 @@
 import type { HomeWidget, WidgetDraft, WidgetOptions } from "./homeWidgets";
-import { artLayout, artPalette, artReserve, artSvg, type ArtLayer, type WidgetArt } from "./widgetArt.ts";
+import { artPalette, artReserve, artSvg, type WidgetArt } from "./widgetArt.ts";
+import { placedArtwork } from "./generated/widget-geometry.mjs";
 
 export const widgetCapability = "home-widgets-v1";
 export const widgetIconCapability = "widget-icons-v1";
@@ -60,35 +61,7 @@ function stamp(ms: number, now: number) {
 export function widgetArtwork(widget: HomeWidget, options: WidgetOptions = widget): WidgetArt | undefined {
   const { icon, iconPaths, art } = widget;
   if (!icon || !iconPaths?.length) return art;
-  const w = options.size === "small" ? 160 : 340;
-  const h = options.size === "large" ? 340 : 160;
-  const side = icon.position === "left" ? "left" : "right";
-  const ring = icon.position === "ring" && art?.layers.find(l => l.type === "ring");
-  // A wide cover scene crops the ring into the text column on a square widget. Keep the
-  // full drawing anchored to its reserved edge when fitting it to another family.
-  const scene: WidgetArt = ring && art ? { ...art, fit: "contain", anchor: art.reserve?.side ?? art.anchor }
-    : art ?? { box: [w, h], anchor: side, fit: "contain", layers: [] };
-  const { x, y, scale } = artLayout(scene, w, h);
-  const width = Math.min(icon.size ?? 64, w * 0.25);
-  const inset = width / 2 + 10;
-  const cx = ring ? ring.cx : ((side === "left" ? inset : w - inset) - x) / scale;
-  const cy = ring ? ring.cy : (h / 2 - y) / scale;
-  const size = ring ? Math.min((icon.size ?? 48) / scale, ring.r * 1.2) : width / scale;
-  const fill = icon.color ?? artPalette(art, widgetStyles[options.style]).accent;
-  // All commands are absolute MLQCZ. Each pair of numbers is an x/y point in a 256-unit square.
-  const paths = iconPaths.map(({ d, opacity }): ArtLayer => {
-    let i = 0;
-    const path = d.split(" ").map(token => {
-      const n = Number(token);
-      if (!Number.isFinite(n)) return token;
-      return Math.round(((i++ % 2 ? cy : cx) + (n - 128) * size / 256) * 100) / 100;
-    }).join(" ");
-    return { type: "path", d: path, fill, opacity };
-  });
-  const reserve: WidgetArt["reserve"] = ring ? scene.reserve ?? {
-    side: x + cx * scale < w / 2 ? "left" : "right", fraction: 0.4,
-  } : { side, fraction: Math.max((width + 14) / w, scene.reserve?.side === side ? scene.reserve.fraction : 0) };
-  return { ...scene, reserve, layers: [...scene.layers, ...paths] };
+  return placedArtwork(art, icon, iconPaths, options.size, widgetStyles[options.style].accent);
 }
 
 export function widgetSample(widget: WidgetDraft, options: WidgetOptions, now = Date.now()) {

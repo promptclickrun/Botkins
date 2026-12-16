@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { ART_LIMITS, contrast, fallbackStyle, normalizeArt, normalizePath } from "../desktop/widget-art.mjs";
 import { artLayout, artSvg, ringArc, ringShare } from "../src/shared/widgetArt.ts";
-import { widgetOptions, widgetSample } from "../src/shared/widgetPreview.ts";
+import { widgetArtwork, widgetOptions, widgetSample } from "../src/shared/widgetPreview.ts";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 
@@ -157,4 +157,36 @@ test("a named icon resolves to local paths and never accepts arbitrary drawing d
   const [cleared] = ws.snapshot().homeWidgets;
   assert.ok(!cleared.icon && !cleared.iconPaths);
   assert.deepEqual(cleared.art, saved.art);
+});
+
+test("render_widget and size-only saves budget the placed icon and text reserve before publishing", async t => {
+  const ws = new Workspace(join(tempDir(t), "data"), fakeClient().client, () => {});
+  const bot = ws.bot("pip");
+  const chat = ws.chat(ws.createChat(bot.id));
+  const run = { id: "icon-size", botId: bot.id, chatId: chat.id, time: Date.now(), steps: [] };
+  const task = { run };
+  ws.active.set(chat.id, task);
+  ws.state.runs.unshift(run);
+  t.after(() => ws.active.delete(chat.id));
+  const render = ws.panels.tools(bot, chat, run, task).find(tool => tool.name === "render_widget");
+  const input = { title: "Reading", kind: "metric", items: [{ label: "Books", value: 2 }], size: "medium", style: "lilac" };
+  const icon = { name: "gear", weight: "duotone", position: "right" };
+  const art = count => {
+    const path = { type: "path", fill: "#234567", d: "M 0 0" + " C 100.22 122.32 133.32 134.32 112.32 123.32".repeat(count) };
+    return { layers: [path, path] };
+  };
+  // The original paths fit, but the positioned drawing with its reserve is too large.
+  assert.throws(() => render.handler({ ...input, art: art(88), icon }), /12 KB/);
+  assert.equal(run.cards?.length ?? 0, 0);
+  await render.handler({ ...input, art: art(87) });
+  const [card] = run.cards;
+  const save = changes => ws.panels.widgets.save(chat.id, card.id, { ...widgetOptions(card.widget), ...changes }, "owner");
+  save({ icon });
+  const [saved] = ws.snapshot().homeWidgets;
+  assert.ok(Buffer.byteLength(JSON.stringify(widgetArtwork(saved))) <= ART_LIMITS.bytes);
+  assert.ok(Buffer.byteLength(JSON.stringify(widgetArtwork(saved, { ...saved, size: "large" }))) > ART_LIMITS.bytes);
+  assert.throws(() => save({ size: "large" }), /12 KB/);
+  assert.deepEqual(ws.snapshot().homeWidgets[0], saved, "a rejected resize leaves the widget unchanged");
+  save({ size: "large", icon: null });
+  assert.equal(ws.snapshot().homeWidgets[0].size, "large");
 });

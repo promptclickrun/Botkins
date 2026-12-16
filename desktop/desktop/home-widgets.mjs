@@ -7,7 +7,7 @@ import { MAX_ROUTINES_PER_BOT } from "./routines.mjs";
 import { isToolVerifiedReadOnly } from "./tool-policy.mjs";
 import { successfulReadData } from "./proactive-verifier.mjs";
 import { fallbackStyle, normalizeArt } from "./widget-art.mjs";
-import { applyWidgetIcon } from "./widget-icon-catalog.mjs";
+import { applyWidgetIcon, checkPlacedIcon } from "./widget-icon-catalog.mjs";
 
 const kinds = ["agenda", "score", "list", "metric", "groceries"];
 const string = { type: "string" };
@@ -260,6 +260,7 @@ export class HomeWidgets {
     const widget = options.remove ? { ...before, everyMinutes: 0, revision: 0 } : { ...before, ...options,
       title: text(ws, options.title, 60, "title"), revision: Math.max(Date.now(), before.revision + 1) };
     if (Object.hasOwn(options, "icon")) applyWidgetIcon(widget, options.icon);
+    else if (widget.icon && widget.size !== before.size) checkPlacedIcon(widget);
     const routines = ws.panels.routines;
     const list = routines.list(chat.botId);
     const found = list.find(({ entry }) => entry.widgetId === id);

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { normalizeArt, normalizePath } from "./widget-art.mjs";
+import { ART_LIMITS, normalizeArt, normalizePath } from "./widget-art.mjs";
+import { placedArtwork } from "./widget-geometry.mjs";
 
 // Each app can build independently. Resolve from that app's own package, never a global install.
 export function phosphorCatalog(root = import.meta.url) {
@@ -30,6 +31,14 @@ export function phosphorCatalog(root = import.meta.url) {
   return { icons, names, paths, weights };
 }
 
+// Stock accents are all six-digit colors. Keep paths separate from the editable art.
+export function checkPlacedIcon({ art, icon, iconPaths, size, kind }) {
+  const scene = placedArtwork(art, icon, iconPaths, size, "#000000");
+  normalizeArt(scene, kind);
+  // normalizeArt rounds reserve.fraction; snapshots serialize the full-precision value.
+  if (Buffer.byteLength(JSON.stringify(scene)) > ART_LIMITS.bytes) throw new Error("Widget art: keep the art and icon under 12 KB.");
+}
+
 let library;
 export function applyWidgetIcon(widget, choice) {
   if (choice === null) {
@@ -49,9 +58,8 @@ export function applyWidgetIcon(widget, choice) {
   if (position === "ring" && !ring) throw new Error("An icon in a ring needs a ring layer in art.");
   const weight = choice.weight ?? "duotone";
   const iconPaths = paths(name, weight);
-  // Include the catalog paths in the existing scene limits without baking them into editable art.
-  const layers = iconPaths.map(path => ({ type: "path", ...path, fill: choice.color ?? "#000000" }));
-  normalizeArt({ ...art, layers: [...(art?.layers ?? []), ...layers] }, widget.kind);
-  widget.icon = { ...choice, name, weight, position };
+  const icon = { ...choice, name, weight, position };
+  checkPlacedIcon({ ...widget, icon, iconPaths });
+  widget.icon = icon;
   widget.iconPaths = iconPaths;
 }

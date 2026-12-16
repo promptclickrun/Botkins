@@ -22,15 +22,8 @@ export type WidgetArt = {
   layers: ArtLayer[];
 };
 
-/** Where the layer box lands in a widget of width w and height h: scale, then offset. */
-export function artLayout(art: WidgetArt, w: number, h: number) {
-  const [bw, bh] = art.box;
-  const scale = art.fit === "contain" ? Math.min(w / bw, h / bh) : Math.max(w / bw, h / bh);
-  const sw = bw * scale, sh = bh * scale;
-  const x = art.anchor === "left" ? 0 : art.anchor === "right" ? w - sw : (w - sw) / 2;
-  const y = art.anchor === "top" ? 0 : art.anchor === "bottom" ? h - sh : (h - sh) / 2;
-  return { scale, x, y };
-}
+import { artLayout } from "./generated/widget-geometry.mjs";
+export { artLayout };
 
 /** A gradient's ends in the shape's bounding box (0 to 1): 0° runs left to right, 90° top to bottom. */
 export function gradientEnds(angle: number) {

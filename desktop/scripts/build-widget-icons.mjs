@@ -22,7 +22,12 @@ for (let start = 0; start < entries.length; start += blockSize) {
 }
 const output = fileURLToPath(new URL("../src/shared/generated/widget-icons.json", import.meta.url));
 mkdirSync(dirname(output), { recursive: true });
-const file = `${output}.${process.pid}`;
-writeFileSync(file, JSON.stringify({ license, weights, entries, blockSize, blocks }));
-renameSync(file, output);
+// Phone and desktop installs can run concurrently. Never expose a partial module.
+function publish(file, contents) {
+  const temp = `${file}.${process.pid}`;
+  writeFileSync(temp, contents);
+  renameSync(temp, file);
+}
+publish(join(dirname(output), "widget-geometry.mjs"), readFileSync(new URL("../desktop/widget-geometry.mjs", import.meta.url)));
+publish(output, JSON.stringify({ license, weights, entries, blockSize, blocks }));
 console.log(`Phosphor: ${icons.length} icons in ${weights.length} weights`);
