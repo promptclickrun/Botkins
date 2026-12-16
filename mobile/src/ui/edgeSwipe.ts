@@ -245,7 +245,7 @@ export function decideEdgeSwipe(side: EdgeSide, ctx: EdgeSwipeContext): EdgeSwip
     return "close-trailing-pane";
   }
 
-  // Sheets and modals dismiss downward, not via horizontal edge swipes.
+  // The root host leaves sheets alone. The Inbox chat handles its own leading-edge dismissal.
   if (ctx.isModalOrSheet) return "none";
 
   if (side === "leading") {
@@ -262,8 +262,8 @@ export function decideEdgeSwipe(side: EdgeSide, ctx: EdgeSwipeContext): EdgeSwip
 
 /**
  * Pushed routes that have horizontal gestures, sliders, canvases, carousels, swipe rows, or
- * horizontal scrollable content of their own. On these routes only the native edge zone triggers
- * interactive back (fullScreenGestureEnabled: false) so interior horizontal gestures stay free.
+ * horizontal scrollable content of their own. Only the edge may trigger interactive back here,
+ * even on screens that need the native content recognizer to handle that strip.
  */
 export const FULL_SCREEN_SWIPE_EXCLUDED: ReadonlySet<string> = new Set([
   "(tabs)",
@@ -356,8 +356,10 @@ export function screenSwipeOptions(
   const isSheetOrModal = opts.isSheetOrModal ?? false;
   const isIOS = opts.isIOS ?? true;
   const gestureEnabled = !GESTURE_DISABLED_ROUTES.has(routeName);
-  // iOS 26+ uses the content pop recognizer. Constrain it to the edge so sliders keep their pans.
-  const edgeOnly = isIOS && !isSheetOrModal && routeName.startsWith("settings/") && FULL_SCREEN_SWIPE_EXCLUDED.has(routeName);
+  // On iOS 26+ a transcript can win over the old edge recognizer. Restrict the native
+  // content pop to the leading strip so message swipes, bot rows and sliders still work.
+  const edgeOnly = isIOS && !isSheetOrModal && (routeName === "chat/[id]" || routeName === "main" ||
+    (routeName.startsWith("settings/") && FULL_SCREEN_SWIPE_EXCLUDED.has(routeName)));
   return {
     gestureEnabled,
     fullScreenGestureEnabled: edgeOnly || (isIOS && allowsFullScreenSwipe(routeName, isSheetOrModal)),

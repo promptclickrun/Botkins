@@ -1,9 +1,9 @@
 // This is a presentation of chat/[id], never another chat screen. Resizing its parent
 // keeps the same composer, keyboard, watched reply and anchored transcript in place.
-import { router, useIsFocused } from "expo-router";
+import { router, useIsFocused, useNavigation } from "expo-router";
 import { Maximize2, X } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Keyboard, StyleSheet, useWindowDimensions, View } from "react-native";
+import { I18nManager, Keyboard, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
@@ -11,15 +11,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { rowTop } from "@/features/home/strip";
 import { Glass, IconButton, radius, space, Tap, useTheme } from "@/ui";
-import { shouldDismissSheetDown } from "@/ui/edgeSwipe";
+import { EDGE_SWIPE, edgeStripHitSlop, leadingDirection, shouldCommitEdgeSwipe, shouldDismissSheetDown } from "@/ui/edgeSwipe";
 
 export type SheetHeader = (content?: ReactNode) => ReactNode;
 
 export function InboxChatSheet({ children, initiallyExpanded = false }: { children: (height: number, header: SheetHeader) => ReactNode; initiallyExpanded?: boolean }) {
   const { colors } = useTheme();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
+  const navigation = useNavigation();
   const closing = useRef(false);
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const keyboard = useKeyboardState(state => state.isVisible);
@@ -29,21 +30,47 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
   const rest = full ? 0 : Math.round(height * 0.3);
   const top = useSharedValue(rest);
   // Expansion changes the space above the chat, keeping its bottom at the screen edge.
-  // Only an actual downward drag may translate the composer below that edge.
+  // Only a dismissal drag may translate the composer below that edge.
   const pull = useSharedValue(0);
   const duration = reduced ? 0 : 220;
   useEffect(() => {
     top.value = withTiming(rest, { duration });
     pull.value = withTiming(0, { duration });
-  }, [top, pull, rest, duration]);
+  }, [top, pull, rest, duration, focused]);
   const close = () => {
-    if (!focused || closing.current) return;
+    // A notification can push another chat before a gesture reaches the JS thread.
+    if (closing.current || !navigation.isFocused()) return;
     closing.current = true;
     Keyboard.dismiss();
     if (router.canGoBack()) router.back();
     else router.replace("/");
   };
   const expand = () => setExpanded(true);
+  // UIKit pops pushed chats, but not transparent modals. Use the same leading strip here,
+  // leaving Android's system edges and swipes starting on messages alone.
+  const rtl = I18nManager.isRTL;
+  const direction = leadingDirection(rtl);
+  const back = usePanGesture({
+    enabled: Platform.OS === "ios" && focused,
+    hitSlop: edgeStripHitSlop("leading", rtl),
+    maxPointers: 1,
+    activeOffsetX: direction * EDGE_SWIPE.ACTIVATE_X,
+    failOffsetX: -direction * EDGE_SWIPE.FAIL_OPPOSITE_X,
+    failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onUpdate: event => {
+      "worklet";
+      // Follow the sheet's downward dismissal, without resizing the transcript or composer.
+      if (!reduced) pull.value = Math.max(0, direction * event.translationX);
+    },
+    onDeactivate: event => {
+      "worklet";
+      if (!event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, direction, width)) {
+        scheduleOnRN(close);
+      } else {
+        pull.value = withTiming(0, { duration });
+      }
+    },
+  });
   // Drag anywhere on the compact header. The list owns every scroll below it.
   const pan = usePanGesture({
     activeOffsetY: [-10, 10], failOffsetX: [-14, 14],
@@ -93,11 +120,13 @@ export function InboxChatSheet({ children, initiallyExpanded = false }: { childr
     </GestureDetector>
   );
   return (
-    <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, backgroundColor: colors.scrim }}>
-      <Tap accessible={false} onPress={close} sink={1} style={StyleSheet.absoluteFill} />
-      <Animated.View style={[{ flex: 1, overflow: "hidden", backgroundColor: colors.canvas }, sheet]}>
-        {children(height - rest, header)}
-      </Animated.View>
-    </View>
+    <GestureDetector gesture={back}>
+      <View collapsable={false} accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, backgroundColor: colors.scrim }}>
+        <Tap accessible={false} onPress={close} sink={1} style={StyleSheet.absoluteFill} />
+        <Animated.View style={[{ flex: 1, overflow: "hidden", backgroundColor: colors.canvas }, sheet]}>
+          {children(height - rest, header)}
+        </Animated.View>
+      </View>
+    </GestureDetector>
   );
 }

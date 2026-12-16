@@ -471,7 +471,7 @@ Android uses WorkManager while at least one saved widget has scheduled updates. 
 
 ## Notifications and Live Activities
 
-When a notification opens another chat over an Inbox chat sheet, `navigateToChat` opens it expanded with its own header. Close returns to the original sheet. Ordinary chat pages keep the native Back button.
+When a notification opens another chat over an Inbox chat sheet, `navigateToChat` opens it expanded with its own header. Close returns to the original sheet. On iPhone, swipe in from the leading edge of either a compact or expanded chat to do the same. An interrupted swipe keeps the draft and reading position. Swipes starting on messages still reply or show timestamps. Ordinary chat pages use native Back. Android keeps both system back edges.
 
 Phone access and notification registration are independent. With chat relay off, the default push service still delivers generic alerts and Live Activities. The host omits conversation previews even from sealed payloads and keeps the phone's saved preview preference for when the relay is enabled again.
 

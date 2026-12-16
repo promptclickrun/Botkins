@@ -204,7 +204,7 @@ test("edge geometry, hitSlop, commit math, and Android interior band mirror clea
   assert.equal(shouldDismissSheetDown(-100, -900), false);
 });
 
-test("full-screen swipe policy restricts fullScreenGestureEnabled to vertical-only screens and honors Reduce Motion", () => {
+test("native back stays edge-only around horizontal content and honors Reduce Motion", () => {
   // Screens WITH horizontal gestures/scrollers/sliders must stay edge-only.
   for (const horizontalRoute of [
     "chat/[id]",
@@ -249,10 +249,19 @@ test("full-screen swipe policy restricts fullScreenGestureEnabled to vertical-on
     animation: "default",
   });
 
+  for (const route of ["chat/[id]", "main"]) {
+    const pushed = screenSwipeOptions(route, { reduceMotion: false, isIOS: true });
+    assert.equal(pushed.gestureEnabled, true);
+    assert.equal(pushed.fullScreenGestureEnabled, true, "enable the native content pop recognizer");
+    assert.deepEqual(pushed.gestureResponseDistance, { end: EDGE_SWIPE_ZONE }, "keep swipe-to-reply outside the edge");
+    assert.equal(screenSwipeOptions(route, { reduceMotion: false, isIOS: false }).fullScreenGestureEnabled, false);
+    assert.equal(screenSwipeOptions(route, { reduceMotion: false, isSheetOrModal: true }).fullScreenGestureEnabled, false);
+  }
   const reduced = screenSwipeOptions("chat/[id]", { reduceMotion: true, isIOS: true });
   assert.deepEqual(reduced, {
     gestureEnabled: true,
-    fullScreenGestureEnabled: false,
+    fullScreenGestureEnabled: true,
+    gestureResponseDistance: { end: EDGE_SWIPE_ZONE },
     keyboardHandlingEnabled: true,
     animation: "fade",
     animationMatchesGesture: true,
