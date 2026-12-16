@@ -8,7 +8,7 @@
 // - Settings › Teamwork turns it on or off for the whole app; a bot can be kept out of it.
 // - A teammate needs access to the chat's project to be asked there.
 // - A teammate gets only the message written for it, never the chat, and one line saying whose request it is.
-// - A teammate can't ask further teammates, so requests never loop.
+// - Local helpers cannot delegate. Verified cross-host requests can forward only within the hop limit.
 // - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 // - Anything a teammate needs approved is asked in the chat it was called from.
 import { agentOriginOf, bounded, listenChild, recordChildReasoning, turnLive } from "./child-work.mjs";
@@ -20,7 +20,7 @@ import { isGroup } from "./groups.mjs";
 import { externalTeammates, inboxOrigin } from "./external-inbox/tools.mjs";
 import { mentioned } from "./external-inbox/service.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
-import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
+import { OutgoingDispatches, canForwardAsk, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
 import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { requireSequenceAccess, runSequence, sequenceDescription, sequenceParameters } from "./computer-sequence.mjs";
 import { COMPUTER_CONTROL, usesComputerModel } from "./computer-tasks.mjs";
@@ -89,10 +89,11 @@ export class Teamwork {
   brief(bot, chat) {
     const team = this.roster(bot, chat);
     const task = this.ws.active.get(chat.id);
-    const canAsk = !requestOrigin(task, task?.run) && remoteTeamworkAllowed(this.ws, bot, chat, task?.run, task, { teammate: true });
-    const remote = !canAsk ? "" : chat.hostDispatch
-      ? "\nUse list_host_teammates to find bots on another linked computer. Don't send this request back to its source."
-      : "\nlist_host_teammates finds teammates on the owner’s other computers; list_node_hosts lists the node hosts your node_* tools work on. Each node enforces its own policy and approvals.";
+    const nodes = !requestOrigin(task, task?.run) && remoteTeamworkAllowed(this.ws, bot, chat, task?.run, task);
+    const remote = !nodes ? "" : "\n" +
+      (canForwardAsk(chat) ? "list_host_teammates finds teammates on the owner’s other computers; " : "") +
+      "list_node_hosts lists the node hosts your node_* tools work on. Each node enforces its own policy and approvals." +
+      (chat.hostDispatch ? " Don't send requests back to the computer that asked you." : "");
     if (!team.length) return remote;
     return (
       "\n\n## Your team\nYou're " + bot.name + ". Your teammates:\n" + team.map(line).join("\n") +
@@ -115,9 +116,10 @@ export class Teamwork {
   tools(bot, chat, run, task, { catalog = false } = {}) {
     if (!catalog && run?.panelId) return [];
     const team = catalog ? [] : this.roster(bot, chat, task);
-    const remote = !requestOrigin(task, run) && (catalog || remoteTeamworkAllowed(this.ws, bot, chat, run, task, { teammate: true }));
+    const nodes = !requestOrigin(task, run) && (catalog || remoteTeamworkAllowed(this.ws, bot, chat, run, task));
+    const remote = nodes && (catalog || canForwardAsk(chat));
     const outside = catalog ? [] : externalTeammates(this.ws, bot, chat, run, task);
-    if (!catalog && !team.length && !remote && !outside.length) return [];
+    if (!catalog && !team.length && !nodes && !outside.length) return [];
     const localNames = team.map((b) => b.name).join(", ");
     const define = (name, def) => defineTool(name, { family: "teamwork", ...def });
     const tools = [
@@ -133,14 +135,14 @@ export class Teamwork {
           return JSON.stringify(hostId === undefined ? roster : { host: roster.host, bots: roster.bots });
         },
       })] : []),
-      ...(remote && !chat.hostDispatch ? [defineTool("list_node_hosts", {
+      ...(nodes ? [defineTool("list_node_hosts", {
         description: "List the owner's other Botkins hosts and their advertised node capabilities (availability, bots and shared project folders). Pass a host ID to inspect one host.",
         parameters: { type: "object", properties: { host: { type: "string", description: "Optional Botkins host ID." } }, additionalProperties: false },
         handler: async ({ host } = {}) => {
-          requireRemoteTurn(this.ws, bot, chat, run, task);
           const hostId = normalizeHostId(host);
-          const discovered = await peerCapabilities(this.ws.teamworkPeers, hostId);
-          requireRemoteTurn(this.ws, bot, chat, run, task);
+          requireRemoteTurn(this.ws, bot, chat, run, task, { hostId });
+          const discovered = await peerCapabilities(this.ws.teamworkPeers, hostId, chat.hostDispatch ? chat.sourceHostId : undefined);
+          requireRemoteTurn(this.ws, bot, chat, run, task, { hostId });
           if (hostId === undefined) return JSON.stringify(discovered);
           return JSON.stringify({
             host: discovered.host,
@@ -375,7 +377,7 @@ export class Teamwork {
         description: `On a node host with computer.step, use tokens from node_computer_observe. ${sequenceDescription}`,
         parameters: sequenceParameters(true),
         handler: ({ host, ...args }, invocation) => this.ws.computerUse.withControl(invocation?.[COMPUTER_CONTROL]?.signal ?? task.signal, async signal => {
-          requireRemoteTurn(this.ws, bot, chat, run, task);
+          requireRemoteTurn(this.ws, bot, chat, run, task, { hostId: normalizeHostId(host) });
           if (typeof host !== "string" || !host.trim()) throw new Error("Choose a node host ID from list_node_hosts.");
           // Resolve once. The same identity pin must hold for every single-step job.
           const discovered = invocation?.[COMPUTER_CONTROL]?.peer ?? await peerCapabilities(this.ws.teamworkPeers, host.trim());
@@ -442,7 +444,7 @@ export class Teamwork {
         handler: (args, invocation) => this.runNodeOperation(chat, bot, run, task, "node.notify", args ?? {}, invocation, "node_notify"),
       })] : []),
       ...this.work.tools(bot, chat, run, task, catalog),
-      define("ask_teammate", {
+      ...(catalog || remote || team.length || outside.length ? [define("ask_teammate", {
         description:
           (run?.inbox ? "Ask a local teammate by @name. " : chat.hostDispatch ? "Ask a teammate and wait for their reply. " : "Ask a teammate and wait up to four minutes. If they need longer, their reply comes back to this chat. ") + (localNames ? "Local teammates: " + localNames + ". " : "") +
           (outside.length ? "External teammates (use @name, reply arrives later): " + outside.map(p => "@" + p.profile.name).join(", ") + ". " : "") +
@@ -469,7 +471,7 @@ export class Teamwork {
           additionalProperties: false,
         },
         handler: (args, invocation) => this.ask(chat, bot, run, task, args ?? {}, invocation),
-      }),
+      })] : []),
     ].map((t) => (t.family ? t : { ...t, family: "teamwork" }));
     return this.ws.computerUse?.sessions?.tools({bot,chat,run,task},tools,{catalog,remote:true}) ?? tools;
   }
@@ -702,14 +704,14 @@ export class Teamwork {
     const { host, project, path: relPath = "" } = rawArgs;
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
-    requireRemoteTurn(this.ws, bot, chat, run, task);
     const hostId = typeof host === "string" ? host.trim() : "";
+    requireRemoteTurn(this.ws, bot, chat, run, task, { hostId });
     const projectId = typeof project === "string" ? project.trim() : "";
     if (!hostId) throw new Error("Choose a node host ID from list_node_hosts.");
     if (!projectId) throw new Error("Choose a shared project ID from list_node_hosts.");
     if (relPath !== undefined && typeof relPath !== "string") throw new Error("Subfolder path must be text.");
     const discovered = await peerCapabilities(this.ws.teamworkPeers, hostId);
-    requireRemoteTurn(this.ws, bot, chat, run, task);
+    requireRemoteTurn(this.ws, bot, chat, run, task, { hostId });
     if (discovered.unavailable || !discovered.online) {
       throw new Error(discovered.host.name + " is currently unavailable.");
     }
@@ -779,13 +781,13 @@ export class Teamwork {
     signal?.throwIfAborted();
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
-    requireRemoteTurn(this.ws, bot, chat, run, task);
     const { host, ...rest } = args;
     const hostId = typeof host === "string" ? host.trim() : "";
+    requireRemoteTurn(this.ws, bot, chat, run, task, { hostId });
     if (!hostId) throw new Error("Choose a node host ID from list_node_hosts.");
     const discovered = pinned ?? await peerCapabilities(this.ws.teamworkPeers, hostId);
     signal?.throwIfAborted();
-    requireRemoteTurn(this.ws, bot, chat, run, task);
+    requireRemoteTurn(this.ws, bot, chat, run, task, { hostId });
     if (discovered.unavailable || !discovered.online) {
       throw new Error(discovered.host.name + " is currently unavailable.");
     }

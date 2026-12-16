@@ -1,7 +1,8 @@
-// Two real Link listeners, two workspaces and a separately paired approval device.
+// Real Link listeners, independent workspaces and a separately paired approval device.
 // Only the hosted profile directory and model providers are replaced by test doubles.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { LinkHost } from "../desktop/link/server.mjs";
@@ -123,9 +124,9 @@ test("the destination can ask its local teammate and run a subagent with only on
   }
 });
 
-test("verified asks may reach a third computer once, without bouncing or authorizing node tools", { timeout: 15000 }, async t => {
+test("the teammate hop limit stops further asks but still allows independent node discovery", { timeout: 15000 }, async t => {
   const directory = [];
-  let others, bounce, overLimit;
+  let others, bounce, overLimit, nodes;
   const ask = async (session, host, message) => JSON.parse(await session.tool("ask_teammate", { host, teammate: "scout", message })).reply;
   const a = await computer(t, "Laptop", directory, async (_id, _options, session) => {
     return { data: { content: await ask(session, b.row.serverId, "Check with Studio") } };
@@ -137,6 +138,7 @@ test("verified asks may reach a third computer once, without bouncing or authori
   });
   const c = await computer(t, "Build", directory, async (_id, _options, session) => {
     overLimit = await ask(session, a.row.serverId, "Third hop").catch(e => e.message);
+    nodes = JSON.parse(await session.tool("list_node_hosts", {})).hosts;
     return { data: { content: "Build checked" } };
   });
   const chat = a.workspace.mainChat("pip");
@@ -145,12 +147,81 @@ test("verified asks may reach a third computer once, without bouncing or authori
   assert.deepEqual(others.map(host => host.serverId), [c.row.serverId]);
   assert.match(bounce, /cannot go back/);
   assert.match(overLimit, /cross-host limit/);
+  assert.deepEqual(nodes.map(host => host.serverId), [a.row.serverId]);
   for (const computer of [a, b, c]) assert.equal(computer.log.sent.length, 1);
   for (const computer of [b, c]) {
     const [session] = computer.log.sessions.values();
-    assert.ok(!session.toolNames().includes("list_node_hosts"));
+    for (const name of ["list_node_hosts", "list_node_files", "node_stat_file", "node_read_file", "node_write_file"]) {
+      assert.ok(session.toolNames().includes(name), name);
+    }
     assert.ok(session.toolNames().includes("ask_teammate"));
     assert.equal(computer.workspace.teamwork.outgoing.pending.size, 0);
+  }
+});
+
+test("a dispatched teammate discovers a third host and returns node_stat_file only after owner approval", { timeout: 15000 }, async t => {
+  const directory = [];
+  const node = await computer(t, "Build", directory, async () => { throw new Error("A file operation must not start a turn."); });
+  node.workspace.nodeHost.setup({ name: "Build" });
+  node.workspace.setPreferences({ approval: "ask" });
+  const folder = tempDir(t);
+  writeFileSync(join(folder, "build.txt"), "ready");
+  const project = node.workspace.projects.create({ name: "Output", folder });
+  node.workspace.nodeHost.shareProject(project, true);
+  const seen = {};
+  const b = await computer(t, "Studio", directory, async (_id, _options, session) => {
+    seen.hosts = JSON.parse(await session.tool("list_node_hosts", {})).hosts;
+    const [build] = seen.hosts;
+    const args = { host: build.serverId, project: build.projects[0].id, path: "build.txt" };
+    seen.detail = JSON.parse(await session.tool("list_node_hosts", { host: args.host }));
+    seen.back = await session.tool("node_stat_file", { ...args, host: a.row.serverId }).catch(e => e.message);
+    seen.backList = await session.tool("list_node_hosts", { host: a.row.serverId }).catch(e => e.message);
+    const stat = JSON.parse(await session.tool("node_stat_file", args));
+    seen.list = await session.tool("list_node_files", { host: args.host, project: args.project }).catch(e => e.message);
+    return { data: { content: `${stat.type}: ${stat.size} bytes` } };
+  });
+  b.workspace.setPreferences({ approval: "ask", toolLoading: "always" });
+  const a = await computer(t, "Laptop", directory, async (_id, _options, session) => {
+    const { reply } = JSON.parse(await session.tool("ask_teammate", { host: b.row.serverId, teammate: "scout", message: "Check the build size" }));
+    return { data: { content: reply } };
+  });
+  a.workspace.setPreferences({ approval: "all" });
+  const chat = a.workspace.mainChat("pip");
+  const requested = Promise.withResolvers();
+  b.workspace.events.once("request", requested.resolve);
+  const turn = a.workspace.send(chat, "Ask Studio");
+  try {
+    const outcome = await Promise.race([turn.then(() => "finished"), requested.promise]);
+    assert.notEqual(outcome, "finished", "the node operation must wait for a decision on Studio");
+    assert.deepEqual(seen.hosts.map(h => h.serverId), [node.row.serverId]);
+    assert.equal(seen.detail.host.serverId, node.row.serverId);
+    assert.match(seen.back, /cannot go back/);
+    assert.match(seen.backList, /cannot go back/);
+    assert.ok(outcome.nodeAsk && outcome.ownerOnly);
+    assert.equal(outcome.botId, "scout");
+    assert.equal(outcome.targetHostName, "Build");
+    assert.equal(b.workspace.chat(outcome.chatId).hostDispatch, true);
+    assert.deepEqual(a.workspace.interactions.snapshot(), []);
+    assert.deepEqual(node.workspace.interactions.snapshot(), []);
+    const listing = Promise.withResolvers();
+    b.workspace.events.once("request", listing.resolve);
+    b.workspace.interactions.respond(outcome.id, { action: "approve" });
+    const next = await Promise.race([turn.then(() => null), listing.promise]);
+    assert.ok(next?.nodeAsk && next.ownerOnly, "the stat must not authorize an independent folder listing");
+    assert.notEqual(next.nodeAsk, outcome.nodeAsk);
+    assert.equal(next.chatId, outcome.chatId);
+    b.workspace.interactions.respond(next.id, { action: "deny" });
+    await turn;
+    assert.match(seen.list, /declined/);
+    assert.equal(a.workspace.chat(chat).messages.at(-1).text, "file: 5 bytes");
+    assert.equal(node.log.sent.length, 0);
+    assert.equal(b.workspace.teamwork.outgoing.pending.size, 0);
+    assert.deepEqual(b.workspace.interactions.snapshot(), []);
+    const [session] = b.log.sessions.values();
+    await assert.rejects(session.tool("list_node_hosts", {}), /no longer active|turn has ended/i);
+  } finally {
+    b.workspace.hostDispatch.close();
+    await a.workspace.stop(chat);
   }
 });
 
