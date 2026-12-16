@@ -119,7 +119,8 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
   const [focus, setFocus] = useState<string>();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ query: string; top: string; items: FoundItem[]; notes: string[] } | { query: string; top: string; error: string } | null>(null);
-  const [open, setOpen] = useState<{ path: string; name: string; artifact?: Artifact; error?: string } | null>(null);
+  const [open, setOpen] = useState<{ path: string; name: string } | null>(null);
+  const [checked, setChecked] = useState<{ artifact?: Artifact; error?: string }>();
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const [placesMenu, setPlacesMenu] = useState<{ x: number; y: number } | null>(null);
   const [tries, setTries] = useState(0);
@@ -295,12 +296,19 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
 
   const openFile = (path: string, name: string) => {
     setFocus(path);
+    setChecked(undefined);
     setOpen({ path, name });
-    api["artifacts.read"](scopedFileId(chat.id, path), { length: 1 }).then(
-      (chunk) => setOpen((now) => (now?.path === path ? { path, name, artifact: chunk.artifact } : now)),
-      (e: unknown) => setOpen((now) => (now?.path === path ? { path, name, error: errorText(e) } : now)),
-    );
   };
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    api["artifacts.read"](scopedFileId(chat.id, open.path), { length: 1 }).then(
+      (chunk) => live && setChecked({ artifact: chunk.artifact }),
+      (e: unknown) => live && setChecked({ error: errorText(e) }),
+    );
+    return () => { live = false; };
+  }, [open, api, chat.id, state.artifacts?.revision]);
 
   const activate = (row: TreeRow) => {
     if (row.type === "note") return;
@@ -567,7 +575,7 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
               <X size={14} aria-hidden="true" />
             </button>
           </div>
-          <div className="files-preview-body">{open.error ? <p className="files-note error">{open.error}</p> : open.artifact ? preview(open.artifact) : <LoadingGrid compact label={"Loading " + open.name} />}</div>
+          <div className="files-preview-body">{checked?.error ? <p className="files-note error">{checked.error}</p> : checked?.artifact ? preview(checked.artifact) : <LoadingGrid compact label={"Loading " + open.name} />}</div>
         </div>
       )}
       {menu && (

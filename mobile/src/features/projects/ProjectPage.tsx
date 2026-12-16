@@ -238,6 +238,7 @@ export function ProjectIndex({ project }: { project: Project }) {
   const readFiles = focused && online && synced && !member && !editing && view === "Files";
   const [artifacts, setArtifacts] = useState<Artifact[]>();
   const artifactIds = (project.artifacts ?? []).join(" ");
+  const artifactRevision = useApp((state) => readFiles ? state.parts.revs?.artifacts : undefined);
   useEffect(() => {
     setArtifacts(undefined);
     if (!artifactsOn || !readFiles || !artifactIds) return;
@@ -248,7 +249,7 @@ export function ProjectIndex({ project }: { project: Project }) {
     return () => {
       active = false;
     };
-  }, [artifactsOn, readFiles, project.id, artifactIds]);
+  }, [artifactsOn, readFiles, project.id, artifactIds, artifactRevision]);
 
   const [gitState, setGitState] = useState<{ repo: boolean; changed: number }>();
   useEffect(() => {

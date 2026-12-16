@@ -130,7 +130,6 @@ function ExpoNativeVideo({
 }
 
 function WebViewVideo({
-  id,
   uri,
   name,
   active = true,
@@ -144,8 +143,7 @@ function WebViewVideo({
   useEffect(() => {
     if (!active) return;
     try {
-      const safeId = id.replace(/[^\w.-]/g, "_").slice(0, 64) || "video";
-      const html = new File(shelf(), `player-${safeId}.html`);
+      const html = new File(new File(uri).parentDirectory, "player.html");
       const auto = autoPlay ? " autoplay" : "";
       const tag = `<video controls playsinline${auto} preload="metadata" src="${escapeHtml(uri)}"></video>`;
       html.create({ overwrite: true });
@@ -162,7 +160,7 @@ function WebViewVideo({
     } catch {
       setPage({ uri, for: uri });
     }
-  }, [active, uri, id, autoPlay, backgroundColor]);
+  }, [active, uri, autoPlay, backgroundColor]);
 
   const source = page?.for === uri ? page.uri : undefined;
   if (!source) {

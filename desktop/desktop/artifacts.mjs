@@ -132,7 +132,7 @@ export class Artifacts {
     const chat = chatId && this.chat(chatId);
     if (chatId && (!chat || !belongs(chat, botId))) return null;
     let row = this.byPath.get(info.path)?.find((r) => r.botId === botId && r.chatId === chatId && r.source === source && r.messageIndex === messageIndex);
-    if (row && row.identity === info.identity && row.time === time && row.url === url && row.title === title) return this.describe(row, info);
+    if (row && row.identity === info.identity && row.version === info.version && row.time === time && row.url === url && row.title === title) return this.describe(row, info);
     if (!row) {
       row = { id: randomUUID(), botId, ...(chatId && { chatId }), ...(Number.isInteger(messageIndex) && { messageIndex }), source };
       this.rows.push(row);

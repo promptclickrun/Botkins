@@ -347,6 +347,8 @@ export type Artifact = {
   kind: ArtifactKind;
   mime: string;
   size: number | null;
+  /** Current file version, independent of the message time. Absent on older hosts. */
+  version?: string;
   time: number;
   source: ArtifactSource;
   /** External URL for published Claude artifacts (private on claude.ai). */
@@ -2336,7 +2338,7 @@ declare global {
       "link.chat.typing": (chatId: string, typing: boolean) => Promise<null>;
       "artifacts.thumbnail": (id: string, options?: { size?: number }) => Promise<{ data: string; mime: string } | null>;
       "artifacts.resolve": (input: { chatId: string; paths: string[] }) => Promise<{ items: (Artifact | null)[] }>;
-      inspectChatPaths(paths: string[]): Promise<({ path: string; kind: ArtifactKind; name: string; mime: string; size: number | null } | null)[]>;
+      inspectChatPaths(paths: string[]): Promise<(Pick<Artifact, "path" | "kind" | "name" | "mime" | "size" | "version"> | null)[]>;
       openChatPath(path: string, action: "open" | "reveal"): Promise<void>;
       artifactMessagePage(chatId: string, index: number): Promise<{ from: number; messages: Message[] } | null>;
       thumbnailChatPath(path: string, size?: number): Promise<{ data: string; mime: string } | null>;

@@ -21,6 +21,7 @@ export function ProjectArtifactsContent({ project }: { project: Project }) {
   const allBots = useBots();
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const ids = (project.artifacts ?? []).join(" ");
+  const revision = useApp((state) => state.parts.revs?.artifacts);
   const [items, setItems] = useState<Artifact[]>();
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -35,7 +36,7 @@ export function ProjectArtifactsContent({ project }: { project: Project }) {
     return () => {
       live = false;
     };
-  }, [capable, online, project.id, ids]);
+  }, [capable, online, project.id, ids, revision]);
 
   const openAttach = () => router.push({ pathname: "/projects/attach", params: { id: project.id } });
   const confirmRemoveArtifact = (artifact: Artifact) => {

@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import { ChevronLeft, ChevronRight, Download, ExternalLink, File as FileIcon, FileAudio, FileImage, FileVideo, Folder, Maximize2, Play } from "lucide-react";
 import { claimActiveMedia, releaseActiveMedia } from "./activeMedia";
 import { isGif } from "./shared/chatGif";
+import { loadPictureUrl, loadThumbnailUrl, mediaKey } from "./artifactUrls";
 import { GifPlayer } from "./GifPlayer";
 import { ChatFileContext, type ChatFiles, type MediaGalleryItem } from "./ChatFileLink";
 import { isPicture, isVisualMedia, readsWhole, visualMediaFromFound } from "./mediaParts";
@@ -12,64 +13,6 @@ import type { Artifact, Message } from "./types";
 
 export const formatMediaSize = (size: number | null) =>
   size == null ? "" : size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${Math.round(size / 102.4) / 10} KB` : `${Math.round(size / 104857.6) / 10} MB`;
-
-/** Reads an image file in parts (indexed artifact or local path) into a blob URL. */
-async function wholePicture(item: Artifact, local = false) {
-  const chunks: Uint8Array[] = [];
-  let offset = 0;
-  let total = 0;
-  const limit = item.size ?? 0;
-  while (total < limit) {
-    const length = Math.min(512 * 1024, limit - total);
-    const reply = local
-      ? await window.botkins.previewChatPath(item.path, { offset, length })
-      : await window.botkins["artifacts.read"](item.id, { offset, length });
-    const bytes = Uint8Array.from(atob(reply.data), (character) => character.charCodeAt(0));
-    chunks.push(bytes);
-    total += bytes.byteLength;
-    if (!bytes.byteLength || reply.nextOffset == null || reply.nextOffset <= offset) break;
-    offset = reply.nextOffset;
-  }
-  if (!total) throw new Error("Empty picture.");
-  return URL.createObjectURL(new Blob(chunks as BlobPart[], { type: item.mime }));
-}
-
-/** Reads a thumbnail data URL for an image or video (indexed artifact or local path). */
-async function smallPicture(item: Artifact, local = false, size = 512) {
-  const image = local
-    ? await window.botkins.thumbnailChatPath(item.path, size)
-    : await window.botkins["artifacts.thumbnail"](item.id, { size });
-  return image ? `data:${image.mime};base64,${image.data}` : null;
-}
-
-// Keep recently loaded media URLs cached so re-renders and swiping don't re-read files.
-const KEPT = 64;
-const held = new Map<string, Promise<string | null>>();
-function cachedUrl(key: string, read: () => Promise<string | null>) {
-  let wait = held.get(key);
-  if (wait) held.delete(key);
-  else {
-    wait = read().catch(() => null);
-    void wait.then((url) => { if (!url && held.get(key) === wait) held.delete(key); });
-  }
-  held.set(key, wait);
-  for (const [old, gone] of held) {
-    if (held.size <= KEPT) break;
-    held.delete(old);
-    void gone.then((url) => { if (url?.startsWith("blob:")) URL.revokeObjectURL(url); });
-  }
-  return wait;
-}
-
-export function loadPictureUrl(item: Artifact, host: string, local = false, whole = true) {
-  const key = [host, local ? "local" : "art", item.id, item.size, item.time, whole ? "whole" : "small"].join("\u0000");
-  return cachedUrl(key, () => whole ? wholePicture(item, local) : smallPicture(item, local, 512));
-}
-
-export function loadThumbnailUrl(item: Artifact, host: string, local = false, size = 512) {
-  const key = [host, local ? "local" : "art", item.id, item.size, item.time, "thumb", size].join("\u0000");
-  return cachedUrl(key, () => smallPicture(item, local, size));
-}
 
 function Chip({ item, open }: { item: Artifact; open: () => void }) {
   const Icon = item.kind === "image" ? FileImage : item.kind === "video" ? FileVideo : item.kind === "audio" ? FileAudio : FileIcon;
@@ -86,7 +29,7 @@ function Chip({ item, open }: { item: Artifact; open: () => void }) {
 }
 
 function PictureIn({ item, host, local = false, open }: { item: Artifact; host: string; local?: boolean; open: () => void }) {
-  const key = [host, local ? "local" : "art", item.id, item.size, item.time].join("\u0000");
+  const key = mediaKey(item, host, local);
   const [step, setStep] = useState<"whole" | "small">(readsWhole(item) ? "whole" : "small");
   const [shown, setShown] = useState<{ key: string; url: string | null }>();
   useEffect(() => {
@@ -117,7 +60,7 @@ function PictureIn({ item, host, local = false, open }: { item: Artifact; host: 
 
 /** Opens a byte-range media stream handle (`botkins-app://media-*`) for an inline video when requested. */
 function useInlineVideoStream(item: Artifact, host: string, local: boolean, enabled: boolean) {
-  const key = [host, local ? "local" : "art", item.id, item.size, item.time].join("\u0000");
+  const key = mediaKey(item, host, local);
   const [state, setState] = useState<{ key: string; url: string | null; loading: boolean; error: string }>({
     key: "",
     url: null,
@@ -224,7 +167,7 @@ function VideoIn({
   remote?: boolean;
   open: () => void;
 }) {
-  const key = [host, local ? "local" : "art", item.id, item.size, item.time].join("\u0000");
+  const key = mediaKey(item, host, local);
   const shellRef = useRef<HTMLSpanElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [poster, setPoster] = useState<{ key: string; url: string | null }>();
@@ -373,7 +316,7 @@ function CarouselSlide({
   open: () => void;
 }) {
   const { item, local = false } = entry;
-  const key = [host, local ? "local" : "art", item.id, item.size, item.time].join("\u0000");
+  const key = mediaKey(item, host, local);
   const isVideo = item.kind === "video";
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [step, setStep] = useState<"whole" | "small">(!isVideo && readsWhole(item) ? "whole" : "small");

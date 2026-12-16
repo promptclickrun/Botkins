@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -41,6 +41,18 @@ test("media previews serve seek ranges and stop reading when closed", async () =
   assert.equal(media.response(request("bytes=3000000-")).status, 416);
   media.close(url);
   assert.equal(media.response(request("bytes=0-")).status, 404);
+});
+
+test("an open video stream cannot splice in ranges from a same-size replacement", async () => {
+  const media = new ArtifactMedia("botkins-app");
+  let version = "old";
+  const url = media.add("video/mp4", 4, (offset, length) => ({
+    artifact: { size: 4, version }, data: Buffer.alloc(length, 1).toString("base64"), offset,
+  }), version);
+  const range = (start) => media.response(new Request(url, { headers: { Range: `bytes=${start}-${start + 1}` } })).arrayBuffer();
+  assert.equal((await range(0)).byteLength, 2);
+  version = "new";
+  await assert.rejects(range(2), /changed/);
 });
 
 test("media previews normalize m4v/codec MIME types and preserve active handles via LRU up to 64 entries", async () => {
@@ -115,6 +127,40 @@ test("artifact provenance survives a restart, filters by bot, chat and media, an
   rmSync(image);
   assert.deepEqual(after.list({ botId: "pip" }).items.map((i) => i.name), ["brief.pdf"]);
   assert.throws(() => after.read(image));
+});
+
+test("file versions follow the bytes, not the message or the artifact id", (t) => {
+  const { index, put } = fixture(t);
+  const path = put("form.pdf", "first");
+  utimesSync(path, 1000, 1000);
+  const direct = index.read(path).artifact;
+  assert.equal(typeof direct.version, "string");
+  chmodSync(path, 0o400);
+  assert.equal(index.read(path).artifact.version, direct.version, "metadata changes do not invalidate file contents");
+  chmodSync(path, 0o600);
+  const context = { botId: "pip", chatId: "a", messageIndex: 1, source: "media", time: 10 };
+  const sent = index.record(path, context);
+  assert.notEqual(sent.id, direct.id);
+  assert.equal(sent.version, direct.version);
+  const revision = index.revision;
+  index.record(path, context);
+  assert.equal(index.revision, revision, "revisiting unchanged media is a no-op");
+
+  put("form.pdf", "other");
+  utimesSync(path, 2000, 2000);
+  const next = index.read(sent.id);
+  assert.equal(Buffer.from(next.data, "base64").toString(), "other");
+  assert.equal(next.artifact.time, sent.time);
+  assert.equal(next.artifact.size, sent.size);
+  assert.notEqual(next.artifact.version, sent.version);
+  assert.equal(index.list({ botId: "pip" }).items[0].version, next.artifact.version);
+  assert.equal(index.resolve({ chatId: "a", paths: [path] }).items[0].version, next.artifact.version);
+  assert.equal(index.record(path, context).version, next.artifact.version);
+  assert.ok(index.revision > revision, "a rewritten interim attachment notifies clients");
+  const resent = index.record(path, { ...context, messageIndex: 2, time: 20 });
+  assert.notEqual(resent.id, sent.id);
+  assert.equal(resent.version, next.artifact.version);
+  assert.equal(index.read(path).artifact.version, resent.version);
 });
 
 test("a team member opens the uploads and MEDIA: files of chats they are in, and nothing else", (t) => {
@@ -337,6 +383,12 @@ test("a paired client pages and reads indexed artifacts over the link", async (t
     const missingFile = join(dir, "missing-doc.txt");
     const resolved = await phone.call("artifacts.resolve", { chatId, paths: [item.path, outsideFile, missingFile] });
     assert.deepEqual(resolved.items.map((i) => i?.id ?? null), [item.id, realpathSync(outsideFile), null]);
+    assert.equal(resolved.items[0].version, page.items[0].version);
+    writeFileSync(item.path, "world");
+    utimesSync(item.path, 1000, 1000);
+    const changed = await phone.call("artifacts.read", item.id);
+    assert.equal(Buffer.from(changed.data, "base64").toString(), "world");
+    assert.notEqual(changed.artifact.version, page.items[0].version);
     assert.equal(Buffer.from((await phone.call("artifacts.read", outsideFile)).data, "base64").toString(), "readable anywhere");
     await assert.rejects(phone.call("artifacts.read", missingFile), /unavailable/);
     await assert.rejects(phone.call("openChatPath", item.path, "open"));

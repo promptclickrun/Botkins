@@ -26,7 +26,7 @@ export async function copyArtifact(read, destination) {
     let reply = first;
     let offset = 0;
     for (;;) {
-      if (reply.offset !== offset || reply.artifact?.size !== artifact.size) throw new Error("The file changed. Try again.");
+      if (reply.offset !== offset || reply.artifact?.size !== artifact.size || reply.artifact?.version !== artifact.version) throw new Error("The file changed. Try again.");
       const bytes = Buffer.from(reply.data ?? "", "base64");
       if (bytes.length) await file.write(bytes);
       offset += bytes.length;

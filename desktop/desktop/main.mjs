@@ -1178,11 +1178,11 @@ else
           if (remote.inUse()) throw new Error("Choose an artifact on the paired computer.");
           const info = fileDetails(localPath);
           if (!info) throw new Error("This file is unavailable.");
-          return artifactMedia.add(info.mime, info.size, (offset, length) => chunk(info, publicFile(info), { offset, length }));
+          return artifactMedia.add(info.mime, info.size, (offset, length) => chunk(info, publicFile(info), { offset, length }), info.version);
         }
         const read = await artifactReader(id);
         const { artifact } = await read(0, 1);
-        return artifactMedia.add(artifact.mime, artifact.size, read);
+        return artifactMedia.add(artifact.mime, artifact.size, read, artifact.version);
       },
       closeArtifactMedia: (url) => artifactMedia.close(url),
       // An HTML file's preview: its page, read by the window, drawn in a view's sandbox (frames.mjs FilePages).
