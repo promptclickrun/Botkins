@@ -8,7 +8,7 @@ import { inboxDay } from "../../../desktop/src/shared/inboxUpdates";
 import { activityLabel, type AvatarState, botActivity, chatActivity } from "./sessionActivity";
 import type { QuietLive } from "./store";
 import type { HomeWidget } from "../../../desktop/src/shared/homeWidgets";
-import { widgetArtwork } from "../../../desktop/src/shared/widgetPreview";
+import { widgetArtwork, widgetSizes } from "../../../desktop/src/shared/widgetPreview";
 
 /** A Botkin as a widget draws it. `state` is the avatar's state (sessionActivity.ts); `label` its words, else the role. */
 export type WidgetBot = {
@@ -245,7 +245,13 @@ export function nativeWidget(widget: HomeWidget): HomeWidget {
   const cached = drawings.get(widget);
   if (cached) return cached;
   const { icon, iconPaths, ...rest } = widget;
-  const drawn = { ...rest, art: widgetArtwork(widget) };
+  // The launcher can resize an installed widget without synchronizing with the host again.
+  // Keep the legacy size at the root. Each additional drawing is composed once per source object.
+  const art = widgetArtwork(widget)!;
+  for (const { value: size } of widgetSizes) {
+    if (size !== widget.size) art[size] = widgetArtwork(widget, { ...widget, size });
+  }
+  const drawn = { ...rest, art };
   drawings.set(widget, drawn);
   return drawn;
 }

@@ -152,6 +152,12 @@ With `widget-icons-v1`, `options.icon` can select a local Phosphor icon by `name
 
 Only owners receive the `homeWidgets` part. Each row has the card `id`, `chatId`, `updatedAt` in milliseconds, the saved display options, `kind`, optional `source` label and `items`. The host keeps the routine and tool access. A connected refresh can change the items of that widget only. The phone writes display data after an authenticated sync, keyed by computer and widget, without refresh instructions. The launcher controls size and update delivery. Local scores stay on the phone.
 
+`forecast` uses a `unit` of `°C` or `°F` and up to ten daily rows with `label`, `condition`, `low` and `high`. The first row can include a current `value`. `progress` has a positive `goal` and a `shape` (`ring`, `bar` or `marks`). As with `metric`, the first number is the headline and the rest form a series in chronological order. `unit` is optional for those two kinds. The host keeps these fields fixed on refresh. They are display data, never save options. New drafts without a style or art use adaptive Ink (`adaptive: true`, `style: "ink"` for older clients).
+
+`art.small`, `art.medium`, `art.large`, `art.extraLarge` and `art.tall` are optional, independent scenes. Missing families use the root scene. The host checks all scenes against one artwork budget. A single saved widget can back several installed sizes. The phone prepares the icon for each family and the native view selects the scene and text inset together at display time. Clients that predate these additions can still read the root scene and ordinary chat blocks.
+
+`widget-layouts-v1` lets the editor send `extraLarge` or `tall` as the `size` setting to `chat.saveWidget`. For older clients, the host returns `size: "large"` plus `tabletSize` with the exact preference. Saving a phone size clears `tabletSize`. The installed family always wins. WidgetKit offers tall on supported iPadOS 27 and later surfaces. The preview tabs never write settings.
+
 ## Profile-bound Link enrollment (`profile-v1`)
 
 A signed-in Botkins profile may bind a host to one existing Link principal, then enroll more

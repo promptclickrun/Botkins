@@ -12,7 +12,8 @@ export type ArtLayer = Common & (
   | { type: "text"; text: string; x: number; y: number; size: number; weight?: "regular" | "bold" }
   | { type: "ring"; cx: number; cy: number; r: number; value?: number; max: number; bind?: "first"; track?: string }
 );
-export type WidgetArt = {
+export type WidgetArt = ArtScene & Partial<Record<"small" | "medium" | "large" | "extraLarge" | "tall", ArtScene>>;
+type ArtScene = {
   palette?: { bg: string; fg: string; accent: string };
   background?: ArtPaint;
   box: [number, number];
@@ -23,7 +24,7 @@ export type WidgetArt = {
 };
 
 import { artLayout } from "./generated/widget-geometry.mjs";
-export { artLayout };
+export { artLayout, sceneForSize } from "./generated/widget-geometry.mjs";
 
 /** A gradient's ends in the shape's bounding box (0 to 1): 0° runs left to right, 90° top to bottom. */
 export function gradientEnds(angle: number) {
@@ -65,6 +66,7 @@ const COLOR = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const D = /^[MLCQZ0-9 .eE+-]*$/;
 const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? +n.toFixed(4) : 0);
 const hex = (c: unknown) => (typeof c === "string" && COLOR.test(c) ? c : "#000000");
+export { hex as svgColor };
 // A #rrggbbaa color as SVG attributes, so every renderer reads it the same way.
 function solid(raw: string, prefix: string) {
   const color = hex(raw);

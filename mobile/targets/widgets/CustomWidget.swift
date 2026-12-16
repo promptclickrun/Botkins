@@ -163,6 +163,14 @@ struct CustomProvider: AppIntentTimelineProvider {
 
 @available(iOS 17.0, *)
 struct CustomWidget: Widget {
+  static var families: [WidgetFamily] {
+    var result: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge]
+    #if compiler(>=6.4)
+    if #available(iOS 27.0, *) { result.append(.systemExtraLargePortrait) }
+    #endif
+    return result
+  }
+
   nonisolated static let kind = "BotkinsCustom"
   var body: some WidgetConfiguration {
     AppIntentConfiguration(kind: Self.kind, intent: CustomConfiguration.self, provider: CustomProvider()) { entry in
@@ -170,6 +178,7 @@ struct CustomWidget: Widget {
     }
     .configurationDisplayName("Custom")
     .description("Choose a widget you saved in a Botkins chat.")
-    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    .contentMarginsDisabled()
+    .supportedFamilies(Self.families)
   }
 }

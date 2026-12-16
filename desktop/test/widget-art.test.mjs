@@ -82,8 +82,9 @@ test("the preview SVG holds only drawing elements and follows the widget's own n
   assert.equal(ringShare(art.layers[0], undefined), 0);
   assert.equal(ringArc(0, 0, 10, 0), "");
   assert.match(ringArc(0, 0, 10, 0.5), / 0 0 1 /);
-  // cover fills the widget; contain shows the whole box; anchor keeps the focal side in view.
-  assert.deepEqual(artLayout({ ...art, fit: "cover", anchor: "right" }, 170, 170), { scale: 170 / 160, x: 170 - 340 * 170 / 160, y: 0 });
+  // Unreserved cover still crops to the requested anchor. Reserved subjects stay beside the text.
+  assert.deepEqual(artLayout({ ...art, reserve: undefined, fit: "cover", anchor: "right" }, 170, 170), { scale: 170 / 160, x: 170 - 340 * 170 / 160, y: 0 });
+  assert.deepEqual(artLayout({ ...art, fit: "cover", anchor: "right" }, 170, 170), { scale: 0.5, x: 0, y: 45 });
   assert.equal(artLayout({ ...art, fit: "contain", anchor: "center" }, 170, 170).scale, 0.5);
   const text = artSvg(normalizeArt({ layers: [{ type: "text", text: "<script>", x: 0, y: 0, size: 9 }] }, "list"), 10, 10);
   assert.match(text, />&#60;script&#62;</, "glyph text is escaped, never markup");
@@ -159,7 +160,7 @@ test("a named icon resolves to local paths and never accepts arbitrary drawing d
   assert.deepEqual(cleared.art, saved.art);
 });
 
-test("render_widget and size-only saves budget the placed icon and text reserve before publishing", async t => {
+test("render_widget and icon edits budget every installed size before publishing", async t => {
   const ws = new Workspace(join(tempDir(t), "data"), fakeClient().client, () => {});
   const bot = ws.bot("pip");
   const chat = ws.chat(ws.createChat(bot.id));
@@ -181,12 +182,10 @@ test("render_widget and size-only saves budget the placed icon and text reserve 
   await render.handler({ ...input, art: art(87) });
   const [card] = run.cards;
   const save = changes => ws.panels.widgets.save(chat.id, card.id, { ...widgetOptions(card.widget), ...changes }, "owner");
-  save({ icon });
-  const [saved] = ws.snapshot().homeWidgets;
-  assert.ok(Buffer.byteLength(JSON.stringify(widgetArtwork(saved))) <= ART_LIMITS.bytes);
-  assert.ok(Buffer.byteLength(JSON.stringify(widgetArtwork(saved, { ...saved, size: "large" }))) > ART_LIMITS.bytes);
-  assert.throws(() => save({ size: "large" }), /12 KB/);
-  assert.deepEqual(ws.snapshot().homeWidgets[0], saved, "a rejected resize leaves the widget unchanged");
+  // The original medium layout fits. Large overflows, so do not wait for a manual resize to reject it.
+  assert.throws(() => save({ icon }), /12 KB/);
+  assert.equal(ws.snapshot().homeWidgets.length, 0);
+  assert.ok(!card.widget.icon, "a rejected icon leaves the draft unchanged");
   save({ size: "large", icon: null });
   assert.equal(ws.snapshot().homeWidgets[0].size, "large");
 });

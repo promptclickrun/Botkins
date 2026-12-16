@@ -519,6 +519,18 @@ try {
           window.update(data);
         }, { ...snap(), runs: [turn] });
         const editor = p.locator("dialog.int-sheet[open]");
+        const comparison = p.getByRole("group", { name: "Compare widget sizes" });
+        await expect(comparison.locator(".widget-sample")).toHaveCount(3);
+        assert.deepEqual(await comparison.locator(".widget-sample").evaluateAll(faces => faces.map(face => face.dataset.size)), ["small", "medium", "large"]);
+        await comparison.scrollIntoViewIfNeeded();
+        await shot("widget-sizes");
+        await p.locator(".widget-preview").getByRole("button", { name: "iPad" }).click();
+        await expect(comparison.locator(".widget-sample")).toHaveCount(2);
+        assert.deepEqual(await comparison.locator(".widget-sample").evaluateAll(faces => faces.map(face => face.dataset.size)), ["extraLarge", "tall"]);
+        await comparison.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+        await shot("widget-ipad");
+        await p.locator(".widget-preview").getByRole("button", { name: "Phone", exact: true }).click();
+        assert.deepEqual(await p.evaluate(() => window.changes), []);
         await p.locator(".widget-preview").getByRole("button", { name: "Edit" }).click();
         await editor.getByLabel("Icon", { exact: true }).click();
         const search = editor.getByRole("searchbox");

@@ -4,10 +4,8 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Paint
 import android.net.Uri
 import android.text.SpannableString
 import android.text.Spanned
@@ -19,7 +17,6 @@ import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import java.text.NumberFormat
-import kotlin.math.abs
 
 // Match desktop/src/shared/widgetPreview.ts, including the four saved style names.
 internal class Palette(bg: String, fg: String, action: String) {
@@ -30,7 +27,14 @@ internal class Palette(bg: String, fg: String, action: String) {
 
 private val coast = Palette("#152a46", "#ffffff", "#ffda91")
 // Custom art brings its own text colors; the saved style stays for builds without art.
-private fun paletteOf(widget: SavedWidget) = widget.art?.palette?.let { (bg, fg, accent) -> runCatching { Palette(bg, fg, accent) }.getOrNull() } ?: colors[widget.style] ?: coast
+private fun paletteOf(context: Context, widget: SavedWidget, art: WidgetArt?): Palette {
+  art?.palette?.let { (bg, fg, accent) -> return Palette(bg, fg, accent) }
+  if (widget.adaptive && widget.style == "ink") {
+    val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    return if (dark) Palette("#16181c", "#f5f7fa", "#65dbca") else Palette("#ffffff", "#17191d", "#006c67")
+  }
+  return colors[widget.style] ?: coast
+}
 private val colors = mapOf(
   "coast" to coast,
   "ink" to Palette("#191919", "#ffffff", "#d9d9d9"),
@@ -54,26 +58,22 @@ private fun headline(value: String, label: String, scale: Float, color: Int) = S
   setSpan(ForegroundColorSpan(color), 0, value.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 }
 
-private fun trend(widget: SavedWidget, small: Boolean, color: Int): Bitmap? {
-  val values = widget.items.drop(1).mapNotNull { it.value?.toDouble()?.let(::abs) }.takeLast(if (small) 7 else 14)
-  val peak = values.maxOrNull()?.takeIf { it > 0 } ?: return null
-  val bitmap = Bitmap.createBitmap(values.size * 20, 48, Bitmap.Config.ARGB_8888)
-  val canvas = Canvas(bitmap)
-  val paint = Paint().apply { this.color = color }
-  values.forEachIndexed { index, value ->
-    val left = index * 20f
-    canvas.drawRect(left, 48f * (1 - value / peak).toFloat(), left + 16f, 48f, paint)
-  }
-  return bitmap
+private fun frame(context: Context, manager: AppWidgetManager, id: Int, widget: SavedWidget): Frame {
+  val options = manager.getAppWidgetOptions(id)
+  val wide = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+  val w = options.getInt(if (wide) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+  val h = options.getInt(if (wide) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+  return frameOf(widget.size, w.takeIf { it > 0 } ?: options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
+    h.takeIf { it > 0 } ?: options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT))
 }
 
 // Draws the art into the surface at the widget's current size and keeps text off its reserved side.
 // A failure (an odd launcher size, low memory) leaves the stock surface.
-private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widget: SavedWidget, options: android.os.Bundle, stock: Int): Boolean = try {
+private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widget: SavedWidget, frame: Frame, stock: Int): Boolean = try {
   val density = context.resources.displayMetrics.density
-  val wDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH).takeIf { it > 0 } ?: if (widget.size == "small") 170 else 360
-  val hDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 } ?: if (widget.size == "large") 360 else 170
-  // The bitmap crosses Binder inside the RemoteViews: keep it near 200k pixels (about 800 KB).
+  val wDp = frame.width
+  val hDp = frame.height
+  // Leave space for the optional 90k-pixel data plot in the same RemoteViews transaction.
   val px = minOf(density, 2f, kotlin.math.sqrt(MAX_ART_PIXELS / (wDp.toFloat() * hDp)))
   val w = (wDp * px).toInt().coerceIn(1, 1200)
   val h = (hDp * px).toInt().coerceIn(1, 1200)
@@ -89,7 +89,7 @@ private fun paintArt(context: Context, views: RemoteViews, art: WidgetArt, widge
   false
 }
 
-private const val MAX_ART_PIXELS = 200_000f
+private const val MAX_ART_PIXELS = 110_000f
 
 internal object WidgetViews {
   @Suppress("DEPRECATION") // RemoteViewsService keeps scrollable, variable-size rows on pre-31 launchers.
@@ -103,16 +103,17 @@ internal object WidgetViews {
       return
     }
 
-    val palette = paletteOf(widget)
-    val options = manager.getAppWidgetOptions(id)
-    val small = widget.size == "small" || options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) < 210
-    val large = !small && widget.size == "large" && options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) >= 210
+    val frame = frame(context, manager, id, widget)
+    val small = frame.family == "small"
+    val large = frame.below || frame.family == "extraLarge"
+    val art = if (withArt) widget.art(frame.family) else null
+    var palette = paletteOf(context, widget, art)
     val views = RemoteViews(context.packageName, R.layout.botkins_widget)
     val target = Uri.parse("botkins-widget://instance/$id/${widget.token}")
     val open = Intent(context, WidgetOpenActivity::class.java).setData(target)
     views.setOnClickPendingIntent(R.id.bw_root, PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_IMMUTABLE))
-    val art = widget.art.takeIf { withArt }
-    val drawn = art?.let { paintArt(context, views, it, widget, options, (colors[widget.style] ?: coast).background) } == true
+    val drawn = art?.let { paintArt(context, views, it, widget, frame, palette.background) } == true
+    if (art != null && !drawn) palette = paletteOf(context, widget, null)
     if (!drawn) views.setInt(R.id.bw_surface, "setColorFilter", palette.background)
     views.visible(R.id.bw_coast, !drawn && widget.kind == "agenda" && palette == coast && !small)
     views.text(R.id.bw_title, widget.title, palette.text)
@@ -130,15 +131,25 @@ internal object WidgetViews {
       widget.source?.takeUnless { small }
     ).joinToString(" \u00b7 ")
     views.text(R.id.bw_stamp, status.takeUnless { widget.kind == "score" }, palette.accent)
-    val bars = if (widget.kind == "metric") trend(widget, small, palette.accent) else null
-    views.visible(R.id.bw_trend, bars != null)
-    if (bars != null) views.setImageViewBitmap(R.id.bw_trend, bars)
+    val numeric = widget.kind in listOf("forecast", "progress", "metric")
+    val plot = if (withArt && numeric && !small) runCatching {
+      val pad = if (drawn) art?.reserve(frame.width, frame.height) else null
+      val area = if (pad == null) frame else frame.copy(width = frame.width - pad[0] - pad[2], height = frame.height - pad[1] - pad[3])
+      widget.plot(area, palette)
+    }.getOrNull() else null
+    views.visible(R.id.bw_beside, plot != null && !frame.below)
+    views.visible(R.id.bw_below, plot != null && frame.below)
+    if (plot != null) {
+      val idPlot = if (frame.below) R.id.bw_below else R.id.bw_beside
+      views.setImageViewBitmap(idPlot, plot.image)
+      views.setContentDescription(idPlot, plot.description)
+    }
 
     val collection = widget.kind in listOf("agenda", "list", "groceries")
     val score = widget.validScore
     views.visible(R.id.bw_scores, score)
     views.visible(R.id.bw_list, collection)
-    views.visible(R.id.bw_message, !collection && !score)
+    views.visible(R.id.bw_data, !collection && !score)
     when {
       collection -> {
         val adapter = Intent(context, WidgetRowsService::class.java).setData(target)
@@ -152,7 +163,7 @@ internal object WidgetViews {
         }
         views.setTextViewText(R.id.bw_message, context.getString(empty))
         views.setTextColor(R.id.bw_message, palette.text)
-        views.setEmptyView(R.id.bw_list, R.id.bw_message)
+        views.setEmptyView(R.id.bw_list, R.id.bw_data)
       }
       score -> {
         listOf(R.id.bw_left, R.id.bw_right).forEachIndexed { side, view ->
@@ -169,13 +180,24 @@ internal object WidgetViews {
       }
       else -> {
         val item = widget.items.firstOrNull()
-        val label = listOfNotNull(item?.label?.takeUnless { it == widget.title && item.value != null }, item?.detail).joinToString("\n")
-        val value = item?.value?.let { NumberFormat.getInstance().format(it) }
+        val format = NumberFormat.getInstance()
+        val label = when {
+          item == null -> ""
+          widget.kind == "forecast" -> "${item.weatherName()} · ${item.rangeText()}"
+          widget.kind == "progress" && widget.goal != null -> "Goal: ${format.format(widget.goal)} · ${widget.progressLabel().orEmpty()}"
+          else -> listOfNotNull(item.label.takeUnless { it == widget.title && item.value != null }, item.detail).joinToString("\n")
+        }
+        val reading = item?.value ?: item?.high
+        val value = reading?.let {
+          val unit = widget.unit.orEmpty()
+          val prefix = if (item?.value == null && item?.high != null) "High " else ""
+          prefix + format.format(it) + (if (unit.startsWith("°") || unit == "%" || unit.isEmpty()) "" else " ") + unit
+        }
         val message = when {
           widget.kind == "score" -> context.getString(R.string.bw_no_score)
           item == null -> context.getString(R.string.bw_no_data)
           value == null -> label
-          else -> headline(value, label, if (large) 2.5f else 1.6f, palette.accent)
+          else -> headline(value, label, if (frame.height < 150) 1.25f else if (large) 2.1f else 1.65f, palette.accent)
         }
         views.text(R.id.bw_message, message, palette.text)
       }
@@ -184,7 +206,7 @@ internal object WidgetViews {
       manager.updateAppWidget(id, views)
     } catch (e: RuntimeException) {
       // A launcher can still refuse the art bitmap (TransactionTooLarge). Show the stock widget instead.
-      if (!drawn) throw e
+      if (!drawn && plot == null) throw e
       return render(context, manager, id, widget, now, withArt = false)
     }
     if (collection) manager.notifyAppWidgetViewDataChanged(id, R.id.bw_list)
@@ -213,7 +235,8 @@ class WidgetRowsService : RemoteViewsService() {
       rows = emptyList()
       val id = target?.pathSegments?.firstOrNull()?.toIntOrNull() ?: return
       val widget = WidgetStore.load(context).bound(id)?.takeIf { it.token == target.lastPathSegment } ?: return
-      palette = paletteOf(widget)
+      val family = frame(context, AppWidgetManager.getInstance(context), id, widget).family
+      palette = paletteOf(context, widget, widget.art(family))
       updatedAt = widget.updatedAt
       val now = System.currentTimeMillis()
       rows = when (widget.kind) {

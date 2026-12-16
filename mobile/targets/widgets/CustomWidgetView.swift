@@ -1,237 +1,162 @@
 import SwiftUI
 import WidgetKit
 
-private struct WidgetColors {
-  let paper: Color
-  let ink: Color
-  let accent: Color
-
-  init(_ palette: Snapshot.HomeWidget.Art.Palette) {
-    (paper, ink, accent) = (artColor(palette.bg), artColor(palette.fg), artColor(palette.accent))
-  }
-
-  init(_ style: String?) {
-    switch style {
-    case "coast": (paper, ink, accent) = (Color(hex: "#152A46"), .white, Color(hex: "#FFDA91"))
-    case "ink": (paper, ink, accent) = (Color(hex: "#191919"), .white, Color(hex: "#D9D9D9"))
-    case "meadow": (paper, ink, accent) = (Color(hex: "#E1F1CF"), Color(hex: "#193317"), Color(hex: "#325225"))
-    case "lilac": (paper, ink, accent) = (Color(hex: "#EEE6FD"), Color(hex: "#2F2047"), Color(hex: "#604280"))
-    default: (paper, ink, accent) = (Color(.systemBackground), .primary, .secondary)
-    }
-  }
-}
-
-private struct Coast: View {
-  var body: some View {
-    Canvas { context, size in
-      let w = size.width, h = size.height
-      let sun = CGPoint(x: w * 0.84, y: h * 0.42)
-      for radius in [0.25, 0.38, 0.5] {
-        let r = h * radius
-        context.stroke(Path(ellipseIn: CGRect(x: sun.x - r, y: sun.y - r, width: 2 * r, height: 2 * r)), with: .color(.white.opacity(0.15)), lineWidth: 1)
-      }
-      let r = min(h * 0.16, w * 0.09)
-      let disc = CGRect(x: sun.x - r, y: sun.y - r, width: 2 * r, height: 2 * r)
-      context.fill(Path(ellipseIn: disc), with: .linearGradient(Gradient(colors: [Color(hex: "#FFCA73"), Color(hex: "#EE9965")]), startPoint: sun, endPoint: CGPoint(x: sun.x, y: disc.maxY)))
-      for (i, color) in ["#91BCCA", "#5083A4", "#325774", "#203753", "#12263E"].enumerated() {
-        let y = h * (0.43 + CGFloat(i) * 0.08)
-        var ridge = Path()
-        ridge.move(to: CGPoint(x: w * 0.5, y: y + h * 0.34))
-        ridge.addCurve(to: CGPoint(x: w, y: y), control1: CGPoint(x: w * 0.68, y: y + h * 0.06), control2: CGPoint(x: w * 0.87, y: y + h * 0.2))
-        ridge.addLine(to: CGPoint(x: w, y: h))
-        ridge.addLine(to: CGPoint(x: w * 0.5, y: h))
-        context.fill(ridge, with: .color(Color(hex: color)))
-      }
-    }
-    .mask(LinearGradient(colors: [.clear, .white], startPoint: UnitPoint(x: 0.5, y: 0), endPoint: UnitPoint(x: 0.78, y: 0)))
-  }
-}
-
 @available(iOS 17.0, *)
 struct CustomWidgetView: View {
   let entry: CustomEntry
   @Environment(\.widgetFamily) private var family
   @Environment(\.redactionReasons) private var redaction
   @Environment(\.showsWidgetContainerBackground) private var background
-  private var small: Bool { family == .systemSmall }
-  private var large: Bool { family == .systemLarge }
-  private var style: String? { background ? entry.saved?.widget.style : nil }
-  // Art shows only where the widget keeps its own background (not StandBy or tinted modes).
-  private var art: Snapshot.HomeWidget.Art? { background && redaction.isEmpty ? entry.saved?.widget.art : nil }
-  private var colors: WidgetColors { art?.palette.map(WidgetColors.init) ?? WidgetColors(style) }
+  @Environment(\.widgetRenderingMode) private var mode
+  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    Group {
-      if let saved = entry.saved, redaction.isEmpty {
-        GeometryReader { box in
-          content(saved).padding(art?.insets(box.size) ?? EdgeInsets())
-        }
-          .foregroundStyle(colors.ink)
-          .lineLimit(1)
-          .minimumScaleFactor(0.78)
-          .privacySensitive()
-          .widgetURL(Links.chat(saved.widget.chatId, host: saved.host))
-      } else {
-        VStack(spacing: 8) {
-          Image(systemName: "square.grid.2x2").font(.title2)
-          Text(entry.saved == nil ? "Choose a saved widget in Edit Widget" : "Unlock to view")
-            .font(.subheadline).multilineTextAlignment(.center)
-        }
-        .foregroundStyle(colors.ink)
+    if let saved = entry.saved, redaction.isEmpty {
+      let face = CustomWidgetFace(saved: saved, date: entry.date, points: entry.points, family: family,
+                                  mode: mode, background: background, scheme: scheme)
+      face.privacySensitive()
+        .widgetURL(Links.chat(saved.widget.chatId, host: saved.host))
+        .containerBackground(for: .widget) { face.backdrop }
+    } else {
+      VStack(spacing: 8) {
+        Image(systemName: "square.grid.2x2").font(.title2)
+        Text(entry.saved == nil ? "Choose a saved widget in Edit Widget" : "Unlock to view")
+          .font(.subheadline).multilineTextAlignment(.center)
       }
+      .padding().containerBackground(for: .widget) { Color(.systemBackground) }
     }
-    .containerBackground(for: .widget) {
-      if let art {
-        colors.paper
-        WidgetArtView(art: art, first: entry.saved?.widget.items?.first?.value)
-      } else {
-        colors.paper
-        if style == "coast", !small, entry.saved?.widget.kind == "agenda" { Coast() }
-      }
+  }
+}
+
+struct WidgetColors {
+  let paper: Color
+  let ink: Color
+  let accent: Color
+
+  init(_ bg: String, _ fg: String, _ mark: String) {
+    (paper, ink, accent) = (artColor(bg), artColor(fg), artColor(mark))
+  }
+
+  init() { (paper, ink, accent) = (.clear, .primary, .accentColor) }
+}
+
+/// The entry contains no layout decisions. The same saved data can appear at several sizes at once.
+@available(iOS 17.0, *)
+struct CustomWidgetFace: View {
+  typealias Item = Snapshot.HomeWidget.Item
+  let saved: SavedWidget
+  let date: Date
+  let points: [Int]?
+  let family: WidgetFamily
+  let mode: WidgetRenderingMode
+  let background: Bool
+  let scheme: ColorScheme
+
+  var widget: Snapshot.HomeWidget { saved.widget }
+  var items: [Item] { widget.items ?? [] }
+  var small: Bool { family == .systemSmall }
+  var wide: Bool { family == .systemExtraLarge }
+  var tall: Bool { family.isTallCustomWidget }
+  var large: Bool { family == .systemLarge || wide || tall }
+  var fullColor: Bool { background && mode == .fullColor }
+  var art: Snapshot.HomeWidget.Art? { fullColor ? widget.art?.scene(for: family) : nil }
+  var coast: Bool { fullColor && art == nil && !small && widget.style == "coast" && widget.kind == "agenda" }
+  var colors: WidgetColors {
+    guard fullColor else { return WidgetColors() }
+    if let p = art?.palette { return WidgetColors(p.bg, p.fg, p.accent) }
+    switch widget.style {
+    case "coast": return WidgetColors("#152a46", "#ffffff", "#ffda91")
+    case "ink" where widget.adaptive != true: return WidgetColors("#191919", "#ffffff", "#d9d9d9")
+    case "meadow": return WidgetColors("#e1f1cf", "#193317", "#325225")
+    case "lilac": return WidgetColors("#eee6fd", "#2f2047", "#604280")
+    default: return scheme == .dark ? WidgetColors("#16181c", "#f5f7fa", "#65dbca") : WidgetColors("#ffffff", "#17191d", "#006c67")
     }
   }
 
-  @ViewBuilder private func content(_ saved: SavedWidget) -> some View {
-    let widget = saved.widget
-    let items = widget.items ?? []
-    if widget.kind == "agenda" {
-      agenda(widget)
-    } else {
-      VStack(alignment: .leading, spacing: 3) {
-        Text(widget.title ?? "Custom").font(.subheadline.bold())
-        Spacer(minLength: 0)
+  @ViewBuilder var backdrop: some View {
+    colors.paper
+    if let art {
+      WidgetArtView(art: art, first: items.first?.value)
+    } else if coast {
+      // Keep the opt-in landscape for existing Coast agendas, out of the default layout.
+      Canvas { context, size in
+        let w = size.width, h = size.height, r = min(h * 0.16, w * 0.09)
+        let disc = CGRect(x: w * 0.84 - r, y: h * 0.42 - r, width: 2 * r, height: 2 * r)
+        context.fill(Path(ellipseIn: disc), with: .color(artColor("#ffca73")))
+        for (i, color) in ["#91bcca", "#5083a4", "#325774", "#203753", "#12263e"].enumerated() {
+          let y = h * (0.43 + CGFloat(i) * 0.08)
+          var ridge = Path()
+          ridge.move(to: CGPoint(x: w * 0.60, y: y + h * 0.34))
+          ridge.addQuadCurve(to: CGPoint(x: w, y: y), control: CGPoint(x: w * 0.78, y: y + h * 0.06))
+          ridge.addLine(to: CGPoint(x: w, y: h)); ridge.addLine(to: CGPoint(x: w * 0.60, y: h))
+          context.fill(ridge, with: .color(artColor(color)))
+        }
+      }
+      .mask(LinearGradient(colors: [.clear, .white], startPoint: UnitPoint(x: 0.60, y: 0), endPoint: UnitPoint(x: 0.78, y: 0)))
+    }
+  }
+
+  var body: some View {
+    GeometryReader { box in
+      let reserve = art?.insets(box.size) ?? EdgeInsets()
+      let margin: CGFloat = small ? 14 : wide || tall ? 22 : 16
+      let right = coast ? box.size.width * 0.30 : reserve.trailing
+      let pad = EdgeInsets(top: margin + reserve.top, leading: margin + reserve.leading,
+                           bottom: margin + reserve.bottom, trailing: margin + right)
+      let width = max(0, box.size.width - pad.leading - pad.trailing)
+      let height = max(0, box.size.height - pad.top - pad.bottom)
+      VStack(alignment: .leading, spacing: 4) {
         switch widget.kind {
-        case "score":
-          if let points = entry.points, points.count == 2, items.count == 2 {
-            score(saved.id, teams: items, points: points)
-          } else { Text("Score unavailable") }
-        case "metric":
-          if let first = items.first { metric(first, widget: widget) } else { Text("No data yet") }
-        case "list", "groceries":
-          if items.isEmpty { Text("No items") } else { rows(items, widget: widget) }
+        case _ where wide && width >= 450 && height >= 190 && !items.isEmpty:
+          wideContent(width: width, height: height)
+        case "forecast": forecast(width: width, height: height)
+        case "agenda": agenda(width: width, height: height)
+        case "metric", "progress": measurement(width: width, height: height)
+        case "groceries", "list": checklist(width: width, height: height)
+        case "score": score(height: height)
         default: Text("Open Botkins to view")
         }
-        Spacer(minLength: 0)
-        if widget.kind != "score" { updated(widget) }
+        if widget.kind != "score" { updated }
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      .frame(width: width, height: height, alignment: .leading)
+      .padding(pad)
     }
+    .foregroundStyle(colors.ink)
+    .lineLimit(1).minimumScaleFactor(0.75)
   }
 
-  private func updated(_ widget: Snapshot.HomeWidget) -> some View {
-    let stamp = widget.updatedAt.flatMap { $0 > 0 ? updatedWords($0 / 1000, now: entry.date) : nil }
-    let status = widget.isStale(at: entry.date) ? "Out of date" : nil
+  var title: some View {
+    Text(widget.title ?? "Custom").font(.subheadline.bold()).layoutPriority(1)
+  }
+
+  private var updated: some View {
+    let stamp = widget.updatedAt.flatMap { $0 > 0 ? updatedWords($0 / 1000, now: date) : nil }
+    let status = widget.isStale(at: date) ? "Out of date" : nil
     return Text([status, stamp, small ? nil : widget.source].compactMap { $0 }.joined(separator: " · "))
-      .font(.caption2.weight(.medium)).foregroundStyle(colors.ink.opacity(0.85))
+      .font(.caption2.weight(.medium)).foregroundStyle(colors.ink.opacity(0.82))
+      .layoutPriority(status == nil ? 0 : 2)
   }
 
-  private func when(_ date: Date, event: Snapshot.HomeWidget.Item) -> String {
-    let start = date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-    guard !small, let end = event.expiry, end > date else { return start }
-    let sameDay = Calendar.current.isDate(date, inSameDayAs: end)
-    return start + " – " + end.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+  func chip(_ text: String) -> some View {
+    Text(text).font(.caption.bold()).monospacedDigit().padding(.horizontal, 8).padding(.vertical, 4)
+      .foregroundStyle(colors.accent).background(colors.accent.opacity(0.12), in: Capsule()).widgetAccentable()
   }
 
-  private func agenda(_ widget: Snapshot.HomeWidget) -> some View {
-    let events = widget.agenda(at: entry.date)
-    return VStack(alignment: .leading, spacing: 3) {
-      if let event = events.first, let start = event.start {
-        Label(when(start, event: event), systemImage: "calendar").font(small ? .caption.bold() : .subheadline.bold()).foregroundStyle(colors.accent)
-        Spacer(minLength: 0)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(event.label).font(small ? .headline : .title2.bold()).lineLimit(small ? 2 : 1)
-          if !small, widget.showNotes == true, let note = event.detail {
-            Text(note).font(.subheadline).lineLimit(large ? 3 : 1)
-          }
-        }
-        .padding(.trailing, art == nil && style == "coast" && !small ? 94 : 0)
-        Spacer(minLength: 0)
-        HStack(spacing: 10) {
-          if !small, widget.showJoin == true, let url = event.meetingURL {
-            Link(destination: url) {
-              Label("Join", systemImage: "video.fill").font(.subheadline.bold())
-                .frame(width: 92, height: 44).foregroundStyle(colors.paper).background(colors.ink, in: Capsule())
-            }
-          }
-          updated(widget)
-        }
-        if large {
-          ForEach(Array(events.dropFirst().prefix(2).enumerated()), id: \.offset) { _, next in
-            if let date = next.start {
-              Divider()
-              Text(when(date, event: next)).font(.caption.weight(.semibold)).foregroundStyle(colors.accent)
-              Text(next.label).font(.subheadline.bold())
-            }
-          }
-        }
-      } else {
-        Text(widget.title ?? "Agenda").font(.subheadline.bold()).foregroundStyle(colors.accent)
-        Spacer(minLength: 0)
-        Text(widget.isStale(at: entry.date) ? "Open Botkins to refresh" : "No upcoming events")
-          .font(.headline).lineLimit(2).padding(.trailing, art == nil && style == "coast" && !small ? 94 : 0)
-        Spacer(minLength: 0)
-        updated(widget)
+  func empty(_ message: String, symbol: String) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      title
+      Label(message, systemImage: symbol).font(.headline).lineLimit(2).frame(maxHeight: .infinity)
+    }
+  }
+
+  func number(_ value: Double, height: CGFloat) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 3) {
+      Text(value.formatted()).font(.system(size: height, weight: .bold, design: .rounded))
+        .monospacedDigit().minimumScaleFactor(0.38)
+      if let unit = widget.unit {
+        Text(unit).font(.system(size: min(21, height * 0.43), weight: .semibold)).layoutPriority(1)
       }
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-  }
-
-  private func score(_ id: String, teams: [Snapshot.HomeWidget.Item], points: [Int]) -> some View {
-    HStack(spacing: 6) {
-      ForEach(0..<2, id: \.self) { side in
-        VStack(spacing: 0) {
-          Text(teams[side].label).font(.caption.bold())
-          Text(points[side].formatted()).font(.system(size: large ? 64 : 30, weight: .bold, design: .rounded)).monospacedDigit()
-          Button(intent: AddWidgetPoint(widgetID: id, side: side)) {
-            Image(systemName: "plus").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-              .foregroundStyle(colors.paper).background(colors.ink, in: Capsule())
-          }
-          .buttonStyle(.plain).accessibilityLabel("Add a point for \(teams[side].label)")
-        }
-      }
-    }
-  }
-
-  @ViewBuilder private func metric(_ first: Snapshot.HomeWidget.Item, widget: Snapshot.HomeWidget) -> some View {
-    if first.label != widget.title { Text(first.label).font(.caption.weight(.medium)) }
-    Text(first.value?.formatted() ?? "Not available").font(.system(size: large ? 56 : 32, weight: .bold)).minimumScaleFactor(0.5)
-    if widget.showNotes == true, let detail = first.detail {
-      Text(detail).font(.caption).foregroundStyle(colors.accent)
-    }
-    let bars = (widget.items ?? []).dropFirst().compactMap(\.value).suffix(small ? 7 : 14)
-    if let peak = bars.map({ abs($0) }).max(), peak > 0 {
-      GeometryReader { box in
-        HStack(alignment: .bottom, spacing: 4) {
-          ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
-            RoundedRectangle(cornerRadius: 3).fill(colors.ink.opacity(index == bars.count - 1 ? 1 : 0.5))
-              .frame(height: box.size.height * CGFloat(abs(value) / peak))
-          }
-        }
-        .frame(maxHeight: .infinity, alignment: .bottom)
-      }
-      .accessibilityHidden(true)
-    }
-  }
-
-  private func rows(_ items: [Snapshot.HomeWidget.Item], widget: Snapshot.HomeWidget) -> some View {
-    let groups = Dictionary(grouping: items) { widget.kind == "groceries" ? $0.aisle ?? "" : "" }
-    let aisles = groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    let ordered = aisles.flatMap { groups[$0] ?? [] }
-    let limit = large ? 9 : small ? 3 : 4
-    return VStack(alignment: .leading, spacing: large ? 7 : 3) {
-      ForEach(Array(ordered.prefix(limit).enumerated()), id: \.offset) { index, item in
-        HStack(spacing: 5) {
-          if widget.kind == "groceries", let aisle = item.aisle, !aisle.isEmpty,
-             index == 0 || ordered[index - 1].aisle != aisle {
-            Text(aisle).font(.caption.bold()).foregroundStyle(colors.accent)
-          }
-          Text(item.label + (item.value.map { " × " + $0.formatted() } ?? "")).font(.subheadline.weight(.medium))
-          if !small, widget.showNotes == true, let detail = item.detail {
-            Spacer(minLength: 0)
-            Text(detail).font(.caption).foregroundStyle(colors.accent)
-          }
-        }
-      }
-    }
+    .accessibilityElement(children: .combine)
   }
 }

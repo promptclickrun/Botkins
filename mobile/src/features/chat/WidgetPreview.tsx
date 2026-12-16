@@ -1,10 +1,11 @@
-import { Plus, SlidersHorizontal, Video } from "lucide-react-native";
+import { SlidersHorizontal } from "lucide-react-native";
 import { A2uiSurface } from "./A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Alert, Modal, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Circle, Path, SvgXml } from "react-native-svg";
+import { SvgXml } from "react-native-svg";
+import { widgetFace } from "../../../../desktop/src/shared/widgetFace";
 import { useHostCapability, useHostMember } from "@/state/hooks";
 import { api, attempt, boundApi, hostView, pooledEntries } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
@@ -15,58 +16,37 @@ import type { WidgetDraft, WidgetOptions, WidgetSave } from "../../../../desktop
 import { editedWidgetOptions, iconLabel, type IconSelection } from "../../../../desktop/src/shared/widgetIconPicker";
 import { WidgetIconPicker } from "./WidgetIconPicker";
 import {
-  coastHills, notesNotice, refreshNotice, removalNotice, styleChoices, widgetCadences, widgetCapability, widgetIconCapability,
-  widgetNameLimit, widgetOptions, widgetSample, widgetSettings, widgetSizes, widgetStyles,
+  notesNotice, refreshNotice, removalNotice, styleChoices, widgetCadences, widgetCapability, widgetIconCapability,
+  phoneSizes, tabletSizes, widgetLayoutCapability, widgetNameLimit, widgetOptions, widgetSettings, widgetSizes, widgetStyles,
 } from "../../../../desktop/src/shared/widgetPreview";
 
 type Props = { chatId: string; cardId: string; widget: WidgetDraft; rich: boolean };
 type Face = { widget: WidgetDraft; options: WidgetOptions };
 
 function Sample({ widget, options }: Face) {
-  const { palette, size, rows, small, list, join, updated, empty, bars, coast, art } = widgetSample(widget, options);
-  const { fg, bg, accent } = palette;
-  const score = widget.kind === "score";
-  const large = size.value === "large";
-  const pad = small || widget.kind === "metric" ? space.md : space.lg;
-  const reserve = art?.reserve;
-  return (
-    <View style={[styles.sample, { backgroundColor: bg, maxWidth: size.width, minHeight: size.height, padding: pad },
-      reserve && { paddingLeft: pad + reserve.left, paddingRight: pad + reserve.right, paddingTop: pad + reserve.top, paddingBottom: pad + reserve.bottom }]}>
-      {art && <View style={StyleSheet.absoluteFill} pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
-        <SvgXml xml={art.svg} width="100%" height="100%" preserveAspectRatio="xMidYMid slice" />
-      </View>}
-      {coast && <Svg style={styles.coast} width="46%" height={174} viewBox="0 0 166 174" preserveAspectRatio="xMaxYMax meet" accessible={false}>
-        {[39, 60, 83].map(r => <Circle key={r} cx={114} cy={80} r={r} fill="none" stroke="#8facd9" opacity={0.28} />)}
-        <Circle cx={114} cy={80} r={27} fill="#ffca73" />
-        <Path fill="#ee9965" d="M87 80a27 27 0 0 0 54 0Z" />
-        {coastHills.map(([fill, d]) => <Path key={fill} fill={fill} d={d} />)}
-      </Svg>}
-      <T variant={small ? "caption" : "subhead"} color={accent} weight="700" numberOfLines={1}>{rows[0]?.when || options.title}</T>
-      <View style={[styles.items, score && styles.scores, coast && { width: "70%" }]}>
-        {!rows.length && <T variant="headline" color={fg}>{empty}</T>}
-        {rows.map((item, i) => (
-          <View key={i} style={score && styles.team}>
-            {!!i && !!item.when && <T variant="caption" color={accent}>{item.when}</T>}
-            {list ? <T variant="subhead" color={fg} numberOfLines={1}>
-              {!!item.aisle && <T variant="caption" color={accent}>{item.aisle} </T>}
-              {item.label}{item.value != null && ` × ${item.value}`}{item.detail && ` · ${item.detail}`}
-            </T> : score || widget.kind === "metric" ? <>
-              {(score || item.label !== options.title) && <T variant="caption" color={fg} numberOfLines={1}>{item.label}</T>}
-              <T variant="display" color={fg} numberOfLines={1} adjustsFontSizeToFit style={styles.number}>{item.value ?? "Not available"}</T>
-            </> : <T variant={small || i ? "headline" : "title1"} color={fg} numberOfLines={small ? 2 : 1}>{item.label}</T>}
-            {score && <View style={[styles.point, { backgroundColor: fg }]} accessible={false}><Plus size={18} color={bg} /></View>}
-            {!list && !!item.detail && <T variant="subhead" color={fg} numberOfLines={large ? 3 : 1}>{item.detail}</T>}
-          </View>
-        ))}
-      </View>
-      {!!bars.length && <View style={styles.bars} accessible={false}>{bars.map((v, i) => <View key={i} style={{ flex: 1, height: v * 28, backgroundColor: fg, opacity: i === bars.length - 1 ? 1 : 0.5, borderRadius: 3 }} />)}</View>}
-      {!score && <View style={styles.row}>
-        {join && <View style={[styles.join, { backgroundColor: fg }]}><Video size={16} color={bg} /><T variant="subhead" weight="700" color={bg}>Join</T></View>}
-        {!!updated && <T variant="caption" color={fg} style={[styles.stamp, { backgroundColor: bg }]}>{updated}</T>}
-      </View>}
-    </View>
-  );
+  const { dark, colors } = useTheme();
+  const { size, bg, description, svg } = widgetFace(widget, options, dark);
+  return <View accessible accessibilityRole="image" accessibilityLabel={description} style={[styles.sample,
+    { backgroundColor: bg, borderColor: colors.line, maxWidth: size.value === "tall" ? 214 : size.width, aspectRatio: size.width / size.height }]}>
+    <SvgXml xml={svg} width="100%" height="100%" accessible={false} />
+  </View>;
 }
+
+const Comparison = memo(function Comparison({ widget }: Pick<Props, "widget">) {
+  const options = widgetOptions(widget);
+  const [device, switchTo] = useState(widget.tabletSize || (Platform.OS === "ios" && Platform.isPad) ? "tablet" : "phone");
+  const tablet = device === "tablet";
+  return <>
+    <Segmented options={[{ value: "phone", label: "Phone" }, { value: "tablet", label: "iPad" }]} value={device} onChange={switchTo} />
+    <ScrollView key={device} horizontal accessibilityLabel="Compare widget sizes" directionalLockEnabled
+        contentContainerStyle={styles.comparison} showsHorizontalScrollIndicator>
+      {(tablet ? tabletSizes : phoneSizes).map(({ value, label, width }) => <View key={value} style={{ width: width * (tablet ? .59 : .87), gap: space.sm }}>
+        <T variant="caption" weight="600" color="muted">{label}</T>
+        <Sample widget={widget} options={{ ...options, size: value }} />
+      </View>)}
+    </ScrollView>
+  </>;
+});
 
 function Source({ widget, options }: Face) {
   const { cadence } = widgetSettings(widget, options);
@@ -85,6 +65,7 @@ export function WidgetPreview(props: Props) {
   const host = hostOfId(props.chatId, primary);
   const capable = useHostCapability(widgetCapability, host);
   const icons = useHostCapability(widgetIconCapability, host);
+  const layouts = useHostCapability(widgetLayoutCapability, host);
   const member = useHostMember(host);
   const live = useApp(state => state.synced && state.fromDevice[props.chatId] == null && (unified
     ? state.unifiedHosts.some(h => h.id === host && h.included && h.state === "online")
@@ -93,11 +74,12 @@ export function WidgetPreview(props: Props) {
   const problem = member ? "Only the computer's owner can save widgets." : !live || !host ? "Reconnect to manage this widget."
     : !capable ? `Update ${name} to do this from here.` : "";
   const key = JSON.stringify([primary, unified, host, props.chatId, props.cardId, props.widget.revision, props.widget.source, props.widget.refresh]);
-  return <WidgetCard key={key} {...props} host={host} primary={primary} unified={unified} problem={problem}
+  return <WidgetCard key={key} {...props} host={host} primary={primary} unified={unified} problem={problem} layouts={layouts}
     iconUpdate={icons ? undefined : `Update ${name} to edit widget icons.`} />;
 }
 
-function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, problem, iconUpdate }: Props & {
+function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, problem, iconUpdate, layouts }: Props & {
+  layouts: boolean;
   host: string | null; primary: string | null; unified: boolean; problem: string; iconUpdate?: string;
 }) {
   const { colors } = useTheme();
@@ -114,20 +96,21 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
   const { connected, notes, join, needsConsent, nameError } = widgetSettings(widget, draft ?? options);
   const invalid = !!nameError || (needsConsent && !approved) || (!!choice && !!iconUpdate);
   const close = () => { edit(undefined); choose(undefined); pick(false); approve(false); setError(""); };
-  function ready(changingIcon = false) {
+  function ready(change?: WidgetSave) {
     const state = useApp.getState();
     const target = unified ? pooledEntries().find(entry => entry.pairing.serverId === host) : state;
     const meta = target?.parts.meta;
     if (!host || state.pairing?.serverId !== primary || state.unified !== unified || !state.synced || state.fromDevice[chatId] != null ||
         target?.pairing?.serverId !== host || !target.synced || target.link !== "online" || meta?.you?.kind === "member" || !meta?.capabilities.includes(widgetCapability) ||
-        (changingIcon && !meta.capabilities.includes(widgetIconCapability))) {
+        (change && "icon" in change && !meta.capabilities.includes(widgetIconCapability)) ||
+        (change && "size" in change && tabletSizes.some(s => s.value === change.size) && !meta.capabilities.includes(widgetLayoutCapability))) {
       setError("The computer changed or disconnected. Reopen this thread and try again.");
       return false;
     }
     return true;
   }
   async function save(change: WidgetSave) {
-    if (busy || problem || (!("remove" in change) && invalid) || !ready("icon" in change)) return;
+    if (busy || problem || (!("remove" in change) && invalid) || !ready(change)) return;
     setBusy(true);
     setError("");
     try {
@@ -169,8 +152,8 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.line }]}>
       <View accessibilityLiveRegion="polite"><A2uiSurface rich chatId={chatId} surface={statusSurface({ id: `widget-${cardId}`, title: widget.title,
-        caption: widgetSizes.find(s => s.value === widget.size)?.label, badge: saved ? { label: "Saved", tone: "positive" } : { label: "Widget preview", tone: "neutral" } })} /></View>
-      {rich && <Sample widget={widget} options={options} />}
+        caption: rich ? "Swipe to compare sizes" : widgetSizes.find(s => s.value === widget.size)?.label, badge: saved ? { label: "Saved", tone: "positive" } : { label: "Widget preview", tone: "neutral" } })} /></View>
+      {rich && <Comparison widget={widget} />}
       <Source widget={widget} options={options} />
       {saved && Platform.OS === "ios" && <T variant="subhead">Hold an empty spot on the Home Screen. Tap Edit, then Add Widget. Choose Botkins, add Custom, then hold the widget and tap Edit Widget. Choose “{widget.title}”.</T>}
       {saved && Platform.OS === "android" && <>
@@ -195,7 +178,9 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
           {!!status && <View style={styles.header}>{status}</View>}
           <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.editor}>
             <Sample widget={preview} options={draft} />
-            <Segmented options={[...widgetSizes]} value={draft.size} onChange={size => { if (!busy) edit({ ...draft, size }); }} />
+            <ScrollView horizontal contentContainerStyle={styles.sizeChoices}>
+              <Segmented options={[...(layouts ? widgetSizes : phoneSizes)]} value={draft.size} onChange={size => { if (!busy) edit({ ...draft, size }); }} />
+            </ScrollView>
             <Field label="Name" value={draft.title} editable={!busy} maxLength={widgetNameLimit} onChangeText={title => edit({ ...draft, title })} error={nameError} />
             <T variant="headline">Style</T>
             <View style={styles.row}>
@@ -221,18 +206,11 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  card: { gap: space.md, padding: space.md, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, width: "100%", maxWidth: 386 },
+  card: { gap: space.md, padding: space.md, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, width: "100%", maxWidth: 840 },
   row: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm },
-  sample: { width: "100%", alignSelf: "center", borderRadius: 26, overflow: "hidden", gap: space.xs },
-  coast: { position: "absolute", bottom: 0, right: 0 },
-  items: { flexGrow: 1, justifyContent: "center", gap: 3 },
-  scores: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  team: { flex: 1, alignItems: "center" },
-  number: { fontVariant: ["tabular-nums"] },
-  point: { alignSelf: "stretch", borderRadius: radius.pill, minHeight: 44, justifyContent: "center", alignItems: "center" },
-  bars: { flexDirection: "row", alignItems: "flex-end", gap: space.xs },
-  join: { flexDirection: "row", gap: 6, minHeight: 44, paddingHorizontal: space.lg, borderRadius: radius.pill, alignItems: "center" },
-  stamp: { flexShrink: 1, padding: 2, borderRadius: 4 },
+  sample: { width: "100%", alignSelf: "center", borderRadius: 22, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth },
+  comparison: { flexDirection: "row", gap: space.md, alignItems: "flex-start", paddingBottom: space.md },
+  sizeChoices: { flexGrow: 1 },
   header: { padding: space.sm },
   editor: { padding: space.lg, gap: space.md, width: "100%", maxWidth: 540, alignSelf: "center" },
 });

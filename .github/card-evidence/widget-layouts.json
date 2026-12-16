@@ -1,0 +1,30 @@
+[
+  {
+    "source": "desktop/desktop/skills/home-screen-widget/SKILL.md",
+    "route": "Private chat > render_widget > preview",
+    "test": "desktop/test/skill-home-screen-widget.test.mjs",
+    "action": "Parse every JSON example in the bundled skill and invoke the host tool in a private chat.",
+    "outcome": "All seven kinds produce unsaved drafts. Five independent artwork scenes survive validation. No scheduled run starts."
+  },
+  {
+    "source": "desktop/src/WidgetPreview.tsx",
+    "route": "ChatView > widget draft > Phone and iPad comparison > Edit",
+    "test": "desktop/test/card-chatview.mjs",
+    "action": "Inspect the three phone sizes, switch to the two iPad sizes, switch back and edit the icon.",
+    "outcome": "Only the explicit editor save writes settings. The comparison keeps the source chat asleep."
+  },
+  {
+    "source": "mobile/src/features/chat/WidgetPreview.tsx",
+    "route": "Phone chat > widget draft > comparison and icon picker",
+    "test": "mobile/tests/widget-icon-picker.test.ts",
+    "action": "Mount the rich chat preview and switch device tabs before staging an icon.",
+    "outcome": "The comparison swaps view boxes without writing settings. Cancel drops the draft change. Save sends the chosen icon without paths."
+  },
+  {
+    "source": "desktop/src/shared/widgetFace.ts",
+    "route": "Saved widget > shared comparison picture",
+    "test": "desktop/test/widget-layout.test.mjs",
+    "action": "Draw the checked data for forecast, progress and tablet scenes with the same model as both chat clients.",
+    "outcome": "The smaller families omit later days and the chart. Hidden detail is absent from drawing and accessible text."
+  }
+]

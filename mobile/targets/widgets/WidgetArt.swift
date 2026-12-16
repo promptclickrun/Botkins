@@ -5,8 +5,17 @@
 import SwiftUI
 import WidgetKit
 
+extension WidgetFamily {
+  var isTallCustomWidget: Bool {
+    #if compiler(>=6.4)
+    if #available(iOS 27.0, *) { return self == .systemExtraLargePortrait }
+    #endif
+    return false
+  }
+}
+
 extension Snapshot.HomeWidget {
-  struct Art: Decodable {
+  final class Art: Decodable {
     struct Palette: Decodable { let bg: String; let fg: String; let accent: String }
     struct Reserve: Decodable { let side: String; let fraction: Double }
 
@@ -41,6 +50,20 @@ extension Snapshot.HomeWidget {
     let anchor: String?
     let reserve: Reserve?
     let layers: [Layer]
+    let small: Art?, medium: Art?, large: Art?, extraLarge: Art?, tall: Art?
+
+    func scene(for family: WidgetFamily) -> Art? {
+      let variant: Art?
+      switch family {
+      case .systemSmall: variant = small
+      case .systemMedium: variant = medium
+      case .systemLarge: variant = large
+      case .systemExtraLarge: variant = extraLarge
+      default: variant = family.isTallCustomWidget ? tall : nil
+      }
+      if let variant { return variant }
+      return palette == nil && background == nil && layers.isEmpty ? nil : self
+    }
   }
 }
 
@@ -61,7 +84,10 @@ extension Snapshot.HomeWidget.Art {
   func layout(_ size: CGSize) -> (scale: CGFloat, x: CGFloat, y: CGFloat) {
     let bw = CGFloat(box.first ?? 340), bh = CGFloat(box.count > 1 ? box[1] : 160)
     let sx = size.width / bw, sy = size.height / bh
-    let scale = fit == "contain" ? min(sx, sy) : max(sx, sy)
+    let side = reserve?.side
+    let protect = side == "left" || side == "right" ? sy > sx : (side == "top" || side == "bottom") && sx > sy
+    let scale = fit == "contain" || protect ? min(sx, sy) : max(sx, sy)
+    let anchor = protect ? side : self.anchor
     let sw = bw * scale, sh = bh * scale
     let x = anchor == "left" ? 0 : anchor == "right" ? size.width - sw : (size.width - sw) / 2
     let y = anchor == "top" ? 0 : anchor == "bottom" ? size.height - sh : (size.height - sh) / 2

@@ -78,7 +78,31 @@ private fun groceries() {
   check(!restored.replace("{}").encode().contains("Aisle"))
 }
 
+private fun resizedWidgets() {
+  check(frameOf("small", 360, 360).family == "large")
+  check(frameOf("large", 360, 170).family == "medium")
+  check(frameOf("large", 170, 170).family == "small")
+  check(frameOf("large", 0, 0).family == "large")
+  check(frameOf("small", 720, 350).let { it.family == "extraLarge" && !it.below })
+  check(frameOf("extraLarge", 320, 670).let { it.family == "tall" && it.below })
+  check(frameOf("tall", 0, 0).family == "tall")
+  val art = """{"layers":[],"reserve":{"side":"right","fraction":0.2},"small":{"layers":[],"reserve":{"side":"top","fraction":0.4}}}"""
+  val goal = WidgetCatalog().replace(snapshot(widget("progress", """{"label":"Read","value":18},{"label":"Earlier","value":1}""",
+    settings = """, "goal":24,"shape":"marks","unit":"books","tabletSize":"extraLarge","adaptive":true,"art":$art"""))).widgets.single()
+  check(goal.size == "extraLarge")
+  check(goal.art("small")!!.reserve(100,100)[1] == 40 && goal.art("large")!!.reserve(100,100)[2] == 20)
+  check(goal.goal == 24.0 && goal.shape == "marks" && goal.unit == "books" && goal.adaptive)
+  check(goal.progressLabel() == "75%")
+  check(goal.history() == listOf(1.0))
+  val weather = WidgetCatalog().replace(snapshot(widget("forecast", """{"label":"Today","low":-4,"high":3,"value":0,"condition":"snow"}""",
+    settings = """, "unit":"°C""""))).widgets.single()
+  check(weather.items.single().low == -4.0 && weather.items.single().condition == "snow" && weather.unit == "°C")
+  val meter = WidgetCatalog().replace(snapshot(widget("metric", """{"label":"Now","value":0},{"label":"8am","value":-2},{"label":"9am","value":1}"""))).widgets.single()
+  check(meter.history() == listOf(-2.0, 1.0))
+}
+
 fun main() {
+  resizedWidgets()
   val catalog = WidgetCatalog().replace(snapshot(widget("groceries", "")))
   val grocery = Groceries(catalog.widgets.single())
   val labels = groceryLabels(" Oats, bananas, Feta\nBANANAS, \n")
