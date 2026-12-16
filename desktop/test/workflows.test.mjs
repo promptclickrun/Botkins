@@ -151,6 +151,13 @@ test("a script starter ignores a different routine, a failed check and a silent 
   await waitFor(() => ws.workflows.runs.length === 3 && ws.workflows.runs[0].status === "completed");
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /ready/);
+  // A later privacy change must not turn workflow history into a second delivery channel.
+  r.update(id, { script: "echo private", deliver: { to: "none" } });
+  await r.run(id);
+  await waitFor(() => ws.workflows.runs.length === 4 && ws.workflows.runs[0].status === "completed");
+  assert.equal(ws.workflows.runs[0].context.result, "");
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(scriptSources([ws.chat(id)]), []);
 });
 
 test("an app mention posts one installation-authenticated reply after the workspace turn finishes", { timeout: 4000 }, async (t) => {

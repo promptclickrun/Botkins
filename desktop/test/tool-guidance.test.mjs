@@ -226,6 +226,51 @@ test("a frequent poll returns a pre-save advisory, with a model verdict rather t
   assert.equal(ws.panels.routines.list("pip").length, 4);
 });
 
+test("the advisory sends the resolved pool model to native sessions and spends only its remaining budget", async t => {
+  const { ws, tools } = setup(t);
+  const concrete = { provider: "copilot", model: "small" };
+  ws.router.resolve = choice => choice.provider === "botkins-router" ? concrete : choice;
+  ws.models = async () => [{ provider: "copilot", id: "small" }];
+  const sessions = [];
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  ws.runnerFor = async choice => ({ hosted: null, provider: { openSession: async options => {
+    clock += 1250;
+    return {
+      send: async (_, timeout) => { sessions.push({ choice, model: options.model, timeout }); return { text: "POLL" }; },
+      close: async () => {},
+    };
+  } } });
+  for (const selected of [{ provider: "botkins-router", model: "router" }, "botkins-router/router", "copilot/small", "small"]) {
+    ws.state.settings.routineModel = selected;
+    const reply = JSON.parse(await tools.get("routine_create").handler({ name: "Watcher", cadence: "custom", cron: "*/20 * * * *", instructions: "Check for changes." }));
+    assert.equal(reply.saved, false);
+  }
+  assert.equal(sessions.length, 4);
+  for (const session of sessions) {
+    assert.deepEqual(session.model, concrete);
+    assert.deepEqual(session.choice, concrete);
+    assert.ok(session.timeout > 0 && session.timeout <= 6750);
+  }
+});
+
+test("late model startup discards the setup session without starting inference", async t => {
+  const { ws, tools } = setup(t);
+  let clock = Date.now(), sent = false, closed = false;
+  t.mock.method(Date, "now", () => clock);
+  ws.runnerFor = async () => ({ provider: { openSession: async () => {
+    clock += 8001;
+    return {
+      send: async () => { sent = true; return { text: "POLL" }; },
+      close: async opts => { closed = opts.discard; },
+    };
+  } } });
+  const reply = JSON.parse(await tools.get("routine_create").handler({ name: "Brief", instructions: "Write a brief.", cadence: "custom", cron: "0 * * * *" }));
+  assert.ok(reply.id, "a timed-out advisory is optional");
+  assert.equal(sent, false);
+  assert.equal(closed, true);
+});
+
 test("stopping a setup turn aborts the disposable model call and never saves a routine", async t => {
   const { ws, chat, tools } = setup(t);
   const controller = new AbortController();

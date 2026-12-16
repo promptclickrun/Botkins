@@ -2,6 +2,7 @@
 import test from "node:test";
 import { CredentialGrants } from "../desktop/credential-grants.mjs";
 import { performSecureUse } from "../desktop/secure-input.mjs";
+import { tickChatSchedules } from "../desktop/schedules.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -285,6 +286,119 @@ test("a scheduled read honors a later routine scope, explicit denial and member 
   grants.revoke(deny.id);
   await r.run(id);
   assert.equal(reads.length, 1);
+  done();
+});
+
+test("a scheduled tick during input approval is not a configuration change", { skip: !unix }, async t => {
+  const { ws } = setup(t);
+  savedApi(ws);
+  const { tools, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler(bound));
+  const { entry } = ws.panels.routines.find(id);
+  entry.nextAt = Date.now() - 1;
+  ws.interactions.request = async () => {
+    tickChatSchedules(ws);
+    await ws.active.get(id).done;
+    assert.ok(entry.nextAt > Date.now());
+    return { action: "approve" };
+  };
+  const result = JSON.parse(await tools.get("routine_update").handler({ id, name: "Renamed" }));
+  assert.equal(result.name, "Renamed");
+  assert.equal(ws.state.runs[0].silent, true);
+  done();
+});
+
+for (const deletion of ["deleteChat", "deleteBot"]) {
+  test(`${deletion} revokes the routine's grant without touching other grants`, async t => {
+    const { ws } = setup(t);
+    const { grants } = savedApi(ws);
+    const { tools, done } = routineTools(ws);
+    const { id } = JSON.parse(await tools.get("routine_create").handler(bound));
+    done();
+    const unrelated = grants.setGrant({ botId: "scout", credentialId: input.credentialId, destination: new URL(input.url).origin, operation: "bearer_get", level: "always" });
+    assert.equal(grants.list().length, 2);
+    await ws.agents[deletion](deletion === "deleteBot" ? "pip" : id);
+    assert.deepEqual(grants.list().map(g => g.id), [unrelated.id]);
+    assert.deepEqual(new CredentialGrants({ dir: ws.dir }).list().map(g => g.id), [unrelated.id]);
+  });
+}
+
+test("Stop during a routine input read cancels the request without a failure or follow-up", { timeout: 5000 }, async t => {
+  const { ws, seen } = setup(t);
+  const started = Promise.withResolvers();
+  const { grants } = savedApi(ws, ({ signal }) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    started.resolve();
+  }));
+  const failure = t.mock.method(grants, "recordRateFailure");
+  const { tools, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler(bound));
+  const running = ws.panels.routines.run(id);
+  await started.promise;
+  await ws.stop(id);
+  await running;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ws.state.runs[0].status, "Stopped");
+  assert.equal(ws.state.runs[0].steps[0].label, "The script was stopped.");
+  assert.equal(failure.mock.callCount(), 0);
+  assert.equal(grants.audit()[0].outcome, "cancelled");
+  assert.equal(seen.prompts.length, 0);
+  done();
+});
+
+test("the tool can detach a saved input from a finished one-time run without scheduling it again", async t => {
+  const { ws } = setup(t);
+  const { grants } = savedApi(ws);
+  const { tools, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler({ ...bound, cadence: "once", date: "2098-11-23", time: "12:00", timezone: "UTC" }));
+  const { entry } = ws.panels.routines.find(id);
+  const finishedAt = entry.nextAt;
+  entry.nextAt = null;
+  entry.finishedAt = finishedAt;
+  t.mock.method(Date, "now", () => finishedAt + 1);
+  await tools.get("routine_update").handler({ id, scriptInput: null });
+  assert.equal(entry.nextAt, null);
+  assert.equal(entry.finishedAt, finishedAt);
+  assert.equal(entry.script, bound.script);
+  assert.equal(entry.scriptInput, undefined);
+  assert.equal(grants.list().length, 0);
+  done();
+});
+
+test("the actual tool validator preserves explicit script removal, including a bound input", async t => {
+  const { validateToolArguments } = await import("@earendil-works/pi-ai");
+  const { ws } = setup(t);
+  const { grants } = savedApi(ws);
+  const { tools, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler(bound));
+  const update = tools.get("routine_update");
+  for (const parameters of [update.parameters, update.fullParameters]) {
+    const patch = validateToolArguments({ ...update, parameters }, { name: update.name, arguments: { id, script: null, scriptInput: null } });
+    assert.equal(patch.script, null);
+    assert.equal(patch.scriptInput, null);
+  }
+  const args = validateToolArguments(update, { name: update.name, arguments: { id, script: null, instructions: "Write a brief", cadence: "daily", time: "09:00" } });
+  await update.handler(args);
+  const { entry } = ws.panels.routines.find(id);
+  assert.equal(entry.script, undefined);
+  assert.equal(entry.scriptInput, undefined);
+  assert.equal(grants.list().length, 0);
+  done();
+});
+
+test("script reviews show the validated destination and reject bad delivery before asking", async t => {
+  const { ws } = setup(t);
+  savedApi(ws);
+  const { tools, views, done } = routineTools(ws);
+  const { id } = JSON.parse(await tools.get("routine_create").handler({ ...bound, deliver: { to: "feed" }, notify: false }));
+  const edit = args => tools.get("routine_update").handler({ id, ...args });
+  await assert.rejects(edit({ deliver: { to: "chat", chatId: "unknown" } }));
+  await assert.rejects(edit({ notify: false, notifyTargets: { devices: ["missing"] } }));
+  assert.equal(views.length, 1);
+  await edit({ deliver: { to: "routine" }, notify: true });
+  assert.match(views[0].detail, /Delivery: .*"to":"feed".*"notify":false/);
+  assert.match(views[1].detail, /Delivery: .*"to":"routine".*"notify":true/);
+  for (const view of views) assert.doesNotMatch(view.detail, /"to":\{"to":/);
   done();
 });
 

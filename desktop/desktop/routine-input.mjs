@@ -112,6 +112,10 @@ export async function readScriptInput(ws, chat, entry, signal) {
     grants.recordAudit({ ...audit, outcome: "allowed" });
     return result.body;
   } catch {
+    if (signal.aborted && signal.reason?.name === "AbortError") {
+      grants.recordAudit({ ...audit, outcome: "cancelled" });
+      throw signal.reason;
+    }
     grants.recordRateFailure(botId);
     grants.recordAudit({ ...audit, outcome: "failed" });
     // Provider errors and HTTP bodies can contain sensitive values. They never become run history.
