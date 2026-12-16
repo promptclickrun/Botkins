@@ -10,7 +10,7 @@ const goal = {
   revision: "before", id: "g1", status: "active",
 };
 
-for (const platform of ["ios", "android"] as const) test(`${platform} keeps goal controls outside overflowing text and links, even above the keyboard`, async t => {
+function goalSheet(platform: "ios" | "android") {
   let width = 320, height = 568, keyboard = 0;
   const listeners = new Map<string, (event: { height: number }) => void>();
   const emit = async (name: string, value: number) => {
@@ -48,10 +48,49 @@ for (const platform of ["ios", "android"] as const) test(`${platform} keeps goal
       useTheme: () => ({ colors: {} }), space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 }, radius: {},
     },
   }, platform);
+  return {
+    ChatGoalSheet, emit, calls,
+    confirmation: () => confirm,
+    resetConfirmation: () => { confirm = undefined; },
+    rotate: () => { width = 568; height = 320; },
+    dimensions: () => ({ width, height, keyboard }),
+  };
+}
+
+test("only local edits need discard confirmation after another device edits or stops the goal", async t => {
+  const { ChatGoalSheet, confirmation, calls } = goalSheet("android");
+  const close = t.mock.fn();
+  const render = (current?: typeof goal) => el(ChatGoalSheet, { id: "chat", online: true, goal: current, close });
+  const { root, unmount } = await mount(render(goal));
+  t.after(unmount);
+  const press = (label: string) => act(async () => root.root.findByProps({ label }).props.onPress());
+  const latest = { ...goal, revision: "remote", title: "Changed elsewhere", links: [] };
+  await press("Edit goal");
+  await act(async () => root.update(render(latest)));
+  assert.equal(root.root.findByProps({ title: "Save changes" }).props.disabled, true);
+  await press("Back to goal");
+  assert.equal(confirmation(), undefined);
+  assert.ok(root.root.findByProps({ label: "Edit goal" }));
+
+  await press("Edit goal");
+  const title = () => root.root.findByProps({ label: "Title" }).props;
+  assert.equal(title().value, latest.title);
+  await act(async () => title().onChangeText("Temporary edit"));
+  await act(async () => title().onChangeText(latest.title));
+  await act(async () => root.update(render()));
+  await act(async () => root.root.findByType("Modal").props.onRequestClose());
+  assert.equal(confirmation(), undefined);
+  assert.equal(close.mock.callCount(), 1);
+  assert.deepEqual(calls, []);
+});
+
+for (const platform of ["ios", "android"] as const) test(`${platform} keeps goal controls outside overflowing text and links, even above the keyboard`, async t => {
+  const { ChatGoalSheet, emit, calls, confirmation, resetConfirmation, rotate, dimensions } = goalSheet(platform);
   const props = { id: "chat", online: true, goal, close() {} };
   const { root, unmount } = await mount(el(ChatGoalSheet, props));
   t.after(unmount);
   const check = async (expected: string[]) => {
+    const { width, height, keyboard } = dimensions();
     const tree = root.toJSON();
     assert.ok(tree && !Array.isArray(tree));
     const boxes = await layoutBoxes(tree, width, height);
@@ -70,14 +109,14 @@ for (const platform of ["ios", "android"] as const) test(`${platform} keeps goal
   await check(["New goal", "Clear"]);
   await act(async () => root.root.findByProps({ title: "Clear" }).props.onPress());
   assert.deepEqual(calls, []);
-  assert.ok(confirm);
-  await act(async () => confirm?.());
+  assert.ok(confirmation());
+  await act(async () => confirmation()?.());
   assert.deepEqual(calls.splice(0), [["chat", { action: "stop", expected: "done" }]]);
   await act(async () => root.update(el(ChatGoalSheet, props)));
   await act(async () => root.root.findByProps({ label: "Edit goal" }).props.onPress());
   await check(["Save changes"]);
   await emit("keyboardDidHide", 0);
-  width = 568; height = 320;
+  rotate();
   await emit("keyboardDidShow", 213);
   await check(["Save changes"]);
   if (platform === "ios") assert.ok(root.root.findByType("Modal").props.supportedOrientations.includes("landscape"));
@@ -88,11 +127,11 @@ for (const platform of ["ios", "android"] as const) test(`${platform} keeps goal
   assert.deepEqual(calls, [["chat", { action: "edit", expected: goal.revision, title: goal.title, description: goal.description.trim(), links: [...goal.links, "https://example.org/notes"] }]]);
   await act(async () => root.update(el(ChatGoalSheet, { ...props, goal: { ...goal, revision: "after", status: "paused" } })));
   assert.equal(save().disabled, true);
-  confirm = undefined;
+  resetConfirmation();
   await act(async () => root.root.findByProps({ label: "Back to goal" }).props.onPress());
   assert.equal(root.root.findByProps({ label: "Links" }).props.value, "https://example.org/notes");
-  assert.ok(confirm);
-  await act(async () => confirm?.());
+  assert.ok(confirmation());
+  await act(async () => confirmation()?.());
   await emit("keyboardDidHide", 0);
   await check(["Resume", "Stop"]);
   assert.equal(calls.length, 1);
