@@ -2355,6 +2355,9 @@ declare global {
       artifactCopy(id: string, action: "open" | "save", localPath?: string): Promise<{ saved: boolean; path?: string }>;
       /** Shares an artifact or local media file via native macOS ShareMenu, or reveals a local copy on other platforms. */
       artifactShare(id: string, localPath?: string): Promise<{ shared: boolean; method: "share-menu" | "reveal"; path?: string }>;
+      /** The current PDF snapshot, exported on this device even when its source is remote. */
+      exportPdf(name: string, bytes: Uint8Array, action: "save" | "share"): Promise<{ method: "saved" | "cancelled" | "share-menu" | "reveal" | "mail"; path?: string }>;
+      setPdfDirty(dirty: boolean): void;
       previewChatPath(path: string, options?: { offset?: number; length?: number }): Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null }>;
       updateBot(
         id: string,

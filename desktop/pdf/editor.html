@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; connect-src blob: data:; img-src data: blob:; font-src data: blob:; form-action 'none'; base-uri 'none'">
+  <title>PDF editor</title>
+  <style>/* styles */</style>
+</head>
+<body>
+  <nav aria-label="Page controls" hidden>
+    <button id="prev" aria-label="Previous page"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+    <input id="page" aria-label="Page number" inputmode="numeric" maxlength="7" value="1"><span id="pages"></span>
+    <button id="next" aria-label="Next page"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+    <span class="space"></span>
+    <button id="out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    <button id="fit" aria-label="Fit page" title="Fit page"><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
+    <button id="in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+    <button id="search" aria-label="Find in PDF"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+  </nav>
+  <div id="status" role="status">Opening PDF...</div>
+  <main id="viewer" inert></main>
+  <div id="tools" role="group" aria-label="Fill and sign" hidden>
+    <button id="text"><svg viewBox="0 0 24 24"><path d="M4 8V4h16v4M12 4v16m-4 0h8"/></svg>Text</button>
+    <button id="check"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="m8 12 3 3 5-6"/></svg>Check</button>
+    <button id="date"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M7 3v4m10-4v4m-10 7h5"/></svg>Date</button>
+    <button id="sign"><svg viewBox="0 0 24 24"><path d="M3 20h18M4 13c10 2 11-12 6-10S5 23 13 13s1 4 8 1"/></svg>Sign</button>
+    <button id="undo"><svg viewBox="0 0 24 24"><path d="M4 5v7h7M4 12C8 3 22 4 19 18"/></svg>Undo</button>
+  </div>
+  <dialog aria-labelledby="title">
+    <h2 id="title">Add signature</h2>
+    <div class="modes"><button id="draw" aria-pressed="true">Draw</button><button id="type" aria-pressed="false">Type</button></div>
+    <input id="name" placeholder="Name or initials" aria-label="Name or initials" maxlength="100" autocomplete="off" hidden>
+    <canvas width="960" height="360" aria-label="Draw a signature, or choose Type to enter a name"></canvas>
+    <div class="row"><span id="help" role="status">Only the PDF copy keeps your signature.</span><button id="clear">Clear</button></div>
+    <div class="row"><button id="cancel">Cancel</button><button id="place" disabled>Place signature</button></div>
+  </dialog>
+  <dialog id="discard" aria-labelledby="discardTitle">
+    <h2 id="discardTitle">Delete the selected marks?</h2>
+    <form method="dialog" class="row"><button value="cancel">Cancel</button><button value="delete">Delete</button></form>
+  </dialog>
+  <script>/* editor */</script>
+</body>
+</html>

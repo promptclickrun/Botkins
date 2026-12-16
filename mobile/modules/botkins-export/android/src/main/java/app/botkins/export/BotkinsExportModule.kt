@@ -1,5 +1,8 @@
 package app.botkins.export
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -21,6 +24,7 @@ import android.text.style.TypefaceSpan
 import android.view.View
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.uimanager.UIManagerHelper
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -30,10 +34,67 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+private const val SAVE_PDF = 0x50DF
 
 class BotkinsExportModule : Module() {
+  private var saveRequest: Pair<File, Promise>? = null
+
   override fun definition() = ModuleDefinition {
     Name("BotkinsExport")
+
+    AsyncFunction("sharePdfCopy") { contentUri: String ->
+      val activity = appContext.throwingActivity
+      val uri = Uri.parse(contentUri)
+      require(uri.scheme == "content" && uri.authority == "${activity.packageName}.FileSystemFileProvider") { "Can't share this PDF." }
+      val share = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri("PDF", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      activity.startActivity(Intent.createChooser(share, null))
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("savePdfCopy") { uri: String, promise: Promise ->
+      val activity = appContext.throwingActivity
+      val source = File(requireNotNull(Uri.parse(uri).path)).canonicalFile
+      val copies = File(activity.cacheDir, "pdf-copies").canonicalFile
+      require(source.isFile && source.extension == "pdf" && source.parentFile?.parentFile == copies) { "Can't save this PDF." }
+      check(saveRequest == null) { "A file picker is already open." }
+      val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_TITLE, source.name)
+      }
+      activity.startActivityForResult(intent, SAVE_PDF)
+      saveRequest = source to promise
+    }.runOnQueue(Queues.MAIN)
+
+    OnActivityResult { _, (code, result, data) ->
+      if (code != SAVE_PDF) return@OnActivityResult
+      val (source, promise) = saveRequest ?: return@OnActivityResult
+      saveRequest = null
+      val destination = data?.data
+      if (result == Activity.RESULT_CANCELED) {
+        promise.resolve(false)
+      } else if (result != Activity.RESULT_OK || destination?.scheme != "content") {
+        promise.reject("ERR_SAVE_PDF", "Can't write to that destination.", null)
+      } else {
+        val resolver = appContext.throwingActivity.contentResolver
+        appContext.mainQueue.launch(Dispatchers.IO) {
+          try {
+            val stream = checkNotNull(resolver.openOutputStream(destination, "wt"))
+            stream.use { out -> source.inputStream().use { input -> check(input.copyTo(out) == source.length()) } }
+            promise.resolve(true)
+          } catch (e: Exception) {
+            promise.reject("ERR_SAVE_PDF", "Couldn't save the PDF. Choose another destination.", e)
+          }
+        }
+      }
+    }
 
     AsyncFunction("captureViewToFile") { viewTag: Int, backgroundHex: String, padding: Double ->
       val context = appContext.reactContext as? ReactContext

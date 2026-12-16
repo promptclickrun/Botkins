@@ -1,0 +1,140 @@
+/* The PDF editor (src/PdfStudio.tsx): over the chat's Studio, or a larger sheet from anywhere else.
+   Header as in the Studio layout: file and state, Share, then Save a copy. Tokens only. */
+
+.pdf-studio {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font: calc(14px * var(--text-scale, 1))/1.4 var(--font-body);
+}
+.pdf-studio[hidden], .pdf-scrim[hidden], .pdf-docked[hidden] { display: none; }
+.pdf-docked { display: contents; }
+.pdf-studio.in-studio {
+  position: fixed;
+  z-index: 30;
+  border-left: 1px solid var(--line);
+}
+.pdf-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: rgb(6 9 26 / 32%);
+}
+.pdf-studio.as-sheet {
+  width: min(1180px, calc(100vw - 48px));
+  height: min(860px, calc(100vh - 48px));
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  box-shadow: 0 16px 48px #0003;
+  overflow: hidden;
+}
+
+.pdf-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.pdf-bar button, .pdf-choice, .pdf-link {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pdf-bar button:hover:not(:disabled), .pdf-choice:hover { background: var(--hover); }
+.pdf-bar button:active:not(:disabled), .pdf-choice:active { background: var(--active); }
+.pdf-bar button:disabled { opacity: 0.45; cursor: default; }
+.pdf-bar .pdf-icon { width: 36px; padding: 0; }
+.pdf-bar .pdf-black, .pdf-sheet-buttons .pdf-black {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 11px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pdf-bar .pdf-black:hover:not(:disabled), .pdf-sheet-buttons .pdf-black:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, var(--canvas));
+}
+.pdf-black:disabled { opacity: 0.45; cursor: default; }
+.pdf-file-icon { flex: none; color: var(--muted); }
+.pdf-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pdf-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.pdf-name small { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.pdf-name small.done { color: var(--success); }
+.pdf-studio.in-studio .pdf-plain span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.pdf-note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 14px;
+  background: var(--sunken);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.pdf-note button { margin-left: auto; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; }
+.pdf-note button:hover { background: var(--hover); }
+
+.pdf-stage { position: relative; flex: 1; min-height: 0; background: var(--sunken); }
+.pdf-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+.pdf-stage iframe.waiting { visibility: hidden; }
+.pdf-loading, .pdf-error { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; margin: 0; padding: 24px; text-align: center; color: var(--muted); }
+.pdf-error { color: var(--ink-2); background: var(--sunken); }
+.pdf-error svg { color: var(--warning); }
+.pdf-readonly { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; margin: 0; padding: 6px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.pdf-link { min-height: 0; padding: 0; color: var(--accent-text); text-decoration: underline; }
+
+.pdf-sheet-text { margin: 6px 0 16px; color: var(--ink-2); }
+.pdf-sheet-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.pdf-share-file { display: flex; gap: 12px; align-items: center; margin: 10px 0 14px; }
+.pdf-share-file small, .pdf-choice small { display: block; color: var(--muted); font-weight: 400; }
+.pdf-choice { width: 100%; justify-content: flex-start; gap: 12px; padding: 10px 12px; text-align: left; white-space: normal; border: 1px solid var(--line); margin-top: 8px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pdf-studio.as-sheet { animation: pdf-rise 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+@keyframes pdf-rise { from { opacity: 0; transform: translateY(8px); } }
+
+.side-pane.pdf-open { width: clamp(420px, 52vw, 900px); }
+.side-pane.drawer.pdf-open { width: min(100%, 900px); }
+
+/* A PDF the person sent: the chip opens it in the editor. */
+.attach-chips button.attach-chip-open {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.attach-chips button.attach-chip-open:hover { color: var(--accent-text); }

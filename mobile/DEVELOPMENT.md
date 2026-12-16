@@ -382,6 +382,8 @@ A marketplace can offer agent templates: a bot's name, role, about line, instruc
 
 ## Artifacts
 
+**PDFs.** `PdfEditor` opens the authorized artifact download in a dedicated WebView. `npm run prepare` bundles `desktop/pdf` and the portable EmbedPDF runtime into `assets/pdf-editor.html` for Metro. Rebuild it after editing that source. The app sends data in chunks, never a file path or a host URL. Save and Share export a new PDF from the same editing session. Android shares a content URI with temporary read access. The platform document picker saves a separate copy. A visible signature isn't certificate signing. Keep PDF scripts and form submissions disabled.
+
 What a bot made or was given: files it wrote, pictures, video and sound it sent, uploads, exports (`artifacts-v1`; built 2026-11-19). The computer keeps the index; the phone never looks at the computer's disk.
 
 - **The four calls** (`Calls` in `src/link/types.ts`; their shapes are checked in `link-host/methods.mjs`): `artifacts.list` (a bot's artifacts, 50 a page, newest first; `kind` "files" or "media"; `folder` lists what is in a folder artifact: folders first, then names, 50 a page with `remaining` after it; the list's first page of each folder is kept so it opens again at once), `artifacts.read` (a file in pieces of at most 512 KiB), `artifacts.thumbnail`, and `artifacts.resolve` (the artifacts behind paths written in a chat, 20 at a time). `revs.artifacts` goes up when the index changes.

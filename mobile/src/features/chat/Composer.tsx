@@ -20,7 +20,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
-import { drafts, keepDraft } from "./split";
+import { acceptDraftAttachment, drafts, keepDraft } from "./split";
 import { isGif } from "../../../../desktop/src/shared/chatGif";
 import { LocalGif, MediaInView } from "./GifMedia";
 import { SketchSheet } from "./SketchSheet";
@@ -937,6 +937,10 @@ export function Composer({
   };
   const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !uploadAllowed ? "Your team role doesn't allow uploads." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
   const clipboardHasPicture = useClipboardImage(!attachBlocked);
+  useEffect(() => {
+    if (attachBlocked || files.length >= MAX_FILES) return;
+    return acceptDraftAttachment(chatId, file => addFiles([file]));
+  }, [chatId, attachBlocked, files.length, transfers]);
   useEffect(() => { if (attachBlocked) setSketch(false); }, [attachBlocked]);
 
   // --- Send

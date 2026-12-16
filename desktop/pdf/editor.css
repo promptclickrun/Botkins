@@ -1,0 +1,35 @@
+:root { color-scheme:light; --paper:white; --well:#efefed; --ink:#101010; --line:#dbdbd9; --muted:#555; font:14px system-ui,sans-serif; color:var(--ink); background:var(--well) }
+:root.dark { color-scheme:dark; --paper:#202123; --well:#151619; --ink:#fafafa; --line:#424349; --muted:#bcbec4 }
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body { display:flex; flex-direction:column; margin:0; height:100vh; height:100dvh; overflow:hidden }
+nav, .row, .modes, #tools, button { display:flex; align-items:center; justify-content:center }
+nav { background:var(--paper); padding:1px 6px; border-bottom:1px solid var(--line); font-size:13px; font-variant-numeric:tabular-nums }
+button, input { color:inherit; background:none; font:inherit; border-radius:10px; padding:0; border:0 }
+button { font-weight:550; min-width:36px; min-height:36px; cursor:pointer; touch-action:manipulation }
+button:disabled { opacity:.4; cursor:default }
+button:focus-visible, input:focus-visible { outline:2px solid #4681df; outline-offset:-2px }
+@media (hover:hover) { button:enabled:hover { background:var(--well) } }
+svg { width:19px; height:19px; stroke:currentColor; stroke-width:1.9; stroke-linejoin:round; stroke-linecap:round; fill:none }
+#page { width:3ch; min-width:24px; text-align:center; height:34px; font-size:16px }
+.space { flex:1 }
+#status { position:absolute; left:50%; bottom:83px; transform:translateX(-50%); z-index:2; pointer-events:none; font-size:13px; text-align:center; padding:7px 12px; line-height:1.35; width:max-content; max-width:94%; background:var(--paper); border:1px solid var(--line); border-radius:14px }
+main { flex:1; min-height:0; position:relative }
+embedpdf-viewer { display:block; width:100%; height:100% }
+#tools { margin:8px auto 12px; border-radius:22px; background:var(--paper); padding:5px; gap:3px; width:min(calc(100% - 22px),344px); box-shadow:0 0 0 1px #17181b12,0 3px 9px #17181b0a,0 8px 20px #17181b15 }
+#tools button { flex:1; min-height:52px; flex-direction:column; gap:3px; font-size:12px; border-radius:17px }
+#tools button[aria-pressed=true], #place, #discard button[value=delete] { background:var(--ink); color:var(--paper) }
+dialog { width:min(420px,calc(100% - 16px)); max-width:none; max-height:calc(100% - 12px); border:0; padding:18px; background:var(--paper); color:var(--ink); border-radius:20px; box-shadow:0 8px 36px #090c1633 }
+dialog::backdrop { background:#14192344 }
+h2 { margin:0 0 14px; font-size:19px; letter-spacing:-.5px }
+.modes { padding:3px; background:var(--well); border-radius:13px; margin-bottom:12px }
+.modes button { flex:1 }
+.modes button[aria-pressed=true] { background:var(--paper); box-shadow:0 1px 4px #0001 }
+canvas { display:block; width:100%; aspect-ratio:8/3; border:1px solid #e1e1dd; border-radius:12px; background:linear-gradient(#fafaf8 73%,#c9c9c6 73%,#c9c9c6 74%,#fafaf8 74%); touch-action:none; user-select:none; cursor:crosshair }
+#name { padding:10px; border:1px solid var(--line); width:100%; font-size:16px; margin-bottom:8px }
+.row { gap:9px; justify-content:flex-end; margin-top:8px }
+.row button { padding-inline:12px; min-height:42px }
+#help { color:var(--muted); font-size:13px; flex:1 }
+@media (pointer:coarse) { button { min-height:44px; min-width:44px } }
+@media (max-width:340px) { nav { padding:0 } nav button { min-width:36px } dialog { padding:12px } }
+@media (max-height:380px) { #tools { margin:2px auto; padding:2px } #tools button { flex-direction:row; min-height:38px } #tools svg { width:15px } }

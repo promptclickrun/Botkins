@@ -2,7 +2,7 @@
 // for each panel a bot opened there: a page it wrote (in the sandboxed frame of an html block), a
 // table, a website in the app's own viewer, or the Screen panel. The tabs live in the chat's state,
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { AppWindow, ChevronDown, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, Maximize2, Monitor, MonitorUp, Pin, Pencil, RotateCw, Smartphone, Table2, TriangleAlert, Users, WrapText, X } from "lucide-react";
 import { useMenu } from "./Pages";
@@ -22,7 +22,8 @@ import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
 import HtmlFrame from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
-import { type ArtifactPick, isHtmlFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
+import { type ArtifactPick, isHtmlFile, isPdfFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
+import { openPdf, registerPdfSlot, pdfHost, pdfStore } from "./pdfSession";
 import { loadPictureUrl, loadThumbnailUrl, mediaKey } from "./artifactUrls";
 import { INLINE_PICTURE_MAX } from "./mediaParts";
 import { ScreenPanel } from "./ScreenSettings";
@@ -283,11 +284,17 @@ export default function Studio({
   // An artifact picked on the card, shown in the Artifacts tab as a click in the chat shows one.
   const [made, setMade] = useState<Artifact>();
   const live = useLive();
+  const pdfRequest = (item: Artifact, local: boolean) => ({ item, local, host: pdfHost(state), chatId: chat.id });
+  const pdfOpen = useSyncExternalStore(pdfStore.subscribe, () => pdfStore.get().current?.chatId === chat.id);
+  const studio = useRef<HTMLElement>(null);
+  useEffect(() => registerPdfSlot(chat.id, studio.current!), [chat.id]);
   const wanted = picked !== undefined ? picked : active;
   // A chat-path preview is an explicit navigation request from ChatView. Keep this
   // local to the pane so it does not mutate the bot's persisted pane selection.
   useEffect(() => {
     if (!preview) return;
+    // A PDF opens in the editor over this Studio, not in the Artifacts list.
+    if (isPdfFile(preview.item)) return openPdf(pdfRequest(preview.item, preview.local));
     setMade(undefined);
     setPicked(ARTIFACTS);
   }, [preview]);
@@ -416,7 +423,8 @@ export default function Studio({
   const deviceFull = shownPanel?.kind === "device" && front === shownPanel.id;
   return (
     <aside
-      className={"side-pane" + (shownPanel || inspecting || front === COMPUTER ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
+      ref={studio}
+      className={"side-pane" + (pdfOpen ? " pdf-open" : "") + (shownPanel || inspecting || front === COMPUTER ? " wide" : "") + (deviceFull ? " device-full" : "") + (inspecting ? " inspector" : "") + (drawer ? " drawer" : "")}
       aria-label="Studio"
       data-compact={compact}
       data-view={shownPanel?.kind ?? front}
@@ -574,6 +582,7 @@ export default function Studio({
                   : undefined
               }
               openMade={(item) => {
+                if (item && isPdfFile(item)) return openPdf(pdfRequest(item, false));
                 setMade(item);
                 setPicked(ARTIFACTS);
               }}
@@ -644,7 +653,7 @@ export default function Studio({
             />
           </Body>
         )}
-        {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={made ? { item: made, local: false } : preview} /></Body>}
+        {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={made ? { item: made, local: false } : preview && isPdfFile(preview.item) ? undefined : preview} openPdf={(item, local) => openPdf(pdfRequest(item, local))} /></Body>}
         {front === FILES && (
           <Body chatId={chat.id} id={FILES} className="files">
             <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview item={item} host={state.remote?.using?.id ?? ""} local={false} />} />
@@ -710,7 +719,7 @@ function freshArtifactPages(state: State) {
   }
 }
 
-function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; chat: Chat; state: State; openChat?: (id: string, messageIndex?: number) => void; preview?: { item: Artifact; local: boolean } }) {
+function ArtifactsPanel({ bot, chat, state, openChat, preview, openPdf: editPdf }: { bot: Bot; chat: Chat; state: State; openChat?: (id: string, messageIndex?: number) => void; preview?: { item: Artifact; local: boolean }; openPdf: (item: Artifact, local: boolean) => void }) {
   const [scope, setScope] = useState<"chat" | "bot">("chat");
   const [kind, setKind] = useState<"all" | "files" | "media">("all");
   const [items, setItems] = useState<Artifact[]>([]);
@@ -820,6 +829,8 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
     const route = openRoute(item, elsewhere(item));
     // An HTML file opens as its rendered page here, with its source a toggle away.
     if (route === "preview") return void setSelected(item);
+    // A PDF opens in the editor, over this Studio, from its list the same as from the chat.
+    if (route === "pdf") return editPdf(item, pick.localIds.has(item.id));
     void (route === "link" ? artifactApi().openLink(item.url!) : route === "copy" ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
   };
   const reveal = (item: Artifact) => void artifactApi().openChatPath(item.path, "reveal").catch(fail);
@@ -832,7 +843,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       selected={selected?.id === item.id}
       host={host}
       local={pick.localIds.has(item.id)}
-      onSelect={() => item.kind === "folder" ? enterFolder(item) : setSelected(item)}
+      onSelect={() => item.kind === "folder" ? enterFolder(item) : isPdfFile(item) ? open(item) : setSelected(item)}
       onHover={item.kind === "folder" ? (on) => (on ? prefetch(item) : prefetcher.leave(item.id)) : undefined}
       onOpen={() => open(item)}
       onReveal={elsewhere(item) ? undefined : () => reveal(item)}

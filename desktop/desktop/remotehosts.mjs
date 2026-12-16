@@ -76,6 +76,8 @@ export const HERE = new Set([
   "artifactCopy",
   // Copies the file here from whichever computer holds it, then opens this computer's share menu.
   "artifactShare",
+  // The editor already holds the authorized bytes. Save and share on the viewing device.
+  "exportPdf",
   "openSignIn",
   // System dictation types into this window, on this computer, whichever computer the chat is on.
   "startDictation",

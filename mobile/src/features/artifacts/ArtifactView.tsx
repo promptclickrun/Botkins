@@ -26,6 +26,7 @@ import { cachedUri, download, folderHref, readArtifact, readPage, readText, reme
 import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, TEXT_LIMIT, textView } from "./logic";
 import { NativeVideo } from "./NativeVideo";
+import { PdfEditor } from "./PdfEditor";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
@@ -98,7 +99,11 @@ export default function ArtifactView() {
   const revision = usePart("revs")?.artifacts;
   // When online, wait for the existing metadata read before showing or sharing a cached file.
   const [checked, setChecked] = useState<{ id: string; item: Artifact }>();
-  const artifact = checked?.id === id ? checked.item : !online ? remembered(id) : undefined;
+  const [draft, setDraft] = useState<Artifact>();
+  const current = checked?.id === id ? checked.item : !online ? remembered(id) : undefined;
+  // A refresh of a re-sent file must not remount a dirty editor under the person's hands.
+  const pinned = draft && draft.id === id ? draft : undefined;
+  const artifact = pinned ?? current;
   const key = artifact && artifactKey(artifact);
   const [failed, setFailed] = useState<string>();
   const [tries, setTries] = useState(0);
@@ -127,6 +132,10 @@ export default function ArtifactView() {
   // Leaving stops a download that only this screen wanted.
   useEffect(() => () => { if (artifact) stopDownload(artifact); }, [key]);
 
+  if (artifact && kind === "pdf" && (pinned || (can && !failed))) {
+    const changed = !!pinned && (!!failed || (!!current && artifactKey(current) !== key));
+    return <FileViewer key={key} artifact={artifact} kind={kind} pdf={{ changed, onDirty: dirty => setDraft(dirty ? artifact : undefined) }} />;
+  }
   if (!can)
     return (
       <Page>
@@ -337,15 +346,26 @@ function TextBody({ text, cut, kind, name, size }: { text: string; cut?: boolean
 
 // ---- Pictures, video, sound and PDF: the whole file, downloaded to the phone first
 
-function FileViewer({ artifact, kind }: { artifact: Artifact; kind: PreviewKind }) {
+function FileViewer({ artifact, kind, pdf }: { artifact: Artifact; kind: PreviewKind; pdf?: { changed: boolean; onDirty: (dirty: boolean) => void } }) {
   const state = useDownload(artifact);
+  const [opened, setOpened] = useState<string>();
   const big = isBig(artifact);
   const [asked, setAsked] = useState(!big);
   const [tries, setTries] = useState(0);
   const wanted = asked || !!state?.uri;
   useEffect(() => {
-    if (wanted) download(artifact).catch(() => {});
-  }, [wanted, artifact, tries]);
+    if (!wanted || opened) return;
+    let live = true;
+    void download(artifact).then(uri => { if (live && kind === "pdf") setOpened(uri); }, () => { /* useDownload reports the failure below. */ });
+    return () => { live = false; };
+  }, [wanted, artifact, tries, kind, opened]);
+
+  if (pdf && opened) return (
+    <PdfEditor artifact={artifact} uri={opened} {...pdf} actions={<>
+      {!!artifact.chatId && <IconButton icon={MessageCircle} label="Open chat" size={44} onPress={() => openChat(artifact)} />}
+      <AddToProject artifact={artifact} />
+    </>} />
+  );
 
   if (!wanted)
     return (
@@ -359,7 +379,7 @@ function FileViewer({ artifact, kind }: { artifact: Artifact; kind: PreviewKind 
         <EmptyState icon={CircleAlert} title="Couldn't download this file" text={state.error} action="Try again" onAction={() => setTries((n) => n + 1)} />
       </View>
     );
-  if (!state?.uri) return <Fetching artifact={artifact} progress={state?.progress ?? 0} />;
+  if (!state?.uri || pdf) return <Fetching artifact={artifact} progress={state?.progress ?? 0} />;
   if (kind === "image") return <Zoomable uri={state.uri} name={artifact.name} />;
   if (kind === "video") {
     return <NativeVideo id={artifact.id} uri={state.uri} name={artifact.name} active autoPlay={false} inline={false} contentFit="contain" style={{ flex: 1, borderRadius: radius.md }} />;
@@ -403,7 +423,7 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&"
 const shelf = () => new Directory(Paths.cache, "botkins-artifacts");
 
 /**
- * Video, sound and PDF in a web view, from the downloaded file. The page runs no script, may load
+ * Video and sound in a web view, from the downloaded file. The page runs no script, may load
  * only the file, and every navigation away is refused.
  */
 function MediaFrame({ uri, kind, name }: { uri: string; kind: PreviewKind; name: string }) {
@@ -411,7 +431,6 @@ function MediaFrame({ uri, kind, name }: { uri: string; kind: PreviewKind; name:
   const [page, setPage] = useState<{ uri: string; for: string }>();
   const root = shelf().uri;
   useEffect(() => {
-    if (kind === "pdf") return;
     // A small page around the player, next to the file.
     try {
       const html = new File(new File(uri).parentDirectory, "player.html");
@@ -429,7 +448,7 @@ function MediaFrame({ uri, kind, name }: { uri: string; kind: PreviewKind; name:
       setPage({ uri, for: uri });
     }
   }, [uri, kind, colors.canvas]);
-  const source = kind === "pdf" ? uri : page?.for === uri ? page.uri : undefined;
+  const source = page?.for === uri ? page.uri : undefined;
   if (!source) return <Loading />;
   return (
     <View style={{ flex: 1, borderRadius: radius.md, overflow: "hidden", backgroundColor: colors.surface }} accessibilityLabel={name}>

@@ -2,9 +2,41 @@ import ExpoModulesCore
 import Foundation
 import UIKit
 
+private final class CopyPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  let finish: (Bool) -> Void
+  init(finish: @escaping (Bool) -> Void) { self.finish = finish }
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish(!urls.isEmpty) }
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish(false) }
+}
+
 public final class BotkinsExportModule: Module {
+  private var copyPicker: CopyPicker?
+
   public func definition() -> ModuleDefinition {
     Name("BotkinsExport")
+
+    AsyncFunction("savePdfCopy") { (uri: String, promise: Promise) in
+      guard self.copyPicker == nil,
+            let presenter = self.appContext?.utilities?.currentViewController(), presenter.viewIfLoaded?.window != nil,
+            let source = URL(string: uri), source.isFileURL, source.pathExtension.lowercased() == "pdf",
+            let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+            source.resolvingSymlinksInPath().path.hasPrefix(cache.appendingPathComponent("pdf-copies").resolvingSymlinksInPath().path + "/"),
+            FileManager.default.fileExists(atPath: source.path) else {
+        promise.reject("ERR_PDF_PICKER", "Can't open the file picker for this PDF.")
+        return
+      }
+      let picker = UIDocumentPickerViewController(forExporting: [source], asCopy: true)
+      let delegate = CopyPicker { [weak self] saved in
+        guard let self, self.copyPicker != nil else { return }
+        self.copyPicker = nil
+        promise.resolve(saved)
+      }
+      self.copyPicker = delegate
+      picker.delegate = delegate
+      picker.presentationController?.delegate = delegate
+      presenter.present(picker, animated: true)
+    }.runOnQueue(.main)
 
     AsyncFunction("captureViewToFile") { (viewTag: Int, backgroundHex: String, padding: Double, promise: Promise) in
       DispatchQueue.main.async {

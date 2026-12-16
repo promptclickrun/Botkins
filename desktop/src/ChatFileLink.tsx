@@ -4,7 +4,7 @@ import { findPathSpans } from "../desktop/path-detector.mjs";
 import type { Artifact } from "./types";
 import { mediaPlaces } from "./mediaParts";
 import { placeMenu } from "./menuPlacement";
-import { isHtmlFile } from "./shared/htmlFile";
+import { isHtmlFile, isPdfFile } from "./shared/htmlFile";
 
 export { pathMarkup } from "./mediaParts";
 
@@ -100,8 +100,8 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
     setError("");
     try {
       if (action === "copy") await window.botkins.copyText(target.item.path);
-      // An HTML file opens as its rendered page in Artifacts, not as text in another app.
-      else if (action === "preview" || (action === "open" && (scope.remote || isHtmlFile(target.item)))) {
+      // An HTML file opens as its rendered page in Artifacts, and a PDF in the editor over Studio, not in another app.
+      else if (action === "preview" || (action === "open" && (scope.remote || isHtmlFile(target.item) || isPdfFile(target.item)))) {
         // Ordinary links were checked when the message appeared. The file can have changed since.
         const item = (await window.botkins["artifacts.resolve"]({ chatId: scope.chatId, paths: [target.path] })).items[0];
         if (item) return scope.preview({ item, local: false });

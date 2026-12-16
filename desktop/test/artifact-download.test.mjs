@@ -1,10 +1,11 @@
 // Copying an artifact from another computer to this one, and keeping unified artifact IDs scoped.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { copyArtifact, safeFileName } from "../desktop/artifact-download.mjs";
+import { exportPdf } from "../desktop/pdf-export.mjs";
 import { parseScopedId, rescopeResult, routeUnifiedCall, scopeId } from "../desktop/unified-hosts.mjs";
 
 const remoteFile = (bytes, part, change) => async (offset, length) => {
@@ -41,6 +42,26 @@ test("a file name from another computer can't leave the folder it is copied to",
   assert.equal(safeFileName("C:\\Users\\a\\x:y.txt"), "x_y.txt");
   assert.equal(safeFileName(".."), "artifact");
   assert.equal(safeFileName(""), "artifact");
+});
+
+test("save and share use the edited bytes without replacing the source or claiming a cancelled save", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-pdf-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, "release.pdf");
+  writeFileSync(source, "original");
+  const bytes = Buffer.from("%PDF-1.7\n% edited\n%%EOF\n");
+  let shared;
+  const local = { downloads: dir, dataDir: dir, save: async ({ defaultPath }) => defaultPath, shareMenu: path => { shared = path; } };
+  const run = (action, options) => exportPdf("../../release.PDF", bytes, action, { ...local, ...options });
+  assert.deepEqual(await run("save", { save: () => null }), { method: "cancelled" });
+  await assert.rejects(run("save", { save: () => source }), /already exists/);
+  const saved = await run("save");
+  assert.equal(saved.path, join(dir, "release-signed.pdf"));
+  assert.equal((await run("share")).method, "share-menu");
+  assert.notEqual(saved.path, shared);
+  for (const path of [saved.path, shared]) assert.deepEqual(readFileSync(path), bytes);
+  assert.equal(readFileSync(source, "utf8"), "original");
+  await assert.rejects(exportPdf("bad.pdf", bytes.subarray(0, 12), "share", local), /incomplete/);
 });
 
 test("unified artifacts keep their host, so a read goes back to it", () => {

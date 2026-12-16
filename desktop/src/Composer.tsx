@@ -3,6 +3,7 @@ import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { dropRecipe } from "./recipeStudio";
 import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Target, Wrench, PencilLine } from "lucide-react";
 import type { DraftAttachment } from "./draftStore";
+import { registerPdfDraft } from "./pdfSession";
 import { useAsk, useMenu } from "./Pages";
 import { SketchDialog } from "./SketchDialog";
 import { Glass } from "glisse";
@@ -312,6 +313,10 @@ export default function Composer({
       return next.slice(0, PASTE_MAX_FILES);
     });
   }
+  useEffect(() => {
+    if (!chatId || !canUpload || noFiles || sending || files.length >= PASTE_MAX_FILES) return;
+    return registerPdfDraft(chatId, addFiles);
+  }, [chatId, canUpload, noFiles, sending, files.length]);
   // Files for the loose-paste listener, which is set once.
   const filesNow = useRef(files);
   useEffect(() => {

@@ -55,6 +55,17 @@ export function openFromList(id: string, pin?: string) {
 export type Draft = { text?: string; quote?: string; mentions?: DraftMention[]; refs?: RailRef[]; files?: Attachment[] };
 export const drafts = new Map<string, Draft>();
 
+type PickedFile = Pick<Attachment, "name" | "uri" | "size" | "kind">;
+// Only an existing composer accepts a PDF. Never redirect it into another chat or send a message.
+const receivers = new Map<string, (file: PickedFile) => void>();
+export function acceptDraftAttachment(chatId: string, add: (file: PickedFile) => void) {
+  receivers.set(chatId, add);
+  return () => { if (receivers.get(chatId) === add) receivers.delete(chatId); };
+}
+export function draftAttachmentTarget(chatId?: string) {
+  return chatId ? receivers.get(chatId) : undefined;
+}
+
 /** Changes one chat's kept draft; an empty one is dropped. */
 export function keepDraft(chatId: string, patch: Draft) {
   const next = { ...drafts.get(chatId), ...patch };

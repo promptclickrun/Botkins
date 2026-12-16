@@ -9,6 +9,8 @@ import { dateLabel, useAsk } from "./Pages";
 import { confirmAndRemoveProjectArtifact, filterProjectArtifacts, pageItems, PROJECT_PAGE_SIZE } from "./projectLogic";
 import { memberTeam } from "./teamAccess";
 import type { Artifact, Chat, Project, State } from "./types";
+import { isPdfFile } from "./shared/htmlFile";
+import { openPdf, pdfHost } from "./pdfSession";
 
 const api = window.botkins;
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -195,7 +197,7 @@ export function ProjectArtifacts({ state, project, openChat }: { state: State; p
                 {paged.visible.map((item) => (
                   <li key={item.id}>
                     <ArtifactLine state={state} item={item} />
-                    <button type="button" className="secondary" aria-label={"Open " + item.name} onClick={() => act(item.url ? api.openLink(item.url) : remote || item.id.startsWith("rh~") ? api.artifactCopy(item.id, "open") : api.openChatPath(item.path, "open"))}>
+                    <button type="button" className="secondary" aria-label={"Open " + item.name} onClick={() => isPdfFile(item) ? openPdf({ item, local: false, host: pdfHost(state) }) : act(item.url ? api.openLink(item.url) : remote || item.id.startsWith("rh~") ? api.artifactCopy(item.id, "open") : api.openChatPath(item.path, "open"))}>
                       {item.url ? "Open on claude.ai" : "Open"}
                     </button>
                     {item.chatId && state.chats.some((c) => c.id === item.chatId) && (

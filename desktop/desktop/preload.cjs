@@ -169,6 +169,7 @@ for (const name of [
   "closeFilePage",
   "artifactCopy",
   "artifactShare",
+  "exportPdf",
   "models",
   "setModel",
   "modelHolds",
@@ -817,6 +818,7 @@ api.onPanelKey = (fn) => {
   ipcRenderer.on("panel-key", listener);
   return () => ipcRenderer.removeListener("panel-key", listener);
 };
+api.setPdfDirty = (dirty) => ipcRenderer.send("pdf-dirty", dirty === true);
 api.setPanelOpen = (frameIds) =>
   ipcRenderer.send(
     "panel-open",

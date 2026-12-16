@@ -52,13 +52,25 @@ export function isHtmlFile(file: { name?: string; path?: string; mime?: string; 
   return HTML_EXT.test(base);
 }
 
+const PDF_EXT = /\.pdf$/i;
+const PDF_MIME = /^application\/pdf\s*(;|$)/i;
+
+/** Whether a file opens in the in-app PDF editor. A folder and an external link (a claude.ai artifact) never do. */
+export function isPdfFile(file: { name?: string; path?: string; mime?: string; kind?: string; url?: string }): boolean {
+  if (file.kind === "folder" || file.mime === "inode/directory" || file.url) return false;
+  if (PDF_MIME.test(file.mime ?? "")) return true;
+  const base = (file.name || file.path || "").split(/[\\/]/).pop() ?? "";
+  return PDF_EXT.test(base);
+}
+
 /**
  * What Open does for an artifact in the window: an HTML file shows its rendered page in Artifacts;
- * a claude.ai artifact opens its link; a file on another computer is copied here and opened; any other
- * file opens in this computer's app for it.
+ * a PDF opens in the PDF editor; a claude.ai artifact opens its link; a file on another computer is
+ * copied here and opened; any other file opens in this computer's app for it.
  */
-export function openRoute(item: { name?: string; path?: string; mime?: string; kind?: string; url?: string }, elsewhere: boolean): "preview" | "link" | "copy" | "path" {
+export function openRoute(item: { name?: string; path?: string; mime?: string; kind?: string; url?: string }, elsewhere: boolean): "preview" | "pdf" | "link" | "copy" | "path" {
   if (item.url) return "link";
+  if (isPdfFile(item)) return "pdf";
   if (isHtmlFile(item)) return "preview";
   return elsewhere ? "copy" : "path";
 }

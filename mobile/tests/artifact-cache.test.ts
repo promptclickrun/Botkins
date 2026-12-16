@@ -52,10 +52,13 @@ function phone() {
   return { data, host, files, imports, switchHost: () => resets.forEach((reset) => reset()) };
 }
 
-test("a same-path PDF rewrite replaces the cached file and gives the WebView a new URI", async () => {
+test("a same-path PDF rewrite refreshes the editor without replacing a dirty draft", async () => {
   const { data, host, files, imports } = phone();
+  const useRevisions = create(() => ({ artifacts: 1 }));
   const { default: Preview } = phoneModule("../src/features/artifacts/ArtifactView.tsx", {
     ...imports, "./data": data, "./ArtifactBits": {}, "./NativeVideo": {}, "@/features/files/CodeView": {},
+    "./PdfEditor": { PdfEditor: "PdfEditor" },
+    "@/state/hooks": { ...imports["@/state/hooks"], usePart: () => useRevisions() },
     "@/ui/LinkHold": {}, "@/features/chat/navigate": {}, "@/features/chat/GifMedia": {}, "@/state/files": {},
     "expo-image": { Image: "Image" }, "@react-native-menu/menu": {}, "lucide-react-native": {},
     "react-native": { View: "View" }, "react-native-webview": { WebView: "WebView" },
@@ -63,14 +66,25 @@ test("a same-path PDF rewrite replaces the cached file and gives the WebView a n
   });
   async function open() {
     const mounted = await mount(el(Preview));
-    try { return mounted.root.root.findByType("WebView" as never).props.source.uri as string; }
+    try { return mounted.root.root.findByType("PdfEditor" as never).props.uri as string; }
     finally { await mounted.unmount(); }
   }
   const first = await open();
   assert.equal(files.get(first), "old");
   assert.equal(await open(), first);
   assert.equal(host.reads, 1, "metadata reads don't pull unchanged bytes again");
-  host.item = changed;
+  const view = await mount(el(Preview));
+  const editor = () => view.root.root.findByType("PdfEditor" as never).props;
+  try {
+    await act(async () => editor().onDirty(true));
+    host.item = changed;
+    await act(async () => { useRevisions.setState({ artifacts: 2 }); });
+    assert.equal(editor().changed, true);
+    assert.equal(editor().uri, first);
+    assert.equal(files.get(first), "old");
+    await act(async () => editor().onDirty(false));
+    assert.equal(files.get(editor().uri), "new");
+  } finally { await view.unmount(); }
   const second = await open();
   assert.equal(files.get(second), "new");
   assert.notEqual(second, first);
