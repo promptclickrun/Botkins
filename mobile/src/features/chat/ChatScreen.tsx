@@ -53,7 +53,7 @@ import { VoiceDock } from "../voice/VoiceDock";
 import { completions } from "./completion";
 import { useChatScreenState } from "./useChatScreenState";
 import { type ChatPosition, createChatViewport, restingDockHeight } from "./scroll";
-import "./PullRequestCard"; // Loaded for what it registers: the rail's pull request segment.
+import { usePullRequestPill } from "./PullRequestCard";
 import { ChatFeed, type ChatFeedHandle } from "./ChatFeed";
 import { type FeedLook, FeedLookContext, useFeedLook } from "./feedLook";
 import { FEED, type FeedRow } from "./feedModel";
@@ -82,7 +82,7 @@ import { ChangesView } from "./Changes";
 import { ContextMeter } from "./ContextMeter";
 import { drafts, keepDraft, setChatListShown, useChatSplit } from "./split";
 import { RECORDS_ONLY_TEXT, withRail } from "./rail";
-import { sessionTodos, todoLabel } from "../../../link-host/session-todos";
+import { sessionTodos, showTodoPill, todoLabel } from "../../../link-host/session-todos";
 import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
@@ -799,7 +799,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
  * it draws its own bar, and `onLeave` takes the place of going back.
  */
 function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, listShown, bar, onOpen, sheet }: ChatScreenProps) {
-  const { colors, dark, control } = useTheme();
+  const { colors, dark } = useTheme();
   // `board` pins a Today card to the composer, for the first message (discussBoardItem in open.ts).
   // `at` lands on one message (its place in the whole chat, from 0): Open chat on an artifact.
   const params = useLocalSearchParams<{ id: string; draft?: string; board?: string; at?: string; pin?: string }>();
@@ -1011,8 +1011,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // The helpers of the chat's newest turn, above the composer.
   const newest = runPart ?? (view && latestTurn(undefined, view.messages, view.runs));
 
-  const todos = sessionTodos(newest?.todos, view?.todos);
-  const hasTodos = !!todos?.length;
+  const todos = sessionTodos(newest?.todos, view?.todos) ?? [];
+  const hasTodos = showTodoPill(todos, newest?.status);
 
   const clearSentDraft = (fromComposer: boolean) => {
     if (fromComposer) input.current?.clear();
@@ -1320,7 +1320,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [slotDock, setSlotDock] = useState(0);
   const [composerDock, setComposerDock] = useState(0);
   const [frostDock, setFrostDock] = useState(0);
-  const [todoHeight, setTodoHeight] = useState(control.chip);
+  const pullPill = usePullRequestPill(chatId, canChat && !docked && !chat?.hostDispatch && showPulls ? view?.messages : undefined);
+  const [pillHeight, setPillHeight] = useState(44);
   const topBar = paneId || sheet ? paneBar : 0;
   const tucked = useStore(viewport.latest.controls, state => !!bar && state.tucked);
   const frost = frostOf(rowTop(insets.top), rowFaceSize(screenWidth, screenHeight));
@@ -1407,7 +1408,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // second page, and the chat keeps to the first, clear of the fold.
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
-  const todoRoom = canChat && hasTodos ? todoHeight + space.sm : 0;
+  const hasPills = canChat && (hasTodos || !!pullPill);
+  const pillRoom = hasPills ? pillHeight + space.xs : 0;
   const folded = canChat && !openRequest && launchers.length > 0;
   const foldRequest = (id: string) => {
     returnToRequest.current = id;
@@ -1417,7 +1419,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const slotCounts = { requests: folded ? launchers.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
-  const room = { top: topBar + banners, dock: listDock + todoRoom, bottom: dock + todoRoom };
+  const room = { top: topBar + banners, dock: listDock + pillRoom, bottom: dock + pillRoom };
   // Anchor the workers modal just above the composer when the keyboard is down; when the keyboard
   // is up, keep the sheet clear of the keyboard without adding composerDock on top of it (and the
   // trigger also dismisses the keyboard on open). When the composer is hidden (voice call, host
@@ -1502,9 +1504,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         </View>
         {/* Dynamic progressive glass frost scoped to the floating bottom chrome (composer + optional status line). */}
         <Frost edge="bottom" {...frostUnder(!canChat || !chat.hostDispatch || working ? frostDock : 0)} duration={180} />
-        {canChat && hasTodos && (
-          <View pointerEvents="box-none" onLayout={event => setTodoHeight(Math.ceil(event.nativeEvent.layout.height))} style={{ position: "absolute", left: space.sm, right: space.sm, bottom: dock + space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}>
-            <Chip label={todoLabel(todos)} onPress={() => openTodoSheet({ chatId, send: sendText })} />
+        {hasPills && (
+          <View pointerEvents="box-none" onLayout={event => setPillHeight(Math.ceil(event.nativeEvent.layout.height))}
+            style={{ position: "absolute", left: space.md, right: space.md, bottom: dock + space.xs, minHeight: 44,
+              flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "center", justifyContent: pullPill ? "flex-start" : "center", gap: space.sm }}>
+            {pullPill}
+            {hasTodos && <Chip label={todoLabel(todos)} onPress={() => openTodoSheet({ chatId, send: sendText })} />}
           </View>
         )}
         {/* A touch on the message box or anything beside it ends a text selection in the chat. */}

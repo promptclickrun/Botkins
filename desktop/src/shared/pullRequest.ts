@@ -315,11 +315,7 @@ export function pullRequestLinksIn(texts: readonly string[], limit = 3): string[
   return found;
 }
 
-/**
- * The texts of a chat's latest turn: the person's newest message and everything after it. The rail
- * over the message box shows a pull request only when this turn named it; one named earlier is
- * still a link in its message.
- */
+/** The PR pill only includes the latest turn. Earlier links still work in their messages. */
 export function latestTurnTexts(messages: readonly { role?: string; text?: string }[]): string[] {
   let from = 0;
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -329,6 +325,18 @@ export function latestTurnTexts(messages: readonly { role?: string; text?: strin
     }
   }
   return messages.slice(from).map((message) => message.text ?? "");
+}
+
+/** No lookups until the person opens a pull request or the list. */
+export function chatPullRequests(messages: readonly { role?: string; text?: string }[] | undefined) {
+  return messages ? pullRequestLinksIn(latestTurnTexts(messages.slice(-200)), 3) : [];
+}
+
+export function pullRequestPill(count: number) {
+  if (!count) return null;
+  return count === 1
+    ? { label: "PR", spoken: "Pull request", hint: "Opens this chat's pull request" }
+    : { label: `${count} PRs`, spoken: `Pull requests, ${count}`, hint: "Shows this chat's pull requests" };
 }
 
 // ---- The diff: lines, colored code and a bounded word diff ----

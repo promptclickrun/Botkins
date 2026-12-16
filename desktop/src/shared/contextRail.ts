@@ -14,7 +14,7 @@ type RailWorker = { runId: string; status: "running" | "waiting" | "done" | "fai
 const isWorking = (row: RailWorker) => row.status === "running" || row.status === "waiting";
 
 /** Where each segment sits, left to right. A new segment picks a number between or after these. The turn under way leads. */
-export const RAIL_ORDER = { live: 0, pane: 10, agents: 20, pulls: 30 } as const;
+export const RAIL_ORDER = { live: 0, pane: 10, agents: 20 } as const;
 
 /** How a segment's words are coloured: live work, something waiting on the person, or at rest. */
 export type RailTone = "active" | "attention" | "muted";
@@ -231,26 +231,6 @@ export function paneRailSegment(panels: readonly RailPanel[] | undefined, shown:
     hint: shown ? "The side pane is open" : "Opens the side pane",
     tone: "muted",
     selected: shown,
-  };
-}
-
-/**
- * The pull requests segment: shown when the chat's messages name a pull request (`count` of them,
- * the newest few). One opens at a tap; several show as a short list first. Selected while that
- * list is open.
- */
-export function pullsRailSegment(count: number, open = false): RailSegmentWords | null {
-  if (!(count > 0)) return null;
-  const many = count > 1;
-  return {
-    key: "pulls",
-    order: RAIL_ORDER.pulls,
-    icon: "pulls",
-    ...(many ? { text: String(count) } : {}),
-    spoken: many ? "Pull requests, " + count : "Pull request",
-    hint: many ? "Shows this chat's pull requests" : "Opens this chat's pull request",
-    tone: "muted",
-    selected: open,
   };
 }
 

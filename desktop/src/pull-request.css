@@ -108,8 +108,9 @@
 
 @container (max-width: 440px) { .pr-workspace { display: block; } .pr-tree { max-height: 9rem; overflow: auto; border: 0; border-bottom: 1px solid var(--line); } .pr-file { padding-left: 0; } }
 
-/* A chat's pull request list: opened from the rail's segment, it floats over the chat just above the rail and the message box. */
-.pr-card-mount { display: contents; }
+/* The pill follows the text composer, not the live voice dock. */
+.pr-card-mount { display: contents; pointer-events: auto; }
+.composewrap:has(.voice-dock) .pr-card-mount { display: none; }
 .pr-card { position: absolute; z-index: 6; left: 50%; bottom: calc(var(--compose-room, 120px) + 44px); transform: translateX(-50%); width: min(560px, calc(100% - 28px)); max-height: min(40vh, 320px); overflow-y: auto; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--radius, 10px); background: var(--raised, var(--surface)); box-shadow: 0 8px 28px color-mix(in srgb, var(--shadow) 18%, transparent); }
 .pr-card-head { margin: 0; padding: 8px 10px 4px; color: var(--muted); font-size: calc(11px * var(--text-scale, 1)); font-weight: 600; }
 .pr-card-none { margin: 0; padding: 4px 10px 10px; color: var(--muted); font-size: calc(12px * var(--text-scale, 1)); }

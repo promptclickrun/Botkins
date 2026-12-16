@@ -142,7 +142,7 @@ import { authorName, chatPeopleView, chatPersons, formatTypingLabel, viewerOf } 
 import { authorOf, messageSide, personColor, startsPersonRun } from "./messageSides";
 import { PersonBadge, useMentionDirectory, type ChatPerson } from "./PersonBadge";
 import type { Bot, Chat, ChatMode, Mention, Message, Run, State } from "./types";
-import { closed, sessionTodos, TRANSFER_TODOS } from "../desktop/link/session-todos";
+import { closed, sessionTodos, showTodoPill, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
@@ -655,7 +655,7 @@ function ChatViewBody({
   const requests = state.requests.filter((r) => r.chatId === chat.id).sort((a, b) => Number(!!a.detached) - Number(!!b.detached));
   const turnWaits = requests.some((r) => !r.detached);
   const todos = sessionTodos(latest?.todos, chat.todos ?? chatRuns.find((run) => run.todos)?.todos) ?? [];
-  const todoRail = todos.length > 0 && <TaskChip todos={todos} open={drawer === "tasks"} toggle={() => setDrawer(drawer === "tasks" ? "" : "tasks")} />;
+  const hasTodos = showTodoPill(todos, latest?.status);
   // Each turn's messages, by turn: the same list for a turn while its messages are the same, so its row holds still.
   const ownedKept = useRef(new Map<string, readonly Owned[]>());
   const ownedByRun = useMemo(() => {
@@ -675,10 +675,6 @@ function ChatViewBody({
     ownedKept.current = kept;
     return kept;
   }, [chat.messages]);
-  // The to-do chip rides beside the latest turn's finished fold whenever that fold is drawn.
-  // Work display: the to-do chip stays over the message box (as it did with the island), not beside
-  // the turn's quiet line, which keeps to one row in a narrow window.
-  const todoBesideFold = false;
   const lastUserRun = useMemo(() => {
     for (let at = chat.messages.length - 1; at >= 0; at--) {
       const m = chat.messages[at];
@@ -1286,8 +1282,8 @@ function ChatViewBody({
     return () => clearTimeout(t);
   }, [notice]);
   useEffect(() => {
-    if (drawer === "tasks" && !todos.length) setDrawer("");
-  }, [drawer, todos.length]);
+    if (drawer === "tasks" && !hasTodos) setDrawer("");
+  }, [drawer, hasTodos]);
 
   const quote = quotes[chat.id] || "";
   const setQuote = (q: string | ((current: string) => string)) => setQuotes(p => ({ ...p, [chat.id]: typeof q === "string" ? q : q(p[chat.id] ?? "") }));
@@ -2400,17 +2396,6 @@ function ChatViewBody({
           />
         </div>
       </div>
-      {/* PR card mount: the list the rail's pull request segment opens, and the link previews. It must stay inside .chat-main. */}
-      <ChatPullRequests
-        chatId={chat.id}
-        messages={chat.messages}
-        host={state.remote?.using}
-        open={(url) => {
-          setPreview(undefined);
-          setPull({ url, chatId: chat.id });
-          showPane(true);
-        }}
-      />
       <div className="messages-wrap">
         <ChatFind
           openFind={openFind}
@@ -2771,16 +2756,21 @@ function ChatViewBody({
             </span>
           </div>
         )}
-        {((todoRail && !todoBesideFold) || drawer === "tasks") && (
-          <>
-            {!todoBesideFold && todoRail && (
-              <div className="canvas-chips">
-                {todoRail}
-              </div>
-            )}
-            {drawer === "tasks" && todos.length > 0 && <TaskDrawer todos={todos} transfer={!busy && todos.some(todo => !closed(todo)) ? () => void window.botkins.send(chat.id, TRANSFER_TODOS).catch(e => setNotice(e.message)) : undefined} />}
-          </>
-        )}
+        <div className="canvas-chips">
+          <ChatPullRequests
+            key={chat.id + ":" + (chat.activeFork ?? "")}
+            messages={chat.messages}
+            host={state.remote?.using}
+            showPill={!!composer && !chat.hostDispatch}
+            open={(url) => {
+              setPreview(undefined);
+              setPull({ url, chatId: chat.id });
+              showPane(true);
+            }}
+          />
+          {hasTodos && <TaskChip todos={todos} open={drawer === "tasks"} toggle={() => setDrawer(drawer === "tasks" ? "" : "tasks")} />}
+        </div>
+        {hasTodos && drawer === "tasks" && <TaskDrawer todos={todos} transfer={!busy && todos.some(todo => !closed(todo)) ? () => void window.botkins.send(chat.id, TRANSFER_TODOS).catch(e => setNotice(e.message)) : undefined} />}
         {blocked.length > 0 && project && (
           <div className="access-blocked" role="alert">
             <ShieldAlert size={16} />
@@ -2840,7 +2830,7 @@ function ChatViewBody({
         )}
         {/* Work display: the turn under way is the rail's live segment (LiveSegment.tsx), not a line of its own here. */}
         {/* The rail over the message box: always there, and it draws nothing while no segment shows
-            (a side pane, pull requests or files can be attached to a chat that has no agents). */}
+            (a side pane can be attached to a chat that has no agents). */}
         <ComposerDockContext.Provider value={(
           <WorkerLedger
             key={chat.id + ":" + (chat.activeFork ?? "")}

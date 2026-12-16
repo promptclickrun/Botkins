@@ -4,12 +4,13 @@
 // (mobile/tests/desktop-shared.test.ts imports this file).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, pullsRailSegment, railFit, railProgress, railSegments } from "../src/shared/contextRail.ts";
+import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, railFit, railProgress, railSegments } from "../src/shared/contextRail.ts";
+import { chatPullRequests, pullRequestPill } from "../src/shared/pullRequest.ts";
 
 const T0 = 1_700_000_000_000;
 test("crowded composer gives up counts and clock before losing a readable action", () => {
   const segments = [liveRailSegment({ since: T0, steps: 1 }, T0 + 3_729_000),
-    paneRailSegment([{ kind: 'device' }], false), { key: 'agents', text: '10/12' }, pullsRailSegment(3)];
+    paneRailSegment([{ kind: 'device' }], false), { key: 'agents', text: '10/12' }, { key: 'extra', text: '3' }];
   assert.equal(segments[1].icon, 'device');
   assert.equal(railFit(390, segments, 13).counts.has('agents'), true);
   const compact = railFit(260, segments, 13);
@@ -104,23 +105,20 @@ test("segments: left out when absent, in their order, each key once", () => {
   assert.ok(RAIL_ORDER.pane < RAIL_ORDER.agents, "what is attached comes before the workers, as T3's device before agents");
 });
 
-test("Pull requests: shown when the chat names any, with the count past one, after the agents", () => {
-  assert.equal(pullsRailSegment(0), null);
-  const one = pullsRailSegment(1);
-  assert.equal(one.text, undefined, "one pull request needs no count");
+test("The separate PR pill counts the latest turn's distinct links and keeps the full spoken label", () => {
+  assert.equal(pullRequestPill(0), null);
+  const url = n => `https://github.com/example/app/pull/${n}`;
+  const messages = [{ role: "user", text: url(1) }, { role: "user", text: url(2) }, { role: "assistant", text: `${url(2)} ${url(3)} ${url(4)}` }];
+  assert.deepEqual(chatPullRequests(messages), [url(4), url(3), url(2)]);
+  assert.deepEqual(chatPullRequests([...messages, { role: "user", text: "Next turn" }]), []);
+  const one = pullRequestPill(1);
+  assert.equal(one.label, "PR");
   assert.equal(one.spoken, "Pull request");
   assert.equal(one.hint, "Opens this chat's pull request", "a tap opens it");
-  const three = pullsRailSegment(3, true);
-  assert.equal(three.text, "3");
+  const three = pullRequestPill(3);
+  assert.equal(three.label, "3 PRs");
   assert.equal(three.spoken, "Pull requests, 3");
   assert.equal(three.hint, "Shows this chat's pull requests", "several show as a list first");
-  assert.equal(three.selected, true, "selected while its list is open");
-  assert.equal(pullsRailSegment(3).selected, false);
-  // It sits after the side pane and the agents.
-  const pane = paneRailSegment([{ id: "p", kind: "screen" }], false);
-  const agents = agentsRailSegment([row({ id: "a" })], "r1");
-  assert.deepEqual(railSegments([three, agents, pane]).map((segment) => segment.key), ["pane", "agents", "pulls"]);
-  assert.ok(RAIL_ORDER.pulls > RAIL_ORDER.agents);
 });
 
 test("Live: the turn under way, first in the rail: what it is doing and its clock; nothing once it ended", () => {
