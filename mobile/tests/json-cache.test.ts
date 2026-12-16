@@ -168,6 +168,13 @@ test("a reply growing does not write the run or the page again, and builds the a
   const { backend, link } = await setup(t);
   const { chat, steps } = longTurn(backend);
   const id = chat.id;
+  // Measure distinct builds, not a burst coalesced by the host's one-second pacing cap.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const refresh = () => {
+    t.mock.timers.tick(1001);
+    link.dirty = true;
+    link.refresh([id]);
+  };
   link.refresh([id]);
   const run = link.parts.get("run:" + id);
   const page = link.parts.get("chat:" + id);
@@ -189,8 +196,8 @@ test("a reply growing does not write the run or the page again, and builds the a
   try {
     for (let i = 0; i < 20; i++) {
       backend.state.streams[id] += "more words. ";
-      link.dirty = true;
-      link.refresh([id]);
+      refresh();
+      assert.equal(JSON.parse(link.parts.get("live").json).streams[id], backend.state.streams[id]);
     }
   } finally {
     JSON.stringify = stringify;
@@ -209,8 +216,7 @@ test("a reply growing does not write the run or the page again, and builds the a
   const before = run.v;
   steps[17].output += " and a little more";
   backend.state.runs[0].steps.push({ id: "fresh", name: "bash", label: "new", status: "Running", started: 3 });
-  link.dirty = true;
-  link.refresh([id]);
+  refresh();
   const after = link.parts.get("run:" + id);
   assert.ok(after.v > before);
   assert.equal(after.json, stringify(runPart(structuredClone(backend.state), id)));
