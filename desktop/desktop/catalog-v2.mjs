@@ -388,8 +388,18 @@ export class MarketV2 {
   async applyPlugins(plugins, bots) {
     const done = [];
     const rollback = [];
-    const undoAll = async () => {
-      while (rollback.length) await rollback.pop()().catch(() => {});
+    const undoAll = async (cause) => {
+      const failures = [];
+      while (rollback.length) {
+        try {
+          await rollback.pop()();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length) {
+        throw new AggregateError(failures, "Botkins couldn't undo all plugin changes. Check which bots use each plugin in Marketplace › Plugins.", { cause });
+      }
     };
     const run = typeof this.plugins.serialize === "function" ? (fn) => this.plugins.serialize(fn) : (fn) => Promise.resolve().then(fn);
     try {
@@ -413,13 +423,13 @@ export class MarketV2 {
           rollback.push(() => this.plugins.uninstall(id));
         } else if (step.action === "widen") {
           await this.plugins.setBots(id, step.next, { revision });
-          rollback.push(() => this.plugins.setBots(id, step.previous, { revision }));
+          rollback.push(() => this.plugins.restoreBots(id, step, revision));
         }
         done.push(id);
       }
       return { plugins: done, rollback: undoAll };
     } catch (error) {
-      await undoAll();
+      await undoAll(error);
       throw error;
     }
   }
@@ -497,7 +507,7 @@ export class MarketV2 {
       }
     } catch (error) {
       while (rollbackSkills.length) rollbackSkills.pop()();
-      await rollbackPlugins();
+      await rollbackPlugins(error);
       throw error;
     }
     this.reviews.delete(token);
