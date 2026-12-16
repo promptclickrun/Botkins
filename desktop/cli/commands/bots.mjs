@@ -116,18 +116,51 @@ const learningText = (view) => {
   return lines.join("\n");
 };
 
+const weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+function activeHoursPatch(options, current) {
+  const hours = options["active-hours"]?.trim().toLowerCase(), days = options["active-days"]?.trim().toLowerCase();
+  if (hours === undefined && days === undefined) return {};
+  if (!current) throw usage("Update the computer running Botkins to set active hours.");
+  const next = { ...current };
+  if (hours === "off") next.enabled = false;
+  else if (hours !== undefined) {
+    const [from, to, ...rest] = hours.split("-");
+    const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    if (rest.length || !clock.test(from) || !clock.test(to) || from === to) throw usage("--active-hours takes two different times, like 07:00-22:00, or off.");
+    Object.assign(next, { enabled: true, from, to });
+  }
+  if (days === "all") delete next.days;
+  else if (days !== undefined) {
+    const selected = days.split(",").map(day => weekdays.indexOf(day.trim()));
+    if (selected.includes(-1)) throw usage("--active-days takes a list like mon,wed,fri or all.");
+    next.days = [...new Set(selected)].sort();
+  }
+  return { activeHours: next };
+}
+
+function checkTime(status) {
+  const { paused, zone, nextAt } = status;
+  const reason = { active_hours: "outside active hours", quiet_hours: "quiet hours", off: "turned off", busy: "check in progress", upkeep_budget: "daily upkeep limit" }[paused];
+  if (!nextAt) return reason ? `Paused (${reason}).` : "No check scheduled.";
+  const when = new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(nextAt);
+  return (reason ? "Paused until " : "Next check ") + when + " " + safe(zone) + (reason ? ` (${reason})` : "") + ".";
+}
+
 /** A bot's Proactive agent as `bots proactive` shows it. */
 const proactiveText = (view) =>
   [
     named(view.name) + ": the Proactive agent is " + (view.enabled ? "on" : "off") + (view.enabled && !view.computerOn ? " but paused (the computer's switch is off: `botkins preferences set proactive.enabled on`)" : view.enabled && !view.setUp ? " but not set up yet (`botkins bots proactive " + shellWord(view.name) + " on` finishes its setup)" : "") + ".",
     "Looks out for: " + (view.people?.length ? view.people.map((person) => named(person.name) + (person.on ? "" : " (off)") + (person.notify ? "" : " (not notified)")).join(", ") : "nobody yet") + ".",
     "Checks for changes every " + view.every + " minutes. " + (view.sweepHours ? "Looks around its own sources every " + view.sweepHours + " hours." : "Never looks around its own sources.") + " At most " + view.maxPerDay + " alerts a day.",
+    ...(view.activeHours ? ["Active hours: " + (view.activeHours.enabled ? `${safe(view.activeHours.from)}-${safe(view.activeHours.to)} (${view.activeHours.days?.map(day => weekdays[day]).join(",") ?? "every day"})` : "off") + "."] : []),
     "Alerts go to " + (view.deliver === "feed" ? "each person's Feed" : "its chat with each person") + ". Watches: " + (view.watch.length ? view.watch.join(", ") : "nothing") + ".",
     ...(view.nextReviewAt ? ["Planned follow-up: " + new Date(view.nextReviewAt).toLocaleString()] : []),
     ...(view.learning?.rated ? ["Rated suggestions: " + view.learning.rated,
       ...view.learning.preferred.map((r) => "Preferred approach: " + safe(r)), ...view.learning.retired.map((r) => "Less helpful: " + safe(r))] : []),
     ...(view.instructions ? ["Rules: " + safe(view.instructions).replace(/\s+/g, " ").slice(0, 200)] : []),
     ...(view.pings !== undefined && view.enabled ? ["Alerts today: " + view.pings + " of " + view.maxPerDay + "."] : []),
+    ...(view.checkStatus ? [checkTime(view.checkStatus)] : []),
+    ...(view.activeHours && view.running && view.pings >= view.maxPerDay ? ["Further findings go quietly to your private Feed or wait for a fresh check."] : []),
   ].join("\n");
 
 const agentLine = (agent) => agent.added ? "a bot already" : agent.problem ? "can't be added" : "new";
@@ -294,7 +327,7 @@ export const botsCommands = {
       },
       proactive: {
         summary: "Show or change a bot's Proactive agent (experimental)",
-        usage: "botkins bots proactive <bot> [on | off] [--add <person>] [--remove <person>] [--person <person>] [--alerts <on|off>] [--notify <on|off>] [--every <minutes>] [--look-around <hours>] [--max-alerts <n>] [--deliver <chat|feed>] [--watch <runs,tasks,requests,context|none>] [--rules <text> | --rules-file <path>] [--reset] [--yes]",
+        usage: "botkins bots proactive <bot> [on | off] [--add <person>] [--remove <person>] [--person <person>] [--alerts <on|off>] [--notify <on|off>] [--every <minutes>] [--look-around <hours>] [--active-hours <HH:MM-HH:MM|off>] [--active-days <list|all>] [--max-alerts <n>] [--deliver <chat|feed>] [--watch <runs,tasks,requests,context|none>] [--rules <text> | --rules-file <path>] [--reset] [--yes]",
         arguments: [{ name: "bot", required: true }, { name: "state", required: false }],
         options: {
           add: { type: "string", value: "person", about: "Look out for this person too: owner, or a team member's name or id (their role must see the bot)" },
@@ -304,7 +337,9 @@ export const botsCommands = {
           notify: { type: "string", value: "on|off", about: "Whether that person is notified of an alert. Off still delivers it, quietly" },
           every: { type: "string", value: "minutes", about: "Minutes between its checks for changes: 15, 30, 60 or 120 (a check with nothing new uses no model)" },
           "look-around": { type: "string", value: "hours", about: "Hours between its looks around its own sources: 0 (never), 1, 2, 3, 6 or 12 (each look uses the model)" },
-          "max-alerts": { type: "string", value: "n", about: "The most alerts it gives in a day: 3, 6, 10 or 20" },
+          "max-alerts": { type: "string", value: "n", about: "Daily alert limit per person: 3, 6, 10 or 20. Checks continue quietly after the limit" },
+          "active-hours": { type: "string", value: "HH:MM-HH:MM|off", about: "Only check in this window, e.g. 07:00-22:00, in the computer's Proactive time zone. Overnight windows are allowed" },
+          "active-days": { type: "string", value: "list|all", about: "Opening days for active hours, e.g. mon,wed,fri or all" },
           deliver: { type: "string", value: "chat|feed", about: "Where alerts go: the bot's chat with the person, or their Feed" },
           watch: { type: "string", value: "list", about: "What Botkins watches for it: runs, tasks, requests, context, or none" },
           rules: { type: "string", value: "text", about: "Your own rules for what is worth telling you (up to 2000 characters)" },
@@ -350,6 +385,7 @@ export const botsCommands = {
             ...(given.every !== undefined && { every: given.every }),
             ...(given["look-around"] !== undefined && { sweepHours: given["look-around"] }),
             ...(given["max-alerts"] !== undefined && { maxPerDay: given["max-alerts"] }),
+            ...activeHoursPatch(o, before.activeHours),
             ...(o.deliver !== undefined && { deliver: o.deliver.trim().toLowerCase() }),
             ...(o.watch !== undefined && { watch: o.watch.trim().toLowerCase() === "none" ? [] : o.watch.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean) }),
             ...(o.rules !== undefined && { instructions: o.rules }),
@@ -604,10 +640,10 @@ export const botsCommands = {
         },
       },
       traces: {
-        summary: "Show proactive run traces for a bot, or one trace by run or card",
+        summary: "Show a bot's proactive checks and skipped wakes, or one trace by run or card",
         usage: "botkins bots traces <bot> [--run <runId>] [--card <cardId>] [--topic <text>] [--since <iso>] [--until <iso>] [--limit <1-50>]",
         options: {
-          run: { type: "string", value: "id", about: "Look up one proactive run by id" },
+          run: { type: "string", value: "id", about: "Look up a run or a skipped wake by run or trace id" },
           card: { type: "string", value: "id", about: "Filter by delivered card id" },
           topic: { type: "string", value: "text", about: "Filter by topic word or phrase" },
           since: { type: "string", value: "iso", about: "Only traces at or after this ISO time" },
@@ -624,6 +660,7 @@ export const botsCommands = {
               entry.topic ? "Topic: " + safe(entry.topic) : null,
               "Sources: " + (entry.sources?.length ? entry.sources.map((s) => safe(s.tool)).join(", ") : "none"),
               "Candidates: " + (entry.candidates?.length ?? 0),
+              entry.delivery?.to ? "Delivered to: " + safe(entry.delivery.to) : null,
               entry.filters?.length ? "Filters: " + entry.filters.map((f) => f.name + "=" + f.result + (f.reason ? "(" + safe(f.reason) + ")" : "") + (f.detailCode ? ": " + safe(f.detailCode) : "")).join(", ") : null,
               entry.filters?.some((f) => f.detailCode === "budget_reached") ? "To change the daily limit: botkins bots learning " + botWord(ref) + " --upkeep-limit <usd|default>" : null,
             ].filter(Boolean).join("\n") : "No proactive trace found for that run.");
@@ -643,14 +680,15 @@ export const botsCommands = {
           const result = await call(context, "bots.traces", ref, query);
           context.print(result, (data) => (data.traces?.length
             ? table(
-                ["TIME", "OUTCOME", "WAKE", "SOURCES", "FILTERS", "RUN"],
+                ["TIME", "OUTCOME", "WAKE", "SOURCES", "FILTERS", "DELIVERY", "RUN OR TRACE"],
                 data.traces.map((entry) => [
                   entry.observedAt ?? entry.createdAt ?? "",
                   entry.outcome,
                   entry.wakeReason,
                   (entry.sources ?? []).map((s) => safe(s.tool)).join(", ") || "-",
                   (entry.filters ?? []).map((f) => f.name + ":" + f.result + (f.detailCode ? ":" + safe(f.detailCode) : "")).join(", ") || "-",
-                  entry.runId ?? entry.id,
+                  entry.delivery?.to || "-",
+                  entry.runId || entry.id,
                 ]),
               )
             : "No matching proactive traces."));

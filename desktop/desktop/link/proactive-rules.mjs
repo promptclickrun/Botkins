@@ -16,6 +16,8 @@
 // Nobody is told of another person's alerts: an entry has no field for that, and the app refuses one.
 
 export const OWNER = "owner";
+export const PROACTIVE_HOURS = "proactive-active-hours-v1";
+export const defaultActiveHours = { enabled: false, from: "07:00", to: "22:00" };
 
 // Keep old clients' null (automatic), [] (caution) and lists, without a topic vocabulary.
 export function normalizeRecordTypes(value) {
@@ -27,9 +29,25 @@ export function normalizeRecordTypes(value) {
   return [...new Set(value.map(item => item.trim()))];
 }
 /** What a bot's people share, as a patch may name it. */
-export const SHARED_FIELDS = ["enabled", "setUp", "every", "sweepHours", "maxPerDay", "deliver", "watch", "instructions"];
+export const SHARED_FIELDS = ["enabled", "setUp", "every", "sweepHours", "maxPerDay", "activeHours", "deliver", "watch", "instructions"];
 
 const plain = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+
+/** A window is a single setting. An omitted day list means every opening day, including overnight. */
+export function activeHoursField(value) {
+  if (!plain(value) || typeof value.enabled !== "boolean" || Object.keys(value).some(k => !["enabled", "from", "to", "days"].includes(k))) {
+    throw new Error("Choose active hours with a start and end time.");
+  }
+  const { enabled, from, to, days } = value;
+  const valid = time => typeof time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+  if (!valid(from) || !valid(to) || from === to) throw new Error("Use different HH:MM times for active hours.");
+  if (days !== undefined && (!Array.isArray(days) || !days.length || days.length > 7 ||
+      !days.every(day => Number.isInteger(day) && day >= 0 && day <= 6))) {
+    throw new Error("Choose at least one day for active hours (0 for Sunday through 6 for Saturday).");
+  }
+  return { enabled, from, to, ...(days && { days: [...new Set(days)].sort() }) };
+}
+
 const roleOf = (team, memberId) => {
   const member = team?.members?.find((item) => item.id === memberId);
   const group = team?.groups?.find((item) => item.id === member?.groupId);

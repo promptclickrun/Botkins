@@ -128,7 +128,7 @@ export default function AlertActions({
                   <div>
                     <dt>Outcome</dt>
                     <dd>
-                      {(TRACE_OUTCOME[trace.outcome] ?? trace.outcome) + " · " + traceTime(trace.observedAt || trace.createdAt)}
+                      {(trace.outcome === "silent" && trace.delivery?.to === "feed" ? "Saved quietly to Feed" : TRACE_OUTCOME[trace.outcome] ?? trace.outcome) + " · " + traceTime(trace.observedAt || trace.createdAt)}
                     </dd>
                   </div>
                   <div>

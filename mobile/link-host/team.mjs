@@ -2114,7 +2114,7 @@ export function teamPart(team, forOwner, principal = { kind: "owner" }, ownerNam
 }
 
 /** What one person's check did, as the app keeps it beside a bot's settings: the owner's at the top of the entry, each member's under `activity`. */
-const PROACTIVE_ACTIVITY = ["chatId", "lastSweepAt", "day", "pings", "log", "nextReviewAt", "learning", "coverageGaps"];
+const PROACTIVE_ACTIVITY = ["chatId", "lastSweepAt", "day", "pings", "checkStatus", "log", "nextReviewAt", "learning", "coverageGaps"];
 
 /**
  * The `proactive` part as a member is sent it ("proactive-team-v1"): the computer's switch, and for each bot their role

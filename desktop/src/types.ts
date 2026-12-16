@@ -4576,6 +4576,8 @@ export type ProactiveBotSettings = {
   deliver: "chat" | "feed";
   watch: ProactiveWatch[];
   instructions: string;
+  /** When it may check, in the computer's Proactive time zone ("proactive-active-hours-v1"). Missing is off. */
+  activeHours?: import("./shared/proactiveHours").ProactiveActiveHours;
 };
 /**
  * One bot's agent as this window is sent it. The owner is sent everyone in `people` and their own activity (`log`, `pings`…);
@@ -4594,6 +4596,8 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   day?: string;
   log?: ProactiveLog[];
   nextReviewAt?: number;
+  /** This person's next check and the zone `pings` counts in ("proactive-active-hours-v1"). */
+  checkStatus?: import("./shared/proactiveHours").ProactiveCheckStatus;
   learning?: { rated: number; preferred: string[]; retired: string[];
     evaluation?: { trained: number; tested: number; baseline: number; previous: number; challenger: number; promoted: boolean };
   };
@@ -4656,7 +4660,7 @@ export type ProactiveTrace = {
   updatedAt: string;
   runId: string;
   person: string;
-  wakeReason: "signal" | "signals" | "sweep" | "check" | "brief" | "context" | "review" | "scheduled" | "manual" | "retry";
+  wakeReason: "signal" | "signals" | "sweep" | "check" | "brief" | "context" | "review" | "scheduled" | "manual" | "retry" | "geofence";
   sources: ProactiveTraceSource[];
   candidates: ProactiveTraceCandidate[];
   filters: ProactiveTraceFilter[];

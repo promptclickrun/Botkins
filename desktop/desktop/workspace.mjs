@@ -1789,7 +1789,7 @@ export class Workspace {
     }
     if (patch && (Object.hasOwn(patch, "cacheWarming") || Object.hasOwn(patch, "harnessEngine") || patch.harness === "omp")) this.configureBotkinsWarming();
     if (patch && Object.hasOwn(patch, "pricing")) this.prices.apply(this.state.settings.pricing?.overrides);
-    if (patch && Object.hasOwn(patch, "proactive")) this.proactive.sync();
+    if (patch && (Object.hasOwn(patch, "proactive") || patch.timezones || patch.notifications?.quietHours)) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
       this.tasks?.applyCreatorReviewMigration(true);
     }

@@ -277,3 +277,32 @@
   padding: 4px 10px;
   margin-bottom: 12px;
 }
+/* Bot profile: keep the next check beside today's count, wrapping on narrow windows. */
+.proactive-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-block: 12px;
+}
+.proactive-status small {
+  flex-basis: 100%;
+}
+.proactive-hours {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.proactive-hours legend {
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 4px;
+}
+.proactive-hours .cadence-fields {
+  margin-top: 0;
+}
+.proactive-hours .daypicker {
+  margin-top: 0;
+}

@@ -16,9 +16,12 @@ import ProactiveSetup from "./ProactiveSetup";
 import { errorText } from "./SettingsRows";
 import { memberTeam, teamCan } from "./teamAccess";
 import { isBudgetHold, logWords } from "./shared/proactiveLog";
+import { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, alertsTodayWords, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, toggleDay, type ProactiveActiveHours } from "./shared/proactiveHours";
+import { detectClientTimeZone } from "./shared/timezones";
 import type { Bot, ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePatch, ProactivePerson, ProactiveWatch, State } from "./types";
 import "./records.css";
 import "./access.css";
+import "./routines.css";
 
 const api = window.botkins;
 
@@ -36,6 +39,8 @@ const minutes = (m: number) => (m < 60 ? m + " minutes" : m / 60 + (m === 60 ? "
 
 /** Whether the computer this window uses has per-bot Proactive agents ("proactive-agent-v2"). */
 export const hasProactive = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("proactive-agent-v2");
+/** Whether the computer this window uses saves active hours and sends the next check ("proactive-active-hours-v1"). */
+export const hasActiveHours = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes(ACTIVE_HOURS_CAPABILITY);
 
 /** A bot's agent as set, with the usual settings for what it leaves out. */
 export const proactiveOf = (entry?: ProactiveBot): ProactiveBotSettings & ProactiveBot => ({ ...PROACTIVE_DEFAULTS, ...entry, people: { ...entry?.people } });
@@ -75,6 +80,7 @@ export default function BotProactive({
   const shared = owner || viewer.manages;
   const mine: ProactivePerson | undefined = p.people?.[me];
   const [error, setError] = useState("");
+  const baseId = useId();
   const dialogs = useAsk();
   const [instructions, setInstructions] = useState(p.instructions);
   useEffect(() => setInstructions(p.instructions), [p.instructions]);
@@ -95,6 +101,19 @@ export default function BotProactive({
   const standing = proactiveStanding(state.proactive, entry, me);
   const paused = standing === "paused";
   const log: ProactiveLog[] = p.log ?? [];
+  // Active hours and the next check ("proactive-active-hours-v1"). An older computer neither saves nor sends them.
+  const hoursSupported = hasActiveHours(state);
+  const hours = activeHoursOf(p.activeHours);
+  const status = hoursSupported ? checkStatusOf(p.checkStatus) : undefined;
+  const now = Date.now();
+  const next = checkStatusWords(status, now, detectClientTimeZone());
+  const alerts = alertsTodayWords(p.pings, p.maxPerDay);
+  const checkNow = checkNowState(standing, hoursSupported ? hours : undefined, status, now);
+  const setHours = (change: Partial<ProactiveActiveHours>) => {
+    const patch = activeHoursPatch(hours, change);
+    if ("error" in patch) return setError(patch.error);
+    set(patch);
+  };
   const canChangeUpkeepLimit = canManageUpkeepLimit(state, bot);
   const goUpkeepLimit = () => (openUpkeepLimit ? openUpkeepLimit() : openBotPage(bot.id, { detail: "learning", focus: "upkeepLimit" }));
   const watched = p.watch.filter((w) => learning || w !== "context");
@@ -143,10 +162,16 @@ export default function BotProactive({
         {dialogs.node}
       </section>
     );
-  const baseId = useId();
   return (
     <section className="profile-card" aria-labelledby="bot-proactive-title">
       {head}
+      {(routine || (mine && status)) && (
+        <div className="proactive-status">
+          <strong>{alerts.line}</strong>
+          {next && <span>{next.line}</span>}
+          {hoursSupported && standing === "on" && !status?.paused && alerts.note && <small>{alerts.note}</small>}
+        </div>
+      )}
       {owner && (
         <div className="switch-row compact">
           <label htmlFor={baseId + "-out"}>
@@ -239,15 +264,50 @@ export default function BotProactive({
                 </option>
               ))}
             </select>
-            <small>For each person.</small>
+            <small>{hoursSupported ? "For each person. Checks continue after the limit." : "For each person."}</small>
           </label>
+          {hoursSupported && (
+            <fieldset className="checklist proactive-hours">
+              <legend>Active hours</legend>
+              <div className="switch-row compact">
+                <label htmlFor={baseId + "-hours"}>
+                  <strong>Only check in active hours</strong>
+                  <small>{hours.enabled ? activeHoursWords(hours) : ACTIVE_HOURS_HELP}</small>
+                </label>
+                <Switch id={baseId + "-hours"} aria-label="Only check in active hours" checked={hours.enabled} onCheckedChange={(enabled) => setHours({ enabled })} />
+              </div>
+              {hours.enabled && (
+                <>
+                  <div className="cadence-fields">
+                    <label>
+                      From
+                      <input type="time" required value={hours.from} onChange={(e) => e.target.value && setHours({ from: e.target.value })} />
+                    </label>
+                    <label>
+                      To
+                      <input type="time" required value={hours.to} aria-describedby={hours.to < hours.from ? baseId + "-nextday" : undefined} onChange={(e) => e.target.value && setHours({ to: e.target.value })} />
+                      {hours.to < hours.from && <small id={baseId + "-nextday"}>Next day</small>}
+                    </label>
+                  </div>
+                  <div className="daypicker" role="group" aria-label="Active days">
+                    {DAY_LABELS.map((day, i) => (
+                      <button key={day} type="button" aria-label={day} aria-pressed={!hours.days || hours.days.includes(i)} onClick={() => setHours({ days: toggleDay(hours.days, i) })}>
+                        {day.slice(0, 2)}
+                      </button>
+                    ))}
+                  </div>
+                  <small>{ACTIVE_HOURS_HELP}</small>
+                </>
+              )}
+            </fieldset>
+          )}
           <label>
             Alerts go to
             <select value={p.deliver} onChange={(e) => set({ deliver: e.target.value as ProactiveBotSettings["deliver"] })}>
               <option value="chat">{"Chat with " + bot.name}</option>
               <option value="feed">Each person's Feed</option>
             </select>
-            <small>{learning && p.deliver === "feed" ? "A shared Feed sends personal suggestions to private chat." : "Quiet hours in Notifications hold it back too."}</small>
+            <small>{learning && p.deliver === "feed" ? "If your Feed is shared, alerts go to private chat." : "Quiet hours pause automatic checks."}</small>
           </label>
           <fieldset className="checklist">
             <legend>What Botkins watches</legend>
@@ -290,6 +350,7 @@ export default function BotProactive({
       ) : (
         <p className="muted">
           Set by the owner: checks every {minutes(p.every)}, at most {p.maxPerDay} alerts a day, to {p.deliver === "feed" ? "your Feed" : "your chat"}.
+          {hoursSupported && hours.enabled ? " Active hours: " + activeHoursWords(hours) + "." : ""}
         </p>
       )}
       {!owner && mine && (
@@ -335,11 +396,12 @@ export default function BotProactive({
             <p className="muted">Nothing yet.</p>
           )}
           <p className="muted">
-            Alerts today: {p.pings ?? 0} of {p.maxPerDay}. Its runs are in Routines, as “{routine.title.replace(/^Routine · /, "")}”.
+            Its runs are in Routines, as “{routine.title.replace(/^Routine · /, "")}”.
           </p>
-          <button type="button" className="secondary" disabled={running || standing !== "on"} onClick={() => void api.runRoutine(routine.id).catch((e) => setError(errorText(e)))}>
+          <button type="button" className="secondary" disabled={running || !checkNow.enabled} onClick={() => void api.runRoutine(routine.id).catch((e) => setError(errorText(e)))}>
             {running ? "Checking…" : "Check now"}
           </button>
+          {!running && checkNow.note && <p className="muted">{checkNow.note}</p>}
         </>
       )}
       {error && (

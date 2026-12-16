@@ -6,7 +6,12 @@ export function tickChatSchedules(workspace, now = Date.now()) {
   if (workspace.closing) return;
   const expired = [];
   for (const chat of workspace.state.chats) {
-    if (workspace.active.has(chat.id)) continue;
+    if (workspace.active.has(chat.id)) {
+      if (chat.schedules?.some(s => s.proactive && s.enabled !== false && s.nextAt != null && s.nextAt <= now)) {
+        workspace.proactive?.skipWake(chat.botId, chat.createdBy ?? "owner", "scheduled", now, "busy");
+      }
+      continue;
+    }
     // Sweep finished one-time routines whose post-run self-destruct window elapsed (e.g. across a restart).
     if (
       chat.schedules?.some(
@@ -32,6 +37,7 @@ export function tickChatSchedules(workspace, now = Date.now()) {
       due.nextAt = null;
       due.finishedAt = now;
     } else chat.schedules = chat.schedules.filter((s) => s.id !== due.id);
+    if (due.proactive) workspace.proactive?.scheduleOpening(chat.botId, due, now);
     // send writes schedule advancement and its Work row together before starting any async work.
     try {
       dispatch(workspace, chat, due, "scheduled").catch((error) =>

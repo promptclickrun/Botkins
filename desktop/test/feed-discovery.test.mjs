@@ -137,6 +137,21 @@ test("paused, disabled, budget-limited and empty checks do not fetch or infer", 
   assert.equal(requests.length, 0);
 });
 
+test("a closed proactive window also blocks the independent Feed refresh and headline tool", async t => {
+  const { ws, chat, entry, feed, requests, packets } = setup(t);
+  const today = new Date().getUTCDay();
+  Object.defineProperty(ws.proactive, "zone", { value: "UTC" });
+  ws.proactive.setBot("pip", { activeHours: { enabled: true, from: "01:00", to: "23:00", days: [(today + 2) % 7] } });
+  for (const trigger of ["manual", "scheduled", "brief"]) {
+    await dispatch(ws, chat, entry, trigger);
+    await feed.pending.get("owner")?.promise;
+  }
+  assert.equal(requests.length, 0);
+  assert.equal(packets.length, 0);
+  assert.equal(ws.state.runs.some(r => r.proactive), false);
+  assert.equal(feed.searchTool(chat), undefined);
+});
+
 test("stale decisions, never rules, failures and fabricated story IDs cannot create cards", async t => {
   const { ws, refresh } = setup(t);
   for (const change of [() => { ws.state.feedBriefs.owner.text = "New topics"; }, () => { ws.memory.entries = () => []; }]) {

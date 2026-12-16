@@ -136,7 +136,7 @@ export function AlertActions({
           {whyState === "done" && trace && (
             <>
               <T variant="footnote" weight="600" color="ink">
-                {reasonLabel(trace.wakeReason)} · {outcomeLabel(trace.outcome)} · {formatTraceTime(trace.observedAt || trace.createdAt)}
+                {reasonLabel(trace.wakeReason)} · {trace.outcome === "silent" && trace.delivery?.to === "feed" ? "Saved quietly to Feed" : outcomeLabel(trace.outcome)} · {formatTraceTime(trace.observedAt || trace.createdAt)}
               </T>
               {trace.sources.length > 0 && (
                 <View style={{ gap: 2 }}>

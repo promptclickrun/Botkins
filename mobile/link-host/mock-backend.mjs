@@ -26,7 +26,7 @@ import { isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
 import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
 import { TASK_INTERJECT_CAPABILITY } from "./task-roles.mjs";
-import { normalizeRecordTypes, proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
+import { activeHoursField, defaultActiveHours, normalizeRecordTypes, PROACTIVE_HOURS, proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
 import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, changeCanvas, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
@@ -1673,7 +1673,7 @@ export class MockBackend {
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
-    this.capabilities.push("telemetry-v1");
+    this.capabilities.push("telemetry-v1", PROACTIVE_HOURS);
     // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
     // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
@@ -3757,13 +3757,14 @@ export class MockBackend {
         else if (held?.people?.[person]) delete held.people[person];
         return null;
       }
-      const usual = { enabled: false, setUp: false, every: 30, sweepHours: 3, maxPerDay: 6, deliver: "chat", watch: ["runs", "tasks", "requests", "context"], instructions: "", people: {} };
+      const usual = { enabled: false, setUp: false, every: 30, sweepHours: 3, maxPerDay: 6, activeHours: defaultActiveHours, deliver: "chat", watch: ["runs", "tasks", "requests", "context"], instructions: "", people: {} };
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Invalid Proactive agent setting");
       const unknown = Object.keys(patch).find((key) => !Object.hasOwn(usual, key));
       if (unknown) throw new Error("Unknown Proactive agent setting: " + unknown);
       const start = held ?? proactiveStart(usual, person);
       const checked = proactivePatch({ patch, start, by: person, team, botId: id });
       const { people: named, ...shared } = checked;
+      if (Object.hasOwn(shared, "activeHours")) shared.activeHours = activeHoursField(shared.activeHours);
       for (const key of ["enabled", "setUp"]) if (shared[key] !== undefined && typeof shared[key] !== "boolean") throw new Error("Choose on or off");
       const people = { ...start.people };
       for (const [who, own] of Object.entries(named ?? {})) {

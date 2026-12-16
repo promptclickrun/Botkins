@@ -939,13 +939,26 @@ export class Routines {
     let to = entry.deliver.to;
     const maker = entry.createdBy ?? chat.createdBy;
     try {
+      if (run.proactive && proactiveCheck && !this.ws.proactive.deliveryAllowed(chat.botId, proactiveCheck)) {
+        run.notify = false;
+        return;
+      }
       if (run.proactive && !this.ws.proactive.current(chat, personOf(maker))) throw new Error("This proactive check is no longer available.");
+      if (run.proactive && proactiveCheck?.capped) {
+        // A per-run override only. Never change the routine's next delivery or notification settings.
+        run.notify = false;
+        to = "feed";
+      }
       if (run.proactive && to === "feed") {
         const person = personOf(maker);
         const space = this.ws.spaces.forCards(person, "feed");
         const team = this.ws.teamOf();
-        if (spaceShare(team, space.id).access !== "private" || team?.members?.some((m) => m.id !== person && this.ws.spaces.can(space, m.id)) ||
-          (person !== "owner" && !this.ws.turnPeople(chat).sees())) to = "chat";
+        if (!space || !this.ws.spaces.seesBot(person, chat.botId) || spaceShare(team, space.id).access !== "private" ||
+          team?.members?.some((m) => m.id !== person && this.ws.spaces.can(space, m.id)) ||
+          !["own", "edit"].includes(this.ws.spaces.can(space, person)) || (person !== "owner" && !this.ws.turnPeople(chat).sees())) {
+          if (proactiveCheck?.capped) return this.ws.proactive.holdOverflow(proactiveCheck);
+          to = "chat";
+        }
       }
       if (to === "chat") {
         const target = run.proactive
@@ -1384,8 +1397,12 @@ export function dispatch(ws, chat, entry, trigger, extra = {}) {
     const proactiveCheck = ws.proactive?.wake(chat.botId, trigger, Date.now(), chat.createdBy ?? "owner", extra);
     // Quiet reading uses the routine clock, not the alert budget. Members never sweep owner accounts.
     if (trigger === "scheduled" || trigger === "brief" || trigger === "manual") void ws.proactive?.feed?.refresh(chat, trigger);
-    if (!proactiveCheck) return Promise.resolve(null);
-    const turn = ws.send(chat.id, "Check for a helpful suggestion.", { trigger, scheduleId: entry.id, title: entry.name, proactive: true, proactiveCheck });
+    if (!proactiveCheck) {
+      if (trigger === "scheduled" && !ws.closing) ws.saveSoon(); // Coalesce clock updates for bots due together.
+      return Promise.resolve(null);
+    }
+    const turn = ws.send(chat.id, "Check for a helpful suggestion.", { trigger, scheduleId: entry.id, title: entry.name, proactive: true, proactiveCheck,
+      ...(proactiveCheck.capped && { notify: false }) });
     chat.title = "Routine · " + entry.name;
     return turn;
   }
