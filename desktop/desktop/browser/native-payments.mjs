@@ -1,17 +1,27 @@
 // Host-only checkout. No browser_* dispatch, general page script or caller-selected
-// selector participates. Keep the processor list in sync with extension/src/payment-allowlist.mjs.
+// selector participates. Link and standalone credential fill retain their own
+// processor policy. Only a native Wallet order can review a new recipient.
 import { createHash, randomUUID } from "node:crypto";
 import { prepareDocumentLink } from "./link-webmcp.mjs";
 import { orderProof } from "./order-proof.mjs";
 import { checkoutHelp } from './checkout-help.mjs';
 import { settlePage } from './ax.mjs';
-import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin } from "./policy.mjs";
+import { extractSecretNeedles, installNavigationGuard, isApprovedSubmitOrigin, parseAllowedUrl } from "./policy.mjs";
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const PROCESSOR = new RegExp(`^(?:checkoutshopper-${LABEL}\\.adyen\\.com|(?:${LABEL}\\.)+squarecdn\\.com)$`);
 const CARD_HOSTS = new Set(["js.stripe.com", "assets.braintreegateway.com", "checkout.shopifycs.com", "checkout.pci.shopifyinc.com"]);
 const ACCOUNT = /^acct_[A-Za-z0-9_]{1,120}$/;
 const REFUSALS = new Set(["order_mismatch", "amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button"]);
+const cardField = key => ['number', 'expiry', 'expMonth', 'expYear', 'cvc'].includes(key);
+
+// Discovery is not permission to fill. Keep the browser's normal URL policy,
+// then bind the exact recipient to the owner's one-order Wallet decision.
+function walletFrame(src, engine) {
+  try {
+    return parseAllowedUrl(src, { allowPrivate: engine.allowPrivate }).protocol === 'https:';
+  } catch { return false; }
+}
 
 function allowedProcessor(url, card, local) {
   const u = new URL(url);
@@ -68,7 +78,7 @@ function orderAction(el, currency) {
 
 // Serialized into a fresh isolated world. The remote object retains the inspected
 // nodes, not their values. A navigation destroys the object, even on a same-URL reload.
-function checkoutDocument({ href, origin, top, card, stripe, currency, decimals }, proof, equivalent, isAction, pick) {
+function checkoutDocument({ href, origin, top, card, wallet, stripe, currency, decimals }, proof, equivalent, isAction, pick) {
   const doc = document;
   const live = () => document === doc && location.href === href && globalThis.origin === origin &&
     (window === window.top) === top && doc.readyState === "complete" && !doc.prerendering;
@@ -177,17 +187,24 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   try { controls = fields(); } catch (err) {
     return reject(err === 'duplicate_fields' ? err : 'invalid_fields');
   }
-  const hosted = sheet && all('iframe', sheet).some(usable);
+  const visibleFrames = all('iframe').filter(usable);
+  const hosted = sheet && visibleFrames.some(el => sheet.contains(el));
   if (sheet && !hosted && (!controls.has('number') || !controls.has('cvc') ||
       !(controls.has('expiry') || (controls.has('expMonth') && controls.has('expYear'))))) return reject('no_card_fields');
   const form = formOf(button || controls.values().next().value);
   const required = el => el.required || el.getAttribute("aria-required")?.trim().toLowerCase() === "true";
-  const requiredFields = [...controls.keys()].filter(key => card && required(controls.get(key)));
   if (sheet && [...controls.values()].some(el => formOf(el) !== form)) return reject('ambiguous_scope');
   const container = '[data-testid*="checkout" i],[class*="checkout" i],[id*="checkout" i],[class*="payment" i],[id*="payment" i]';
   const scope = group || (form || button || controls.values().next().value)?.closest(container) || form || doc;
-  const children = all("iframe").filter(usable);
+  // Do not extend discovery from a checkout to every embed in the document.
+  const children = wallet && top && !sheet && scope === doc ? [] : visibleFrames;
   const sources = children.map(el => (!sheet || sheet.contains(el)) && scope.contains(el) && formOf(el) === form ? el.src : "");
+  // Keep a valid billing ZIP already on the merchant page. No copy of the
+  // existing value goes to the host, and Wallet won't overwrite it.
+  const existingZip = wallet && top && sources.some(Boolean) && controls.get('postalCode');
+  const keepZip = Boolean(existingZip?.value?.trim() && existingZip.validity.valid);
+  const writable = [...controls.keys()].filter(key => !(keepZip && key === 'postalCode'));
+  const requiredFields = writable.filter(key => card && required(controls.get(key)));
   const merchant = () => {
     if (card) return null;
     const accounts = new Set(all("[data-stripe-merchant-account]").map(el => el.getAttribute("data-stripe-merchant-account").trim()));
@@ -281,6 +298,10 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
           (!usable(el) || el.src !== sources[i] || (sheet && !sheet.contains(el)) || !scope.contains(el) || formOf(el) !== form))) throw new Error();
     for (const [key, el] of controls) {
       if (el !== now.get(key) || formOf(el) !== form) throw new Error();
+      if (key === 'postalCode' && keepZip) {
+        if (!el.value.trim() || !el.validity.valid) return { refused: 'order_mismatch' };
+        continue;
+      }
       if (card && (requiredFields.includes(key) !== required(el) || (submitting && required(el) && !el.value.trim()))) {
         return { refused: "order_mismatch" };
       }
@@ -301,7 +322,7 @@ function checkoutDocument({ href, origin, top, card, stripe, currency, decimals 
   });
   return {
     inspect() {
-      return { ...check(), identity, action, account, fields: [...controls.keys()], requiredFields, pay: Boolean(button),
+      return { ...check(), identity, action, account, fields: writable, requiredFields, pay: Boolean(button),
         children: sources };
     },
     child(i) { return children[i]; },
@@ -415,6 +436,8 @@ class Checkout {
       // Review only: the stated order, used solely when the page has no item markers.
       ...(args.phase === "review" && args.claimedOrder && { claimedOrder: JSON.parse(JSON.stringify(args.claimedOrder)) }) };
     this.card = card;
+    this.wallet = card && args.wallet === true && !args.savedCardReview;
+    if (this.wallet && !args.origin.startsWith('https://')) throw new CheckoutRefusal('origin_changed');
     this.local = engine.allowPrivate && new URL(args.origin).protocol === "http:" ? args.origin : "";
     // Loopback integration tests may host the processor on a second port.
     // This is constructor-only, never taken from a tool payload or a page.
@@ -461,7 +484,9 @@ class Checkout {
     const { frameTree } = await this.send(this.tab.sessionId, "Page.getFrameTree");
     if (frameTree.frame.parentId || frameTree.frame.id !== this.tab.targetId) throw new Error();
     await this.visit(this.tab.sessionId, frameTree, this.origin, 0);
-    const recipients = this.frames.filter(f => f.info.fields.length || f.webAccount);
+    // An unrelated address widget must never receive saved billing details.
+    const recipients = this.frames.filter(f => this.wallet && !f.top
+      ? f.info.fields.some(cardField) : f.info.fields.length || f.webAccount);
     const fields = recipients.flatMap(f => f.info.fields);
     if (this.card) {
       if (fields.length === 1 && fields[0] === 'cvc' && recipients[0].top) throw new CheckoutRefusal('saved_card_only');
@@ -469,6 +494,16 @@ class Checkout {
       if (new Set(fields).size !== fields.length || (fields.includes("expiry") && (fields.includes("expYear") || fields.includes("expMonth")))) throw new CheckoutRefusal('duplicate_fields');
       const processors = new Set(recipients.filter(f => !f.top).map(f => f.origin));
       if (processors.size > 1) throw new CheckoutRefusal('frame_origin');
+      if (this.wallet && processors.size) {
+        const [processor] = processors;
+        if (recipients.some(f => f.top && f.info.fields.some(cardField))) throw new CheckoutRefusal('frame_origin');
+        // Some payment forms omit the security code. Never treat a lone
+        // number input in an unrelated embed as a complete card group.
+        if (!fields.includes('expiry') && !(fields.includes('expMonth') && fields.includes('expYear'))) {
+          throw new CheckoutRefusal('invalid_fields');
+        }
+        if (processor !== this.origin) this.processor = processor;
+      }
     } else {
       if (!recipients.length) return false;
       if (recipients.length !== 1) throw new Error();
@@ -478,16 +513,29 @@ class Checkout {
     }
     this.method = this.card ? "virtual_card" : recipients[0].webAccount ? "webmcp" : "stripe_dom";
     this.recipients = recipients;
-    this.relevant = this.frames.filter(f => f.top || recipients.includes(f));
+    // Keep the whole path to a nested field live, not just its leaf. No third
+    // origin may mediate the reviewed merchant-to-processor relationship.
+    const path = new Set([this.frames[0], ...recipients]);
+    if (this.wallet) for (const recipient of recipients) {
+      for (let f = recipient; f; f = f.parent) {
+        if (f.origin !== this.origin && f.origin !== this.processor) throw new CheckoutRefusal('frame_origin');
+        path.add(f);
+      }
+    }
+    this.relevant = this.frames.filter(f => path.has(f));
     const buttons = this.relevant.filter(f => f.info.pay);
     if (buttons.length > 1) throw new CheckoutRefusal('multiple_submit_buttons');
     this.submitter = buttons[0];
     this.id = createHash("sha256").update(JSON.stringify([
-      this.tab.id, this.version, this.method, this.account,
+      this.tab.id, this.version, this.method, this.account, this.wallet,
       this.frames.map(f => [f.key, f.info.identity, f.info.action, f.info.fields, f.info.requiredFields]),
     ])).digest("hex");
     return true;
   }
+
+  // A shipping or help widget embedded beside checkout must not cause the
+  // host to close other tabs or remove workers on that widget's origin.
+  get cleanupFrames() { return this.wallet ? this.relevant ?? [] : this.frames; }
 
   // Compare destinations across a host-initiated reload, where DOM and loader IDs must change.
   destinations() {
@@ -495,8 +543,9 @@ class Checkout {
       [frame.url, frame.urlFragment, info.action, info.fields, info.requiredFields, info.pay])]);
   }
 
-  async visit(sessionId, tree, origin, depth) {
+  async visit(sessionId, tree, origin, depth, parent) {
     const { frame } = tree;
+    if (this.wallet && depth && frame.unreachableUrl) throw new CheckoutRefusal('frame_unavailable');
     if (this.frames.length >= 24 || depth > 4 || !frame.loaderId || frame.unreachableUrl || frame.securityOrigin !== origin ||
         !isApprovedSubmitOrigin(frame.url, origin, { allowLocalHttp: !!this.local })) throw new CheckoutRefusal('frame_origin');
     const href = frame.url + (frame.urlFragment || "");
@@ -506,12 +555,12 @@ class Checkout {
     });
     if (!executionContextId) throw new Error();
     const objectId = await this.invoke(sessionId, { executionContextId }, protectedDocument, [{
-      href, origin, top: depth === 0, card: this.card, stripe, currency: this.currency, decimals: this.decimals,
+      href, origin, top: depth === 0, card: this.card, wallet: this.wallet, stripe, currency: this.currency, decimals: this.decimals,
     }], false);
     const run = (fn, ...args) => this.invoke(sessionId, { objectId }, fn, args);
     const info = await run(function() { return this.inspect(); });
     if (['duplicate_fields','invalid_fields','multiple_submit_buttons','ambiguous_scope','no_card_fields'].includes(info.refusalCode)) throw new CheckoutRefusal(info.refusalCode);
-    const f = { sessionId, frame, top: depth === 0, key: frameKey(frame), origin, info, run };
+    const f = { sessionId, frame, parent, top: depth === 0, key: frameKey(frame), origin, info, run };
     this.frames.push(f);
     if (!this.card && !info.fields.length && (origin === this.origin || stripe)) {
       const docId = await this.invoke(sessionId, { executionContextId }, function() { return document; }, [], false);
@@ -530,7 +579,10 @@ class Checkout {
     // Out-of-process iframes are absent from the parent's frame tree. Only attach
     // to an allowed visible child resolved from this exact parent DOM node.
     for (const [i, src] of info.children.entries()) {
-      if (!src || (!allowedProcessor(src, this.card, this.local) && (this.card || new URL(src).origin !== this.origin))) continue;
+      if (!src) continue;
+      if (this.wallet) {
+        if (!walletFrame(src, this.engine)) continue;
+      } else if (!allowedProcessor(src, this.card, this.local) && (this.card || new URL(src).origin !== this.origin)) continue;
       const childId = await this.invoke(sessionId, { objectId }, function(index) { return this.child(index); }, [i], false);
       const { node } = await this.send(sessionId, "DOM.describeNode", { objectId: childId });
       if (!node.frameId || node.nodeName !== "IFRAME") throw new Error();
@@ -540,7 +592,9 @@ class Checkout {
       if (!child) {
         const targetId = node.frameId;
         const { targetInfo } = await this.send(null, "Target.getTargetInfo", { targetId });
-        if (targetInfo.type !== "iframe" || targetInfo.parentFrameId !== frame.id || new URL(targetInfo.url).origin !== expectedOrigin) throw new Error();
+        if (targetInfo.type !== "iframe" || targetInfo.parentFrameId !== frame.id || new URL(targetInfo.url).origin !== expectedOrigin) {
+          throw new CheckoutRefusal('frame_origin');
+        }
         ({ sessionId: childSession } = await this.send(null, "Target.attachToTarget", { targetId, flatten: true }));
         this.sessions.set(childSession, null);
         await this.send(childSession, "Page.enable");
@@ -550,7 +604,7 @@ class Checkout {
         ({ frameTree: child } = await this.send(childSession, "Page.getFrameTree"));
       }
       if (child.frame.id !== node.frameId || child.frame.parentId !== frame.id) throw new Error();
-      await this.visit(childSession, child, expectedOrigin, depth + 1);
+      await this.visit(childSession, child, expectedOrigin, depth + 1, f);
     }
   }
 
@@ -867,7 +921,7 @@ export class NativePayments {
           // Use the same verified frame traversal as fill, including out-of-process frames.
           checkout = new Checkout(engine, tab, args, card, options.signal);
           const supported = await checkout.open();
-          for (const frame of checkout.frames) origins.add(frame.origin);
+          for (const frame of checkout.cleanupFrames) origins.add(frame.origin);
           if (recheck) {
             // Scripting between review and fill cannot excuse a stale approval.
             if (pin?.card !== card || !supported || pin.id !== checkout.id) throw new CheckoutRefusal('checkout_changed');
@@ -897,7 +951,7 @@ export class NativePayments {
       }
       const supported = await checkout.open();
       const cleaned = this.cleaned.get(tab);
-      if (card && cleaned && checkout.frames.some(f => !cleaned.origins.has(f.origin))) {
+      if (card && cleaned && checkout.cleanupFrames.some(f => !cleaned.origins.has(f.origin))) {
         this.cleaned.delete(tab);
         throw new CheckoutRefusal('checkout_changed');
       }
@@ -909,10 +963,23 @@ export class NativePayments {
         if (JSON.stringify(fresh?.checkout) !== JSON.stringify(reviewedOrder)) throw new CheckoutRefusal('order_mismatch');
       }
       const reviewedId = destinations ? pin.id : checkout.id;
+      // The tab's latest inspection can be superseded while the owner is
+      // reviewing. Match the original sheet as well, before any credential write.
+      let walletTarget;
+      if (checkout.wallet && (checkout.processor || args.walletTarget)) {
+        if (!checkout.processor) throw new CheckoutRefusal('checkout_changed');
+        if (inspect && args.phase === 'review') {
+          walletTarget = { id: checkout.id, processor: checkout.processor };
+        } else {
+          walletTarget = pin?.walletTarget;
+          if (!walletTarget || walletTarget.processor !== checkout.processor || args.walletTarget?.id !== walletTarget.id ||
+              args.walletTarget.processor !== walletTarget.processor) throw new CheckoutRefusal('checkout_changed');
+        }
+      }
       // A saved card has a separate, one-use authorization. Never broaden it to
       // merchant fields or another checkout reviewed while the prompt was open.
       if (args.savedCardReview) {
-        const targets = checkout.recipients?.filter(f => f.info.fields.some(k => ['number','expiry','expMonth','expYear','cvc'].includes(k))) || [];
+        const targets = checkout.recipients?.filter(f => f.info.fields.some(cardField)) || [];
         const keys = new Set(targets.flatMap(f => f.info.fields));
         const processor = targets[0]?.origin;
         if (!card || !supported || args.submit || !docToken || docToken !== tab.docToken ||
@@ -922,7 +989,10 @@ export class NativePayments {
         checkout.processor = processor;
       }
       if (inspect) {
-        if (!supported) return { supported: false, refusalCode: card ? 'no_card_fields' : 'no_token_target' };
+        if (!supported) {
+          const code = checkout.wallet && checkout.frames.length > 1 ? 'frame_unavailable' : 'no_card_fields';
+          return { supported: false, refusalCode: card ? code : 'no_token_target' };
+        }
         if (!checkout.submitter?.top) return { supported: false, refusalCode: 'no_submit_button' };
         if (!["review", "fill", "submit"].includes(args.phase) ||
             (args.phase !== "review" && pin?.id !== reviewedId)) return { supported: false, refusalCode: 'checkout_changed' };
@@ -930,11 +1000,12 @@ export class NativePayments {
         if (!proof?.checkout) return { supported: false, refusalCode: 'order_mismatch' };
         const check = await checkout.verify(proof.checkout.amount);
         if (check.refused || !check.value) return { supported: false, refusalCode: REFUSALS.has(check.refused) ? check.refused : 'total_unreadable' };
-        this.inspections.set(tab, { id: checkout.id, card });
+        this.inspections.set(tab, { id: checkout.id, card, walletTarget });
         return { ...proof, supported: true, method: checkout.method, pageTotal: check.value,
           ...(card && { requiredCardFields: checkout.recipients.flatMap(f => f.info.requiredFields) }),
           ...(dirty && { tabId: tab.id, ...(args.savedCardReview && { docToken: tab.docToken }) }),
-          ...(checkout.processor && { processor: checkout.processor, savedCardReview: checkout.id }),
+          ...(walletTarget && { walletTarget: { ...walletTarget } }),
+          ...(args.savedCardReview && { processor: checkout.processor, savedCardReview: checkout.id }),
           ...(!card && { merchantAccountId: checkout.account }) };
       }
       if (!supported || !checkout.submitter?.top || !args.expectedOrder || (!card && checkout.account !== args.merchantAccountId) ||

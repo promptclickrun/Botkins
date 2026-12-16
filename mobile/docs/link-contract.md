@@ -46,6 +46,8 @@ Only the owner can act on a host-issued payment review. On an explicit Review in
 
 For a protected Wallet purchase, `payment_wallet` with `{ openWallet: true }` returns a private `walletReview` on the payment route. Show the host's order and masked choices in the native sheet. Only a direct Approve tap sends `{ review, decision: "approve", card }` on the same event. `review` and `card` are single-review random identifiers. Deny or dismiss sends `{ review, decision: "deny" }`. Another review replaces the first. Clients without the sheet cannot approve. Never persist the review reply or send it to the agent.
 
+For hosted card fields, the host includes the exact HTTPS `processor` origin in the sheet and its disclosures. Show that recipient before approval. Include the same `processor` in the approval event only. The host rejects a missing or different recipient. Older clients can still deny the order.
+
 When masks match, the host can include a safe `nickname` in the private reply. Require a selection when multiple cards are listed. Disable choices with an `unavailable` message and show the reason. The host rejects those choices even if the client ignores the message. Required card fields come from the protected browser inspection. Never request a missing security code in chat.
 
 ## Words

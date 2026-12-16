@@ -18,6 +18,12 @@ Use `merchant_global_product` with the result's `productId` as `id` to compare v
 | Shopify WebMCP in the native browser | The buyer selects a payment method on the page. Wallet reviews the selected method on a supported final step. | A completed checkout with a matching merchant order. |
 | Unsupported form or merchant verification | The owner takes control of the original tab. | Read fresh state after handback. Do not submit a second order. |
 
+## Hosted card fields and manual checkout
+
+Some stores put the card fields in one or more frames from a separate payment site. For a Wallet purchase in the built-in browser, check that site in the Wallet sheet before you approve. Botkins checks the visible fields in the checkout tab, the exact HTTPS recipient, the order and the total again before paying. A new recipient needs a new review. Link and standalone fill keep their existing processor rules.
+
+If the bot offers you the checkout tab in Screen, other tabs stay available. Before you take control, you can dismiss the offer by closing Screen or sending a new instruction in that chat. A bot can check or withdraw an unclaimed offer with `payment_status` or `payment_cancel`, using `handoff.id` as the handle. Withdrawing an offer never submits an order. Once you take control, finish private entry and choose **Hand back**, even if you disconnected. The bot must take a fresh snapshot of that tab before acting.
+
 ## Shop and store limits
 
 Use the built-in browser without a Shop connection. On a supported Shopify checkout, select a payment method and return control to Botkins. Review the final order and masked card in Wallet. A page that still requires buyer interaction stays with the buyer.

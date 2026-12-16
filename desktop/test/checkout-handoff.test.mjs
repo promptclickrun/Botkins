@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { checkoutHandoffHelp, checkoutHelp, isCheckoutHandoffReason } from "../desktop/browser/checkout-help.mjs";
 import { offerCheckoutHandoff } from "../desktop/browser/checkout-handoff.mjs";
 import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 import { NativeBrowserEngine } from "../desktop/browser/native-engine.mjs";
-import { WorkingTab, withWorkingTab } from "../desktop/browser/working-tab.mjs";
+import { WorkingTab, withWorkingTab, guardWorkingTools } from "../desktop/browser/working-tab.mjs";
+import { BrowserRouter } from "../desktop/browser/router.mjs";
+import { BrowserExtensionTools } from "../desktop/browsertools.mjs";
+import { AgentPayments } from "../desktop/agent-payments.mjs";
 import { MAX_PANELS, SidePane } from "../desktop/sidepane.mjs";
 import { Screen } from "../desktop/link/screen.mjs";
 
@@ -61,6 +67,7 @@ function makeFixture(overrides = {}) {
     closing: false,
     active: new Map([[chat.id, task]]),
     state: { runs: [run] },
+    chat: () => chat,
     workingTab,
     frames: { remove() {} },
     canControlBrowser: () => true,
@@ -125,6 +132,7 @@ test("checkoutHelp and checkoutHandoffHelp provide clear owner instructions with
   assert.match(saved, /security code/i);
   assert.match(saved, /Add new card/);
   assert.match(checkoutHelp("duplicate_fields"), /Close the extra payment form/);
+  assert.match(checkoutHelp('frame_unavailable'), /leave checkout open for you to finish/);
 
   const eligible = [
     "saved_card_only", "no_card_fields", "invalid_fields", "duplicate_fields",
@@ -175,7 +183,7 @@ test("offerCheckoutHandoff pins and pauses the same native tab, fronts Screen, a
   assert.ok(result);
   assert.equal(Object.getPrototypeOf(result), Object.prototype);
   assert.deepEqual(Object.keys(result).sort(), [
-    "browser", "instructions", "kind", "next", "opened", "panelId", "paused", "reason", "sameTab", "tabId",
+    "browser", "id", "instructions", "kind", "next", "opened", "panelId", "paused", "reason", "sameTab", "tabId",
   ]);
   assert.equal(result.kind, "screen_tab");
   assert.equal(result.sameTab, true);
@@ -215,6 +223,7 @@ test("offerCheckoutHandoff pins and pauses the same native tab, fronts Screen, a
   // Idempotent repeat call reuses the single Screen panel on the same tab.
   const again = await offerCheckoutHandoff(f.ws, f.state, "saved_card_only");
   assert.equal(again.panelId, result.panelId);
+  assert.equal(again.id, result.id);
   assert.equal(f.chat.pane.panels.length, 1);
 
   // Owner opens the exact same tab via Screen -> Show browser -> Take control -> input -> Hand back.
@@ -239,6 +248,132 @@ test("offerCheckoutHandoff pins and pauses the same native tab, fronts Screen, a
   assert.equal(await withWorkingTab(f.ws, "browser_click", () => "ok"), "ok");
 });
 
+test("#1130 a pending offer parks the resolved tab, including an implicit pin, not other browser tabs", async () => {
+  const f = makeFixture();
+  const calls = [];
+  f.engine.activeTabId = f.tab.id;
+  f.engine.call = async (name, args) => {
+    calls.push(name);
+    return { tabId: name === 'browser_open' ? 8 : args.tabId ?? f.engine.activeTabId };
+  };
+  const router = new BrowserRouter({ nativeEngine: f.engine, nativeEnabled: true });
+  guardWorkingTools(f.ws, f.workingTab, router);
+  const tools = new BrowserExtensionTools(f.ws, () => router).tools(f.bot, f.chat, f.run, f.task);
+  const call = (name, args = {}) => tools.find(t => t.name === name).handler({ browser: 'native', ...args });
+  await call('browser_snapshot', { tabId: 7 });
+  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  await assert.rejects(call('browser_snapshot'), /paused|owner/i);
+  await assert.rejects(call('browser_click', { tabId: 7 }), /paused|owner/i);
+  await assert.rejects(call('browser_batch', { tabId: 7 }), /paused|owner/i);
+  await assert.rejects(call('browser_cdp', { tabId: 8 }), /paused|owner/i);
+  await assert.rejects(withWorkingTab(f.ws, 'computer_observe', () => assert.fail()), /paused/i);
+  assert.equal(JSON.parse(await call('browser_open', { url: 'https://elsewhere.example' })).tabId, 8);
+  assert.equal(JSON.parse(await call('browser_snapshot')).tabId, 8);
+  await call('browser_click', { tabId: 8 });
+  assert.deepEqual(calls, ['browser_snapshot', 'browser_open', 'browser_snapshot', 'browser_click']);
+  assert.equal(f.workingTab.source.tabId, handoff.tabId);
+  f.ws.sidepane.act(f.chat.id, 'closed');
+  await assert.rejects(call('browser_click', { tabId: 7 }), /fresh browser_snapshot/);
+  await call('browser_open', { url: 'https://elsewhere.example' });
+  await call('browser_snapshot', { tabId: 8 });
+  await assert.rejects(call('browser_click', { tabId: 7 }), /fresh browser_snapshot/);
+  await call('browser_snapshot', { tabId: 7 });
+  assert.equal(f.tab.refMap.size, 0);
+  await call('browser_click', { tabId: 7 });
+});
+
+test("#1130 handoff status and cancel use a chat-bound id without a payment handle", async t => {
+  const f = makeFixture();
+  const agent = new AgentPayments(f.ws);
+  t.after(() => { agent.receipts.close(); agent.plans.close(); });
+  const tools = (bot = f.bot) => Object.fromEntries(agent.tools(bot, f.chat, f.run, f.task).map(tool => [tool.name, tool.handler]));
+  const ask = () => offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  const handoff = await ask();
+  const args = { handle: handoff.id };
+  const { payment_status, payment_cancel } = tools();
+  assert.equal(JSON.parse(await payment_status(args)).status, 'manual_step');
+  await assert.rejects(tools({ id: 'other' }).payment_cancel(args));
+  f.chat.activeFork = 'other-fork';
+  await assert.rejects(payment_cancel(args));
+  delete f.chat.activeFork;
+  assert.equal(f.workingTab.paused, true);
+  assert.equal(JSON.parse(await payment_cancel(args)).status, 'canceled');
+  assert.equal(f.workingTab.paused, false);
+  const next = await ask();
+  assert.notEqual(next.id, handoff.id);
+  await assert.rejects(payment_cancel(args));
+  f.ws.sidepane.act(f.chat.id, 'remove', next.panelId);
+  await f.workingTab.browserStep('native', 'browser_snapshot', { tabId: 7 }, () => ({ tabId: 7 }));
+  assert.equal(f.workingTab.paused, false);
+});
+
+test("#1130 automatic release never preempts private control or a disconnected lease", async () => {
+  const f = makeFixture();
+  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  const request = (action, options) => f.workingTab.request(action, 'viewer', options);
+  await request('show');
+  await request('take');
+  const simulate = (tabId, name = 'browser_click') => f.workingTab.browserStep('native', name, { tabId }, () => ({ tabId }));
+  assert.equal((await simulate(8)).tabId, 8);
+  await assert.rejects(simulate(7), /paused/);
+  f.ws.sidepane.act(f.chat.id, 'closed');
+  await request('stop');
+  assert.equal(await f.workingTab.releaseCheckout(handoff.id), false);
+  assert.equal(f.workingTab.paused, true);
+  await assert.rejects(f.workingTab.browserStep('native', 'browser_snapshot', { tabId: 7 }, () => assert.fail()), /paused|owner/i);
+  await request('show', { recovery: true });
+  await request('back', { confirmed: true, recovery: true });
+  assert.equal(f.workingTab.paused, false);
+  assert.ok(!f.workingTab.checkout);
+  await simulate(8, 'browser_open');
+  await simulate(8, 'browser_snapshot');
+  await assert.rejects(simulate(7), /fresh browser_snapshot/);
+  await simulate(7, 'browser_snapshot');
+  await simulate(7);
+});
+
+test("#1130 only a new owner instruction in the offering chat withdraws the pending offer", async t => {
+  const { Workspace } = await import('./starter.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'checkout-chat-'));
+  const ws = new Workspace(dir, async () => assert.fail(), () => {});
+  t.after(() => { ws.close(); rmSync(dir, { recursive: true, force: true }); });
+  ws.startTurn = async () => {};
+  const id = ws.createChat('pip');
+  const f = makeFixture({ chat: { id }, bot: { id: 'pip' } });
+  ws.workingTab = f.workingTab;
+  const handoff = await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  const owner = { ownerInstruction: true };
+  await ws.send(ws.createChat('pip'), 'Other chat', owner);
+  await ws.send(id, 'Card event');
+  await ws.send(id, 'Not a human message', { ...owner, internal: true });
+  await ws.send(id, 'Automated event', { ...owner, reaction: true });
+  assert.ok(handoff && ws.workingTab.paused);
+  await ws.submit(id, 'Reload the checkout', owner);
+  await ws.workingTab.browserStep('native', 'browser_snapshot', { tabId: 7 }, () => ({ tabId: 7 }));
+  assert.equal(ws.workingTab.paused, false);
+  const task = { run: { id: 'active', chatId: id, botId: 'pip', status: 'Working' }, deliverSteer: async () => true };
+  ws.active.set(id, task);
+  ws.submit(id, 'Earlier message', { ...owner, delivery: 'queue' });
+  assert.equal(ws.queues.get(id).length, 1);
+  const newer = await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields');
+  ws.active.delete(id);
+  ws.drain(id);
+  assert.ok(newer && !ws.workingTab.checkout.releasing);
+  ws.active.set(id, task);
+  ws.submit(id, 'Resume this tab', { ...owner, delivery: 'steer' });
+  await task.steering;
+  await ws.workingTab.checkout?.releasing;
+  ws.active.delete(id);
+  assert.equal(ws.workingTab.paused, false);
+});
+
+test("#1130 a failed Screen offer does not leave an orphan pause", async () => {
+  const f = makeFixture();
+  f.ws.sidepane.front = () => { throw new Error('panel closed'); };
+  assert.equal(await offerCheckoutHandoff(f.ws, f.state, 'no_card_fields'), null);
+  assert.equal(f.workingTab.paused, false);
+});
+
 test("offerCheckoutHandoff respects a side pane closed by the owner during this turn", async () => {
   const f = makeFixture();
   f.chat.pane = { panels: [], active: null, closed: { runId: f.run.id, at: Date.now() } };
@@ -259,7 +394,8 @@ test("offerCheckoutHandoff never exposes page content, credential values, or URL
   f.state.token = "lpt_SUPER_SECRET_TOKEN";
 
   const result = await offerCheckoutHandoff(f.ws, f.state, "saved_card_only");
-  const serialized = JSON.stringify(result);
+  assert.match(result.id, /^handoff_[\da-f-]{36}$/);
+  const serialized = JSON.stringify({ ...result, id: undefined, panelId: undefined });
   for (const forbidden of [
     "https://", "http://", "shop.example", "app.link.com", "supersecret",
     "Private Checkout Store", "Private Item Title", "123 Secret Home Street",

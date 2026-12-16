@@ -6,7 +6,7 @@
 import { defineTool } from "./providers/index.mjs";
 import { turnAccess } from "./team-turn.mjs";
 import { turnLive } from "./child-work.mjs";
-import { withWorkingTab } from "./browser/working-tab.mjs";
+import { withBrowserRoute } from "./browser/working-tab.mjs";
 import { pageReadiness } from "./browser/page-readiness.mjs";
 
 const NAME = /^browser_[a-z_]{1,42}$/;
@@ -86,7 +86,7 @@ export class BrowserExtensionTools {
               member: false,
             };
             const input = args && typeof args === "object" ? args : {};
-            const result = await withWorkingTab(this.ws, tool.name, async check => {
+            const result = await withBrowserRoute(this.ws, tool.name, async check => {
               if (!active()) throw new Error("This turn is no longer active");
               const call = async () => {
                 if (tool.name === 'browser_restart') {

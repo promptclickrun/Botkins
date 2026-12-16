@@ -19,6 +19,20 @@ test("Wallet opens only from a host payment response and a dismissal denies once
   assert.equal(calls.length, 2);
 });
 
+test("#1129 Wallet approval acknowledges the processor shown by the host only on Pay", async () => {
+  const processor = "https://fields.example";
+  const view = { review: "one", cards: [{ key: "choice", brand: "Visa", last4: "1111" }], agent: "Test", merchant: "Books",
+    origin: "https://books.example", processor, disclosures: [`Card details go to ${processor}.`], items: [], costs: [], delivery: "Pickup", total: "$5 USD" };
+  for (const card of ["choice", null]) {
+    const calls: Record<string, unknown>[] = [];
+    await reviewWallet(async context => {
+      calls.push(context);
+      return { route: "payment", walletReview: view };
+    }, sheet => sheet?.decide(card));
+    assert.deepEqual(calls, [{ openWallet: true }, card ? { review: "one", decision: "approve", card, processor } : { review: "one", decision: "deny" }]);
+  }
+});
+
 test("only the host review action returns an HTTPS Link destination to the tapping device", () => {
   assert.equal(isLinkReview("payment_approval_abc", "payment_review", "payment_review"), true);
   assert.equal(isLinkReview("merchant", "payment_review", "payment_review"), false);

@@ -31,6 +31,7 @@ import { defineTool } from "./providers/index.mjs";
 import { frameFields } from "./frames.mjs";
 import { isPrivateAddress } from "./linkpreview.mjs";
 import { turnLive } from "./child-work.mjs";
+import { isOwnerOnlyChat } from './continuity-guard.mjs';
 
 /** What a phone or another computer asks about before it shows a bot's panels. */
 export const SIDE_PANE = "side-pane-v1";
@@ -193,6 +194,7 @@ export class SidePane {
       // The turn in progress, if there is one: its bot doesn't open the pane again.
       const run = this.ws.state.runs.findLast((r) => r.chatId === chat.id && r.status === "Working");
       pane.closed = { runId: run?.id ?? null, at: Date.now() };
+      if (this.ws.workingTab?.checkout && isOwnerOnlyChat(this.ws, chat)) void this.ws.workingTab.dismissCheckout(chat);
     } else if (action === "opened") {
       delete pane.closed;
       const active = pane.panels.find((p) => p.id === pane.active);
@@ -204,8 +206,13 @@ export class SidePane {
         pane.active = panel.id;
         delete panel.unseen;
       }
-    } else if (action === "remove") this.drop(chat, this.find(chat, panelId));
-    else {
+    } else if (action === "remove") {
+      const panel = this.find(chat, panelId);
+      this.drop(chat, panel);
+      if (panel.kind === 'screen' && this.ws.workingTab?.checkout && isOwnerOnlyChat(this.ws, chat)) {
+        void this.ws.workingTab.dismissCheckout(chat, panel.id);
+      }
+    } else {
       const panel = this.find(chat, panelId);
       action === "pin" ? (panel.pinned = true) : delete panel.pinned;
     }
