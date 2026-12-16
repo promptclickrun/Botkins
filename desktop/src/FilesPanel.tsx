@@ -13,6 +13,8 @@ import { createPortal } from "react-dom";
 import LoadingGrid from "./LoadingGrid";
 import { placeMenu } from "./menuPlacement";
 import { needsUpdate, UpdateHost } from "./UpdateHost";
+import { isPdfFile } from "./shared/htmlFile";
+import { openPdf, pdfHost } from "./pdfSession";
 import { codeLanguage, crumbs, type FileListing, type FilePlace, findRows, flattenTree, type FolderState, type FoundItem, freshFirstPage, LIST_PAGE, matchRanges, parentOf, prefetchable, restoreView, savedView, scopedFileId, toggleExpanded, type TreeEntry, treeKeyMove, type TreeRow, withPage } from "./shared/fileTree";
 import { cacheKey, createPrefetcher, FolderCache } from "./shared/folderCache";
 import type { Artifact, Chat, State } from "./types";
@@ -304,7 +306,14 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
     if (!open) return;
     let live = true;
     api["artifacts.read"](scopedFileId(chat.id, open.path), { length: 1 }).then(
-      (chunk) => live && setChecked({ artifact: chunk.artifact }),
+      (chunk) => {
+        if (!live) return;
+        // A PDF opens in the editor (over this chat's Studio), not in this panel's preview.
+        if (isPdfFile(chunk.artifact)) {
+          setOpen(null);
+          openPdf({ item: chunk.artifact, local: false, host: pdfHost(state), chatId: chat.id });
+        } else setChecked({ artifact: chunk.artifact });
+      },
       (e: unknown) => live && setChecked({ error: errorText(e) }),
     );
     return () => { live = false; };

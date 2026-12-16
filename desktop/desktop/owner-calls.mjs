@@ -190,6 +190,7 @@ export const LOCAL_ONLY = {
   onFrameGesture: "a touch inside a view in this window",
   onPanelKey: "a key pressed inside a panel in this window",
   setPanelOpen: "which panels this window has open",
+  setPdfDirty: "warns before closing this window with unsaved PDF edits",
   pathForFile: "the path of a file dropped on this window",
   takePrefill: "a view's answer waiting for this window",
   // This computer's screen, clipboard, file manager and system settings: the person is at this computer.

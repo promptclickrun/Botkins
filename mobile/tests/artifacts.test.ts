@@ -116,6 +116,8 @@ test("a preview is chosen by kind, type and the name's ending", () => {
     [{ kind: "file", mime: "text/plain", name: "notes.txt" }, "text"],
     [{ kind: "file", mime: "text/plain", name: "NOTES" }, "text"],
     [{ kind: "file", mime: "application/pdf", name: "launch plan.pdf" }, "pdf"],
+    [{ kind: "file", mime: "Application/PDF; charset=binary", name: "report" }, "pdf"],
+    [{ kind: "folder", mime: "application/pdf", name: "report.pdf" }, "folder"],
     [{ kind: "file", mime: "application/octet-stream", name: "scan.PDF" }, "pdf"],
     [{ kind: "folder", mime: "inode/directory", name: "out" }, "folder"],
     [{ kind: "file", mime: "application/octet-stream", name: "archive.bin" }, "other"],

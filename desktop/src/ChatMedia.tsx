@@ -8,6 +8,7 @@ import { isGif } from "./shared/chatGif";
 import { loadPictureUrl, loadThumbnailUrl, mediaKey } from "./artifactUrls";
 import { GifPlayer } from "./GifPlayer";
 import { ChatFileContext, type ChatFiles, type MediaGalleryItem } from "./ChatFileLink";
+import { isPdfFile } from "./shared/htmlFile";
 import { isPicture, isVisualMedia, readsWhole, visualMediaFromFound } from "./mediaParts";
 import type { Artifact, Message } from "./types";
 
@@ -619,6 +620,25 @@ export function ChatMediaGallery({ indices }: { indices: number[] }) {
 
 const VISUAL_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|heic|heif|svg|mp4|mov|m4v|webm|mkv|avi|ogv|3gp)$/i;
 
+/** A PDF the person sent opens in the editor: as the chat's own artifact when the computer knows it, else by its path on this computer. */
+function SentPdf({ files, name, path }: { files: ChatFiles; name: string; path: string }) {
+  const [error, setError] = useState("");
+  const button = useRef<HTMLButtonElement>(null);
+  const open = async () => {
+    setError("");
+    const { items } = await window.botkins["artifacts.resolve"]({ chatId: files.chatId, paths: [path] });
+    if (!button.current) return;
+    if (items[0]) return files.preview({ item: items[0], local: false });
+    const info = !files.remote && (await window.botkins.inspectChatPaths([path]))[0];
+    if (!info) throw new Error("This PDF is no longer available in the chat.");
+    if (button.current) files.preview({ item: { ...info, id: info.path, botId: files.botId, time: 0, source: "upload" }, local: true });
+  };
+  return <>
+    <button ref={button} type="button" className="attach-chip-open" aria-label={"Open " + name} onClick={() => void open().catch(e => setError(e instanceof Error ? e.message : String(e)))}>{name}</button>
+    {error && <span role="alert">{error}</span>}
+  </>;
+}
+
 /**
  * Renders `message.attachments`: photos and videos resolve into an inline preview (1 item) or
  * swipeable carousel (2+ items) that opens the fullscreen gallery; other files stay as pills.
@@ -707,7 +727,9 @@ export function ChatAttachments({ list, files }: { list: Message["attachments"];
           {other.map((a) => (
             <li key={a.path} title={a.path}>
               {a.kind === "directory" ? <Folder size={13} aria-hidden="true" /> : <FileIcon size={13} aria-hidden="true" />}
-              <span>{a.name}</span>
+              {files && isPdfFile({ name: a.name, path: a.path, kind: a.kind === "directory" ? "folder" : undefined })
+                ? <SentPdf key={files.hostId} files={files} name={a.name} path={a.path} />
+                : <span>{a.name}</span>}
             </li>
           ))}
         </ul>

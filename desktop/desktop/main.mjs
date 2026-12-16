@@ -2,6 +2,7 @@ import {
   app,
   autoUpdater,
   BrowserWindow,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
@@ -15,11 +16,12 @@ import {
   session,
 } from "electron";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { chunk, fileDetails, openChatPath, publicFile } from "./artifact-files.mjs";
 import { copyArtifact, safeFileName } from "./artifact-download.mjs";
+import { exportPdf } from "./pdf-export.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
 import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences, syncRemotePreferences, windowPreferences } from "./remotehosts.mjs";
@@ -112,6 +114,14 @@ let win,
 // so it never changes what starts with this computer.
 const startup = loginItem(app.isPackaged && home.from !== "override" ? { electron: app } : { home: join(home.dir, "startup") });
 let updateQuit = false;
+let pdfDirty = false;
+function allowPdfDiscard() {
+  if (!pdfDirty || !win || win.isDestroyed()) return true;
+  return dialog.showMessageBoxSync(win, {
+    type: "warning", message: "Discard unsaved PDF changes?", detail: "Save a copy first to keep your edits.",
+    buttons: ["Keep editing", "Discard changes"], defaultId: 0, cancelId: 0,
+  }) === 1;
+}
 // The control socket of this app (desktop/terminal/control-start.mjs), or null while it is off or did not start.
 let control = null;
 autoUpdater.on("before-quit-for-update", () => {
@@ -204,8 +214,9 @@ const appSnapshot = () => {
     ...(profile && { profile: profile.status({ existing: !!workspace?.state?.bots?.length || !!workspace?.state?.chats?.length || !!workspace?.nodeHost?.enabled || !!remote?.list?.().length }) }),
   };
 };
-/** Whether a frame may load this address: an html block's page or an MCP App's view, from botkins-app://. */
-const isViewAddress = (address) => address.startsWith(APP_SCHEME + "://frame-") || address.startsWith(APP_SCHEME + "://mcpview-");
+const pdfEditor = `${APP_SCHEME}://pdf-editor/`;
+/** Only a packaged editor, an HTML block or an MCP App may appear in these frames. */
+const isViewAddress = (address) => address === pdfEditor || address.startsWith(APP_SCHEME + "://frame-") || address.startsWith(APP_SCHEME + "://mcpview-");
 /** The card of the MCP App view whose frame loaded from this address, or null. */
 function viewIdOf(address) {
   try {
@@ -575,12 +586,17 @@ function openWindow() {
   // page has the ways to open such a connection taken away in the page (desktop/view-guard.mjs).
   win.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
   win.webContents.on("will-navigate", (e) => e.preventDefault());
-  // The window frames pages of html blocks and nothing else; a frame never goes anywhere.
+  win.webContents.on("will-prevent-unload", event => {
+    // Electron cancels a renderer's beforeunload without showing a browser prompt.
+    if (quitting || (pdfDirty && allowPdfDiscard())) event.preventDefault();
+  });
+  // A frame never navigates away from a permitted view.
   win.webContents.on("will-frame-navigate", (event) => {
     if (!event.isMainFrame && !isViewAddress(event.url)) event.preventDefault();
   });
   panelOpenFrames = new Set();
   lastBeforeInputKey = null;
+  win.webContents.on("did-finish-load", () => { pdfDirty = false; });
   win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       remote?.stopScreen();
@@ -609,6 +625,7 @@ function openWindow() {
     }
   });
   win.on("closed", () => {
+    pdfDirty = false;
     remote?.stopScreen();
     panelOpenFrames = new Set();
     lastBeforeInputKey = null;
@@ -781,6 +798,13 @@ else
     session.defaultSession.protocol.handle(APP_SCHEME, async (request) => {
       const url = new URL(request.url);
       if (url.hostname.startsWith("media-")) return artifactMedia.response(request);
+      if (url.href === pdfEditor) {
+        const page = await readFile(new URL("../dist/pdf-editor.html", import.meta.url));
+        return new Response(page, { headers: {
+          "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts",
+          "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+        } });
+      }
       // An MCP App's view, with the policy made from what its server declared (desktop/mcp-apps.mjs).
       const view = /^mcpview-([0-9a-f-]{36})$/.exec(url.hostname)?.[1];
       if (view) {
@@ -844,7 +868,7 @@ else
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       // Quick Chat and dictation share index.html, but only the app's own window can use this path.
       if (details.url.startsWith(WEATHER_URL) || details.url.startsWith(NWS_ORIGIN)) return callback({ cancel: !weather.allowsForecast(details) });
-      // A frame in this window shows a page of an html block or an MCP App's view, and nothing else, whoever asks.
+      // Check every subframe request, whoever asks.
       if (details.resourceType === "subFrame" && !isViewAddress(details.url)) return callback({ cancel: true });
       const from = details.frame?.url ?? "";
       // An MCP App's view reaches itself, inline data, and the https origins its server declared (desktop/mcp-apps.mjs).
@@ -1188,6 +1212,13 @@ else
       // An HTML file's preview: its page, read by the window, drawn in a view's sandbox (frames.mjs FilePages).
       openFilePage: (html) => filePages.add(html),
       closeFilePage: (id) => filePages.close(id),
+      exportPdf: (name, bytes, action) => exportPdf(name, bytes, action, {
+        downloads: app.getPath("downloads"), dataDir, save: host.dialogs.save,
+        shareMenu: process.platform === "darwin" && typeof ShareMenu === "function"
+          ? path => new ShareMenu({ filePaths: [path] }).popup({ window: win && !win.isDestroyed() ? win : undefined })
+          : undefined,
+        reveal: path => openChatPath(host.shell, path, "reveal"),
+      }),
       // A file a bot made, copied to this computer: "open" opens the copy (kept in a temporary
       // folder), "save" asks where to put it. Works for a file on a paired computer too.
       artifactCopy: async (id, action, localPath) => {
@@ -1420,6 +1451,10 @@ else
         return;
       }
       win.webContents.send("panel-key", { key });
+    });
+    ipcMain.on("pdf-dirty", (event, dirty) => {
+      if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== pathToFileURL(html).href) return;
+      pdfDirty = dirty === true;
     });
     // The main window's own renderer reports the opened space panel's active frame ids so
     // `before-input-event` only intercepts Cmd/Ctrl+Shift+F inside that panel's frames.
@@ -1836,6 +1871,7 @@ else
     app.on("window-all-closed", () => { if (!updateQuit) app.quit(); });
     app.on("before-quit", (event) => {
       if (quitting) return;
+      if (!allowPdfDiscard()) return event.preventDefault();
       quitting = true;
       cleanupShortcuts();
       if (quickChatWin && !quickChatWin.isDestroyed()) quickChatWin.destroy();

@@ -2,7 +2,7 @@
 // line, and which paths in a message become links. No React Native imports, so the tests run it.
 import type { PathSpan } from "@/features/chat/paths";
 import type { Artifact } from "@/link/types";
-import { isHtmlFile } from "../../../../desktop/src/shared/htmlFile";
+import { isHtmlFile, isPdfFile } from "../../../../desktop/src/shared/htmlFile";
 import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { ago } from "../../state/time";
 
@@ -52,12 +52,12 @@ export function previewKind(artifact: Pick<Artifact, "kind" | "mime" | "name">):
   const mime = (artifact.mime || "").toLowerCase().split(";")[0]!.trim();
   const ext = extOf(artifact.name || "");
   if (artifact.kind === "folder" || mime === "inode/directory") return "folder";
+  if (isPdfFile(artifact)) return "pdf";
   // A drawing in SVG is code: it is text, and a picture viewer won't draw it.
   if (mime === "image/svg+xml" || ext === "svg") return "code";
   if (artifact.kind === "image" || mime.startsWith("image/") || IMAGE_EXT.has(ext)) return "image";
   if (artifact.kind === "video" || mime.startsWith("video/") || VIDEO_EXT.has(ext)) return "video";
   if (artifact.kind === "audio" || mime.startsWith("audio/") || AUDIO_EXT.has(ext)) return "audio";
-  if (mime === "application/pdf" || ext === "pdf") return "pdf";
   // The ending says more than a generic type: a .md sent as text/plain is Markdown.
   if (MARKDOWN_EXT.has(ext) || mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
   if (CODE_EXT.has(ext)) return "code";
@@ -74,7 +74,7 @@ export function previewKind(artifact: Pick<Artifact, "kind" | "mime" | "name">):
 export function textView(artifact: Pick<Artifact, "kind" | "mime" | "name">): "page" | "markdown" | "code" | "text" | null {
   const kind = previewKind(artifact);
   // A page is a page whatever its kind says (an .xhtml sent as application/xhtml+xml is "other").
-  if (kind !== "markdown" && kind !== "folder" && isHtmlFile(artifact)) return "page";
+  if (kind !== "markdown" && kind !== "folder" && kind !== "pdf" && isHtmlFile(artifact)) return "page";
   return isTextPreview(kind) ? (kind as "markdown" | "code" | "text") : null;
 }
 

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { buildPdfEditor } from "./scripts/build-pdf-editor.mjs";
 
 const kit = (file) => readFileSync(new URL("./design/botkins-kit/" + file, import.meta.url), "utf8");
 
@@ -16,4 +17,12 @@ const botkinsKit = {
       : null,
 };
 
-export default { base: "./", plugins: [botkinsKit] };
+const pdfEditor = {
+  name: "pdf-editor",
+  apply: "build",
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "pdf-editor.html", source: buildPdfEditor() });
+  },
+};
+
+export default { base: "./", plugins: [botkinsKit, pdfEditor] };
