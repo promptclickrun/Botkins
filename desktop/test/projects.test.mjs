@@ -255,6 +255,8 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   gated.add("shop-wallet-v1");
   gated.add("home-widgets-v1");
   gated.add("widget-icons-v1");
+  gated.add("widget-layouts-v1");
+  assert.ok(linkCapabilities(new Set(["chat.saveWidget"])).includes("widget-layouts-v1"));
   gated.add("proactive-active-hours-v1");
   assert.ok(linkCapabilities(new Set(["setBotProactive"])).includes("proactive-active-hours-v1"));
   assert.ok(linkCapabilities(new Set(["chat.saveWidget"])).includes("home-widgets-v1"));

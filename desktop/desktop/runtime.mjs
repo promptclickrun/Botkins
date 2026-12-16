@@ -259,11 +259,12 @@ CAPABILITIES.push(PROACTIVE_HOURS);
 export const INBOX_TODOS = "inbox-todos-v1";
 export const HOME_WIDGETS = "home-widgets-v1";
 const WIDGET_ICONS = "widget-icons-v1";
+const WIDGET_LAYOUTS = "widget-layouts-v1";
 export const EXTERNAL_AGENTS_CAPABILITY = "external-agents-v1";
 const SIMULATOR_TOUCH = "simulator-touch-v1";
 const CHAT_GOAL = "chat-goal-v1";
 const CHAT_PLAN = "chat-plan-v1";
-CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT_GOAL, CHAT_PLAN, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, WIDGET_ICONS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
+CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT_GOAL, CHAT_PLAN, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
  * (desktop/link/methods.mjs) is left out, so a device never asks for what it cannot reach.
@@ -280,7 +281,7 @@ export const linkCapabilities = (methods = REMOTE_METHODS) =>
     (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
-    (![HOME_WIDGETS, WIDGET_ICONS].includes(name) || methods.has("chat.saveWidget")) &&
+    (![HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS].includes(name) || methods.has("chat.saveWidget")) &&
     (name !== EXTERNAL_AGENTS_CAPABILITY || EXTERNAL_AGENT_METHODS.every(call => methods.has(call))) &&
     (name !== SIMULATOR_TOUCH || SIMULATOR_METHODS.every(call => methods.has(call))));
 const carriedCapabilities = methods =>

@@ -1,15 +1,20 @@
 import type { HomeWidget, WidgetDraft, WidgetOptions } from "./homeWidgets";
-import { artPalette, artReserve, artSvg, type WidgetArt } from "./widgetArt.ts";
+import { artPalette, artReserve, artSvg, sceneForSize, type WidgetArt } from "./widgetArt.ts";
 import { placedArtwork } from "./generated/widget-geometry.mjs";
 
 export const widgetCapability = "home-widgets-v1";
 export const widgetIconCapability = "widget-icons-v1";
+export const widgetLayoutCapability = "widget-layouts-v1";
 export const widgetNameLimit = 60;
 export const widgetSizes = [
   { value: "small", label: "Small", width: 170, height: 170, lines: 3 },
   { value: "medium", label: "Medium", width: 360, height: 170, lines: 4 },
   { value: "large", label: "Large", width: 360, height: 360, lines: 9 },
+  { value: "extraLarge", label: "Extra large", width: 740, height: 360, lines: 16 },
+  { value: "tall", label: "Tall", width: 360, height: 740, lines: 16 },
 ] as const;
+export const phoneSizes = widgetSizes.slice(0, 3);
+export const tabletSizes = widgetSizes.slice(3);
 export const widgetStyles = {
   coast: { label: "Coast", bg: "#152a46", fg: "#ffffff", accent: "#ffda91" },
   ink: { label: "Ink", bg: "#191919", fg: "#ffffff", accent: "#d9d9d9" },
@@ -34,7 +39,7 @@ export const removalNotice = "This removes the saved widget and stops scheduled 
 // The host owns the contents and refresh instruction. Never send them back with the edits.
 export function widgetOptions(widget: WidgetDraft): WidgetOptions {
   const { title, style, size, showNotes, showJoin, revision, everyMinutes } = widget;
-  return { title, style, size, showNotes, showJoin, revision, everyMinutes: revision > 0 && widget.source && widget.refresh ? everyMinutes : 0 };
+  return { title, style, size: widget.tabletSize ?? size, showNotes, showJoin, revision, everyMinutes: revision > 0 && widget.source && widget.refresh ? everyMinutes : 0 };
 }
 
 export function widgetSettings(widget: WidgetDraft, options: WidgetOptions) {
@@ -45,7 +50,7 @@ export function widgetSettings(widget: WidgetDraft, options: WidgetOptions) {
     cadence,
     nameError: !options.title.trim() ? "Enter a name." : options.title.length > widgetNameLimit ? `Use up to ${widgetNameLimit} characters.` : undefined,
     needsConsent: options.everyMinutes !== 0 && (!widget.revision || widget.everyMinutes !== options.everyMinutes),
-    notes: widget.kind !== "score" && (widget.items.some(item => !!item.detail) || connected),
+    notes: widget.kind !== "score" && widget.kind !== "forecast" && (widget.items.some(item => !!item.detail) || connected),
     join: widget.kind === "agenda" && (connected || widget.items.some(item => !!item.url)),
   };
 }
@@ -56,48 +61,86 @@ function stamp(ms: number, now: number) {
   return date.toDateString() === new Date(now).toDateString() ? time : `${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
 }
 
-// The chat preview and both native snapshots use the same drawing. Leave the original art
-// untouched so changing or clearing an icon never accumulates paths on top of the last one.
-export function widgetArtwork(widget: HomeWidget, options: WidgetOptions = widget): WidgetArt | undefined {
-  const { icon, iconPaths, art } = widget;
-  if (!icon || !iconPaths?.length) return art;
-  return placedArtwork(art, icon, iconPaths, options.size, widgetStyles[options.style].accent);
+const weatherWords = { sun: "Sunny", "partly-cloudy": "Partly cloudy", cloud: "Cloudy", rain: "Rain", storm: "Storm", snow: "Snow", fog: "Fog", wind: "Windy" };
+
+export function widgetPalette(widget: HomeWidget, options: WidgetOptions, dark = false) {
+  const stock = widget.adaptive && options.style === "ink"
+    ? dark ? { bg: "#16181c", fg: "#f5f7fa", accent: "#65dbca" } : { bg: "#ffffff", fg: "#17191d", accent: "#006c67" }
+    : widgetStyles[options.style];
+  return artPalette(sceneForSize(widget.art, options.size), stock);
 }
 
-export function widgetSample(widget: WidgetDraft, options: WidgetOptions, now = Date.now()) {
-  const size = widgetSizes.find(s => s.value === options.size)!;
+// Select the scene and its reserve together, before placing a glyph. Never mutate editable layers.
+export function widgetArtwork(widget: HomeWidget, options: WidgetOptions = widget): WidgetArt | undefined {
+  const { icon, iconPaths, art } = widget;
+  if (!icon || !iconPaths?.length) return sceneForSize(art, options.size);
+  // A snapshot can outlive an appearance change. Its offline icon must contrast on both surfaces.
+  const accent = widget.adaptive && options.style === "ink" ? "#008680" : widgetStyles[options.style].accent;
+  return placedArtwork(art, icon, iconPaths, options.size, accent);
+}
+
+/** Plot signed samples in the available space. Keep the dot inside the plot, even on a flat run. */
+export function chartPoints(values: number[], width: number, height: number, padding = 5) {
+  const low = Math.min(...values), high = Math.max(...values);
+  const dx = Math.min(width / 2, padding), dy = Math.min(height / 2, padding);
+  return values.map((value, i) => ({
+    x: values.length === 1 ? width / 2 : dx + (width - 2 * dx) * i / (values.length - 1),
+    y: high === low ? height / 2 : dy + (height - 2 * dy) * (high - value) / (high - low),
+  }));
+}
+
+function progressData({ kind, items, goal, shape }: HomeWidget) {
+  const value = items[0]?.value;
+  if (kind !== "progress" || goal == null || !(goal > 0) || value == null || !Number.isFinite(value)) return;
+  const share = Math.max(0, Math.min(1, value / goal));
+  const reached = value >= goal;
+  const count = Math.min(40, Math.ceil(goal));
+  const done = reached ? count : Math.min(count - 1, Math.floor((value * count) / goal));
+  return { goal: goal.toLocaleString(), share, shape: shape ?? "ring", reached, count, done,
+    percent: `${reached ? 100 : Math.min(99, Math.round(share * 100))}%`, remaining: Math.max(0, goal - value).toLocaleString() };
+}
+
+export function widgetSample(widget: WidgetDraft, options: WidgetOptions, now = Date.now(), dark = false) {
+  const size = widgetSizes.find(s => s.value === options.size) ?? widgetSizes[1];
   const { kind, items, updatedAt } = widget;
   const art = widgetArtwork(widget, options);
   // Custom art brings its own colors; the style stays what an older app draws instead.
-  const palette = artPalette(art, widgetStyles[options.style]);
+  const palette = widgetPalette(widget, options, dark);
   const small = size.value === "small";
+  const extraLarge = size.value === "extraLarge", tall = size.value === "tall";
+  const large = size.value === "large" || extraLarge || tall;
   const stale = widget.stale || (widget.revision > 0 && (updatedAt <= 0 || (widget.everyMinutes > 0 && now >= updatedAt + 120_000 * widget.everyMinutes)));
   const agenda = kind === "agenda";
+  const forecast = kind === "forecast";
+  const numeric = kind === "metric" || kind === "progress";
   const list = kind === "list" || kind === "groceries";
   let visible = items;
   if (agenda) {
     visible = items.filter(({ at, until }) => !stale && at != null && (until ?? at) >= at && (until ?? at) > now)
       .sort((a, b) => a.at! - b.at!);
   } else if (kind === "groceries") {
-    visible = [...items].sort((a, b) => (a.aisle ?? "").localeCompare(b.aisle ?? ""));
+    visible = [...items].sort((a, b) => (a.aisle ?? "").localeCompare(b.aisle ?? "", undefined, { numeric: true }));
   }
-  const limit = list ? size.lines : kind === "score" ? 2 : agenda && size.value === "large" ? 3 : 1;
+  const limit = list ? size.lines : kind === "score" ? 2 : small ? 1 :
+    agenda ? (tall ? 11 : extraLarge ? 8 : large ? 5 : 3) : forecast ? (tall ? 10 : extraLarge ? 8 : large ? 6 : 4) : 1;
   const rows = visible.slice(0, limit).map((item, i) => ({
     label: item.label,
-    value: item.value?.toLocaleString(),
+    value: (item.value ?? (forecast ? item.high : undefined))?.toLocaleString(),
+    high: item.high?.toLocaleString(), low: item.low?.toLocaleString(), condition: item.condition,
+    weather: item.condition && weatherWords[item.condition],
+    time: agenda && item.at != null ? stamp(item.at, now) : undefined,
+    duration: agenda && item.at != null && item.until != null && item.until > item.at ? `${Math.ceil((item.until - item.at) / 60000)} min` : undefined,
     when: agenda && item.at != null ? stamp(item.at, now) + (!small && item.until != null && item.until > item.at ? ` to ${stamp(item.until, item.at)}` : "") : undefined,
     aisle: kind === "groceries" && item.aisle !== visible[i - 1]?.aisle ? item.aisle : undefined,
-    detail: options.showNotes && (kind === "metric" || (!small && (list || (agenda && !i)))) ? item.detail : undefined,
+    detail: options.showNotes && (numeric || (!small && (list || (agenda && !i)))) ? item.detail : undefined,
   }));
-  const trend = kind === "metric" ? items.slice(1).flatMap(item => item.value == null ? [] : [Math.abs(item.value)]).slice(small ? -7 : -14) : [];
-  const peak = Math.max(0, ...trend);
+  const trend = numeric && !small ? items.slice(1).flatMap(item => item.value == null ? [] : [item.value]).slice(large ? -39 : -14) : [];
   return {
-    size, palette, rows, list, small,
+    size, palette, rows, list, small, large, tall, extraLarge, trend, total: visible.length, unit: widget.unit ?? "", progress: progressData(widget),
     coast: !art && agenda && options.style === "coast" && !small,
     art: art ? { svg: artSvg(art, size.width, size.height, items[0]?.value), reserve: artReserve(art, size.width, size.height) } : undefined,
-    bars: peak ? trend.map(value => value / peak) : [],
-    empty: agenda ? (stale ? "Open Botkins to refresh" : "No upcoming events") : kind === "metric" ? "No data yet" : "No items",
+    empty: agenda ? (stale ? "Open Botkins to refresh" : "No upcoming events") : numeric || forecast ? "No data yet" : "No items",
     join: agenda && !small && options.showJoin && /^https:\/\/[^\s/@?#]+(?:[/?#]|$)/i.test(visible[0]?.url ?? ""),
-    updated: kind === "score" ? "" : [stale && "Out of date", updatedAt > 0 && `Updated ${stamp(updatedAt, now)}`].filter(Boolean).join(" · "),
+    updated: kind === "score" ? "" : [stale && "Out of date", updatedAt > 0 && `Updated ${stamp(updatedAt, now)}`, !small && widget.source].filter(Boolean).join(" · "),
   };
 }

@@ -16,9 +16,17 @@
     </LinearLayout>
     <ListView android:id="@+id/bw_list" android:layout_width="match_parent" android:layout_height="0dp"
       android:layout_weight="1" android:divider="@null" android:scrollbars="vertical" android:visibility="gone" />
-    <TextView android:id="@+id/bw_message" android:layout_width="match_parent" android:layout_height="0dp"
-      android:layout_weight="1" android:gravity="center_vertical" android:textSize="16sp" android:ellipsize="end"
-      android:maxLines="4" android:visibility="gone" />
+    <LinearLayout android:id="@+id/bw_data" android:layout_width="match_parent" android:layout_height="0dp"
+      android:layout_weight="1" android:orientation="vertical" android:visibility="gone">
+      <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <TextView android:id="@+id/bw_message" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+          android:gravity="center_vertical" android:textSize="15sp" android:ellipsize="end" android:maxLines="4" />
+        <ImageView android:id="@+id/bw_beside" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+          android:scaleType="fitCenter" android:visibility="gone" />
+      </LinearLayout>
+      <ImageView android:id="@+id/bw_below" android:layout_width="match_parent" android:layout_weight="2" android:layout_height="0dp"
+        android:scaleType="fitCenter" android:visibility="gone" />
+    </LinearLayout>
     <LinearLayout android:id="@+id/bw_scores" android:layout_width="match_parent" android:layout_height="0dp"
       android:layout_weight="1" android:gravity="center_vertical" android:visibility="gone">
       <TextView android:id="@+id/bw_left" android:layout_width="0dp" android:layout_weight="1"
@@ -28,8 +36,6 @@
         android:layout_height="match_parent" android:gravity="center" android:fontFamily="sans-serif-medium"
         android:textSize="14sp" android:maxLines="2" android:ellipsize="end" />
     </LinearLayout>
-    <ImageView android:id="@+id/bw_trend" android:layout_width="match_parent" android:layout_height="16dp"
-      android:importantForAccessibility="no" android:scaleType="fitXY" android:visibility="gone" />
     <TextView android:id="@+id/bw_stamp" android:layout_width="match_parent" android:layout_height="wrap_content"
       android:paddingTop="3dp" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
   </LinearLayout>

@@ -3,6 +3,14 @@
 // (the app's own, src/features/models/limits.ts).
 import Foundation
 
+/// Panel and custom widgets use a stable time rather than a relative clock that can go stale.
+func updatedWords(_ at: Double, now: Date, calendar: Calendar = .current) -> String {
+  let date = Date(timeIntervalSince1970: at)
+  if calendar.isDate(date, inSameDayAs: now) { return "Updated " + date.formatted(date: .omitted, time: .shortened) }
+  if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Updated yesterday" }
+  return "Updated " + date.formatted(.dateTime.month(.abbreviated).day())
+}
+
 struct Snapshot: Decodable {
   let v: Int
   let at: Double
@@ -46,6 +54,10 @@ struct Snapshot: Decodable {
     let title: String?
     let style: String?
     let kind: String?
+    let adaptive: Bool?
+    let unit: String?
+    let goal: Double?
+    let shape: String?
     let source: String?
     let updatedAt: Double?
     let everyMinutes: Int?
@@ -58,7 +70,7 @@ struct Snapshot: Decodable {
     var art: Art? { artwork?.art }
 
     private enum CodingKeys: String, CodingKey {
-      case id, chatId, title, style, kind, source, updatedAt, everyMinutes, stale, showNotes, showJoin, items
+      case id, chatId, title, style, kind, adaptive, unit, goal, shape, source, updatedAt, everyMinutes, stale, showNotes, showJoin, items
       case artwork = "art"
     }
 
@@ -71,6 +83,7 @@ struct Snapshot: Decodable {
       let label: String
       let detail: String?
       let value: Double?
+      let low: Double?, high: Double?, condition: String?
       let at: Double?
       let until: Double?
       let url: String?

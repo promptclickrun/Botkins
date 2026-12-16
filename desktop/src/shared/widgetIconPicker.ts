@@ -1,6 +1,5 @@
 import type { WidgetDraft, WidgetIcon, WidgetOptions } from "./homeWidgets.ts";
-import { artPalette } from "./widgetArt.ts";
-import { widgetStyles } from "./widgetPreview.ts";
+import { widgetPalette, widgetSizes } from "./widgetPreview.ts";
 
 export type IconSelection = { icon: WidgetIcon | null; iconPaths?: WidgetDraft["iconPaths"] };
 export type IconPickerProps = {
@@ -24,7 +23,9 @@ export function iconLabel(name: string) {
 }
 
 export function iconPlacements(widget: WidgetDraft): WidgetIcon["position"][] {
-  return widget.art?.layers.some(layer => layer.type === "ring") ? ["ring", "left", "right"] : ["right", "left"];
+  const art = widget.art;
+  const ring = [art, ...widgetSizes.map(({ value }) => art?.[value])].some(scene => scene?.layers.some(layer => layer.type === "ring"));
+  return ring ? ["ring", "left", "right"] : ["right", "left"];
 }
 
 export function initialIcon(widget: WidgetDraft): WidgetIcon {
@@ -45,7 +46,7 @@ export function loadIconCatalog(ready: (catalog: IconCatalog) => void, failed: (
 }
 
 export function iconSwatches(widget: WidgetDraft, options: WidgetOptions, luminance: (hex: string) => number) {
-  const { bg, accent } = artPalette(widget.art, widgetStyles[options.style]);
+  const { bg, accent } = widgetPalette(widget, options);
   const dark = luminance(bg) < 0.18;
   return [
     { label: "Automatic", fill: accent, color: undefined },

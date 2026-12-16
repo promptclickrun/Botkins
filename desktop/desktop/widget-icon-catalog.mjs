@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { ART_LIMITS, normalizeArt, normalizePath } from "./widget-art.mjs";
-import { placedArtwork } from "./widget-geometry.mjs";
+import { placedArtwork, widgetBoxes } from "./widget-geometry.mjs";
 
 // Each app can build independently. Resolve from that app's own package, never a global install.
 export function phosphorCatalog(root = import.meta.url) {
@@ -32,11 +32,14 @@ export function phosphorCatalog(root = import.meta.url) {
 }
 
 // Stock accents are all six-digit colors. Keep paths separate from the editable art.
-export function checkPlacedIcon({ art, icon, iconPaths, size, kind }) {
-  const scene = placedArtwork(art, icon, iconPaths, size, "#000000");
-  normalizeArt(scene, kind);
-  // normalizeArt rounds reserve.fraction; snapshots serialize the full-precision value.
-  if (Buffer.byteLength(JSON.stringify(scene)) > ART_LIMITS.bytes) throw new Error("Widget art: keep the art and icon under 12 KB.");
+export function checkPlacedIcon({ art, icon, iconPaths, kind }) {
+  // A single saved entry can be placed at any supported size without another save.
+  for (const size of Object.keys(widgetBoxes)) {
+    const scene = placedArtwork(art, icon, iconPaths, size, "#000000");
+    normalizeArt(scene, kind);
+    // normalizeArt rounds reserve.fraction; snapshots serialize the full-precision value.
+    if (Buffer.byteLength(JSON.stringify(scene)) > ART_LIMITS.bytes) throw new Error("Widget art: keep the art and icon under 12 KB.");
+  }
 }
 
 let library;
@@ -53,7 +56,7 @@ export function applyWidgetIcon(widget, choice) {
     throw new Error(`Unknown Phosphor icon.${matches.length ? ` Try ${matches.map(i => i.name).join(", ")}.` : " Choose a catalog name or omit icon."}`);
   }
   const art = widget.art;
-  const ring = art?.layers.find(l => l.type === "ring");
+  const ring = [art, ...Object.keys(widgetBoxes).map(size => art?.[size])].some(s => s?.layers.some(l => l.type === "ring"));
   const position = choice.position ?? (ring ? "ring" : "right");
   if (position === "ring" && !ring) throw new Error("An icon in a ring needs a ring layer in art.");
   const weight = choice.weight ?? "duotone";

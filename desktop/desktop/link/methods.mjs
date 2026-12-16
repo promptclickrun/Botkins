@@ -696,7 +696,7 @@ export function widgetOptions(request) {
   if (request.remove === true && Object.keys(request).length === 2 && revision > 0) return { remove: true, revision };
   const hasIcon = Object.hasOwn(request, "icon");
   if (Object.keys(request).length !== (hasIcon ? 8 : 7) || !clean(title) || !title.trim() || title.length > 60 || /[\r\n]/.test(title) ||
-      !["small", "medium", "large"].includes(size) || !["coast", "ink", "meadow", "lilac"].includes(style) ||
+      !["small", "medium", "large", "extraLarge", "tall"].includes(size) || !["coast", "ink", "meadow", "lilac"].includes(style) ||
       typeof showNotes !== "boolean" || typeof showJoin !== "boolean" || ![0, 30, 60, 180, 360, 1440].includes(everyMinutes)) {
     throw new Error("Choose valid widget settings.");
   }

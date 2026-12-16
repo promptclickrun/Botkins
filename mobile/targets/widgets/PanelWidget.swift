@@ -69,14 +69,6 @@ struct PanelWidget: Widget {
   }
 }
 
-/// When a panel last changed, in words that stay true until the widget is drawn again: the time for today ("Updated 9:41 AM"), "Updated yesterday", else the date ("Updated Nov 20").
-func updatedWords(_ at: Double, now: Date, calendar: Calendar = .current) -> String {
-  let date = Date(timeIntervalSince1970: at)
-  if calendar.isDate(date, inSameDayAs: now) { return "Updated " + date.formatted(date: .omitted, time: .shortened) }
-  if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Updated yesterday" }
-  return "Updated " + date.formatted(.dateTime.month(.abbreviated).day())
-}
-
 @available(iOS 17.0, *)
 struct PanelWidgetView: View {
   let entry: PanelEntry

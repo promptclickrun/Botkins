@@ -43,6 +43,16 @@ test("the phone picker stages an icon and cancels removal without committing pat
   const screen = await mount(el(WidgetPreview, { chatId: widget.chatId, cardId: widget.id, widget, rich: true }));
   const press = (title: string) => act(async () => screen.root.root.findByProps({ title }).props.onPress());
   try {
+    const comparison = screen.root.root.findByProps({ accessibilityLabel: "Compare widget sizes" });
+    assert.equal(comparison.props.horizontal, true);
+    const faces = comparison.findAllByType("SvgXml");
+    assert.equal(faces.length, 3);
+    assert.deepEqual(faces.map(f => f.props.xml.match(/viewBox="([^"]+)"/)[1]), ["0 0 170 170", "0 0 360 170", "0 0 360 360"]);
+    const devices = screen.root.root.findByType("Segmented");
+    await act(async () => devices.props.onChange("tablet"));
+    assert.deepEqual(screen.root.root.findAllByType("SvgXml").map(f => f.props.xml.match(/viewBox="([^"]+)"/)[1]), ["0 0 740 360", "0 0 360 740"]);
+    await act(async () => devices.props.onChange("phone"));
+    assert.equal(changes.length, 0);
     await press("Edit");
     await press("Icon");
     await act(async () => screen.root.root.findByProps({ placeholder: "Search Phosphor icons" }).props.onChangeText("book-open"));
