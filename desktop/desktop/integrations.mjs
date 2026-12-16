@@ -17,7 +17,7 @@
 // often hold keys, so the app's page never receives them: it sees the names only.
 export { parseSkill, slug } from "./link/skill-format.mjs";
 import { parseSkill, slug } from "./link/skill-format.mjs";
-import { assignInstall, changePrivateSkill, installBots, renameSharedSkill, sharedSkillOff } from "./link/install-bots.mjs";
+import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetInstall, installBots, renameSharedSkill, sharedSkillOff } from "./link/install-bots.mjs";
 import { templateBundle } from "./link/template-bundle.mjs";
 import { McpOAuth, REDIRECT_PORT } from "./oauth.mjs";
 import { MANIFESTS as PLUGIN_MANIFESTS } from "./plugin-reading.mjs";
@@ -402,7 +402,7 @@ export class Integrations {
   }
   /**
    * Before this page existed each bot listed its own skill folders, plugins and MCP files.
-   * They become app-wide so every bot has them. Runs once per bot.
+   * Keep existing access on upgrade. New bots use initializeBots instead.
    */
   adoptBotSources() {
     for (const bot of this.ws.state.bots) {
@@ -654,11 +654,9 @@ export class Integrations {
     // Its catalog rows go with it (taken before it leaves the list: Composio's id depends on it).
     this.ws.mcpApps?.forget(server);
     this.ws.state.mcpServers = this.servers.filter((s) => s.id !== id);
-    const defaults = this.ws.state.newBotOff;
-    if (defaults?.mcpOff) defaults.mcpOff = defaults.mcpOff.filter(key => key !== id);
+    forgetInstall(this.ws.state, "mcpOff", [id]);
     this.sweep();
     for (const bot of this.ws.state.bots) {
-      if (bot.mcpOff) bot.mcpOff = bot.mcpOff.filter((x) => x !== id);
       if (bot.mcpExposure) {
         delete bot.mcpExposure[id];
         if (!Object.keys(bot.mcpExposure).length) delete bot.mcpExposure;
@@ -997,6 +995,19 @@ export class Integrations {
   removeBotCatalogSkills(bot) {
     rmSync(this.botCatalogDirectory(bot), { recursive: true, force: true });
   }
+  /** Snapshot once for a batch, before any of its bots become visible. */
+  initializeBots(bots) {
+    if (!bots.length) return;
+    const state = this.ws.state;
+    // Older links have no audience. Keep existing switches, even if a folder
+    // is offline now and its contents are first seen after this bot is added.
+    for (const { id } of this.skillState.folders) {
+      const defaults = state.newBotOff ??= {};
+      const folders = defaults.folders ??= {};
+      folders[id] ??= { legacy: true, bots: state.bots.map(b => b.id), names: [] };
+    }
+    applyInstallDefaults(state, bots, this.skills({ persist: false }));
+  }
   /** Every skill Botkins can see, with where it comes from and whether it is on. */
   skills({ persist = true } = {}) {
     const disabled = new Set(this.skillState.disabled);
@@ -1029,7 +1040,7 @@ export class Integrations {
         const retained = scope.names.filter(name => !sources.has(name) || sources.get(name) === id);
         if (!fresh.length && retained.length === scope.names.length) continue;
         scope.names = [...retained, ...fresh];
-        assignInstall(this.ws.state, "skillsOff", fresh, scope.bots);
+        assignInstall(this.ws.state, "skillsOff", fresh, scope.bots, { preserveSelected: scope.legacy });
         changed = true;
       }
       if (changed && persist) this.changed();
@@ -1303,7 +1314,7 @@ export class Integrations {
     for (const [id, skill] of Object.entries(this.skillState.catalog ?? {})) if (skill === name) delete this.skillState.catalog[id];
     if (this.skillState.listings) delete this.skillState.listings[name];
     this.skillState.disabled = this.skillState.disabled.filter((n) => n !== name);
-    assignInstall(this.ws.state, "skillsOff", [name], "all");
+    forgetInstall(this.ws.state, "skillsOff", [name]);
     if (this.ws.state.newBotOff?.folders) this.skills({ persist: false });
     this.changed();
   }
@@ -1317,7 +1328,7 @@ export class Integrations {
     if (scopes) {
       delete scopes[id];
       const remaining = new Set(this.skills({ persist: false }).map(skill => skill.name));
-      if (scope) assignInstall(this.ws.state, "skillsOff", scope.names.filter(name => !remaining.has(name)), "all");
+      if (scope) forgetInstall(this.ws.state, "skillsOff", scope.names.filter(name => !remaining.has(name)));
       if (!Object.keys(scopes).length) delete this.ws.state.newBotOff.folders;
     }
     this.changed();

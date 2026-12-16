@@ -17,7 +17,8 @@ import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
 import { DEMO_FEATURED, demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
 import { uploadSkill } from "./skill-import.mjs";
-import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, installBots, renameSharedSkill } from "./install-bots.mjs";
+import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, forgetInstall, installBots, renameSharedSkill } from "./install-bots.mjs";
+import { botSkillRows } from "./bot-skills.mjs";
 import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { currentBotBundle, templateBundle, templateFileBundle, templateForReader } from "./template-bundle.mjs";
@@ -232,6 +233,7 @@ const HARNESS_TOOLS = [
 ];
 
 const SKILLS = [
+  { name: "phone-alert", description: "Send a loud alert to your phone.", path: "/built-in/phone-alert", origin: "built-in", enabled: true, hint: "<now|at|in|test> [message]", options: [{ name: "now", description: "Send immediately", hint: "<message>" }, { name: "at", description: "Schedule for a clock time", hint: "<time> <message>" }, { name: "in", description: "Schedule after a duration", hint: "<duration> <message>" }, { name: "test", description: "Send a quiet test push" }] },
   { name: "weekly-review", description: "Run a weekly review: wins, misses and next steps.", path: "/skills/weekly-review", origin: "botkins", enabled: true, editable: true, instructions: "# Weekly review\n\n1. List what shipped.\n2. List what slipped and why.\n3. Propose three priorities for next week." },
   { name: "meeting-notes", description: "Turn a transcript into decisions and action items.", path: "/skills/meeting-notes", origin: "botkins", enabled: true, editable: true, instructions: "# Meeting notes\n\nSummarize decisions first, then action items with owners." },
   { name: "wiki", description: "Read and keep the shared wiki.", path: "/built-in/wiki", origin: "built-in", enabled: true },
@@ -2253,7 +2255,7 @@ export class MockBackend {
     if (this.plugins.installed.some((record) => record.folder === path)) throw new Error("That folder is already added.");
     const name = posix.basename(path);
     const made = DEMO_FOLDER_PLUGINS[path] ?? { contents: { skills: [slug(name) || "skill"] } };
-    const record = { id: name + "@folder", listing: { id: name + "@folder", name, marketplace: "folder", ...(made.description && { description: made.description }) }, contents: contents(made.contents), config: [], values: {}, enabled: true, bots: "all", installedAt: now(), folder: path };
+    const record = { id: name + "@folder", listing: { id: name + "@folder", name, marketplace: "folder", ...(made.description && { description: made.description }) }, contents: contents(made.contents), config: [], values: {}, enabled: true, bots: [], installedAt: now(), folder: path };
     record.revision = revisionOf(record.contents);
     if (this.plugins.installed.some((item) => item.id === record.id)) throw new Error("A plugin called " + name + " is already installed.");
     this.plugins.installed.push(record);
@@ -2278,7 +2280,8 @@ export class MockBackend {
   }
   /** "all", or bot ids that exist. */
   pluginBots(bots) {
-    if (bots === undefined || bots === "all") return "all";
+    if (bots === undefined) return [];
+    if (bots === "all") return "all";
     if (!Array.isArray(bots) || !bots.length) throw new Error("Choose which bots use it.");
     for (const id of bots) this.bot(id);
     return [...new Set(bots)];
@@ -2300,6 +2303,7 @@ export class MockBackend {
       if (!server.oauth || record.serverIds[server.name]) continue;
       const id = "mcp-plugin-" + slug(record.listing.name + "-" + server.name);
       this.state.mcpServers.push({ id, name: server.name, type: "http", enabled: true, url: server.url, auth: { type: "oauth", signedIn: false, signingIn: false, canRenew: false, clientSecret: false } });
+      assignInstall(this.state, "mcpOff", [id], record.bots);
       record.serverIds[server.name] = id;
     }
   }
@@ -2382,7 +2386,7 @@ export class MockBackend {
     if (who === "owner") delete bot.createdBy;
     else bot.createdBy = who;
     if (bundle) bot.bundle = bundle;
-    applyInstallDefaults(this.state, bot);
+    applyInstallDefaults(this.state, [bot], this.skillList);
     this.state.bots.push(bot);
     this.mainChat(bot.id, who);
     for (const routine of [...(bundle?.routines ?? [])].reverse()) {
@@ -3371,7 +3375,7 @@ export class MockBackend {
         const bot = { id: "bot-" + randomUUID().slice(0, 8), name: agent.name, role: agent.role, instructions: agent.instructions, face: "idle", ...(agent.summary && { summary: agent.summary }), origin: { provider: agent.provider, agent: agent.agent } };
         const person = this.caller?.id ?? "owner";
         if (person !== "owner") bot.createdBy = person;
-        applyInstallDefaults(this.state, bot);
+        applyInstallDefaults(this.state, [bot], this.skillList);
         this.state.bots.push(bot);
         this.mainChat(bot.id, person);
         return bot.id;
@@ -4985,14 +4989,10 @@ export class MockBackend {
       const who = this.caller?.id ?? "owner";
       const canUse = who === "owner" || hasAction(roleOfMember(this.teamOf?.(), who)?.perms, "skills", "use");
       const bot = this.state.bots.find((bot) => bot.id === botId);
-      const bundled = canUse ? bot?.bundle?.skills?.filter((skill) => !bot.skillsOff?.includes(skill.name)) ?? [] : [];
+      const skills = canUse ? botSkillRows(this.skillList, bot, this.state.skills.disabled).filter(s => s.enabled && !bot?.skillsOff?.includes(s.name)) : [];
       return {
       choices: [
-        { name: "weekly-review", kind: "Skill", command: "/weekly-review", source: "Botkins", description: "Run a weekly review: wins, misses and next steps." },
-        { name: "meeting-notes", kind: "Skill", command: "/meeting-notes", source: "Botkins", description: "Turn a transcript into decisions and action items." },
-        // A skill with subcommands (`argument-hint` and `options` in its SKILL.md).
-        { name: "phone-alert", kind: "Skill", command: "/phone-alert", source: "Botkins", description: "Send a loud alert to your phone.", hint: "<now|at|in|test> [message]", options: [{ name: "now", description: "Send immediately", hint: "<message>" }, { name: "at", description: "Schedule for a clock time", hint: "<time> <message>" }, { name: "in", description: "Schedule after a duration", hint: "<duration> <message>" }, { name: "test", description: "Send a quiet test push" }] },
-        ...bundled.map(({ name, description }) => ({ name, description, kind: "Skill", command: "/" + name, source: "Botkins" })),
+        ...skills.map(({ name, description, shared }) => ({ name, description, kind: "Skill", command: "/" + name, source: "Botkins", ...(shared?.hint && { hint: shared.hint }), ...(shared?.options && { options: shared.options }) })),
         ...(who === "owner" ? [{ name: "goal", kind: "Command", command: "goal", source: "Botkins", description: "Start or manage a goal in this chat.", duringTurn: true }] : []),
         { name: "compact", kind: "Command", command: "/compact", source: "Botkins", description: "Summarize this chat so far to free up room." },
         { name: "btw", kind: "Command", aliases: ["ask"], command: "/btw", hint: "<question>", duringTurn: true, source: "Botkins", description: "Ask a side question about this chat without adding it to the conversation." },
@@ -5000,7 +5000,7 @@ export class MockBackend {
         // The script commands that are on, as the computer lists them (source "Script").
         ...this.skillList.filter((skill) => skill.command === "script" && !this.state.skills.disabled.includes(skill.name)).map((skill) => ({ name: skill.name, kind: "Command", command: "/" + skill.name, source: "Script", hint: skill.hint || "[arguments]", ...(skill.options && { options: skill.options }), description: skill.description })),
       ],
-      servers: [{ name: "linear", status: "connected" }, { name: "filesystem", status: "connected" }],
+      servers: this.state.mcpServers.filter(s => s.enabled && !bot?.mcpOff?.includes(s.id)).map(({ name }) => ({ name, status: "connected" })),
       plugins: [],
       };
     },
@@ -6023,7 +6023,7 @@ export class MockBackend {
     },
     removeSkill(name) {
       this.skillList = this.skillList.filter((s) => s.name !== name);
-      assignInstall(this.state, "skillsOff", [name], "all");
+      forgetInstall(this.state, "skillsOff", [name]);
     },
     // A script command ("script-commands-v1"): the owner's alone. The demo keeps it in memory and never runs it.
     "skills.saveScript"({ name, description, script, hint, options, original }) {
@@ -6072,6 +6072,8 @@ export class MockBackend {
       if (this.skillList.some(skill => skill.name === name)) throw new Error("That skill is already installed.");
       this.state.skills = { ...this.state.skills, folders: [...folders, { id: folderId, path }] };
       this.skillList.push({ name, path, folderId, origin: "folder", description: "A skill from this folder." });
+      const defaults = this.state.newBotOff ??= {};
+      (defaults.folders ??= {})[folderId] = { bots, names: [name] };
       assignInstall(this.state, "skillsOff", [name], bots);
       return { kind: "folder", name: posix.basename(path), count: 1 };
     },
@@ -6079,6 +6081,8 @@ export class MockBackend {
       const { folders, plugins } = this.state.skills;
       if (!folders.some((folder) => folder.id === id) && !plugins.some((plugin) => plugin.id === id)) throw new Error("That folder isn't linked any more.");
       this.state.skills = { ...this.state.skills, folders: folders.filter((folder) => folder.id !== id), plugins: plugins.filter((plugin) => plugin.id !== id) };
+      forgetInstall(this.state, "skillsOff", this.skillList.filter(s => s.folderId === id).map(s => s.name));
+      delete this.state.newBotOff?.folders?.[id];
       this.skillList = this.skillList.filter((skill) => skill.folderId !== id);
     },
     // MCP servers
@@ -6161,6 +6165,7 @@ export class MockBackend {
     },
     removeMcpServer(id) {
       this.server(id);
+      forgetInstall(this.state, "mcpOff", [id]);
       this.state.mcpServers = this.state.mcpServers.filter((s) => s.id !== id);
     },
     async testMcpServer(id) {
@@ -6819,6 +6824,7 @@ export class MockBackend {
       const record = this.installedPlugin(id);
       this.sameRevision(record, options);
       record.bots = this.pluginBots(bots);
+      assignInstall(this.state, "mcpOff", Object.values(record.serverIds ?? {}), record.bots);
     },
     "plugins.setEnabled"(id, on, options) {
       const record = this.installedPlugin(id);
@@ -6858,6 +6864,7 @@ export class MockBackend {
     "plugins.uninstall"(id) {
       const record = this.installedPlugin(id);
       const servers = new Set(Object.values(record.serverIds ?? {}));
+      forgetInstall(this.state, "mcpOff", [...servers]);
       this.state.mcpServers = this.state.mcpServers.filter((server) => !servers.has(server.id));
       this.plugins.installed = this.plugins.installed.filter((item) => item !== record);
     },

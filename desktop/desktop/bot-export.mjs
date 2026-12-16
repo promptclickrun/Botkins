@@ -324,7 +324,7 @@ function agentField(value) {
       for (const [key, setting] of Object.entries(map)) if (!key || key.length > 200 || !SETTINGS.includes(setting)) throw new Error(label + " settings are always, deferred or off.");
       return { ...map };
     };
-    out.tools = { families: settings(value.tools.families, "tools.families"), tools: settings(value.tools.tools, "tools.tools"), ...(value.tools.skillsOff !== undefined && { skillsOff: strings(value.tools.skillsOff, "tools.skillsOff", 500) }) };
+    out.tools = { families: settings(value.tools.families, "tools.families"), tools: settings(value.tools.tools, "tools.tools"), ...(value.tools.skillsOff !== undefined && { skillsOff: strings(value.tools.skillsOff, "tools.skillsOff", 10000) }) };
   }
   if (value.catalogSkills !== undefined) {
     if (!Array.isArray(value.catalogSkills) || value.catalogSkills.length > MAX_LIST) throw new Error("catalogSkills must be a list.");
@@ -465,10 +465,12 @@ export async function importAgent(ws, text, { name, scripts = false } = {}) {
     }
     const servers = ws.state.mcpServers ?? [];
     const patch = {};
-    if (agent.tools?.skillsOff) patch.skillsOff = [...(bot.skillsOff ?? []), ...agent.tools.skillsOff];
+    if (agent.tools?.skillsOff) patch.skillsOff = [...new Set([...(bot.skillsOff ?? []), ...agent.tools.skillsOff])];
     if (agent.mcpServers) {
       const wanted = new Set(agent.mcpServers.map((item) => item.toLowerCase()));
-      patch.mcpOff = servers.filter((server) => bot.mcpOff?.includes(server.id) || !wanted.has(String(server.name ?? "").toLowerCase())).map((server) => server.id);
+      // A reviewed file names the servers it uses, but cannot widen an exact local installation.
+      const restricted = new Set(ws.state.newBotOff?.mcpOff);
+      patch.mcpOff = servers.filter((server) => restricted.has(server.id) || !wanted.has(String(server.name ?? "").toLowerCase())).map((server) => server.id);
     }
     if (agent.mcpExposure) {
       patch.mcpExposure = Object.fromEntries(Object.entries(agent.mcpExposure).map(([serverName, value]) => [servers.find((server) => String(server.name).toLowerCase() === serverName.toLowerCase())?.id, value]).filter(([serverId]) => serverId));

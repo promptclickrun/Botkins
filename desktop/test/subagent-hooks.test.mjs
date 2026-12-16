@@ -42,7 +42,7 @@ async function setup(t, reply, { answers = {}, enabled = true } = {}) {
   writeFileSync(join(source, "hooks.json"), JSON.stringify({ hooks: Object.fromEntries(EVENTS.map((event) => [event, [{ type: "command", command: `node "\${PLUGIN_ROOT}/hook.mjs" ${event} ${JSON.stringify(logFile)} ${JSON.stringify(answersDir)}` }]])) }));
   const fake = fakeClient(reply);
   const ws = new Workspace(join(dir, "data"), fake.client, () => {});
-  const added = await ws.plugins.addFolder(source, { enabled });
+  const added = await ws.plugins.addFolder(source, { enabled, bots: "all" });
   const events = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
   return { ws, ...fake, events, added };
 }

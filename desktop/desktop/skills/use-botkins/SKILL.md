@@ -112,4 +112,4 @@ botkins routines add "Weekday summary" --bot Nova --prompt "Write my summary of 
 2. Show that block as it is. Ask: "Shall I make this routine?"
 3. They say yes. Run the same command again with `--yes` at the end. Then say: "Made the routine Weekday summary: Nova, weekdays at 08:00."
 
-For `botkins plugins install <id>` the steps are the same, with one more word: first `botkins plugins show <id>` for the revision, and then `--yes --revision=<revision>`.
+For `botkins plugins install <id>`, first run `botkins plugins show <id>` for the revision, then add `--yes --revision=<revision>` after approval. Both `plugins install` and `plugins add-folder` default to the calling bot. Use `--bot` for specific bots and `--all-bots` only when asked to include future bots.

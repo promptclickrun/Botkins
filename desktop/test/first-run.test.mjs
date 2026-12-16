@@ -154,8 +154,14 @@ test("existing Copilot agents are offered as bots and become bots when chosen", 
   await assert.rejects(ws.agents.importAgents(["copilot:gone"]), /no longer available/);
   assert.equal(ws.state.bots.length, 0, "a refused import adds nothing");
 
+  ws.integrations.saveSkill({ name: "notes", description: "Take notes.", instructions: "Write notes." });
+  const server = ws.integrations.saveServer({ name: "notes", url: "https://example.test/mcp" });
   const ids = await ws.agents.importAgents(["copilot:reviewer", "copilot:backend-development", "copilot:reviewer"]);
   assert.equal(ids.length, 2);
+  for (const bot of ws.snapshot().bots) {
+    assert.ok(bot.skillsOff?.includes("notes"));
+    assert.ok(bot.mcpOff?.includes(server));
+  }
   const [reviewer, backend] = ws.state.bots;
   assert.equal(reviewer.name, "Reviewer", "the first agent chosen is the primary bot");
   assert.equal(reviewer.instructions, "Review the diff. Report findings by severity.");

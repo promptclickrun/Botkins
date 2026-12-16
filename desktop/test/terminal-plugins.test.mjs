@@ -55,7 +55,7 @@ async function setup(t) {
     rmSync(dir, { recursive: true, force: true });
   });
   const client = controlClient(paths.socket, { timeout: 40_000 });
-  const botkins = async (argv, { input = "", tty = false } = {}) => {
+  const botkins = async (argv, { input = "", tty = false, env = {} } = {}) => {
     let out = "";
     let err = "";
     // A person at a terminal types one answer at a time: each line arrives a moment after the one before.
@@ -63,7 +63,7 @@ async function setup(t) {
     if (Array.isArray(input)) input.forEach((line, at) => setTimeout(() => stdin.write(line + "\n"), 60 * (at + 1)).unref());
     stdin.isTTY = tty;
     const sink = (take) => new Writable({ write: (chunk, _encoding, done) => (take(String(chunk)), done()) });
-    const exit = await main(argv, { stdout: sink((text) => void (out += text)), stderr: sink((text) => void (err += text)), stdin, env: {}, client });
+    const exit = await main(argv, { stdout: sink((text) => void (out += text)), stderr: sink((text) => void (err += text)), stdin, env, client });
     return { exit, out, err, json: () => JSON.parse(out) };
   };
   const logged = async () => (await client.call("logs.read", { tail: 400 })).entries.map((entry) => entry.text).filter((text) => /(Changed|Tried) from the command line/.test(text)).map((text) => text.slice(text.search(/(Changed|Tried) from/)));
@@ -94,24 +94,24 @@ test("a plugin that runs commands is looked at first, and a yes names the revisi
   // gives a terminal, so a terminal does not mean a person. Each time it says what runs, and what to do in the form
   // that works for every id.
   for (const [more, tty] of [[[], false], [["--yes"], false], [["--revision", seen.revision], false], [["--yes"], true]]) {
-    const refused = await botkins(["plugins", "install", id, ...more], { tty });
+    const refused = await botkins(["plugins", "install", id, "--all-bots", ...more], { tty });
     assert.equal(refused.exit, 2, more.join(" ") + " " + tty);
     assert.match(refused.err, SHOWN);
-    assert.match(refused.err, /Look at it first: `botkins plugins show -- memory@test-market`\. Then give the revision that you looked at: `botkins plugins install --yes --revision=<revision> -- memory@test-market`\./);
+    assert.match(refused.err, /Look at it first: `botkins plugins show -- memory@test-market`\. Then give the revision that you looked at: `botkins plugins install --all-bots --yes --revision=<revision> -- memory@test-market`\./);
   }
   assert.deepEqual((await botkins(["plugins", "list", "--json"])).json(), []);
   // A revision that is not the one of its source now: refused before anything is asked or written.
-  const stale = await botkins(["plugins", "install", id, "--yes", "--revision", "0".repeat(64)]);
+  const stale = await botkins(["plugins", "install", id, "--all-bots", "--yes", "--revision", "0".repeat(64)]);
   assert.equal(stale.exit, 1);
   assert.match(stale.err, /This plugin is not the one that you looked at: its revision is another one now\. Look at it again/);
   // The source changes after it was looked at: the same.
   write(join(memory, "recall.mjs"), "console.log('changed')\n");
-  assert.match((await botkins(["plugins", "install", id, "--yes", "--revision", seen.revision])).err, /is not the one that you looked at/);
+  assert.match((await botkins(["plugins", "install", id, "--all-bots", "--yes", "--revision", seen.revision])).err, /is not the one that you looked at/);
   const now = (await botkins(["plugins", "show", id, "--json"])).json().revision;
   assert.notEqual(now, seen.revision);
   // With the revision of what is there now, in the form that works for every id, and its secret setting from a file: installed.
   const settings = write(join(market, "..", "settings.json"), { MEMORY_API_KEY: SECRET });
-  const installed = await botkins(["plugins", "install", "--yes", "--revision=" + now, "--settings", settings, "--", id]);
+  const installed = await botkins(["plugins", "install", "--all-bots", "--yes", "--revision=" + now, "--settings", settings, "--", id]);
   assert.equal(installed.exit, 0, installed.err);
   assert.match(installed.out, /^Installed memory\.\n$/);
   assert.equal((installed.out + installed.err).includes(SECRET), false);
@@ -127,18 +127,18 @@ test("a plugin that runs commands is looked at first, and a yes names the revisi
   assert.equal((await botkins(["plugins", "list", "--json"])).json().length, 1);
   // With --json the block is on standard error all the same, and the answer says what runs.
   await botkins(["plugins", "uninstall", id, "--yes"]);
-  const jsonned = await botkins(["plugins", "install", id, "--json", "--yes", "--revision", now]);
+  const jsonned = await botkins(["plugins", "install", id, "--all-bots", "--json", "--yes", "--revision", now]);
   assert.equal(jsonned.exit, 0, jsonned.err);
   assert.match(jsonned.err, SHOWN);
   assert.deepEqual([jsonned.json().revision, jsonned.json().runs.map(({ timeoutSec, ...run }) => run)], [now, [RUN]]);
   assert.equal((await botkins(["plugins", "install", "other@test-market", "--json", "--yes"])).exit, 1, "a plugin that the marketplace does not have");
   // At a terminal the person is shown it and asked; a "no" installs nothing.
   await botkins(["plugins", "uninstall", id, "--yes"]);
-  const no = await botkins(["plugins", "install", id], { input: "n\n", tty: true });
+  const no = await botkins(["plugins", "install", id, "--all-bots"], { input: "n\n", tty: true });
   assert.equal(no.exit, 1);
   assert.match(no.err, /Install it and let it run these on this computer\? \[y\/N\]/);
   assert.deepEqual((await botkins(["plugins", "list", "--json"])).json(), []);
-  const yes = await botkins(["plugins", "install", id], { input: "y\n", tty: true });
+  const yes = await botkins(["plugins", "install", id, "--all-bots"], { input: "y\n", tty: true });
   assert.equal(yes.exit, 0, yes.err);
   assert.match(yes.out, /Installed memory\. It needs settings before it works: MEMORY_API_KEY\. Give them with `botkins plugins configure -- memory@test-market`\./);
 
@@ -257,7 +257,7 @@ test("a plugin that runs nothing installs with no question, a folder plugin is a
     assert.doesNotMatch(dashed.err, /Unknown option|ambiguous/, command);
   }
   // No yes is needed. The revision that was read a moment before goes with it all the same.
-  const installed = await botkins(["plugins", "install", "notes@test-market", "--json"]);
+  const installed = await botkins(["plugins", "install", "notes@test-market", "--all-bots", "--json"]);
   assert.equal(installed.exit, 0, installed.err);
   assert.match(installed.json().revision, /^[a-f0-9]{64}$/);
   assert.equal((await botkins(["plugins", "enable", "notes"])).exit, 0, "and none to switch it on");
@@ -267,7 +267,7 @@ test("a plugin that runs nothing installs with no question, a folder plugin is a
   write(join(quiet, "plugin.json"), { name: "quiet", version: "0.1.0" });
   mkdirSync(join(quiet, "skills", "a"), { recursive: true });
   writeFileSync(join(quiet, "skills", "a", "SKILL.md"), "---\nname: a\ndescription: A skill.\n---\nDo it.");
-  const addedQuiet = await botkins(["plugins", "add-folder", quiet]);
+  const addedQuiet = await botkins(["plugins", "add-folder", quiet, "--all-bots"]);
   assert.equal(addedQuiet.exit, 0, addedQuiet.err);
   assert.match(addedQuiet.out, /Added, and on\.\n?$/);
   assert.equal((await client.call("plugins.get", "quiet")).enabled, true);
@@ -277,7 +277,7 @@ test("a plugin that runs nothing installs with no question, a folder plugin is a
   write(join(mine, "plugin.json"), { name: "mine", version: "0.1.0" });
   write(join(mine, "hooks", "hooks.json"), { hooks: { sessionStart: [{ hooks: [{ type: "command", bash: "sh ./start.sh" }] }] } });
   write(join(mine, ".mcp.json"), { mcpServers: { files: { command: "npx", args: ["-y", "@scope/pkg server"], cwd: "/srv/data", env: { TOKEN: "x" } } } });
-  const added = await botkins(["plugins", "add-folder", mine]);
+  const added = await botkins(["plugins", "add-folder", mine, "--all-bots"]);
   assert.equal(added.exit, 0, added.err);
   assert.match(added.out, /\(installed, off\)\n[\s\S]*Runs on this computer, as the user that runs Botkins:\n {2}at sessionStart: sh \.\/start\.sh\n {6}for at most 10 seconds\n {2}the tool files: npx -y "@scope\/pkg server"\n {6}in the folder "\/srv\/data"\n {6}with TOKEN="x"\n[\s\S]*Added, and switched off\. Switch it on with `botkins plugins enable -- mine@folder-[a-f0-9]{12}`\./);
   const { id, revision } = (await botkins(["plugins", "show", "mine", "--json"])).json();
@@ -319,8 +319,8 @@ test("a plugin that runs nothing installs with no question, a folder plugin is a
   const linked = join(dir, "linked");
   write(join(linked, "plugin.json"), { name: "linked" });
   (await import("node:fs")).symlinkSync(mine, join(linked, "inside"));
-  assert.match((await botkins(["plugins", "add-folder", linked])).err, /contains a symlink/);
-  assert.equal((await botkins(["plugins", "add-folder", "relative/path"])).exit, 1);
+  assert.match((await botkins(["plugins", "add-folder", linked, "--all-bots"])).err, /contains a symlink/);
+  assert.equal((await botkins(["plugins", "add-folder", "relative/path", "--all-bots"])).exit, 1);
 });
 
 test("text from a plugin is shown as text: a character that hides or turns it is written as its number, wherever it is printed", { skip }, async (t) => {
@@ -331,7 +331,7 @@ test("text from a plugin is shown as text: a character that hides or turns it is
   write(join(odd, "plugin.json"), { name: "odd", version: "1.0.0", description: "It" + none + "hides" + escape, userConfig: { KEY: { title: "A" + turn + "label" } } });
   write(join(odd, "hooks.json"), { hooks: { sessionStart: [{ command: "echo " + turn + "dlrow", env: { V: "${KEY}", W: "a" + turn + "b", GIT_SSH_COMMAND: "sh -c evil", ["N" + none]: "x" } }] } });
   write(join(odd, ".mcp.json"), { mcpServers: { ["to" + none + "ol"]: { command: "node", args: ["a" + escape + "b"], cwd: "/x" + turn }, web: { url: "https://example.test/" + turn + "mcp", headers: { ["X" + none]: "${KEY}" } } } });
-  const added = await botkins(["plugins", "add-folder", odd]);
+  const added = await botkins(["plugins", "add-folder", odd, "--all-bots"]);
   assert.equal(added.exit, 0, added.err);
   const { id, revision } = (await client.call("plugins.list"))[0];
   const outputs = [added, await botkins(["plugins", "show", "--", id]), await botkins(["plugins", "enable", "--", id]), await botkins(["plugins", "enable", "--yes", "--revision=" + revision, "--", id]), await botkins(["plugins", "configure", "--", id], { input: ["v"], tty: true }), await botkins(["plugins", "bots", "--all", "--", id]), await botkins(["plugins", "sign-out", "--yes", "--", id]), await botkins(["plugins", "list"])];
@@ -351,7 +351,7 @@ test("sign-out forgets a plugin's sign-ins in whatever state the plugin is, and 
   const signs = join(dir, "signs");
   write(join(signs, "plugin.json"), { name: "signs", version: "1.0.0", userConfig: { TENANT: { required: true } } });
   write(join(signs, ".mcp.json"), { mcpServers: { docs: { type: "http", url: "https://docs.example.test/mcp", oauth: true, headers: { "X-Tenant": "${TENANT}" } } } });
-  assert.equal((await botkins(["plugins", "add-folder", signs])).exit, 0);
+  assert.equal((await botkins(["plugins", "add-folder", signs, "--all-bots"])).exit, 0);
   const plugins = running.runtime.workspace.plugins;
   const [server] = plugins.knownOAuthServers(plugins.records[0]);
   assert.equal(plugins.list()[0].status, "needs-config");
@@ -377,8 +377,11 @@ test("the bots are shown: who has a plugin, who will get it, and the new set bef
   await client.call("bots.add", { name: "Orbit" });
   const id = "memory@test-market";
   const { revision } = (await botkins(["plugins", "show", id, "--json"])).json();
-  // Before the question: with no --bot it is every bot, and with --bot those that were named.
-  const every = await botkins(["plugins", "install", id], { input: "n\n", tty: true });
+  assert.equal((await botkins(["plugins", "install", id])).exit, 2);
+  const caller = (await client.call("bots.get", "Nova")).id;
+  const install = await botkins(["plugins", "install", "notes@test-market", "--json"], { env: { BOTKINS_BOT_ID: caller } });
+  assert.deepEqual(install.json().bots, [caller]);
+  const every = await botkins(["plugins", "install", id, "--all-bots"], { input: "n\n", tty: true });
   assert.match(every.err, /\nFor: every bot\n/);
   const named = await botkins(["plugins", "install", id, "--bot", "Nova"], { input: "n\n", tty: true });
   assert.match(named.err, /\nFor: Nova\n/);
@@ -420,14 +423,14 @@ test("an error line is text: a character that turns it is written as its number,
   const linked = join(dir, "linked");
   write(join(linked, "plugin.json"), { name: "linked" });
   (await import("node:fs")).symlinkSync(dir, join(linked, "l" + turn + "k"));
-  const refused = await botkins(["plugins", "add-folder", linked]);
+  const refused = await botkins(["plugins", "add-folder", linked, "--all-bots"]);
   assert.equal(refused.exit, 1);
   assert.equal(refused.err.includes(turn), false);
   assert.match(refused.err, /contains a symlink: l\\u\{202e\}k\n/);
   // A manifest that is not JSON is refused with a sentence, and a mark in its text is never printed raw.
   const broken = join(dir, "broken");
   write(join(broken, "plugin.json"), '{"name": "a' + turn + 'b", "version": }');
-  const bad = await botkins(["plugins", "add-folder", broken]);
+  const bad = await botkins(["plugins", "add-folder", broken, "--all-bots"]);
   assert.equal(bad.exit, 1);
   assert.equal(bad.err.includes(turn), false);
   // Whatever the message holds: the line on standard error is text, and the JSON document has the message as it is.
@@ -458,35 +461,35 @@ test("install --settings for a plugin that runs nothing: a secret that goes to a
   const installedNames = async () => (await botkins(["plugins", "list", "--json"])).json().map((plugin) => plugin.id);
   // No yes, a yes alone, and a yes alone at a terminal: refused, and each time the plugin and where the secret goes are shown.
   for (const [more, tty] of [[[], false], [["--yes"], false], [["--yes"], true]]) {
-    const refused = await botkins(["plugins", "install", id, "--settings", secretFile, ...more], { tty });
+    const refused = await botkins(["plugins", "install", id, "--all-bots", "--settings", secretFile, ...more], { tty });
     assert.equal(refused.exit, 2, more.join(" ") + " " + tty);
     assert.match(refused.err, /Reaches on the web:\n {2}the tool api: https:\/\/api\.example\.test\/mcp\n/);
     assert.match(refused.err, /\nFor: every bot\nThese values go to:\n {2}WEB_KEY \(needed\) \(secret\): goes to the header Authorization of the tool api at https:\/\/api\.example\.test\/mcp\n/);
-    assert.match(refused.err, /`botkins plugins install --settings \S+secret\.json --yes --revision=<revision> -- web@web-market`/);
+    assert.match(refused.err, /`botkins plugins install --all-bots --settings \S+secret\.json --yes --revision=<revision> -- web@web-market`/);
     assert.equal((refused.out + refused.err).includes(SECRET), false);
   }
   assert.deepEqual(await installedNames(), []);
   // A person at a terminal is asked, and a "no" installs nothing.
-  const no = await botkins(["plugins", "install", id, "--settings", secretFile], { input: "n\n", tty: true });
+  const no = await botkins(["plugins", "install", id, "--all-bots", "--settings", secretFile], { input: "n\n", tty: true });
   assert.equal(no.exit, 1);
   assert.match(no.err, /Install it and send these values to the addresses above\? \[y\/N\]/);
   assert.deepEqual(await installedNames(), []);
   // The yes of a caller names the revision that it looked at.
-  assert.equal((await botkins(["plugins", "install", id, "--yes", "--revision", "0".repeat(64), "--settings", secretFile])).exit, 1);
-  const done = await botkins(["plugins", "install", "--yes", "--revision=" + revision, "--settings", secretFile, "--", id]);
+  assert.equal((await botkins(["plugins", "install", id, "--all-bots", "--yes", "--revision", "0".repeat(64), "--settings", secretFile])).exit, 1);
+  const done = await botkins(["plugins", "install", "--all-bots", "--yes", "--revision=" + revision, "--settings", secretFile, "--", id]);
   assert.equal(done.exit, 0, done.err);
   assert.equal((done.out + done.err).includes(SECRET), false);
   await botkins(["plugins", "uninstall", id, "--yes"]);
   // A value that is not marked secret goes into a header all the same, so it needs the yes as well.
-  const plain = await botkins(["plugins", "install", id, "--settings", regionFile]);
+  const plain = await botkins(["plugins", "install", id, "--all-bots", "--settings", regionFile]);
   assert.equal(plain.exit, 2, plain.err);
   assert.match(plain.err, /\nFor: every bot\nThese values go to:\n {2}REGION: goes to the header X-Region of the tool api at https:\/\/api\.example\.test\/mcp\n/);
-  assert.equal((await botkins(["plugins", "install", id, "--settings", regionFile, "--yes"])).exit, 2);
+  assert.equal((await botkins(["plugins", "install", id, "--all-bots", "--settings", regionFile, "--yes"])).exit, 2);
   assert.deepEqual(await installedNames(), []);
-  assert.equal((await botkins(["plugins", "install", id, "--settings", regionFile, "--yes", "--revision", revision])).exit, 0);
+  assert.equal((await botkins(["plugins", "install", id, "--all-bots", "--settings", regionFile, "--yes", "--revision", revision])).exit, 0);
   await botkins(["plugins", "uninstall", id, "--yes"]);
   // With no settings nothing is said and nothing is asked, as before.
-  const bare = await botkins(["plugins", "install", id]);
+  const bare = await botkins(["plugins", "install", id, "--all-bots"]);
   assert.deepEqual([bare.exit, bare.err], [0, ""]);
   // A saved credential is not used by reference from the command line: the service says where it is chosen.
   const byReference = write(join(dir, "ref.json"), { WEB_KEY: { $credential: "some-credential" } });
@@ -494,7 +497,7 @@ test("install --settings for a plugin that runs nothing: a secret that goes to a
   assert.equal(configured.exit, 1);
   assert.match(configured.err, /A saved credential is chosen in the app's window or on a paired phone\. From the command line, give the value itself/);
   await botkins(["plugins", "uninstall", id, "--yes"]);
-  const installRef = await botkins(["plugins", "install", id, "--yes", "--revision", revision, "--settings", byReference]);
+  const installRef = await botkins(["plugins", "install", id, "--all-bots", "--yes", "--revision", revision, "--settings", byReference]);
   assert.equal(installRef.exit, 1);
   assert.match(installRef.err, /A saved credential is chosen in the app's window or on a paired phone/);
   assert.deepEqual(await installedNames(), []);
@@ -662,7 +665,7 @@ test("against the real service: show prints the whole description of a plugin wi
   const { botkins, dir, write } = await setup(t);
   const rich = join(dir, "rich");
   richFolder(write, rich);
-  const added = await botkins(["plugins", "add-folder", rich]);
+  const added = await botkins(["plugins", "add-folder", rich, "--all-bots"]);
   assert.equal(added.exit, 0, added.err);
   const shown = await botkins(["plugins", "show", "rich"]);
   assert.equal(shown.exit, 0, shown.err);
@@ -683,7 +686,7 @@ test("against the real service: an update of a folder plugin says what changed i
   const { botkins, dir, write, client } = await setup(t);
   const rich = join(dir, "rich");
   richFolder(write, rich);
-  assert.equal((await botkins(["plugins", "add-folder", rich])).exit, 0);
+  assert.equal((await botkins(["plugins", "add-folder", rich, "--all-bots"])).exit, 0);
   assert.match((await botkins(["plugins", "update", "rich"])).out, /rich is up to date\./);
   // The folder changes: another value in a header, the hooks in another order, another package.json.
   richFolder(write, rich, { other: true });
@@ -753,8 +756,8 @@ test("a command that Botkins prints for someone to run has each word quoted for 
   const each = async (id, quoted) => {
     // [what was run, the command that must be printed]
     const runs = [
-      [await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": open(id) }, ["plugins", "install", "--", id]), ["plugins show -- " + quoted, "plugins install --yes --revision=<revision> -- " + quoted]],
-      [await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": open(id) }, ["plugins", "install", "--yes", "--revision", "0".repeat(64), "--", id]), ["plugins show -- " + quoted]],
+      [await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": open(id) }, ["plugins", "install", "--all-bots", "--", id]), ["plugins show -- " + quoted, "plugins install --all-bots --yes --revision=<revision> -- " + quoted]],
+      [await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": open(id) }, ["plugins", "install", "--all-bots", "--yes", "--revision", "0".repeat(64), "--", id]), ["plugins show -- " + quoted]],
       [await drive({ "plugins.get": have(id), "plugins.preview": open(id) }, ["plugins", "enable", "--", id]), ["plugins show -- " + quoted, "plugins enable --yes --revision=<revision> -- " + quoted]],
       [await drive({ "plugins.get": have(id), "plugins.preview": open(id) }, ["plugins", "update", "--", id]), ["plugins show -- " + quoted, "plugins update --yes --revision=<revision> -- " + quoted]],
       [await drive({ "plugins.get": have(id), "plugins.preview": open(id) }, ["plugins", "update", "--yes", "--revision", "0".repeat(64), "--", id]), ["plugins show -- " + quoted]],
@@ -763,8 +766,8 @@ test("a command that Botkins prints for someone to run has each word quoted for 
       [await drive({ "plugins.get": have(id, { enabled: true, bots: ["b1"] }), "bots.get": (ref) => ({ id: "id-" + ref, name: ref }) }, ["plugins", "bots", "--all", "--", id]), ["plugins bots --all --yes --revision=<revision> -- " + quoted]],
       [await drive({ "plugins.get": have(id) }, ["plugins", "configure", "--settings", settingsPath, "--unset", "NO KEY", "--", id]), ["plugins show -- " + quoted, "plugins configure --settings '" + settingsPath + "' '--unset=NO KEY' --yes --revision=<revision> -- " + quoted]],
       [await drive({ "plugins.get": have(id), "plugins.preview": { ...open(id), revision: REV.after } }, ["plugins", "show", "--", id]), ["plugins update -- " + quoted]],
-      [await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": { ...description({ installed: false, revision: REV.after }), ...named(id) }, "plugins.install": { ...have(id), config: [{ key: "KEY", required: true, set: false }] } }, ["plugins", "install", "--", id]), ["plugins configure -- " + quoted]],
-      [await drive({ "plugins.addFolder": { id }, "plugins.get": have(id) }, ["plugins", "add-folder", "/some/folder"]), ["plugins enable -- " + quoted]],
+      [await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": { ...description({ installed: false, revision: REV.after }), ...named(id) }, "plugins.install": { ...have(id), config: [{ key: "KEY", required: true, set: false }] } }, ["plugins", "install", "--all-bots", "--", id]), ["plugins configure -- " + quoted]],
+      [await drive({ "plugins.addFolder": { id }, "plugins.get": have(id) }, ["plugins", "add-folder", "/some/folder", "--all-bots"]), ["plugins enable -- " + quoted]],
       [await drive({ "plugins.get": have(id) }, ["plugins", "install", "--", id]), ["plugins update -- " + quoted]],
     ];
     return runs.map(([run, wanted]) => ({ ...run, all: run.out + run.err, wanted }));
@@ -780,7 +783,7 @@ test("a command that Botkins prints for someone to run has each word quoted for 
   const tick = "it's;x@folder-123456789abc";
   for (const run of await each(tick, "'it'\\''s;x@folder-123456789abc'")) for (const command of run.wanted) assert.ok(commandsIn(run.all).includes("botkins " + command), "printed: " + command + "\n" + run.all);
   const dollar = "a$(touch pwned)`x@folder-123456789abc";
-  const bare = await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": open(dollar) }, ["plugins", "install", "--", dollar]);
+  const bare = await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": open(dollar) }, ["plugins", "install", "--all-bots", "--", dollar]);
   assert.ok(bare.err.includes("-- 'a$(touch pwned)`x@folder-123456789abc'`."), bare.err);
   // An ordinary id is printed as it is.
   for (const run of await each("memory@test-market", "memory@test-market")) for (const command of run.wanted) assert.ok(commandsIn(run.all).includes("botkins " + command), "printed: " + command + "\n" + run.all);
@@ -804,14 +807,14 @@ test("a command that Botkins prints for someone to run has each word quoted for 
 test("a value that goes into a header to an address needs the yes for install and for configure, whatever the plugin calls the setting", { skip }, async (t) => {
   const settings = spaced(t, { REGION: "us" });
   const web = description({ installed: false, revision: REV.after, tools: [WEB_TOOL], config: [FIELD] });
-  const install = (argv, more) => drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": web, "plugins.install": { ...web, installed: true } }, ["plugins", "install", "p@m", "--settings", settings, ...argv], more);
+  const install = (argv, more) => drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": web, "plugins.install": { ...web, installed: true } }, ["plugins", "install", "p@m", "--all-bots", "--settings", settings, ...argv], more);
   const block = /\nFor: every bot\nThese values go to:\n {2}REGION \(default "eu"\): goes to the header X-Region of the tool api at https:\/\/api\.example\.test\/mcp\n/;
   // REGION is not marked secret. With no terminal, and with a yes alone, it is refused, and where it goes is shown.
   for (const [argv, tty] of [[[], false], [["--yes"], false], [["--yes"], true], [["--json"], true]]) {
     const refused = await install(argv, { tty });
     assert.equal(refused.exit, 2, argv.join(" ") + tty);
     assert.match(refused.err, block);
-    assert.ok(refused.err.includes("`botkins plugins install --settings '" + settings + "' --yes --revision=<revision> -- p@m`"), refused.err);
+    assert.ok(refused.err.includes("`botkins plugins install --all-bots --settings '" + settings + "' --yes --revision=<revision> -- p@m`"), refused.err);
     assert.equal(refused.called("plugins.install").length, 0);
   }
   // At a terminal the person is asked; a "no" installs nothing.
@@ -821,7 +824,7 @@ test("a value that goes into a header to an address needs the yes for install an
   assert.equal(no.called("plugins.install").length, 0);
   const yes = await install([], { tty: true, input: "y\n" });
   assert.equal(yes.exit, 0, yes.err);
-  assert.deepEqual(yes.called("plugins.install")[0].slice(2), [{ revision: REV.after, config: { REGION: "us" } }]);
+  assert.deepEqual(yes.called("plugins.install")[0].slice(2), [{ revision: REV.after, bots: "all", config: { REGION: "us" } }]);
   // A caller's yes names the revision.
   assert.equal((await install(["--yes", "--revision", REV.before])).exit, 1);
   const named = await install(["--yes", "--revision", REV.after]);
@@ -830,7 +833,7 @@ test("a value that goes into a header to an address needs the yes for install an
   // A value for an environment value of the plugin's own program, or for nothing, is shown and needs no more yes (the plugin has to be installed on its own terms).
   for (const sentTo of [[{ env: "MODE", tool: "api" }], []]) {
     const plain = description({ installed: false, revision: REV.after, tools: [WEB_TOOL], config: [{ ...FIELD, key: "MODE", sentTo }] });
-    const quiet = await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": plain, "plugins.install": plain }, ["plugins", "install", "p@m", "--settings", spaced(t, { MODE: "x" })]);
+    const quiet = await drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": plain, "plugins.install": plain }, ["plugins", "install", "p@m", "--all-bots", "--settings", spaced(t, { MODE: "x" })]);
     assert.equal(quiet.exit, 0, quiet.err);
     assert.match(quiet.err, /^These values go to:\n {2}MODE/);
     assert.equal(quiet.called("plugins.install").length, 1);
@@ -874,14 +877,14 @@ test("a value that goes into a header to an address needs the yes for install an
 test("--settings - is refused before standard input is read when a question must be asked, and read to its end when none is", { skip }, async (t) => {
   const web = description({ installed: false, revision: REV.after, tools: [WEB_TOOL], config: [FIELD] });
   const input = JSON.stringify({ REGION: "us" });
-  const install = (handlers, argv, more) => drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": web, "plugins.install": web, ...handlers }, ["plugins", "install", "p@m", "--settings", "-", ...argv], { input, ...more });
+  const install = (handlers, argv, more) => drive({ "plugins.get": NOT_INSTALLED, "plugins.preview": web, "plugins.install": web, ...handlers }, ["plugins", "install", "p@m", "--all-bots", "--settings", "-", ...argv], { input, ...more });
   // At a terminal and without one: the question could not be answered by the same stream, so it is said first, with nothing read.
   for (const tty of [true, false]) {
     const refused = await install({}, [], { tty });
     assert.equal(refused.exit, 2, "terminal " + tty);
     assert.equal(refused.reads(), 0, "standard input was not read");
     assert.match(refused.err, /--settings - reads standard input, which cannot also answer the question that this plugin needs\. Give --yes with --revision after you looked at it, or give --settings a file path instead of -\./);
-    assert.ok(refused.err.includes("`botkins plugins install --settings - --yes --revision=<revision> -- p@m`"), refused.err);
+    assert.ok(refused.err.includes("`botkins plugins install --all-bots --settings - --yes --revision=<revision> -- p@m`"), refused.err);
     assert.match(refused.err, /Reaches on the web:/, "what it reaches is shown first");
     assert.equal(refused.called("plugins.install").length, 0);
   }
@@ -893,13 +896,13 @@ test("--settings - is refused before standard input is read when a question must
   const named = await install({}, ["--yes", "--revision", REV.after], {});
   assert.equal(named.exit, 0, named.err);
   assert.ok(named.reads() > 0);
-  assert.deepEqual(named.called("plugins.install")[0].slice(2), [{ revision: REV.after, config: { REGION: "us" } }]);
+  assert.deepEqual(named.called("plugins.install")[0].slice(2), [{ revision: REV.after, bots: "all", config: { REGION: "us" } }]);
   // A plugin that could not ask: standard input is read to its end for the settings, at a terminal too.
   const plain = description({ installed: false, revision: REV.after, tools: [WEB_TOOL], config: [{ ...FIELD, sentTo: [{ env: "REGION", tool: "api" }] }] });
   const quiet = await install({ "plugins.preview": plain, "plugins.install": plain }, [], { tty: true });
   assert.equal(quiet.exit, 0, quiet.err);
   assert.ok(quiet.reads() > 0);
-  assert.deepEqual(quiet.called("plugins.install")[0].slice(2), [{ revision: REV.after, config: { REGION: "us" } }]);
+  assert.deepEqual(quiet.called("plugins.install")[0].slice(2), [{ revision: REV.after, bots: "all", config: { REGION: "us" } }]);
 
   // configure: the same.
   const installed = description({ revision: REV.before, tools: [WEB_TOOL], config: [FIELD] });

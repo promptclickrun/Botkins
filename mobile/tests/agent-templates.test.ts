@@ -71,14 +71,20 @@ test("agent templates on the demo computer, over a paired link", async () => {
     const [routine] = scheduleChat.schedules;
     assert.deepEqual([routine.enabled, routine.notify, routine.cadence, routine.deliver], [false, false, bundle.routines![0].cadence, undefined]);
     const privateName = bundle.skills![0].name;
-    const catalog = (id: string) => client.call<{choices: {name: string}[]}>("catalog", id);
-    assert.ok((await catalog(made)).choices.some(item => item.name === privateName));
+    const catalog = (id: string) => client.call<{choices: {name: string}[]; servers: {name: string}[]}>("catalog", id);
+    const menu = await catalog(made);
+    assert.ok(menu.choices.some(item => item.name === privateName));
+    assert.ok(!menu.choices.some(item => item.name === "weekly-review"));
+    assert.deepEqual(menu.servers, []);
     assert.ok(!(await catalog(backend.state.bots[0].id)).choices.some(item => item.name === privateName));
 
     await client.call("updateRoutine", scheduleChat.id, { prompt: "Prepare the revised inbox report." });
     const saved = await client.call<string>("saveTemplate", made);
-    type Sync = { parts: { templates?: { id: string; bundle?: typeof bundle }[] }; v: Record<string, number> };
+    type Sync = { parts: { templates?: { id: string; bundle?: typeof bundle }[]; bots: { id: string; skillsOff?: string[]; mcpOff?: string[] }[] }; v: Record<string, number> };
     const old = await client.call<Sync>("link.sync", { epoch: link.epoch, have: {}, wait: 0 });
+    const created = old.parts.bots.find(bot => bot.id === made)!;
+    assert.ok(created.skillsOff?.includes("weekly-review"));
+    assert.ok(created.mcpOff?.includes("mcp-linear"));
     assert.ok(old.parts.templates!.every(item => !item.bundle && item.id !== saved));
     const current = await client.call<Sync>("link.sync", { epoch: link.epoch, have: old.v, wait: 0, templateVersion: 2 });
     assert.equal(current.parts.templates!.find(item => item.id === saved)?.bundle?.routines?.[0].instructions, "Prepare the revised inbox report.");

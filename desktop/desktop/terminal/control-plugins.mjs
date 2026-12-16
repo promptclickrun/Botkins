@@ -110,8 +110,9 @@ export function pluginsApi({ workspace, handlers, bot, signIns, log }) {
      * here arrives switched off, and `plugins.setEnabled` switches it on with the revision that was looked at. A plugin that
      * runs nothing arrives switched on.
      */
-    async "plugins.addFolder"([path]) {
-      const added = await handlers["plugins.addFolder"](path, { enabled: false });
+    async "plugins.addFolder"([input]) {
+      const path = typeof input === "string" ? input : input?.path;
+      const added = await handlers["plugins.addFolder"](path, { enabled: false, ...(typeof input !== "string" && { bots: botIds(input?.bots) }) });
       if (!pluginRuns(added.contents).length) await handlers["plugins.setEnabled"](added.id, true);
       return view(plugin(added.id));
     },

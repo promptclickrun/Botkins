@@ -2166,7 +2166,7 @@ export type Calls = {
   "plugins.browse"(query: { marketplace?: string; query?: string; cursor?: string }): { plugins: PluginListing[]; cursor?: string };
   /** Reads the plugin's manifest and files before install. */
   "plugins.preview"(id: string): PluginPreview;
-  /** `bots` is "all" (the default) or bot ids. `config` as in "plugins.configure". */
+  /** Choose exact bot IDs or explicitly include future bots with "all". `config` as in "plugins.configure". */
   "plugins.install"(id: string, options?: { bots?: "all" | string[]; config?: Record<string, PluginConfigValue>; revision?: string }): InstalledPlugin;
   /** A folder on the computer, chosen in the folder browser ("folders-v1"). */
   "plugins.addFolder"(path: string): InstalledPlugin;

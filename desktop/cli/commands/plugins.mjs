@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { CliError, EXIT, usage } from "../output.mjs";
 import { ask, confirm, readAll } from "./input.mjs";
 import { hasUnshown } from "../../desktop/shown-text.mjs";
-import { safe, shellWord, shown, SIGN_IN_DETAILS, SIGN_IN_OPTIONS, signInCommand } from "./tools.mjs";
+import { INSTALL_OPTIONS, INSTALL_USAGE, installTargets, safe, shellWord, shown, SIGN_IN_DETAILS, SIGN_IN_OPTIONS, signInCommand } from "./tools.mjs";
 
 const YES = { yes: { type: "boolean", about: "Don't ask first. For a plugin that runs commands on this computer it needs --revision too" } };
 const REVISION = { revision: { type: "string", value: "revision", about: "The revision that you looked at (`botkins plugins show` prints it). The plugin is refused when it is another one now" } };
@@ -37,10 +37,11 @@ const changedSince = (id) => "This plugin is not the one that you looked at: its
  * for a shell, and a sentence for each word that has no runnable form. Without it the printed
  * command would do another thing.
  */
-const restOf = ({ all = false, bots = [], settings, unset = [] } = {}) => {
+const restOf = ({ all = false, allBots = false, bots = [], settings, unset = [] } = {}) => {
   const words = [];
   const notes = new Set();
   if (all) words.push("--all");
+  if (allBots) words.push("--all-bots");
   for (const bot of bots) {
     words.push(shellWord("--bot=" + bot, "--bot=<the bot>"));
     if (hasUnshown(bot)) notes.add("Write the bot's id for --bot= (`botkins bots list --json` has it): its name has a character that cannot be written in a command.");
@@ -336,10 +337,9 @@ export const pluginCommands = {
     },
   },
   install: {
-    summary: "Install a plugin, for every bot or for the bots you name",
-    usage: "botkins plugins install <id> [--bot <bot>]… [--settings <path>] [--revision <revision>] [--yes]",
-    options: { bot: { type: "string", multiple: true, value: "bot", about: "A bot that gets the plugin, by name or id. Give it again for each one (every bot without it)" }, ...SETTINGS, ...REVISION, ...YES },
-    // A plugin is given to every bot unless --bot says which. The yes needs the revision too.
+    summary: "Install a plugin for the caller or the bots you choose",
+    usage: "botkins plugins install <id>" + INSTALL_USAGE + " [--settings <path>] [--revision <revision>] [--yes]",
+    options: { ...INSTALL_OPTIONS, ...SETTINGS, ...REVISION, ...YES },
     asks: "--yes --revision",
     details: "A plugin that runs commands on this computer is shown first and needs your yes, with the bots that get it. So does a plugin that gets a secret setting from --settings that goes to an address on the web. A caller that cannot be asked looks at it with `botkins plugins show -- <id>` and gives `--yes --revision=<its revision> -- <id>`. `--yes` with no `--revision` is refused for such a plugin, also at a terminal. A saved credential is chosen in the app's window or on a paired phone: from the command line, give the value itself.",
     async run(context) {
@@ -350,9 +350,10 @@ export const pluginCommands = {
       if (have?.id === id) throw new CliError(called(have) + " is installed. `botkins plugins update -- " + idWord(id) + "` brings its source as it is now." + idNote(id));
       const preview = await context.client.call("plugins.preview", id);
       if (o.revision !== undefined && o.revision !== preview.revision) throw new CliError(changedSince(id));
-      const rest = restOf({ bots: o.bot, settings: o.settings });
-      // Who gets it is said before the question: with no --bot it is every bot.
-      const forLine = "For: " + (o.bot?.length ? o.bot.map(safe).join(", ") : "every bot");
+      const bots = await installTargets(context);
+      const targets = bots === "all" ? [] : o.bot ?? bots;
+      const rest = restOf({ allBots: bots === "all", bots: targets, settings: o.settings });
+      const forLine = "For: " + (bots === "all" ? "every bot" : targets.map(safe).join(", "));
       // Standard input cannot be both the settings and the answer. Whether a value goes to an address is known only after it is read, so a plugin that could ask is refused first.
       const mayAsk = preview.runs.length > 0 || (preview.config ?? []).some(toHeader);
       if (o.settings === "-" && mayAsk && !(o.yes && o.revision !== undefined)) {
@@ -369,7 +370,7 @@ export const pluginCommands = {
         const question = preview.runs.length ? "Install it and let it run these on this computer" + (toAddress ? " and send the values to the addresses above?" : "?") : "Install it and send these values to the addresses above?";
         if (!(await agreed(context, preview, { text, question, command: "install", revision: preview.revision, rest }))) return EXIT.failed;
       } else if (values.length) show(context, values.join("\n"));
-      const plugin = await context.client.call("plugins.install", id, { revision: preview.revision, ...(o.bot?.length && { bots: o.bot }), ...(config && { config }) });
+      const plugin = await context.client.call("plugins.install", id, { revision: preview.revision, bots, ...(config && { config }) });
       context.print(plugin, (now) => "Installed " + called(now) + "." + (needs(now).length ? " It needs settings before it works: " + needs(now).map(safe).join(", ") + ". Give them with `botkins plugins configure -- " + idWord(now.id) + "`." + idNote(now.id) : ""));
     },
   },
@@ -484,10 +485,13 @@ export const pluginCommands = {
   },
   "add-folder": {
     summary: "Add a plugin from a folder on this computer",
-    usage: "botkins plugins add-folder <path>",
+    usage: "botkins plugins add-folder <path>" + INSTALL_USAGE,
+    options: INSTALL_OPTIONS,
     details: "Give the folder's full path. Botkins copies the folder and adds the plugin. A plugin that runs nothing on this computer is on at once. A plugin that runs commands here is shown first: at a terminal you are asked if it goes on, and with no terminal it is added switched off, and `botkins plugins enable` switches it on with the revision that is printed.",
     async run(context) {
-      const added = await context.client.call("plugins.addFolder", one(context, "Give the folder's full path."));
+      const path = one(context, "Give the folder's full path.");
+      // A path-only host cannot silently discard a selection from an object.
+      const added = await context.client.call("plugins.addFolder", { path, bots: await installTargets(context) });
       const plugin = await context.client.call("plugins.get", added.id);
       const text = described(plugin);
       if (plugin.enabled) return void context.print(plugin, () => text + "\nAdded, and on.");

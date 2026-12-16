@@ -71,6 +71,8 @@ function setSwitch(state, bot, field, keys, on) {
 
 export function renameSharedSkill(state, original, name) {
   if (original === name) return;
+  const grants = state.newBotOff?.allSkills;
+  if (grants) state.newBotOff.allSkills = grants.filter(key => key !== name).map(key => key === original ? name : key);
   for (const bot of [...state.bots, ...(state.newBotOff ? [state.newBotOff] : [])]) {
     const off = sharedSkillOff(state, bot, original);
     setSwitch(state, bot, "skillsOff", [original], true);
@@ -78,17 +80,55 @@ export function renameSharedSkill(state, original, name) {
   }
 }
 
-/** Write the normal per-bot switches before publishing the install. A new bot starts outside an exact selection. */
-export function assignInstall(state, field, keys, bots) {
-  if (!keys.length) return;
-  const selected = bots === "all" ? null : new Set(bots);
-  for (const bot of state.bots) setSwitch(state, bot, field, keys, !selected || selected.has(bot.id));
-  if (selected || state.newBotOff) setSwitch(state, state.newBotOff ??= {}, field, keys, !selected);
+// Missing exclusions used to mean both an old unscoped install and an explicit
+// All bots choice. Only the latter includes bots created later.
+function futureGrant(defaults, field, keys, all) {
+  const grant = field === "skillsOff" ? "allSkills" : "allMcp";
+  const allowed = new Set(defaults[grant]);
+  for (const key of keys) {
+    if (all) allowed.add(key);
+    else allowed.delete(key);
+  }
+  if (allowed.size) defaults[grant] = [...allowed];
+  else delete defaults[grant];
 }
 
-export function applyInstallDefaults(state, bot) {
-  for (const field of ["skillsOff", "mcpOff"]) {
-    const defaults = state.newBotOff?.[field];
-    if (defaults?.length) setSwitch(state, bot, field, defaults, false);
+/** Write the normal per-bot switches before publishing the install. */
+export function assignInstall(state, field, keys, bots, { preserveSelected = false } = {}) {
+  if (!keys.length) return;
+  const selected = bots === "all" ? null : new Set(bots);
+  for (const bot of state.bots) {
+    const on = !selected || selected.has(bot.id);
+    if (!on || !preserveSelected) setSwitch(state, bot, field, keys, on);
+  }
+  const defaults = state.newBotOff ??= {};
+  setSwitch(state, defaults, field, keys, !selected);
+  futureGrant(defaults, field, keys, bots === "all");
+}
+
+export function forgetInstall(state, field, keys) {
+  if (!keys.length) return;
+  for (const bot of state.bots) setSwitch(state, bot, field, keys, true);
+  if (!state.newBotOff) return;
+  setSwitch(state, state.newBotOff, field, keys, true);
+  futureGrant(state.newBotOff, field, keys, false);
+}
+
+export function applyInstallDefaults(state, bots, skills) {
+  const defaults = state.newBotOff;
+  const allSkills = new Set(defaults?.allSkills);
+  const allMcp = new Set(defaults?.allMcp);
+  const skillsOff = new Set(defaults?.skillsOff);
+  for (const skill of skills) {
+    if (skill.command || skill.origin === "built-in") continue;
+    // Earlier hosts recorded explicit folder selections, including All bots.
+    const all = skill.folderId ? defaults?.folders?.[skill.folderId]?.bots === "all" : allSkills.has(skill.name);
+    if (!all) skillsOff.add(skill.name);
+  }
+  const mcpOff = new Set(defaults?.mcpOff);
+  for (const server of state.mcpServers ?? []) if (!allMcp.has(server.id)) mcpOff.add(server.id);
+  for (const bot of bots) {
+    setSwitch(state, bot, "skillsOff", skillsOff, false);
+    setSwitch(state, bot, "mcpOff", mcpOff, false);
   }
 }

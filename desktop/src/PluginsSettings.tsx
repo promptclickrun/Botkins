@@ -30,6 +30,7 @@ import type {
   State,
 } from "./types";
 import MarketApps, { refreshApps } from "./MarketApps";
+import { parseScopedBotId } from "./botRowOrder";
 import { teamCan } from "./teamAccess";
 import MarketSkills from "./MarketSkills";
 import MarketPi from "./MarketPi";
@@ -370,7 +371,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
     {addMarketplaceOpen && <AddMarketplaceSheet close={() => setAddMarketplaceOpen(false)} saved={(market) => { setAddMarketplaceOpen(false); invalidateMarketCache(state.remote); const nextMarkets = [...markets.filter((item) => item.id !== market.id), market]; setPluginMarketsCache(state.remote, nextMarkets); setMarkets(nextMarkets); setMarketplace(market.id); setNote("Added " + market.name + "."); void loadBrowse(undefined, true); }} />}
     {folderBrowser && <FolderBrowserSheet close={() => setFolderBrowser(undefined)} choose={(path) => void addFolderPath(path)} />}
     {updateReview && <PluginUpdateReviewSheet review={updateReview} where={where} busy={busy} close={() => setUpdateReview(undefined)} submit={() => void update(updateReview)} />}
-    {installOpen && preview && <PluginConfigSheet key={preview.id + ":install"} title="Install plugin" fields={preview.config} bots={bots} initialBots="all" submit={(values, selectedBots) => void install({ config: values, bots: selectedBots ?? "all" })} close={() => setInstallOpen(false)} busy={busy} />}
+    {installOpen && preview && <PluginConfigSheet key={preview.id + ":install"} title="Install plugin" fields={preview.config} bots={bots} submit={(values, selectedBots) => void install({ config: values, bots: selectedBots })} close={() => setInstallOpen(false)} busy={busy} />}
     {configPlugin && <PluginConfigSheet key={configPlugin.id + ":configure"} title={"Settings · " + configPlugin.name} fields={configPlugin.config} bots={[]} submit={(values) => void configure(configPlugin.id, values)} close={() => setConfigPlugin(undefined)} busy={busy} existing />}
   </div>;
 }
@@ -553,7 +554,7 @@ function PluginDetail({ selection, preview, previewLoading, installed, where, ma
   </div>;
 }
 
-function PluginBots({ bots, value, disabled, onChange }: { bots: Bot[]; value: "all" | string[]; disabled?: boolean; onChange: (value: "all" | string[]) => void }) {
+function PluginBots({ bots, value, disabled, onChange, installing }: { bots: Bot[]; value: "all" | string[]; disabled?: boolean; onChange: (value: "all" | string[]) => void; installing?: boolean }) {
   const [draft, setDraft] = useState<"all" | string[]>(value);
   useEffect(() => setDraft(value), [value]);
   const all = draft === "all";
@@ -562,16 +563,19 @@ function PluginBots({ bots, value, disabled, onChange }: { bots: Bot[]; value: "
     // The host rejects an empty bot scope. Keep the draft local until the person picks
     // at least one bot, then persist the first valid selection.
     setDraft(draft === "all" ? [] : draft);
-    if (draft !== "all") onChange(draft);
+    if (installing) onChange([]);
   }
   function chooseBot(id: string, checked: boolean) {
     if (draft === "all") return;
-    if (!checked && draft.length === 1) return;
+    if (!installing && !checked && draft.length === 1) return;
     const next = checked ? [...draft, id] : draft.filter((item) => item !== id);
     setDraft(next);
-    if (next.length) onChange(next);
+    if (installing || next.length) onChange(next);
   }
-  return <div className="plugin-bots"><label><span>Use for</span><select aria-label="Use for" value={all ? "all" : "selected"} disabled={disabled} onChange={(e) => chooseScope(e.target.value as "all" | "selected")}><option value="all">All bots</option><option value="selected">Selected bots</option></select></label>{!all && <div className="plugin-bot-checks">{bots.map((bot) => <label key={bot.id}><input type="checkbox" aria-label={bot.name} checked={draft.includes(bot.id)} disabled={disabled} onChange={(e) => chooseBot(bot.id, e.target.checked)} />{bot.name}</label>)}</div>}</div>;
+  return <div className="plugin-bots"><label><span>Use for</span><select aria-label="Use for" value={all ? "all" : "selected"} disabled={disabled} onChange={(e) => chooseScope(e.target.value as "all" | "selected")}><option value="all">All bots</option><option value="selected">Selected bots</option></select></label>{!all && <div className="plugin-bot-checks">{bots.map((bot) => {
+    const id = parseScopedBotId(bot.id)?.rawId ?? bot.id;
+    return <label key={bot.id}><input type="checkbox" aria-label={bot.name} checked={draft.includes(id)} disabled={disabled} onChange={(e) => chooseBot(id, e.target.checked)} />{bot.name}</label>;
+  })}</div>}</div>;
 }
 
 function PluginUpdateReviewSheet({ review, where, busy, close, submit }: { review: UpdateReview; where: Where; busy: boolean; close: () => void; submit: () => void }) {
@@ -583,15 +587,17 @@ function PluginUpdateReviewSheet({ review, where, busy, close, submit }: { revie
   </Sheet>;
 }
 
-function PluginConfigSheet({ title, fields, bots, initialBots, existing, close, submit, busy }: { title: string; fields: (PluginField & { set?: boolean; value?: string })[]; bots: Bot[]; initialBots?: "all" | string[]; existing?: boolean; close: () => void; submit: (values: Record<string, PluginConfigValue>, bots?: "all" | string[]) => void; busy: boolean }) {
+function PluginConfigSheet({ title, fields, bots, existing, close, submit, busy }: { title: string; fields: (PluginField & { set?: boolean; value?: string })[]; bots: Bot[]; existing?: boolean; close: () => void; submit: (values: Record<string, PluginConfigValue>, bots: "all" | string[]) => void; busy: boolean }) {
   const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((field) => [field.key, field.secret ? "" : field.value ?? (existing ? "" : field.default ?? "")] )));
   const [picked, setPicked] = useState<Record<string, Picked | undefined>>({});
   const [clear, setClear] = useState<Record<string, boolean>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
-  const [selectedBots, setSelectedBots] = useState<"all" | string[]>(initialBots ?? "all");
+  const [selectedBots, setSelectedBots] = useState<"all" | string[]>([]);
+  const ready = !busy && (existing || selectedBots.length > 0);
   const [problem, setProblem] = useState("");
   const saved = useSavedCredentials(fields.some((field) => field.secret));
   function save() {
+    if (!ready) return;
     const values: Record<string, PluginConfigValue> = {};
     for (const field of fields) {
       // The host may intentionally omit every configured value from a snapshot. An untouched
@@ -607,12 +613,12 @@ function PluginConfigSheet({ title, fields, bots, initialBots, existing, close, 
       else if (field.required) { setProblem("Fill in " + field.label + "."); return; }
     }
     setProblem("");
-    submit(values, initialBots === undefined ? undefined : selectedBots);
+    submit(values, selectedBots);
   }
-  return <Sheet title={title} wide close={close} submit={save} footer={<><span className="int-sheet-error" role="alert">{problem}</span><button type="button" className="set-button" onClick={close}>Cancel</button><button className="set-button primary" disabled={busy}>{busy ? "Saving…" : existing ? "Save settings" : "Install"}</button></>}>
+  return <Sheet title={title} wide close={close} submit={save} footer={<><span className="int-sheet-error" role="alert">{problem}</span><button type="button" className="set-button" onClick={close}>Cancel</button><button className="set-button primary" disabled={!ready}>{busy ? "Saving…" : existing ? "Save settings" : "Install"}</button></>}>
     <p className="plugin-form-intro">{existing ? "Values are kept on this computer. Secret fields show only whether they are set." : "Choose which bots use this plugin and provide any settings it needs."}</p>
     {fields.length === 0 ? <p className="set-status">This plugin has no settings.</p> : fields.map((field) => <div className="plugin-field" key={field.key}><label htmlFor={"plugin-field-" + field.key}>{field.label}{field.required && " *"}</label>{field.description && <small>{field.description}</small>}{sentToLines(field).map((line) => <small className="plugin-sent" key={line}>{line}</small>)}{!field.secret && !!field.default && <small className="plugin-sent">{"Default: " + decisionText(field.default)}</small>}<input id={"plugin-field-" + field.key} type={field.secret ? "password" : "text"} value={text[field.key] ?? ""} placeholder={field.secret && existing && field.set ? "Saved securely" : field.default ?? ""} autoComplete="off" onChange={(e) => { setText((all) => ({ ...all, [field.key]: e.target.value })); setPicked((all) => ({ ...all, [field.key]: undefined })); setClear((all) => ({ ...all, [field.key]: false })); setTouched((all) => ({ ...all, [field.key]: true })); }} />{field.secret && <CredentialChoice label={field.label} saved={saved} picked={picked[field.key]} pick={(next) => { setPicked((all) => ({ ...all, [field.key]: next })); setText((all) => ({ ...all, [field.key]: "" })); setClear((all) => ({ ...all, [field.key]: false })); setTouched((all) => ({ ...all, [field.key]: true })); }} disabled={busy} />}{existing && field.set && <label className="plugin-clear"><input type="checkbox" checked={!!clear[field.key]} onChange={(e) => { setClear((all) => ({ ...all, [field.key]: e.target.checked })); setTouched((all) => ({ ...all, [field.key]: true })); }} /> Clear saved value</label>}</div>)}
-    {initialBots !== undefined && <div className="plugin-form-bots"><strong>Bots</strong><PluginBots bots={bots} value={selectedBots} disabled={busy} onChange={setSelectedBots} /></div>}
+    {!existing && <div className="plugin-form-bots"><strong>Bots</strong><PluginBots installing bots={bots} value={selectedBots} disabled={busy} onChange={setSelectedBots} /></div>}
   </Sheet>;
 }
 

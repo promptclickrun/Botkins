@@ -945,6 +945,10 @@ const PEOPLE_GRAPH_HOST_METHODS = new Set([
 ]);
 
 const RECIPE_DRAFT_METHODS = new Set(["market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport"]);
+const PLUGIN_METHODS = new Set([
+  "plugins.marketplaces", "plugins.addMarketplace", "plugins.removeMarketplace", "plugins.refresh", "plugins.browse", "plugins.preview",
+  "plugins.install", "plugins.addFolder", "plugins.configure", "plugins.setBots", "plugins.setEnabled", "plugins.update", "plugins.uninstall",
+]);
 export const INSTALL_METHODS = new Set([
   "saveSkill", "skills.upload", "addSkillFolderAt", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
   "saveMcpServer", "importMcpServers", "mcpCatalog.add",
@@ -953,6 +957,7 @@ export const WALLET_PROFILE_METHODS = new Set(["walletProfile", "walletSaveProfi
 export const SHOP_WALLET_METHODS = new Set(["shopWalletStatus", "shopWalletAction"]);
 export const SETTINGS_HOST_METHODS = new Set([
   ...INSTALL_METHODS,
+  ...PLUGIN_METHODS,
   "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder", "skillsCatalog.preview", "skillsCatalog.search", "skillsCatalog.featured",
   "mcpCatalog.list", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "link.adoptMcpSignIn",
   ...RECIPE_DRAFT_METHODS,
@@ -1277,7 +1282,7 @@ export function routeMobileCall(
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
   // Private forms stay on the selected computer. Form text is never a route.
-  if (INSTALL_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
+  if (INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;
