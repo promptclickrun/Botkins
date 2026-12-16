@@ -69,6 +69,14 @@ test("five plain messages; a blocked microphone reads the same in Talk, Live and
   for (const problem of VOICE_PROBLEMS) assert.equal(phoneProblemOf(new Error(phoneProblem(problem))), phoneProblem(problem), problem);
 });
 
+test("remote model failures and Gemini permission refusals stay distinct from phone microphone failures", () => {
+  const refusal = "Gemini refused the call: Permission denied for this project.";
+  assert.equal(phoneProblemOf(new Error(refusal)), refusal);
+  const deployment = "Azure couldn't find the deployment “failed-preview” on this resource. Check its name in Microsoft Foundry.";
+  assert.equal(phoneProblemOf(Object.assign(new Error(deployment), { code: "remote" })), deployment);
+  assert.equal(phoneProblemOf(new Error("Microphone permission denied")), phoneProblem("mic-blocked"));
+});
+
 test("the Watch and the PiP window get their older words for every phase", () => {
   const wire: Record<VoicePhase, string> = { starting: "connecting", listening: "listening", sending: "thinking", thinking: "thinking", speaking: "talking", offline: "ended" };
   for (const phase of VOICE_PHASES) assert.equal(wireStatus(phase), wire[phase], phase);

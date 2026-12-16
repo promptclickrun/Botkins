@@ -53,7 +53,7 @@ const SECTION_OPTIONS = {
   "tts-speed": { type: "string", value: "0.5-2", about: "How fast it speaks, from 0.5 to 2" },
   "tts-auto": { type: "string", value: "on|off", about: "Read every reply aloud" },
   live: { type: "string", value: "provider", about: "Live voice: " + list(VOICE_KINDS.live) + ", or none" },
-  "live-model": { type: "string", value: "model", about: "The live voice model. \"\" clears it" },
+  "live-model": { type: "string", value: "model", about: "The realtime model ID or Azure deployment name. \"\" clears it" },
   "live-voice": { type: "string", value: "voice", about: "The live voice. \"\" clears it" },
 };
 /** The choices that were given, in the form `voice.set` takes. */
@@ -138,9 +138,10 @@ const voiceGroup = {
       async run(context) {
         if (context.args.length !== 2) throw usage("Give the kind (stt, tts or live) and the provider.");
         const found = await context.client.call("voice.options", ...context.args);
+        const heading = context.args[0].trim().toLowerCase() === "live" ? "Model suggestions" : "Models";
         context.print(found, (options) =>
           [
-            options.models?.length ? "Models:\n" + options.models.map((model) => "  " + safe(model.id) + (model.name && model.name !== model.id ? "   " + safe(model.name) : "")).join("\n") : "No models.",
+            options.models?.length ? heading + ":\n" + options.models.map((model) => "  " + safe(model.id) + (model.name && model.name !== model.id ? "   " + safe(model.name) : "")).join("\n") : `No ${heading.toLowerCase()}.`,
             ...(options.voices?.length ? ["", "Voices:", ...options.voices.map((voice) => "  " + safe(voice.id) + (voice.name && voice.name !== voice.id ? "   " + safe(voice.name) : ""))] : []),
           ].join("\n"),
         );
@@ -152,7 +153,7 @@ const voiceGroup = {
       arguments: [{ name: "provider", required: false }],
       options: { ...SECTION_OPTIONS, address: { type: "string", value: "url", about: "Set the web address of openai, azure (its endpoint) or custom. \"\" takes it away" }, ...YES },
       details: [
-        "Only what you name changes. Choosing another provider drops the old model and voice, which would not fit. `voice options` lists what a provider offers.",
+        "Only what you name changes. Choosing another provider drops the old model and voice. Live models in `voice options` are suggestions. On Azure, enter the deployment name.",
         "",
         "A provider's address: `botkins voice set openai --address https://example.com/v1`. A key is for the address that it was given for, so the key that is saved for the provider is removed when its address is set, changed or taken away. The command shows that first and asks (--yes when there is no terminal; it is printed on standard error with --yes and --json too). It sets the address, and then asks for the key for the new address, typed without being shown, or read from standard input. With no terminal and no key on standard input, the address is set, the provider has no key, and `botkins voice key <provider>` gives one. An address is set on its own: not with the other options.",
       ].join("\n"),

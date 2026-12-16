@@ -14,6 +14,7 @@ import { useVoiceOptions } from "@/features/voice/options";
 import { setBotDeviceVoice, usePhoneVoice } from "@/features/voice/prefs";
 import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupported } from "@/features/voice/settings/shared";
 import { builtFor } from "@/features/voice/settings/LiveVoice";
+import { liveModelRow } from "@/features/voice/settings/LiveModelField";
 import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, previewLocalModel, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { planBotVibePreview } from "@/features/voice/preview";
@@ -57,7 +58,7 @@ export default function BotVoice() {
     <Sheet title="Voice">
       <Reading bot={bot} voice={voice} />
       <PhoneRun bot={bot} voice={voice} />
-      <Live bot={bot} voice={voice} />
+      <Live key={bot.id} bot={bot} voice={voice} />
       <Working bot={bot} voice={voice} />
       <VoiceDigest bot={bot} />
     </Sheet>
@@ -217,7 +218,7 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const own = bot.voice?.live;
   const effective = effectiveLive(voice.live, own);
   const provider: LiveProvider | null = effective.provider;
-  const options = useVoiceOptions("live", provider, voice);
+  const options = useVoiceOptions("live", provider, voice, effective.model);
   const previewSupported = useLiveVoicePreviewSupported();
   const playing = useSpeakingNow((state) => state.id === "bot-live-voice-sample");
   const lackOf = (item: LiveProvider) => missing("live", item, voice) ?? (builtFor(item) ? null : "Update the app for this one");
@@ -245,7 +246,16 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
             saveVoice(bot, withProvider(bot.voice, "live", next || undefined));
           }}
         />
-        {!!provider && !!options?.models.length && <Choice title="Model" value={own?.model ?? ""} options={listed(none, options.models)} onChange={(model) => saveVoice(bot, unpinIfBare(withSection(bot.voice, "live", { ...(model ? { provider: own?.provider ?? provider ?? undefined } : {}), model: model || undefined }), "live", voice.live.provider))} />}
+        {liveModelRow({
+          provider,
+          model: own?.model,
+          example: options?.models[0]?.id,
+          placeholder: none,
+          onSave: (model) => {
+            const next = withSection(bot.voice, "live", { ...(model && { provider: provider ?? undefined }), model: model || undefined });
+            return api.updateBot(bot.id, { voice: unpinIfBare(next, "live", voice.live.provider) });
+          },
+        })}
         {!!provider && !!options?.voices.length && (
           <Choice
             title="Voice"

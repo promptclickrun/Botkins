@@ -141,15 +141,23 @@ export function voiceProblem(error: unknown, fallback: VoiceProblem = "start-fai
  * says what to do. Technical text (Electron's IPC prefix, a DOMException or other `…Error` name, a stack) never is.
  */
 export function problemLine(error: unknown, where: { micSettings: string }, fallback: VoiceProblem = "start-failed"): string {
+  const { name, message } = errorText(error);
+  const plain = message.trim();
+  const named = !!name && name !== "Error";
+  const technical = /error invoking|domexception|\bat \S+:\d|[{}<>\r\n]/i.test(plain);
+  // Provider permissions are unrelated to microphone access. A deployment name can itself
+  // contain words such as "failed" or "NotFound". Keep the host's bounded, plain refusal.
+  const providerRefusal = /^(?:(?:OpenAI|Azure|Gemini) returned [45]\d\d: |Gemini refused the call: |Azure (?:couldn't find the|can't use) deployment )/.test(plain);
+  if (!named && fallback === "start-failed" && providerRefusal) {
+    const exception = /\b[A-Za-z]+Error(?:\s|:|$)/i.test(plain);
+    return technical || exception || plain.length > 260 ? problemWords(fallback, where) : plain;
+  }
   const matched = classifyProblem(error);
   if (matched) return problemWords(matched, where);
   if (fallback !== "start-failed" && fallback !== "transcribe-failed") return problemWords(fallback, where);
-  const { name, message } = errorText(error);
-  const plain = message.trim();
   // A DOMException or other named error is the platform's, never a sentence for the person.
-  const named = !!name && name !== "Error";
-  const technical = named || !plain || plain.length > 160 || /error invoking|domexception|\b[A-Za-z]*Error\b|\bat \S+:\d|[{}<>]|^\w+:|couldn't start|could not start|failed/i.test(plain);
-  return technical || !/^[A-Z]/.test(plain) ? problemWords(fallback, where) : plain;
+  const generic = /\b[A-Za-z]*Error\b|^\w+:|couldn't start|could not start|failed/i.test(plain);
+  return named || technical || generic || plain.length > 160 || !/^[A-Z]/.test(plain) ? problemWords(fallback, where) : plain;
 }
 
 /**

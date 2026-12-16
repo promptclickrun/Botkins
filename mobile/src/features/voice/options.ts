@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { VoiceOptions, VoiceSettings } from "@/link/types";
 import { api } from "@/state/link";
+import { resolveVoiceHost } from "./state";
 
 const kept = new Map<string, Promise<VoiceOptions>>();
 const EMPTY: VoiceOptions = { models: [], voices: [] };
@@ -9,15 +10,14 @@ const EMPTY: VoiceOptions = { models: [], voices: [] };
 /** Changes to a provider's key or connection ask again. */
 function revisionOf(voice: VoiceSettings | undefined, provider: string) {
   const providers = voice?.providers as Record<string, unknown> | undefined;
-  const section = provider === "codex" ? providers?.codex : providers?.[provider];
-  return JSON.stringify(section ?? null);
+  return providers?.[provider] ?? null;
 }
 
 /** undefined while loading; an empty list when the provider has none or the computer couldn't say. */
 export function useVoiceOptions(kind: "stt" | "tts" | "live", provider: string | null | undefined, voice: VoiceSettings | undefined, model?: string): VoiceOptions | undefined {
   // Azure's voices belong to a model ("" is the standard ones), so the list is asked again when the model changes.
   const wanted = provider === "azure" && (kind === "tts" || kind === "live") ? (model ?? "") : undefined;
-  const key = provider && voice && provider !== "device" ? kind + ":" + provider + ":" + (wanted ?? "") + ":" + revisionOf(voice, provider) : null;
+  const key = provider && voice && provider !== "device" ? JSON.stringify([resolveVoiceHost(), kind, provider, wanted, revisionOf(voice, provider)]) : null;
   const [loaded, setLoaded] = useState<{ key: string; options: VoiceOptions } | null>(null);
   useEffect(() => {
     if (!key || !provider) return;

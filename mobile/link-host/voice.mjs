@@ -76,10 +76,16 @@ const OPENAI_TTS = pick(["gpt-4o-mini-tts", "tts-1-hd", "tts-1"], {
   "tts-1-hd": "tts-1-hd (retires Jan 2027)",
   "tts-1": "tts-1 (retires Jan 2027)",
 });
-const OPENAI_LIVE = pick(["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2", "gpt-realtime"]);
 const ELEVEN_STT = pick(["scribe_v2", "scribe_v3", "scribe_v2_medical"]);
 const GEMINI_TTS = pick(["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-pro-preview-tts"]);
-const GEMINI_LIVE = pick(["gemini-3.8-live", "gemini-3.8-live-extended-thinking", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025"]);
+
+// Autocomplete only. The provider resolves the typed model ID or Azure deployment name.
+const REALTIME_HINTS = ["gpt-realtime-2.1", "gpt-realtime-2.1-mini"];
+const LIVE_MODEL_HINTS = {
+  openai: pick([...REALTIME_HINTS, "gpt-realtime-2"]),
+  azure: pick([...REALTIME_HINTS, "MAI-Realtime-1"], { "MAI-Realtime-1": "MAI-Realtime-1 (limited preview)" }),
+  gemini: pick(["gemini-3.8-live", "gemini-3.8-live-extended-thinking", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025"]),
+};
 
 // Azure Speech. The standard voices need no model; a model is a way of saying a voice ("en-US-Harper:MAI-Voice-2.1").
 const AZURE_STT = [
@@ -106,7 +112,6 @@ const MAI_VOICES = {
   "ko-KR": ["Haena", "Harper", "Junho"],
   "zh-CN": ["Bo", "Lan", "Mei", "Wei"],
 };
-const AZURE_LIVE = pick(["MAI-Realtime-1", "gpt-realtime", "gpt-realtime-mini"], { "MAI-Realtime-1": "MAI-Realtime-1 (limited preview)" });
 
 const DEFAULTS = {
   azureLive: "MAI-Realtime-1",
@@ -133,7 +138,7 @@ const sentence = (text) => (/[.!?]$/.test(text) ? text : text + ".");
 const isLoopback = (host) => host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
 
 /** Every way a known secret may be written, longest first, replaced by "•••" in `text`. */
-function scrub(text, secrets) {
+function scrubKnown(text, secrets) {
   let out = String(text);
   const forms = new Set();
   for (const secret of secrets) {
@@ -143,16 +148,22 @@ function scrub(text, secrets) {
     forms.add(JSON.stringify(secret).slice(1, -1));
   }
   for (const form of [...forms].sort((a, b) => b.length - a.length)) out = out.split(form).join("•••");
+  return out;
+}
+
+function scrub(text, secrets) {
+  const out = scrubKnown(text, secrets);
   // Anything shaped like a key or a token, in case a provider echoes one that isn't ours.
   return out.replace(/\b(?:sk|ek|xi|sess|rtc)[-_][A-Za-z0-9_-]{6,}/g, "•••").replace(/[A-Za-z0-9_\-+/=]{40,}/g, "•••");
 }
 
-/** The provider's own message from an error body, as one line (cut short only after secrets are removed). */
+/** Keep the error code separate from the message, which may be localized. */
 function providerSays(body) {
   const text = String(body ?? "").slice(0, 4000);
-  let found;
+  let found, code;
   try {
     const json = JSON.parse(text);
+    code = json?.error?.code;
     const detail = json?.detail;
     found =
       json?.error?.message ??
@@ -166,7 +177,7 @@ function providerSays(body) {
     // Not JSON: a short plain answer is kept; a page of markup is not.
     found = text.length > 0 && !/^\s*</.test(text) ? text : undefined;
   }
-  return typeof found === "string" ? clean(found) : "";
+  return { message: typeof found === "string" ? clean(found) : "", code };
 }
 
 function sniff(buffer) {
@@ -362,7 +373,11 @@ export function checkBotVoice(value) {
         if (typeof item !== "string" || !(section === "tts" ? TTS_PROVIDERS : LIVE_PROVIDERS).includes(item)) return bad("That " + label + " choice isn't supported.");
         next.provider = item;
       } else {
-        if (typeof item !== "string" || !NAME.test(item.trim())) return bad("Use up to 200 plain characters for the " + key + ".");
+        if (section === "live" && key === "model" && next.provider === "azure") {
+          if (typeof item !== "string" || !AZURE_MODEL.test(item.trim())) return bad("Use up to 64 letters, digits, dots, hyphens or underscores for the Azure deployment name. Start with a letter or digit.");
+        } else if (typeof item !== "string" || !NAME.test(item.trim())) {
+          return bad("Use up to 200 plain characters for the " + key + ".");
+        }
         next[key] = item.trim();
       }
     }
@@ -768,8 +783,17 @@ export class Voice {
       body = "";
     }
     // Secrets are taken out of the whole message first, then it is cut short, so a cut can't leave half of one.
-    const said = scrub(providerSays(body), this.secrets(...secrets)).slice(0, 200).trim();
-    throw new Failure(sentence(label + " returned " + response.status + (said ? ": " + said : "")));
+    const { message, code } = providerSays(body);
+    const said = scrub(message, this.secrets(...secrets)).slice(0, 200).trim();
+    const failure = new Failure(sentence(label + " returned " + response.status + (said ? ": " + said : "")));
+    if (provider === "azure") {
+      // Some resources return the realtime model refusal without a specific code.
+      if (code === "DeploymentNotFound") failure.code = code;
+      else if (response.status === 400 && (code === "OperationNotSupported" || /^The realtime operation does not work with the specified model\b/i.test(message))) {
+        failure.code = "OperationNotSupported";
+      }
+    }
+    throw failure;
   }
   async json(provider, url, init, options) {
     const response = await this.send(provider, url, init, options);
@@ -1128,19 +1152,16 @@ export class Voice {
     if (provider === "openai") {
       if (kind === "stt") return { models: OPENAI_STT, voices: [] };
       if (kind === "tts") return { models: OPENAI_TTS, voices: pick(OPENAI_VOICES) };
-      return { models: OPENAI_LIVE, voices: pick(OPENAI_LIVE_VOICES) };
+      return { models: LIVE_MODEL_HINTS.openai, voices: pick(OPENAI_LIVE_VOICES) };
     }
     if (provider === "gemini") {
       if (kind === "tts") return { models: GEMINI_TTS, voices: pick(GEMINI_VOICES) };
-      return { models: GEMINI_LIVE, voices: pick(GEMINI_VOICES) };
+      return { models: LIVE_MODEL_HINTS.gemini, voices: pick(GEMINI_VOICES) };
     }
     if (provider === "azure") {
       const azure = this.data.providers.azure;
-      // Live voice speaks the OpenAI realtime protocol, whichever service the audio settings use. The
-      // gpt-realtime deployments take the documented Azure OpenAI voices. MAI-Realtime-1 is a limited
-      // preview with no published voice list, so none is offered and a voice may be typed; any other
-      // typed deployment is a gpt-realtime one.
-      if (kind === "live") return { models: AZURE_LIVE, voices: /^MAI-/i.test(model || DEFAULTS.azureLive) ? [] : pick(OPENAI_LIVE_VOICES) };
+      // MAI publishes no voice list. Offer Azure OpenAI voices for other deployment names.
+      if (kind === "live") return { models: LIVE_MODEL_HINTS.azure, voices: /^MAI-/i.test(model || DEFAULTS.azureLive) ? [] : pick(OPENAI_LIVE_VOICES) };
       if (azure.kind === "openai") {
         const deployment = kind === "stt" ? azure.sttDeployment : azure.ttsDeployment;
         return { models: deployment ? [{ id: deployment, name: deployment }] : [], voices: kind === "tts" ? pick(AZURE_OPENAI_VOICES) : [] };
@@ -1393,7 +1414,7 @@ export class Voice {
   }
   /**
    * Live voice on Azure: the resource's own realtime route (`{endpoint}/openai/v1`), the same protocol with
-   * the key in `api-key`. The model is the deployment's name (MAI-Realtime-1, gpt-realtime or one the person typed).
+   * the key in `api-key`. The model is the deployment name on that resource.
    */
   async liveAzure({ sdp, model, voice, instructions, tools }) {
     const key = this.keyOf("azure");
@@ -1401,12 +1422,14 @@ export class Voice {
     try {
       return await this.realtime("azure", { key, base: this.azureLive(), auth: { "api-key": key }, sdp, model, voice, instructions, tools, transcribe: DEFAULTS.azureTranscribe });
     } catch (error) {
-      // Azure's two usual answers, said so a person knows what to do (both seen from a real resource).
+      // A 400 can mean either a missing deployment or a model that doesn't support realtime.
       const said = String(error?.message ?? "");
+      if (error?.code === "OperationNotSupported")
+        throw new Failure(`Azure can't use deployment “${scrubKnown(model, this.secrets())}”. Check that it exists on this resource and supports realtime voice.`);
+      if (error?.code === "DeploymentNotFound" || /DeploymentNotFound|deployment for this resource does not exist/i.test(said))
+        throw new Failure(`Azure couldn't find the deployment “${scrubKnown(model, this.secrets())}” on this resource. Check its name in Microsoft Foundry.`);
       if (/returned 404: API Not Found/i.test(said))
-        throw new Failure("Your Azure resource doesn't offer realtime voice at its address. Live voice needs a Microsoft Foundry resource in a region with realtime models, and a realtime deployment such as MAI-Realtime-1 or gpt-realtime.");
-      if (/DeploymentNotFound|deployment for this resource does not exist/i.test(said))
-        throw new Failure("Your Azure resource has no deployment named “" + model + "”. Deploy one in Microsoft Foundry, or type your deployment's name as the live model.");
+        throw new Failure("Azure couldn't find the realtime API at this endpoint. Check that your resource and region support realtime voice.");
       throw error;
     }
   }
@@ -1472,7 +1495,7 @@ export class Voice {
     const token = minted?.name;
     if (typeof token !== "string" || !token) throw new Failure("Gemini sent back something unexpected.");
     const setup = {
-      model: "models/" + model,
+      model: model.startsWith("models/") ? model : "models/" + model,
       generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
       ...(told && { systemInstruction: { parts: [{ text: told }] } }),
       ...(tools.length && { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, ...(t.description && { description: t.description }), ...(this.trimSchema(t.parameters) && { parameters: this.trimSchema(t.parameters) }) })) }] }),

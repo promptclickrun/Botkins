@@ -1282,7 +1282,9 @@ export function routeMobileCall(
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
   // Private forms stay on the selected computer. Form text is never a route.
-  if (INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
+  const liveSettings = (method === "link.voice.options" && args[0] === "live") ||
+    (method === "link.voice.set" && !!(args[0] as { live?: unknown } | null)?.live);
+  if (liveSettings || INSTALL_METHODS.has(method) || PLUGIN_METHODS.has(method) || RECIPE_DRAFT_METHODS.has(method) || WALLET_PROFILE_METHODS.has(method) || SHOP_WALLET_METHODS.has(method) || isComputerUseSettingsCall(method, args)) {
     const hostId = ctx.settingsHostId ?? ctx.primaryId;
     if (!ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "That computer is not connected." };
     const options = args[1] as { botIds?: string[] } | undefined;

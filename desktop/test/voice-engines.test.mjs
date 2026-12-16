@@ -7,6 +7,7 @@ const {
   buildEnginePatch,
   describeCustomMix,
   engineReadiness,
+  liveModelLabel,
   resolveVoiceEngine,
   suggestVoicesByVibe,
 } = await import("../src/shared/voiceEngines.ts");
@@ -27,6 +28,12 @@ function makeSettings(overrides = {}) {
     },
   };
 }
+
+test("live model entry depends on the session provider, not the availability of suggestions", () => {
+  assert.equal(liveModelLabel("azure"), "Deployment name");
+  for (const provider of ["openai", "gemini"]) assert.equal(liveModelLabel(provider), "Model");
+  for (const provider of [null, "elevenlabs", "codex"]) assert.equal(liveModelLabel(provider), null);
+});
 
 test("curated engine list covers on-device, local offline, and cloud engines with taglines and samples", () => {
   const categories = new Set(VOICE_ENGINES.map((e) => e.category));

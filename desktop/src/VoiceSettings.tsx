@@ -12,6 +12,7 @@ import { Choices } from "./Preferences";
 import { canPreviewLiveProvider, playClip, previewLiveVoice, previewSystemVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
 import { botVoiceSummary, providerLack } from "./botVoice";
 import { LocalVoiceModels } from "./LocalVoiceModels";
+import { LiveModelField } from "./LiveModelField";
 import BotVoiceCard from "./BotVoiceCard";
 import VibeShortlist from "./VibeShortlist";
 import "./voice.css";
@@ -966,11 +967,12 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
             {!!s.live.provider && keyNote(s, s.live.provider, "live") && KEYED.includes(s.live.provider as VoiceKeyProvider) && (
               <SetupButton provider={NAMES[s.live.provider as VoiceKeyProvider]} onClick={() => openAdvancedKey(s.live.provider as VoiceKeyProvider)} />
             )}
-            {s.live.provider === "azure" ? (
-              <TypedPick label="Model" value={s.live.model ?? ""} options={liveOptions.options.models} typing={OTHER_MODEL} change={(model) => change({ live: { model } })} />
-            ) : (
-              liveOptions.options.models.length > 0 && <Pick label="Model" value={s.live.model ?? ""} options={liveOptions.options.models} change={(model) => void change({ live: { model } }).catch(() => {})} />
-            )}
+            <LiveModelField
+              provider={s.live.provider}
+              model={s.live.model}
+              suggestions={liveOptions.options.models}
+              save={(model) => run(() => api.setVoice({ live: { model } }))}
+            />
             {s.live.provider === "azure" ? (
               <TypedPick
                 label="Voice"

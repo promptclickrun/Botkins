@@ -80,6 +80,11 @@ test("voice: the choices, and a key that goes in from standard input or a hidden
   const voice = (await botkins(["voice", "show", "--json"])).json();
   assert.deepEqual([voice.tts.provider, voice.tts.voice, voice.tts.speed, voice.tts.auto, voice.stt.provider, voice.stt.language], ["openai", "alloy", 1.25, true, "openai", "en"]);
   assert.equal((await botkins(["voice", "set", "--live", "openai"])).exit, 0);
+  assert.match((await botkins(["voice", "options", "live", "azure"])).out, /^Model suggestions:/);
+  assert.equal((await botkins(["voice", "set", "--live", "azure", "--live-model", "my-voice-prod"])).exit, 0);
+  assert.equal((await client.call("voice.get")).live.model, "my-voice-prod");
+  assert.equal((await botkins(["voice", "set", "--live-model", ""])).exit, 0);
+  assert.equal((await client.call("voice.get")).live.model, undefined);
   assert.equal((await botkins(["voice", "set", "--live", "none"])).exit, 0);
   assert.equal((await botkins(["voice", "show", "--json"])).json().live.provider, null);
   // What does not fit is refused: a provider, a speed, a switch, nothing at all, a word that is no option.
