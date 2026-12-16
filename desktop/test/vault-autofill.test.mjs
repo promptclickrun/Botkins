@@ -596,6 +596,23 @@ test("use_credential: approval flow, Always allow, Always deny, origin pinning, 
   assert.equal(res3.applied, true);
   assert.equal(res3.grantLevel, "always");
 
+  // A peer message is not an owner-authored chat. It must stop at a one-use decision,
+  // even when the ordinary private conversation here has a remembered approval.
+  nextCardAction = "deny";
+  for (const flags of [{ hostDispatch: true }, { temporary: true }]) {
+    const oneShot = secureInputs.tools(bot, { ...chat, ...flags }, run, task).find(tool => tool.name === "use_credential");
+    const before = fillCalls.length;
+    const denied = JSON.parse(await oneShot.handler({ credentialId: credId, operation: "extension_fill",
+      destination: "https://scissorsscotch.com/account", fields: [{ name: "password" }] }));
+    assert.equal(denied.denied, true);
+    assert.equal(fillCalls.length, before);
+    assert.equal(cards.length, 3);
+    const card = cards.pop();
+    assert.equal(card.ownerOnly, true);
+    assert.equal(card.remember, false);
+    assert.ok(!card.dispatch);
+  }
+
   // 4) Different origin NEVER reuses the scissorsscotch.com standing grant (raises a new card; we deny it)
   nextCardAction = "deny";
   const resOther = JSON.parse(await tools.get("use_credential")({

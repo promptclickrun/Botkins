@@ -51,6 +51,11 @@ test("a paired request begins without polling or approval and gets only the dest
   assert.deepEqual(await call("status", body), { status: "answered", reply: "answer" });
   assert.equal(log.sent[0][1], body.message);
   assert.ok(names.includes("task_list") && names.includes("profile_read") && names.includes("ask_person"));
+  for (const name of ["show_app", "side_pane_show", "side_pane_update", "side_pane_close", "side_pane_web", "render_ui", "render_card"]) {
+    assert.ok(!names.includes(name), name);
+    assert.equal(ws.policyFor(ws.bot("scout"), task.dispatchView, task.run, task, name), "denied", name);
+  }
+  assert.doesNotMatch(config.systemMessage.content, /Use render_card for an inline card/);
   for (const name of ["ask_teammate", "subagent_run", "subagent_status", "subagent_wait", "subagent_stop"]) assert.ok(names.includes(name), name);
   assert.match(config.systemMessage.content, /## Your team\n/);
   assert.match(config.systemMessage.content, /## Subagents\n/);
@@ -75,6 +80,25 @@ test("a paired request begins without polling or approval and gets only the dest
   assert.equal(chat.established, undefined);
   assert.throws(() => ws.submit(chat.id, "follow up"), /new chat/);
   assert.deepEqual(log.disconnected, log.created);
+});
+
+test("one-use destination approvals reject standing decisions without closing the request", async t => {
+  const { ws, call } = setup(t, async () => {
+    const [task] = ws.hostDispatch.live.values();
+    const { action } = await ws.interactions.request(task.dispatchView, task, {
+      kind: "permission", title: "Use a saved entry once?", credentialGrant: true, remember: false,
+    });
+    return { data: { content: action } };
+  });
+  const asked = Promise.withResolvers();
+  ws.events.once("request", asked.resolve);
+  const body = payload();
+  await call("submit", body);
+  const card = await asked.promise;
+  for (const action of ["remember", "deny_always", "today"]) assert.throws(() => ws.interactions.respond(card.id, { action }));
+  assert.equal(ws.interactions.snapshot().length, 1);
+  ws.interactions.respond(card.id, { action: "deny" });
+  assert.deepEqual(await status(call, body), { status: "answered", reply: "deny" });
 });
 
 test("status wakes on completion, and a retry returns the immutable receipt even across restart", async t => {

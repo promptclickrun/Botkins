@@ -2322,7 +2322,9 @@ export class SecureInputs {
                   tabId: rawArgs.tabId,
                 });
               }
-              const isOwnerPrivateChat = privateChat();
+              // A private transcript does not make a teammate's request an owner turn.
+              const oneShot = chat.hostDispatch || chat.temporary;
+              const isOwnerPrivateChat = !oneShot && privateChat();
               const store = this.getCredentials();
               if (!store) throw new Error("Saved credentials are not ready yet.");
               const grants = this.getStandingGrants();
@@ -2786,7 +2788,7 @@ export class SecureInputs {
                 }
                 const answer = await this.ws.interactions.request(chat, task, {
                   kind: "permission",
-                  dispatch: true,
+                  ...(oneShot ? { ownerOnly: true } : { dispatch: true }),
                   remember: isOwnerPrivateChat && !isAskOnlyOp,
                   ...(operation === "env_exec" && { review: true }),
                   botId: bot.id,

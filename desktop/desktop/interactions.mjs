@@ -369,8 +369,10 @@ export class Interactions {
       this.ws.save();
       return;
     }
-    if ((view.dispatch || entry.chat.hostDispatch) && (person !== "owner" || (!human && answer.action !== "cancel")))
+    if ((view.dispatch || entry.chat.hostDispatch || view.credentialGrant) && (person !== "owner" || (!human && answer.action !== "cancel")))
       throw new Error("Only the destination owner can answer this dispatch request.");
+    if (view.credentialGrant && !view.dispatch && !["approve", "deny", "cancel"].includes(answer.action))
+      throw new Error("This request needs a one-time decision.");
     if (
       view.kind === "permission" &&
       !["approve", "deny", "remember", "cancel"].includes(answer.action) &&

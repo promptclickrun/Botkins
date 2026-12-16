@@ -810,6 +810,10 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const isTask = !!run?.taskId;
   const isWorkflow = !!run?.workflowRunId;
   const isChannel = !!chat?.channel;
+
+  // A peer receives text, not the temporary turn's cards, apps or Studio tabs.
+  // Apply this at the shared policy boundary so deferred calls see the same tools.
+  if (chat?.hostDispatch && (family === "sidepane" || toolName === "show_app" || toolName === "render_ui" || toolName === "render_card")) return true;
   const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow || !!run?.inbox?.unattended;
 
   if (PHONE_SOURCE_BY_TOOL.get(toolName) === "alarms" &&

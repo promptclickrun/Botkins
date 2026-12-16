@@ -32,6 +32,36 @@ function requestViews(respond: (...args: unknown[]) => Promise<unknown>) {
   return { RequestPanel, RequestOverlay };
 }
 
+test("a destination credential decision offers one use only and denies exactly once", async t => {
+  const chat = { id: "dispatch", botId: "bot", hostDispatch: true, messages: [] as { receipt?: boolean }[] };
+  const task = { run: { id: "turn" } };
+  const host = new Interactions({ events: new EventEmitter(), active: new Map([[chat.id, task]]), notify() {}, save() {}, state: { chats: [chat], settings: {} } });
+  t.after(() => host.cancel(chat.id));
+  const replies: unknown[] = [];
+  const { RequestOverlay } = requestViews(async (id, answer) => { replies.push(answer); return host.respond(id, answer); });
+  let continued = 0;
+  const pending = host.request(chat, task, { kind: "permission", title: "Use saved entry?", credentialGrant: true,
+    credentialName: "Sample", destination: "example.test", operation: "Use once", ownerOnly: true, remember: false })
+    .then((answer: { action: string }) => { continued++; return answer; });
+  const [request] = host.snapshot();
+  const screen = await mount(el(RequestOverlay, { request, folded: false, count: 1, onFold() {}, topInset: 24, fallbackHeight: 640 }));
+  t.after(screen.unmount);
+  await act(async () => {
+    const body = screen.root.root.findAllByType("ScrollView" as never)[0].props;
+    body.onLayout({ nativeEvent: { layout: { height: 400 } } });
+    body.onContentSizeChange(320, 150);
+  });
+  const buttons = screen.root.root.findAllByType("Button" as never).map(node => node.props);
+  assert.doesNotMatch(buttons.map(b => b.title).join(" "), /always|today|remember/i);
+  assert.ok(buttons.some(b => b.title === "Allow this time"));
+  await act(async () => buttons.find(b => b.title === "Deny").onPress());
+  assert.equal((await pending).action, "deny");
+  assert.deepEqual(replies, [{ action: "deny" }]);
+  assert.equal(chat.messages.filter(m => m.receipt).length, 1);
+  assert.equal(continued, 1);
+  assert.equal(host.snapshot().length, 0);
+});
+
 test("ordinary answers follow a live request from chat to Questions across a real unmount", async t => {
   const replies: unknown[] = [];
   const { RequestOverlay } = requestViews(async (_,answer) => { replies.push(answer); });

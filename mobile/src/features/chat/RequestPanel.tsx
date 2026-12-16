@@ -198,7 +198,7 @@ export function Permission({ request, danger, room }: { request: AgentRequest; d
           {request.dispatch && (
             <Button title="Allow for today" variant="secondary" wide loading={busy === "today"} disabled={!!busy} onPress={() => void respond({ action: "today" }, "today")} />
           )}
-          {request.credentialGrant && (
+          {request.credentialGrant && request.dispatch && (
             <Button title="Always deny" variant="secondary" wide loading={busy === "deny_always"} disabled={!!busy} onPress={() => void respond({ action: "deny_always" }, "deny_always")} />
           )}
           {!check && (request.dispatch || !!request.remember) && !!words.remember && (

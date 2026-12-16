@@ -260,6 +260,29 @@ test("a rate-limited turn goes on once on the backup model, says so, and the cha
   assert.equal(b.prompts.length, 2);
 });
 
+test("a held dispatch uses the destination's compatible backup before sending once, without changing the bot", async t => {
+  const primary = new Limited("copilot"), backup = new Limited("claude");
+  const { ws } = setup(t, [primary, backup]);
+  t.after(() => ws.close());
+  const choice = { provider: "copilot", model: "m1" };
+  await ws.setModel("global", null, choice);
+  await ws.setModel("backup", null, { provider: "claude", model: "m1" });
+  ws.holds.record("quota", choice);
+  const peer = { profileId: "owner", serverId: "left", serverKey: "left-key", name: "Laptop",
+    targetId: "right", targetKey: "right-key", targetName: "Studio", verify: async () => {} };
+  const body = { id: crypto.randomUUID(), sourceBotId: "pip", sourceBotName: "Pip", targetBotId: "scout", message: "Check the build", createdAt: Date.now() };
+  await ws.hostDispatch.receive(peer, "submit", body);
+  const [task] = ws.hostDispatch.live.values();
+  await task.done;
+  assert.deepEqual(await ws.hostDispatch.receive(peer, "submit", body), { status: "answered", reply: "claude answered" });
+  assert.equal(primary.specs.length, 0);
+  assert.deepEqual(backup.prompts, [body.message]);
+  assert.equal(backup.specs[0].temporary, true);
+  assert.ok(backup.specs[0].tools.some(tool => tool.name === "task_list"));
+  assert.equal(ws.effectiveModel(ws.chat(task.run.chatId)).provider, "copilot");
+  assert.equal(ws.state.runs.length, 0);
+});
+
 test("a level the backup doesn't offer is stripped, and the engine's default applies", async (t) => {
   const a = new Limited("copilot", { fail: 1, models: [{ id: "m1", name: "A", available: true, tools: true, efforts: ["xhigh"] }] });
   const b = new Limited("claude", { models: [{ id: "m1", name: "B", available: true, tools: true, efforts: ["low"] }] });
