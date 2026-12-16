@@ -1,4 +1,4 @@
-// The Proactive agent's settings, checked whole. No imports, so preferences.mjs can use them.
+// The Proactive agent's settings, checked whole. Only pure rules, so preferences.mjs can use them.
 //
 // Two levels. `settings.proactive` is `{ enabled, bots }`: `enabled` is the computer's switch (the feature is
 // on or off for this computer, the owner's alone), and `bots` holds each proactive bot's own settings by
@@ -6,6 +6,8 @@
 // rules, and `setUp` (its setup steps were finished, so it may use the model). `people` says who it looks
 // out for: `{ [personId | "owner"]: { on, notify } }`. `on` is that person's own check; `notify: false`
 // delivers their alerts with no notification on the computer or on a phone.
+
+import { activeHoursField, defaultActiveHours } from "./link/proactive-rules.mjs";
 
 export const WATCHES = ["runs", "tasks", "requests", "context"];
 export const EVERY = [15, 30, 60, 120];
@@ -29,6 +31,7 @@ export const defaultBotProactive = {
   every: 30,
   sweepHours: 3,
   maxPerDay: 6,
+  activeHours: defaultActiveHours,
   deliver: "chat",
   watch: [...WATCHES],
   instructions: "",
@@ -95,6 +98,7 @@ export function botProactiveField(value, current = defaultBotProactive) {
     every: pick(EVERY, next.every, "how often it checks, in minutes"),
     sweepHours: pick(SWEEP_HOURS, next.sweepHours, "how often it looks around, in hours (0 for never)"),
     maxPerDay: pick(MAX_PER_DAY, next.maxPerDay, "the most alerts a day"),
+    activeHours: activeHoursField(next.activeHours),
     deliver: pick(PROACTIVE_DELIVER, next.deliver, "where alerts go"),
     watch: [...new Set(next.watch)],
     instructions: next.instructions.trim(),

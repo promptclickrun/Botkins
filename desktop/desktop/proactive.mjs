@@ -9,6 +9,8 @@ import { taskNeedsSpecificPerson } from "./link/task-roles.mjs";
 import { dispatch, localZone, SILENT, zonedTime } from "./routines.mjs";
 import { resolveOwnerHostTimeZone } from "./time-location.mjs";
 import { botProactiveField, defaultBotProactive, migrateProactive } from "./proactive-settings.mjs";
+import { activeDay, dayOf, nextDay, nextEligible, pauseReason } from "./proactive-hours.mjs";
+import { runApiCost } from "./usage.mjs";
 import { memberCanSpaces, memberManagesBot, memberSeesBot, personName } from "./team-turn.mjs";
 import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive-rules.mjs";
 
@@ -55,8 +57,7 @@ const ACTIONS = ["take", "later"];
 /** The cron line of a check every `minutes`. */
 export const cronEvery = (minutes) => (minutes < 60 ? "*/" + minutes + " * * * *" : "0 */" + minutes / 60 + " * * *");
 
-/** The day a time falls on, in a zone: "2026-11-22". */
-export const dayOf = (time, timeZone) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(time);
+export { dayOf };
 
 // Compare completed sweeps, not ticks: the host may have slept through the whole window.
 function exitedQuietHours(quiet, last, now, zone) {
@@ -199,6 +200,8 @@ export class Proactive {
     // { shape, bots: { [botId]: { people: { [person]: { chatId, seen, localSeen, told, alerts, lastSweepAt, day, pings, log, learning } } } }, reminders, snoozed: { [person]: { [key]: until } } }
     ws.state.proactive = state;
     this.briefQueued = new Set();
+    this.wakeBlocks = new Map();
+    this.statusCache = new WeakMap();
     this.movePreferences();
     ws.events?.on("turn", ({ run, proactiveCheck }) => {
       if (run?.proactive) return this.finished(run, proactiveCheck);
@@ -404,6 +407,7 @@ export class Proactive {
   }
   /** Takes one person out of a bot's agent: their gate state and routine. The routine's chat keeps its history. */
   dropPerson(botId, person) {
+    if (person === OWNER) this.wakeBlocks.delete(botId);
     const found = this.routine(botId, person);
     if (found) found.chat.schedules = found.chat.schedules.filter((s) => !s.proactive);
     const people = this.state.bots[botId]?.people;
@@ -411,6 +415,7 @@ export class Proactive {
   }
   /** Takes a bot's settings, everyone's gate state and every routine away. */
   drop(botId) {
+    this.wakeBlocks.delete(botId);
     for (const person of Object.keys(this.state.bots[botId]?.people ?? {})) this.dropPerson(botId, person);
     delete this.state.bots[botId];
     delete this.ws.state.settings.proactive.bots[botId];
@@ -439,6 +444,7 @@ export class Proactive {
    */
   inStep() {
     const team = this.ws.teamOf();
+    let zone;
     for (const [botId, config] of Object.entries(this.ws.state.settings.proactive.bots)) {
       const bot = this.ws.state.bots.find((b) => b.id === botId);
       if (!bot) return false;
@@ -446,7 +452,7 @@ export class Proactive {
         const found = this.routine(botId, person);
         const active = this.active(botId, person);
         if (active !== !!(found && found.entry.enabled !== false)) return false;
-        if (active && found.entry.name !== routineName(bot, person, team)) return false;
+        if (active && (found.entry.name !== routineName(bot, person, team) || found.entry.timezone !== (zone ??= this.zone))) return false;
       }
     }
     return true;
@@ -487,7 +493,7 @@ export class Proactive {
       found.entry.proactive = true;
     }
     const { chat, entry } = found;
-    if (entry.cron !== fields.cadence.cron || entry.timezone !== fields.timezone || entry.name !== name) {
+    if (entry.cron !== fields.cadence.cron || entry.timezone !== fields.timezone || entry.name !== name || entry.openingAt > now) {
       Object.assign(entry, routines.fields({ ...fields, botId }, now));
       chat.title = "Routine · " + name;
     }
@@ -496,6 +502,39 @@ export class Proactive {
     if (config.people[person].notify === false) entry.notify = false;
     else delete entry.notify;
     if (entry.enabled === false) entry.enabled = true;
+    this.scheduleOpening(botId, entry, now);
+  }
+  // Keep the managed clock ticking when closed so a skip is observable. A narrow window
+  // between cron ticks must still get a wake, without a second timer or another routine.
+  scheduleOpening(botId, entry, now) {
+    delete entry.openingAt;
+    const config = this.config(botId);
+    if (!config?.activeHours?.enabled || !(entry.nextAt > now)) return;
+    const zone = this.zone, quiet = this.ws.state.settings.notifications?.quietHours;
+    if (!pauseReason(config.activeHours, quiet, now, zone)) return;
+    const opening = nextEligible(config, quiet, now, zone);
+    if (opening < entry.nextAt) entry.nextAt = entry.openingAt = opening;
+  }
+  checkStatus(botId, person, now, zone, pings) {
+    const found = this.routine(botId, person);
+    if (!found || found.entry.enabled === false || !this.active(botId, person)) return { zone, paused: "off" };
+    const { chat, entry } = found;
+    if (this.ws.active.has(chat.id)) return { zone, paused: "busy" };
+    const config = this.config(botId), quiet = this.ws.state.settings.notifications?.quietHours;
+    const { activeHours, every } = config;
+    const capped = pings >= config.maxPerDay;
+    if (!capped && !activeHours?.enabled && !quiet?.enabled) return { zone, nextAt: entry.nextAt };
+    // Snapshots can be requested on every streamed token. Only solve a window once per minute.
+    const budgetPaused = capped && this.ws.upkeep.isOverCap(botId, now);
+    const key = JSON.stringify([zone, Math.floor(now / 60_000), entry.nextAt, every, activeHours, quiet, budgetPaused]);
+    const cached = this.statusCache.get(entry);
+    if (cached?.key === key) return cached.status;
+    const paused = budgetPaused ? "upkeep_budget" : pauseReason(activeHours, quiet, now, zone);
+    const start = paused === "upkeep_budget" ? nextDay(now, zone) : paused && activeHours?.enabled ? now : Math.max(entry.nextAt, now);
+    const nextAt = nextEligible(config, quiet, start, zone);
+    const status = { zone, ...(paused && { paused }), ...(nextAt != null && { nextAt }) };
+    this.statusCache.set(entry, { key, status });
+    return status;
   }
   /**
    * Changes a bot's Proactive agent for `by`: "owner", or the team member who asks (the link has checked that
@@ -557,12 +596,18 @@ export class Proactive {
   routineSwitched(chat, enabled) {
     const mine = this.owns(chat);
     const entry = mine && this.config(mine.botId)?.people?.[mine.person];
-    if (entry) entry.on = enabled === true;
+    if (entry) {
+      entry.on = enabled === true;
+      if (entry.on) this.scheduleOpening(mine.botId, this.routine(mine.botId, mine.person).entry, Date.now());
+    }
   }
   /** What one person's check did, without the keys of what it raised or anything it learned from. */
-  activity(botId, person) {
-    const { seen: _seen, localSeen: _local, told: _told, alerts: _alerts, contextKey: _context, discoveryKey: _discovery, learning, review, ...gate } = this.held(botId, person) ?? {};
-    return { ...gate, ...(review && { nextReviewAt: review.at }), learning: learningView(learning) };
+  activity(botId, person, now, zone) {
+    const { seen: _seen, localSeen: _local, told: _told, alerts: _alerts, contextKey: _context, discoveryKey: _discovery, overflow: _overflow, learning, review, ...gate } = this.held(botId, person) ?? {};
+    const day = dayOf(now, zone);
+    const pings = gate.day === day ? gate.pings ?? 0 : 0;
+    return { ...gate, day, pings, checkStatus: this.checkStatus(botId, person, now, zone, pings),
+      ...(review && { nextReviewAt: review.at }), learning: learningView(learning) };
   }
   /**
    * A bot's entry as `viewer` is shown it, or null. The owner: the settings with everyone in `people`, the
@@ -570,17 +615,17 @@ export class Proactive {
    * own and leaves the rest out; desktop/link/team.mjs). A member: the shared settings, their own entry and
    * their own activity.
    */
-  view(botId, viewer = OWNER) {
+  view(botId, viewer = OWNER, now = Date.now(), zone = this.zone) {
     const stored = this.config(botId);
     if (!stored) return null;
     // `instructions` reads back as the file's "Tell me about", so a device from before the file shows the rules it saved.
     const config = { ...stored, instructions: this.rulesOf(botId) };
-    if (viewer !== OWNER) return { ...config, people: config.people[viewer] ? { [viewer]: config.people[viewer] } : {}, ...this.activity(botId, viewer) };
+    if (viewer !== OWNER) return { ...config, people: config.people[viewer] ? { [viewer]: config.people[viewer] } : {}, ...this.activity(botId, viewer, now, zone) };
     const others = Object.keys(this.state.bots[botId]?.people ?? {}).filter((person) => person !== OWNER);
     return {
       ...config,
-      ...this.activity(botId, OWNER),
-      ...(others.length && { activity: Object.fromEntries(others.map((person) => [person, this.activity(botId, person)])) }),
+      ...this.activity(botId, OWNER, now, zone),
+      ...(others.length && { activity: Object.fromEntries(others.map((person) => [person, this.activity(botId, person, now, zone)])) }),
     };
   }
   /** The text of a bot's "Tell me about", as the rules string a device from before the file reads. */
@@ -589,7 +634,9 @@ export class Proactive {
   }
   /** The part the link sends: the computer's switch, and each bot that has settings. */
   views() {
-    const bots = Object.fromEntries(Object.keys(this.ws.state.settings.proactive.bots).map((id) => [id, this.view(id)]));
+    const ids = Object.keys(this.ws.state.settings.proactive.bots);
+    const now = Date.now(), zone = ids.length ? this.zone : undefined;
+    const bots = Object.fromEntries(ids.map((id) => [id, this.view(id, OWNER, now, zone)]));
     return { enabled: this.master, bots, chatMode: this.chatMode(), ...(this.state.newChatPeople?.length && { newChatPeople: this.state.newChatPeople }) };
   }
   /**
@@ -608,9 +655,13 @@ export class Proactive {
   }
   /** True while this is still that person's private routine and their check still runs. A role change,
    * reset, invitation or pause can happen while a source or the model is answering. */
-  current(chat, person) {
+  current(chat, person, now = Date.now()) {
     return this.active(chat.botId, person) && this.routine(chat.botId, person)?.chat.id === chat.id && (chat.createdBy ?? OWNER) === person &&
-      !this.ws.chatPeople(chat.id).invited.length;
+      !this.ws.chatPeople(chat.id).invited.length && this.inHours(chat.botId, now);
+  }
+  inHours(botId, now) {
+    const hours = this.config(botId)?.activeHours;
+    return !hours?.enabled || activeDay(hours, now, this.zone) !== null;
   }
   /** A receipt is committed on completion. In-progress runs reserve their inputs so
    * two bots of the same person do not wake on the same change concurrently. A plain
@@ -641,6 +692,7 @@ export class Proactive {
     for (const [, who, gate] of this.gates()) {
       if (who !== person) continue;
       for (const key of Object.keys(gate.told ?? {})) keys.add(key);
+      if (gate.overflow && gate.day === dayOf(now, this.zone)) for (const key of gate.overflow.keys) keys.add(key);
     }
     for (const task of this.ws.active.values()) {
       const check = task.run?.recovery?.proactiveCheck;
@@ -654,10 +706,52 @@ export class Proactive {
     for (const [botId, config] of Object.entries(this.ws.state.settings.proactive.bots)) if (config.watch.includes(kind) && this.active(botId, person)) longest = Math.max(longest, config.every);
     return longest;
   }
-  canInterrupt(gate, config, now) {
+  atLimit(gate, config, now) {
     const day = dayOf(now, this.zone);
     if (gate.day !== day) Object.assign(gate, { day, pings: 0 });
-    return (gate.pings ?? 0) < config.maxPerDay && !inQuietHours(this.ws.state.settings.notifications?.quietHours, new Date(now), this.zone);
+    return (gate.pings ?? 0) >= config.maxPerDay;
+  }
+  canInterrupt(gate, config, now) {
+    return !this.atLimit(gate, config, now) && !pauseReason(config.activeHours, this.ws.state.settings.notifications?.quietHours, now, this.zone);
+  }
+  // Re-evaluate after each asynchronous decision and immediately before routing. The
+  // cap changes the destination, never the evidence or the verification policy.
+  deliveryAllowed(botId, check, now = Date.now()) {
+    const config = this.config(botId), gate = this.held(botId, check.person);
+    if (!config || !gate) return false;
+    if (this.canInterrupt(gate, config, now)) return true;
+    const paused = pauseReason(config.activeHours, this.ws.state.settings.notifications?.quietHours, now, this.zone);
+    if (paused && !(paused === "quiet_hours" && check.reason === "check")) {
+      check.deferred = true;
+      check.trace.filters.push({ name: paused, result: "defer" });
+      delete check.choice;
+      return false;
+    }
+    if (gate.pings >= config.maxPerDay) check.capped = true;
+    return true;
+  }
+  // If a private Feed is unavailable, hold references rather than replaying a stale
+  // answer. Keep checking other inputs today and re-evaluate these on the next eligible day.
+  holdOverflow(check) {
+    check.deferred = true;
+    check.overflow = true;
+    check.trace.filters.push({ name: "private_feed", result: "hold" });
+    const selected = check.trace.candidates.find(c => c.status === "selected");
+    if (selected) Object.assign(selected, { status: "held", filter: "private_feed" });
+    delete check.choice;
+  }
+  // The trace file belongs to the owner. Never mix another recipient's activity into it,
+  // create a synthetic run, or write the same blocked state on every scheduler tick.
+  skipWake(botId, person, trigger, now, reason) {
+    if (person !== OWNER || this.wakeBlocks.get(botId) === reason) return null;
+    try {
+      appendTrace(this.ws, botId, { at: now, person, firstSkip: !this.wakeBlocks.has(botId), wakeReason: trigger,
+        outcome: "deferred", filters: [{ name: reason, result: "defer" }] });
+      this.wakeBlocks.set(botId, reason);
+    } catch {
+      // A failed diagnostics write must never wake the bot.
+    }
+    return null;
   }
   /** Stores a short-lived host-issued geofence evidence record (owner-only, in-memory, 15 min TTL, no coordinates). */
   registerGeofenceEvent(geofence, receivedAt = Date.now()) {
@@ -708,6 +802,7 @@ export class Proactive {
     // Always evaluate quiet hours and daily budgets against host receipt time, never client-supplied `at`.
     const receivedAt = Number.isFinite(geofence?.receivedAt) ? Math.round(geofence.receivedAt) : Date.now();
     if (inQuietHours(this.ws.state.settings.notifications?.quietHours, new Date(receivedAt), this.zone)) {
+      for (const bot of this.ws.state.bots) if (this.active(bot.id)) this.skipWake(bot.id, OWNER, "geofence", receivedAt, "quiet_hours");
       return { delivered: false, reason: "quiet-hours", bots: [] };
     }
     const candidate = {
@@ -727,14 +822,19 @@ export class Proactive {
       }
       const found = this.routine(bot.id, OWNER);
       if (!found?.chat || !found?.entry) continue;
-      const config = this.config(bot.id);
-      const gate = this.gate(bot.id, OWNER);
-      if (!this.canInterrupt(gate, config, receivedAt)) {
-        skipped.push({ botId: bot.id, reason: "limit-or-quiet" });
+      if (!this.inHours(bot.id, receivedAt)) {
+        this.skipWake(bot.id, OWNER, "geofence", receivedAt, "active_hours");
+        skipped.push({ botId: bot.id, reason: "active-hours" });
         continue;
       }
       if (this.ws.active.has(found.chat.id) || this.ws.closing) {
+        this.skipWake(bot.id, OWNER, "geofence", receivedAt, this.ws.closing ? "closing" : "busy");
         skipped.push({ botId: bot.id, reason: "busy" });
+        continue;
+      }
+      if (this.atLimit(this.gate(bot.id), this.config(bot.id), receivedAt) && this.ws.upkeep.isOverCap(bot.id, receivedAt)) {
+        this.skipWake(bot.id, OWNER, "geofence", receivedAt, "upkeep_budget");
+        skipped.push({ botId: bot.id, reason: "upkeep-budget" });
         continue;
       }
       woken.push(bot.id);
@@ -759,9 +859,18 @@ export class Proactive {
   wake(botId, trigger, now = Date.now(), person = OWNER, extra = {}) {
     const config = this.config(botId);
     const chat = this.routine(botId, person)?.chat;
-    if (!chat || !this.current(chat, person) || this.ws.active.has(chat.id) || this.ws.closing) return null;
+    const skip = reason => this.skipWake(botId, person, trigger, now, reason);
+    if (this.ws.closing) return skip("closing");
+    if (!chat || !this.active(botId, person)) return skip("inactive");
+    if (this.ws.active.has(chat.id)) return skip("busy");
+    if (!this.inHours(botId, now)) return skip("active_hours");
+    if (!this.current(chat, person, now)) return skip("inactive");
     const gate = this.gate(botId, person);
-    if (!this.canInterrupt(gate, config, now) && trigger !== "manual") return null;
+    const capped = this.atLimit(gate, config, now);
+    const quiet = this.ws.state.settings.notifications?.quietHours;
+    if (trigger !== "manual" && pauseReason(null, quiet, now, this.zone)) return skip("quiet_hours");
+    if (capped && this.ws.upkeep?.isOverCap(botId, now)) return skip("upkeep_budget");
+    const retry = !capped && !!gate.overflow;
     for (const [, , g] of this.gates()) {
       for (const history of [g.seen, g.localSeen, g.told]) {
         for (const [key, at] of Object.entries(history ?? {})) if (now - at > SEEN_DAYS * 86400_000) delete history[key];
@@ -770,10 +879,12 @@ export class Proactive {
     const last = gate.lastSweepAt ?? 0;
     const sweep = person === OWNER && config.sweepHours > 0 && (
       trigger === "manual" || trigger === "brief" || now - last >= config.sweepHours * 3600_000 ||
-      exitedQuietHours(this.ws.state.settings.notifications?.quietHours, last, now, this.zone)
+      retry || exitedQuietHours(quiet, last, now, this.zone) || (config.activeHours?.enabled &&
+        activeDay(config.activeHours, last, this.zone) !== activeDay(config.activeHours, now, this.zone))
     );
     const inflight = this.inFlight(person);
     const seen = this.processed(person, sweep, new Set(inflight));
+    if (capped) for (const key of gate.overflow?.keys ?? []) seen.add(key);
     const snoozed = this.snoozes(person, now);
     const available = signals(this.ws.state, this.ws.interactions?.snapshot?.() ?? [], config.watch, now, this.scope(person), new Set(Object.keys(snoozed)), gate.review?.signals);
     const fresh = available.filter(s => !seen.has(s.key) && !(snoozed[s.key] > now) &&
@@ -795,11 +906,12 @@ export class Proactive {
         });
       }
     }
-    if (trigger !== "manual" && trigger !== "brief" && !fresh.length && !sweep && !config.watch.includes("context") && !gate.review) return null;
+    const idle = trigger !== "manual" && trigger !== "brief" && !fresh.length && !sweep;
+    if (idle && !config.watch.includes("context") && !gate.review) return skip(capped ? "rate_limit" : "no_changes");
     const personal = config.watch.includes("context") ? personalEvidence(this.ws, botId, person).filter((e) => !(snoozed[e.key] > now)) : [];
     const contextKey = config.watch.includes("context") && (personal.length || (person === OWNER && config.sweepHours > 0))
       ? digest(JSON.stringify([this.rulesKey(botId, person), personal.map((e) => e.id).sort()])) : null;
-    const changed = config.watch.includes("context") && contextKey && contextKey !== gate.contextKey;
+    const changed = config.watch.includes("context") && contextKey && contextKey !== gate.contextKey && (!capped || contextKey !== gate.overflow?.contextKey);
     if (!contextKey && gate.contextKey) {
       delete gate.contextKey;
       this.ws.save();
@@ -810,18 +922,20 @@ export class Proactive {
       delete gate.review;
       this.ws.save();
     }
-    const review = gate.review?.at <= now && !targets.some(s => snoozed[s.key] > now || inflight.has(s.key)) ? gate.review : null;
+    const review = gate.review?.at <= now && !(capped && gate.overflow?.review === gate.review.key) &&
+      !targets.some(s => snoozed[s.key] > now || inflight.has(s.key)) ? gate.review : null;
     if (review) for (const target of targets) if (!fresh.includes(target)) fresh.push(target);
-    if (trigger !== "manual" && trigger !== "brief" && !fresh.length && !changed && !sweep && !review) return null;
+    if (idle && !changed && !review) return skip(capped ? "rate_limit" : "no_changes");
+    if (person === OWNER) this.wakeBlocks.set(botId, null);
     const reason = geofenceEventId ? "geofence" : trigger === "brief" ? "brief" : trigger === "manual" ? "check" : review ? "review" : fresh.length ? "signals" : changed ? "context" : "sweep";
     const evidence = [...fresh.map((s) => ({ ...fact("signal", s.key, s.text, now, { type: "tool", tool: "signal", evidenceId: "signal-" + digest(s.key), at: now }), key: s.key,
       ...(s.signalMeta?.runId && { occurredAt: new Date(s.when).toISOString() }),
       ...(s.signalMeta && { signalMeta: s.signalMeta }) })), ...personal];
-    return { person, at: now, reason, signals: fresh.length, sweep, evidence, contextKey, keys: fresh.map((s) => s.key), ...(geofenceEventId && { geofenceEventId }), ...(review && { review }) };
+    return { person, at: now, reason, signals: fresh.length, sweep, evidence, contextKey, keys: fresh.map((s) => s.key), ...(capped && { capped, extraCheck: true }), ...(geofenceEventId && { geofenceEventId }), ...(review && { review }) };
   }
   prompt(botId, check) {
     const gate = this.gate(botId, check.person);
-    const said = gate.log.filter((l) => l.outcome === "alerted" && l.said).slice(0, 8);
+    const said = gate.log.filter((l) => l.said && (l.outcome === "alerted" || l.outcome === "silent")).slice(0, 8);
     const config = this.config(botId);
     const isOwner = check.person === OWNER;
     // Spec §6.1 & §6.4: gate PROACTIVE_PREFERENCES.md, config.instructions fallback, synthesis,
@@ -1060,18 +1174,14 @@ export class Proactive {
     return true;
   }
   async decide(chat, check, proposals, signal) {
-    if (!proposals || !this.current(chat, check.person)) return SILENT;
+    if (!proposals) return SILENT;
     const botId = chat.botId;
+    check.trace = { candidates: [], filters: [] };
+    if (!this.deliveryAllowed(botId, check) || !this.current(chat, check.person)) return SILENT;
     const config = this.config(botId);
     const gate = this.gate(botId, check.person);
-    check.trace = { candidates: [], filters: [] };
     delete check.held;
     delete check.alertTopic;
-    if (!this.canInterrupt(gate, config, Date.now()) && check.reason !== "check") {
-      check.deferred = true;
-      check.trace.filters.push({ name: "rate_limit", result: "defer" });
-      return SILENT;
-    }
     // The model saw the whole packet. If permission, evidence or the person's rules
     // changed while it answered, even a proposal citing a surviving ID may be stale.
     if (!this.refreshEvidence(botId, check) || check.rules !== this.rulesKey(botId, check.person) || (check.live?.length && !config.sweepHours)) {
@@ -1102,6 +1212,7 @@ export class Proactive {
     const choice = evaluation.winner;
     check.trace.candidates = evaluation.candidates;
     check.trace.filters.push(...evaluation.filters);
+    if (!this.deliveryAllowed(botId, check)) return SILENT;
     if (signal?.aborted || !this.current(chat, check.person) || check.rules !== this.rulesKey(botId, check.person) || changed() ||
         (live.length && !this.config(botId)?.sweepHours) || !this.refreshEvidence(botId, check)) {
       check.deferred = true;
@@ -1150,10 +1261,11 @@ export class Proactive {
     }
     check.trace.filters.push({ name: "hard_silence", result: "pass" });
     const deliveryTime = Date.now();
+    if (!this.deliveryAllowed(botId, check, deliveryTime)) return SILENT;
     const currentSnoozes = this.snoozes(check.person, deliveryTime);
     if (signal?.aborted || !this.current(chat, check.person) || check.rules !== this.rulesKey(botId, check.person) || !this.refreshEvidence(botId, check) ||
         (live.length && !this.config(botId).sweepHours) || check.alertKeys.some((key) => currentSnoozes[key] > deliveryTime) ||
-        changed() || (check.reason !== "check" && !this.canInterrupt(gate, this.config(botId), deliveryTime))) {
+        changed()) {
       check.deferred = true;
       check.trace.filters.push({ name: "freshness", result: "defer" });
       delete check.choice;
@@ -1235,6 +1347,7 @@ export class Proactive {
       }
     }
     const { provider, hosted } = await ws.runnerFor(model);
+    if (!this.inHours(botId, Date.now())) return;
     const checks = join(ws.dir, "scratch", "checks");
     mkdirSync(checks, { recursive: true, mode: 0o700 });
     const folder = mkdtempSync(join(checks, "botkins-silence-"));
@@ -1247,6 +1360,7 @@ export class Proactive {
         tools: [], skills: { directories: [], disabled: [] }, mcpServers: {}, plugins: [], history: () => [], handlers: null,
       });
       try {
+        if (!this.inHours(botId, Date.now())) return;
         const { text } = await session.send({ prompt }, SILENCE_TIMEOUT);
         return text;
       } finally {
@@ -1350,6 +1464,10 @@ export class Proactive {
     const { botId, person } = mine;
     const gate = this.gate(botId, person);
     if (gate.log.some((l) => l.runId === run.id)) return;
+    // Verification and discovery already meter themselves. Only the extra proposal
+    // runs previously skipped at the cap need to debit the same daily budget here.
+    const price = check?.extraCheck && runApiCost(run);
+    if (price > 0) this.ws.upkeep.recordSpend(botId, price, run.finished ?? Date.now(), "proactive-check");
     const failed = run.status !== "Completed" || (check?.choice && !run.delivery) || run.detail?.startsWith("Not delivered:");
     const outcome = failed
       ? "failed"
@@ -1363,9 +1481,14 @@ export class Proactive {
               ? "silent"
               : "alerted";
     const completed = check && !check.deferred && outcome !== "failed" && this.current(chat, person);
-    if (completed && check.sweep) gate.lastSweepAt = check.at;
+    if ((completed || check?.overflow) && check.sweep) gate.lastSweepAt = check.at;
+    if (check?.overflow) {
+      const keys = [...new Set([...(gate.overflow?.keys ?? []), ...check.keys])].slice(-200);
+      gate.overflow = { ...gate.overflow, keys, contextKey: check.contextKey, ...(check.review && { review: check.review.key }) };
+    }
     // An unavailable verifier made no decision. Retry local inputs without polling accounts ahead of schedule.
     if (completed && check.held?.reason !== "verifier_unavailable") {
+      if (!check.capped) delete gate.overflow;
       // An empty local pass should not wake another bot, but a later sweep can add account context.
       const localOnly = person === OWNER && !check.sweep && ((outcome === "held" && this.canConsultSources(botId, check)) ||
         (outcome === "silent" && !check.trace?.candidates?.length));
@@ -1385,7 +1508,7 @@ export class Proactive {
       if (next && !gate.seen[next.key] && (!gate.review || next.at < gate.review.at)) gate.review = next;
     }
     if (outcome === "alerted") {
-      gate.pings = (gate.pings ?? 0) + 1;
+      if (!check?.capped) gate.pings = (gate.pings ?? 0) + 1;
       if (check?.choice && run.delivery) {
         rememberSuggestion(gate, run.id, check.choice);
         // What the person was told about, so a plain reminder for the same thing stays quiet, and what the apps may act on.
@@ -1400,8 +1523,11 @@ export class Proactive {
       ...(check.held.detailCode && { detailCode: check.held.detailCode }),
       ...(check.held.budgetReached && { budgetReached: true }),
     };
-    const logOutcome = outcome === "deferred" ? "silent" : outcome;
-    const decision = outcome === "deferred" ? (check.trace?.filters.some(f => f.name === "rate_limit") ? "Waiting for quiet hours or the daily limit to reset." : "The context or access changed during the check.")
+    const quietFeed = check?.capped && run.delivery?.to === "feed";
+    const logOutcome = outcome === "deferred" || quietFeed ? "silent" : outcome;
+    const decision = quietFeed ? "Daily alert limit reached. Saved to your Feed without a notification."
+      : check?.overflow ? "No private Feed. Held for a fresh check after the alert limit resets."
+      : outcome === "deferred" ? (check.trace?.filters.some(f => f.name === "quiet_hours" || f.name === "active_hours") ? "Waiting for the next allowed check." : "The context or access changed during the check.")
       : outcome === "silent" && check?.trace?.candidates.some(c => c.status === "deduped") ? "Already delivered."
       : outcome === "silent" && check?.nextReview ? "Saved for a follow-up."
       : outcome === "silent" && check?.trace?.filters.some(f => f.name === "declined") ? "The bot decided this could wait."
@@ -1417,6 +1543,7 @@ export class Proactive {
           ...(s.url && { url: s.url }),
         }));
         const traceFilters = [...(check?.trace?.filters ?? [])];
+        if (check?.capped) traceFilters.unshift({ name: "rate_limit", result: "defer" });
         if (outcome === "failed") traceFilters.push({ name: "run", result: "drop", reason: "run_failed" });
         // Trace retention is bounded. Keep the cited rows even after a large
         // discovery batch or a wake with a full personal evidence packet.
@@ -1430,7 +1557,7 @@ export class Proactive {
           sources: [...localSources, ...liveSources].sort((a, b) => Number(cited.has(b.evidenceId)) - Number(cited.has(a.evidenceId))),
           candidates: check?.trace?.candidates ?? [],
           filters: traceFilters,
-          outcome,
+          outcome: quietFeed ? "silent" : outcome,
           delivery: run.delivery
             ? {
                 ...(run.delivery.chatId ? { to: "chat", chatId: run.delivery.chatId } : {}),

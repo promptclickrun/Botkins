@@ -204,7 +204,7 @@ export function botsApi({ workspace, handlers, bot }) {
     /** A bot's Proactive agent: its settings, and whether it runs now (the computer's switch is `preferences`' `proactive.enabled`). */
     "bots.proactive": ([ref]) => proactiveView(bot(ref)),
     /**
-     * Changes a bot's Proactive agent: { enabled?, setUp?, every?, sweepHours?, maxPerDay?, deliver?, watch?, instructions?,
+     * Changes a bot's Proactive agent: { enabled?, setUp?, every?, sweepHours?, activeHours?, maxPerDay?, deliver?, watch?, instructions?,
      * people? }, or null to forget its settings and routines. `people` is `{ [person]: { on?, notify? } | null }`, each person
      * by "owner" or a team member's name or id; null takes a person out. Turning it on, or marking its setup as finished
      * (`setUp`), needs `{ agreed: true }` as the third argument: the caller showed the person that the bot then wakes with

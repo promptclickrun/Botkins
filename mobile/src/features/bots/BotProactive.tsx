@@ -3,17 +3,20 @@
 // until the setup steps are finished ("Set up"). The owner changes everything; a member whose role manages the bot
 // changes what its people share; any other member the bot looks out for changes only their own alerts. The computer
 // checks the same, and its switch (Settings › Experimental) pauses every bot.
+import DateTimePicker from "@react-native-community/datetimepicker";
 import { type Href, router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Alert, View } from "react-native";
+import { Alert, Platform, View } from "react-native";
+import { detectClientTimeZone } from "@/state/timezones";
 import { myself } from "@/features/chat/people";
 import { ChoiceMenu } from "@/features/settings/Chat";
 import type { ProactivePatch } from "@/link/types";
 import { useBot, useCan, useCapability, useChats, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { useApp } from "@/state/store";
-import { Button, EmptyState, Field, Group, Label, Loading, Page, Row, space, T } from "@/ui";
-import { CAP, EVERY, isBudgetHold, logWords, minutes, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, recentLog, SWEEP, WIZARD } from "./proactive";
+import { showToast, useApp } from "@/state/store";
+import { Button, Chip, EmptyState, Field, Group, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
+import { clockToDate, dateToClock } from "../settings/computer";
+import { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, alertsTodayWords, CAP, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, EVERY, isBudgetHold, logWords, minutes, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, recentLog, SWEEP, toggleDay, WIZARD, type ProactiveActiveHours } from "./proactive";
 import { ProfileFileField } from "./ProfileFiles";
 import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 import { learningHost, SELF_IMPROVEMENT, UPKEEP, upkeepLimitHref } from "./upkeepLimit";
@@ -49,7 +52,10 @@ export default function BotProactive() {
   // The rules are the bot's PROACTIVE_PREFERENCES.md, which only the owner edits whole. A computer from before it keeps the rules box.
   const preferences = useCapability(PROFILE_FILES_CAPABILITY);
   const manages = useCan("agents", "manage");
+  const hoursSupported = useHostCapability(ACTIVE_HOURS_CAPABILITY, botHostId);
+  const theme = useTheme();
   const [draft, setDraft] = useState<string>();
+  const [picking, setPicking] = useState<"from" | "to">();
   if (!bot) return <Page title="Proactive">{synced ? <EmptyState title="This bot is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Page>;
   const me = myself(meta);
   const entry = part?.bots?.[bot.id];
@@ -101,9 +107,53 @@ export default function BotProactive() {
   const log = recentLog(entry);
   const instructions = draft ?? p.instructions;
   const paused = standing === "paused";
+  // Active hours and the next check ("proactive-active-hours-v1"). An older computer neither saves nor sends them.
+  const hours = activeHoursOf(p.activeHours);
+  const status = hoursSupported ? checkStatusOf(p.checkStatus) : undefined;
+  const now = Date.now();
+  const next = checkStatusWords(status, now, detectClientTimeZone());
+  const alerts = alertsTodayWords(p.pings, p.maxPerDay);
+  const checkNow = checkNowState(standing, hoursSupported ? hours : undefined, status, now);
+  const setHours = (change: Partial<ProactiveActiveHours>) => {
+    const patch = activeHoursPatch(hours, change);
+    if ("error" in patch) return showToast(patch.error, "error");
+    set(patch);
+  };
+  const timeRow = (which: "from" | "to") => {
+    const open = picking === which;
+    return (
+      <View key={which}>
+        <Row title={which === "from" ? "From" : "To"} subtitle={which === "to" && hours.to < hours.from ? "Next day" : undefined} value={hours[which]} onPress={() => setPicking(open ? undefined : which)} />
+        {open && (
+          <View style={{ alignItems: "center", paddingHorizontal: space.sm, paddingBottom: space.sm }}>
+            <DateTimePicker
+              value={clockToDate(hours[which])}
+              mode="time"
+              is24Hour
+              display={Platform.OS === "ios" ? "spinner" : "default"}
+              themeVariant={theme.dark ? "dark" : "light"}
+              textColor={theme.colors.ink}
+              accentColor={theme.colors.accent}
+              onValueChange={(_event, date) => {
+                if (Platform.OS !== "ios") setPicking(undefined);
+                if (date && dateToClock(date) !== hours[which]) setHours({ [which]: dateToClock(date) });
+              }}
+              onDismiss={() => setPicking(undefined)}
+            />
+          </View>
+        )}
+      </View>
+    );
+  };
   return (
     <Page title="Proactive" keyboard>
       <T variant="footnote" color="muted">{description}</T>
+      {(routine || (rules.mine && status)) && (
+        <Group>
+          <Row title="Alerts today" value={alerts.value} subtitle={hoursSupported && standing === "on" && !status?.paused ? alerts.note : undefined} subtitleLines={0} />
+          {next && <Row title={next.title} value={next.time} subtitle={next.reason && next.reason[0].toUpperCase() + next.reason.slice(1)} subtitleLines={0} />}
+        </Group>
+      )}
       <Group>
         {rules.all && <Row title={bot.name + " looks out"} subtitle={paused ? "Paused: Proactive is off on this computer" : "For everyone below"} subtitleLines={2} toggled={p.enabled} onToggle={(enabled) => set({ enabled })} />}
         {!rules.all && (paused || standing === "off") && <Row title={bot.name + " looks out"} subtitle="Paused by the owner" disabled />}
@@ -135,7 +185,7 @@ export default function BotProactive() {
           <Group>
             <ChoiceMenu title="Check for changes" subtitle="A check with nothing new uses no model" value={String(p.every)} options={everyOptions} onChange={(v) => set({ every: Number(v) })} />
             {rules.lookAround && <ChoiceMenu title="Look around" subtitle={WIZARD.lookAroundNote} value={String(p.sweepHours)} options={sweepOptions} onChange={(v) => set({ sweepHours: Number(v) })} />}
-            <ChoiceMenu title="Most alerts a day" subtitle="For each person" value={String(p.maxPerDay)} options={capOptions} onChange={(v) => set({ maxPerDay: Number(v) })} />
+            <ChoiceMenu title="Most alerts a day" subtitle={hoursSupported ? "For each person. Checks continue after the limit" : "For each person"} value={String(p.maxPerDay)} options={capOptions} onChange={(v) => set({ maxPerDay: Number(v) })} />
             <ChoiceMenu
               title="Alerts go to"
               value={p.deliver}
@@ -147,8 +197,39 @@ export default function BotProactive() {
             />
           </Group>
           <T variant="footnote" color="muted">
-            {learning && p.deliver === "feed" ? "A shared Feed sends personal suggestions to private chat." : "Quiet hours hold it back."}
+            {learning && p.deliver === "feed" ? "If your Feed is shared, alerts go to private chat." : "Quiet hours pause automatic checks."}
           </T>
+          {hoursSupported && (
+            <View>
+              <Label>Active hours</Label>
+              <Group>
+                <Row
+                  title="Only check in active hours"
+                  subtitle={hours.enabled ? activeHoursWords(hours) : ACTIVE_HOURS_HELP}
+                  subtitleLines={0}
+                  toggled={hours.enabled}
+                  onToggle={(enabled) => {
+                    setPicking(undefined);
+                    setHours({ enabled });
+                  }}
+                />
+                {hours.enabled && timeRow("from")}
+                {hours.enabled && timeRow("to")}
+              </Group>
+              {hours.enabled && (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginTop: space.sm }}>
+                  {DAY_LABELS.map((day, i) => (
+                    <Chip key={day} label={day.slice(0, 2)} accessibilityLabel={day} selected={!hours.days || hours.days.includes(i)} onPress={() => setHours({ days: toggleDay(hours.days, i) })} />
+                  ))}
+                </View>
+              )}
+              {hours.enabled && (
+                <T variant="footnote" color="muted">
+                  {ACTIVE_HOURS_HELP}
+                </T>
+              )}
+            </View>
+          )}
           <View>
             <Label>What Botkins watches</Label>
             <Group>
@@ -176,6 +257,7 @@ export default function BotProactive() {
             <Row title="Check for changes" value={"Every " + minutes(p.every)} />
             <Row title="Most alerts a day" value={String(p.maxPerDay)} />
             <Row title="Alerts go to" value={p.deliver === "feed" ? "Your Feed" : "Your chat"} />
+            {hoursSupported && <Row title="Active hours" subtitle={activeHoursWords(hours)} subtitleLines={0} />}
           </Group>
         </View>
       )}
@@ -211,9 +293,10 @@ export default function BotProactive() {
                   />
                 );
               }
+              if (line.decision) return <Row key={line.runId} title={title} subtitle={[detail, line.said, time].filter(Boolean).join("\n")} subtitleLines={0} />;
               return <Row key={line.runId} title={title} subtitle={line.said ?? time} value={detail} />;
             }) : <Row title="Nothing yet" />}
-            <Row title="Check now" disabled={standing !== "on"} onPress={() => void attempt(api.runRoutine(routine.id))} />
+            <Row title="Check now" subtitle={checkNow.note} disabled={!checkNow.enabled} onPress={() => void attempt(api.runRoutine(routine.id))} />
           </Group>
         </View>
       )}

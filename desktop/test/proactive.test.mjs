@@ -13,6 +13,8 @@ import { botProactiveField, cronEvery, migrateProactive, proactiveField, signals
 import { starterBots } from "./starter.mjs";
 import { deviceCall } from "../desktop/device-call.mjs";
 import { dispatch } from "../desktop/routines.mjs";
+import { tickChatSchedules } from "../desktop/schedules.mjs";
+import { decide as desktopNote } from "../desktop/notify.mjs";
 import { authorize, defaultTeam, filterParts } from "../desktop/link/team.mjs";
 
 const HOUR = 3600_000;
@@ -127,10 +129,299 @@ test("each proactive bot keeps its own seen signals, alerts a day, look-around c
 
   ws.state.proactive.bots.pip.people.owner.pings = 3;
   failedRun(ws, "worse", ws.createChat("patch"), "Backups");
+  seen.reply = proposal("Backups failed.");
   await tick(ws, "pip");
-  assert.equal(seen.prompts.length, 2, "pip is at its cap for the day");
+  assert.equal(seen.prompts.length, 3, "pip keeps checking past the alert limit");
+  assert.equal(ws.proactive.view("pip").pings, 3);
+  assert.equal(ws.board.items[0].kind, "feed");
   await tick(ws, "scout");
-  assert.equal(seen.prompts.length, 3, "scout is not");
+  assert.equal(seen.prompts.length, 3, "quiet delivery also deduplicates across bots");
+});
+
+test("at the cap a verified signal goes only to the private Feed with a receipt, no push and no chat", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0, maxPerDay: 3, watch: ["runs"] });
+  const p = ws.proactive, gate = p.gate("pip"), config = p.config("pip");
+  assert.equal(p.canInterrupt(gate, config, Date.now()), true);
+  gate.pings = 3;
+  assert.equal(p.canInterrupt(gate, config, Date.now()), false);
+  const { chat, entry } = p.routine("pip");
+  failedRun(ws, "one", ws.createChat("patch"), "Report");
+  seen.reply = proposal("The report failed.");
+  await tick(ws, "pip");
+  const run = ws.state.runs.find(r => r.proactive);
+  assert.equal(run?.delivery?.to, "feed");
+  assert.equal(run.notify, false);
+  assert.equal(desktopNote({ type: "turn", run, chat }, { settings: ws.state.settings }), null);
+  assert.equal(entry.deliver.to, "chat");
+  assert.equal(entry.notify, undefined);
+  assert.equal(ws.state.chats.some(c => c.messages.some(m => m.proactiveRunId)), false);
+  assert.equal(ws.board.items[0].proactiveRunId, run.id);
+  const trace = ws.proactiveTraces("pip", { runId: run.id })[0];
+  assert.equal(trace.delivery.itemId, ws.board.items[0].id);
+  assert.ok(trace.filters.some(f => f.name === "rate_limit"));
+  assert.equal(trace.candidates[0].status, "selected");
+  assert.equal(gate.pings, 3);
+  assert.match(gate.log[0].decision, /Feed/);
+  assert.ok(gate.told["run:one"]);
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 1);
+  assert.equal(ws.board.items.length, 1);
+  gate.day = "2001-01-01";
+  assert.equal(p.view("pip").pings, 0, "the panel resets even before a wake");
+  failedRun(ws, "two", ws.createChat("patch"), "Archive");
+  seen.reply = proposal("The archive failed.");
+  await tick(ws, "pip");
+  assert.equal(ws.state.runs.find(r => r.proactive).delivery.to, "chat");
+  assert.equal(gate.pings, 1);
+});
+
+test("skipped wakes trace transitions once without manufacturing a run, including the scheduler's busy path", t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0, watch: [], maxPerDay: 3 });
+  const p = ws.proactive, gate = p.gate("pip"), { chat, entry } = p.routine("pip");
+  const now = Date.now();
+  const skip = at => { for (let i = 0; i < 2; i++) assert.equal(p.wake("pip", "scheduled", at + i), null); };
+  skip(now);
+  gate.pings = 3;
+  skip(now + 10);
+  ws.active.set(chat.id, {});
+  entry.nextAt = now;
+  tickChatSchedules(ws, now + 20);
+  tickChatSchedules(ws, now + 21);
+  assert.equal(entry.nextAt, now, "a busy check stays due");
+  ws.active.delete(chat.id);
+  ws.closing = true;
+  skip(now + 30);
+  ws.closing = false;
+  Object.defineProperty(p, "zone", { value: "UTC" });
+  ws.state.settings.notifications.quietHours = { enabled: true, from: "22:00", to: "06:00" };
+  const night = new Date(now).setUTCHours(23, 0, 0, 0) + 24 * HOUR;
+  skip(night);
+  skip(night + 8 * HOUR);
+  skip(night + 24 * HOUR);
+  const rows = ws.proactiveTraces("pip", {}).reverse();
+  assert.deepEqual(rows.map(r => r.filters[0].name), ["no_changes", "rate_limit", "busy", "closing", "quiet_hours", "no_changes", "quiet_hours"]);
+  assert.ok(rows.every(r => !r.runId && r.outcome === "deferred" && !r.sources.length && !r.candidates.length));
+  assert.equal(seen.prompts.length, 0);
+});
+
+test("restarting while paused does not record another identical skip", t => {
+  const { ws, dir } = setup(t);
+  const hours = { enabled: true, from: "10:00", to: "11:00", days: [(new Date().getUTCDay() + 3) % 7] };
+  on(ws, "pip", { activeHours: hours });
+  assert.equal(ws.proactive.wake("pip", "scheduled"), null);
+  const reopened = setup(t, { dir }).ws;
+  assert.deepEqual(reopened.proactive.config("pip").activeHours, hours);
+  assert.equal(reopened.proactive.wake("pip", "scheduled"), null);
+  assert.equal(reopened.proactiveTraces("pip", { topic: "active_hours" }).length, 1);
+});
+
+test("a non-private Feed holds only pointers; new signals still wake and yesterday's finding is checked again", async t => {
+  const current = team();
+  const { ws, seen, dir } = setup(t, { team: current });
+  on(ws, "pip", { sweepHours: 0, watch: ["runs"], maxPerDay: 3 });
+  const p = ws.proactive, gate = p.gate("pip");
+  p.canInterrupt(gate, p.config("pip"), Date.now());
+  gate.pings = 3;
+  const feed = ws.spaces.forCards("owner", "feed");
+  current.spaces = { [feed.id]: { access: "link" } };
+  const first = ws.createChat("patch");
+  failedRun(ws, "held", first, "Report");
+  seen.reply = proposal("First draft should not be replayed.");
+  await tick(ws, "pip", "manual");
+  const run = ws.state.runs.find(r => r.proactive);
+  assert.equal(run.notify, false);
+  assert.equal(run.delivery, undefined);
+  assert.equal(ws.state.chats.some(c => c.messages.some(m => m.proactiveRunId)), false);
+  assert.equal(ws.board.items.length, 0);
+  assert.equal(ws.proactiveTrace("pip", run.id).candidates[0].status, "held");
+  assert.deepEqual(gate.overflow.keys, ["run:held"]);
+  assert.ok(!JSON.stringify(gate.overflow).includes("First draft"));
+  assert.equal("overflow" in p.view("pip"), false);
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 1, "no polling the held signal");
+  failedRun(ws, "resolved", ws.createChat("patch"), "Archive");
+  seen.reply = proposal("Another draft.");
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 2);
+  assert.doesNotMatch(seen.prompts[1], /Report/);
+  ws.state.runs.find(r => r.id === "resolved").status = "Completed";
+  gate.day = "2001-01-01";
+  ws.save();
+  const restarted = setup(t, { team: current, dir });
+  restarted.seen.reply = proposal("The report still needs attention.");
+  await tick(restarted.ws, "pip");
+  assert.match(restarted.seen.prompts[0], /Report/);
+  assert.doesNotMatch(restarted.seen.prompts[0], /Archive|First draft/);
+  const delivered = restarted.ws.state.runs.find(r => r.proactive);
+  assert.equal(delivered.delivery.to, "chat");
+  assert.match(restarted.ws.chat(delivered.delivery.chatId).messages.at(-1).text, /still needs attention/);
+  assert.equal(restarted.ws.proactive.gate("pip").overflow, undefined);
+});
+
+test("the upkeep limit stops additional post-cap checks before any session opens", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 1, maxPerDay: 3 });
+  const gate = ws.proactive.gate("pip");
+  ws.proactive.canInterrupt(gate, ws.proactive.config("pip"), Date.now());
+  gate.pings = 3;
+  ws.state.settings.upkeepLimit = 0;
+  await tick(ws, "pip");
+  await tick(ws, "pip");
+  assert.equal(seen.options.length, 0);
+  assert.equal(ws.proactiveTraces("pip", { topic: "upkeep_budget" }).length, 1);
+  assert.equal(gate.lastSweepAt, undefined);
+  assert.equal(ws.proactive.view("pip").checkStatus.paused, "upkeep_budget");
+  ws.state.settings.upkeepLimit = 1;
+  assert.equal(ws.proactive.view("pip").checkStatus.paused, undefined);
+  seen.reply = () => {
+    const run = ws.state.runs.find(r => r.proactive);
+    run.usage = { ...run.usage, apiCost: 0.02, priced: true };
+    return "[SILENT]";
+  };
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 1);
+  assert.equal(ws.upkeep.dailySpendUsd("pip"), 0.02, "post-cap proposal spend is metered even without a candidate");
+});
+
+test("a cap reached while a check runs still redirects it; closing active hours prevents verification", async t => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 1, maxPerDay: 3, watch: ["runs"] });
+  const p = ws.proactive, gate = p.gate("pip");
+  failedRun(ws, "midrun", ws.createChat("patch"), "Build");
+  seen.reply = prompt => {
+    gate.pings = 3;
+    return proposal("Build needs attention.")(prompt);
+  };
+  await tick(ws, "pip");
+  assert.equal(ws.state.runs.find(r => r.proactive).delivery.to, "feed");
+  assert.equal(ws.state.runs.find(r => r.proactive).notify, false);
+  const calls = stubVerifier(ws);
+  failedRun(ws, "later", ws.createChat("patch"), "Archive");
+  seen.reply = prompt => {
+    p.setBot("pip", { activeHours: { enabled: true, from: "02:00", to: "02:01", days: [(new Date().getUTCDay() + 3) % 7] } });
+    return proposal("Archive needs attention.")(prompt);
+  };
+  await tick(ws, "pip");
+  assert.equal(calls.length, 0);
+  assert.equal(ws.state.runs.find(r => r.proactive).delivery, undefined);
+  assert.equal(ws.proactiveTraces("pip", { topic: "active_hours" })[0].outcome, "deferred");
+  assert.equal(gate.seen["run:later"], undefined);
+  assert.equal(ws.board.items.length, 1);
+});
+
+test("active hours are validated, preserved across unrelated patches, and migrate off by default", () => {
+  const hours = { enabled: true, from: "22:00", to: "06:00", days: [1, 5] };
+  const config = botProactiveField({ activeHours: hours });
+  assert.deepEqual(botProactiveField({ every: 15 }, config).activeHours, hours);
+  assert.deepEqual(migrateProactive({ bots: { pip: config } }, { shape: 4 }).settings.bots.pip.activeHours, hours);
+  assert.equal(botProactiveField({}).activeHours.enabled, false);
+  for (const bad of [{ enabled: 1 }, { from: "7:00" }, { from: "24:00" }, { to: "22:00" }, { to: "06:60" }, { days: [] }, { days: [7] }, { days: [1.5] }, { timezone: "UTC" }]) {
+    assert.throws(() => botProactiveField({ activeHours: { ...hours, ...bad } }), /active hours/i);
+  }
+});
+
+test("the opening weekday owns the overnight tail; a missed opening forces just one sweep", t => {
+  const { ws } = setup(t);
+  t.mock.method(Date, "now", () => Date.parse("2026-12-19T04:00Z"));
+  const p = ws.proactive;
+  Object.defineProperty(p, "zone", { value: "America/Chicago" });
+  const activeHours = { enabled: true, from: "22:00", to: "06:00", days: [5] };
+  on(ws, "pip", { sweepHours: 12, activeHours, watch: [] });
+  const open = Date.parse("2026-12-19T04:00Z"), gate = p.gate("pip");
+  gate.lastSweepAt = open - HOUR;
+  for (const trigger of ["manual", "scheduled", "brief", "geofence"]) assert.equal(p.wake("pip", trigger, open - 1), null);
+  assert.equal(p.wake("pip", "scheduled", open)?.sweep, true);
+  gate.lastSweepAt = open;
+  assert.equal(p.wake("pip", "scheduled", open + 3 * HOUR), null);
+  assert.equal(p.wake("pip", "manual", open + 8 * HOUR - 1)?.sweep, true);
+  assert.equal(p.wake("pip", "manual", open + 8 * HOUR), null);
+  assert.equal(p.wake("pip", "manual", open + 24 * HOUR), null);
+  assert.equal(p.wake("pip", "manual", open - 20 * HOUR), null, "Friday morning belongs to Thursday");
+  assert.equal(ws.proactiveTraces("pip", { topic: "active_hours" }).length, 2);
+});
+
+test("active hours use local civil time through the missing and repeated hours and respect quiet hours", t => {
+  const { ws } = setup(t);
+  const p = ws.proactive, zone = "America/Chicago";
+  Object.defineProperty(p, "zone", { value: zone });
+  const activeHours = { enabled: true, from: "02:30", to: "04:00", days: [0] };
+  on(ws, "pip", { sweepHours: 12, watch: [], activeHours });
+  const gate = p.gate("pip"), spring = Date.parse("2026-03-08T08:00Z");
+  gate.lastSweepAt = spring - HOUR;
+  assert.equal(p.wake("pip", "scheduled", spring - 1), null);
+  assert.equal(p.wake("pip", "scheduled", spring)?.sweep, true, "03:00 is the first existing minute");
+  assert.equal(p.wake("pip", "scheduled", spring + HOUR), null);
+  p.setBot("pip", { activeHours: { ...activeHours, from: "01:15", to: "01:45" } });
+  const fall = Date.parse("2026-11-01T06:15Z");
+  assert.equal(p.wake("pip", "scheduled", fall)?.sweep, true);
+  gate.lastSweepAt = fall;
+  assert.equal(p.wake("pip", "manual", fall + 30 * 60_000), null);
+  assert.equal(p.wake("pip", "scheduled", fall + HOUR), null, "the repeated hour is not a second opening sweep");
+  assert.ok(p.wake("pip", "manual", fall + HOUR));
+  ws.state.settings.notifications.quietHours = { enabled: true, from: "23:00", to: "01:30" };
+  assert.equal(p.wake("pip", "scheduled", fall + HOUR), null);
+});
+
+test("panel uses the next eligible host tick, including narrow windows and overlaps with quiet hours", t => {
+  const { ws } = setup(t);
+  const p = ws.proactive, zone = "America/Chicago";
+  const start = Date.parse("2026-12-18T12:55Z"); // Fri 06:55
+  t.mock.method(Date, "now", () => start);
+  Object.defineProperty(p, "zone", { value: zone });
+  const activeHours = { enabled: true, from: "07:05", to: "07:20", days: [1, 5] };
+  on(ws, "pip", { activeHours, every: 60 });
+  const status = () => p.view("pip").checkStatus;
+  assert.deepEqual(status(), { zone, paused: "active_hours", nextAt: start + 10 * 60_000 });
+  ws.state.settings.notifications.quietHours = { enabled: true, from: "22:00", to: "07:10" };
+  assert.equal(status().nextAt, start + 15 * 60_000);
+  Date.now.mock.mockImplementation(() => start + 11 * 60_000);
+  assert.equal(status().paused, "quiet_hours");
+  ws.state.settings.notifications.quietHours = { enabled: true, from: "22:00", to: "08:00" };
+  assert.equal(status().nextAt, undefined, "no eligible window");
+});
+
+test("the real scheduler checks once at a narrow opening, including a spring-forward start", async t => {
+  const { ws, seen } = setup(t);
+  const opening = Date.parse("2026-03-08T08:00Z");
+  let now = opening - 65 * 60_000;
+  t.mock.method(Date, "now", () => now);
+  ws.setPreferences({ timezones: { home: "America/Chicago" } });
+  on(ws, "pip", { sweepHours: 12, every: 120, watch: [], activeHours: { enabled: true, from: "02:30", to: "03:05", days: [0] } });
+  const { entry } = ws.proactive.routine("pip");
+  ws.proactive.gate("pip").lastSweepAt = now;
+  assert.equal(ws.proactive.view("pip").checkStatus.nextAt, opening);
+  assert.equal(entry.nextAt, opening);
+  tickChatSchedules(ws, opening - 1);
+  assert.equal(seen.prompts.length, 0);
+  now = opening;
+  const turn = new Promise(resolve => ws.events.once("turn", resolve));
+  tickChatSchedules(ws, now);
+  await turn;
+  assert.equal(ws.proactive.gate("pip").lastSweepAt, opening);
+  assert.equal(seen.prompts.length, 1);
+  now = entry.nextAt;
+  tickChatSchedules(ws, now);
+  assert.equal(ws.state.runs.filter(r => r.proactive).length, 1);
+});
+
+test("changing quiet or active hours replaces an earlier off-cadence opening; disabled defaults restore the clock", t => {
+  const { ws } = setup(t);
+  const now = Date.parse("2026-12-18T13:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  ws.setPreferences({ timezones: { home: "America/Chicago" } });
+  const activeHours = { enabled: true, from: "07:05", to: "07:20" };
+  on(ws, "pip", { activeHours, every: 60 });
+  const { entry } = ws.proactive.routine("pip");
+  assert.equal(entry.nextAt, now + 5 * 60_000);
+  ws.setPreferences({ notifications: { quietHours: { enabled: true, from: "23:00", to: "07:10" } } });
+  assert.equal(entry.nextAt, now + 10 * 60_000);
+  ws.proactive.setBot("pip", { activeHours: { ...activeHours, from: "07:15" } });
+  assert.equal(entry.nextAt, now + 15 * 60_000);
+  ws.proactive.setBot("pip", { activeHours: { ...activeHours, enabled: false } });
+  assert.equal(entry.nextAt, now + HOUR);
+  assert.equal(ws.proactive.view("pip").checkStatus.nextAt, entry.nextAt);
 });
 
 test("first eligible tick after quiet hours sweeps even with a recent manual read", (t) => {
@@ -184,12 +475,13 @@ test("the gate wakes the bot once per signal, sweeps on its clock, and keeps qui
   ws.state.proactive.bots.pip.people.owner.pings = 3;
   ws.state.proactive.bots.pip.people.owner.lastSweepAt = 0;
   await go();
-  assert.equal(seen.prompts.length, 3, "the day's cap holds it");
+  assert.equal(seen.prompts.length, 4, "the day's cap does not hold back the sweep");
+  assert.equal(ws.proactive.view("pip").pings, 3);
 
   ws.state.proactive.bots.pip.people.owner.pings = 0;
   ws.setPreferences({ notifications: { quietHours: { enabled: true, from: "00:00", to: "23:59" } } });
   await go();
-  assert.equal(seen.prompts.length, 3, "quiet hours hold it");
+  assert.equal(seen.prompts.length, 4, "quiet hours hold it");
 });
 
 test("a quiet local check leaves an unresolved signal for one scheduled account sweep, without waking other bots early", async (t) => {
@@ -312,7 +604,7 @@ test("the single-bot setting of an earlier version becomes that bot's, with its 
   });
   assert.deepEqual(ws.state.settings.proactive, {
     enabled: true,
-    bots: { scout: { enabled: true, setUp: true, every: 15, sweepHours: 6, maxPerDay: 10, deliver: "feed", watch: ["runs"], instructions: "", people: { owner: { on: true, notify: true } } } },
+    bots: { scout: { enabled: true, setUp: true, every: 15, sweepHours: 6, maxPerDay: 10, activeHours: { enabled: false, from: "07:00", to: "22:00" }, deliver: "feed", watch: ["runs"], instructions: "", people: { owner: { on: true, notify: true } } } },
   });
   assert.equal(ws.proactive.view("scout").instructions, "Be brief.", "its rules moved into PROACTIVE_PREFERENCES.md");
   assert.equal(ws.state.proactive.botId, undefined);

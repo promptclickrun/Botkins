@@ -216,10 +216,16 @@ test("one bot looks out for several people: each has their own routine, gate sta
   gates.m_avery.pings = 3;
   failedRun(ws, "a2", chatOf(ws, "pip", "m_avery"), "Avery backups");
   failedRun(ws, "o2", chatOf(ws, "pip", "owner"), "Owner backups");
+  seen.reply = proposal("Backups need attention.");
   await tick(ws, "pip", "m_avery");
-  assert.equal(seen.prompts.length, 2, "Avery is at the cap for the day");
+  assert.equal(seen.prompts.length, 3, "Avery keeps checking at the cap");
+  assert.equal(gates.m_avery.pings, 3);
+  assert.equal(ws.state.runs.find(r => r.proactive).notify, false);
+  assert.equal(ws.board.items[0]?.spaceId, ws.spaces.forCards("m_avery", "feed").id);
+  assert.equal(ws.proactiveTraces("pip", { topic: "rate_limit" }).length, 0, "a member's status is not in the owner's traces");
   await tick(ws, "pip", "owner");
-  assert.equal(seen.prompts.length, 3, "the owner is not");
+  assert.equal(seen.prompts.length, 4, "the owner is not capped");
+  assert.equal(gates.owner.pings, 2);
 });
 
 test("privacy: an alert built from one person's evidence reaches only that person", async (t) => {
@@ -415,6 +421,8 @@ test("a member is sent the shared settings and only their own entry and activity
   assert.equal(averys.bots.pip.log.length, 1);
   assert.match(averys.bots.pip.log[0].said, /PRIVATE alert words/, "their own log");
   assert.equal(averys.bots.pip.pings, 1);
+  assert.deepEqual(averys.bots.pip.checkStatus, parts.proactive.bots.pip.activity.m_avery.checkStatus);
+  assert.equal(averys.bots.pip.checkStatus.nextAt, ws.proactive.routine("pip", "m_avery").entry.nextAt);
   assert.equal("activity" in averys.bots.pip, false);
   assert.equal("seen" in averys.bots.pip, false);
 

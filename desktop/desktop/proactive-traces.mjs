@@ -31,7 +31,7 @@ const BOT_ID_RE = /^[\w-]{1,80}$/;
 const OPAQUE_ID_RE = /^[a-zA-Z0-9:._-]{1,120}$/;
 const TOOL_NAME_RE = /^[a-zA-Z0-9:._/-]{1,120}$/;
 
-const TRACE_WAKE_REASONS = new Set(["signal", "signals", "context", "review", "sweep", "check", "brief", "scheduled", "manual", "retry"]);
+const TRACE_WAKE_REASONS = new Set(["signal", "signals", "context", "review", "sweep", "check", "brief", "scheduled", "manual", "retry", "geofence"]);
 const TRACE_OUTCOMES = new Set(["alerted", "held", "silenced", "silent", "deferred", "failed"]);
 const TRACE_CANDIDATE_STATUSES = new Set(["selected", "held", "silenced", "deduped", "outranked", "rejected"]);
 const TRACE_VERIFICATION_STATUSES = new Set(["verified", "secondary_lead", "gentle_check", "secondary_only", "unverified", "failed"]);
@@ -41,6 +41,14 @@ const TRACE_FILTER_NAMES = new Set([
   "dedupe",
   "hard_silence",
   "rate_limit",
+  "quiet_hours",
+  "active_hours",
+  "busy",
+  "closing",
+  "inactive",
+  "no_changes",
+  "upkeep_budget",
+  "private_feed",
   "freshness",
   "invalid",
   "ranking",
@@ -570,6 +578,11 @@ export function appendTrace(ws, botId, input, now = Date.now()) {
   if (record.runId && existing.some((entry) => entry.runId === record.runId)) {
     return existing.find((entry) => entry.runId === record.runId);
   }
+  // The in-memory transition cache is cold after a restart. Keep a continuous
+  // quiet period as one trace even when the host restarted in the middle of it.
+  const previous = existing.at(-1);
+  if (input?.firstSkip && previous && !previous.runId && previous.outcome === "deferred" &&
+      previous.filters[0]?.name === record.filters[0]?.name) return previous;
   existing.push(record);
   const serialized = serializeCapped(existing, now);
   writeTracesRaw(ws, botId, serialized);
@@ -608,7 +621,7 @@ function parseInstant(value, endOfDay = false) {
  * or exported), strictly from an owner-authorized Feed card or private owner chat message.
  */
 function resolveAuthorizedCardText(ws, botId, entry) {
-  if (!ws || entry?.outcome !== "alerted" || !entry?.delivery) return "";
+  if (!ws || !entry?.delivery || (entry.outcome !== "alerted" && !(entry.outcome === "silent" && entry.delivery.to === "feed"))) return "";
   if (entry.delivery.itemId) {
     const items = ws.board?.items ?? ws.state?.board ?? [];
     const item = items.find((row) => row && row.id === entry.delivery.itemId && row.botId === botId);

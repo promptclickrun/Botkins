@@ -13,6 +13,7 @@ import { type FetchLike, LinkClient, checkJoin, pair, startJoin } from "../src/l
 import { ALERT, isPaused, logWords, peopleOf, personLine, proactiveBots, proactiveOf, proactiveRules, proactiveStanding, proactiveSummary, recentLog, verificationWarning, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../src/features/bots/proactive";
 import type { ProactiveBot, ProactivePart } from "../src/link/types";
 import { isBudgetHold } from "../../desktop/src/shared/proactiveLog";
+import { ACTIVE_HOURS_DEFAULT, activeHoursOf, activeHoursPatch, activeHoursWords, ALERT_CAP_NOTE, alertsTodayWords, CHECK_NOW_OUTSIDE, checkNowState, checkStatusOf, checkStatusWords, daysWords, inActiveHours, toggleDay } from "../src/features/bots/proactive";
 
 const OWNER = { id: "owner", manages: true };
 
@@ -215,6 +216,7 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
     const patId = idOf("Pat");
     await until(() => Array.isArray(sam.parts.bots) && !!sam.parts.proactive && !!pat.parts.proactive, "the members' parts");
     assert.ok(ownerParts.meta.capabilities.includes("proactive-team-v1"));
+    assert.ok(ownerParts.meta.capabilities.includes("proactive-active-hours-v1"));
     assert.ok(ownerParts.meta.capabilities.includes("upkeep-v1"));
     for (const upkeepLimit of [0, 1.25, null]) {
       await owner.call("setBotLearning", "bot-mira", { upkeepLimit });
@@ -263,6 +265,13 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
     assert.deepEqual(mira().people[patId], { on: true, notify: true });
     await assert.rejects(pat.client.call("setBotProactive", "bot-mira", { people: { owner: { on: false } } }), /only your own/);
     await assert.rejects(pat.client.call("setBotProactive", "bot-mira", { every: 15 }), /can't change this bot's Proactive settings/);
+    const activeHours = { enabled: true, from: "22:00", to: "06:00", days: [1, 5] };
+    await assert.rejects(pat.client.call("setBotProactive", "bot-mira", { activeHours }), /can't change this bot's Proactive settings/);
+    await assert.rejects(owner.call("setBotProactive", "bot-mira", { activeHours: { ...activeHours, days: [] } }), /active hours/);
+    await sam.client.call("setBotProactive", "bot-mira", { activeHours });
+    await until(() => !!pat.parts.proactive?.bots?.["bot-mira"]?.activeHours?.enabled, "shared hours");
+    assert.deepEqual(pat.parts.proactive.bots["bot-mira"].activeHours, activeHours);
+    await owner.call("setBotProactive", "bot-mira", { activeHours: { ...activeHours, enabled: false } });
     await assert.rejects(pat.client.call("setBotProactive", "bot-patch", { people: { [patId]: { on: true } } }), /isn't available to your team role/);
     await pat.client.call("setBotProactive", "bot-mira", { people: { [patId]: { on: false } } });
     assert.equal(mira().people[patId].on, false, "they opt out");
@@ -396,4 +405,94 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
     await link.stop();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Active hours and the next check ("proactive-active-hours-v1"): desktop/src/shared/proactiveHours.ts, read by both apps.
+const at = (iso: string) => Date.parse(iso);
+
+test("active hours are read tolerantly: missing or odd is off from 07:00 to 22:00, every day", () => {
+  assert.deepEqual(ACTIVE_HOURS_DEFAULT, { enabled: false, from: "07:00", to: "22:00" });
+  assert.deepEqual(activeHoursOf(undefined), ACTIVE_HOURS_DEFAULT, "an older computer sends none");
+  assert.deepEqual(activeHoursOf({ enabled: "yes", from: "7:00", to: "25:00", days: "weekdays" }), ACTIVE_HOURS_DEFAULT);
+  assert.deepEqual(activeHoursOf({ enabled: true, from: "09:30", to: "17:00", days: [5, 1, 1, 9, 3] }), { enabled: true, from: "09:30", to: "17:00", days: [1, 3, 5] });
+  assert.deepEqual(activeHoursOf({ enabled: true, from: "09:30", to: "17:00", days: [0, 1, 2, 3, 4, 5, 6] }), { enabled: true, from: "09:30", to: "17:00" }, "every day is no list");
+  assert.deepEqual(activeHoursOf({ enabled: true, from: "09:30", to: "17:00", days: [] }).days, undefined);
+  // proactiveOf keeps what it doesn't read itself, so the page sees activeHours and checkStatus.
+  const read = proactiveOf({ enabled: true, activeHours: { enabled: true, from: "08:00", to: "18:00" }, checkStatus: { zone: "UTC", nextAt: 1 } });
+  assert.deepEqual([read.activeHours, read.checkStatus], [{ enabled: true, from: "08:00", to: "18:00" }, { zone: "UTC", nextAt: 1 }]);
+});
+
+test("a change to active hours sends the whole setting, strict and distinct HH:MM, every day without days", () => {
+  const off = activeHoursOf(undefined);
+  assert.deepEqual(activeHoursPatch(off, { enabled: true }), { activeHours: { enabled: true, from: "07:00", to: "22:00" } });
+  assert.deepEqual(activeHoursPatch({ ...off, enabled: true, days: [1, 2] }, { to: "06:00" }), { activeHours: { enabled: true, from: "07:00", to: "06:00", days: [1, 2] } });
+  assert.deepEqual(activeHoursPatch({ ...off, days: [1, 2] }, { days: undefined }), { activeHours: { enabled: false, from: "07:00", to: "22:00" } }, "every day drops the list");
+  assert.deepEqual(activeHoursPatch(off, { to: "07:00" }), { error: "Choose different start and end times." });
+  assert.deepEqual(activeHoursPatch(off, { from: "7:5" }), { error: "Choose a start and an end time." });
+  // The day picker: all seven is every day, and the last open day stays.
+  assert.deepEqual(toggleDay(undefined, 0), [1, 2, 3, 4, 5, 6]);
+  assert.equal(toggleDay([1, 2, 3, 4, 5, 6], 0), undefined);
+  assert.deepEqual(toggleDay([3], 3), [3]);
+  assert.deepEqual([daysWords(undefined), daysWords([1, 2, 3, 4, 5]), daysWords([0, 6]), daysWords([5]), daysWords([1, 3])], ["Every day", "Weekdays", "Weekends", "Fridays", "Mon, Wed"]);
+  assert.equal(activeHoursWords(off), "Off");
+  assert.equal(activeHoursWords({ enabled: true, from: "22:00", to: "06:00", days: [5] }), "22:00 to 06:00 next day · Fridays");
+});
+
+test("inside active hours: start inclusive, end exclusive, an overnight window belongs to the day it opens", () => {
+  const day = { enabled: true, from: "09:00", to: "17:00" };
+  assert.equal(inActiveHours(day, at("2024-01-05T09:00:00Z"), "UTC"), true);
+  assert.equal(inActiveHours(day, at("2024-01-05T17:00:00Z"), "UTC"), false);
+  assert.equal(inActiveHours(day, at("2024-01-05T14:30:00Z"), "America/New_York"), true, "09:30 in New York");
+  assert.equal(inActiveHours(day, at("2024-01-05T20:30:00Z"), "America/New_York"), true, "15:30 in New York");
+  assert.equal(inActiveHours(day, at("2024-01-05T22:30:00Z"), "America/New_York"), false, "17:30 in New York");
+  // Friday 22:00 to 06:00 (2024-01-05 is a Friday) includes early Saturday, but not Saturday night.
+  const friday = { enabled: true, from: "22:00", to: "06:00", days: [5] };
+  assert.equal(inActiveHours(friday, at("2024-01-05T22:00:00Z"), "UTC"), true);
+  assert.equal(inActiveHours(friday, at("2024-01-06T03:00:00Z"), "UTC"), true);
+  assert.equal(inActiveHours(friday, at("2024-01-06T06:00:00Z"), "UTC"), false);
+  assert.equal(inActiveHours(friday, at("2024-01-06T23:00:00Z"), "UTC"), false);
+  assert.equal(inActiveHours(friday, at("2024-01-05T03:00:00Z"), "UTC"), false, "early Friday belongs to Thursday's window");
+  // Off, an unknown zone or a missing status never blocks on the client: the host's `paused` decides.
+  assert.equal(inActiveHours({ ...day, enabled: false }, at("2024-01-05T03:00:00Z"), "UTC"), true);
+  assert.equal(inActiveHours(day, at("2024-01-05T03:00:00Z"), "Mars/Olympus"), true);
+  assert.equal(inActiveHours(day, at("2024-01-05T03:00:00Z"), undefined), true);
+});
+
+test("the next check in the computer's zone, with the weekday when it is another day, and why it waits", () => {
+  const now = at("2024-01-05T14:00:00Z");
+  assert.equal(checkStatusOf(undefined), undefined, "an older computer sends no status");
+  assert.equal(checkStatusOf({ nextAt: 1 }), undefined, "no zone, no status");
+  assert.deepEqual(checkStatusOf({ zone: "UTC", nextAt: "soon", paused: "napping" }), { zone: "UTC" });
+  assert.deepEqual(checkStatusWords(checkStatusOf({ zone: "UTC", nextAt: at("2024-01-05T14:30:00Z") }), now), { title: "Next check", time: "14:30", line: "Next check 14:30" });
+  assert.equal(checkStatusWords({ zone: "America/New_York", nextAt: at("2024-01-05T14:30:00Z") }, now)?.line, "Next check 09:30");
+  assert.deepEqual(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-06T07:00:00Z"), paused: "active_hours" }, now), { title: "Paused until", time: "Sat 07:00", reason: "outside active hours", line: "Paused until Sat 07:00 (outside active hours)" });
+  assert.equal(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-05T22:00:00Z"), paused: "quiet_hours" }, now)?.line, "Paused until 22:00 (quiet hours)");
+  assert.equal(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-05T14:05:00Z"), paused: "busy" }, now)?.line, "Paused until 14:05 (a check is running)");
+  assert.equal(checkStatusWords({ zone: "UTC", paused: "off" }, now)?.line, "Paused (turned off)", "no nextAt when nothing can be scheduled");
+  const budget = checkStatusOf({ zone: "UTC", paused: "upkeep_budget", nextAt: at("2024-01-06T00:00:00Z") });
+  assert.equal(checkStatusWords(budget, now)?.line, "Paused until Sat 00:00 (daily upkeep limit)");
+  assert.equal(checkNowState("on", undefined, budget, now).enabled, false);
+  assert.equal(checkStatusWords({ zone: "UTC" }, now)?.line, "No check scheduled");
+  // Viewed from another zone, the time says whose clock it is.
+  assert.equal(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-05T14:30:00Z") }, now, "America/New_York")?.line, "Next check 14:30 UTC");
+  assert.equal(checkStatusWords({ zone: "UTC", nextAt: at("2024-01-05T14:30:00Z") }, now, "UTC")?.line, "Next check 14:30");
+});
+
+test("alerts today against the limit, and Check now outside active hours", () => {
+  assert.deepEqual(alertsTodayWords(2, 6), { value: "2 of 6", line: "Alerts today: 2 of 6", capped: false, note: undefined });
+  assert.deepEqual(alertsTodayWords(undefined, 6).value, "0 of 6", "an older computer may leave pings out");
+  const capped = alertsTodayWords(6, 6);
+  assert.equal(capped.capped, true);
+  assert.equal(capped.note, ALERT_CAP_NOTE);
+  assert.match(ALERT_CAP_NOTE, /Checks continue/);
+  assert.match(ALERT_CAP_NOTE, /without a notification/);
+  const hours = { enabled: true, from: "09:00", to: "17:00" };
+  const inside = at("2024-01-05T10:00:00Z");
+  const outside = at("2024-01-05T20:00:00Z");
+  assert.deepEqual(checkNowState("on", hours, { zone: "UTC" }, inside), { enabled: true });
+  assert.deepEqual(checkNowState("on", hours, { zone: "UTC" }, outside), { enabled: false, note: CHECK_NOW_OUTSIDE });
+  assert.deepEqual(checkNowState("on", undefined, { zone: "UTC", paused: "active_hours" }, inside), { enabled: false, note: CHECK_NOW_OUTSIDE }, "the host's word wins");
+  assert.deepEqual(checkNowState("on", hours, { zone: "UTC", paused: "quiet_hours" }, inside), { enabled: true }, "quiet hours hold the alert, not the check");
+  assert.deepEqual(checkNowState("on", undefined, undefined, outside), { enabled: true }, "an older computer: as before");
+  assert.deepEqual(checkNowState("mine-off", undefined, undefined, inside), { enabled: false });
 });

@@ -2706,7 +2706,7 @@ export type ProactiveAlert = { runId: string; offer?: string; chosen?: "take" | 
  * "proactive-team-v1": `setUp` says its setup steps were finished (until then it never wakes), and `people` holds each
  * person's own entry, by "owner" or a member's id.
  */
-export type ProactiveBotSettings = { enabled: boolean; pausedBy?: "owner"; setUp?: boolean; every: number; sweepHours: number; maxPerDay: number; deliver: "chat" | "feed"; watch: ProactiveWatch[]; instructions: string; people?: Record<string, ProactivePerson> };
+export type ProactiveBotSettings = { enabled: boolean; pausedBy?: "owner"; setUp?: boolean; every: number; sweepHours: number; maxPerDay: number; deliver: "chat" | "feed"; watch: ProactiveWatch[]; instructions: string; people?: Record<string, ProactivePerson>; /** When it may check, in the computer's Proactive time zone ("proactive-active-hours-v1"). Missing is off. */ activeHours?: ProactiveActiveHours };
 /** A change to a bot's agent: only what it names. In `people` an entry changes what it names, and null takes that person out. */
 export type ProactivePatch = Partial<Omit<ProactiveBotSettings, "people" | "pausedBy">> & { people?: Record<string, Partial<ProactivePerson> | null> };
 /**
@@ -2727,12 +2727,16 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   day?: string;
   log?: ProactiveLog[];
   nextReviewAt?: number;
+  /** This person's next check and the zone `pings` counts in ("proactive-active-hours-v1"). */
+  checkStatus?: ProactiveCheckStatus;
   learning?: { rated: number; preferred: string[]; retired: string[];
     evaluation?: { trained: number; tested: number; baseline: number; previous: number; challenger: number; promoted: boolean };
   };
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
 export type ProactiveLog = import("../../../desktop/src/shared/proactiveLog").ProactiveLog;
+export type ProactiveActiveHours = import("../../../desktop/src/shared/proactiveHours").ProactiveActiveHours;
+export type ProactiveCheckStatus = import("../../../desktop/src/shared/proactiveHours").ProactiveCheckStatus;
 export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
 export type ProactiveTraceVerification = {
   status?: string;
@@ -2772,7 +2776,7 @@ export type ProactiveTrace = {
   updatedAt: string;
   runId: string;
   person: string;
-  wakeReason: "signal" | "signals" | "sweep" | "check" | "context" | "review" | "scheduled" | "manual" | "retry";
+  wakeReason: "signal" | "signals" | "sweep" | "check" | "brief" | "context" | "review" | "scheduled" | "manual" | "retry" | "geofence";
   sources: ProactiveTraceSource[];
   candidates: ProactiveTraceCandidate[];
   filters: ProactiveTraceFilter[];

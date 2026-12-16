@@ -654,6 +654,12 @@ The bot chooses topics and sources and orders suggestions by usefulness. The hos
 
 Existing `reactToMessage` and `boardAct` calls handle feedback at the delivery site. The host links the delivery to its run and uses only the intended recipient's thumbs. A changed rating replaces the previous label. A neutral chat reaction or a removed Feed vote clears it. A shared Feed receives personal suggestions through a private chat instead. Forgetting the bot's proactive settings clears its learning state.
 
+### Active hours and alert limits (`proactive-active-hours-v1`)
+
+`setBotProactive` accepts a shared `activeHours` setting: `{ enabled, from, to, days? }`. The two times are distinct 24-hour `HH:MM` values in the computer's Proactive time zone. The start is inclusive and the end exclusive. `days` lists opening weekdays (0 is Sunday, 6 is Saturday). Omit it for every day. A Friday 22:00 to 06:00 window includes early Saturday. The default is off. Older clients can omit the setting without changing it. Only offer edits on hosts advertising this capability.
+
+The recipient's activity includes `checkStatus: { zone, nextAt?, paused? }`. `nextAt` is the next eligible check in Unix milliseconds. `paused` is `active_hours`, `quiet_hours`, `busy`, `upkeep_budget` or `off`. When no check can be scheduled, omit `nextAt`. `pings` counts today's alerts in `zone`. Reaching `maxPerDay` does not pause checks. Additional checks use the existing upkeep budget. Findings go to a private Feed without a notification or stay held if delivery would not be private.
+
 ### Several people, setup and offers (`proactive-team-v1`)
 
 A bot looks out for several people. What they share is the bot's: `enabled`, `every`, `sweepHours`, `maxPerDay`, `deliver`, `watch`, `instructions`, and `setUp`. Each person has an entry of their own in `people: { [personId | "owner"]: { on, notify } }`. Each person gets their own check with only what they may see, their own managed routine ("<Bot> looks out for <person>"), their own gate state and their own delivery.
