@@ -28,6 +28,11 @@ import { botkinsContexts } from "../../../harness/botkins-context.mjs";
 import { botkinsSessions } from "../../../harness/botkins-sessions.mjs";
 import { isDeepStrictEqual } from "node:util";
 
+async function nativeGoal(api, sessionID, location) {
+  const { output } = await api.post("/api/rpc/opencode.goal/get", { input: { sessionID } }, location);
+  return output;
+}
+
 // Load Pi's reader while the person writes or the engine starts. The module
 // is shared by all sessions. Only projectContext reads the files, on each turn.
 function warmProjectReader() {
@@ -215,9 +220,8 @@ export class BotkinsSession extends OpenCodeSession {
     if (message.goal && !prompt.includes(message.goal.objective)) throw new Error("A plugin changed the goal. Review the objective before starting it again.");
     return { block: false, message: { ...message, prompt } };
   }
-  async readGoal(api) {
-    const { output } = await api.post("/api/rpc/opencode.goal/get", { input: { sessionID: this.sessionId } }, this.location);
-    return output;
+  readGoal(api) {
+    return nativeGoal(api, this.sessionId, this.location);
   }
   async postInitial(api, sessionId, message) {
     if (!message.goal) return super.postInitial(api, sessionId, message);
@@ -228,11 +232,11 @@ export class BotkinsSession extends OpenCodeSession {
     // Keep the normal turn context (including project catch-up and prompt hooks) outside the
     // persistent objective. Only the native command schedules execution and its reviewer.
     const { text } = this.promptPayload(message, { includeLost: true, includePlan: true });
-    if (this.stopRequested || this.closed) return {};
+    if (this.stopRequested || this.closed) return null;
     const { data } = await api.post(path + "/synthetic", { text, metadata: {}, resume: false });
     if (this.stopRequested || this.closed) {
       await api.delete(path + "/inbox/" + encodeURIComponent(data.id));
-      return {};
+      return null;
     }
     this.turn.goal = message.goal;
     // A very short execution can finish before the command request returns (it has no response body).
@@ -249,14 +253,50 @@ export class BotkinsSession extends OpenCodeSession {
     }
     return { data };
   }
-  async endGoal(clear = false) {
+  async finishExecution(turn) {
+    if (!turn.goal || this.stopRequested || this.closed) return super.finishExecution(turn);
+    if (turn.stopReason === "interrupted") {
+      try { await this.endGoal(); }
+      catch (error) { turn.reject(error); return; }
+      return super.finishExecution(turn);
+    }
+    // A native "wait" ends this execution, not the goal. Keep the same turn, tool bridge and
+    // watchdog until a background shell wakes the session and its reviewer returns a verdict.
+    try {
+      await turn.goalPost;
+      const api = await this.provider.serverIfRunning();
+      if (this.turn !== turn || turn.ended || turn.endingGoal) return;
+      if (!api) throw new Error("The goal session stopped.");
+      const goal = await this.readGoal(api);
+      if (this.turn !== turn || turn.ended || turn.endingGoal) return;
+      if (goal?.objective !== turn.goal.objective) throw new Error("This goal changed. Reopen it to see the latest version.");
+      if (goal.status === "active") return;
+      if (goal.status !== "paused" && goal.status !== "complete") throw new Error("The goal ended without a verdict. Review it before resuming.");
+      turn.goal.update(goal.status, this.scrubOutput(goal.reason ?? ""));
+      super.finishExecution(turn);
+    } catch (error) {
+      if (this.turn === turn && !turn.ended) turn.reject(error);
+    }
+  }
+  async endGoal() {
     const turn = this.turn;
     if (!turn?.goalPost) return;
-    await turn.goalPost;
-    if (this.turn !== turn) return;
-    const api = await this.provider.serverIfRunning();
-    if (!api || this.turn !== turn) return;
-    await api.post(`/api/session/${this.sessionId}/command`, { name: "goal", text: clear ? "clear" : "pause" });
+    if (turn.endingGoal) return turn.endingGoal;
+    turn.endingGoal = (async () => {
+      await turn.goalPost;
+      const api = await this.provider.serverIfRunning();
+      if (!api || this.turn !== turn) return;
+      const goal = await this.readGoal(api);
+      if (this.turn === turn && goal?.status === "active" && goal.objective === turn.goal.objective) {
+        await api.post(`/api/session/${this.sessionId}/command`, { name: "goal", text: "pause" });
+      }
+    })();
+    try {
+      await turn.endingGoal;
+    } catch (error) {
+      delete turn.endingGoal;
+      throw error;
+    }
   }
   async prepareSteer(message) {
     const hooked = await userPromptHook(this, message.prompt);
@@ -346,7 +386,14 @@ export class BotkinsSession extends OpenCodeSession {
     })();
   }
   async interrupt() {
+    const turn = this.turn;
+    if (turn?.goal) {
+      try { await this.endGoal(); }
+      catch (error) { console.warn("Pausing the interrupted goal:", this.scrubOutput(error.message)); }
+    }
     await Promise.all([this.cancelSteers(), super.interrupt()]);
+    // Interrupting an idle session (waiting for a background task) sends no ending event.
+    if (turn?.goal && this.turn === turn && this.stopRequested && !turn.ended) super.finishExecution(turn);
   }
   async formatFailure(raw) {
     const said = this.provider.say(raw);
@@ -879,14 +926,6 @@ export class BotkinsSession extends OpenCodeSession {
         steeringTurn = this.turn;
         onReady?.(orderedSteering(deliver));
       });
-      if (message.goal && !this.stopRequested && !this.closed) {
-        // Reconcile even after a lost event stream. An ordinary reply never implies success.
-        const goal = await this.readGoal(await this.provider.server());
-        if (goal?.objective !== message.goal.objective || !["complete", "paused"].includes(goal.status)) {
-          throw new Error("The goal ended without a verdict. Review it before resuming.");
-        }
-        message.goal.update(goal.status, this.scrubOutput(goal.reason ?? ""));
-      }
       this.cacheReady = this.provider.cacheWarming && !!reply?.text;
       return reply;
     } catch (error) {
@@ -952,13 +991,6 @@ export class BotkinsSession extends OpenCodeSession {
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Botkins legacy. */
   received(event) {
     const { type, data } = event;
-    if (type === "rpc.opencode.goal.changed" && data.sessionID === this.sessionId) {
-      const goal = this.turn?.goal;
-      if (goal && data.goal?.objective === goal.objective && ["paused", "complete"].includes(data.goal.status)) {
-        goal.update(data.goal.status, this.scrubOutput(data.goal.reason ?? ""));
-      }
-      return;
-    }
     if (type === "session.inbox.delivered" && data.sessionID === this.sessionId && this.turn && data.inboxID) {
       (this.turn.deliveredSteers ??= new Set()).add(data.inboxID);
     }
@@ -1349,6 +1381,8 @@ export class BotkinsEngine extends OpenCodeProvider {
     if (!ref) return;
     const api = await this.server();
     try {
+      const { data } = await api.get(`/api/session/${ref}`);
+      if (!(await nativeGoal(api, ref, data.location))) return;
       await api.post(`/api/session/${ref}/command`, { name: "goal", text: "clear" });
     } catch (error) {
       if (error.status !== 404 || error.tag !== "SessionNotFoundError") throw error;

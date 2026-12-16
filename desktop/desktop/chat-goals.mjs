@@ -71,7 +71,7 @@ export async function changeGoal(ws, chat, input, options = {}) {
   if (task && previous?.status === "active" && task.run.goalRevision === previous.revision) {
     task.endingGoal = true;
     try {
-      await task.session?.endGoal?.(action === "stop");
+      await task.session?.endGoal?.();
       if (ws.active.get(chat.id) !== task || !settleGoal(chat, task.run)) throw stale();
       previous = chat.chatGoal;
       await ws.stop(chat.id);
@@ -82,11 +82,10 @@ export async function changeGoal(ws, chat, input, options = {}) {
     if (ws.chat(chat.id) !== chat || chat.chatGoal !== previous) throw stale();
   }
   if (action === "stop") {
-    if (!task || task.run.goalRevision !== expected) {
-      const sessionId = previous.agent ? memberSessionId(chat, previous.agent.botId) : chat.sessionId ?? chat.id;
-      await ws.providers.byId.get("botkins")?.mainEngine?.clearGoal(sessionId);
-      if (ws.chat(chat.id) !== chat || chat.chatGoal !== previous) throw stale();
-    }
+    const holder = previous.agent ? chat.members?.[previous.agent.botId] : chat;
+    const sessionId = holder?.sessions?.botkins?.ref || (previous.agent ? memberSessionId(chat, previous.agent.botId) : chat.sessionId ?? chat.id);
+    await ws.providers.byId.get("botkins")?.mainEngine?.clearGoal(sessionId);
+    if (ws.chat(chat.id) !== chat || chat.chatGoal !== previous) throw stale();
     delete chat.chatGoal;
     ws.save();
     return;

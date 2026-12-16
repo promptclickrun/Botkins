@@ -217,6 +217,10 @@ export class OpenCodeSession extends ProviderSession {
   postInitial(api, sessionId, message) {
     return api.post("/api/session/" + sessionId + "/prompt", this.promptPayload(message, { includeLost: true, includePlan: true }));
   }
+  finishExecution(turn) {
+    turn.ended = true;
+    turn.resolve();
+  }
   /** Runs prompt hooks before a mid-turn steer (overridden by BotkinsSession). */
   async prepareSteer(message) {
     return { message, block: false };
@@ -670,9 +674,9 @@ export class OpenCodeSession extends ProviderSession {
         onDead: (error) => turn.reject(error),
       });
       try {
-        let data;
+        let admitted;
         try {
-          ({ data } = await this.postInitial(api, sessionId, initialMessage));
+          admitted = await this.postInitial(api, sessionId, initialMessage);
         } catch (error) {
           if (!(this.reusedWarm && (error?.status === 404 || missingConversation(error)) && this.recoverMissingSession)) throw error;
           sessionId = await this.recoverMissingSession();
@@ -681,13 +685,18 @@ export class OpenCodeSession extends ProviderSession {
             turn.ended = true;
             return { text: "" };
           }
-          ({ data } = await this.postInitial(api, sessionId, initialMessage));
+          admitted = await this.postInitial(api, sessionId, initialMessage);
+        }
+        // Cancelled before scheduling: an idle engine will never emit an execution ending.
+        if (admitted === null) {
+          turn.ended = true;
+          return { text: "" };
         }
         // Only an ending that comes after the message was handed over is this turn's.
         turn.posted = true;
         this.lost = "";
         // The message's id is the fork boundary (see OpenCodeProvider.forkSession).
-        this.emit("user.message", {}, data?.id);
+        this.emit("user.message", {}, admitted.data?.id);
         onReady?.(async (next, allowed) => {
           if (this.turn !== turn || turn.ended || this.stopRequested || this.closed) return false;
           const steered = await this.prepareSteer(next);
@@ -700,8 +709,7 @@ export class OpenCodeSession extends ProviderSession {
             turn.pendingSteers = Math.max(0, (turn.pendingSteers ?? 1) - 1);
             if (!turn.pendingSteers && turn.endedWhileSteering && !turn.ended) {
               turn.stopReason = "end_turn";
-              turn.ended = true;
-              turn.resolve();
+              this.finishExecution(turn);
             }
           };
           try {
@@ -782,8 +790,8 @@ export class OpenCodeSession extends ProviderSession {
     });
     if (this.turn !== turn || !turn.posted) return;
     if (!info?.time?.idle || info.time.idle < turn.started) return info?.id === this.sessionId;
-    turn.ended = true;
     if (info.outcome === "failed") {
+      turn.ended = true;
       void this.formatFailure(turn.failure).then((err) => turn.reject(Object.assign(err, { _formatted: true })));
       return;
     }
@@ -793,7 +801,7 @@ export class OpenCodeSession extends ProviderSession {
     if (this.turn !== turn) return;
     if (text.length) turn.text = text;
     if (!turn.reportedContext && latest?.tokens) this.reportContext(latest.tokens);
-    turn.resolve();
+    this.finishExecution(turn);
   }
   /** One event from OpenCode's stream for this session, or for a helper session it started. */
   received(event) {
@@ -939,8 +947,7 @@ export class OpenCodeSession extends ProviderSession {
           return;
         }
         turn.stopReason = type === "session.execution.interrupted" ? "interrupted" : "end_turn";
-        turn.ended = true;
-        turn.resolve();
+        this.finishExecution(turn);
         return;
     }
   }

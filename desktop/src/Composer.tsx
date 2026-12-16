@@ -404,7 +404,7 @@ export default function Composer({
     if (goal && /^\/goal(?:\s|$)/i.test(draft.trim())) {
       if (goal.update) return goal.update();
       if (!goal.open) return setAttachError("Goals aren’t available in this chat.");
-      if (draft.trim().toLowerCase() === "/goal") {
+      if (/^\/goal(?:\s+(?:clear|stop))?$/i.test(draft.trim())) {
         change("");
         return goal.open();
       }
