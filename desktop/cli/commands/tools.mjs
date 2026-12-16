@@ -655,7 +655,7 @@ export const tools = {
         },
       },
       "forget-approvals": {
-        summary: "Forget saved tool approvals and cross-host Teamwork permissions",
+        summary: "Forget saved tool approvals",
         usage: "botkins tools forget-approvals [--chat <id>]",
         options: { chat: { type: "string", value: "id", about: "Only this chat's (every chat's without it)" } },
         async run(context) {

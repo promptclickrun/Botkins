@@ -393,6 +393,61 @@ test("the window an agent reports in a turn is listed for the session's model af
   assert.equal("contextWindow" in list.find((m) => m.id === "sonnet"), false, "a model that has not run has none");
 });
 
+test("a paired dispatch to an ACP bot honors the destination's denial of a tool request", async t => {
+  const { dir, provider } = setup(t, async turn => {
+    const { outcome } = await turn.ask({ toolCall: { toolCallId: "read", title: "Read the build log", kind: "read" },
+      options: [{ optionId: "yes", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }] });
+    turn.say("Decision: " + outcome.optionId);
+  });
+  const copilot = new CopilotProvider({ connect: fakeClient().client });
+  t.after(() => copilot.stop());
+  const ws = new Workspace(join(dir, "data"), new Providers([copilot, provider]), () => {});
+  t.after(() => ws.close());
+  ws.setPreferences({ harness: "provider", approval: "ask" });
+  await ws.setProviderEnabled("fake", true);
+  ws.bot("scout").model = { provider: "fake", model: "sonnet" };
+  const peer = { profileId: "owner", serverId: "left", serverKey: "left-key", name: "Laptop",
+    targetId: "right", targetKey: "right-key", targetName: "Desktop", verify: async () => {} };
+  const body = { id: crypto.randomUUID(), sourceBotId: "pip", sourceBotName: "Pip", targetBotId: "scout", message: "Check the log", createdAt: Date.now() };
+  const requests = [];
+  ws.events.on("request", request => {
+    requests.push(request.title);
+    ws.interactions.respond(request.id, { action: "deny" });
+  });
+  await ws.hostDispatch.receive(peer, "submit", body);
+  const [task] = ws.hostDispatch.live.values();
+  await task.done;
+  assert.deepEqual(requests, ["Read the build log"]);
+  assert.deepEqual(await ws.hostDispatch.receive(peer, "status", body), { status: "answered", reply: "Decision: no" });
+});
+
+test("a missing ACP executable on the first send reports startup failure without exposing provider details", async t => {
+  const { dir, provider } = setup(t, () => {});
+  // Exercise the real lazy connection: openSession succeeds and send looks for the executable.
+  provider.spawn = undefined;
+  provider.locate = async () => null;
+  provider.name = "Fake /private/path --private-input";
+  const copilot = new CopilotProvider({ connect: fakeClient().client });
+  t.after(() => copilot.stop());
+  const ws = new Workspace(join(dir, "data"), new Providers([copilot, provider]), () => {});
+  t.after(() => ws.close());
+  ws.setPreferences({ harness: "provider" });
+  await ws.setProviderEnabled("fake", true);
+  ws.bot("scout").model = { provider: "fake", model: "sonnet" };
+  const peer = { profileId: "owner", serverId: "left", serverKey: "left-key", name: "Laptop",
+    targetId: "right", targetKey: "right-key", targetName: "Desktop", verify: async () => {} };
+  const body = { id: crypto.randomUUID(), sourceBotId: "pip", sourceBotName: "Pip", targetBotId: "scout", message: "Check the log", createdAt: Date.now() };
+  await ws.hostDispatch.receive(peer, "submit", body);
+  const [task] = ws.hostDispatch.live.values();
+  await task.done;
+  assert.ok(task.session, "the destination opened the session before discovering the missing executable");
+  const result = await ws.hostDispatch.receive(peer, "status", body);
+  assert.equal(result.status, "failed");
+  assert.match(result.error, /ACP agent.*start/);
+  assert.doesNotMatch(result.error, /private|fake|\n|--/i);
+  assert.deepEqual(await ws.hostDispatch.receive(peer, "submit", body), result);
+});
+
 test("a usage update without a size lists no window", async (t) => {
   const { provider } = setup(t, async (turn) => {
     turn.update({ sessionUpdate: "usage_update", used: 1800 });

@@ -119,7 +119,8 @@ export class Interactions {
       throw new Error("This execution stage already has a response group.");
     const previous = [...this.interrupted.values()].find(matches);
     if (previous && (previous.expiresAt <= Date.now() || previous.botId !== chat.botId)) throw new Error("The saved group is no longer valid.");
-    const separate = items.length === 1 || items.some(({ kind, request }) =>
+    // A one-shot dispatch cannot resume a saved response group after restart.
+    const separate = chat.hostDispatch || items.length === 1 || items.some(({ kind, request }) =>
       kind === "question" ? privateQuestion(questionView(request)) || request.signal :
         request.review || request.dispatch || request.credentialGrant || request.otpGrant || request.recipientGrant || (request.kind !== "mcp" && MAC_RECIPIENT_SEND_TOOLS.has(request.toolName)));
     if (separate) {
@@ -284,6 +285,7 @@ export class Interactions {
         view: {
           botId: chat.botId,
           ...view,
+          ...(chat.hostDispatch && { ownerOnly: true }),
           ...(view.group && { group: { ...view.group, groupId: id } }),
           // When it was raised: reminders (desktop/reminders.mjs) and the Proactive agent wait this long before they speak of it.
           time: previous?.time ?? Date.now(),
@@ -299,7 +301,8 @@ export class Interactions {
         },
       });
       const entry = this.entries.get(id);
-      if (detachAfter) {
+      // A dispatch transcript cannot accept a new turn. Keep its question with the live request.
+      if (detachAfter && !chat.hostDispatch) {
         entry.detachTimer = setTimeout(() => this.detach(id), detachAfter);
         entry.detachTimer.unref?.();
       }
@@ -366,8 +369,10 @@ export class Interactions {
       this.ws.save();
       return;
     }
-    if (view.dispatch && (person !== "owner" || (!human && answer.action !== "cancel")))
+    if ((view.dispatch || entry.chat.hostDispatch || view.credentialGrant) && (person !== "owner" || (!human && answer.action !== "cancel")))
       throw new Error("Only the destination owner can answer this dispatch request.");
+    if (view.credentialGrant && !view.dispatch && !["approve", "deny", "cancel"].includes(answer.action))
+      throw new Error("This request needs a one-time decision.");
     if (
       view.kind === "permission" &&
       !["approve", "deny", "remember", "cancel"].includes(answer.action) &&

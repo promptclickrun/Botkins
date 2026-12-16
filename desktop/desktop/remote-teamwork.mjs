@@ -1,5 +1,5 @@
-// The source turn waits for Host B's decision and reply. A lost response repeats the same
-// request ID. The only context sent to the other computer is the message shown in its card.
+// The source waits for the other computer's reply. A lost response repeats the same
+// request ID. The only conversation context sent is the teammate's message.
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { globalAccess } from "./access.mjs";
@@ -7,23 +7,38 @@ import { isGroup } from "./groups.mjs";
 import { turnLive } from "./child-work.mjs";
 import { STATUS_WAIT_MS } from "./dispatch-wait.mjs";
 
+export const MAX_DISPATCH_HOPS = 2;
+// A node job has its own grants and never starts a teammate turn.
+export const canForwardAsk = chat => !chat.hostDispatch || chat.dispatchHops < MAX_DISPATCH_HOPS;
+
 export function remoteTeamworkAllowed(ws, bot, chat, run, task) {
   if (!ws.teamworkPeers?.available()) return false;
   const source = ws.state.bots.find(item => item.id === bot.id);
   if (!source || chat.botId !== source.id || ws.state.settings.teamwork === false || source.teamwork === false ||
       source.hidden || (source.createdBy && source.createdBy !== "owner") ||
-      isGroup(chat) || chat.group || chat.helper || chat.hostDispatch || run?.panelId) return false;
+      isGroup(chat) || chat.group || chat.helper || run?.panelId) return false;
+  // Only the verified live view may ask another host or request a node job. The stored
+  // transcript cannot act as a dispatcher, even while another request is running.
+  if (chat.hostDispatch) {
+    const parent = ws.active.get(chat.id);
+    if (parent?.dispatchView !== chat || parent.run !== run || parent.stopped || parent.ended ||
+        !Number.isInteger(chat.dispatchHops) || chat.dispatchHops < 1 || chat.dispatchHops > MAX_DISPATCH_HOPS) return false;
+  }
   // A restricted project's grants name local bots. An identically named bot elsewhere
   // has no project grant. Remote teammates never receive a project folder or transcript.
   if (ws.projects.projectOf(chat) && !globalAccess(ws.state)) return false;
   return ws.turnPeople(chat, task).people.every((person) => person === "owner") && !ws.chatPeople(chat.id).invited.length;
 }
 
-export function requireRemoteTurn(ws, bot, chat, run, task) {
+export function requireRemoteTurn(ws, bot, chat, run, task, options) {
   if (!run || task.stopped || task.ended || task.signal?.aborted || ws.closing || !turnLive(ws, chat, task))
     throw new Error("This turn is no longer active.");
+  if (options?.teammate && !canForwardAsk(chat))
+    throw new Error("This request reached the cross-host limit. Ask a local teammate instead.");
   if (!remoteTeamworkAllowed(ws, bot, chat, run, task))
     throw new Error("Cross-host Teamwork is available in a private owner chat with Teamwork and access enabled.");
+  if (chat.hostDispatch && options?.hostId === chat.sourceHostId)
+    throw new Error("A request cannot go back to the computer that sent it.");
 }
 
 export function normalizeHostId(hostId) {
@@ -47,9 +62,9 @@ export async function peerRoster(peers, hostId) {
  * Discovers versioned capabilities on one or all same-owner hosts.
  * A sleeping or unreachable host is reported as unavailable rather than failing discovery.
  */
-export async function peerCapabilities(peers, hostId) {
+export async function peerCapabilities(peers, hostId, excludeHostId) {
   const target = normalizeHostId(hostId);
-  const hosts = await peers.hosts(true);
+  const hosts = (await peers.hosts(true)).filter(host => host.serverId !== excludeHostId);
   if (target !== undefined) {
     const host = hosts.find((item) => item.serverId === target);
     if (!host) throw new Error("Choose a computer from list_node_hosts.");
@@ -188,10 +203,12 @@ export class OutgoingDispatches {
 }
 
 export async function remoteReply(ws, bot, chat, run, task, entry, message, pin) {
-  requireRemoteTurn(ws, bot, chat, run, task);
   const { hostId } = entry.remote;
+  const check = () => requireRemoteTurn(ws, bot, chat, run, task, { teammate: true, hostId });
+  check();
   const peers = ws.teamworkPeers;
-  const submit = { id: entry.id, sourceBotId: bot.id, sourceBotName: bot.name, targetBotId: entry.botId, message, createdAt: entry.started };
+  const submit = { id: entry.id, sourceBotId: bot.id, sourceBotName: bot.name, targetBotId: entry.botId, message, createdAt: entry.started,
+    hops: chat.hostDispatch ? chat.dispatchHops + 1 : 1 };
   const receipt = { id: entry.id, waitMs: STATUS_WAIT_MS };
   const controller = new AbortController();
   const outgoing = ws.teamwork.outgoing;
@@ -205,10 +222,10 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
   let delay = 0;
   try {
     while (true) {
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       if (delay) await wait(delay, undefined, { signal: controller.signal });
       controller.signal.throwIfAborted();
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       let result;
       const started = performance.now();
       try {
@@ -220,7 +237,7 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
         delay = Math.min(15000, Math.max(1500, delay * 2));
         continue;
       }
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       if (result?.status === "pending" || result?.status === "working") {
         const status = result.status === "pending" ? "waiting" : "working";
         if (entry.status !== status) {
@@ -257,8 +274,9 @@ export async function remoteReply(ws, bot, chat, run, task, entry, message, pin)
  */
 export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, { pollMs = 1000, signal = task.signal, retryOffline = true } = {}) {
   signal?.throwIfAborted();
-  requireRemoteTurn(ws, bot, chat, run, task);
   const { hostId } = entry.remote;
+  const check = () => requireRemoteTurn(ws, bot, chat, run, task, { hostId });
+  check();
   const peers = ws.teamworkPeers;
   const submit = {
     id: entry.id,
@@ -336,7 +354,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
   let delay = 0;
   try {
     while (true) {
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       controller.signal.throwIfAborted();
       if (delay) {
         // A relayed answer wakes the source immediately, even on older nodes.
@@ -347,7 +365,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
         finally { wakeApproval = undefined; }
       }
       controller.signal.throwIfAborted();
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       // The owner answered the node's approval here: send it back (a dismissal ends the job).
       if (answer) {
         if (answer.action === "cancel") throw new Error("The approval was dismissed.");
@@ -365,7 +383,7 @@ export async function remoteJob(ws, bot, chat, run, task, entry, payload, pin, {
         delay = Math.min(15000, Math.max(1500, delay * 2));
         continue;
       }
-      requireRemoteTurn(ws, bot, chat, run, task);
+      check();
       if (result?.status === "pending" && result.ask && typeof result.ask.id === "string" && result.ask.id !== asked) ask(result.ask);
       if (result?.status === "pending" || result?.status === "working") {
         const status = result.status === "pending" ? "waiting" : "working";

@@ -245,7 +245,7 @@ test("acceptance flow: pair fresh empty node, restart, approve list_node_files, 
   assert.equal(node.workspace.nodeHost.view().grants.length, 0);
 });
 
-test("conversation Always allow does not grant node file listing, and a sleeping node shows as unavailable", async (t) => {
+test("paired conversations do not grant node file listing, and a sleeping node shows as unavailable", async (t) => {
   const directory = [];
   const nodeDir = tempDir(t);
   const hostADir = tempDir(t);
@@ -309,11 +309,9 @@ test("conversation Always allow does not grant node file listing, and a sleeping
 
   const chat = hostA.workspace.mainChat("pip");
 
-  // 1. Grant permanent Always allow for cross-host messages from Pip -> Scout on Studio.
-  const msgTurn = hostA.workspace.send(chat, "ask-bot");
-  const msgCard = await until(() => parts.live?.requests?.find((item) => item.dispatch && !item.nodeJob));
-  await owner.call("respond", msgCard.id, { action: "remember" });
-  await msgTurn;
+  // 1. The same-owner conversation needs no grant on Studio.
+  await hostA.workspace.send(chat, "ask-bot");
+  assert.ok(!parts.live?.requests?.some(item => item.dispatch));
   assert.match(hostA.workspace.chat(chat).messages.at(-1).text, /Scout replies: ping/);
 
   // 2. Listing files from the exact same bot (Pip) on the exact same node (Studio) MUST STILL ASK.
@@ -578,13 +576,10 @@ test("full conversion of a 3-bot host (move 1, keep 1, delete 1) over real Teamw
   assert.equal(JSON.stringify(target.workspace.state).includes("DO-NOT-TRANSMIT-SECRET-999"), false);
   assert.equal(source.workspace.vault.entries["aws-prod"].secret, "DO-NOT-TRANSMIT-SECRET-999");
 
-  // Verify kept bot ("scout") is reachable from Mac Studio via cross-host Teamwork,
-  // AND that the paired phone still receives & approves requests after conversion!
+  // The kept bot is still reachable without a dispatch approval after conversion.
   const targetChat = target.workspace.mainChat("pip");
-  const askTurn = target.workspace.send(targetChat, "ask-kept-bot");
-  const askCard = await until(() => phoneParts.live?.requests?.find((r) => r.dispatch && !r.nodeJob));
-  await ownerPhone.call("respond", askCard.id, { action: "approve" });
-  await askTurn;
+  await target.workspace.send(targetChat, "ask-kept-bot");
+  assert.ok(!phoneParts.live?.requests?.some(r => r.dispatch));
   assert.match(target.workspace.chat(targetChat).messages.at(-1).text, /Kept-on-node reply: still there\?/);
 
   // Verify owner-only remote node control from Mac Studio -> Mac Mini Node over real encrypted Teamwork!

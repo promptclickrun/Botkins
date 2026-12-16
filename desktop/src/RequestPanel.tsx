@@ -350,7 +350,9 @@ function ProtectedRequest({
           )}
           {req.credentialGrant && (
             <small className="scred-pin-note">
-              Destination is pinned. Standing approval never fills on a different origin or cross-origin frame, and the secret value never enters the chat.
+              {req.dispatch
+                ? "Destination is pinned. Standing approval never fills on a different origin or cross-origin frame, and the secret value never enters the chat."
+                : "Approval applies only to this request and destination. The secret value never enters the chat."}
             </small>
           )}
           {req.otpGrant && (
@@ -574,7 +576,7 @@ function ProtectedRequest({
           </button>
           {req.kind === "permission" ? (
             <>
-              {req.credentialGrant && (
+              {req.credentialGrant && req.dispatch && (
                 <button
                   type="button"
                   disabled={busy}

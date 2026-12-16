@@ -15,7 +15,7 @@ const { output } = await build({ configLoader: "runner", logLevel: "error", buil
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
 const rows = [];
 try {
-  for (const kind of ["short", "long", "group", "deny", "cancel", "review", "full", "blocked", "proactive", "plan"]) {
+  for (const kind of ["short", "long", "group", "deny", "cancel", "review", "one-use", "full", "blocked", "proactive", "plan"]) {
     const p = await browser.newPage({ viewport: { width: 1230, height: 820 }, reducedMotion: "reduce" });
     p.setDefaultTimeout(3500);
     const r = { kind, errors: [], wakes: 0, calls: [] };
@@ -315,6 +315,7 @@ try {
       const approval = {
         kind: "write",
         title: "Review sample",
+        ...(kind === "one-use" && { credentialGrant: true, ownerOnly: true, remember: false, credentialName: "Sample", destination: "example.test", operation: "Use once" }),
         ...(kind === "review" ? { review: true, detail: "Fixture description. ".repeat(140) } : {}),
       };
       const long = {
@@ -335,7 +336,7 @@ try {
               { kind: "question", request: question },
               { kind: "permission", request: approval },
             ])
-          : kind === "review"
+          : kind === "review" || kind === "one-use"
             ? host.request(chat, task, { ...approval, kind: "permission" })
             : kind === "deny"
               ? host.permission(chat, task, approval)
@@ -378,8 +379,13 @@ try {
         assert.ok(r.reviewed.hit && r.reviewed.inView);
         await shot("reviewed");
       }
-      if (kind === "review" || kind === "deny") {
+      if (kind === "review" || kind === "deny" || kind === "one-use") {
         r.controls = await dialog.locator("button").allTextContents();
+        if (kind === "one-use") {
+          assert.doesNotMatch(r.controls.join(" "), /always|today|remember/i);
+          assert.ok(r.controls.includes("Allow once"));
+          assert.match(await dialog.innerText(), /only to this request and destination/);
+        }
         await dialog
           .getByRole("button", { name: /^Deny|^Decline|^Cancel/ })
           .first()
@@ -425,6 +431,7 @@ try {
       assert.equal(r.wakes, kind === "cancel" ? 0 : 1);
       assert.equal(r.hostReceipts, 1);
       assert.equal(r.pending, 0);
+      if (kind === "one-use") assert.equal(r.answer.action, "deny");
       assert.ok(r.receipt.trim());
       if (r.send) {
         assert.ok(r.send.hit && r.send.inView && r.retained === "true");

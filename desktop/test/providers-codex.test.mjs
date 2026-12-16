@@ -1017,37 +1017,34 @@ test("a tier rejected at turn start falls back once before the prompt is accepte
   assert.deepEqual(sent("turn/start").map((p) => p.serviceTier), ["priority", null]);
 });
 
-test("dispatch isolates Codex environment and excludes configured MCP servers before sending", async t => {
-  const ordinary = turns(({ server, threadId }) => say(server, threadId, "m1", "reply"));
-  let reported = "disabled";
-  let instructions = [];
-  const { provider, sent } = setup(t, (method, params, server) => {
-    if (method === "config/read") return { config: { mcp_servers: { private_crm: {} } } };
-    if (method === "thread/start") return { ...ordinary(method, params, server), instructionSources: instructions };
-    if (method === "mcpServerStatus/list") return { data: [{ name: "private_crm", runtimeStatus: reported, tools: {} }], nextCursor: null };
-    return ordinary(method, params, server);
-  });
-  const make = () => provider.openSession(spec({ hostDispatch: true, sourcesOnly: true, temporary: true }));
-  const session = await make();
-  await session.send({ prompt: "approved" });
-  await session.close({ discard: true });
+test("a same-owner dispatch uses the destination's Codex policy and tool bridge on a fresh thread", async t => {
+  const { dir, provider, sent } = setup(t, turns(async ({ server, threadId }) => {
+    const { url, http_headers } = sent("thread/start")[0].config["mcp_servers." + BRIDGE];
+    const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...http_headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "task_list", arguments: {} } }) });
+    const { result } = await response.json();
+    say(server, threadId, "m1", result.content[0].text);
+  }));
+  const ws = new Workspace(join(dir, "data"), new Providers([provider]), () => {});
+  t.after(() => ws.close());
+  ws.setPreferences({ harness: "provider", approval: "ask" });
+  ws.bot("scout").model = { provider: "codex", model: "gpt-x" };
+  ws.tasks.save({ title: "Review Studio", botId: "scout", status: "later" });
+  const peer = { profileId: "owner", serverId: "left", serverKey: "left-key", name: "Laptop",
+    targetId: "right", targetKey: "right-key", targetName: "Desktop", verify: async () => {} };
+  const body = { id: crypto.randomUUID(), sourceBotId: "pip", sourceBotName: "Pip", targetBotId: "scout", message: "List tasks", createdAt: Date.now() };
+  await ws.hostDispatch.receive(peer, "submit", body);
+  const [task] = ws.hostDispatch.live.values();
+  await task.done;
+  const result = await ws.hostDispatch.receive(peer, "status", body);
+  assert.equal(result.status, "answered");
+  assert.match(result.reply, /Review Studio/);
   const [thread] = sent("thread/start");
-  assert.deepEqual(thread.environments, []);
-  assert.equal(thread.config["mcp_servers." + BRIDGE], undefined);
-  assert.equal(thread.config["mcp_servers.private_crm.enabled"], false);
-  assert.equal(thread.config["features.hooks"], false);
-  assert.deepEqual(sent("turn/start")[0].environments, []);
-  reported = "ready";
-  const unsafe = await make();
-  await assert.rejects(unsafe.send({ prompt: "keep private" }), /isolat/i);
-  assert.equal(sent("turn/start").length, 1);
-  await unsafe.close({ discard: true });
-  reported = "disabled";
-  instructions = ["/some/private/AGENTS.md"];
-  const inherited = await make();
-  await assert.rejects(inherited.send({ prompt: "keep private" }), /isolat/i);
-  assert.equal(sent("turn/start").length, 1);
-  await inherited.close({ discard: true });
+  assert.equal(thread.ephemeral, true);
+  assert.equal(thread.approvalPolicy, approvalSettings("ask").approvalPolicy);
+  assert.equal(thread.sandbox, approvalSettings("ask").sandbox);
+  assert.equal(thread.config["shell_environment_policy.set.BOTKINS_BOT_ID"], "scout");
+  assert.equal(existsSync(thread.cwd), false);
 });
 
 test("consumeResetCredit supports all 4 outcomes, idempotency keys, unsupported CLI fallback, and ChatGPT-only auth", async (t) => {
