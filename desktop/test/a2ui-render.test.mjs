@@ -262,7 +262,12 @@ export function createPortal(children, container) {
 await build({
   stdin: {
     contents: `
-export { default as A2uiSurface } from "./A2uiSurface";
+import Surface from "./A2uiSurface";
+// The hook harness renders the body selected by the surface dispatcher.
+export function A2uiSurface(props) {
+  const body = Surface(props);
+  return body.type(body.props);
+}
 export { __resetHooks, __beginRender, __flushEffects, __getPortals } from "virtual-hooks";
 `,
     resolveDir: srcDir,
@@ -281,9 +286,11 @@ export { __resetHooks, __beginRender, __flushEffects, __getPortals } from "virtu
         b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
         b.onResolve({ filter: /^virtual-hooks$/ }, () => ({ path: "virtual-hooks", namespace: "vh" }));
         b.onLoad({ filter: /.*/, namespace: "vh" }, () => ({ contents: hookRuntime, loader: "js" }));
+        b.onResolve({ filter: /^react$/, namespace: "rshim" }, () => ({ path: "react", external: true }));
         b.onResolve({ filter: /^react$/ }, () => ({ path: "react-hook-shim", namespace: "rshim" }));
         b.onLoad({ filter: /.*/, namespace: "rshim" }, () => ({
           contents: `import * as hooks from "virtual-hooks";
+export { lazy, Suspense } from "react";
 export const { useState, useEffect, useMemo, useRef, useCallback } = hooks;
 export const useLayoutEffect = hooks.useEffect;
 export const useImperativeHandle = () => {};
