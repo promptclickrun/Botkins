@@ -55,6 +55,8 @@ function chatSummary(chat) {
     ...(chat.projectId && { projectId: chat.projectId }),
     ...(chat.folder && { folder: chat.folder }),
     ...(chat.mode && { mode: chat.mode }),
+    ...(chat.canGoal && { canGoal: true }),
+    ...(chat.chatGoal && { chatGoal: chat.chatGoal }),
     ...(chat.job && { job: jobSummary(chat.job) }),
     // Who started a project thread ("project-coordinator-v1"): the person or the project's coordinator.
     ...(chat.thread?.by && { thread: { by: chat.thread.by === "coordinator" ? "coordinator" : "person" } }),

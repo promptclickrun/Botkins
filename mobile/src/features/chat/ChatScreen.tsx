@@ -7,6 +7,7 @@ import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
 import { openPlace } from "@/features/all/open";
 import { ChatOptions } from "./ChatOptions";
+import { ChatGoalSheet, ChatGoalTarget } from "./ChatGoalSheet";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
@@ -202,7 +203,7 @@ function ChatTitle({ chat, bot, bots, state, model, docked }: { chat: ChatSummar
   );
 }
 
-function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onOpen, round, context }: { /** The button as a round one of this size, like the bar's other round buttons (the first tab's bar). */ round?: number; /** With `round`: the chat's context window, drawn as the button's edge and named in the menu's first line. */ context?: ChatContext; /** How many tabs the chat's side pane has, and opening it. */ panes?: number; onPane?: () => void; /** A device simulator is one of the side pane's tabs: the menu brings it forward. */ simulatorOpen?: () => void; /** Opens another chat in the same place (beside the list); else it replaces this page. */ onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; /** The chat has messages: its project and mode are settled. */ started: boolean; working?: boolean; projects?: Project[]; settings?: Preferences; onArchive: () => void; onRestore: () => void }) {
+function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onOpen, round, context, onGoal }: { /** The button as a round one of this size, like the bar's other round buttons (the first tab's bar). */ round?: number; /** With `round`: the chat's context window, drawn as the button's edge and named in the menu's first line. */ context?: ChatContext; /** How many tabs the chat's side pane has, and opening it. */ panes?: number; onPane?: () => void; /** A device simulator is one of the side pane's tabs: the menu brings it forward. */ simulatorOpen?: () => void; /** Opens another chat in the same place (beside the list); else it replaces this page. */ onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; /** The chat has messages: its project and mode are settled. */ started: boolean; working?: boolean; projects?: Project[]; settings?: Preferences; onArchive: () => void; onRestore: () => void; onGoal?: () => void }) {
   const { colors } = useTheme();
   const project = projects?.find((p) => p.id === chat.projectId);
   const compactionPill = useCompactionPill(chat.id);
@@ -241,6 +242,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     ...(panes > 0 ? [{ id: "pane", title: "Side pane", image: "sidebar.right" }] : []),
     ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
+    ...(onGoal ? [{ id: "goal", title: chat.chatGoal ? "Manage goal" : "Start goal" }] : []),
     ...inChatManageActions({ chat, person, started, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }).filter((action) => action.id === "pin" ? canPin : action.id === "delete" ? remove : manage),
   ];
   return (
@@ -255,6 +257,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
       onClose={() => setOpen(false)}
       onPick={(action) => {
         setOpen(false);
+        if (action === "goal") return onGoal?.();
         if (action === "threads") {
           const split = useChatSplit.getState();
           if (!round && split.active && split.id === chat.id) return setChatListShown(true);
@@ -836,6 +839,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   }, [requestedPin, chat, destinationPin, finishJump, phonePinsLoaded]);
   const focused = useIsFocused();
   const [viewsOpen, setViewsOpen] = useState(false);
+  const [goalChat, setGoalChat] = useState<string>();
+  useEffect(() => { if (!focused || goalChat !== chatId) setGoalChat(undefined); }, [focused, chatId, goalChat]);
   const chatFiles = useFilesMenu(chatId);
   useEffect(() => { if (!focused) setViewsOpen(false); }, [focused]);
   const view = useWatchedChat(chatId, focused);
@@ -876,6 +881,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   }, []);
   const meta = usePart("meta");
   const member = picker.access.member;
+  const openGoal = canChat && !member && picker.access.capabilities?.includes("chat-goal-v1") && (chat?.canGoal || chat?.chatGoal)
+    ? () => { Keyboard.dismiss(); setGoalChat(chatId); } : undefined;
+  const showingGoal = !!openGoal && goalChat === chatId;
   // Own live decisions outside the virtualized transcript, even before the first reply.
   const cards = useMemo(() => (turnRun?.a2uiSurfaces ?? []).filter(surface =>
     (!member || (surface.allowMembers && !pendingPurchase(surface))) && pendingDecision(surface))
@@ -891,6 +899,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const { active: openRequest, show: setOpenRequest, setDepth } = useLiveDecisions(chatId,
     foreground && online && picker.live && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
   const connect = connects.find(c => `connect:${c.id}` === openRequest);
+  useLayoutEffect(() => {
+    if (!showingGoal) return;
+    setDepth(n => n + 1);
+    return () => setDepth(n => n - 1);
+  }, [showingGoal, setDepth]);
   const canControl = useCan("chats", "control");
   const canVoice = useCan("chats", "voice");
   const canFork = useCan("chats", "create");
@@ -1042,6 +1055,26 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const typed = value.trim();
     // Expand picked pull requests into links without moving them in the prompt.
     const composed = withRail(typed, fromComposer ? options?.refs : undefined);
+    if (fromComposer && /^\/goal(?:\s|$)/i.test(composed) && openGoal) {
+      if (options?.attachments?.length || options?.mentions?.length || pinned || quote) {
+        showToast("Send attachments and quoted messages separately from /goal.", "error");
+        return Promise.resolve(false);
+      }
+      if (/^\/goal(?:\s+(?:clear|stop))?$/i.test(composed)) {
+        clearSentDraft(true);
+        openGoal();
+        return Promise.resolve(true);
+      }
+      if (/^\/goal\s+(?:pause|resume)$/i.test(composed)) {
+        const goal = chat?.chatGoal;
+        if (!goal) { showToast("This chat has no goal.", "error"); return Promise.resolve(false); }
+        const action = /pause$/i.test(composed) ? "pause" : "resume";
+        return attempt(api.changeChatGoal(chatId, { action, expected: goal.revision }).then(() => true)).then(ok => {
+          if (ok && draftStore.getState() === value) clearSentDraft(true);
+          return !!ok;
+        });
+      }
+    }
     if (options?.attachments?.length && (sideQuestionOf(composed) || isCompactCommand(composed) || (chat?.main && /^\/(?:new|clear)$/i.test(composed)))) {
       showToast("Send attachments separately from this command.", "error");
       return Promise.resolve(false);
@@ -1342,7 +1375,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const measured = context && context.limit > 0 ? context : undefined;
   // The first tab's bar has no meter of its own: its menu button wears the context ring.
   // Reuse the home bar's context menu entry when a fifth button would crowd the sheet title.
-  const compactSheet = !!sheet && screenWidth - insets.left - insets.right < 420;
+  const goalButton = openGoal && chat.chatGoal ? <ChatGoalTarget goal={chat.chatGoal} onPress={openGoal} /> : null;
+  const compactSheet = (!!sheet || !!goalButton) && screenWidth - insets.left - insets.right < 420;
   const meter = measured && !compactSheet ? <ContextMeter chatId={chat.id} context={measured} compact={!!sheet} /> : null;
   const viewsButton = (
     <IconButton icon={PanelsTopLeft} size={44} label="Chat views" accessibilityState={{ expanded: viewsOpen }}
@@ -1351,10 +1385,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
-  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar || compactSheet ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+  const menu = <ChatMenu onGoal={openGoal} simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar || compactSheet ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}
+      {goalButton}
       {viewsButton}
       {menu}
     </View>
@@ -1379,7 +1414,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {bar ? (
         // The first tab draws the whole bar: its row of bots is the chat's title there.
         bar({
-          menu,
+          menu: goalButton ? <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}><Glass interactive style={{ borderRadius: radius.pill }}>{goalButton}</Glass>{menu}</View> : menu,
+          hasGoal: !!goalButton,
           tucked, onOpen: viewport.latest.openCarousel,
         })
       ) : (
@@ -1455,6 +1491,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {/* Work display: the veil, under the chat only: no shape, the backdrop's colours still read. */}
       {!!veil && <View pointerEvents="none" testID="chat-veil" style={[StyleSheet.absoluteFill, { backgroundColor: veil }]} />}
       {!paneId && !sheet && header}
+      {showingGoal && <ChatGoalSheet key={chat.id} id={chat.id} goal={chat.chatGoal} agent={nextAgent} online={online && picker.live} close={() => setGoalChat(undefined)} />}
       {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
@@ -1583,6 +1620,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     draft={draftStore}
                     onSend={(text, options, mentions) => send(text, options, true, mentions)}
                     onStop={() => void attempt(api.stop(chatId))}
+                    onGoal={openGoal}
                     working={working}
                     placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
                     model={model}
@@ -1648,7 +1686,7 @@ type ChatScreenProps = {
   onList?: () => void;
   listShown?: boolean;
   /** Draws the pane's own bar in place of the chat's title: the first tab's row of bots. It places the chat's menu, whose round button wears the context ring. */
-  bar?: (parts: { menu: ReactNode; /** The row is tucked away while the person reads back. */ tucked: boolean; /** Bring the row back. */ onOpen: () => void }) => ReactNode;
+  bar?: (parts: { menu: ReactNode; hasGoal?: boolean; /** The row is tucked away while the person reads back. */ tucked: boolean; /** Bring the row back. */ onOpen: () => void }) => ReactNode;
   /** Where another chat opens from a pane; without it, in the pane's place beside the Chats list. */
   onOpen?: (id: string) => void;
 };

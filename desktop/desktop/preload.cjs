@@ -575,6 +575,7 @@ for (const name of [
   "send",
   "stop",
   "stopHelper",
+  "changeChatGoal",
   "childWorkDetail",
   "stepDetail",
   "warmChat",

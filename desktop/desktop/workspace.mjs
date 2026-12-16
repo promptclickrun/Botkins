@@ -324,6 +324,7 @@ import {
   stripPreciseLocationLines,
 } from "./continuity-guard.mjs";
 import { findMatchingGoalLeads, formatGoalLeadsPromptSection, markGoalLeadOffered } from "./goal-workspaces.mjs";
+import { changeGoal, GOAL_COMMAND, goalCommand, goalForTurn, settleGoal, supportsGoal } from "./chat-goals.mjs";
 import { buildPersonalContext, composePersonalContext } from "./continuity-context.mjs";
 import { Reminders } from "./reminders.mjs";
 import { sweepOld } from "./disk-health.mjs";
@@ -616,6 +617,9 @@ export class Workspace {
     this.notify = notify;
     // "turn" fires with {chat, run} when a reply finishes; "request" fires with an approval or question view.
     this.events = new EventEmitter();
+    this.events.on("turn", ({ chat, run }) => {
+      if (run?.goalRevision && settleGoal(chat, run, "paused", run.detail)) this.save();
+    });
     this.events.setMaxListeners(32);
     this.secureInputs = new SecureInputs(this, options?.secureUse, options);
     this.recipientGrants = options?.recipientGrants ?? null;
@@ -653,6 +657,7 @@ export class Workspace {
     this.interactions = new Interactions(this);
     this.agentWork = new AgentWork();
     this.active = new Map();
+    this.changingGoals = new Set();
     /** Ephemeral avatar emotes by chat id: { state, botId, at, seq, ttlMs, timer }. */
     this.emotes = new Map();
     this.emoteSeq = 0;
@@ -1034,6 +1039,10 @@ export class Workspace {
         }
         const chat = this.state.chats.find((c) => c.id === run.chatId);
         const message = chat?.messages.find((m) => m.runId === run.id && m.role === "user");
+        if (run.goalRevision) {
+          settleGoal(chat, run, "paused", "Botkins restarted. Resume when you’re ready.");
+          run.stopRequested = true;
+        }
         // A routine's script that Botkins closed during is not run again on its own (desktop/routines.mjs).
         if (!run.stopRequested && !run.scriptRunning && (message || (chat && run.inbox && run.reaction)) && this.state.bots.some((b) => b.id === chat.botId)) continue;
         if (chat) commitInterim(chat, run, { stream: run.recovery?.draft, speaker: isGroup(chat) ? run.recovery?.botId : undefined });
@@ -1447,6 +1456,7 @@ export class Workspace {
   snapshot() {
     const { feedBriefs: _feedBriefs, newBotOff: _newBotOff, ...restState } = this.state;
     const shownRuns = this.state.runs.filter(run => !hiddenRun(run) && !ambientReaction(run, this.active.get(run.chatId)));
+    const goalsAvailable = this.goalsAvailable();
     const externalTasks = this.tasks.activeExternalTasks();
     return {
       ...restState,
@@ -1454,7 +1464,8 @@ export class Workspace {
       homeWidgets: this.panels.widgets.views(),
       chats: withInboxActions(this.state.chats.map((chat) => {
         const retained = chat.botModel && this.chosenModel(chat) === chat.botModel;
-        const shown = visibleChat(retained || chat.pendingReactions ? { ...chat, ...(retained && { model: chat.botModel }) } : chat);
+        const canGoal = goalsAvailable && supportsGoal(chat);
+        const shown = visibleChat(retained || chat.pendingReactions || canGoal ? { ...chat, ...(canGoal && { canGoal }), ...(retained && { model: chat.botModel }) } : chat);
         if (shown.pendingReactions) delete shown.pendingReactions;
         const externalTaskRequestId = externalTasks.get(chat.id)?.externalDispatch.requestId;
         const preview = this.active.get(chat.id)?.cachePreview;
@@ -2400,6 +2411,7 @@ export class Workspace {
     // bot, marked as the agent's (desktop/team-turn.mjs), never a command run here in the owner's name.
     const agentSent = agentOriginOf(options);
     if (agentSent) context.agentOrigin = agentSent;
+    if (chat && !agentSent && !context.goalRevision && GOAL_COMMAND.test(prompt.trim())) return this.runGoalCommand(chat, prompt, options);
     if (chat?.main && !agentSent && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
     if (chat && !agentSent && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);
     if (chat && !agentSent && COST_COMMAND.test(prompt.trim())) return this.costCommand(chat.id, prompt, { ...context, author, allowScript, from, proactiveCheck, promptTags, clientMessageId });
@@ -2462,7 +2474,7 @@ export class Workspace {
     // Opted into a decision model ("decision-routing-v1", desktop/decisions.mjs): a message to nobody in particular may go
     // to a specialist instead. It is decided when the turn starts (turn), so sending stays instant. A picked agent, a slash
     // command (such as /compact), or an @name of one of the project's bots in the text, skips it.
-    const routeAuto = !!coordinatorId && !context.reaction && !context.taskId && context.scheduleId == null && !COMPACT_COMMAND.test(prompt.trim()) && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
+    const routeAuto = !!coordinatorId && !context.goalRevision && !context.reaction && !context.taskId && context.scheduleId == null && !COMPACT_COMMAND.test(prompt.trim()) && this.coordinator.wantsRoute(this.projects.projectOf(chat), prompt, author);
     const bot = this.state.bots.find((b) => b.id === chat.botId);
     // A chat in a project refuses new turns when one of its bots lost access (desktop/access.mjs).
     this.access.assertChat(chat, this.projects.botsOf(chat));
@@ -2873,6 +2885,7 @@ export class Workspace {
     if (this.jobs?.busy.has(chat.id)) throw new Error("This job is setting up or changing its worktree. Wait for that to finish.");
     // As in `send`: an outside agent's slash text waits its turn as text, and runs nothing here.
     const agentSent = agentOriginOf(options);
+    if (!agentSent && typeof text === "string" && GOAL_COMMAND.test(text.trim())) return this.runGoalCommand(chat, text, options);
     if (chat.main && !agentSent && typeof text === "string" && MAIN_RESET.test(text.trim()))
       return this.changeMainFork(chat.id, "reset", undefined, undefined, options.author?.memberId ?? "owner");
     if (!agentSent && typeof text === "string" && RELOAD_TOOLS.test(text.trim())) return this.reloadTools(chat.id);
@@ -3250,6 +3263,7 @@ export class Workspace {
   retry(runId, { allowScript = false } = {}) {
     const run = this.state.runs.find((r) => r.id === runId);
     if (!run) throw new Error("Unknown work item");
+    if (run.goalRevision) throw new Error("Use the goal button to resume or start a goal.");
     if (run.inbox) throw new Error("This request belongs to the Inbox. Ask the sending agent to start a new request.");
     const chat = this.chat(run.chatId);
     if (run.proactive) {
@@ -6620,6 +6634,24 @@ export class Workspace {
     this.save();
     return chat.id;
   }
+  goalsAvailable() {
+    return this.harness.effective() === BOTKINS && this.providers.byId.get(BOTKINS)?.engineFor?.() === DEFAULT_HARNESS_ENGINE;
+  }
+  runGoalCommand(chat, prompt, options) {
+    if (options.allowScript !== true) throw new Error("Only the owner can run /goal in an interactive chat.");
+    return goalCommand(this, chat, prompt, options);
+  }
+  async changeChatGoal(chatId, change, options) {
+    const chat = this.chat(chatId);
+    this.access.assertChat(chat, this.projects.botsOf(chat));
+    if (this.changingGoals.has(chatId)) throw new Error("A goal change is already in progress.");
+    this.changingGoals.add(chatId);
+    try {
+      await changeGoal(this, chat, change, options);
+    } finally {
+      this.changingGoals.delete(chatId);
+    }
+  }
   /** Whether this person may run built-in `/pair` in `chat` (owner only, private interactive chat). */
   canRunPairInChat(chat, person = "owner") {
     if (person !== "owner" || !this.startPairing) return false;
@@ -6732,11 +6764,12 @@ export class Workspace {
     const chat = chatId ? this.state.chats.find((c) => c.id === chatId) : null;
     if (!Array.isArray(data?.choices)) return data;
     const allowPair = this.canRunPairInChat(chat, person);
+    const allowGoal = person === "owner" && this.goalsAvailable() && supportsGoal(chat);
     const team = this.teamOf();
     const access = [person, chat?.createdBy].map(id => turnAccess(id && id !== "owner" ? { memberId: id } : null, team));
     const allowPlugins = access.every(a => a.plugins) && (!chat?.channel || (this.channels?.toolProfileForChat(chat) ?? "restricted") !== "restricted");
-    const baseChoices = allowPair && allowPlugins ? data.choices : data.choices.filter(entry =>
-      (allowPair || entry.command !== "pair") && (allowPlugins || entry.source !== "plugin"));
+    const baseChoices = allowPair && allowPlugins && allowGoal ? data.choices : data.choices.filter(entry =>
+      (allowPair || entry.command !== "pair") && (allowGoal || entry.command !== "goal" || entry.source !== "Botkins") && (allowPlugins || entry.source !== "plugin"));
     if (!access.every(a => a.skills)) {
       // The provider's cached menu may have been built for the owner.
       return { ...data, choices: baseChoices.filter((entry) => entry.kind !== "Skill") };
@@ -7379,7 +7412,8 @@ export class Workspace {
     // The model meter rides with the turn on the Botkins harness alone (providers/botkins/capabilities/meter.capability.mjs).
     const meter = session.providerId === "botkins" ? this.meterFor(chat, run) : null;
     // No time limit: the person stops a turn that runs too long, and a turn whose harness is gone ends by itself.
-    return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }), ...(meter && { meter }) }, undefined, onReady);
+    const goal = goalForTurn(this, chat, task, session);
+    return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }), ...(meter && { meter }), ...(goal && { goal }) }, undefined, onReady);
   }
   /**
    * Owner-only S20 inferred goal leads matched against the current turn's confirming context.
@@ -8568,7 +8602,7 @@ export class Workspace {
       if (task.stopped) return;
       await this.applyChatMode(session, chat);
       let effect;
-      if (task.recovering && run.recovery?.input) {
+      if (run.goalRevision || (task.recovering && run.recovery?.input)) {
         effect = { kind: "agent-prompt", prompt };
       } else if (agentOriginOf(task)) {
         // The harness is never asked what an outside agent's text is: `resolvePrompt` reads a leading
@@ -8640,7 +8674,7 @@ export class Workspace {
         const promoted = !said && chat.messages.at(-1)?.role === "assistant" && !chat.messages.at(-1).interim && chat.messages.at(-1).runId === run.id
           ? chat.messages.at(-1).text : said;
         // A plan with open steps, or a reply that stopped short of its next step, gets another turn in this session (bounded).
-        if (!noOutput && !run.router?.plan && this.keepsMoving(chat, run, check, routine) && (await this.keepMoving(session, chat, bot, run, task, promoted))) return;
+        if (!noOutput && !run.goalRevision && !run.router?.plan && this.keepsMoving(chat, run, check, routine) && (await this.keepMoving(session, chat, bot, run, task, promoted))) return;
       } else {
         let text;
         switch (effect.kind) {

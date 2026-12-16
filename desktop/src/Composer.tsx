@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { dropRecipe } from "./recipeStudio";
-import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Wrench, PencilLine } from "lucide-react";
+import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Target, Wrench, PencilLine } from "lucide-react";
 import type { DraftAttachment } from "./draftStore";
 import { useAsk, useMenu } from "./Pages";
 import { SketchDialog } from "./SketchDialog";
@@ -46,6 +46,11 @@ import "./composer.css";
 export const QuoteContext = createContext<{ quote: string; setQuote: (q: string | ((current: string) => string)) => void } | null>(null);
 /** A chat may attach a control to the message box itself. */
 export const ComposerDockContext = createContext<ReactNode>(null);
+export const GoalContext = createContext<{ open?: () => void; update?: () => void } | null>(null);
+const goalCommand: Capability = {
+  command: "goal", name: "/goal", kind: "Command", source: "Botkins", duringTurn: true,
+  description: "Start or manage a goal in this chat.",
+};
 
 const NO_MENTIONS: DraftMention[] = [];
 const NO_REFS: RailRef[] = [];
@@ -219,6 +224,7 @@ export default function Composer({
   const [dragging, setDragging] = useState(false);
   const reply = useContext(QuoteContext);
   const composerDock = useContext(ComposerDockContext);
+  const goal = useContext(GoalContext);
   const trigger = findTrigger(draft, clampedCaret);
   const triggerOpen = focused && !dismissed && !!trigger;
   const found = useMentionables(triggerOpen || /(?:^|[\s([{])#/.test(draft), chatId, botId);
@@ -395,6 +401,15 @@ export default function Composer({
   async function submit(override?: "steer" | "queue" | "interrupt") {
     stopTyping();
     setAttachError("");
+    if (goal && /^\/goal(?:\s|$)/i.test(draft.trim())) {
+      if (goal.update) return goal.update();
+      if (!goal.open) return setAttachError("Goals aren’t available in this chat.");
+      if (draft.trim().toLowerCase() === "/goal") {
+        change("");
+        return goal.open();
+      }
+      if (files.length) return setAttachError("Send attachments separately from this command.");
+    }
     const submittedFiles = files;
     if (files.length && (!canUpload || noFiles || files.length > PASTE_MAX_FILES)) {
       setAttachError(noFiles || (!canUpload ? "Your team role doesn’t allow uploads." : `Attach up to ${PASTE_MAX_FILES} files at a time.`));
@@ -476,7 +491,11 @@ export default function Composer({
       clearTimeout(again);
     };
   }, [needCatalog, botId, chatId, sourceKey]);
-  const knownCaps = useMemo(() => catalogWithOptions(choices, pickedCaps), [choices, pickedCaps]);
+  const catalog = useMemo(() => {
+    const other = choices.filter(c => c.kind !== "Command" || c.command !== "goal");
+    return goal?.open ? [...other, goalCommand] : other;
+  }, [choices, goal?.open]);
+  const knownCaps = useMemo(() => catalogWithOptions(catalog, pickedCaps), [catalog, pickedCaps]);
   const slash = slashMenu(parsed, knownCaps);
   const argument = showCatalog && slashArgumentHint(parsed, knownCaps);
   const segments = useMemo(() => promptSegments(draft, knownCaps, referenceLabels(
@@ -506,7 +525,7 @@ export default function Composer({
       ? parent
         ? optionRows(parent, { name: [parent.name, ...slash.path].join(" "), command: [parent.command, ...slash.path].join(" ") }, subOptions)
         : []
-      : choices;
+      : catalog;
   const matches = slash?.mode === "subcommand" ? options : filterSlashOptions(options, query, busy, false, atStart);
   const visible =
     showCatalog && !argument && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length));
@@ -520,12 +539,13 @@ export default function Composer({
     cancelBlur();
     const pickedChoice = matches[i];
     if (!pickedChoice || !slash) return;
-    if (activate && slash.mode === "command" && slash.start === 0 && pickedChoice.command === "model" && pickModel) {
+    const launch = pickedChoice === goalCommand ? goal?.open : pickedChoice.command === "model" ? pickModel : undefined;
+    if (activate && slash.mode === "command" && slash.start === 0 && launch) {
       const stripped = stripSlashRange(draft, slash.start, slash.end);
       change(stripped.text);
       setCaret(stripped.caret);
       setIndex(0);
-      pickModel();
+      launch();
       return;
     }
     if (slash.mode === "command") {
@@ -754,6 +774,11 @@ export default function Composer({
               );
               return;
             }
+            if (goal && e.key === "Enter" && !e.shiftKey && draft.trim().toLowerCase() === "/goal") {
+              e.preventDefault();
+              if (!sending) void submit();
+              return;
+            }
             if (
               visible &&
               matches.length &&
@@ -919,7 +944,7 @@ export default function Composer({
                 onClick={() => select(i, true)}
               >
                 <span className="mention-icon" aria-hidden="true">
-                  {c.kind === "Skill" ? <Sparkles size={20} /> : c.kind === "Tool" ? <Wrench size={20} /> : <SquareTerminal size={20} />}
+                  {c === goalCommand ? <Target size={20} /> : c.kind === "Skill" ? <Sparkles size={20} /> : c.kind === "Tool" ? <Wrench size={20} /> : <SquareTerminal size={20} />}
                 </span>
                 <span>
                   <strong>{slash?.mode === "subcommand" ? c.name.split(" ").at(-1) : c.name}</strong>

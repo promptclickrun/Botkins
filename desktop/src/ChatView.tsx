@@ -52,6 +52,7 @@ import {
   FolderGit2,
   GitFork,
   PanelRight,
+  Target,
   Monitor,
   Smile,
   Reply,
@@ -96,7 +97,8 @@ import { useLiveActivityOpener } from "./LiveSegment";
 import { runActivityMenuSummary } from "./island";
 import { ChapterSummary, CrewCard, canStopHelpers, crewCardProps } from "./ActivityInspector";
 import { finishedCrewLine, storyChapters, storySteps, type StoryUpdate } from "./activityStory";
-import { ComposerDockContext, QuoteContext } from "./Composer";
+import { ComposerDockContext, GoalContext, QuoteContext } from "./Composer";
+import { GoalButton, GoalSheet } from "./GoalSheet";
 import { MentionChips } from "./MentionMenu";
 import { ProjectResultCard } from "./ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
@@ -141,7 +143,7 @@ import { PeopleDialog } from "./ChatPeople";
 import { authorName, chatPeopleView, chatPersons, formatTypingLabel, viewerOf } from "./peopleView";
 import { authorOf, messageSide, personColor, startsPersonRun } from "./messageSides";
 import { PersonBadge, useMentionDirectory, type ChatPerson } from "./PersonBadge";
-import type { Bot, Chat, ChatMode, Mention, Message, Run, State } from "./types";
+import type { Bot, Chat, ChatMode, Mention, Message, MessageAgent, Run, State } from "./types";
 import { closed, sessionTodos, showTodoPill, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
@@ -254,7 +256,7 @@ export function ChatOptions({
   state,
   chat,
   fail,
-  find, threads, details, controls,
+  find, threads, details, controls, goal,
   invite,
   botSettings,
   exportMarkdown,
@@ -266,6 +268,7 @@ export function ChatOptions({
   chat: Chat;
   fail: (error: unknown) => void;
   find?: () => void;
+  goal?: () => void;
   threads?: () => void;
   details?: () => void;
   controls?: ChatDetails;
@@ -313,7 +316,7 @@ export function ChatOptions({
   const archiveOption = chatArchiveOption(state, chat);
   const clear = chat.main && controls?.clearCanvas;
   const reset = chat.main && controls?.reset;
-  const hasChat = find || threads || clear || archiveOption;
+  const hasChat = find || threads || goal || clear || archiveOption;
   const hasContext = details || controls?.compact || more.length;
   if (!hasChat && !hasContext && !reset) return null;
   const rows = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
@@ -366,6 +369,7 @@ export function ChatOptions({
           <b aria-hidden="true">Chat</b>
           {find && row('Find in chat', <Search />, find)}
           {threads && row('Threads', <MessagesSquare />, threads)}
+          {goal && row(chat.chatGoal ? 'Manage goal' : 'Start goal', <Target />, goal)}
           {clear && row('Clear chat', <Eraser />, clear, 'Hide messages. Keep context.')}
           {archiveOption?.kind === 'archive' && onArchive && row('Archive', <Archive />, onArchive, 'Move this chat out of your list.')}
           {archiveOption?.kind === 'restore' && onRestore && row('Restore', <ArchiveRestore />, onRestore)}
@@ -417,6 +421,7 @@ function ChatViewBody({
   onScreen,
   state,
   chat,
+  goalAgent,
   bot,
   back,
   botSettings,
@@ -456,6 +461,7 @@ function ChatViewBody({
   onScreen: boolean;
   state: State;
   chat: Chat;
+  goalAgent?: MessageAgent;
   bot: Bot;
   back: () => void;
   botSettings: () => void;
@@ -1514,6 +1520,15 @@ function ChatViewBody({
   const chatDialog = useAsk();
   const target = JSON.stringify([workspace, state.remote?.selection, chatHost, chat.id, chat.activeFork]);
   const responseHost = state.remote?.using ?? state.remote?.unifiedHosts?.find(host => host.id === chat.hostId);
+  const [goalTarget, setGoalTarget] = useState<string>();
+  const owner = me === "owner" && !responseHost?.member;
+  const goalRemote = remoteHost || (!!chatHost && chatHost !== "local");
+  const outdated = owner && goalRemote && responseHost && !responseHost.capabilities?.includes("chat-goal-v1") ? responseHost : undefined;
+  const canGoal = owner && !!(chat.canGoal || chat.chatGoal) && (!goalRemote || !!responseHost) && !outdated;
+  const showGoal = useCallback(() => setGoalTarget(target), [target]);
+  const goalActions = useMemo(() => ({ open: canGoal ? showGoal : undefined, update: outdated ? showGoal : undefined }), [canGoal, outdated, showGoal]);
+  const goalOpen = onScreen && goalTarget === target && (canGoal || !!outdated);
+  useEffect(() => { if (!goalOpen) setGoalTarget(undefined); }, [goalOpen]);
   useLiveResponses(main, target, canSend && !focusStudio && (!responseHost || responseHost.state === "online"), [
     ...requests.filter(r => !r.restored && !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
     ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
@@ -2362,6 +2377,8 @@ function ChatViewBody({
               )}
             </div>
           )}
+          <div className={canGoal && chat.chatGoal ? "goal-capsule" : "goal-passthrough"}>
+          {canGoal && chat.chatGoal && <GoalButton goal={chat.chatGoal} open={showGoal} />}
           <button
             ref={detailsButton}
             className={"chathead-icon chathead-details" + (panels.length ? " has-panels" : "")}
@@ -2382,6 +2399,7 @@ function ChatViewBody({
             fail={(error) => setNotice(error instanceof Error ? error.message : String(error))}
             find={chat.messages.length ? () => openFind.current?.() : undefined}
             threads={threads}
+            goal={goalActions.open}
             details={group ? undefined : () => {
               requestDetails(chat.id);
               if (!paneShown) toggleSide();
@@ -2394,6 +2412,7 @@ function ChatViewBody({
             onArchive={() => confirm("Archive", archiveNow)}
             onRestore={restoreNow}
           />
+          </div>
         </div>
       </div>
       <div className="messages-wrap">
@@ -2844,12 +2863,15 @@ function ChatViewBody({
             open={openLedgerWorker}
           />
         )}>
-          <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>
+          <GoalContext.Provider value={goalActions}>
+            <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>
+          </GoalContext.Provider>
         </ComposerDockContext.Provider>
       </div>
       {menu && <MessageDrawer key={`${menu.index}-${menu.cardCapture?.title ?? ""}`} target={drawerFor(menu.message, menu.index, menu.cardCapture)} close={() => setMenu(undefined)} />}
       </div>
       {chatDialog.node}
+      {goalOpen && <GoalSheet key={target} chat={chat} agent={goalAgent} outdated={outdated} close={() => setGoalTarget(undefined)} />}
       {paneShown && <StudioDivider key={narrow ? "drawer" : "split"} split="studio" drawer={narrow} />}
       {paneShown && narrow && <div className="pane-scrim" aria-hidden="true" onClick={closePane} />}
       {paneShown && (

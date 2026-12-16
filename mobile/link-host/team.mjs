@@ -211,6 +211,7 @@ const POLICY = {
   recordVoiceLine: ["agents", "chat"],
   stop: ["agents", "chat"],
   stopHelper: ["agents", "chat"],
+  changeChatGoal: "owner",
   childWorkDetail: ["agents", "view"],
   unqueue: ["agents", "chat"],
   sendNow: ["agents", "chat"],
@@ -2207,6 +2208,8 @@ export function filterParts(parts, principal, team, extra = {}) {
   // chat they never marked follows the workspace when they started it, and is new to them otherwise.
   out.chats = shared.map((chat) => {
     const { pinned: _pinned, archived: _archived, folder: _folder, unread, ...rest } = chat;
+    delete rest.canGoal;
+    delete rest.chatGoal;
     if (rest.inboxActions) {
       const actions = rest.inboxActions.filter(item => can("agents", "chat") &&
         (item.members === "chat" || item.members === "workflow" && can("today", "use")));

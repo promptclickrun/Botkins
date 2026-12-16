@@ -270,6 +270,42 @@ export const chatsCommands = {
           context.print(await context.client.call("chats.get", one(context, CHAT)), chatText);
         },
       },
+      goal: {
+        summary: "Show or change the goal of one chat",
+        usage: "botkins chats goal <chat> [show|start|edit|pause|resume|stop] [--title <title>] [--description <text>] [--link <url>]… [--yes]",
+        details: "Start and edit take the full objective. Active goals can use more model turns. Pause keeps the goal. Stop clears it and asks first. Without an action, show the goal.",
+        options: {
+          title: { type: "string", value: "title", about: "Goal title for start or edit" },
+          description: { type: "string", value: "text", about: "What the bot should accomplish" },
+          link: { type: "string", multiple: true, value: "url", about: "Repeat for each reference link" },
+          ...YES,
+        },
+        async run(context) {
+          const [ref, action = "show", ...more] = context.args;
+          const { title, description, link, yes } = context.options;
+          const objective = action === "start" || action === "edit";
+          if (!ref || more.length || (!objective && !["show", "pause", "resume", "stop"].includes(action))) throw usage(CHAT + " Choose show, start, edit, pause, resume or stop.");
+          if (objective && !title?.trim()) throw usage("Give the goal a title with --title.");
+          if (!objective && (title !== undefined || description !== undefined || link)) throw usage("Only start and edit take --title, --description or --link.");
+          if (yes && action !== "stop") throw usage("Only stop takes --yes.");
+          if (action !== "show" && (context.env.BOTKINS_BOT_ID || context.env.BOTKINS_ROUTINE)) throw new CliError("Only a person can change a chat goal.");
+          const chat = await context.client.call("chats.goalLook", ref);
+          const goal = chat.chatGoal;
+          if (action === "show") {
+            context.print(chat, () => goal
+              ? [safe(goal.title) + " (" + safe(goal.status) + ")", safe(goal.description), ...goal.links.map(safe), goal.reason && safe(goal.reason)].filter(Boolean).join("\n")
+              : chat.canGoal ? "This chat has no goal." : "This chat doesn't support goals.");
+            return;
+          }
+          if (!chat.canGoal) throw new CliError("This chat doesn't support goals.");
+          if (action === "stop") {
+            if (!goal) throw new CliError("This chat has no goal.");
+            if (!(await confirm(context, "Stop and clear the goal " + JSON.stringify(safe(goal.title)) + " in " + named(chat) + "?"))) return EXIT.failed;
+          }
+          const change = { action, ...(goal && { expected: goal.revision }), ...(objective && { title, description: description ?? "", links: link ?? [] }) };
+          context.print(await context.client.call("chats.goal", chat.id, chat.hostId, change, { agreed: action === "stop" }), "Goal change accepted for " + named(chat) + ".");
+        },
+      },
       messages: {
         summary: "Print a chat's latest messages, oldest first",
         usage: "botkins chats messages <chat> [--last <n>] [--role user|assistant]",

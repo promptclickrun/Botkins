@@ -187,6 +187,10 @@ export class BotkinsSession extends OpenCodeSession {
   async inventory(options) {
     const menu = await super.inventory(options);
     const { pluginCommands, pluginAuthorized, sourcesOnly, unattended } = this.spec;
+    if (!sourcesOnly && !unattended) {
+      menu.choices = menu.choices.filter(item => item.command !== "goal");
+      menu.choices.push({ name: "goal", command: "goal", kind: "Command", source: "Botkins", description: "Start or manage a goal in this chat.", hint: "[objective | pause | resume | stop]", duringTurn: true });
+    }
     if (sourcesOnly || !pluginCommands?.size || !pluginAuthorized?.()) return menu;
     const taken = commandNames(menu.choices);
     taken.add("models"); // The desktop also answers this spelling of /model before sending.
@@ -208,7 +212,51 @@ export class BotkinsSession extends OpenCodeSession {
     const hooked = await userPromptHook(this, message.prompt);
     if (hooked.block) return { block: true, message };
     const prompt = [started, hooked.prompt].filter(Boolean).join("\n\n");
+    if (message.goal && !prompt.includes(message.goal.objective)) throw new Error("A plugin changed the goal. Review the objective before starting it again.");
     return { block: false, message: { ...message, prompt } };
+  }
+  async readGoal(api) {
+    const { output } = await api.post("/api/rpc/opencode.goal/get", { input: { sessionID: this.sessionId } }, this.location);
+    return output;
+  }
+  async postInitial(api, sessionId, message) {
+    if (!message.goal) return super.postInitial(api, sessionId, message);
+    const path = `/api/session/${sessionId}`;
+    const { objective, resume } = message.goal;
+    const previous = resume && await this.readGoal(api);
+    const continuing = previous?.status === "paused" && previous.objective === objective;
+    // Keep the normal turn context (including project catch-up and prompt hooks) outside the
+    // persistent objective. Only the native command schedules execution and its reviewer.
+    const { text } = this.promptPayload(message, { includeLost: true, includePlan: true });
+    if (this.stopRequested || this.closed) return {};
+    const { data } = await api.post(path + "/synthetic", { text, metadata: {}, resume: false });
+    if (this.stopRequested || this.closed) {
+      await api.delete(path + "/inbox/" + encodeURIComponent(data.id));
+      return {};
+    }
+    this.turn.goal = message.goal;
+    // A very short execution can finish before the command request returns (it has no response body).
+    this.turn.posted = true;
+    this.turn.goalPost = api.post(path + "/command", { name: "goal", text: continuing ? "resume" : `"${objective}"` });
+    try {
+      await this.turn.goalPost;
+    } catch (error) {
+      // A failed command must not leave the context waiting for an unrelated later message.
+      await api.delete(path + "/inbox/" + encodeURIComponent(data.id)).catch(cleanup => {
+        if (cleanup.status !== 404) console.error("Clearing the goal input:", cleanup.message);
+      });
+      throw error;
+    }
+    return { data };
+  }
+  async endGoal(clear = false) {
+    const turn = this.turn;
+    if (!turn?.goalPost) return;
+    await turn.goalPost;
+    if (this.turn !== turn) return;
+    const api = await this.provider.serverIfRunning();
+    if (!api || this.turn !== turn) return;
+    await api.post(`/api/session/${this.sessionId}/command`, { name: "goal", text: clear ? "clear" : "pause" });
   }
   async prepareSteer(message) {
     const hooked = await userPromptHook(this, message.prompt);
@@ -831,6 +879,14 @@ export class BotkinsSession extends OpenCodeSession {
         steeringTurn = this.turn;
         onReady?.(orderedSteering(deliver));
       });
+      if (message.goal && !this.stopRequested && !this.closed) {
+        // Reconcile even after a lost event stream. An ordinary reply never implies success.
+        const goal = await this.readGoal(await this.provider.server());
+        if (goal?.objective !== message.goal.objective || !["complete", "paused"].includes(goal.status)) {
+          throw new Error("The goal ended without a verdict. Review it before resuming.");
+        }
+        message.goal.update(goal.status, this.scrubOutput(goal.reason ?? ""));
+      }
       this.cacheReady = this.provider.cacheWarming && !!reply?.text;
       return reply;
     } catch (error) {
@@ -896,6 +952,13 @@ export class BotkinsSession extends OpenCodeSession {
   /** The engine's subagent tool is named "subagent" and takes `agent`; events read the same as on Botkins legacy. */
   received(event) {
     const { type, data } = event;
+    if (type === "rpc.opencode.goal.changed" && data.sessionID === this.sessionId) {
+      const goal = this.turn?.goal;
+      if (goal && data.goal?.objective === goal.objective && ["paused", "complete"].includes(data.goal.status)) {
+        goal.update(data.goal.status, this.scrubOutput(data.goal.reason ?? ""));
+      }
+      return;
+    }
     if (type === "session.inbox.delivered" && data.sessionID === this.sessionId && this.turn && data.inboxID) {
       (this.turn.deliveredSteers ??= new Set()).add(data.inboxID);
     }
@@ -1280,6 +1343,16 @@ export class BotkinsEngine extends OpenCodeProvider {
   }
   async releaseSession(sessionId, { busy = false } = {}) {
     await Promise.all([...this.live].filter((session) => session.id === sessionId).map((session) => this.releaseOne(session, busy)));
+  }
+  async clearGoal(sessionId) {
+    const ref = this.sessions.get(sessionId)?.ref;
+    if (!ref) return;
+    const api = await this.server();
+    try {
+      await api.post(`/api/session/${ref}/command`, { name: "goal", text: "clear" });
+    } catch (error) {
+      if (error.status !== 404 || error.tag !== "SessionNotFoundError") throw error;
+    }
   }
   async releaseOne(session, busy) {
     if (session.turn || session.sending) {
