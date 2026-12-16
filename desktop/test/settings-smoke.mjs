@@ -10,6 +10,7 @@ const entry = `
   import React from 'react';
   import { createRoot } from 'react-dom/client';
   import Settings from '/src/Settings';
+  import BotProfile from '/src/BotProfile';
   import { ModelPickerState } from '/src/ModelPickerHost';
   import { ThinkingAppearance } from '/src/ThinkingSlider';
   import { applyAppearance } from '/src/appearance';
@@ -27,6 +28,12 @@ const entry = `
   window.render = () => {
     const state = structuredClone(window.data);
     applyAppearance(state.settings.appearance);
+    if (window.voiceProfile) {
+      root.render(React.createElement(BotProfile, {
+        state, bot: state.bots[0], actions: {}, back: () => {}, target: { detail: 'voice', n: 1 }
+      }));
+      return;
+    }
     root.render(React.createElement(ModelPickerState.Provider, {value:state},
       React.createElement(ThinkingAppearance.Provider, {value:state.settings.appearance}, React.createElement(Settings, {
         state, initialTab:'Overview', initialBot:'b1', close:()=>root.unmount()
@@ -285,6 +292,44 @@ try {
   await go("Thinking style");
   await search.fill("vault");
   await page.getByText("No settings found.").waitFor();
+
+  // One bot, two ways to reach its Voice card. Only the host is simulated.
+  await page.evaluate(() => {
+    data.remote = { localName: "Test computer", hosts: [] };
+    data.panels = [];
+    data.bots[0].instructions = "Test bot";
+    window.voiceWrites = [];
+    const read = window.botkins.voiceSettings;
+    window.botkins.voiceSettings = async () => ({ ...await read(), live: { provider: "azure", model: "shared" } });
+    window.botkins.botVoiceContext = async () => null;
+    window.botkins.voiceOptions = async (_kind, _provider, model) => ({
+      models: [], voices: model === "my-voice-prod" ? [{ id: "marin", name: "Marin" }] : [],
+    });
+    window.botkins.updateBot = async (id, patch) => {
+      window.voiceWrites.push([id, patch]);
+      Object.assign(data.bots.find(bot => bot.id === id), patch);
+      window.render();
+    };
+    window.render();
+  });
+  await page.locator("#settings-target-host").waitFor({ state: "detached" });
+  await go("Voice");
+  await page.getByRole("button", { name: /^Violet\b/ }).click();
+  const card = page.locator(".bot-voice");
+  const deployment = card.getByLabel("Deployment name");
+  await deployment.fill("my-voice-prod");
+  assert.deepEqual(await page.evaluate(() => window.voiceWrites), []);
+  await deployment.press("Enter");
+  await card.locator('option[value="marin"]').waitFor({ state: "attached" });
+  const saved = ["b0", { voice: { live: { provider: "azure", model: "my-voice-prod" } } }];
+  assert.deepEqual(await page.evaluate(() => window.voiceWrites), [saved]);
+  await page.evaluate(() => { window.voiceProfile = true; window.render(); });
+  await page.locator(".bot-profile .bot-voice-digest-section").waitFor();
+  assert.equal(await deployment.inputValue(), "my-voice-prod");
+  await deployment.fill("");
+  await deployment.blur();
+  await card.getByText("Same as Settings", { exact: true }).filter({ visible: true }).first().waitFor();
+  assert.deepEqual(await page.evaluate(() => window.voiceWrites), [saved, ["b0", { voice: null }]]);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
